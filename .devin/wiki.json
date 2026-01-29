@@ -1,0 +1,327 @@
+{
+  "repo_notes": [
+    {
+      "content": "INET is a C++ model library for the OMNeT++ discrete event simulator. It simulates protocols and devices; it is not a production network stack. A model has up to four kinds of files in one directory: `.ned` (parameters, gates, signals, statistics, submodules), `.msg` (packet headers and tags), `.h` and `.cc` (behavior), and sometimes `.ini` in the examples. Explain a module from its NED file first, because the NED comment holds its user documentation, and then from the C++ code."
+    },
+    {
+      "content": "The code is the source of truth, and these documents explain it. For users: `doc/src/users-guide` and `doc/src/developers-guide`. For contributors: `doc/project`, with `doc/project/design` for the architecture and `doc/project/rule` for the rules. Prefer them to old comments. The files named `__TODO` are old notes of the authors; do not describe their content as features. The folder `plan` holds plans, not the present state: do not document a plan as implemented behavior."
+    },
+    {
+      "content": "Do not document generated files: `*_m.h` and `*_m.cc` are generated from the `.msg` file of the same name. Describe the `.msg` file."
+    },
+    {
+      "content": "INET uses composition and NED interfaces. A compound module declares a submodule by an interface such as `ITcp` or `IMobility`, and the user selects the implementation with a `typename` parameter in the ini file. Show this mechanism where it applies, and name the default implementation. Many parts are optional project features that are listed in `.oppfeatures`; say so when a page is about an optional feature."
+    },
+    {
+      "content": "Name the real modules and classes, link to their source files, and show diagrams for module composition, packet flow and state machines. State a limit of a model when its NED comment or the documents name it. Do not claim conformance to a standard beyond what the NED comments and `doc/project/evidence` say."
+    }
+  ],
+  "pages": [
+    {
+      "title": "Overview",
+      "purpose": "Introduce the INET Framework: what it simulates, who uses it, how it relates to OMNeT++, the main model families, and where to start reading",
+      "page_notes": [
+        {
+          "content": "Sources: `README.md`, `doc/src/users-guide/ch-introduction.rst`, `doc/src/users-guide/ch-usage.rst`. Include a map that links each model family to its page in this wiki."
+        }
+      ]
+    },
+    {
+      "title": "Building, Features and First Simulation",
+      "purpose": "Explain how to install and build INET, how to switch project features on and off, and how to run and configure a first simulation",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": "Sources: `INSTALL.md`, `setenv`, `Makefile`, `.oppfeatures`, `bin/inet`. Take the required OMNeT++ version from the check in `src/inet/common/INETDefs.h`. Explain debug and release mode, and `opp_featuretool`."
+        },
+        {
+          "content": "For learning, point to `tutorials` (step by step), `showcases` (one effect, with a written page) and `examples` (minimal configurations of one feature area), and explain the difference."
+        }
+      ]
+    },
+    {
+      "title": "System Architecture",
+      "purpose": "Present the architecture of INET: the protocol layers, the orthogonal domains, the infrastructure, the direction of the dependencies, and the main design decisions with their reasons",
+      "page_notes": [
+        {
+          "content": "Sources: `doc/project/design/repository-layout.md`, `doc/project/design/decisions.md`, `doc/project/design/protocol-anatomy.md`. Protocols depend on the infrastructure, never the reverse."
+        }
+      ]
+    },
+    {
+      "title": "Network Nodes and Interfaces",
+      "purpose": "Explain how hosts, routers, switches and access points are composed from layers, and how NetworkInterface and InterfaceTable represent interfaces",
+      "parent": "System Architecture",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/node`, `src/inet/networklayer/common`, `doc/project/design/node-anatomy.md`. Show the inheritance chain `NodeBase`, `LinkLayerNodeBase`, `NetworkLayerNodeBase`, `TransportLayerNodeBase`, `ApplicationLayerNodeBase`, `StandardHost`. Cover `L3AddressResolver`."
+        }
+      ]
+    },
+    {
+      "title": "Module Communication",
+      "purpose": "Explain how modules communicate: MessageDispatcher and protocol registration, service primitives, request and indication tags, sockets, direct C++ interfaces, and signals",
+      "parent": "System Architecture",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/common/MessageDispatcher.ned`, `src/inet/common/IProtocolRegistrationListener.h`, `src/inet/common/socket`, `src/inet/common/Simsignals.h`, `doc/src/developers-guide/ch-sockets.rst`, `doc/src/developers-guide/ch-tags.rst`. Follow one UDP packet from the socket to the interface as the example."
+        }
+      ]
+    },
+    {
+      "title": "Packets and Chunks",
+      "purpose": "Explain the Packet and Chunk API: chunk types, immutability and sharing, front and back offsets, packet tags and region tags, serialization, fragmentation and reassembly",
+      "parent": "System Architecture",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/common/packet`, `doc/project/design/packet-anatomy.md`, `doc/src/developers-guide/ch-packets.rst`. Explain that a packet can hold its content as fields or as bytes, and that serializers convert between them."
+        }
+      ]
+    },
+    {
+      "title": "Packet Inspection, Filtering and PCAP",
+      "purpose": "Explain the tools that read a packet: PacketDissector, PacketPrinter, PacketFilter expressions, and the recording and reading of PCAP and PCAPng files",
+      "parent": "System Architecture",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/common/packet/dissector`, `src/inet/common/packet/printer`, `src/inet/common/packet/recorder`, `src/inet/common/packet/PacketFilter.h`, `doc/src/users-guide/ch-packetfilter.rst`, `showcases/general/pcaprecording`."
+        }
+      ]
+    },
+    {
+      "title": "Queueing Framework and Protocol Elements",
+      "purpose": "Explain the packet processing elements that compose into queues, traffic conditioners and protocols: sources, sinks, queues, classifiers, schedulers, gates, meters, markers and shapers",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/queueing`, `src/inet/protocolelement`, `doc/project/design/protocol-element-anatomy.md`, `doc/src/users-guide/ch-queueing.rst`, `tutorials/queueing`, `tutorials/protocol`."
+        },
+        {
+          "content": "Explain active and passive elements, push and pull, whole packets and packet streaming, and back pressure. Ethernet, TSN and DiffServ build on these elements; link to their pages."
+        }
+      ]
+    },
+    {
+      "title": "Link Layer",
+      "purpose": "Give an overview of the link layer: the structure of a network interface, encapsulation and LLC, MAC addresses, the available link protocols, and how to select one",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/linklayer/common`, `src/inet/linklayer/base`, `src/inet/linklayer/contract`, `src/inet/linklayer/ppp`, `src/inet/linklayer/ieee8022`, `src/inet/linklayer/loopback`, `src/inet/linklayer/tun`, `src/inet/linklayer/shortcut`. Cover PPP, loopback, TUN and the shortcut interface here, because they have no page of their own."
+        }
+      ]
+    },
+    {
+      "title": "Ethernet, Bridging and VLANs",
+      "purpose": "Explain the Ethernet models: full duplex and CSMA/CD MACs, the modular interface, switches, MAC forwarding tables, spanning tree, VLAN tagging, MACsec tags and 10BASE-T1S",
+      "parent": "Link Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/linklayer/ethernet`, `src/inet/physicallayer/wired/ethernet`, `src/inet/linklayer/ieee8021d`, `src/inet/linklayer/ieee8021q`, `src/inet/linklayer/vlan`, `src/inet/linklayer/ieee8021ae`, `src/inet/linklayer/virtual`, `src/inet/node/ethernet`. Compare `EthernetInterface` in `basic` with `LayeredEthernetInterface` in `modular`."
+        }
+      ]
+    },
+    {
+      "title": "Time-Sensitive Networking and Redundancy",
+      "purpose": "Explain the TSN models: time-aware and credit-based shaping, gate scheduling, frame preemption, per-stream filtering and policing, frame replication and elimination, cut-through switching, and MRP rings",
+      "parent": "Link Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/node/tsn`, `src/inet/linklayer/configurator`, `src/inet/protocolelement/redundancy`, `src/inet/linklayer/ieee8021r`, `src/inet/linklayer/mrp`, `showcases/tsn`, `doc/src/users-guide/ch-tsn.rst`."
+        },
+        {
+          "content": "Explain the gate schedule configurators, and that `Z3GateScheduleConfigurator` is an optional feature that needs the Z3 library. The NED package `ieee8021r` holds the redundancy tag of IEEE 802.1CB, not the fast roaming of IEEE 802.11r."
+        }
+      ]
+    },
+    {
+      "title": "Clocks and Time Synchronization",
+      "purpose": "Explain the clock models and time synchronization: oscillators with drift, settable clocks, clock servos, clock events, and gPTP",
+      "parent": "Link Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/clock`, `src/inet/linklayer/ieee8021as`, `doc/src/users-guide/ch-clock.rst`, `showcases/tsn/timesynchronization`, `examples/gptp`. Distinguish clock time from simulation time."
+        }
+      ]
+    },
+    {
+      "title": "IEEE 802.11 MAC and Management",
+      "purpose": "Explain the IEEE 802.11 model above the radio: DCF and HCF, EDCA, TXOP, block acknowledgment, aggregation, fragmentation, rate selection and control, protection, management and the MIB",
+      "parent": "Link Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/linklayer/ieee80211`, `doc/project/design/ieee80211-anatomy.md`, `doc/project/design/ieee80211-model-architecture.md`, `doc/src/users-guide/ch-80211.rst`. Follow one unicast data frame under DCF, and one QoS exchange with block acknowledgment. `Pcf`, `Hcca` and `Mcf` are placeholders: say that PCF, HCCA and the mesh coordination function are not implemented."
+        }
+      ]
+    },
+    {
+      "title": "Low-Power Wireless MACs",
+      "purpose": "Explain the MAC protocols for sensor networks: IEEE 802.15.4, B-MAC, L-MAC, X-MAC, and the simple CSMA/CA and acking MACs",
+      "parent": "Link Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/linklayer/ieee802154`, `src/inet/linklayer/bmac`, `src/inet/linklayer/lmac`, `src/inet/linklayer/xmac`, `src/inet/linklayer/csmaca`, `src/inet/linklayer/acking`, `doc/src/users-guide/ch-sensor-macs.rst`, `showcases/wireless/sensornetwork`."
+        }
+      ]
+    },
+    {
+      "title": "Wireless Physical Layer",
+      "purpose": "Explain the radio models and the transmission medium: transmitters, receivers, antennas, analog models, propagation, path loss, background noise, interference, error models and neighbor caches",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/physicallayer/wireless`, `doc/src/users-guide/ch-physicallayer.rst`, `doc/src/users-guide/ch-transmission-medium.rst`. Compare the unit disk, scalar and dimensional analog models by accuracy and cost."
+        },
+        {
+          "content": "Show how `RadioMedium` computes the reception of a transmission, step by step. Include the IEEE 802.11 radios with their error models, the IEEE 802.15.4 radios, and the APSK and bit-level models."
+        }
+      ]
+    },
+    {
+      "title": "Mobility, Environment and Power",
+      "purpose": "Explain the models that surround a wireless node: mobility models, physical objects, ground and obstacle loss, and energy consumption, generation and storage",
+      "parent": "Wireless Physical Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/mobility`, `src/inet/environment`, `src/inet/power`, `src/inet/common/geometry`, `doc/src/users-guide/ch-mobility.rst`, `doc/src/users-guide/ch-environment.rst`, `doc/src/users-guide/ch-power.rst`."
+        }
+      ]
+    },
+    {
+      "title": "Network Layer",
+      "purpose": "Give an overview of the network layer: the generic interfaces, L3Address, routing tables, the Netfilter hooks, and the alternatives to IP",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/networklayer/contract`, `src/inet/networklayer/common`, `src/inet/networklayer/nexthop`, `src/inet/networklayer/flooding`, `src/inet/networklayer/probabilistic`, `src/inet/networklayer/wiseroute`, `src/inet/networklayer/internetcloud`, `doc/src/developers-guide/ch-netfilter.rst`."
+        }
+      ]
+    },
+    {
+      "title": "IPv4 and IPv6",
+      "purpose": "Explain the IPv4 and IPv6 modules and their helper protocols: the forwarding path, fragmentation, ARP, Neighbor Discovery, ICMP, IGMP and MLD",
+      "parent": "Network Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/networklayer/ipv4`, `src/inet/networklayer/ipv6`, `src/inet/networklayer/icmpv6`, `src/inet/networklayer/arp`. Show the path of a received, a forwarded and a locally generated datagram, and where the IPv4 and IPv6 implementations differ."
+        }
+      ]
+    },
+    {
+      "title": "Network Configurators",
+      "purpose": "Explain automatic network configuration: address assignment, static routes and route optimization for IPv4 and IPv6, and the XML configuration",
+      "parent": "Network Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/networklayer/configurator`, `doc/src/users-guide/ch-network-autoconfig.rst`, `tutorials/configurator`. Cover `Ipv4NetworkConfigurator`, `Ipv6NetworkConfigurator`, the node configurators and `HostAutoConfigurator`. Describe the topology extraction and the shortest path search as part of the algorithm."
+        }
+      ]
+    },
+    {
+      "title": "Routing Protocols",
+      "purpose": "Explain the routing protocols: OSPFv2, OSPFv3, BGP-4, RIP, EIGRP, PIM, and the MANET protocols AODV, DSDV, DYMO and GPSR",
+      "parent": "Network Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/routing`, `src/inet/node`, `doc/src/users-guide/ch-routing.rst`, `doc/src/users-guide/ch-adhoc-routing.rst`, `tutorials/ospf`, `tutorials/bgp`, `tutorials/rip`. Give each protocol a short section with its modules, its tables, and how it installs routes."
+        }
+      ]
+    },
+    {
+      "title": "MPLS and Traffic Engineering",
+      "purpose": "Explain MPLS: label switching, the label tables and packet classification, label distribution with LDP, and traffic engineering with RSVP-TE and the link state database",
+      "parent": "Network Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/networklayer/mpls`, `src/inet/networklayer/ldp`, `src/inet/networklayer/rsvpte`, `src/inet/networklayer/ted`, `src/inet/node/mpls`, `doc/src/users-guide/ch-mpls.rst`, `examples/mpls`."
+        }
+      ]
+    },
+    {
+      "title": "DiffServ, IPsec and IP Mobility",
+      "purpose": "Explain three independent extensions of the network layer: Differentiated Services, IPsec, and Mobile IPv6 with Proxy Mobile IPv6 and IPv6 tunneling",
+      "parent": "Network Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/networklayer/diffserv`, `src/inet/networklayer/ipsec`, `src/inet/networklayer/mipv6`, `src/inet/networklayer/pmipv6`, `src/inet/networklayer/ipv6tunneling`, `doc/src/users-guide/ch-diffserv.rst`, `showcases/general/diffserv`, `examples/ipv6`. One section for each subject; they do not depend on each other."
+        }
+      ]
+    },
+    {
+      "title": "Transport Layer",
+      "purpose": "Give an overview of the transport layer and explain UDP, SCTP and RTP: ports and sockets, multicast reception, checksums, SCTP associations and streams, and RTP sessions",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/transportlayer/contract`, `src/inet/transportlayer/udp`, `src/inet/transportlayer/sctp`, `src/inet/transportlayer/rtp`, `doc/src/users-guide/ch-transport.rst`. TCP and QUIC have their own pages; link to them."
+        }
+      ]
+    },
+    {
+      "title": "TCP",
+      "purpose": "Explain the TCP model: connection state machine, send and receive queues, congestion control algorithms, loss detection and recovery, ECN, options, and the choice between the TCP modules",
+      "parent": "Transport Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/transportlayer/tcp`, `src/inet/transportlayer/tcp_common`, `src/inet/transportlayer/tcp_lwip`, `doc/project/evidence/model/tcp/state.md`, `doc/src/developers-guide/ch-tcp.rst`."
+        },
+        {
+          "content": "Explain the presets: `Tcp` takes its defaults from the RFCs, `LinuxTcp` uses the defaults of Linux, and `LegacyTcp` keeps the older defaults of INET. `TcpLwip` wraps the lwIP stack and is optional. The NSC based TCP is not part of this repository; do not document it."
+        }
+      ]
+    },
+    {
+      "title": "QUIC",
+      "purpose": "Explain the QUIC model: connections and their states, streams, packets and frames, flow control, loss recovery, congestion control and path MTU discovery",
+      "parent": "Transport Layer",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/transportlayer/quic`, `src/inet/applications/quicapp`, `showcases/quic`, `examples/quic`. The comment of `Quic.ned` lists the parts of the standard that are not implemented, such as encryption; include that list."
+        }
+      ]
+    },
+    {
+      "title": "Applications and Traffic Generation",
+      "purpose": "Explain the application models and how to generate traffic: UDP and TCP applications, composable sources and sinks, request and response, DHCP, ping, voice and video",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/applications`, `doc/src/users-guide/ch-apps.rst`, `doc/src/developers-guide/ch-apps.rst`. Compare the single-module applications, such as `UdpBasicApp`, with the ones composed of queueing elements, such as `UdpSourceApp`."
+        }
+      ]
+    },
+    {
+      "title": "Scenarios, Lifecycle and Emulation",
+      "purpose": "Explain how to change a running simulation and connect it to the real world: ScenarioManager scripts, starting and stopping nodes, real-time schedulers, external interfaces and external processes",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/common/scenario`, `src/inet/common/lifecycle`, `src/inet/common/scheduler`, `src/inet/emulation`, `doc/src/users-guide/ch-scenario-scripting.rst`, `doc/src/users-guide/ch-lifecycle.rst`, `doc/src/users-guide/ch-emulation.rst`, `showcases/emulation`."
+        }
+      ]
+    },
+    {
+      "title": "Visualization and Result Collection",
+      "purpose": "Explain how to observe a simulation: canvas and OSG visualizers, instrument figures, statistics from signals, result filters and recorders, and measurement of delay and throughput",
+      "page_notes": [
+        {
+          "content": "Sources: `src/inet/visualizer`, `src/inet/common/figures`, `src/inet/common/ResultFilters.h`, `src/inet/common/ResultRecorders.h`, `doc/src/users-guide/ch-visualization.rst`, `doc/src/users-guide/ch-collecting-results.rst`, `showcases/visualizer`, `showcases/measurement`."
+        }
+      ]
+    },
+    {
+      "title": "Testing and Baselines",
+      "purpose": "Explain the test categories, what each can and cannot prove, how to run them, and how to change recorded fingerprints and statistical baselines",
+      "page_notes": [
+        {
+          "content": "Sources: `tests`, `doc/project/design/test-anatomy.md`, `doc/project/rule/testing.md`, `doc/project/guide/run-the-gates.md`, `doc/project/guide/change-a-baseline.md`, `doc/src/developers-guide/ch-testing.rst`. The tests run with the external tool opp_repl through `inet.opp`. The fingerprints are in `tests/fingerprint/store.json`, not in CSV files."
+        },
+        {
+          "content": "A fingerprint shows that a run did not change; it does not show that the run is correct. Keep this distinction."
+        }
+      ]
+    },
+    {
+      "title": "Developing Models and Contributing",
+      "purpose": "Explain how to add or change a protocol model, the coding and naming rules, the project gates, and how a change is reviewed and landed",
+      "page_notes": [
+        {
+          "content": "Sources: `AGENTS.md`, `doc/project/README.md`, `doc/project/guide/contribute-a-change.md`, `doc/project/guide/add-a-protocol.md`, `doc/project/rule`, `doc/project/enforcement/README.md`, `doc/project/audit/seal-list.md`, `doc/src/developers-guide/ch-developing-models.rst`. Explain what a sealed path is."
+        }
+      ]
+    }
+  ]
+}
