@@ -36,7 +36,7 @@ cd $INET_ROOT/out/$DIRNAME
 perl -i -pe $REGEXPREPLACE s/##BUILDID##/$BUILDID/g src/inet/inet-index.ned
 
 # cleanup
-rm -rf _scripts plan doc/src doc/misc doc/project doc/whatsnew releng AGENTS.md .agent .windsurf .github .settings .gitattributes .gitignore .gitmodules .circleci .travis.yml .clang-format .clang-tidy .oppfeaturestate .nedexclusions
+rm -rf _scripts plan doc/src doc/misc doc/project doc/whatsnew releng AGENTS.md .agent .devin .windsurf .github .settings .gitattributes .gitignore .gitmodules .circleci .travis.yml .clang-format .clang-tidy .oppfeaturestate .nedexclusions
 mv .oppfeaturestate.default .oppfeaturestate
 mv .nedexclusions.default .nedexclusions
 mv .project.default .project
