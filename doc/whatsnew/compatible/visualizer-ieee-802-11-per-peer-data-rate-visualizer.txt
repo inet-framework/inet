@@ -1,0 +1,6 @@
+IEEE 802.11 per-peer data rate visualizer
+
+The new ~Ieee80211RateCanvasVisualizer displays the data rate a node is using
+towards each of its peers as a bar chart above the node. It is a configuration
+of ~StatisticCanvasVisualizer rather than new visualizer code, and is selected
+as the type of the statistic visualizer of the integrated visualizer.
