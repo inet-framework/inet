@@ -18127,8 +18127,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "2cea-3781",
-  "timestamp": 1796064837.778246,
+  "fingerprint": "6790-f65b",
+  "timestamp": 1796065912.2482388,
   "itervars": "$repetition==0"
  },
  {
@@ -18151,8 +18151,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "509e-1a6a",
-  "timestamp": 1796064837.7800891,
+  "fingerprint": "0b18-e1e6",
+  "timestamp": 1796065912.250071,
   "itervars": "$repetition==0"
  },
  {
@@ -18163,8 +18163,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "08a0-4005",
-  "timestamp": 1796064837.779161,
+  "fingerprint": "fb44-2149",
+  "timestamp": 1796065912.2491596,
   "itervars": "$repetition==0"
  },
  {
@@ -18247,8 +18247,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "f320-d31c",
-  "timestamp": 1796064837.7837343,
+  "fingerprint": "299a-7285",
+  "timestamp": 1796065912.2537932,
   "itervars": "$repetition==0"
  },
  {
@@ -18271,8 +18271,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "5f0e-09f8",
-  "timestamp": 1796064837.785543,
+  "fingerprint": "ae20-bc5f",
+  "timestamp": 1796065912.2556345,
   "itervars": "$repetition==0"
  },
  {
@@ -18283,8 +18283,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "79e9-2a49",
-  "timestamp": 1796064837.784625,
+  "fingerprint": "c04b-58fb",
+  "timestamp": 1796065912.2547185,
   "itervars": "$repetition==0"
  },
  {
