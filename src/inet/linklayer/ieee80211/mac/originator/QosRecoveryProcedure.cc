@@ -122,6 +122,13 @@ int QosRecoveryProcedure::getRetryCountOrZero(Packet *packet, const Ptr<const Ie
     return it == shortRetryCounter.end() ? 0 : it->second;
 }
 
+int QosRecoveryProcedure::getTotalRetryCount(const Ptr<const Ieee80211DataHeader>& header) const
+{
+    // EDCA counts RTS and DATA failures together for the protected MPDU.
+    auto it = shortRetryCounter.find(getRetryKey(header));
+    return it == shortRetryCounter.end() ? 0 : it->second;
+}
+
 bool QosRecoveryProcedure::isRtsFrameRetryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& protectedHeader)
 {
     return getRc(packet, protectedHeader, shortRetryCounter) >= shortRetryLimit;

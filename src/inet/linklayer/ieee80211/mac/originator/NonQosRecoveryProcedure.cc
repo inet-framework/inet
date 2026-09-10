@@ -203,6 +203,15 @@ int NonQosRecoveryProcedure::getShortRetryCount(Packet *packet, const Ptr<const 
     return getRc(packet, dataOrMgmtHeader, shortRetryCounter);
 }
 
+int NonQosRecoveryProcedure::getTotalRetryCount(const Ptr<const Ieee80211DataOrMgmtHeader>& header) const
+{
+    auto id = SequenceControlField(header->getSequenceNumber().get(), header->getFragmentNumber());
+    auto shortCounter = shortRetryCounter.find(id);
+    auto longCounter = longRetryCounter.find(id);
+    return (shortCounter == shortRetryCounter.end() ? 0 : shortCounter->second) +
+           (longCounter == longRetryCounter.end() ? 0 : longCounter->second);
+}
+
 int NonQosRecoveryProcedure::getLongRetryCount(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader)
 {
     return getRc(packet, dataOrMgmtHeader, longRetryCounter);
