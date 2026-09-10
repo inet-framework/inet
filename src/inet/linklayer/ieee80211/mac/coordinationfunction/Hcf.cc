@@ -1450,6 +1450,8 @@ void Hcf::handleInternalCollision(std::vector<Edcaf *> internallyCollidedEdcafs)
                                 queue->removePacket(source);
                                 take(source);
                                 edca->getLifetimeHandler()->forgetFrame(source->getId());
+                                if (dataAndMgmtRateControl)
+                                    dataAndMgmtRateControl->frameDroppedDueToInternalCollision(prepared->packet.get(), dataRecoveryProcedure->getTotalRetryCount(selected));
                                 dataRecoveryProcedure->retryLimitReached(source, selected);
                                 PacketDropDetails details;
                                 details.setReason(RETRY_LIMIT_REACHED);
@@ -1496,6 +1498,14 @@ void Hcf::handleInternalCollision(std::vector<Edcaf *> internallyCollidedEdcafs)
             throw cRuntimeError("Unknown frame");
         if (retryLimitReached) {
             EV_DETAIL << "The frame has reached its retry limit. Dropping it" << std::endl;
+            if (dataAndMgmtRateControl) {
+                int totalRetryCount;
+                if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(internallyCollidedHeader))
+                    totalRetryCount = dataRecoveryProcedure->getTotalRetryCount(dataHeader);
+                else
+                    totalRetryCount = edcaf->getMgmtAndNonQoSRecoveryProcedure()->getTotalRetryCount(internallyCollidedHeader);
+                dataAndMgmtRateControl->frameDroppedDueToInternalCollision(internallyCollidedFrame, totalRetryCount);
+            }
             if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(internallyCollidedHeader))
                 dataRecoveryProcedure->retryLimitReached(internallyCollidedFrame, dataHeader);
             else if (auto mgmtHeader = dynamicPtrCast<const Ieee80211MgmtHeader>(internallyCollidedHeader))
