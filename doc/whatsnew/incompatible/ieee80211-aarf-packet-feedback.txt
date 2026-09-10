@@ -1,0 +1,3 @@
+AARF now adapts from packet feedback
+
+Replace the AarfRateControl interval setting with packet-timer thresholds. Rate probing and fallback can change the results of AARF simulations. The migration guide describes how to configure the new timer.
