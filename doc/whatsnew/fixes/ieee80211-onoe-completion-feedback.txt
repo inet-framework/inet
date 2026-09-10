@@ -1,0 +1,3 @@
+Onoe accounts for completed Wi-Fi exchanges and RTS failures
+
+Onoe counts completed exchanges and includes RTS failures in the packet retry total. The automatic OFDM and ERP startup rate is capped at 36 Mbps. These changes can alter results in simulations using Onoe.
