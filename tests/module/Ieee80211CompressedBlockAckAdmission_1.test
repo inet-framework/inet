@@ -91,6 +91,10 @@ class AdmissionRateControl : public ModeSetListener, public IRateControl {
             scenario == 17 ? (slowAfterSecondData ? 6 : 24) : queries % 2 ? 24 : 6;
         return modeSet->getMode(Mbps(rate));
     }
+    const physicallayer::IIeee80211Mode *getRateForFrame(Packet *frame) override
+    {
+        return getRate(frame->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress());
+    }
     void frameTransmitted(Packet *packet, int, bool successful, bool) override {
         if (!successful && dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>()))
             failedDataFeedback++;
