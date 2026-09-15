@@ -226,6 +226,7 @@ for (bool response : {false, true}) {
 }
 for (int bits : {0, 63, 65}) {
     auto ba = makeShared<Ieee80211CompressedBlockAck>();
+    ba->setDurationField(SIMTIME_ZERO);
     ba->setBlockAckBitmap(bits == 0 ? BitVector() : BitVector(0u, bits));
     requireWriteFailure(ba, "Compressed Block Ack bitmap must contain 64 bits");
 }
