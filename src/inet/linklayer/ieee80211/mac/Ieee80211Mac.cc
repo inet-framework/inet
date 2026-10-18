@@ -156,6 +156,9 @@ void Ieee80211Mac::prepareLocalCapabilities()
     localHtCapabilities.maxAmpduLengthExponent = mib->par("htMaxAmpduLengthExponent");
     if (localHtCapabilities.maxAmpduLengthExponent < 0 || localHtCapabilities.maxAmpduLengthExponent > 3)
         throw cRuntimeError("htMaxAmpduLengthExponent must be between 0 and 3");
+    localHtCapabilities.minimumMpduStartSpacing = mib->par("htMinimumMpduStartSpacing");
+    if (localHtCapabilities.minimumMpduStartSpacing < 0 || localHtCapabilities.minimumMpduStartSpacing > 7)
+        throw cRuntimeError("htMinimumMpduStartSpacing must be between 0 and 7");
 
     mib->installLocalHtCapabilities(localHtCapabilities, true);
 }

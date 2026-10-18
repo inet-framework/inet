@@ -32,6 +32,18 @@ class TestInitializationObserver : public cSimpleModule
   protected:
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
 
+    void checkReceiverLimits(ieee80211::Ieee80211Mib *apMib, ieee80211::Ieee80211Mib *staMib)
+    {
+        const auto& ap = *apMib->findPeerHtState(staMib->address)->negotiatedCapabilities;
+        const auto& sta = *staMib->findPeerHtState(apMib->address)->negotiatedCapabilities;
+        ASSERT(ap.localTxPeerRx.receiverMinimumMpduStartSpacing == 1);
+        ASSERT(ap.localRxPeerTx.receiverMinimumMpduStartSpacing == 7);
+        ASSERT(sta.localTxPeerRx.receiverMinimumMpduStartSpacing == 7);
+        ASSERT(sta.localRxPeerTx.receiverMinimumMpduStartSpacing == 1);
+        ASSERT(ap.localTxPeerRx.receiverMaxAmpduLengthExponent == 1);
+        ASSERT(sta.localTxPeerRx.receiverMaxAmpduLengthExponent == 3);
+    }
+
     void checkLegacyStations(bool associated)
     {
         for (const char *name : {"^.legacyFirst.wlan[0].mib", "^.legacySecond.wlan[0].mib"}) {
@@ -100,6 +112,7 @@ class TestInitializationObserver : public cSimpleModule
                 ASSERT(staMib->findPeerHtState(apMib->address) != nullptr);
                 ASSERT(apMib->getHtOperation().primaryChannel == 6);
                 ASSERT(staMib->getHtOperation().primaryChannel == 6);
+                checkReceiverLimits(apMib, staMib);
                 std::cout << "Simplified STA HT peer state remains ready at last initialization stage.\n";
                 scheduleAt(SimTime(1500, SIMTIME_NS), new cMessage("checkShutdown"));
                 scheduleAt(SimTime(2500, SIMTIME_NS), new cMessage("checkShutdownRestart"));
@@ -132,6 +145,7 @@ class TestInitializationObserver : public cSimpleModule
             ASSERT(apMib->getBssAccessPointData().stations.at(staMib->address) == ieee80211::Ieee80211Mib::ASSOCIATED);
             ASSERT(apMib->findPeerHtState(staMib->address) != nullptr);
             ASSERT(staMib->findPeerHtState(apMib->address) != nullptr);
+            checkReceiverLimits(apMib, staMib);
             std::cout << "Simplified STA association and HT peer state restored after shutdown restart.\n";
         }
         else if (!strcmp(message->getName(), "checkResolvableCrash")) {
@@ -147,6 +161,7 @@ class TestInitializationObserver : public cSimpleModule
             ASSERT(apMib->getBssAccessPointData().stations.at(staMib->address) == ieee80211::Ieee80211Mib::ASSOCIATED);
             ASSERT(apMib->findPeerHtState(staMib->address) != nullptr);
             ASSERT(staMib->findPeerHtState(apMib->address) != nullptr);
+            checkReceiverLimits(apMib, staMib);
             std::cout << "Simplified STA association and HT peer state restored after crash restart.\n";
         }
         else if (!strcmp(message->getName(), "prepareMissingApCrash")) {
@@ -263,6 +278,10 @@ record-scalar-results = false
 *.legacy*.wlan[0].bitrate = 54Mbps
 *.legacy*.wlan[0].mgmt.accessPointAddress = "02:00:00:00:00:01"
 **.wlan[0].opMode = "n(mixed-2.4Ghz)"
+*.ap.wlan[0].mib.htMinimumMpduStartSpacing = 7
+*.sta.wlan[0].mib.htMinimumMpduStartSpacing = 1
+*.ap.wlan[0].mib.htMaxAmpduLengthExponent = 3
+*.sta.wlan[0].mib.htMaxAmpduLengthExponent = 1
 **.hasStatus = true
 **.scenarioManager.script = xmldoc("scenario.xml")
 **.wlan[0].bitrate = 65Mbps
