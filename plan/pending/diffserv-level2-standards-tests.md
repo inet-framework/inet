@@ -1,6 +1,6 @@
 # DiffServ level 2 — catalogs, feature map, checks and tests for RFC 2474 and its family
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-diffserv-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-diffserv-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-diffserv-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-diffserv-level2`.
 
 The sixth pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**, for DiffServ: slices of RFC 2474, RFC 2475, RFC 2597, RFC 3246, RFC 2697, RFC 2698 and RFC 3260. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
 
@@ -16,9 +16,9 @@ Commit group: `diffserv-standards-tests`. Gates before the last commit: `check-l
 4. [x] **Step 4, the feature map** — `protocol/diffserv/features.md` (`DIFFSERV-F-*`). With step 3 in one commit. 23 features: 17 mandatory, 4 optional and 2 unstated; each entry is in exactly one feature. Three documents write no keyword, so the "only path" reason decides the level of the classifier, the marker and the two meters.
 5. [x] **Step 5, the checks** — `protocol/diffserv/checks.md` and its `checks/*.md`, with the closing list. 8 checks in 4 files; 90 statements are in a check, and the other 126 in the closing list, in 4 groups. The mockup is H1 – R – H2 on point-to-point links, with a traffic conditioner of R for the packets from H1.
 6. [x] **Step 6, the tests** — `tests/protocol/diffserv/`, with a helper header that reads the DS field from the octets of the IPv4 header. 8 tests for the 8 checks; first full run 8 PASS. Mutations of the expected algorithms (a smaller CBS of the srTCM, a smaller PBS of the trTCM, the second meter in Color-Blind mode) make the meter tests fail at the expected observations.
-7. [ ] **Steps 7 to 9, and the ledger** — `model/diffserv/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
-8. [ ] **Notes** — `model/diffserv/notes.md`.
-9. [ ] Gates, then move this plan to `plan/done/`.
+7. [x] **Steps 7 to 9, and the ledger** — `model/diffserv/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. The run of record, at `89911e2d14`: 8 tests, 8 PASS. No gap of the model at level 2. The ledger places 216 statements: 58 selected, 32 covered, 87 later, 39 no check, none owed. The matrix: 12 `confirmed`, 2 `partial`, 8 `unverified`, 1 `out of claim` (RFC 3260 §7). Level 2 reached for the normal path.
+8. [x] **Notes** — `model/diffserv/notes.md`, and two shared tooling quirks in `ipv4/notes.md`: the IPv4 header needs a computed checksum to serialize, and a helper with the name of a step of the tester hides the step.
+9. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/diffserv-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
