@@ -8,7 +8,9 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalogs of the in-scope sections, the feature map, the checks and the tests, and part 1 of the claims again, because the model no longer has payload type 10. The row of payload type 10 stays in the in-scope set, as a feature that the model does not claim. The checks get their payload from payload type 32, the one payload format of the model: the rules of the header, SR, RR, SDES and BYE do not depend on the payload format.
+
+The level 2 pass applies the toolset rule of the guide inside the in-scope sections. A rule that a check shows by configuration and observation of one session between two end systems is level 2. A rule that needs a lost, duplicated, reordered or crafted packet, or an SSRC collision, is level 3. A rule of a timer, of a value over many runs, such as a random initial value, or of a long stream, such as a sequence number wrap, is level 4. A rule of mixers, translators, several sources, encryption or a header extension is level 5.
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
@@ -65,8 +67,8 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 3550 | July 2003, Draft Standard at publication, Internet Standard now; §5, §6.1, §6.4, §6.5 (at least §6.5.1), §6.6 | none yet; level 2 writes `standard/rfc3550/catalog.md` |
-| RFC 3551 | July 2003, Draft Standard at publication, Internet Standard now; §6, the payload type 10 row | none yet; level 2 writes `standard/rfc3551/catalog.md` |
+| RFC 3550 | July 2003, Draft Standard at publication, Internet Standard now; §5, §6.1, §6.4, §6.5 (at least §6.5.1), §6.6 | [`standard/rfc3550/catalog.md`](../../standard/rfc3550/catalog.md) |
+| RFC 3551 | July 2003, Draft Standard at publication, Internet Standard now; §6, the payload type 10 row | [`standard/rfc3551/catalog.md`](../../standard/rfc3551/catalog.md) |
 
 Out of scope, with the reason:
 

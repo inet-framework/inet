@@ -12,9 +12,9 @@ Commit group: `rtp-standards-tests`. Gates before the last commit: `check-links.
 
 1. [x] **Plan** — this file.
 2. [x] **Part 1 again** — `model/rtp/conformance.md`: the claims of the model at `3e51de989f`, after the removal of payload type 10. Eight claims: RFC 1889 and RFC 1890 for the protocol and the profile, RFC 2250 four times for payload type 32, RFC 3550 once in a comment. The level 1 read had missed four of them, in the profile comments and its README.
-3. [ ] **Step 2, the standards map** — `protocol/rtp/standards.md`: target level 2.
-4. [ ] **Step 3, the catalogs** — `standard/rfc3550/catalog.md` and `standard/rfc3551/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines.
-5. [ ] **Step 4, the feature map** — `protocol/rtp/features.md` (`RTP-F-*`). With step 3 in one commit.
+3. [x] **Step 2, the standards map** — `protocol/rtp/standards.md`: target level 2, the payload of the checks, and the toolset rule inside the in-scope sections.
+4. [x] **Step 3, the catalogs** — `standard/rfc3550/catalog.md` and `standard/rfc3551/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines. 269 entries of RFC 3550 in 13 areas, and 12 of RFC 3551.
+5. [x] **Step 4, the feature map** — `protocol/rtp/features.md` (`RTP-F-*`). With step 3 in one commit. 21 features, 17 mandatory and 4 optional; each entry is in exactly one feature. Payload type 10 is a feature of its own, which the model does not claim.
 6. [ ] **Step 5, the checks** — `protocol/rtp/checks.md` and its `checks/*.md`, with the closing list.
 7. [ ] **Step 6, the tests** — `tests/protocol/rtp/`.
 8. [ ] **Steps 7 to 9, and the ledger** — `model/rtp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
@@ -26,3 +26,5 @@ Working scripts: `audit/rtp-level2/` in `inet-master` (outside git), with a `REA
 ## Decisions and facts found on the way
 
 - **The worktree takes the build of the DiffServ pass.** All passes of wave 2 start at `3e51de989f`, so the `src/` trees are the same, and `/var/tmp/claude-wave2/clone-build.sh` gives this worktree that build.
+- **The model runs, with a frame list in the test.** The test writes the frame list of payload type 32 into its work folder; the frame list must begin on its first line, because the sender reads the frame rate from it and a blank first line gives a frame rate of garbage and a stop of the run. The receiver needs `outputFileName` and the profile `autoOutputFileNames`.
+- **The exploration showed four candidates before any check.** In the SR, the RTP timestamp lacks the random offset of the data timestamps (`RtpSenderInfo.cc:87`). In the report block, the fraction lost of the first interval counts from a highest sequence number of 0, the jitter stays 0 until the receiver learns the clock rate from two SRs, and LSR and DLSR stay 0 after an SR.
