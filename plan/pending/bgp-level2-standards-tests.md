@@ -11,9 +11,9 @@ Commit group: `bgp-standards-tests`. Gates before the last commit: `check-links.
 ## Steps
 
 1. [x] **Plan** — this file.
-2. [ ] **Step 2, the standards map** — `protocol/bgp/standards.md`: target level 2, and the corrected in-scope set of RFC 4271 §5 (item 4 of the wave plan).
-3. [ ] **Step 3, the catalogs** — `standard/rfc4271/catalog.md`, `standard/rfc4760/catalog.md`, `standard/rfc5492/catalog.md`, `standard/rfc6793/catalog.md` and `standard/rfc8212/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines.
-4. [ ] **Step 4, the feature map** — `protocol/bgp/features.md` (`BGP-F-*`). With step 3 in one commit.
+2. [x] **Step 2, the standards map** — `protocol/bgp/standards.md`: target level 2, and the corrected in-scope set of RFC 4271 §5 (item 4 of the wave plan): NEXT_HOP, LOCAL_PREF and ATOMIC_AGGREGATE are in; MULTI_EXIT_DISC and AGGREGATOR go to level 5, with the aggregation of §9.2.2.2; the timers of §9.2.1 go to level 4.
+3. [x] **Step 3, the catalogs** — `standard/rfc4271/catalog.md`, `standard/rfc4760/catalog.md`, `standard/rfc5492/catalog.md`, `standard/rfc6793/catalog.md` and `standard/rfc8212/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines. 521 entries of RFC 4271 in 32 areas, 64 of RFC 4760, 36 of RFC 5492, 40 of RFC 6793 and 3 of RFC 8212.
+4. [x] **Step 4, the feature map** — `protocol/bgp/features.md` (`BGP-F-*`). With step 3 in one commit. 27 features, 25 mandatory and 2 optional (the optional path attributes, and the optional session attributes of the Finite State Machine); each entry is in exactly one feature.
 5. [ ] **Step 5, the checks** — `protocol/bgp/checks.md` and its `checks/*.md`, with the closing list.
 6. [ ] **Step 6, the tests** — `tests/protocol/bgp/`, with a helper header that reads the BGP messages from the payload of the TCP segments.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/bgp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
@@ -25,3 +25,5 @@ Working scripts: `audit/bgp-level2/` in `inet-master` (outside git), with a `REA
 ## Decisions and facts found on the way
 
 - **The worktree takes the build of the OSPF pass.** All passes of wave 2 start at `3e51de989f`, so the `src/` trees are the same, and `/var/tmp/claude-wave2/clone-build.sh` gives this worktree that build.
+- **The quote checker accepts the straight double quotes of the source inside a quote.** RFC 4271 puts terms in double quotes ("timer", "version error"), and the checker of the earlier passes split a quote at every double quote, so two drafts cut their quotes short. A fragment now runs to the quote mark that its reference follows.
+- **The exploration reads the BGP messages from the TCP payload** (`mkexplore.py`, never committed). The payload of a segment ends at the length that the IP header gives: the declared Ethernet FCS after it has no serializer, and a filter that throws is a non-match. The exploration showed, before any check: OPEN messages with no Optional Parameters, a BGP Identifier that is the address of the connection and so differs between the sessions of one router, the NEXT_HOP 0.0.0.0 for a network that a router originates, also toward an external peer, LOCAL_PREF only toward the internal peer, and the AS_PATH prepended only toward external peers.

@@ -8,14 +8,16 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalogs of the in-scope sections, the feature map, the checks and the tests. It corrects the in-scope set of RFC 4271 §5: the level 1 map left out "the optional path attributes of §5.1.3 to §5.1.6", but §5.1.3 is NEXT_HOP, a well-known mandatory attribute, §5.1.5 is LOCAL_PREF, which a speaker must include in every UPDATE message to an internal peer, and §5.1.6 is ATOMIC_AGGREGATE, a well-known discretionary attribute. The two optional attributes are MULTI_EXIT_DISC, §5.1.4, and AGGREGATOR, §5.1.7; they go to level 5. Inside §9, the two timers of §9.2.1 go to level 4, as the row of level 4 already says, and the aggregation of §9.2.2.2, an optional mechanism, goes to level 5.
+
+The level 2 pass applies the toolset rule of the guide inside the in-scope sections, because RFC 4271 puts the normal exchange, the errors and the timers side by side in the Finite State Machine of §8. A rule that a check shows by configuration and observation alone is level 2. A rule that needs a malformed or unexpected message, a connection that fails, or a peer that stops, is level 3. A rule of a timer is level 4: the ConnectRetryTimer, the HoldTimer and the KeepaliveTimer of §8 and §10.
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
-| level 2, Core | RFC 4271 §3 to §5 (excluding the optional path attributes of §5), §6.8, §8 and §9; RFC 4760; RFC 5492; RFC 6793; RFC 8212 | the normal session: the Finite State Machine, the OPEN/UPDATE/KEEPALIVE exchange, connection collision, the decision and update-send process, the multiprotocol and capability negotiation the model uses for IPv6, and two still-current updates that change the normal exchange itself: the four-octet AS number capability and the default route-propagation policy of an EBGP session |
+| level 2, Core | RFC 4271 §3, §4.1 to §4.4, §5 with §5.1.1 to §5.1.3, §5.1.5 and §5.1.6, §6.8, §8, and §9 except §9.2.1 and §9.2.2.2; RFC 4760; RFC 5492; RFC 6793 §3 and §4; RFC 8212 §3 | the normal session: the Finite State Machine, the OPEN/UPDATE/KEEPALIVE exchange, connection collision, the decision and update-send process, the multiprotocol and capability negotiation the model uses for IPv6, and two still-current updates that change the normal exchange itself: the four-octet AS number capability and the default route-propagation policy of an EBGP session |
 | level 3, Edge | RFC 4271 §6 (Error Handling, NOTIFICATION); RFC 6608; RFC 7606; RFC 7607; RFC 9072; RFC 9774 | the base document reports every session-ending fault with a NOTIFICATION message; these five updates add subcodes, revise the error handling of the UPDATE message, proscribe AS 0, extend the OPEN message length encoding for a long optional-parameter list, and forbid the AS_SET and AS_CONFED_SET segment types — none of them appears on the normal path |
 | level 4, Dynamics | RFC 4271 §8 timer events (ConnectRetryTimer, HoldTimer, KeepaliveTimer) and §9.2.1 (MinASOriginationIntervalTimer, MinRouteAdvertisementIntervalTimer); RFC 9687 | every BGP timer, including the two damping timers of the base document and the newest addition, a sender-side hold timer |
-| level 5, Complete | RFC 4724; RFC 8654; RFC 6286; RFC 1997; RFC 7911; RFC 4456; RFC 5065 (AS confederations) | optional capabilities and attributes: graceful restart, larger messages, the AS-wide identifier relaxation, communities, multiple paths, route reflection, and confederations |
+| level 5, Complete | RFC 4271 §5.1.4 (MULTI_EXIT_DISC), §5.1.7 (AGGREGATOR) and §9.2.2.2 (aggregation); RFC 4724; RFC 8654; RFC 6286; RFC 1997; RFC 7911; RFC 4456; RFC 5065 (AS confederations) | optional capabilities and attributes: the two optional attributes and the aggregation of the base document, graceful restart, larger messages, the AS-wide identifier relaxation, communities, multiple paths, route reflection, and confederations |
 
 What a pass actually reached is not recorded here. It is in [`model/bgp/coverage.md`](../../model/bgp/coverage.md#achieved-level).
 
@@ -71,11 +73,11 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 4271 | January 2006, Draft Standard; §3 to §5 excluding the optional path attributes of §5.1.3 to §5.1.6, §6.8, §8, §9 | none yet; level 2 writes `standard/rfc4271/catalog.md` |
-| RFC 4760 | January 2007, Draft Standard; in full | none yet; level 2 writes `standard/rfc4760/catalog.md` |
-| RFC 5492 | February 2009, Draft Standard; in full | none yet; level 2 writes `standard/rfc5492/catalog.md` |
-| RFC 6793 | December 2012, Proposed Standard; §3 and §4 | none yet; level 2 writes `standard/rfc6793/catalog.md` |
-| RFC 8212 | July 2017, Proposed Standard; §3 | none yet; level 2 writes `standard/rfc8212/catalog.md` |
+| RFC 4271 | January 2006, Draft Standard; §3, §4.1 to §4.4, §5 with §5.1.1 to §5.1.3, §5.1.5 and §5.1.6, §6.8, §8, and §9 except §9.2.1 and §9.2.2.2 | [`standard/rfc4271/catalog.md`](../../standard/rfc4271/catalog.md) |
+| RFC 4760 | January 2007, Draft Standard; in full | [`standard/rfc4760/catalog.md`](../../standard/rfc4760/catalog.md) |
+| RFC 5492 | February 2009, Draft Standard; in full | [`standard/rfc5492/catalog.md`](../../standard/rfc5492/catalog.md) |
+| RFC 6793 | December 2012, Proposed Standard; §3 and §4 | [`standard/rfc6793/catalog.md`](../../standard/rfc6793/catalog.md) |
+| RFC 8212 | July 2017, Proposed Standard; §3 | [`standard/rfc8212/catalog.md`](../../standard/rfc8212/catalog.md) |
 
 Out of scope, with the reason:
 
