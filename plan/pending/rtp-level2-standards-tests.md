@@ -1,6 +1,6 @@
 # RTP level 2 — catalogs, feature map, checks and tests for RFC 3550 and RFC 3551
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-rtp-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-rtp-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-rtp-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-rtp-level2`.
 
 The seventh pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**, for RTP and RTCP: RFC 3550 §5, §6.1, §6.4 to §6.6, and the row of payload type 10 of RFC 3551 §6. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass writes part 1 again first, because `8f1c13d673` removed the payload type 10 modules and the README lines that part 1 cites (item 3 of the wave plan).
 
@@ -19,7 +19,7 @@ Commit group: `rtp-standards-tests`. Gates before the last commit: `check-links.
 7. [x] **Step 6, the tests** — `tests/protocol/rtp/`: six tests, one for each check, with the helper header `RtpChecks.h`. The first run: 4 PASS and 2 FAIL, both on defects; no test declares an expected result.
 8. [x] **Steps 7 to 9, and the ledger** — `model/rtp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run at `72530ca9d1`: 4 PASS, 2 FAIL, three gaps, all defects. Level 2 is reached for the normal path, with no statement owed; the matrix has 8 `confirmed`, 6 `partial`, 6 `unverified` and 1 `out of claim`, and no `defect` row.
 9. [x] **Notes** — `model/rtp/notes.md`: the model, scenario and tooling quirks, and the follow-ups. Two tooling quirks apply to every protocol, so `ipv4/notes.md` gets them: the IPv4 layer emits no send signal, and a helper type with the name of an INET class hides it.
-10. [ ] Gates, then move this plan to `plan/done/`.
+10. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/rtp-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
