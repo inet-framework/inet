@@ -132,6 +132,10 @@ The first false assertion stops the check, so every later observation of that ch
 
 The start phases of the nodes are random by default. A timer defect can then fall between two events of the scenario and escape a window. RIP looked at its timeout only when it sent, and the two routers started 1.3 s apart, so a 6 s window passed. Fix the start instants in the scenario, so that the instant under test falls between the node's own events.
 
+### The tester sees only the packet signals of the protocol layers
+
+The tester subscribes to `packetSentToLower`, `packetReceivedFromLower` and the other packet signals of the protocol layers and the queueing elements, not to `packetSent` or `packetReceived` of an application. A step on the signal of an application never matches, and its deadline is the only report. Observe a datagram of an application where the transport layer sends it down, for example at the UDP module. The AODV pass found it; see [`aodv/notes.md`](../aodv/notes.md#the-tester-sees-no-signal-of-an-application).
+
 ### A module class in a test header needs the global namespace
 
 `opp_test` puts the NED of a test into a namespace of its own. A module class of a test header (for example, a management module that sets a variable of the model) therefore needs `@class(::inet::protocoltest::Name)`, with the leading `::`. The ND pass found it.
