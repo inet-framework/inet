@@ -1,6 +1,6 @@
 # SCTP level 2 — catalog, feature map, checks and tests for RFC 9260
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-sctp-level2`, from `master` at `3e51de989f`, the base of the IPv6 tunnel pass. Worktree: `/home/levy/workspace/inet-standards-tests-sctp-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-sctp-level2`, from `master` at `3e51de989f`, the base of the IPv6 tunnel pass. Worktree: `/home/levy/workspace/inet-standards-tests-sctp-level2`.
 
 The second pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
 
@@ -18,7 +18,7 @@ Commit group: `sctp-standards-tests`. Gates before the last commit: `check-links
 6. [x] **Step 6, the tests** — `tests/protocol/sctp/Rfc9260*.test` and the helper header `SctpChecks.h`. 23 tests for the 20 checks. First full run: 18 PASS, 2 FAIL declared expected (unimplemented features), 3 FAIL (defects).
 7. [x] **Steps 7 to 9, and the ledger** — `model/sctp/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. Run at `1698afdcd0`: 23 tests, 18 PASS, 5 FAIL, 2 of them declared expected. Five gaps: three defects and two unimplemented features. Level 2 is reached for the normal path; 15 statements are owed. The matrix holds 6 `confirmed`, 12 `partial`, 8 `unverified` and 1 `defect`.
 8. [x] **Notes** — `model/sctp/notes.md`, and three shared quirks in `ipv4/notes.md`: collect every violation, then judge; `on()` matches whole path components; a function of `%global` hides a helper with the same name.
-9. [ ] Gates, then move this plan to `plan/done/`.
+9. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/sctp-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
