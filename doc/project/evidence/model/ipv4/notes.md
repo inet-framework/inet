@@ -144,6 +144,22 @@ The start phases of the nodes are random by default. A timer defect can then fal
 
 A temporary test that prints every message of the protocol at the named MACs, with its fields, shows the cause of a failure faster than a debugger. It found the configurator trap of the ND pass and the cause of every gap of the ND, IGMP and MLD passes. Name it `ZzExplore.test`, keep its generator outside git, and never commit it.
 
+### A guard for every packet fires before the step that reports the first one
+
+A check often reports the values of the first packet in a `.once` step with assertions, and checks every later packet in a `never` guard. A guard that starts before the step sees the first packet too, and fails first with "forbidden event occurred" and no value. Start the guard after the step. See [`ipv6tunnel/notes.md`](../ipv6tunnel/notes.md#a-guard-that-starts-first-fires-before-the-step-can-report-a-value).
+
+### A frame with an ICMP error also holds the headers of the packet in error
+
+An ICMP error message carries the start of the packet in error, with its transport header. A filter on a UDP port alone also picks the ICMP message about a datagram of that port. Ask for the port and for no ICMP header. See [`ipv6tunnel/notes.md`](../ipv6tunnel/notes.md#a-frame-with-an-icmpv6-error-also-holds-a-udp-header).
+
+### Open a slice for its headers, never for a length
+
+A first fragment carries a slice of the packet. To see the headers at the start of the slice, a helper opens it; but the slice then shows the whole packet, and a length that counts the opened chunks is too large. Count lengths with the slices closed. See [`ipv6tunnel/notes.md`](../ipv6tunnel/notes.md#read-lengths-with-the-slices-closed).
+
+### A model that loops at one instant fills the disk
+
+A loop of the model at one simulation instant never reaches `sim-time-limit`, and with the normal log it writes gigabytes. Where the model can loop, give the test `cpu-time-limit` and `cmdenv-express-mode = true`; the verdict line still appears, because the tester prints it with `std::cout`. See [`ipv6tunnel/notes.md`](../ipv6tunnel/notes.md#express-mode-and-a-cpu-limit-in-every-test).
+
 ## Follow-ups, in the order I would do them
 
 1. **Report the four robustness gaps to the model.** The unknown-ICMP-type crash first, then the checksum `&&`, the missing version check, and the missing source validation. Each is a few lines in `Ipv4.cc` or `Icmp.cc`; none belongs in this branch (the tests measure the model as it is).

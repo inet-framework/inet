@@ -17,7 +17,7 @@ Commit group: `ipv6tunnel-standards-tests`. Gates before the last commit: `check
 5. [x] **Step 5, the checks** — `protocol/ipv6tunnel/checks.md` and `protocol/ipv6tunnel/checks/*.md`, with the closing list of the statements without a check. 18 checks in 5 files; 161 statements are in a check, and the other 43 are in the closing list, in 9 groups of what a check would need.
 6. [x] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`. 23 tests for the 18 checks. First full run: 14 PASS, 4 FAIL declared expected (unimplemented features), 5 FAIL.
 7. [x] **Steps 7 to 9, and the ledger** — `model/ipv6tunnel/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. Run at `c257a399d8`: 23 tests, 14 PASS, 9 FAIL, 4 of them declared expected. Eight gaps: three defects and five unimplemented features. Level 2 is reached; 2 statements are owed. The matrix holds 7 `confirmed`, 4 `partial`, 3 `defect`, 3 `unverified`, 1 `declined` and 1 `out of claim`.
-8. [ ] **Notes** — `model/ipv6tunnel/notes.md`.
+8. [x] **Notes** — `model/ipv6tunnel/notes.md`: the model quirks, the scenario and tooling traps, and the follow-ups with every gap by number (1 to 8); four tooling quirks that any protocol can meet also have a short entry in `ipv4/notes.md#tooling-quirks`.
 9. [ ] Gates, then move this plan to `plan/done/`.
 
 Working scripts: `audit/ipv6tunnel-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
