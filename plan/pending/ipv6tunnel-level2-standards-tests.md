@@ -1,8 +1,8 @@
 # IPv6 tunnel level 2 — catalog, feature map, checks and tests for RFC 2473
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-ipv6tunnel-level2`, from `master` at `3e51de989f` (`origin/master` `a40c4ffcdc` and the wave 2 plan). Worktree: `/home/levy/workspace/inet-standards-tests-ipv6tunnel-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-ipv6tunnel-level2`, from `master` at `3e51de989f` (`origin/master` `a40c4ffcdc` and the wave 2 plan). Worktree: `/home/levy/workspace/inet-standards-tests-ipv6tunnel-level2`.
 
-The first pass of wave 2 ([`standards-tests-wave2.md`](standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
+The first pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
 
 The user's decision of 2026-10-29: the pass writes the tests and repairs nothing. A test of a feature that the model does not implement declares `%# expected-result: FAIL`; a test that fails on a defect declares nothing.
 
@@ -18,7 +18,7 @@ Commit group: `ipv6tunnel-standards-tests`. Gates before the last commit: `check
 6. [x] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`. 23 tests for the 18 checks. First full run: 14 PASS, 4 FAIL declared expected (unimplemented features), 5 FAIL.
 7. [x] **Steps 7 to 9, and the ledger** — `model/ipv6tunnel/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. Run at `c257a399d8`: 23 tests, 14 PASS, 9 FAIL, 4 of them declared expected. Eight gaps: three defects and five unimplemented features. Level 2 is reached; 2 statements are owed. The matrix holds 7 `confirmed`, 4 `partial`, 3 `defect`, 3 `unverified`, 1 `declined` and 1 `out of claim`.
 8. [x] **Notes** — `model/ipv6tunnel/notes.md`: the model quirks, the scenario and tooling traps, and the follow-ups with every gap by number (1 to 8); four tooling quirks that any protocol can meet also have a short entry in `ipv4/notes.md#tooling-quirks`.
-9. [ ] Gates, then move this plan to `plan/done/`.
+9. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/ipv6tunnel-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
@@ -41,7 +41,7 @@ Working scripts: `audit/ipv6tunnel-level2/` in `inet-master` (outside git), with
 - **A crash is a defect, also where an unimplemented feature waits behind it.** Three tests stop at the entry point when an ICMPv6 error about a tunnel packet arrives (gap 3). The error dispatch exists and stops the run, so the failure is a defect, and the tests declare nothing. Behind it, the tunnel MTU after a Packet Too Big (gap 4) and the relay of the error (gap 5) have no code; after a repair of gap 3, those three tests declare `%# expected-result: FAIL` until the two features exist.
 - **The defaults that the model writes pass, a configuration that it lacks fails.** The Traffic Class and the Flow Label of the tunnel header are 0, the defaults of §6.4 and §6.5, so their check passes. A check that needs a configured tunnel hop limit, a configured encapsulation limit or a refused configuration cannot set it: the tunnel interface has the parameters `source`, `destination` and `mtu` only. Those four tests declare the failure expected, as unimplemented features.
 - **The claim of the matrix follows the stated limit of the model**: the NED says "tunnels IPv6 traffic in IPv6", so IPv4 original packets are `out of claim`, and the IPv4 rules are in the closing list with `no check`. Every other feature is claimed through RFC 2473.
-- **The `defect` of the matrix is not the `defect` class.** The encapsulation limit has no code (an unimplemented feature in `results.md`), and still is `partial` in the matrix, because its rule (e), no option without a configured limit, passes.
+- **A feature without code can be `partial` in the matrix.** The encapsulation limit has no code (an unimplemented feature in `results.md`), and still is `partial` in the matrix, because its rule (e), no option without a configured limit, passes. In the same way, the `defect` of the matrix means a claimed mandatory feature without support, whatever the class of its failures.
 - **One cited line of part 1 moved**: `5ac997f379` added two lines to `Ipv6RoutingTable.cc`, so the comment on RFC 2473 is at line 411. The other nine citations hold.
 - **The run was repeated after a correction of three test descriptions.** The first ledger run named the error path "through the tunnel interface"; the log shows that the indication goes back into the IPv6 layer by the node dispatchers. The correction went into the test commit, which changed the tree of `tests/protocol`, so the suite ran again on the clean tree, with the same verdicts.
 
