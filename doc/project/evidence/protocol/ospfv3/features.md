@@ -260,4 +260,4 @@ RFC 5340 writes its rules with the capital keywords of RFC 2119, but it keeps ma
 
 ## Coverage of the catalog entries
 
-Every one of the 501 entries of the catalog is in exactly one feature above, as core or as supporting.' + (' The RFC 2328 entries that a feature names are those of the procedures that RFC 5340 keeps.' if proto == 'ospfv3' else '') + '
+Every one of the 501 entries of the catalog is in exactly one feature above, as core or as supporting. The RFC 2328 entries that a feature names are those of the procedures that RFC 5340 keeps.
