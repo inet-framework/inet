@@ -1,14 +1,21 @@
 # OSPFv2 — model claims
 
-> **Kind:** report · **Status:** snapshot 2026-09-23 · **Seal:** none · **Owns:** — · **Stands on:** [standards.md](../../protocol/ospfv2/standards.md), [coverage.md](coverage.md)
+> **Kind:** report · **Status:** snapshot 2026-10-29 · **Seal:** none · **Owns:** — · **Stands on:** [standards.md](../../protocol/ospfv2/standards.md), [coverage.md](coverage.md)
 
-Step 8 artifact of the standards test workflow, part 1 only. A level 1 pass records what the model intends: which standards it claims to implement, mapped onto the standards map. Part 2, the conformance matrix, needs the feature map and the verdicts of a level 2 pass.
+Step 8 artifact of the standards test workflow. Part 1 records what the model intends: which standards it claims to implement, mapped onto the standards map. Part 2, the conformance matrix, compares the claim with the support of each feature that the level 2 run measured.
 
-Read record — no build, no run:
+Run record of the level 2 pass:
 
-- Date: 2026-09-23
-- INET: branch `topic/standards-tests-wave0`, commit `e360ca980e`, tree clean
-- Trees: src `16dc528e10`, tests/protocol `6f0a6bdb05`
+- Date: 2026-10-29 13:12 +0100
+- INET: branch `topic/standards-tests-ospfv2-ospfv3-level2`, commit `a2b1a6d5af`, tree clean
+- Trees: src `23691e83dc`, tests/protocol `8e9520b46e`
+- OMNeT++: 6.4.0, commit `cf58891643` (`omnetpp-6.x`)
+- Build: debug, the build of the IPv6 tunnel pass, cloned; the src trees are the same
+- Compiler: Ubuntu clang version 23.0.0 (++20260325083105+68994554ea12-1~exp1~20260325203127.404)
+- Platform: Ubuntu 26.04.1 LTS, Linux 7.0.0-38-generic x86_64
+- Command: `opp_run_protocol_tests -p inet -m debug -w '^tests/protocol/ospfv2$'`
+
+The claims of part 1 were read on 2026-09-23 at `e360ca980e`, src `16dc528e10`, in the level 1 pass. The level 2 pass checked each cited line again at the commit of its run: every cited line holds the same text, and the grep finds the same 22 lines that cite RFC 2328.
 
 ## Part 1 — the claims
 
@@ -52,3 +59,45 @@ For the level 2 pass, four facts from the code (the guide permits this look to d
 2. LSA checksum validation is the same kind of stub, in four places, one per LSA class in scope and out of scope alike: `RouterLsa::validateLSChecksum`, `NetworkLsa::validateLSChecksum`, `SummaryLsa::validateLSChecksum`, and `AsExternalLsa::validateLSChecksum` all "return true" with the comment "not implemented" (`Lsa.h:83,99,121,143`). `LinkStateUpdateHandler.h:31` has the same stub at the handler level. The Router-LSA and Network-LSA classes are in the level-2 slice's flooding procedure (RFC 2328 §13), so a check that floods an LSA with a wrong checksum and expects it discarded meets a claimed behavior with a placeholder result: a defect.
 3. The Database Description exchange still uses the "master"/"slave" names RFC 2328 uses (`Ospfv2Neighbor.h:61-62`, `Ospfv2Neighbor.cc:216`, `DatabaseDescriptionHandler.cc:54,85,112,114,121,123,144,164,221`). RFC 9454 renames these to "Leader"/"Follower" without changing the operation ([`standards.md`](../../protocol/ospfv2/standards.md#document-list)); this is a naming gap for the model's documentation, not a defect, and a level 2 check may use either name for the same relationship.
 4. The `RFC1583Compatible` parameter (`Ospfv2ConfigReader.cc:73-74`) is read from the XML configuration and forwarded to `Ospfv2Router::setRFC1583Compatibility`, and `Ospfv2Router.cc:910,1008` branch on it inside the AS-external route preference calculation (RFC 2328 §16.4). The flag itself is implemented; only its two citations are wrong or stale. Since §16.4 is out of the level-2 slice ([`standards.md`](../../protocol/ospfv2/standards.md#target-level)), a check of this flag is level 5 work, not level 2.
+
+## Part 2 — the conformance matrix
+
+The matrix of [the guide](../../../guide/derive-tests-from-a-standard.md#step-8--extract-the-model-claims-and-cross-check-conformancemd), feature by feature. A feature is claimed when the claims of part 1 cover its governing document, and no stated limit of the model leaves it out. The model claims RFC 2328 clause by clause in its source comments, and its module claims OSPF version 2 as a whole (`Ospfv2.ned:14`, `ch-routing.rst:107`). No stated limit leaves a feature of this pass out, so every feature is in the claim. The support comes from the ledger, [`coverage.md`](coverage.md#feature-support), of the run of 2026-10-29 13:12 +0100 at `a2b1a6d5af`.
+
+| Feature | Level | Claimed | Support | Verdict |
+| --- | --- | --- | --- | --- |
+| [OSPFV2-F-PACKET-HEADER](../../protocol/ospfv2/features.md#ospfv2-f-packet-header) | mandatory | yes | supported | `confirmed` |
+| [OSPFV2-F-ENCAPSULATION](../../protocol/ospfv2/features.md#ospfv2-f-encapsulation) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-RECEIVE-CHECKS](../../protocol/ospfv2/features.md#ospfv2-f-receive-checks) | mandatory | yes | untested | `unverified` |
+| [OSPFV2-F-AUTHENTICATION](../../protocol/ospfv2/features.md#ospfv2-f-authentication) | mandatory | yes | untested | `unverified` |
+| [OSPFV2-F-HELLO-PROTOCOL](../../protocol/ospfv2/features.md#ospfv2-f-hello-protocol) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-HELLO-RECEIPT](../../protocol/ospfv2/features.md#ospfv2-f-hello-receipt) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-INTERFACE-STATE-MACHINE](../../protocol/ospfv2/features.md#ospfv2-f-interface-state-machine) | mandatory | yes | supported | `confirmed` |
+| [OSPFV2-F-DR-ELECTION](../../protocol/ospfv2/features.md#ospfv2-f-dr-election) | mandatory | yes | supported | `confirmed` |
+| [OSPFV2-F-NEIGHBOR-STATE-MACHINE](../../protocol/ospfv2/features.md#ospfv2-f-neighbor-state-machine) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-ADJACENCY-DECISION](../../protocol/ospfv2/features.md#ospfv2-f-adjacency-decision) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-DATABASE-EXCHANGE](../../protocol/ospfv2/features.md#ospfv2-f-database-exchange) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-LINK-STATE-REQUEST](../../protocol/ospfv2/features.md#ospfv2-f-link-state-request) | mandatory | yes | supported | `confirmed` |
+| [OSPFV2-F-LSA-HEADER](../../protocol/ospfv2/features.md#ospfv2-f-lsa-header) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-LSA-CHECKSUM](../../protocol/ospfv2/features.md#ospfv2-f-lsa-checksum) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-OPTIONS](../../protocol/ospfv2/features.md#ospfv2-f-options) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-DATABASE](../../protocol/ospfv2/features.md#ospfv2-f-database) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-LSA-ORIGINATION](../../protocol/ospfv2/features.md#ospfv2-f-lsa-origination) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-ROUTER-LSA](../../protocol/ospfv2/features.md#ospfv2-f-router-lsa) | mandatory | yes | supported | `confirmed` |
+| [OSPFV2-F-NETWORK-LSA](../../protocol/ospfv2/features.md#ospfv2-f-network-lsa) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-FLOODING-RECEIPT](../../protocol/ospfv2/features.md#ospfv2-f-flooding-receipt) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-LSA-COMPARISON](../../protocol/ospfv2/features.md#ospfv2-f-lsa-comparison) | mandatory | yes | untested | `unverified` |
+| [OSPFV2-F-FLOODING-SEND](../../protocol/ospfv2/features.md#ospfv2-f-flooding-send) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-SELF-ORIGINATED](../../protocol/ospfv2/features.md#ospfv2-f-self-originated) | mandatory | yes | untested | `unverified` |
+| [OSPFV2-F-ACKNOWLEDGEMENT](../../protocol/ospfv2/features.md#ospfv2-f-acknowledgement) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-RETRANSMISSION](../../protocol/ospfv2/features.md#ospfv2-f-retransmission) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-SHORTEST-PATH](../../protocol/ospfv2/features.md#ospfv2-f-shortest-path) | mandatory | yes | partial | `partial` |
+| [OSPFV2-F-NBMA-AND-POINT-TO-MULTIPOINT](../../protocol/ospfv2/features.md#ospfv2-f-nbma-and-point-to-multipoint) | mandatory | yes | not supported | `defect` |
+| [OSPFV2-F-VIRTUAL-LINKS](../../protocol/ospfv2/features.md#ospfv2-f-virtual-links) | mandatory | yes | untested | `unverified` |
+| [OSPFV2-F-AREAS-AND-EXTERNAL-ROUTES](../../protocol/ospfv2/features.md#ospfv2-f-areas-and-external-routes) | mandatory | yes | untested | `unverified` |
+
+29 features: 17 `partial`, 6 `unverified`, 5 `confirmed`, 1 `defect`.
+
+- **The `defect` row is OSPFV2-F-NBMA-AND-POINT-TO-MULTIPOINT**, a mandatory feature that the model claims and does not support: a flooding on an NBMA or Point-to-MultiPoint network stops the run ([gap 9](results.md#gap-9-defect--an-nbma-or-point-to-multipoint-network-stops-the-run) of [`results.md`](results.md#the-model-gaps)). The word `defect` of this matrix means a claimed mandatory feature without support, whatever the class of its failures.
+- **The `partial` rows**: 7 of them failed a core statement: OSPFV2-F-ENCAPSULATION, OSPFV2-F-HELLO-PROTOCOL, OSPFV2-F-NEIGHBOR-STATE-MACHINE, OSPFV2-F-ADJACENCY-DECISION, OSPFV2-F-LSA-CHECKSUM, OSPFV2-F-LSA-ORIGINATION, OSPFV2-F-FLOODING-SEND. The others failed nothing: some of their core statements need level 3 or 4, or are owed.
+- **The `unverified` rows are mandatory features whose core rules all need a fault, a timer or a mechanism of level 5**: they wait for the levels 3, 4 and 5.

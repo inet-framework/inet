@@ -1,14 +1,21 @@
 # OSPFv3 — model claims
 
-> **Kind:** report · **Status:** snapshot 2026-09-23 · **Seal:** none · **Owns:** — · **Stands on:** [standards.md](../../protocol/ospfv3/standards.md), [coverage.md](coverage.md)
+> **Kind:** report · **Status:** snapshot 2026-10-29 · **Seal:** none · **Owns:** — · **Stands on:** [standards.md](../../protocol/ospfv3/standards.md), [coverage.md](coverage.md)
 
-Step 8 artifact of the standards test workflow, part 1 only. A level 1 pass records what the model intends: which standards it claims to implement, mapped onto the standards map. Part 2, the conformance matrix, needs the feature map and the verdicts of a level 2 pass.
+Step 8 artifact of the standards test workflow. Part 1 records what the model intends: which standards it claims to implement, mapped onto the standards map. Part 2, the conformance matrix, compares the claim with the support of each feature that the level 2 run measured.
 
-Read record — no build, no run:
+Run record of the level 2 pass:
 
-- Date: 2026-09-23
-- INET: branch `topic/standards-tests-wave0`, commit `e360ca980e`, tree clean
-- Trees: src `16dc528e10`, tests/protocol `6f0a6bdb05`
+- Date: 2026-10-29 13:12 +0100
+- INET: branch `topic/standards-tests-ospfv2-ospfv3-level2`, commit `a2b1a6d5af`, tree clean
+- Trees: src `23691e83dc`, tests/protocol `8e9520b46e`
+- OMNeT++: 6.4.0, commit `cf58891643` (`omnetpp-6.x`)
+- Build: debug, the build of the IPv6 tunnel pass, cloned; the src trees are the same
+- Compiler: Ubuntu clang version 23.0.0 (++20260325083105+68994554ea12-1~exp1~20260325203127.404)
+- Platform: Ubuntu 26.04.1 LTS, Linux 7.0.0-38-generic x86_64
+- Command: `opp_run_protocol_tests -p inet -m debug -w '^tests/protocol/ospfv3$'`
+
+The claims of part 1 were read on 2026-09-23 at `e360ca980e`, src `16dc528e10`, in the level 1 pass. The level 2 pass checked each cited line again at the commit of its run. Two kinds of place moved: `5ac997f379` added two lines near the top of `Ospfv3Process.cc`, so its cited lines are now 2 lines later; and `9bc2f3d958` moved the release notes of 4.7.x out of `WHATSNEW`, so the entry on OSPFv3 is now at lines 2292 and 2293. The tables and the facts below give the new lines. The grep finds the same 25 lines that cite RFC 5340.
 
 ## Part 1 — the claims
 
@@ -32,9 +39,9 @@ Every place in the model that names a standard of the OSPFv3 family, found with 
 | RFC 2328 §10.6 | [`process/Ospfv3Area.cc:145`](../../../../../src/inet/routing/ospfv3/process/Ospfv3Area.cc) | A comment above `findLSA` explains why every LSA type is searched, citing the Database Description request-list rule of "RFC 2328 Section 10.6". |
 | RFC 5340 Appendix A.4.1 (URL) | [`process/Ospfv3Area.cc:1421`](../../../../../src/inet/routing/ospfv3/process/Ospfv3Area.cc) | A TODO that links `https://tools.ietf.org/html/rfc5340#appendix-A.4.1` for the address-prefix word-alignment rule. |
 | RFC 5340 | [`neighbor/Ospfv3Neighbor.cc:275,429,446`](../../../../../src/inet/routing/ospfv3/neighbor/Ospfv3Neighbor.cc) | Three comments: the header Packet Length field, "LSA order within a Link State Update is not significant (RFC 5340...)", and the LSA-count field. |
-| RFC 5340 §2.5 | [`process/Ospfv3Process.cc:769`](../../../../../src/inet/routing/ospfv3/process/Ospfv3Process.cc) | "RFC 5340 2.5 checksum over the IPv6 pseudo-header + packet, which needs the addresses known". |
+| RFC 5340 §2.5 | [`process/Ospfv3Process.cc:771`](../../../../../src/inet/routing/ospfv3/process/Ospfv3Process.cc) | "RFC 5340 2.5 checksum over the IPv6 pseudo-header + packet, which needs the addresses known". |
 
-`ch-routing.rst` and the other `doc/src/users-guide/*.rst` chapters do not name OSPFv3 directly; grepping them for `RFC ?[0-9]{3,4}` finds no OSPFv3-specific line, and `WHATSNEW` records only the historical fact that "a new OSPF protocol implementation has been added which implements version 3" (`WHATSNEW:2622`), naming no RFC number.
+`ch-routing.rst` and the other `doc/src/users-guide/*.rst` chapters do not name OSPFv3 directly; grepping them for `RFC ?[0-9]{3,4}` finds no OSPFv3-specific line, and `WHATSNEW` records only the historical fact that "a new OSPF protocol implementation has been added which implements version 3" (`WHATSNEW:2292-2293`), naming no RFC number.
 
 Mapped onto the standards map, [`standards.md`](../../protocol/ospfv3/standards.md#document-list):
 
@@ -51,6 +58,41 @@ For the level 2 pass, five facts from the code (the guide permits this look to d
 
 1. LSA checksum validation is a stub that always accepts, in every LSA class: `validateLSChecksum` "return true" with the comment "not implemented", eight times, one per LSA type (`process/Ospfv3Lsa.h:67,81,95,109,123,137,151,165`). Router-LSA, Network-LSA, Link-LSA and Intra-Area-Prefix-LSA are in the level-2 slice's flooding procedure (RFC 5340 §4.5); a check that floods one of these with a wrong checksum and expects it discarded meets a claimed behavior with a placeholder result: a defect, by the same reasoning [`ospfv2/conformance.md`](../ospfv2/conformance.md#part-1--the-claims) records for OSPFv2.
 2. The Database Description exchange uses "master"/"slave" (`Ospfv3Neighbor::MASTER`, `Ospfv3Neighbor::SLAVE` and their uses in [`interface/Ospfv3Interface.cc:614,621,653,682,684,692,694,719,720,749`](../../../../../src/inet/routing/ospfv3/interface/Ospfv3Interface.cc)), the same naming RFC 9454 replaces with "Leader"/"Follower" without changing the operation. A naming gap for the model's documentation, not a defect.
-3. `Ospfv3Process.cc:427` reads "multiarea configuration is not supported" directly above a loop, `Ospfv3Process.cc:428-437`, that iterates every `<Area>` element the XML configuration lists and adds each one to the instance. The comment and the code disagree; a level 2 or later pass should treat the comment as stale rather than as a scope statement, since the loop is not gated on a single-area check anywhere nearby.
-4. Two named gaps sit inside the routing-table calculation, and both are outside the level-2 slice already: step 4, rechecking transit areas' summary-LSAs, is commented out (`Ospfv3Process.cc:951-961`, "this part of protocol is not supported yet"), and step 5, calculating AS external and NSSA routes, is commented out too (`Ospfv3Process.cc:963-964`, same wording, with the call to `calculateASExternalRoutes(...)` itself inside the comment). Step 3, `calculateInterAreaRoutes` for the backbone or a single non-backbone area (`Ospfv3Process.cc:938-949`), is **not** commented out and does run; only the transit-area recheck (step 4) and the external/NSSA step (step 5) are stubbed. Both stubbed steps belong to RFC 5340 §4.8.4 and §4.8.5, already out of the level-2 slice by [`standards.md`](../../protocol/ospfv3/standards.md#target-level).
+3. `Ospfv3Process.cc:429` reads "multiarea configuration is not supported" directly above a loop, `Ospfv3Process.cc:430-439`, that iterates every `<Area>` element the XML configuration lists and adds each one to the instance. The comment and the code disagree; a level 2 or later pass should treat the comment as stale rather than as a scope statement, since the loop is not gated on a single-area check anywhere nearby.
+4. Two named gaps sit inside the routing-table calculation, and both are outside the level-2 slice already: step 4, rechecking transit areas' summary-LSAs, is commented out (`Ospfv3Process.cc:953-963`, "this part of protocol is not supported yet"), and step 5, calculating AS external and NSSA routes, is commented out too (`Ospfv3Process.cc:965-966`, same wording, with the call to `calculateASExternalRoutes(...)` itself inside the comment). Step 3, `calculateInterAreaRoutes` for the backbone or a single non-backbone area (`Ospfv3Process.cc:940-951`), is **not** commented out and does run; only the transit-area recheck (step 4) and the external/NSSA step (step 5) are stubbed. Both stubbed steps belong to RFC 5340 §4.8.4 and §4.8.5, already out of the level-2 slice by [`standards.md`](../../protocol/ospfv3/standards.md#target-level).
 5. The NSSA area type is structurally present — `enum Ospfv3AreaType { NORMAL, STUB, TOTALLY_STUBBY, NSSA, NSSA_TOTALLY_STUB }` (`process/Ospfv3Area.h:19-25`), an `NSSA_LSA` function code (`Ospfv3Packet.msg:110`) and an `nBit` field on the wire (`Ospfv3Packet.msg:46`) — but the Type-7-to-Type-5 translation this area type depends on is exactly the stubbed external-route step of fact 4. The area type is a claim (code exists: the enum, the wire bit, the LSA type) whose dependency is unimplemented; a level 5 pass should read this as a defect in the NSSA feature, not as "NSSA not claimed."
+
+## Part 2 — the conformance matrix
+
+The matrix of [the guide](../../../guide/derive-tests-from-a-standard.md#step-8--extract-the-model-claims-and-cross-check-conformancemd), feature by feature. A feature is claimed when the claims of part 1 cover its governing document, and no stated limit of the model leaves it out. The model claims RFC 5340 appendix clause by appendix clause in its source comments, and the two clauses of RFC 2328 that it reuses; its module claims OSPFv3 as a whole (`Ospfv3.ned:13-14`). No stated limit leaves a feature of this pass out: the comment "multiarea configuration is not supported" (`Ospfv3Process.cc:429`) is stale, as part 1 says, and several areas are outside level 2. So every feature is in the claim. The support comes from the ledger, [`coverage.md`](coverage.md#feature-support), of the run of 2026-10-29 13:12 +0100 at `a2b1a6d5af`.
+
+| Feature | Level | Claimed | Support | Verdict |
+| --- | --- | --- | --- | --- |
+| [OSPFV3-F-PACKET-HEADER](../../protocol/ospfv3/features.md#ospfv3-f-packet-header) | mandatory | yes | supported | `confirmed` |
+| [OSPFV3-F-ENCAPSULATION](../../protocol/ospfv3/features.md#ospfv3-f-encapsulation) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-RECEIVE-CHECKS](../../protocol/ospfv3/features.md#ospfv3-f-receive-checks) | mandatory | yes | untested | `unverified` |
+| [OSPFV3-F-IPSEC-AUTHENTICATION](../../protocol/ospfv3/features.md#ospfv3-f-ipsec-authentication) | mandatory | yes | untested | `unverified` |
+| [OSPFV3-F-HELLO-PROTOCOL](../../protocol/ospfv3/features.md#ospfv3-f-hello-protocol) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-INTERFACE-STATE-AND-DR-ELECTION](../../protocol/ospfv3/features.md#ospfv3-f-interface-state-and-dr-election) | mandatory | yes | supported | `confirmed` |
+| [OSPFV3-F-NEIGHBOR-AND-ADJACENCY](../../protocol/ospfv3/features.md#ospfv3-f-neighbor-and-adjacency) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-DATABASE-EXCHANGE](../../protocol/ospfv3/features.md#ospfv3-f-database-exchange) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-OPTIONS](../../protocol/ospfv3/features.md#ospfv3-f-options) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-LSA-HEADER](../../protocol/ospfv3/features.md#ospfv3-f-lsa-header) | mandatory | yes | supported | `confirmed` |
+| [OSPFV3-F-FLOODING-SCOPE](../../protocol/ospfv3/features.md#ospfv3-f-flooding-scope) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-LSA-ORIGINATION](../../protocol/ospfv3/features.md#ospfv3-f-lsa-origination) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-ROUTER-LSA](../../protocol/ospfv3/features.md#ospfv3-f-router-lsa) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-NETWORK-LSA](../../protocol/ospfv3/features.md#ospfv3-f-network-lsa) | mandatory | yes | supported | `confirmed` |
+| [OSPFV3-F-LINK-LSA](../../protocol/ospfv3/features.md#ospfv3-f-link-lsa) | mandatory | yes | supported | `confirmed` |
+| [OSPFV3-F-PREFIX-REPRESENTATION](../../protocol/ospfv3/features.md#ospfv3-f-prefix-representation) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-INTRA-AREA-PREFIX-LSA](../../protocol/ospfv3/features.md#ospfv3-f-intra-area-prefix-lsa) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-FLOODING](../../protocol/ospfv3/features.md#ospfv3-f-flooding) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-SHORTEST-PATH](../../protocol/ospfv3/features.md#ospfv3-f-shortest-path) | mandatory | yes | partial | `partial` |
+| [OSPFV3-F-VIRTUAL-LINKS](../../protocol/ospfv3/features.md#ospfv3-f-virtual-links) | mandatory | yes | untested | `unverified` |
+| [OSPFV3-F-AREAS-AND-EXTERNAL-ROUTES](../../protocol/ospfv3/features.md#ospfv3-f-areas-and-external-routes) | mandatory | yes | untested | `unverified` |
+
+21 features: 12 `partial`, 5 `confirmed`, 4 `unverified`.
+
+- **No row is `defect`**: every claimed mandatory feature has support for at least one core statement.
+- **The `partial` rows**: 9 of them failed a core statement: OSPFV3-F-ENCAPSULATION, OSPFV3-F-NEIGHBOR-AND-ADJACENCY, OSPFV3-F-DATABASE-EXCHANGE, OSPFV3-F-OPTIONS, OSPFV3-F-LSA-ORIGINATION, OSPFV3-F-ROUTER-LSA, OSPFV3-F-PREFIX-REPRESENTATION, OSPFV3-F-INTRA-AREA-PREFIX-LSA, OSPFV3-F-FLOODING. The others failed nothing: some of their core statements need level 3 or 4.
+- **The `unverified` rows are mandatory features whose core rules all need a fault or a mechanism of level 5**: they wait for the levels 3 and 5.
+- **A point-to-point network stops every run of the model** ([gap 1](results.md#gap-1-defect--a-point-to-point-network-stops-the-run)): only the check of the point-to-point network has one, so the other checks have verdicts.
