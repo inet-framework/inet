@@ -8,11 +8,13 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalogs of the in-scope sections, the feature map, the checks and the tests. It corrects the in-scope set of RFC 3561: the level 1 map left out §6.2, but §6.2 gives the rules by which a node creates and updates a route table entry and keeps its precursor list, and §6.5 to §6.7 apply them to each RREQ and RREP that a node receives. The introduction of §6 is in too.
+
+The level 2 pass applies the toolset rule of the guide inside the in-scope sections. A rule that a check shows by configuration, observation and the movement of a node alone is level 2: a node that moves out of the range of its neighbor breaks a link in the normal operation of an ad hoc network. A rule that needs a crafted or changed message, or a node that stops or restarts, is level 3. A rule of a timer, a rate limit or the jitter of RFC 5148 is level 4.
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
-| level 2, Core | RFC 3561 §5 (message formats), §6.1, §6.3 to §6.7, §6.11 | the normal reactive exchange: a node originates a route request, an intermediate or the destination node generates a route reply, sequence numbers stay fresh, and a broken link produces a route error |
+| level 2, Core | RFC 3561 §5 (message formats), §6 with §6.1 to §6.7, §6.11 | the normal reactive exchange: a node originates a route request, an intermediate or the destination node generates a route reply, sequence numbers stay fresh, and a broken link produces a route error |
 | level 3, Edge | nothing new | §6.4 and §6.5 hold the request-validation and duplicate-suppression rules; §6.8 governs operation over a link that works in one direction only, which is a fault case on top of the normal exchange |
 | level 4, Dynamics | nothing new | §6.9 and §6.10 hold the periodic hello message and the local-connectivity check it supports; §6.3 holds the expanding-ring search backoff; RFC 5148 governs the jitter the standard applies to periodic and forwarded messages |
 | level 5, Complete | RFC 3561 §6.12, §6.13, §6.14, §7, §8 | local repair is a path the standard itself marks optional; actions after reboot is a full restart scenario; multiple interfaces, subnet aggregation and interaction with a wired network are each a separate mode of operation |
@@ -51,8 +53,8 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 3561 | July 2003, Experimental; §5, §6.1, §6.3 to §6.7, §6.11 | none yet; level 2 writes `standard/rfc3561/catalog.md` |
-| RFC 5148 | February 2008, Informational; §5 | none yet; level 2 writes `standard/rfc5148/catalog.md` |
+| RFC 3561 | July 2003, Experimental; §5, §6 with §6.1 to §6.7, §6.11 | [`standard/rfc3561/catalog.md`](../../standard/rfc3561/catalog.md) |
+| RFC 5148 | February 2008, Informational; §5 | [`standard/rfc5148/catalog.md`](../../standard/rfc5148/catalog.md) |
 
 Out of scope, with the reason:
 

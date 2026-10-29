@@ -11,9 +11,9 @@ Commit group: `aodv-standards-tests`. Gates before the last commit: `check-links
 ## Steps
 
 1. [x] **Plan** — this file.
-2. [ ] **Step 2, the standards map** — `protocol/aodv/standards.md`: target level 2, and the corrected in-scope set: §6.2, the route table entries and the precursor lists, is in, because §6.5 to §6.7 update a route table entry by its rules.
-3. [ ] **Step 3, the catalogs** — `standard/rfc3561/catalog.md` and `standard/rfc5148/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines.
-4. [ ] **Step 4, the feature map** — `protocol/aodv/features.md` (`AODV-F-*`). With step 3 in one commit.
+2. [x] **Step 2, the standards map** — `protocol/aodv/standards.md`: target level 2, and the corrected in-scope set: §6.2, the route table entries and the precursor lists, is in, because §6.5 to §6.7 update a route table entry by its rules.
+3. [x] **Step 3, the catalogs** — `standard/rfc3561/catalog.md` and `standard/rfc5148/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines. 198 entries of RFC 3561 in 14 areas, and 48 of RFC 5148 in 5 areas.
+4. [x] **Step 4, the feature map** — `protocol/aodv/features.md` (`AODV-F-*`). With step 3 in one commit. 24 features: 17 mandatory, 6 optional and 1 unstated (the reply of an intermediate node); each entry is in exactly one feature. RFC 3561 writes few keywords, so the "only path" reason decides most levels, and the expanding ring search takes the "should" of the sentence that governs it.
 5. [ ] **Step 5, the checks** — `protocol/aodv/checks.md` and its `checks/*.md`, with the closing list.
 6. [ ] **Step 6, the tests** — `tests/protocol/aodv/`, with a wireless mockup.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/aodv/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
