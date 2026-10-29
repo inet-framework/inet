@@ -1,0 +1,204 @@
+%description:
+
+The expanding ring search.
+
+Checks RFC3561-DISS-1, DISS-2, DISS-4 and DISS-5 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/aodv/checks/discovery.md#the-expanding-ring-search; the program
+steps below map onto its expected observations. Mockup mapping: the nodes A to D, and E where it
+is present, are the modules of the same names, with the addresses 10.0.0.1 to 10.0.0.5 on wlan0.
+The radio range is 250 m and the nodes are 200 m apart, so the links are A-B, B-C and C-D, and
+B-E. The link layer acknowledges each unicast frame and reports a frame without acknowledgment as
+a link break. The application of A sends a UDP datagram every second from 1 second on, to D
+unless the check names another destination or interval; the last step judges on the first
+datagram that A gives to UDP after the end of the procedure.
+
+%includes:
+#include "ProtocolTest.h"
+#include "AodvChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the nodes of the mockup, in the order of the collectors
+static const char *NODE[] = { "A", "B", "C", "D", "E" };
+static const char *ADDR[] = { "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5" };
+static const uint32_t BCAST = 0xffffffff;
+static double now() { return simTime().dbl(); }
+static int indexOf(uint32_t a) { for (int k = 0; k < 5; k++) if (ip(ADDR[k]) == a) return k; return -1; }
+static std::string nameOf(uint32_t a) { int k = indexOf(a); return k >= 0 ? std::string(NODE[k]) : addr(a); }
+static bool isNeighbor(int a, int b)
+{
+    static const int N[5][5] = { { 0, 1, 0, 0, 0 }, { 1, 0, 1, 0, 1 }, { 0, 1, 0, 1, 0 }, { 0, 0, 1, 0, 0 }, { 0, 1, 0, 0, 0 } };
+    return a >= 0 && b >= 0 && a < 5 && b < 5 && N[a][b];
+}
+static std::string at(const AodvMsg& m) { return std::string(NODE[m.sender]) + " at " + num(m.time) + " s"; }
+static bool feed(const Packet *p, int k)
+{
+    if (!feedAodv(p, k))
+        recordData(p, std::string(NODE[k]) + " sent");
+    return false;
+}
+// the datagrams that an application sends: the time and the name, by place
+static std::map<std::string, std::vector<std::pair<double, std::string>>>& app() { static std::map<std::string, std::vector<std::pair<double, std::string>>> a; return a; }
+static bool isData(const Packet *p) { auto u = udpOf(p); return u && u->getDestPort() != AODV_PORT && u->getSrcPort() != AODV_PORT; }
+static bool recordApp(const Packet *p, const char *place) { if (isData(p)) app()[place].push_back({now(), p->getName()}); return false; }
+static std::vector<AodvMsg> rreqs(int k = -1) { return of(k, AODV_RREQ); }
+static std::vector<AodvMsg> rreps(int k = -1) { return of(k, AODV_RREP); }
+static std::vector<AodvMsg> rerrs(int k = -1) { return of(k, AODV_RERR); }
+// the RREQs that node k originated, in order
+static std::vector<AodvMsg> originated(int k)
+{
+    std::vector<AodvMsg> v;
+    for (auto& m : rreqs(k))
+        if (rreqOrig(m) == ip(ADDR[k]))
+            v.push_back(m);
+    return v;
+}
+// the first RREQ with the originator and the RREQ ID of m that a neighbor of the sender of m sent before m
+static const AodvMsg *receivedRreq(const AodvMsg& m)
+{
+    for (auto& x : messages())
+        if (x.type() == AODV_RREQ && x.time < m.time && isNeighbor(x.sender, m.sender) && rreqOrig(x) == rreqOrig(m) && rreqId(x) == rreqId(m))
+            return &x;
+    return nullptr;
+}
+// the number in the name of a datagram of an application, "UdpBasicAppData-12" -> 12
+static int seqOf(const std::string& name) { auto i = name.rfind('-'); return i == std::string::npos ? -1 : atoi(name.c_str() + i + 1); }
+static bool receivedAtD(uint32_t src, const std::string& name)
+{
+    for (auto& d : dataAt("D received"))
+        if (d.src == src && d.name == name)
+            return true;
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc3561_expanding_ring_search")
+        // (reads the messages that A sends)
+        .meanwhile(never(on("A.wlan[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 0); })
+                  .describe("(reads A)")
+                  .within(11.0)))
+        // (reads the messages that B sends)
+        .meanwhile(never(on("B.wlan[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 1); })
+                  .describe("(reads B)")
+                  .within(11.0)))
+        // (reads the messages that C sends)
+        .meanwhile(never(on("C.wlan[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 2); })
+                  .describe("(reads C)")
+                  .within(11.0)))
+        // (reads the messages that D sends)
+        .meanwhile(never(on("D.wlan[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 3); })
+                  .describe("(reads D)")
+                  .within(11.0)))
+        // (records the datagrams that D receives)
+        .meanwhile(never(on("D.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; recordData(p, "D received"); return false; })
+                  .describe("(records D)")
+                  .within(11.0)))
+        // (records the datagrams that the application of A gives to UDP)
+        .meanwhile(never(on("A.udp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return recordApp(p, "A"); })
+                  .describe("(records the datagrams of A)")
+                  .within(11.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 6 s.
+        .once(on("A.udp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isData(p) && now() >= 6; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(originated(0).size() >= 4 && rreps().empty(), "A sent fewer than four RREQs, or a RREP came"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto m = originated(0)[0]; collect(2, m.ttl != 2, "the first RREQ of A has the IP TTL " + num(m.ttl)); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto v = originated(0); for (size_t i = 1; i < v.size(); i++) if (v[i - 1].ttl + 2 <= 7) collect(3, v[i].ttl != v[i - 1].ttl + 2, "the RREQ of " + at(v[i]) + " has the IP TTL " + num(v[i].ttl) + " after " + num(v[i - 1].ttl)); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto v = originated(0); for (size_t i = 1; i < v.size(); i++) if (v[i - 1].ttl + 2 > 7) collect(4, v[i].ttl != 35, "the RREQ of " + at(v[i]) + " has the IP TTL " + num(v[i].ttl) + " after " + num(v[i - 1].ttl)); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC3561-DISS-1, DISS-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC3561-DISS-4"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC3561-DISS-5"); })
+                  .describe("the first datagram of A after 6 s")
+                  .within(11.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc3561_expanding_ring_search compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.aodv.AodvRouter;
+import inet.physicallayer.wireless.common.medium.UnitDiskRadioMedium;
+
+// the mockup: a chain of AODV routers A, B, C, D, 200 m apart, with a range of 250 m, so each
+// router reaches only its neighbors in the chain.
+network AodvMockup
+{
+    submodules:
+        radioMedium: UnitDiskRadioMedium { @display("p=50,50"); }
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='A' names='wlan0' address='10.0.0.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='B' names='wlan0' address='10.0.0.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='C' names='wlan0' address='10.0.0.3' netmask='255.255.255.0'/>" +
+                         "<interface hosts='D' names='wlan0' address='10.0.0.4' netmask='255.255.255.0'/>" +
+                         "</config>");
+            addStaticRoutes = false;
+            addDirectRoutes = false;
+            addDefaultRoutes = false;
+            @display("p=50,120");
+        }
+        A: AodvRouter { @display("p=100,200"); }
+        B: AodvRouter { @display("p=300,200"); }
+        C: AodvRouter { @display("p=500,200"); }
+        D: AodvRouter { @display("p=700,200"); }
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AodvMockup
+sim-time-limit = 13s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.A.app[0].destAddresses = "10.0.0.9"
+**.wlan[*].typename = "AckingWirelessInterface"
+**.wlan[*].bitrate = 2Mbps
+**.wlan[*].mac.headerLength = 23B
+**.wlan[*].radio.typename = "GenericRadio"
+**.wlan[*].radio.signalAnalogRepresentation = "unitDisk"
+**.wlan[*].radio.transmitter.headerLength = 96b
+**.wlan[*].radio.transmitter.analogModel.communicationRange = 250m
+**.wlan[*].radio.transmitter.analogModel.interferenceRange = 0m
+**.wlan[*].radio.transmitter.analogModel.detectionRange = 0m
+**.wlan[*].radio.receiver.ignoreInterference = true
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+*.*.mobility.typename = "StationaryMobility"
+*.*.mobility.initFromDisplayString = false
+*.*.mobility.initialZ = 0m
+**.arp.typename = "GlobalArp"
+*.A.mobility.initialX = 100m
+*.A.mobility.initialY = 200m
+*.B.mobility.initialX = 300m
+*.B.mobility.initialY = 200m
+*.C.mobility.initialX = 500m
+*.C.mobility.initialY = 200m
+*.D.mobility.initialX = 700m
+*.D.mobility.initialY = 200m
+*.A.numApps = 1
+*.A.app[0].typename = "UdpBasicApp"
+*.A.app[0].destAddresses = "D"
+*.A.app[0].destPort = 5000
+*.A.app[0].messageLength = 100B
+*.A.app[0].sendInterval = 1s
+*.A.app[0].startTime = 1s
+*.D.numApps = 1
+*.D.app[0].typename = "UdpSink"
+*.D.app[0].localPort = 5000
+
+%contains: stdout
+PROTOCOLTEST rfc3561_expanding_ring_search: PASS
