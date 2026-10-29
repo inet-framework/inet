@@ -1,0 +1,37 @@
+# IPv6 tunnel level 2 — catalog, feature map, checks and tests for RFC 2473
+
+**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-ipv6tunnel-level2`, from `master` at `3e51de989f` (`origin/master` `a40c4ffcdc` and the wave 2 plan). Worktree: `/home/levy/workspace/inet-standards-tests-ipv6tunnel-level2`.
+
+The first pass of wave 2 ([`standards-tests-wave2.md`](standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
+
+The user's decision of 2026-10-29: the pass writes the tests and repairs nothing. A test of a feature that the model does not implement declares `%# expected-result: FAIL`; a test that fails on a defect declares nothing.
+
+Commit group: `ipv6tunnel-standards-tests`. Gates before the last commit: `check-links.sh`, `check-seals.sh`, and `check-commits.sh` and `check-classification.sh` on `origin/master..HEAD`. The pass delivers every output of the section "What a pass delivers" of the guide.
+
+## Steps
+
+1. [x] **Plan** — this file.
+2. [ ] **Step 2, the standards map** — `protocol/ipv6tunnel/standards.md`: target level 2, and the sections of level 2.
+3. [ ] **Step 3, the catalog** — `standard/rfc2473/catalog.md`; every quote checked against its lines.
+4. [ ] **Step 4, the feature map** — `protocol/ipv6tunnel/features.md` (`IPV6TUNNEL-F-*`). With step 3 in one commit.
+5. [ ] **Step 5, the checks** — `protocol/ipv6tunnel/checks.md` and `protocol/ipv6tunnel/checks/*.md`, with the closing list of the statements without a check.
+6. [ ] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`.
+7. [ ] **Steps 7 to 9, and the ledger** — `model/ipv6tunnel/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
+8. [ ] **Notes** — `model/ipv6tunnel/notes.md`.
+9. [ ] Gates, then move this plan to `plan/done/`.
+
+Working scripts: `audit/ipv6tunnel-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
+
+## Decisions and facts found on the way
+
+- **The worktree builds from clean in 6 minutes.** `inet-master` had a debug library of 2026-10-16, older than `master`, so the worktree got its own build (`make makefiles; make MODE=debug -j32`) with the feature state of `inet-master`. The tools of `omnetpp-6.x` (`opp_msgtool` and others) are coverage builds without their libraries; the build needs the release libraries under the coverage names on `LD_LIBRARY_PATH` (`/var/tmp/claude-standards-fixes/libfix`), as in the wave 1 repair branches. The runner is `opp_run_protocol_tests` (opp_repl); `inet_run_protocol_tests` no longer exists.
+- **Level 2 covers more of RFC 2473 than the level 1 map said.** The level 1 map put §4 (nested encapsulation), §7 (packet size) and §8 (error reporting) at level 3, because they "need a crafted or oversized packet". The guide decides a level by the toolset of a check: "An absence step alone stays at level 2: a don't-fragment discard or a TTL expiry needs only observation". An oversized packet is not a crafted one, a nested tunnel and an encapsulation limit are configuration, and an error inside the tunnel follows from a route that is not there. All of them need only observation, so they are level 2. Level 3 keeps what needs injection: a header that the entry point cannot parse (§4.1.1 (a) (iv)). The standards map changes at step 2.
+- **The catalog holds the whole document**: 204 entries in 18 areas. Two agents drafted it in two line ranges with one brief; a script merged the drafts and checked every quote against its lines. The six lower-case "recommended" sentences have the strength `should`, because RFC 2473 adopts RFC 2119 (`rfc2473.txt:101-103`), where RECOMMENDED is SHOULD.
+- **The exploration** (`mkexplore.py`, never committed) showed the model before any check:
+  - the tunnel header is right for the addresses, Next Header 41 and the Payload Length; the original Hop Limit drops by one at B and at C, and not at I; Traffic Class and Flow Label are 0;
+  - the tunnel Hop Limit is 30 at a router, where RFC 2473 gives 64;
+  - a 1400-octet original into a tunnel whose first link has an MTU of 1280 is encapsulated and fragmented, where §7.1 (a) asks for a discard and a Packet Too Big;
+  - an ICMPv6 error from inside the tunnel (Packet Too Big, Destination Unreachable) stops the simulation at the entry point: the IPv6 layer passes the error indication through the tunnel interface to UDP, which a router does not have ("Unknown protocol: ... udp");
+  - a tunnel whose exit point is the entry point loops inside B until the Hop Limit of the original reaches 0;
+  - an inner tunnel whose own packets match the route into it encapsulates without end, at one simulation instant, until the CPU limit; every test of this suite therefore has `cpu-time-limit` and express mode;
+  - B's own original packets get the source address `fe80::` of the tunnel interface, and C forwards them to D.
