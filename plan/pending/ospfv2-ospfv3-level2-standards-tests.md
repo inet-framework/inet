@@ -10,10 +10,10 @@ Commit group: `ospfv2-ospfv3-standards-tests`. Gates before the last commit: `ch
 
 ## Steps
 
-1. [ ] **Plan** — this file.
-2. [ ] **Step 2, the standards maps** — `protocol/ospfv2/standards.md` and `protocol/ospfv3/standards.md`: target level 2, and the levels inside the in-scope sections.
-3. [ ] **Step 3, the catalogs** — `standard/rfc2328/catalog.md` and `standard/rfc5340/catalog.md`; every quote checked against its lines.
-4. [ ] **Step 4, the feature maps** — `protocol/ospfv2/features.md` (`OSPFV2-F-*`) and `protocol/ospfv3/features.md` (`OSPFV3-F-*`). With step 3 in one commit.
+1. [x] **Plan** — this file.
+2. [x] **Step 2, the standards maps** — `protocol/ospfv2/standards.md` and `protocol/ospfv3/standards.md`: target level 2, and the levels inside the in-scope sections. The OSPFv2 map adds §12.4, Appendix A.1 and Appendix A.2 to the in-scope set.
+3. [x] **Step 3, the catalogs** — `standard/rfc2328/catalog.md` and `standard/rfc5340/catalog.md`; every quote checked against its lines. 954 entries of RFC 2328 in 39 areas, 501 entries of RFC 5340 in 27 areas.
+4. [x] **Step 4, the feature maps** — `protocol/ospfv2/features.md` (`OSPFV2-F-*`) and `protocol/ospfv3/features.md` (`OSPFV3-F-*`). With step 3 in one commit. 29 OSPFv2 features and 21 OSPFv3 features, all mandatory; each entry is in exactly one feature. Where RFC 5340 keeps a procedure of RFC 2328, an OSPFv3 feature names RFC 2328 entries as core statements.
 5. [ ] **Step 5, the checks** — `protocol/ospfv2/checks.md`, `protocol/ospfv3/checks.md` and their `checks/*.md`, with the closing lists.
 6. [ ] **Step 6, the tests** — `tests/protocol/ospfv2/Rfc2328*.test` and `tests/protocol/ospfv3/Rfc5340*.test`, with their helper headers.
 7. [ ] **Steps 7 to 9, and the ledgers** — `model/ospfv2/` and `model/ospfv3/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
@@ -27,3 +27,4 @@ Working scripts: `audit/ospf-level2/` in `inet-master` (outside git), with a `RE
 - **The worktree takes the build of the SCTP pass.** All three branches start at `3e51de989f`, so the `src/` trees are the same, and `/var/tmp/claude-wave2/clone-build.sh` gives this worktree that build.
 - **RFC 2328 writes its keywords in lower case.** It predates the capital keywords of RFC 2119, as RFC 2453 does; the catalog records the word as written, as the RIP catalog does. RFC 5340 uses the capital keywords of RFC 2119.
 - **The catalogs come from 11 drafts with one brief**: 8 line ranges of RFC 2328 and 3 of RFC 5340.
+- **The exploration** (`mkexplore.py`, never committed) showed, before any check: Hello packets every 10 s with the E-bit and the TTL 1; the adjacencies, the database exchange and the flooding complete in a few milliseconds; a Designated Router after the Wait timer of 40 s; and IP TOS 0 on every OSPF packet. It also showed candidates for findings, to confirm with the checks: every LS checksum fails the Fletcher test, because the model computes the LS checksum of OSPFv2 with the Internet checksum (`Ospfv2Checksum.cc:59-68`), while the OSPFv3 code uses the Fletcher checksum; the routers on the LAN form adjacencies with all neighbors while the interface is still in state Waiting; from 40 s to 50 s two routers name the same router as Designated Router and as Backup Designated Router; a router originates several instances of its Router-LSA within one millisecond; and two routers send an empty Link State Update packet every 5 s.

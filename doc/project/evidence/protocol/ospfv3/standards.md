@@ -8,7 +8,9 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalog of the in-scope sections of RFC 5340, the feature map, the checks and the tests. The clauses of RFC 2328 that RFC 5340 points at are in the catalog of RFC 2328, which the OSPFv2 pass of the same day writes; the feature map of OSPFv3 uses its entries where RFC 5340 keeps a procedure unchanged.
+
+The level 2 pass applies the toolset rule of the guide, as the [OSPFv2 map](../ospfv2/standards.md#target-level) does: a rule that a check shows by configuration and observation alone is level 2, a rule that needs a malformed, mismatched or unexpected packet is level 3, and a rule of a timer is level 4. In RFC 5340, the checks of a received packet (§4.2.2) and the handling of an LSA of an unknown type (§4.5.1) need a crafted packet, so they are level 3; the period of the Hello packets (§4.2.1.1) is level 4.
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
@@ -73,8 +75,8 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 5340 | July 2008, Proposed Standard; §4.1 to §4.1.3, §4.2 to §4.2.2.1, §4.3, §4.3.1, §4.4.1 to §4.4.3.3, §4.4.3.8, §4.4.3.9, §4.4.4, §4.5 to §4.5.3, §4.6, §4.8, §4.8.1, §4.8.2, Appendix A.1 to A.3, A.4.1 to A.4.4, A.4.9, A.4.10 | none yet; level 2 writes `standard/rfc5340/catalog.md` |
-| RFC 2328 | April 1998, Internet Standard (STD 54); the clauses of the mapping table above | none yet; shares `standard/rfc2328/catalog.md` with [`ospfv2/standards.md`](../ospfv2/standards.md#in-scope-set); OSPFv3 owns no new area of it |
+| RFC 5340 | July 2008, Proposed Standard; §4.1 to §4.1.3, §4.2 to §4.2.2.1, §4.3, §4.3.1, §4.4.1 to §4.4.3.3, §4.4.3.8, §4.4.3.9, §4.4.4, §4.5 to §4.5.3, §4.6, §4.8, §4.8.1, §4.8.2, Appendix A.1 to A.3, A.4.1 to A.4.4, A.4.9, A.4.10 | [`standard/rfc5340/catalog.md`](../../standard/rfc5340/catalog.md) |
+| RFC 2328 | April 1998, Internet Standard (STD 54); the clauses of the mapping table above | [`standard/rfc2328/catalog.md`](../../standard/rfc2328/catalog.md), shared with [`ospfv2/standards.md`](../ospfv2/standards.md#in-scope-set); OSPFv3 owns no new area of it |
 
 Out of scope, with the reason:
 
