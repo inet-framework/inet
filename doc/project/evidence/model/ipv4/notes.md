@@ -80,6 +80,10 @@ The second opens when the first closes. "Nothing upward and nothing back" theref
 
 `packetSentToLower` at an Ethernet MAC is emitted when the frame has left, and the node 50 ns down the link processes it in the same instant. So "the gateway forwards or discards frame 1" happens **before** "the sender emits frame 2", and an ordered program must list it that way. Two level 3 tests had it the other way round and missed the discard.
 
+### The IPv4 layer emits no send signal
+
+`Ipv4` emits `packetReceivedFromUpper`, `packetReceivedFromLower` and `packetSentToUpper`, but no `packetSentToLower`, so a step on that signal of the IPv4 layer never matches a send. The places before the queue of an interface are `packetSentToLower` of the transport layer, for example UDP, and `packetReceivedFromUpper` of the IPv4 layer, at the same time. There the packet has no IPv4 header yet: a test helper takes the length from the UDP header and the addresses from the tag `L3AddressReq`. The RTP pass needed it, because an RTCP report can wait in the queue of the interface behind a burst of data, and its timestamp holds the time at which the node made it.
+
 ### A UDP drop record carries no protocol tag
 
 `Udp::processUDPPacket` removes the `PacketProtocolTag` before it looks for a socket ([Udp.cc:932](../../../../../src/inet/transportlayer/udp/Udp.cc#L932)), so the `packetDropped` record of a closed port cannot be dissected: `udp.destPort == N` never matches it, and the step times out although the trace shows the drop and the report. Read the UDP header at the front of the record instead (`udpDestinationPort()` in `Ipv4Mutations.h`).
@@ -139,6 +143,10 @@ The start phases of the nodes are random by default. A timer defect can then fal
 ### The IPv6 configurator gives routes to every node
 
 `Ipv6NetworkConfigurator` gives the hosts a default route and on-link routes, also with `assignAddressesToHosts = false`. For a routing protocol, keep the on-link routes that the protocol imports and remove the others: `addRemoteRoutes = false` and `addDefaultRoutes = false`. For Neighbor Discovery, the hosts must learn their routes: `addStaticRoutes = false`, and `<route>` elements for the routers only. Every IPv6 mockup also needs `**.ipv6.configurator.networkConfiguratorModule = "configurator"`. Examine the result with `dumpRoutes = true`.
+
+### A helper type with the name of an INET class hides it
+
+A test header puts its helpers into `inet::protocoltest`. A helper type there with the name of an INET class, for example `struct Chunk` for an SDES chunk, hides `inet::Chunk` for all code of the test after it, and the errors of the compiler then name the wrong class. Give a helper type a name of its own, such as `SdesChunk`. The RTP pass found it.
 
 ### Explore before you call a failure a finding
 

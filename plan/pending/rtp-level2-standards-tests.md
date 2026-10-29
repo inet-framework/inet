@@ -18,7 +18,7 @@ Commit group: `rtp-standards-tests`. Gates before the last commit: `check-links.
 6. [x] **Step 5, the checks** — `protocol/rtp/checks.md` and its `checks/*.md`, with the closing list. Six checks in three files: the RTP header, the SR packet, the report block of an RR, the compound RTCP packet, the SDES packet and the CNAME, and the BYE packet. They name 118 statements; the closing list puts the other 163 into five groups, three of them for levels 3 to 5.
 7. [x] **Step 6, the tests** — `tests/protocol/rtp/`: six tests, one for each check, with the helper header `RtpChecks.h`. The first run: 4 PASS and 2 FAIL, both on defects; no test declares an expected result.
 8. [x] **Steps 7 to 9, and the ledger** — `model/rtp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run at `72530ca9d1`: 4 PASS, 2 FAIL, three gaps, all defects. Level 2 is reached for the normal path, with no statement owed; the matrix has 8 `confirmed`, 6 `partial`, 6 `unverified` and 1 `out of claim`, and no `defect` row.
-9. [ ] **Notes** — `model/rtp/notes.md`.
+9. [x] **Notes** — `model/rtp/notes.md`: the model, scenario and tooling quirks, and the follow-ups. Two tooling quirks apply to every protocol, so `ipv4/notes.md` gets them: the IPv4 layer emits no send signal, and a helper type with the name of an INET class hides it.
 10. [ ] Gates, then move this plan to `plan/done/`.
 
 Working scripts: `audit/rtp-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
