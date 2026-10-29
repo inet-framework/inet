@@ -8,7 +8,9 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalogs of the in-scope sections, the feature map, the checks and the tests. It corrects one row of the in-scope set: the level 1 table gave RFC 3260 §4 to §7, but its own plan of the levels gives §4 and §7, with §6, the unknown codepoints, at level 3, and §5, the ordered aggregates, outside. The catalog of RFC 3260 holds §4 and §7.
+
+The level 2 pass applies the toolset rule of the guide inside the in-scope sections. A rule that a check shows by configuration and observation alone is level 2: the codepoint that a marker writes, the packets that a classifier selects, the color that a meter gives to a stream of known packets, and the order of the packets of one microflow. A rule that needs an unknown codepoint or a misconfiguration is level 3. A rule that needs a rate, a delay or a loss probability over time, measured with a tolerance, is level 4: the service rate of EF and of an AF class, and the loss of each drop precedence.
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
@@ -66,13 +68,13 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 2474 | December 1998, Proposed Standard; §3, §4.2.2.1, as clarified by RFC 3260 §4 | none yet; level 2 writes `standard/rfc2474/catalog.md` |
-| RFC 2475 | December 1998, Informational; §2.3.1 to §2.3.3, as clarified by RFC 3260 | none yet; level 2 writes `standard/rfc2475/catalog.md` |
-| RFC 2597 | June 1999, Proposed Standard; §2, §4, §6, as clarified by RFC 3260 | none yet; level 2 writes `standard/rfc2597/catalog.md` |
-| RFC 3246 | March 2002, Proposed Standard; §2 (supersedes RFC 2598 in full) | none yet; level 2 writes `standard/rfc3246/catalog.md` |
-| RFC 2697 | September 1999, Informational; §2 to §4 | none yet; level 2 writes `standard/rfc2697/catalog.md` |
-| RFC 2698 | September 1999, Informational; §2 to §4 | none yet; level 2 writes `standard/rfc2698/catalog.md` |
-| RFC 3260 | April 2002, Informational; §4 to §7 | none yet; level 2 writes `standard/rfc3260/catalog.md` |
+| RFC 2474 | December 1998, Proposed Standard; §3, §4.2.2.1, as clarified by RFC 3260 §4 | [`standard/rfc2474/catalog.md`](../../standard/rfc2474/catalog.md) |
+| RFC 2475 | December 1998, Informational; §2.3.1 to §2.3.3, as clarified by RFC 3260 | [`standard/rfc2475/catalog.md`](../../standard/rfc2475/catalog.md) |
+| RFC 2597 | June 1999, Proposed Standard; §2, §4, §6, as clarified by RFC 3260 | [`standard/rfc2597/catalog.md`](../../standard/rfc2597/catalog.md) |
+| RFC 3246 | March 2002, Proposed Standard; §2 (supersedes RFC 2598 in full) | [`standard/rfc3246/catalog.md`](../../standard/rfc3246/catalog.md) |
+| RFC 2697 | September 1999, Informational; §2 to §4 | [`standard/rfc2697/catalog.md`](../../standard/rfc2697/catalog.md) |
+| RFC 2698 | September 1999, Informational; §2 to §4 | [`standard/rfc2698/catalog.md`](../../standard/rfc2698/catalog.md) |
+| RFC 3260 | April 2002, Informational; §4 and §7, with §6 at level 3 | [`standard/rfc3260/catalog.md`](../../standard/rfc3260/catalog.md) |
 
 Out of scope, with the reason:
 
