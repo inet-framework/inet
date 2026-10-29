@@ -17,7 +17,7 @@ Commit group: `sctp-standards-tests`. Gates before the last commit: `check-links
 5. [x] **Step 5, the checks** — `protocol/sctp/checks.md` and `protocol/sctp/checks/*.md`, with the closing list of the statements without a check. 20 checks in 5 files; 406 statements are in a check, and the other 448 are in the closing list, in 17 groups of what a check would need, most of them a fault (level 3) or a timer (level 4).
 6. [x] **Step 6, the tests** — `tests/protocol/sctp/Rfc9260*.test` and the helper header `SctpChecks.h`. 23 tests for the 20 checks. First full run: 18 PASS, 2 FAIL declared expected (unimplemented features), 3 FAIL (defects).
 7. [x] **Steps 7 to 9, and the ledger** — `model/sctp/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. Run at `1698afdcd0`: 23 tests, 18 PASS, 5 FAIL, 2 of them declared expected. Five gaps: three defects and two unimplemented features. Level 2 is reached for the normal path; 15 statements are owed. The matrix holds 6 `confirmed`, 12 `partial`, 8 `unverified` and 1 `defect`.
-8. [ ] **Notes** — `model/sctp/notes.md`.
+8. [x] **Notes** — `model/sctp/notes.md`, and three shared quirks in `ipv4/notes.md`: collect every violation, then judge; `on()` matches whole path components; a function of `%global` hides a helper with the same name.
 9. [ ] Gates, then move this plan to `plan/done/`.
 
 Working scripts: `audit/sctp-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.

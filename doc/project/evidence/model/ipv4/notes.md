@@ -128,6 +128,18 @@ The reason line of a failure in `work/<Test>/test.out` names the pattern of the 
 
 The first false assertion stops the check, so every later observation of that check has no verdict. Put a field that the model is known to get wrong last, or split the check into two tests. The RIP pass split the expiry of a route from its garbage collection for this reason.
 
+### Collect every violation, then judge at the end
+
+A remedy for the quirk above, where the observations of one check are rules for every packet. A `never` guard calls a collector of the test, which records the first violation of each observation with the values that it found and never matches. The last step prints every violation, then judges the observations in order. The first failing judgement still ends the test, but the report holds every observation that failed. A collector that a guard and a step both call must count each packet once, by its id. See [`sctp/notes.md`](../sctp/notes.md#collect-every-violation-then-judge).
+
+### `on()` matches whole components of the module path
+
+`on("hostA.eth")` does not match `hostA.eth[0].mac`: the tester compares whole components of the module path, so `eth` is not `eth[0]`. To observe every interface of a node, give each interface its own guard or step. See [`sctp/notes.md`](../sctp/notes.md#the-tester-matches-whole-path-components).
+
+### A function of `%global` hides a helper with the same name
+
+`opp_test` puts the `%global` part of a test into a namespace of its own, and C++ name lookup stops at the first namespace that has the name. A function of a test therefore hides every overload of a helper of the test header with the same name, and the compiler reports "no matching function". Give the functions of a test names of their own. See [`sctp/notes.md`](../sctp/notes.md#a-function-of-global-hides-a-helper-of-the-same-name).
+
 ### A timer check can pass by chance
 
 The start phases of the nodes are random by default. A timer defect can then fall between two events of the scenario and escape a window. RIP looked at its timeout only when it sent, and the two routers started 1.3 s apart, so a 6 s window passed. Fix the start instants in the scenario, so that the instant under test falls between the node's own events.
