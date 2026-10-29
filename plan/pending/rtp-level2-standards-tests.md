@@ -11,7 +11,7 @@ Commit group: `rtp-standards-tests`. Gates before the last commit: `check-links.
 ## Steps
 
 1. [x] **Plan** — this file.
-2. [ ] **Part 1 again** — `model/rtp/conformance.md`: the claims of the model at `3e51de989f`, after the removal of payload type 10.
+2. [x] **Part 1 again** — `model/rtp/conformance.md`: the claims of the model at `3e51de989f`, after the removal of payload type 10. Eight claims: RFC 1889 and RFC 1890 for the protocol and the profile, RFC 2250 four times for payload type 32, RFC 3550 once in a comment. The level 1 read had missed four of them, in the profile comments and its README.
 3. [ ] **Step 2, the standards map** — `protocol/rtp/standards.md`: target level 2.
 4. [ ] **Step 3, the catalogs** — `standard/rfc3550/catalog.md` and `standard/rfc3551/catalog.md`; drafts by Sonnet agents, one line range each; every quote checked against its lines.
 5. [ ] **Step 4, the feature map** — `protocol/rtp/features.md` (`RTP-F-*`). With step 3 in one commit.
