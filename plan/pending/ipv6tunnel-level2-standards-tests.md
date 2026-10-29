@@ -11,9 +11,9 @@ Commit group: `ipv6tunnel-standards-tests`. Gates before the last commit: `check
 ## Steps
 
 1. [x] **Plan** — this file.
-2. [ ] **Step 2, the standards map** — `protocol/ipv6tunnel/standards.md`: target level 2, and the sections of level 2.
-3. [ ] **Step 3, the catalog** — `standard/rfc2473/catalog.md`; every quote checked against its lines.
-4. [ ] **Step 4, the feature map** — `protocol/ipv6tunnel/features.md` (`IPV6TUNNEL-F-*`). With step 3 in one commit.
+2. [x] **Step 2, the standards map** — `protocol/ipv6tunnel/standards.md`: target level 2, and the sections of level 2.
+3. [x] **Step 3, the catalog** — `standard/rfc2473/catalog.md`; every quote checked against its lines. 204 entries in 18 areas.
+4. [x] **Step 4, the feature map** — `protocol/ipv6tunnel/features.md` (`IPV6TUNNEL-F-*`). With step 3 in one commit. 19 features: 12 mandatory, 3 optional, 4 unstated; every entry is placed.
 5. [ ] **Step 5, the checks** — `protocol/ipv6tunnel/checks.md` and `protocol/ipv6tunnel/checks/*.md`, with the closing list of the statements without a check.
 6. [ ] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/ipv6tunnel/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
