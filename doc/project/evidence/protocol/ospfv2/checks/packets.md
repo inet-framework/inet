@@ -68,4 +68,9 @@ RFC 2328 §8.1 and A.1: an OSPF packet travels directly in IP, with the protocol
 5. Every OSPF packet on L2 goes to 224.0.0.5 (RFC2328-SEND-16).
 6. Every Database Description packet and every Link State Request packet on L1 goes to the IP address of the neighbor on L1 (RFC2328-SEND-17).
 7. The IP source address of every OSPF packet is the address of the interface that sends it (RFC2328-SEND-23).
-8. Every OSPF packet has the Type of Service octet 0xC0: the precedence Internetwork Control and the TOS value 0000 (RFC2328-ENC-16, ENC-17).
+8. In every OSPF packet, the TOS bits of the Type of Service octet are 0000 (RFC2328-ENC-16).
+9. In every OSPF packet, the precedence bits of the Type of Service octet are 110, Internetwork Control, so the octet is 0xC0 (RFC2328-ENC-17).
+
+### Notes
+
+- Observation 8 is a test of its own, so that its verdict and the verdicts of the other observations do not hide one another.

@@ -36,25 +36,25 @@ Checks: **RFC2328-FLOOD-73**, **ORIG-21** (should), **FLOOD-67**, **SEND-20** (d
 
 ### Requirement
 
-RFC 2328 §12.4 and §13.3: on a broadcast network a router that is neither the Designated Router nor the Backup Designated Router sends its Link State Update packets to AllDRouters, 224.0.0.6. The Designated Router floods an LSA that it received from such a router back out the same interface, to AllSPFRouters. The Backup Designated Router does not flood an LSA back out the interface on which it received it. When a neighbor becomes fully adjacent, the Designated Router originates a new Network-LSA.
+RFC 2328 §12.4 and §13.3: on a broadcast network a router whose interface is in a state other than DR and Backup sends its Link State Update packets to AllDRouters, 224.0.0.6. The Designated Router floods an LSA that it received from such a router back out the same interface, to AllSPFRouters. The Backup Designated Router does not flood an LSA back out the interface on which it received it. When a neighbor becomes fully adjacent, the Designated Router originates a new Network-LSA.
 
 ### Scenario constants
 
-- The mockup, but R5 starts OSPF at 60 seconds. R5, with the Router Priority 0, then becomes adjacent to R2 and R3 and originates its Router-LSA.
+- The mockup, with no change. After the election at 40 seconds, R1 becomes fully adjacent to R2 and originates a new Router-LSA with its Type 2 link to L1.
 
 ### Procedure
 
 1. Build the mockup.
-2. Start the routers; start R5 at 60 seconds.
-3. Observe the Link State Update packets on L1 and L2, from 60 seconds to 90 seconds.
+2. Start the routers.
+3. Observe the Link State Update packets on L1 and L2, until 90 seconds.
 
 ### Expected observations
 
-1. On L1, from R5, a Link State Update packet with the Router-LSA of R5. This confirms the stimulus.
-2. Every Link State Update packet on L1 from R5 or R1 that is not a retransmission goes to 224.0.0.6 (RFC2328-FLOOD-73, SEND-20).
-3. R2 sends the Router-LSA of R5 back onto L1, in a Link State Update packet to 224.0.0.5 (RFC2328-FLOOD-68).
-4. R3 does not send the Router-LSA of R5 back onto L1 in a Link State Update packet to 224.0.0.5 or 224.0.0.6, and it sends the LSA onto L2 (RFC2328-FLOOD-67).
-5. R2 sends a new Network-LSA that lists 10.0.1.4, the Router ID of R5 (RFC2328-ORIG-21).
+1. On L1, from R1, a Link State Update packet with a Router-LSA of R1 that has a Type 2 link. This confirms the stimulus.
+2. Every Link State Update packet on L1 from R1 or R5 with a multicast destination goes to 224.0.0.6 (RFC2328-FLOOD-73, SEND-20).
+3. R2 sends that Router-LSA of R1 back onto L1, in a Link State Update packet to 224.0.0.5 (RFC2328-FLOOD-68).
+4. R3 does not send that Router-LSA of R1 onto L1 in a Link State Update packet to 224.0.0.5 or 224.0.0.6, and it sends the LSA onto L2 (RFC2328-FLOOD-67).
+5. R2 sends a Network-LSA that lists 10.0.1.1, the Router ID of R1 (RFC2328-ORIG-21).
 
 ## The acknowledgment of LSAs
 

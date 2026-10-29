@@ -37,7 +37,7 @@ RFC 5340 §4.2.1.1, §4.2.2.1, A.2 and A.3.2: a router sends Hello packets out e
 
 ## The election of the Designated Router
 
-Checks: **RFC5340-STRUCT-24**, **PROC-18**, **PROC-19**, **HELLOF-12**, **HELLOF-14**, **HELLOF-13**, **HELLOF-15** (description); covers **RFC5340-STRUCT-23**, **STRUCT-29**, **STRUCT-30**, **PROC-54**, **HELLOF-8**, **RFC2328-DR-3**, **DR-7**, **DR-9**, **DR-15**, **IFST-45**, **IFACE-21** (description), **IFST-10** (must not (is not allowed)).
+Checks: **RFC5340-STRUCT-24**, **PROC-18**, **PROC-19**, **HELLOF-12**, **HELLOF-14**, **HELLOF-13**, **HELLOF-15** (description); covers **RFC5340-STRUCT-23**, **STRUCT-29**, **STRUCT-30**, **PROC-54**, **HELLOF-8**, **RFC2328-DR-3**, **DR-7**, **DR-9**, **DR-15**, **IFST-45**, **IFACE-21** (description), **IFST-10** (must not (is not allowed)), **RFC2328-DR-5** (description), **RFC2328-DR-6** (description), **RFC2328-DR-8** (description).
 
 ### Requirement
 

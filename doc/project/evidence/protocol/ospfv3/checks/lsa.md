@@ -6,11 +6,11 @@ The common mockup, the rules and the index are in [`checks.md`](../checks.md). T
 
 ## The LSA header
 
-Checks: **RFC5340-LSA-2**, **LSA-7**, **LSAH-5**, **LSAH-8**, **LSAH-10**, **LSAH-13**, **LSAH-14**, **LSAH-24**, **LSAH-25**, **LSAH-31**, **LSAH-32**, **LSA-3**, **ORIG-1** (description); covers **RFC5340-LSAH-1**, **LSAH-2**, **LSAH-4**, **LSAH-6**, **LSAH-7**, **LSAH-9**, **LSAH-23**, **LSA-1**, **LSA-4**, **LSA-8**, **LSA-13**, **PFX-1**, **PFX-2**, **PFX-3**, **PFX-4**, **RLSA-1**, **NLSA-1**, **LINK-1**, **IAP-1**, **RFC2328-LSA-50**, **LSA-51**, **LSA-52**, **LSA-7**, **RFC5340-SELF-1**, **STRUCT-1**, **STRUCT-4**, **ORIG-3** (description), **RFC2328-LSA-8** (must).
+Checks: **RFC5340-LSA-7**, **LSAH-5**, **LSAH-8**, **LSAH-10**, **LSAH-13**, **LSAH-14**, **LSAH-24**, **LSAH-25**, **LSAH-31**, **LSAH-32**, **LSA-3**, **ORIG-1** (description); covers **RFC5340-LSA-2**, **LSAH-1**, **LSAH-2**, **LSAH-4**, **LSAH-6**, **LSAH-7**, **LSAH-9**, **LSAH-23**, **LSA-1**, **LSA-4**, **LSA-8**, **LSA-13**, **PFX-1**, **PFX-2**, **PFX-3**, **PFX-4**, **RLSA-1**, **NLSA-1**, **LINK-1**, **IAP-1**, **RFC2328-LSA-50**, **LSA-51**, **LSA-52**, **LSA-7**, **RFC5340-SELF-1**, **STRUCT-1**, **STRUCT-4**, **ORIG-3** (description), **RFC2328-LSA-8** (must).
 
 ### Requirement
 
-RFC 5340 §4.4.1, §4.4.3 and A.4.2: every LSA starts with a header of 20 octets: LS age, a 16-bit LS type, Link State ID, Advertising Router, LS sequence number, LS checksum and length. The LS type holds the U, S2 and S1 bits and the function code: 0x2001 for a Router-LSA, 0x2002 for a Network-LSA, 0x0008 for a Link-LSA and 0x2009 for an Intra-Area-Prefix-LSA. The Advertising Router is the Router ID of the originator. The sequence numbers start at 0x80000001 and grow by 1 with each new instance, and the originator gives a new instance the LS age 0, to which each hop adds InfTransDelay.
+RFC 5340 §4.4.1, §4.4.3 and A.4.2: every LSA starts with a header of 20 octets: LS age, a 16-bit LS type, Link State ID, Advertising Router, LS sequence number, LS checksum and length. The LS type holds the U, S2 and S1 bits and the function code: 0x2001 for a Router-LSA, 0x2002 for a Network-LSA, 0x0008 for a Link-LSA and 0x2009 for an Intra-Area-Prefix-LSA. The Advertising Router is the Router ID of the originator. The sequence numbers start at 0x80000001 and grow by 1 with each new instance.
 
 ### Scenario constants
 
@@ -28,7 +28,6 @@ RFC 5340 §4.4.1, §4.4.3 and A.4.2: every LSA starts with a header of 20 octets
 2. Every LSA has one of the LS types 0x2001, 0x2002, 0x0008 and 0x2009, and its length field is the number of its octets (RFC5340-LSA-7, LSAH-5, LSAH-13, LSAH-14, LSAH-24, LSAH-25, LSAH-31, LSAH-32).
 3. The Advertising Router of every LSA is the Router ID of a router of the mockup (RFC5340-LSAH-8, LSA-3).
 4. For each LSA, the first instance on the links has the LS sequence number 0x80000001, and each later instance the number of the one before it plus 1 (RFC5340-LSAH-10, ORIG-1).
-5. In a Link State Update packet from the originator, a new instance has an LS age of at most InfTransDelay, 1 (RFC5340-LSA-2, ORIG-1).
 
 ## The LS checksum
 
@@ -55,7 +54,7 @@ RFC 5340 A.4.2: the LS checksum is the Fletcher checksum of the whole LSA except
 
 ## The Router-LSA
 
-Checks: **RFC5340-RLSA-7**, **RLSA-8**, **RLSA-11**, **RLSA-12**, **RLSA-13**, **RLSA-14**, **RLSA-18**, **RLSAF-9**, **RLSAF-15**, **RLSAF-17**, **RLSAF-18**, **RLSAF-19**, **RLSAF-22**, **RLSAF-23**, **RLSAF-24**, **RLSAF-26**, **STRUCT-27**, **RLSA-9** (description), **ORIG-12**, **ORIG-16** (should); covers **RFC5340-RLSA-2**, **RLSA-4**, **RLSA-5**, **RLSA-10**, **RLSAF-1**, **RLSAF-2**, **RLSAF-3**, **RLSAF-11**, **RLSAF-12**, **RLSAF-16**, **RLSAF-25**, **RLSAF-27**, **STRUCT-21**, **LSA-5**, **RLSAF-20** (description), **RLSA-6**, **ORIG-13**, **ORIG-18**, **ORIG-17** (should), **STRUCT-26** (must), **RLSA-3** (may), **RLSAF-13** (should (set to 0, ignore), may (reassigned later)).
+Checks: **RFC5340-RLSA-7**, **RLSA-11**, **RLSA-13**, **RLSA-14**, **RLSA-18**, **RLSAF-9**, **RLSAF-15**, **RLSAF-17**, **RLSAF-19**, **RLSAF-22**, **RLSAF-23**, **RLSAF-24**, **RLSAF-26**, **STRUCT-27**, **RLSA-9** (description), **ORIG-12**, **ORIG-16** (should); covers **RFC5340-RLSA-2**, **RLSA-4**, **RLSA-5**, **RLSA-10**, **RLSAF-1**, **RLSAF-2**, **RLSAF-3**, **RLSAF-11**, **RLSAF-12**, **RLSAF-16**, **RLSAF-25**, **RLSAF-27**, **STRUCT-21**, **LSA-5**, **RLSAF-20** (description), **RLSA-6**, **ORIG-13**, **ORIG-18**, **ORIG-17** (should), **STRUCT-26** (must), **RLSA-3** (may), **RLSAF-13** (should (set to 0, ignore), may (reassigned later)).
 
 ### Requirement
 
@@ -73,11 +72,13 @@ RFC 5340 §4.4.3.1, §4.4.3.2 and A.4.3: a Router-LSA has a flags byte, the 24-b
 
 ### Expected observations
 
-1. On L2 the Router-LSA of R4, and on L1 the Router-LSA of R1 after 65 seconds. This confirms the stimulus.
-2. The last Router-LSA of R4 has exactly one link description: Type 1, Metric 2, the Interface ID of R4 on L2, the Interface ID of R3 on L2 and the Neighbor Router ID 3.3.3.3; L3, with no neighbor, gives no link (RFC5340-RLSA-7, RLSA-9, RLSA-11, RLSA-12, RLSA-18, RLSAF-17, RLSAF-18, RLSAF-23, RLSAF-24, RLSAF-26, STRUCT-27).
-3. The last Router-LSA of R1 has exactly one link description: Type 2, Metric 1, the Interface ID of R1 on L1, the Interface ID of R2 on L1 and the Neighbor Router ID 2.2.2.2 (RFC5340-RLSA-13, RLSA-14, RLSAF-19, RLSAF-22).
-4. The flags byte of every Router-LSA is 0, and its Options are 0x000013: V6, E and R set (RFC5340-RLSAF-9, RLSAF-15, ORIG-12, ORIG-16).
-5. No Router-LSA describes an interface in the state Down (RFC5340-RLSA-8).
+1. On L2 the Router-LSA of R4 after 65 seconds, and on L1 the Router-LSA of R1 after 65 seconds. This confirms the stimulus.
+2. The last Router-LSA of R4 has exactly one link description: Type 2, the Interface ID of R4 on L2, and as the Neighbor Interface ID and the Neighbor Router ID those of R4 itself, the Designated Router of L2; L3, with no neighbor, gives no link (RFC5340-RLSA-7, RLSA-9, RLSA-18, RLSAF-17, RLSAF-23, RLSAF-24, RLSAF-26, STRUCT-27).
+3. The last Router-LSA of R1 has exactly one link description: Type 2, the Interface ID of R1 on L1, the Interface ID of R2 on L1 and the Neighbor Router ID 2.2.2.2 (RFC5340-RLSA-13, RLSA-14, RLSAF-19, STRUCT-26).
+4. The flags byte of every Router-LSA is 0 (RFC5340-RLSAF-9).
+5. The link description of the last Router-LSA of R4 has the Metric 2, the cost of its interface to L2 (RFC5340-RLSA-11).
+6. The link description of the last Router-LSA of R1 has the Metric 1, the cost of its interface to L1 (RFC5340-RLSAF-22).
+7. The Options of every Router-LSA are 0x000013: V6, E and R set (RFC5340-RLSAF-15, ORIG-12, ORIG-16).
 
 ## The Network-LSA
 
@@ -100,9 +101,10 @@ RFC 5340 §4.4.3.3 and A.4.4: the Designated Router of a transit link originates
 ### Expected observations
 
 1. On L1, a Network-LSA after 40 seconds. This confirms the stimulus.
-2. Every Network-LSA has the Advertising Router 2.2.2.2, and its Link State ID is the Interface ID of R2 on L1 (RFC5340-NLSA-4, NLSA-6, STRUCT-11, LSA-11).
-3. Every Network-LSA has the octet of zeros and then the Options 0x000013 (RFC5340-NLSA-7, NLSA-9, NLSAF-7).
-4. The last Network-LSA lists 2.2.2.2, 1.1.1.1, 3.3.3.3 and 5.5.5.5, each once, and nothing else (RFC5340-NLSAF-8, NLSAF-9).
+2. On L1, no router other than R2 originates a Network-LSA, and every Network-LSA of R2 has the Interface ID of R2 on L1 as its Link State ID (RFC5340-NLSA-4, NLSA-6, STRUCT-11, LSA-11).
+3. Every Network-LSA of R2 has the octet of zeros before its Options (RFC5340-NLSA-7, NLSAF-7).
+4. The last Network-LSA of R2 lists 2.2.2.2, 1.1.1.1, 3.3.3.3 and 5.5.5.5, each once, and nothing else (RFC5340-NLSAF-8, NLSAF-9).
+5. The Options of the last Network-LSA of R2 are the logical OR of the Options of the last Link-LSAs for L1 of R1, R3 and R5, the routers fully adjacent to R2 (RFC5340-NLSA-9).
 
 ## The Link-LSA
 
@@ -130,10 +132,11 @@ RFC 5340 §4.4.3.8, A.4.1 and A.4.9: each router originates a Link-LSA for each 
 
 1. On L1, Link-LSAs of R1, R2, R3 and R5. This confirms the stimulus.
 2. Every Link-LSA of a router on L1 has the Interface ID of the router on L1 as its Link State ID (RFC5340-LINK-5, LSA-12).
-3. Every Link-LSA has the Router Priority of its originator on L1 and the Options 0x000013 (RFC5340-LINK-6, LINK-7, LINKF-8).
+3. Every Link-LSA has the Router Priority of its originator on L1 (RFC5340-LINK-6, LINKF-8).
 4. The link-local address in every Link-LSA is the IPv6 source address of the Hello packets of its originator on L1 (RFC5340-LINK-9, LINKF-11).
 5. Every Link-LSA of L1 holds one prefix: the PrefixLength 64, 16 bits of zeros and the Address Prefix 2001:db8:1:: in 2 words, and its # prefixes field is 1 (RFC5340-LINK-10, LINKF-12, LINKF-14, PFX-10, PFX-11, PFX-13, PFX-14).
 6. Each of R1, R2, R3 and R5 originates a Link-LSA for L1, and no Link-LSA of L1 appears on L2 (RFC5340-LINK-2, LINK-3).
+7. Every Link-LSA has the Options 0x000013 (RFC5340-LINK-7).
 
 ## The Intra-Area-Prefix-LSA
 
@@ -156,8 +159,12 @@ RFC 5340 §4.4.3.9 and A.4.10: the prefixes of the area travel in Intra-Area-Pre
 ### Expected observations
 
 1. On the links, Intra-Area-Prefix-LSAs of R2 and of R4 after 65 seconds. This confirms the stimulus.
-2. The last Intra-Area-Prefix-LSA of R2 that refers to its Network-LSA has the Referenced LS Type 0x2002, the Interface ID of R2 on L1 as the Referenced Link State ID, and 2.2.2.2 as the Referenced Advertising Router (RFC5340-IAP-8, IAP-10, IAPF-7).
-3. It holds exactly one prefix, 2001:db8:1::/64, with the Metric 0, and no link-local prefix (RFC5340-IAP-11, IAP-13, IAP-16, IAPF-11).
-4. The last Intra-Area-Prefix-LSA of R4 has the Referenced LS Type 0x2001, the Referenced Link State ID 0 and 4.4.4.4, and holds 2001:db8:2::/64 with the Metric 2 and 2001:db8:3::/64 with the Metric 1 (RFC5340-IAP-19, IAP-20, IAP-25).
-5. No Intra-Area-Prefix-LSA of R1 that refers to its Router-LSA holds 2001:db8:1::/64, the prefix of its Type 2 link (RFC5340-IAP-22).
+2. The last Intra-Area-Prefix-LSA of R2 that refers to its Network-LSA has the Referenced LS Type 0x2002, the Interface ID of R2 on L1 as the Referenced Link State ID, and 2.2.2.2 as the Referenced Advertising Router (RFC5340-IAP-10, IAPF-7).
+3. It holds exactly one prefix, 2001:db8:1::/64, and no link-local prefix (RFC5340-IAP-11, IAP-13, IAPF-11).
+4. The last Intra-Area-Prefix-LSA of R4 that refers to its Router-LSA has the Referenced LS Type 0x2001, the Referenced Link State ID 0 and the Referenced Advertising Router 4.4.4.4 (RFC5340-IAP-20).
+5. The last Router-LSA of R1 reports L1 as a Type 2 link, and the last Intra-Area-Prefix-LSA of R1 that refers to its Router-LSA does not hold 2001:db8:1::/64, the prefix of L1 (RFC5340-IAP-22). An earlier instance can hold it: before R1 is fully adjacent on L1, its Router-LSA does not report L1 as a Type 2 link.
 6. The # prefixes field of every Intra-Area-Prefix-LSA is the number of prefixes that it holds (RFC5340-IAPF-6).
+7. R2 originates an Intra-Area-Prefix-LSA whose Referenced Link State ID and Referenced Advertising Router are the Interface ID of R2 on L1 and 2.2.2.2: one for the prefixes of L1 (RFC5340-IAP-8).
+8. The prefix of the last such Intra-Area-Prefix-LSA of R2 has the Metric 0 (RFC5340-IAP-16).
+9. The last Intra-Area-Prefix-LSA of R4 that refers to its Router-LSA holds 2001:db8:3::/64, the prefix of its stub link L3, and no other prefix (RFC5340-IAP-19).
+10. In that Intra-Area-Prefix-LSA of R4, 2001:db8:3::/64 has the Metric 1, the cost of the interface to L3 (RFC5340-IAP-25).

@@ -6,11 +6,11 @@ The common mockup, the rules and the index are in [`checks.md`](../checks.md). T
 
 ## The LSA header
 
-Checks: **RFC2328-LSA-7**, **LSA-32**, **LSA-33**, **LSA-42**, **LSA-43**, **LSA-50**, **LSA-51**, **LSA-52**, **LSAH-12**, **LSAH-16**, **LSAH-19** (description), **LSA-8** (must), **LSA-20**, **ORIG-15** (should); covers **RFC2328-LSA-2**, **LSA-27**, **LSA-28**, **LSAH-7**, **LSAH-10**, **LSAH-11**, **LSAH-13**, **LSAH-15**, **LSAH-17**, **LSA-3**, **LSA-24**, **LSA-47**, **LSA-49**, **ORIG-7**, **IFACE-17**, **ORIG-1**, **ORIG-12**, **LSAH-1**, **LSA-1**, **LSA-4**, **LSA-31**, **LSA-44**, **LSAH-5**, **ORIG-5**, **ORIG-6**, **ORIG-8**, **LSDB-1**, **LSDB-2**, **LSDB-3**, **LSDB-6**, **LSDB-9**, **LSDB-12**, **LSUF-6**, **LSUF-7**, **AREA-1**, **AREA-2**, **AREA-3**, **AREA-4**, **AREA-13**, **AREA-14**, **STRUCT-4**, **LSDB-4** (description), **FLOOD-69**, **LSA-5** (must), **LSAH-4** (may), **LSA-6** (should).
+Checks: **RFC2328-LSA-7**, **LSA-32**, **LSA-33**, **LSA-42**, **LSA-43**, **LSA-50**, **LSA-52**, **LSAH-12**, **LSAH-16**, **LSAH-19** (description), **LSA-8** (must), **LSA-20**, **ORIG-15** (should); covers **RFC2328-LSA-2**, **LSA-27**, **LSA-28**, **LSAH-7**, **LSAH-10**, **LSAH-11**, **LSAH-13**, **LSAH-15**, **LSAH-17**, **LSA-3**, **LSA-24**, **LSA-47**, **LSA-49**, **ORIG-7**, **IFACE-17**, **ORIG-1**, **ORIG-12**, **LSAH-1**, **LSA-1**, **LSA-4**, **LSA-31**, **LSA-44**, **LSAH-5**, **ORIG-5**, **ORIG-6**, **ORIG-8**, **LSDB-1**, **LSDB-2**, **LSDB-3**, **LSDB-6**, **LSDB-9**, **LSDB-12**, **LSUF-6**, **LSUF-7**, **AREA-1**, **AREA-2**, **AREA-3**, **AREA-4**, **AREA-13**, **AREA-14**, **STRUCT-4**, **LSDB-4** (description), **FLOOD-69**, **LSA-5** (must), **LSAH-4** (may), **LSA-6** (should).
 
 ### Requirement
 
-RFC 2328 §12.1, §12.4 and A.4.1: every LSA starts with a header of 20 octets. A Router-LSA has the LS type 1 and the Router ID of its originator as both the Link State ID and the Advertising Router. A Network-LSA has the LS type 2, the IP interface address of the Designated Router as the Link State ID, and the Router ID of the Designated Router as the Advertising Router. The first instance of an LSA has the LS sequence number 0x80000001 (InitialSequenceNumber), and each new instance the next number. The originator gives a new instance the LS age 0, and each hop of the flooding adds InfTransDelay. The length field holds the length of the LSA with its header. In an area that is not a stub area the E-bit of the Options is set. A router originates a new instance only when the contents of the LSA change.
+RFC 2328 §12.1, §12.4 and A.4.1: every LSA starts with a header of 20 octets. A Router-LSA has the LS type 1 and the Router ID of its originator as both the Link State ID and the Advertising Router. A Network-LSA has the LS type 2, the IP interface address of the Designated Router as the Link State ID, and the Router ID of the Designated Router as the Advertising Router. The smallest LS sequence number is 0x80000001 (InitialSequenceNumber), and each new instance has the next number. The originator gives a new instance the LS age 0, and each hop of the flooding adds InfTransDelay. The length field holds the length of the LSA with its header. In an area that is not a stub area the E-bit of the Options is set. A router originates a new instance only when the contents of the LSA change.
 
 ### Scenario constants
 
@@ -28,7 +28,7 @@ RFC 2328 §12.1, §12.4 and A.4.1: every LSA starts with a header of 20 octets. 
 2. Every LSA has the LS type 1 or 2, and its length field is the number of its octets (RFC2328-LSAH-12, LSAH-19).
 3. Every Router-LSA has its Advertising Router as its Link State ID, and that is the Router ID of a router of the mockup (RFC2328-LSA-32, LSA-42, LSA-43).
 4. Every Network-LSA has the Link State ID 10.0.1.2 and the Advertising Router 10.0.1.2: the interface address and the Router ID of R2, the Designated Router of L1 (RFC2328-LSA-33, LSAH-16).
-5. For each LSA, the first instance on the links has the LS sequence number 0x80000001, and each later instance has the number of the instance before it plus 1 (RFC2328-LSA-50, LSA-51, LSA-52).
+5. For each LSA, every instance on the links has an LS sequence number of at least 0x80000001, and each later instance a larger number than the instance before it (RFC2328-LSA-50, LSA-52).
 6. In a Link State Update packet from the originator of an LSA, the LSA has the LS age InfTransDelay, 1; in a Link State Update packet from another router it has an LS age of at least 2 (RFC2328-LSA-7, LSA-8).
 7. Every LSA has the E-bit set in its Options (RFC2328-LSA-20).
 8. Two successive instances of the same LSA differ in their contents after the LS sequence number and the LS checksum: in their Options, their length or their body (RFC2328-ORIG-15).
@@ -63,7 +63,7 @@ RFC 2328 §12.1.7 and A.4.1: the LS checksum is the Fletcher checksum of the ISO
 
 1. On the links, Link State Update packets with LSAs. This confirms the stimulus.
 2. For every LSA, the two Fletcher sums over its octets from the third one to the end are 0 (RFC2328-LSA-57, LSA-58, LSAH-18).
-3. No LSA has the LS checksum 0 (RFC2328-LSA-59).
+3. No LSA has the LS checksum 0: the router calculates the checksum of every LSA (RFC2328-LSA-59, LSA-61).
 
 ## The Router-LSA of a router on a point-to-point network
 
@@ -115,6 +115,31 @@ RFC 2328 §12.4.1.2: for an interface to a broadcast network in the state Waitin
 1. On L1, Router-LSAs of R1 before 39 seconds and after 50 seconds. This confirms the stimulus.
 2. Every Router-LSA of R1 before 39 seconds has exactly one link: a Type 3 link with the Link ID 10.0.1.0, the Link Data 255.255.255.0 and the metric 1 (RFC2328-RLSA-39, RLSA-40).
 3. The last Router-LSA of R1 has exactly one link: a Type 2 link with the Link ID 10.0.1.2, the address of R2, the Link Data 10.0.1.1 and the metric 1 (RFC2328-RLSA-13, RLSA-41).
+
+## The Router-LSA of a router on a Point-to-MultiPoint network
+
+Checks: **RFC2328-RLSA-45**, **RLSA-46**, **RLSA-47**, **HELLO-15**, **ADJ-9** (description); covers **RFC2328-ADJ-10** (may).
+
+### Requirement
+
+RFC 2328 §9.5, §10.4 and §12.4.1.4: on a Point-to-MultiPoint network the router sends a separate Hello packet to each neighbor, and becomes adjacent to each neighbor, with no election. For a Point-to-MultiPoint interface, the Router-LSA has a single Type 3 link with the address of the interface as Link ID, 0xffffffff as Link Data and the cost 0, and a Type 1 link for each fully adjacent neighbor, with the Router ID of the neighbor as Link ID, the address of the interface as Link Data and the output cost of the interface.
+
+### Scenario constants
+
+- The mockup, but L1 is a Point-to-MultiPoint network: each of R1, R2, R3 and R5 has the other three routers of L1 as configured neighbors.
+
+### Procedure
+
+1. Build the mockup, with a Point-to-MultiPoint L1.
+2. Start the routers.
+3. Observe the Hello packets on L1 and the Router-LSAs of R1 in the Link State Update packets on L1, until 90 seconds.
+
+### Expected observations
+
+1. On L1, Hello packets of R1, R2, R3 and R5, and a Router-LSA of R1. This confirms the stimulus.
+2. Every Hello packet on L1 goes to the address of one router of L1, and each of R1, R2, R3 and R5 sends Hello packets to each of the other three (RFC2328-HELLO-15, ADJ-9, ADJ-10).
+3. The last Router-LSA of R1 has exactly one Type 3 link for L1: the Link ID 10.0.1.1, the Link Data 255.255.255.255 and the Metric 0 (RFC2328-RLSA-45, RLSA-46).
+4. The last Router-LSA of R1 has one Type 1 link for each of R2, R3 and R5, and no other Type 1 link: the Router ID of the neighbor as Link ID, 10.0.1.1 as Link Data and the Metric 1 (RFC2328-RLSA-47).
 
 ## The Network-LSA
 

@@ -25,8 +25,8 @@ RFC 2328 §7, §9.1 and §10.4: on a broadcast network a router becomes adjacent
 ### Expected observations
 
 1. On L1, Database Description packets between R1 and R2, R1 and R3, R5 and R2, and R5 and R3. This confirms the stimulus.
-2. No Database Description packet goes from R1 to R5, or from R5 to R1 (RFC2328-ADJW-2, ADJW-4, ADJ-53, IFST-14, NBST-38).
-3. R2 and R3 exchange Database Description packets with each of the other three routers (RFC2328-IFST-16, IFST-18).
+2. No Database Description packet goes from R1 to R5, or from R5 to R1 (RFC2328-ADJW-4, ADJ-53, NBST-38).
+3. R2 and R3 exchange Database Description packets with each of the other three routers (RFC2328-ADJW-2, IFST-14, IFST-16, IFST-18).
 4. No Database Description packet appears on L1 before 39 seconds, while the interfaces are in the state Waiting and no router is the Designated Router or the Backup Designated Router (RFC2328-ADJW-6).
 
 ## The adjacency on a point-to-point network
@@ -110,7 +110,7 @@ Checks: **RFC2328-ADJ-25**, **NBST-52**, **SLSR-1**, **LSRF-5**, **NBST-53** (de
 
 ### Requirement
 
-RFC 2328 §10.3, §10.7, §10.9 and A.3.4: when the database exchange ends and the router found LSAs of which the neighbor has more recent instances, the neighbor goes to the state Loading, and the router asks for those LSAs in Link State Request packets. Each request names an LSA by LS type, Link State ID and Advertising Router, four octets each. The neighbor answers with Link State Update packets that hold the requested LSAs.
+RFC 2328 §10.3, §10.7, §10.9 and A.3.4: when the database exchange ends and the router found LSAs of which the neighbor has more recent instances, the neighbor goes to the state Loading, and the router asks for those LSAs in Link State Request packets. Each request names an LSA by LS type, Link State ID and Advertising Router, four octets each. The neighbor answers with one or more Link State Update packets that hold the requested LSAs.
 
 ### Scenario constants
 
@@ -127,4 +127,4 @@ RFC 2328 §10.3, §10.7, §10.9 and A.3.4: when the database exchange ends and t
 1. On L2, a Link State Request packet of R4. This confirms the stimulus.
 2. The Link State Request packets of R4 ask, together, for each LSA whose header R3 sent in a Database Description packet, and for no other one (RFC2328-ADJ-25, NBST-52, NBST-53, SLSR-1).
 3. Every request is 12 octets: the LS type, the Link State ID and the Advertising Router, in this order (RFC2328-LSRF-5).
-4. After each Link State Request packet of R4, R3 sends a Link State Update packet that holds each LSA that the request names (RFC2328-RLSR-3).
+4. After each Link State Request packet of R4, the Link State Update packets that R3 sends before the next request hold, together, each LSA that the request names (RFC2328-RLSR-3).

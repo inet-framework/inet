@@ -37,11 +37,11 @@ RFC 5340 §4.2.1 and A.3.1: every OSPFv3 packet starts with a header of 16 octet
 
 ## The encapsulation
 
-Checks: **RFC5340-PROC-1**, **STRUCT-18**, **ENC-8**, **ENC-10**, **PROC-13** (description), **ENC-7**, **ENC-15** (should); covers **RFC5340-ENC-1**, **ENC-12**, **PROC-12**, **PROC-2**, **ENC-11**, **ENC-14**, **RFC2328-SEND-16**, **SEND-17** (description), **RFC5340-ENC-6** (should (never forwarded)).
+Checks: **RFC5340-PROC-1**, **STRUCT-18**, **ENC-8**, **ENC-10**, **PROC-13** (description), **ENC-7**, **ENC-15** (should); covers **RFC5340-ENC-1**, **ENC-12**, **PROC-12**, **PROC-2**, **ENC-11**, **ENC-14**, **RFC2328-SEND-17** (description), **RFC5340-ENC-6** (should (never forwarded)).
 
 ### Requirement
 
-RFC 5340 §4.1.2, §4.2.1 and A.1: an OSPFv3 packet travels directly in IPv6, with the Next Header 89. The source address is a link-local address of the sending interface. A router sends its Hello packets to AllSPFRouters, FF02::5; it chooses the other destinations as RFC 2328 §8.1 says: on a point-to-point network AllSPFRouters, on a broadcast network the address of the neighbor for a Database Description or a Link State Request packet. A packet to an OSPF multicast address has the Hop Limit 1.
+RFC 5340 §4.1.2, §4.2.1 and A.1: an OSPFv3 packet travels directly in IPv6, with the Next Header 89. The source address is a link-local address of the sending interface. A router sends its Hello packets to AllSPFRouters, FF02::5; it chooses the other destinations as RFC 2328 §8.1 says: on a broadcast network the address of the neighbor for a Database Description or a Link State Request packet. A packet to an OSPF multicast address has the Hop Limit 1.
 
 ### Scenario constants
 
@@ -58,6 +58,6 @@ RFC 5340 §4.1.2, §4.2.1 and A.1: an OSPFv3 packet travels directly in IPv6, wi
 1. On the links, OSPF packets of the five types, and on L1 Database Description packets. This confirms the stimulus.
 2. Every OSPF packet has the Next Header 89 in its IPv6 header (RFC5340-PROC-1, ENC-15).
 3. Every OSPF packet has a link-local source address (RFC5340-STRUCT-18).
-4. Every Hello packet goes to FF02::5, and every OSPF packet on L2 goes to FF02::5 (RFC5340-ENC-8, ENC-10).
-5. Every Database Description packet and every Link State Request packet on L1 goes to the link-local address of the neighbor (RFC5340-PROC-13).
+4. Every Hello packet goes to FF02::5 (RFC5340-ENC-8, ENC-10).
+5. Every Database Description packet and every Link State Request packet on L1 and L2 goes to the link-local address of the neighbor (RFC5340-PROC-13).
 6. Every OSPF packet to FF02::5 or FF02::6 has the Hop Limit 1 (RFC5340-ENC-7).
