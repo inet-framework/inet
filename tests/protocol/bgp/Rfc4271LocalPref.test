@@ -1,0 +1,187 @@
+%description:
+
+The local preference.
+
+Checks RFC4271-LPREF-1, LPREF-5, UPD-49 and UPD-50 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/bgp/checks/attributes.md#the-local-preference; the program steps
+below map onto its expected observations. Mockup mapping: the speakers R1 to R4 and the hosts H1,
+H3 and H4 are the modules of the same names; L1 is the link between eth0 of R1 and eth0 of R2, L2
+between eth1 of R2 and eth0 of R3, L3 between eth1 of R3 and eth0 of R4; N1, N3 and N4 are the
+links of R1, R3 and R4 to their hosts. The model has no explicit import or export policy; its
+default accepts and advertises every route, which the checks of RFC 4271 take as the explicit
+policy of the mockup. H1 sends a datagram named Clock to R1 every second from 25 seconds on; the
+last step judges on the first one after the end of the procedure.
+
+%includes:
+#include "ProtocolTest.h"
+#include "BgpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the senders of the collectors, in order: the router, the link, its address on the link, the peer on the link
+// (a collector index), and the AS number of the router
+static const char *NODE[] = { "R1", "R2", "R2", "R3", "R3", "R4" };
+static const char *LINK[] = { "L1", "L1", "L2", "L2", "L3", "L3" };
+static const char *ADDR[] = { "10.0.12.1", "10.0.12.2", "10.0.23.1", "10.0.23.2", "10.0.34.1", "10.0.34.2" };
+static const int PEER[] = { 1, 0, 3, 2, 5, 4 };
+static const uint32_t ASN[] = { 65001, 65001, 65001, 65002, 65002, 65003 };
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static double now() { return simTime().dbl(); }
+// the datagrams that the guards see, by place: "R2 sent to 192.168.4.2" -> the names of the datagrams
+static std::map<std::string, std::set<std::string>>& seen() { static std::map<std::string, std::set<std::string>> s; return s; }
+static bool record(const Packet *p, const char *place)
+{
+    if (udpOf(p) && !tcpOf(p) && std::string(p->getName()).find("Clock") != 0)
+        seen()[std::string(place) + " to " + ipDst(p).str()].insert(p->getName());
+    return false;
+}
+static bool feed(const Packet *p, int k)
+{
+    for (auto& m : bgpMessagesOf(p, k))
+        messages().push_back(m);
+    record(p, NODE[k]);
+    return false;
+}
+static std::vector<BgpMsg> of(int k, int type = 0)
+{
+    std::vector<BgpMsg> v;
+    for (auto& m : messages())
+        if (m.sender == k && (type == 0 || m.type == type))
+            v.push_back(m);
+    return v;
+}
+static bool holds(const BgpMsg& m, const char *prefix, int len)
+{
+    for (auto& x : nlri(m))
+        if (x.address == Ipv4Address(prefix).getInt() && x.length == len)
+            return true;
+    return false;
+}
+static std::string count(const char *key) { return num(seen()[key].size()); }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc4271_local_pref")
+        // (reads the BGP messages that R1.eth[0].mac sends)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 0); })
+                  .describe("(reads R1.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R2.eth[0].mac sends)
+        .meanwhile(never(on("R2.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 1); })
+                  .describe("(reads R2.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R2.eth[1].mac sends)
+        .meanwhile(never(on("R2.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 2); })
+                  .describe("(reads R2.eth[1].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R3.eth[0].mac sends)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 3); })
+                  .describe("(reads R3.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R3.eth[1].mac sends)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 4); })
+                  .describe("(reads R3.eth[1].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R4.eth[0].mac sends)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 5); })
+                  .describe("(reads R4.eth[0].mac)")
+                  .within(33.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 28 s.
+        .once(on("H1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return std::string(p->getName()).find("Clock") == 0 && now() >= 28; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool ok = true; for (int k = 0; k < 6; k++) { bool any = false; for (auto& m : of(k, BGP_UPDATE)) any = any || hasRoutes(m); ok = ok && any; } return require(ok, "not every speaker sent an UPDATE message with NLRI on each of its links"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 0; k < 2; k++) for (auto& m : of(k, BGP_UPDATE)) if (hasRoutes(m)) { auto attrs = attributes(m); auto a = attribute(attrs, ATTR_LOCAL_PREF); collect(2, !a || a->value.size() != 4, "an UPDATE message of " + who(k) + " for " + prefixes(nlri(m)) + (a ? " has a LOCAL_PREF of " + num(a->value.size()) + " octets" : std::string(" has no LOCAL_PREF"))); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 2; k < 6; k++) for (auto& m : of(k, BGP_UPDATE)) { auto attrs = attributes(m); collect(3, attribute(attrs, ATTR_LOCAL_PREF) != nullptr, "an UPDATE message of " + who(k) + " holds LOCAL_PREF"); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC4271-LPREF-1, UPD-49, UPD-50"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC4271-LPREF-5"); })
+                  .describe("the first clock datagram of H1 after 28 s")
+                  .within(33.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc4271_local_pref compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// the mockup: R1 and R2 in AS 65001 with the internal session over L1; R3 in AS 65002 with external
+// sessions to R2 over L2 and to R4 over L3; R4 in AS 65003; a stub network with a host at R1, R3 and R4.
+network BgpMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='R1' names='eth0' address='10.0.12.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R1' names='eth1' address='192.168.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R2' names='eth0' address='10.0.12.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R2' names='eth1' address='10.0.23.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R3' names='eth0' address='10.0.23.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R3' names='eth1' address='10.0.34.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R3' names='eth2' address='192.168.3.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R4' names='eth0' address='10.0.34.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R4' names='eth1' address='192.168.4.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H1' names='eth0' address='192.168.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H3' names='eth0' address='192.168.3.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H4' names='eth0' address='192.168.4.2' netmask='255.255.255.0'/>" +
+                         "<route hosts='H1' destination='*' netmask='0.0.0.0' gateway='192.168.1.1' interface='eth0'/>" +
+                         "<route hosts='H3' destination='*' netmask='0.0.0.0' gateway='192.168.3.1' interface='eth0'/>" +
+                         "<route hosts='H4' destination='*' netmask='0.0.0.0' gateway='192.168.4.1' interface='eth0'/>" +
+                         "<route hosts='R1' destination='10.0.23.0' netmask='255.255.255.252' gateway='10.0.12.2' interface='eth0'/>" +
+                         "</config>");
+            addStaticRoutes = false;
+            addDefaultRoutes = false;
+            @display("p=50,50");
+        }
+        R1: Router { hasBgp = true; @display("p=150,250"); }
+        R2: Router { hasBgp = true; @display("p=300,250"); }
+        R3: Router { hasBgp = true; @display("p=450,250"); }
+        R4: Router { hasBgp = true; @display("p=600,250"); }
+        H1: StandardHost { @display("p=150,100"); }
+        H3: StandardHost { @display("p=450,100"); }
+        H4: StandardHost { @display("p=600,100"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> R2.ethg++;
+        R1.ethg++ <--> Eth100M <--> H1.ethg++;
+        R2.ethg++ <--> Eth100M <--> R3.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R3.ethg++ <--> Eth100M <--> H3.ethg++;
+        R4.ethg++ <--> Eth100M <--> H4.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = BgpMockup
+sim-time-limit = 35s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.bgpConfig = xml("<BGPConfig><AS id='65001'><Router interAddr='10.0.12.1'><Network address='192.168.1.0'/></Router><Router interAddr='10.0.12.2'></Router></AS><AS id='65002'><Router interAddr='10.0.23.2'><Network address='192.168.3.0'/></Router></AS><AS id='65003'><Router interAddr='10.0.34.2'><Network address='192.168.4.0'/></Router></AS><Session id='1'><Router exterAddr='10.0.23.1'/><Router exterAddr='10.0.23.2'/></Session><Session id='2'><Router exterAddr='10.0.34.1'/><Router exterAddr='10.0.34.2'/></Session></BGPConfig>")
+**.arp.cacheTimeout = 1000s
+*.H1.numApps = 1
+*.H1.app[0].typename = "UdpBasicApp"
+*.H1.app[0].destAddresses = "192.168.1.1"
+*.H1.app[0].destPort = 9
+*.H1.app[0].messageLength = 10B
+*.H1.app[0].sendInterval = 1s
+*.H1.app[0].startTime = 25s
+*.H1.app[0].packetName = "Clock"
+
+%contains: stdout
+PROTOCOLTEST rfc4271_local_pref: PASS

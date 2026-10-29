@@ -1,0 +1,203 @@
+%description:
+
+Routes of another address family.
+
+Checks RFC4760-MPREACH-1, MPREACH-5, MPREACH-13, MPREACH-17, MPREACH-19, MPREACH-20, MPREACH-21,
+MPREACH-23, MPCAP-1, MPCAP-2, MPCAP-3, MPCAP-4, MPCAP-9 and RFC5492-CAPOV-3, CAPPAR-1, CAPPAR-3,
+CAPPAR-12 from the catalog under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/bgp/checks/capabilities.md#routes-of-another-address-family; the
+program steps below map onto its expected observations. Mockup mapping: the speakers R1 to R4 and
+the hosts H1, H3 and H4 are the modules of the same names; L1 is the link between eth0 of R1 and
+eth0 of R2, L2 between eth1 of R2 and eth0 of R3, L3 between eth1 of R3 and eth0 of R4; N1, N3
+and N4 are the links of R1, R3 and R4 to their hosts. The model has no explicit import or export
+policy; its default accepts and advertises every route, which the checks of RFC 4271 take as the
+explicit policy of the mockup. H1 sends a datagram named Clock to R1 every second from 25 seconds
+on; the last step judges on the first one after the end of the procedure. This test uses the IPv6
+mockup.
+
+%includes:
+#include "ProtocolTest.h"
+#include "BgpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the senders of the collectors, in order: the router, the link, its address on the link, the peer on the link
+// (a collector index), and the AS number of the router
+static const char *NODE[] = { "R1", "R2", "R2", "R3", "R3", "R4" };
+static const char *LINK[] = { "L1", "L1", "L2", "L2", "L3", "L3" };
+static const char *ADDR[] = { "10.0.12.1", "10.0.12.2", "10.0.23.1", "10.0.23.2", "10.0.34.1", "10.0.34.2" };
+static const int PEER[] = { 1, 0, 3, 2, 5, 4 };
+static const uint32_t ASN[] = { 65001, 65001, 65001, 65002, 65002, 65003 };
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static double now() { return simTime().dbl(); }
+// the datagrams that the guards see, by place: "R2 sent to 192.168.4.2" -> the names of the datagrams
+static std::map<std::string, std::set<std::string>>& seen() { static std::map<std::string, std::set<std::string>> s; return s; }
+static bool record(const Packet *p, const char *place)
+{
+    if (udpOf(p) && !tcpOf(p) && std::string(p->getName()).find("Clock") != 0)
+        seen()[std::string(place) + " to " + ipDst(p).str()].insert(p->getName());
+    return false;
+}
+static bool feed(const Packet *p, int k)
+{
+    for (auto& m : bgpMessagesOf(p, k))
+        messages().push_back(m);
+    record(p, NODE[k]);
+    return false;
+}
+static std::vector<BgpMsg> of(int k, int type = 0)
+{
+    std::vector<BgpMsg> v;
+    for (auto& m : messages())
+        if (m.sender == k && (type == 0 || m.type == type))
+            v.push_back(m);
+    return v;
+}
+static bool holds(const BgpMsg& m, const char *prefix, int len)
+{
+    for (auto& x : nlri(m))
+        if (x.address == Ipv4Address(prefix).getInt() && x.length == len)
+            return true;
+    return false;
+}
+static std::string count(const char *key) { return num(seen()[key].size()); }
+
+static const char *ADDR6[] = { "2001:db8:12::1", "2001:db8:12::2", "2001:db8:23::1", "2001:db8:23::2", "2001:db8:34::1", "2001:db8:34::2" };
+static std::vector<MpPrefix> mpRoutes(const BgpMsg& m) { auto attrs = attributes(m); auto a = attribute(attrs, ATTR_MP_REACH); return a ? mpReach(*a).prefixes : std::vector<MpPrefix>(); }
+static bool mpHolds(const BgpMsg& m, const char *prefix) { for (auto& x : mpRoutes(m)) if (x.address == Ipv6Address(prefix) && x.length == 64) return true; return false; }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc4760_multiprotocol")
+        // (reads the BGP messages that R1.eth[0].mac sends)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 0); })
+                  .describe("(reads R1.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R2.eth[0].mac sends)
+        .meanwhile(never(on("R2.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 1); })
+                  .describe("(reads R2.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R2.eth[1].mac sends)
+        .meanwhile(never(on("R2.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 2); })
+                  .describe("(reads R2.eth[1].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R3.eth[0].mac sends)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 3); })
+                  .describe("(reads R3.eth[0].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R3.eth[1].mac sends)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 4); })
+                  .describe("(reads R3.eth[1].mac)")
+                  .within(33.0)))
+        // (reads the BGP messages that R4.eth[0].mac sends)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return feed(p, 5); })
+                  .describe("(reads R4.eth[0].mac)")
+                  .within(33.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 28 s.
+        .once(on("H1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return std::string(p->getName()).find("Clock") == 0 && now() >= 28; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool ok = true; for (int k = 0; k < 6; k++) { bool r = false; for (auto& m : of(k, BGP_UPDATE)) r = r || !mpRoutes(m).empty(); ok = ok && !of(k, BGP_OPEN).empty() && r; } return require(ok, "not every speaker sent an OPEN message and an UPDATE message with IPv6 routes on each of its links"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 0; k < 6; k++) for (auto& m : of(k, BGP_OPEN)) { std::vector<std::pair<int, std::vector<uint8_t>>> ps; bool ok = openParams(m, ps); int n = 0; bool whole = true; for (auto& p : ps) if (p.first == PARAM_CAPABILITIES) { n++; size_t i = 0; while (i + 2 <= p.second.size()) i += 2 + u8(p.second, i + 1); whole = whole && i == p.second.size(); } collect(2, !ok || n != 1 || !whole, "an OPEN message of " + who(k) + " holds " + num(n) + " Capabilities Optional Parameters" + (whole ? "" : ", not made of whole capabilities")); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 0; k < 6; k++) for (auto& m : of(k, BGP_OPEN)) { bool mp = false; for (auto& c : openCapabilities(m)) if (c.code == CAP_MULTIPROTOCOL && c.value.size() == 4 && u16(c.value, 0) == 2 && u8(c.value, 2) == 0 && u8(c.value, 3) == 1) mp = true; collect(3, !mp, "an OPEN message of " + who(k) + " holds no Multiprotocol Extensions capability for the AFI 2 and the SAFI 1"); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : messages()) if (m.type == BGP_UPDATE) { auto attrs = attributes(m); if (auto a = attribute(attrs, ATTR_MP_REACH)) { auto r = mpReach(*a); collect(4, (a->flags & 0xC0) != ATTR_FLAG_OPTIONAL || r.afi != 2 || r.safi != 1 || r.reserved != 0 || !r.ok, "the MP_REACH_NLRI of an UPDATE message of " + who(m.sender) + " has the flags " + hex(a->flags) + ", the AFI " + num(r.afi) + ", the SAFI " + num(r.safi) + " and the Reserved octet " + num(r.reserved)); } } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 2; k < 6; k++) for (auto& m : of(k, BGP_UPDATE)) { auto attrs = attributes(m); if (auto a = attribute(attrs, ATTR_MP_REACH)) { auto r = mpReach(*a); bool ok = (r.nextHop.size() == 16 || r.nextHop.size() == 32) && ipv6At(r.nextHop, 0) == Ipv6Address(ADDR6[k]); collect(5, !ok, "the next hop of an UPDATE message of " + who(k) + " for " + (r.prefixes.empty() ? std::string("-") : str(r.prefixes[0])) + " is " + (r.nextHop.size() >= 16 ? ipv6At(r.nextHop, 0).str() : std::string("?")) + ", where the address of " + NODE[k] + " on " + LINK[k] + " is " + ADDR6[k]); } } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 0; k < 6; k++) for (auto& m : of(k, BGP_UPDATE)) if (!mpRoutes(m).empty()) { auto a = attributes(m); bool lp = attribute(a, ATTR_LOCAL_PREF) != nullptr; collect(6, !attribute(a, ATTR_ORIGIN) || !attribute(a, ATTR_AS_PATH) || lp != (k < 2) || attribute(a, ATTR_NEXT_HOP) != nullptr, "an UPDATE message of " + who(k) + " with MP_REACH_NLRI has the attributes" + [&]{ std::string s; for (auto& x : a) s += " " + num(x.type); return s; }()); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool a = false, b = false; for (auto& m : of(1, BGP_UPDATE)) { a = a || mpHolds(m, "2001:db8:3::"); b = b || mpHolds(m, "2001:db8:4::"); } collect(7, !a || !b, "R2 sends to R1 no IPv6 route for " + std::string(a ? "" : "N3 ") + (b ? "" : "N4")); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : messages()) if (m.type == BGP_UPDATE) { auto attrs = attributes(m); auto r = attribute(attrs, ATTR_MP_REACH); auto u = attribute(attrs, ATTR_MP_UNREACH); if (r && u) for (auto& x : mpReach(*r).prefixes) for (auto& y : mpUnreach(*u).prefixes) collect(8, x.address == y.address && x.length == y.length, "an UPDATE message of " + who(m.sender) + " holds " + str(x) + " in MP_REACH_NLRI and in MP_UNREACH_NLRI"); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC5492-CAPOV-3, CAPPAR-1, CAPPAR-3, CAPPAR-12"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC4760-MPCAP-1, MPCAP-2, MPCAP-3, MPCAP-4"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC4760-MPREACH-1, MPREACH-5, MPREACH-13"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC4760-MPREACH-17"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC4760-MPREACH-19, MPREACH-20, MPREACH-21"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC4760-MPCAP-9"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC4760-MPREACH-23"); })
+                  .describe("the first clock datagram of H1 after 28 s")
+                  .within(33.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc4760_multiprotocol compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv6.Ipv6NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// the IPv6 mockup: the topology and the sessions of the mockup, with IPv6 addresses only.
+network Bgp6Mockup
+{
+    submodules:
+        configurator: Ipv6NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='R1' names='eth0' address='2001:db8:12::1'/>" +
+                         "<interface hosts='R1' names='eth1' address='2001:db8:1::1'/>" +
+                         "<interface hosts='R2' names='eth0' address='2001:db8:12::2'/>" +
+                         "<interface hosts='R2' names='eth1' address='2001:db8:23::1'/>" +
+                         "<interface hosts='R3' names='eth0' address='2001:db8:23::2'/>" +
+                         "<interface hosts='R3' names='eth1' address='2001:db8:34::1'/>" +
+                         "<interface hosts='R3' names='eth2' address='2001:db8:3::1'/>" +
+                         "<interface hosts='R4' names='eth0' address='2001:db8:34::2'/>" +
+                         "<interface hosts='R4' names='eth1' address='2001:db8:4::1'/>" +
+                         "<interface hosts='H1' names='eth0' address='2001:db8:1::2'/>" +
+                         "<interface hosts='H3' names='eth0' address='2001:db8:3::2'/>" +
+                         "<interface hosts='H4' names='eth0' address='2001:db8:4::2'/>" +
+                         "</config>");
+            addRemoteRoutes = false;
+            @display("p=50,50");
+        }
+        R1: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=150,250"); }
+        R2: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=300,250"); }
+        R3: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=450,250"); }
+        R4: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=600,250"); }
+        H1: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=150,100"); }
+        H3: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=450,100"); }
+        H4: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=600,100"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> R2.ethg++;
+        R1.ethg++ <--> Eth100M <--> H1.ethg++;
+        R2.ethg++ <--> Eth100M <--> R3.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R3.ethg++ <--> Eth100M <--> H3.ethg++;
+        R4.ethg++ <--> Eth100M <--> H4.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = Bgp6Mockup
+sim-time-limit = 35s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.ipv6.configurator.networkConfiguratorModule = "configurator"
+*.R*.bgp.addressFamily = "ipv6"
+*.R*.bgp.routingTableModule = "^.ipv6.routingTable"
+*.R*.bgp.bgpConfig = xml("<BGPConfig><AS id='65001'><Router interAddr='2001:db8:12::1'><Network address='2001:db8:1::'/></Router><Router interAddr='2001:db8:12::2'></Router></AS><AS id='65002'><Router interAddr='2001:db8:23::2'><Network address='2001:db8:3::'/></Router></AS><AS id='65003'><Router interAddr='2001:db8:34::2'><Network address='2001:db8:4::'/></Router></AS><Session id='1'><Router exterAddr='2001:db8:23::1'/><Router exterAddr='2001:db8:23::2'/></Session><Session id='2'><Router exterAddr='2001:db8:34::1'/><Router exterAddr='2001:db8:34::2'/></Session></BGPConfig>")
+*.R1.bgp.routerId = "1.1.1.1"
+*.R2.bgp.routerId = "2.2.2.2"
+*.R3.bgp.routerId = "3.3.3.3"
+*.R4.bgp.routerId = "4.4.4.4"
+*.H1.numApps = 1
+*.H1.app[0].typename = "UdpBasicApp"
+*.H1.app[0].destAddresses = "2001:db8:1::1"
+*.H1.app[0].destPort = 9
+*.H1.app[0].messageLength = 10B
+*.H1.app[0].sendInterval = 1s
+*.H1.app[0].startTime = 25s
+*.H1.app[0].packetName = "Clock"
+
+%contains: stdout
+PROTOCOLTEST rfc4760_multiprotocol: PASS
