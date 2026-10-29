@@ -14,7 +14,7 @@ Commit group: `sctp-standards-tests`. Gates before the last commit: `check-links
 2. [x] **Step 2, the standards map** — `protocol/sctp/standards.md`: target level 2, and the levels inside the in-scope sections.
 3. [x] **Step 3, the catalog** — `standard/rfc9260/catalog.md`; every quote checked against its lines. 854 entries in 30 areas.
 4. [x] **Step 4, the feature map** — `protocol/sctp/features.md` (`SCTP-F-*`). With step 3 in one commit. 27 features: 26 mandatory and 1 optional (multi-homing, whose rules are all should); every entry is placed.
-5. [ ] **Step 5, the checks** — `protocol/sctp/checks.md` and `protocol/sctp/checks/*.md`, with the closing list of the statements without a check.
+5. [x] **Step 5, the checks** — `protocol/sctp/checks.md` and `protocol/sctp/checks/*.md`, with the closing list of the statements without a check. 20 checks in 5 files; 406 statements are in a check, and the other 448 are in the closing list, in 17 groups of what a check would need, most of them a fault (level 3) or a timer (level 4).
 6. [ ] **Step 6, the tests** — `tests/protocol/sctp/Rfc9260*.test` and the helper header `SctpChecks.h`.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/sctp/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
 8. [ ] **Notes** — `model/sctp/notes.md`.
