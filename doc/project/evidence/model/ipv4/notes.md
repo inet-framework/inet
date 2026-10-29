@@ -144,6 +144,10 @@ The start phases of the nodes are random by default. A timer defect can then fal
 
 A temporary test that prints every message of the protocol at the named MACs, with its fields, shows the cause of a failure faster than a debugger. It found the configurator trap of the ND pass and the cause of every gap of the ND, IGMP and MLD passes. Name it `ZzExplore.test`, keep its generator outside git, and never commit it.
 
+### One observation keeps only its first violation
+
+A collector that records a violation per observation keeps the first one and drops the others. When one observation judges the statements of several fields, a wrong field then hides the verdicts of the other fields, and every statement of the observation fails with it. Give each field, or each group of statements with one field, an observation of its own. The OSPF pass found the case in the ledger: the format of a link description failed together with its metric. A new observation gets the next free number, so that the numbers of the others, and the `judge` steps, stay.
+
 ## Follow-ups, in the order I would do them
 
 1. **Report the four robustness gaps to the model.** The unknown-ICMP-type crash first, then the checksum `&&`, the missing version check, and the missing source validation. Each is a few lines in `Ipv4.cc` or `Icmp.cc`; none belongs in this branch (the tests measure the model as it is).
