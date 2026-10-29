@@ -1,6 +1,6 @@
 # OSPFv2 and OSPFv3 level 2 — catalogs, feature maps, checks and tests for RFC 2328 and RFC 5340
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-ospfv2-ospfv3-level2`, from `master` at `3e51de989f`, the base of the IPv6 tunnel and SCTP passes. Worktree: `/home/levy/workspace/inet-standards-tests-ospfv2-ospfv3-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-ospfv2-ospfv3-level2`, from `master` at `3e51de989f`, the base of the IPv6 tunnel and SCTP passes. Worktree: `/home/levy/workspace/inet-standards-tests-ospfv2-ospfv3-level2`.
 
 The third pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**, for two protocols in one pass, as the IGMP and MLD pass did: OSPFv2 over RFC 2328, and OSPFv3 over RFC 5340 with the clauses of RFC 2328 that it points at. The level 1 pass of wave 0 wrote the two standards maps and part 1 of the two conformance documents; this pass starts from them.
 
@@ -18,7 +18,7 @@ Commit group: `ospfv2-ospfv3-standards-tests`. Gates before the last commit: `ch
 6. [x] **Step 6, the tests** — `tests/protocol/ospfv2/Rfc2328*.test` and `tests/protocol/ospfv3/Rfc5340*.test`, with their helper headers. OSPFv2: 25 tests for 23 checks; OSPFv3: 16 tests for 16 checks. The run of record: OSPFv2 14 PASS, 1 FAIL declared expected (unimplemented), 10 FAIL; OSPFv3 9 PASS, 7 FAIL.
 7. [x] **Steps 7 to 9, and the ledgers** — `model/ospfv2/` and `model/ospfv3/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run, 2026-10-29 13:12 +0100 at `a2b1a6d5af`. OSPFv2: nine gaps, eight defects and one unimplemented feature; level 2 reached for the normal path, 34 statements owed; matrix 17 `partial`, 6 `unverified`, 5 `confirmed`, 1 `defect`. OSPFv3: eight gaps, all defects; level 2 reached for the normal path, 20 statements owed; matrix 12 `partial`, 5 `confirmed`, 4 `unverified`. The generators are `gen-ospf-ledger.py`, `gen-ospf-results.py` and `gen-ospf-categories.py`, with the notes in `ospf_ledger_notes.py` and `ospf_results_text.py`.
 8. [x] **Notes** — `model/ospfv2/notes.md` and `model/ospfv3/notes.md`; OSPFv3 holds only what it added to the twin. One tooling quirk applies to every protocol, so `ipv4/notes.md` gets it: one observation keeps only its first violation.
-9. [ ] Gates, then move this plan to `plan/done/`.
+9. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/ospf-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
