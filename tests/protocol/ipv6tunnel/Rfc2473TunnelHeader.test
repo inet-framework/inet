@@ -1,0 +1,146 @@
+%description:
+
+The tunnel header.
+
+Checks RFC2473-ENC-1, ENC-2, ENC-6, ENC-7, ENC-8, HDR-1, HDR-2, HDR-5, HDR-6, HDR-7, HDR-12,
+HDR-13, STATE-3, STATE-5, TUN-1, TUN-3, ENG-8 and LIM-24 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ipv6tunnel/checks/encapsulation.md#the-tunnel-header; the program
+steps below map onto its expected observations. Mockup mapping: host A = hostA, entry point B =
+routerB, intermediate node I = routerI, exit point C = routerC, host D = hostD; L1 to L4 are the
+links between them, in that order.
+
+Every test of this suite runs in express mode with a CPU time limit: a tunnel whose packets enter
+it again encapsulates without end at one simulation instant (model/ipv6tunnel/notes.md).
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ipv6tunnelChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2473_tunnel_header")
+        // Expected observations 1 to 5, on the first tunnel packet, with the values in the report.
+        .once(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(ip6(p, 0).version == 6 && hasAddress(ip6(p, 0), "2001:db8:2::b", "2001:db8:3::c"), "the tunnel header is " + fields(ip6(p, 0)) + ", where the rule gives Version 6 from 2001:db8:2::b to 2001:db8:3::c (RFC2473-ENC-6, ENC-7, HDR-2, HDR-12, HDR-13, STATE-3, STATE-5, TUN-3)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(ip6(p, 0).nextHeader == NH_IPV6 && extensionHeadersAfter(p, 0).empty(), "the tunnel header has the Next Header " + num(ip6(p, 0).nextHeader) + " and " + num(extensionHeadersAfter(p, 0).size()) + " extension header(s) after it, where the rule gives 41 and none (RFC2473-HDR-6, HDR-7, LIM-24)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(ip6(p, 0).payloadLength == 148, "the Payload Length of the tunnel header is " + num(ip6(p, 0).payloadLength) + ", where the rule gives 148, the length of the original packet (RFC2473-HDR-5)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(hasAddress(ip6(p, 1), "2001:db8:1::a", "2001:db8:4::d") && ipv6PacketLength(p, 1) == 148, "the original header is " + fields(ip6(p, 1)) + " and the original packet " + num(ipv6PacketLength(p, 1)) + " octets, where the rule gives the 148-octet datagram from 2001:db8:1::a to 2001:db8:4::d (RFC2473-ENC-1, ENC-2, ENC-8, HDR-1, TUN-1, ENG-8)"); })
+                  .describe("a tunnel packet of flow 2000 from B onto L2")
+                  .within(2.0))
+        // Expected observation 2, for every tunnel packet: Version 6, the entry-point and exit-point addresses.
+        .meanwhile(never(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p) && !(ip6(p, 0).version == 6 && hasAddress(ip6(p, 0), "2001:db8:2::b", "2001:db8:3::c")); })
+                  .describe("a tunnel packet of flow 2000 from B whose tunnel header is not Version 6 from the entry point to the exit point")
+                  .within(8.0)))
+        // Expected observation 3, for every tunnel packet: Next Header 41, and no extension header.
+        .meanwhile(never(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p) && !(ip6(p, 0).nextHeader == NH_IPV6 && extensionHeadersAfter(p, 0).empty()); })
+                  .describe("a tunnel packet of flow 2000 from B whose tunnel header has not the Next Header 41 directly before the original header")
+                  .within(8.0)))
+        // Expected observation 4, for every tunnel packet: the Payload Length 148.
+        .meanwhile(never(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p) && ip6(p, 0).payloadLength != 148; })
+                  .describe("a tunnel packet of flow 2000 from B whose tunnel header has a Payload Length other than 148")
+                  .within(8.0)))
+        // Expected observation 5, for every tunnel packet: the original packet of A.
+        .meanwhile(never(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p) && !(hasAddress(ip6(p, 1), "2001:db8:1::a", "2001:db8:4::d") && ipv6PacketLength(p, 1) == 148 && firstChunk<UdpHeader>(p)->getTotalLengthField() == B(108)); })
+                  .describe("a tunnel packet of flow 2000 from B whose original packet is not the 148-octet datagram from A to D")
+                  .within(8.0)));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2473_tunnel_header compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv6.Ipv6NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// the path: host A on L1, the tunnel entry point B, the intermediate node I, the tunnel exit
+// point C, and host D on L4. Every node has the routes of the configuration, and no other.
+network TunnelPath
+{
+    submodules:
+        configurator: Ipv6NetworkConfigurator {
+            addStaticRoutes = false;
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='2001:db8:1::a'/>" +
+                         "<interface hosts='routerB' names='eth0' address='2001:db8:1::b'/>" +
+                         "<interface hosts='routerB' names='eth1' address='2001:db8:2::b'/>" +
+                         "<interface hosts='routerI' names='eth0' address='2001:db8:2::1'/>" +
+                         "<interface hosts='routerI' names='eth1' address='2001:db8:3::1'/>" +
+                         "<interface hosts='routerC' names='eth0' address='2001:db8:3::c'/>" +
+                         "<interface hosts='routerC' names='eth1' address='2001:db8:4::c'/>" +
+                         "<interface hosts='hostD' names='eth0' address='2001:db8:4::d'/>" +
+                         "<route hosts='hostA' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostA' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:1::b'/>" +
+                         "<route hosts='routerB' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerB' destination='2001:db8:2::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:3::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:2::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerI' destination='2001:db8:3::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:2::b'/>" +
+                         "<route hosts='routerI' destination='2001:db8:4::' prefixLength='64' interface='eth1' gateway='2001:db8:3::c'/>" +
+                         "<route hosts='routerC' destination='2001:db8:3::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerC' destination='2001:db8:4::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:2::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='hostD' destination='2001:db8:4::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostD' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:4::c'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::d' prefixLength='128' interface='tun0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=100,250"); }
+        routerB: Router { hasIpv4 = false; hasIpv6 = true; @display("p=250,250"); }
+        routerI: Router { hasIpv4 = false; hasIpv6 = true; @display("p=400,250"); }
+        routerC: Router { hasIpv4 = false; hasIpv6 = true; @display("p=550,250"); }
+        hostD: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=700,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> routerB.ethg++;
+        routerB.ethg++ <--> Eth100M <--> routerI.ethg++;
+        routerI.ethg++ <--> Eth100M <--> routerC.ethg++;
+        routerC.ethg++ <--> Eth100M <--> hostD.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TunnelPath
+sim-time-limit = 11s
+seed-set = 0
+**.ipv6.configurator.networkConfiguratorModule = "configurator"
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.routerB.numTunInterfaces = 1
+*.routerB.tun[0].typename = "Ipv6TunnelInterface"
+*.routerB.tun[0].source = "2001:db8:2::b"
+*.routerB.tun[0].destination = "2001:db8:3::c"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpBasicApp"
+*.hostA.app[0].localPort = 1000
+*.hostA.app[0].destAddresses = "2001:db8:4::d"
+*.hostA.app[0].destPort = 2000
+*.hostA.app[0].messageLength = 100B
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].stopTime = 5.5s
+*.hostA.app[0].sendInterval = 1s
+*.hostA.app[0].timeToLive = 40
+*.hostD.numApps = 1
+*.hostD.app[0].typename = "UdpSink"
+*.hostD.app[0].localPort = 2000
+
+%contains: stdout
+PROTOCOLTEST rfc2473_tunnel_header: PASS

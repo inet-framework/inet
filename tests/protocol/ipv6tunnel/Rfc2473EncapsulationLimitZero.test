@@ -1,0 +1,157 @@
+%description:
+
+An encapsulation limit of zero.
+
+Checks RFC2473-LIM-16, LIM-17, LIM-18, LIM-19, ICMP-6 and ICMP-7 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ipv6tunnel/checks/nesting.md#an-encapsulation-limit-of-zero; the
+program steps below map onto its expected observations. Mockup mapping: host A = hostA, entry
+point B = routerB, intermediate node I = routerI, exit point C = routerC, host D = hostD; L1 to
+L4 are the links between them, in that order.
+
+The model has no parameter for the encapsulation limit of a tunnel, and no code for the Tunnel
+Encapsulation Limit option (RFC 2473 §4.1.1): the test cannot configure the limit 0 of T, and the
+option never appears. The failure is declared expected, as an unimplemented feature
+(model/ipv6tunnel/results.md).
+
+Every test of this suite runs in express mode with a CPU time limit: a tunnel whose packets enter
+it again encapsulates without end at one simulation instant (model/ipv6tunnel/notes.md).
+
+%# expected-result: FAIL
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ipv6tunnelChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2473_encapsulation_limit_zero")
+        // Expected observation 2: D delivers no datagram of flow 2000.
+        .meanwhile(never(on("hostD.udp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return deliveredPort(p) == 2000; })
+                  .describe("a datagram that hostD delivers on port 2000")
+                  .within(10.0)))
+        // Expected observation 2: on L3 no packet of flow 2000.
+        .meanwhile(never(on("routerI.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000); })
+                  .describe("a packet of flow 2000 from I onto L3")
+                  .within(10.0)))
+        // Expected observation 1: on L2 the tunnel packet of T, with an option of the limit 0.
+        .once(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(encapsulationLimitAfter(p, 0) == 0, "the tunnel header has the Next Header " + num(ip6(p, 0).nextHeader) + " and the limit " + num(encapsulationLimitAfter(p, 0)) + " (-1: no option), where the scenario gives a tunnel with the encapsulation limit 0"); })
+                  .describe("a tunnel packet of flow 2000 from B onto L2")
+                  .within(2.0))
+        // Expected observations 3 and 4: I sends a Parameter Problem with the Code 0 and the Pointer 44 to B.
+        .once(on("routerI.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return isIcmpv6(p, 4) && ip6(p, 0).dst == Ipv6Address("2001:db8:2::b"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(icmpv6Code(p) == 0, "the Parameter Problem has the Code " + num(icmpv6Code(p)) + ", where the rule gives 0, erroneous header field encountered (RFC2473-LIM-17, LIM-18, ICMP-6)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(icmpv6Pointer(p) == 44, "the Pointer is " + num(icmpv6Pointer(p)) + ", where the rule gives 44, the third octet of the option (RFC2473-LIM-19)"); })
+                  .describe("an ICMPv6 Parameter Problem from I to B")
+                  .within(1.0))
+        // Expected observation 5: B sends an ICMPv6 message with the Type 1 and the Code 3 to A.
+        .once(on("routerB.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return icmpv6ErrorOf(p) != nullptr && ip6(p, 0).dst == Ipv6Address("2001:db8:1::a"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(icmpv6Of(p)->getType() == 1 && icmpv6Code(p) == 3, "the message has the Type " + num(icmpv6Of(p)->getType()) + " and the Code " + num(icmpv6Code(p)) + ", where the rule gives 1 and 3 (RFC2473-ICMP-7, ICMP-14, ICMP-15)"); })
+                  .describe("an ICMPv6 error message from B to A")
+                  .within(1.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2473_encapsulation_limit_zero compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv6.Ipv6NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// the path: host A on L1, the tunnel entry point B, the intermediate node I, the tunnel exit
+// point C, and host D on L4. Every node has the routes of the configuration, and no other.
+network TunnelPath
+{
+    submodules:
+        configurator: Ipv6NetworkConfigurator {
+            addStaticRoutes = false;
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='2001:db8:1::a'/>" +
+                         "<interface hosts='routerB' names='eth0' address='2001:db8:1::b'/>" +
+                         "<interface hosts='routerB' names='eth1' address='2001:db8:2::b'/>" +
+                         "<interface hosts='routerI' names='eth0' address='2001:db8:2::1'/>" +
+                         "<interface hosts='routerI' names='eth1' address='2001:db8:3::1'/>" +
+                         "<interface hosts='routerC' names='eth0' address='2001:db8:3::c'/>" +
+                         "<interface hosts='routerC' names='eth1' address='2001:db8:4::c'/>" +
+                         "<interface hosts='hostD' names='eth0' address='2001:db8:4::d'/>" +
+                         "<route hosts='hostA' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostA' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:1::b'/>" +
+                         "<route hosts='routerB' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerB' destination='2001:db8:2::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:3::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:2::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerI' destination='2001:db8:3::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:2::b'/>" +
+                         "<route hosts='routerI' destination='2001:db8:4::' prefixLength='64' interface='eth1' gateway='2001:db8:3::c'/>" +
+                         "<route hosts='routerC' destination='2001:db8:3::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerC' destination='2001:db8:4::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:2::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='hostD' destination='2001:db8:4::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostD' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:4::c'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::d' prefixLength='128' interface='tun0'/>" +
+                         "<route hosts='routerI' destination='2001:db8:3::c' prefixLength='128' interface='tun0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=100,250"); }
+        routerB: Router { hasIpv4 = false; hasIpv6 = true; @display("p=250,250"); }
+        routerI: Router { hasIpv4 = false; hasIpv6 = true; @display("p=400,250"); }
+        routerC: Router { hasIpv4 = false; hasIpv6 = true; @display("p=550,250"); }
+        hostD: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=700,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> routerB.ethg++;
+        routerB.ethg++ <--> Eth100M <--> routerI.ethg++;
+        routerI.ethg++ <--> Eth100M <--> routerC.ethg++;
+        routerC.ethg++ <--> Eth100M <--> hostD.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TunnelPath
+sim-time-limit = 11s
+seed-set = 0
+**.ipv6.configurator.networkConfiguratorModule = "configurator"
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.routerB.numTunInterfaces = 1
+*.routerB.tun[0].typename = "Ipv6TunnelInterface"
+*.routerB.tun[0].source = "2001:db8:2::b"
+*.routerB.tun[0].destination = "2001:db8:3::c"
+*.routerI.numTunInterfaces = 1
+*.routerI.tun[0].typename = "Ipv6TunnelInterface"
+*.routerI.tun[0].source = "2001:db8:3::1"
+*.routerI.tun[0].destination = "2001:db8:4::c"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpBasicApp"
+*.hostA.app[0].localPort = 1000
+*.hostA.app[0].destAddresses = "2001:db8:4::d"
+*.hostA.app[0].destPort = 2000
+*.hostA.app[0].messageLength = 100B
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].stopTime = 5.5s
+*.hostA.app[0].sendInterval = 1s
+*.hostA.app[0].timeToLive = 40
+*.hostD.numApps = 1
+*.hostD.app[0].typename = "UdpSink"
+*.hostD.app[0].localPort = 2000
+
+%contains: stdout
+PROTOCOLTEST rfc2473_encapsulation_limit_zero: PASS

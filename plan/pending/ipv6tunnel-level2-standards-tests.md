@@ -15,7 +15,7 @@ Commit group: `ipv6tunnel-standards-tests`. Gates before the last commit: `check
 3. [x] **Step 3, the catalog** — `standard/rfc2473/catalog.md`; every quote checked against its lines. 204 entries in 18 areas.
 4. [x] **Step 4, the feature map** — `protocol/ipv6tunnel/features.md` (`IPV6TUNNEL-F-*`). With step 3 in one commit. 19 features: 12 mandatory, 3 optional, 4 unstated; every entry is placed.
 5. [x] **Step 5, the checks** — `protocol/ipv6tunnel/checks.md` and `protocol/ipv6tunnel/checks/*.md`, with the closing list of the statements without a check. 18 checks in 5 files; 161 statements are in a check, and the other 43 are in the closing list, in 9 groups of what a check would need.
-6. [ ] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`.
+6. [x] **Step 6, the tests** — `tests/protocol/ipv6tunnel/Rfc2473*.test` and the helper header `Ipv6tunnelChecks.h`. 23 tests for the 18 checks. First full run: 14 PASS, 4 FAIL declared expected (unimplemented features), 5 FAIL.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/ipv6tunnel/results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
 8. [ ] **Notes** — `model/ipv6tunnel/notes.md`.
 9. [ ] Gates, then move this plan to `plan/done/`.
@@ -35,3 +35,7 @@ Working scripts: `audit/ipv6tunnel-level2/` in `inet-master` (outside git), with
   - a tunnel whose exit point is the entry point loops inside B until the Hop Limit of the original reaches 0;
   - an inner tunnel whose own packets match the route into it encapsulates without end, at one simulation instant, until the CPU limit; every test of this suite therefore has `cpu-time-limit` and express mode;
   - B's own original packets get the source address `fe80::` of the tunnel interface, and C forwards them to D.
+- **The tests come from a generator** (`gen-ipv6tunnel-tests.py`, with the mockup in `tunnelcore.py`). Each test reports the values of the first packet in a step with assertions, and a guard after that step checks every later packet; a guard that starts first fires before the step can report a value.
+- **The helper header reads the wire.** It serializes each IPv6 header and decodes its 40 octets, and a Destination Options header for the encapsulation limit option. Its length helper counts the chunks of the frame with the slices closed: with the slice of a first fragment opened, it counted the whole original packet, and the fragmentation test failed for that reason before the correction.
+- **The exploration of the loopback test** printed each packet that enters the tunnel: the same datagram enters it again and again at one instant, with the Hop Limit 39, 38, 37 and lower. The failure of that test is the loop, and not a double emission of the signal.
+

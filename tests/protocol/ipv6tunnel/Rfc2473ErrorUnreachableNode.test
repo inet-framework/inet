@@ -1,0 +1,142 @@
+%description:
+
+An error inside the tunnel, run 1: an unreachable node.
+
+Checks RFC2473-ERR-3, ERR-4, ICMP-3, ERR-7, ERR-15, ICMP-5, ICMP-8, ICMP-11, ICMP-14, ICMP-15,
+ERR-14, ICMP-12, ICMP-13, ERR-11 and ERR-13 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ipv6tunnel/checks/errors.md#an-error-inside-the-tunnel; the program
+steps below map onto its expected observations. Mockup mapping: host A = hostA, entry point B =
+routerB, intermediate node I = routerI, exit point C = routerC, host D = hostD; L1 to L4 are the
+links between them, in that order.
+
+The run stops at the entry point when the Destination Unreachable of I arrives: the IPv6 layer of
+B gives the error indication to the protocol of the payload of the tunnel packet, IPv6 itself;
+the indication comes back into the IPv6 layer, which gives it to UDP, the protocol of the
+original packet, and the router has no UDP. The failure is a defect, so the test declares nothing
+(model/ipv6tunnel/results.md).
+
+Every test of this suite runs in express mode with a CPU time limit: a tunnel whose packets enter
+it again encapsulates without end at one simulation instant (model/ipv6tunnel/notes.md).
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ipv6tunnelChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2473_error_unreachable_node")
+        // Expected observation 1: tunnel packets of T to 2001:db8:4::c on L2.
+        .once(on("routerB.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return carries(p, 2000) && isTunneled(p); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(hasAddress(ip6(p, 0), "2001:db8:2::b", "2001:db8:4::c"), "the tunnel header is " + fields(ip6(p, 0)) + ", where the scenario gives the tunnel from 2001:db8:2::b to 2001:db8:4::c"); })
+                  .describe("a tunnel packet of flow 2000 from B onto L2")
+                  .within(2.0))
+        // Expected observation 2: I sends B an ICMPv6 Destination Unreachable that carries the tunnel packet and its original header.
+        .once(on("routerI.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return icmpv6ErrorOf(p) != nullptr && ip6(p, 0).dst == Ipv6Address("2001:db8:2::b") && flowOf(p) == 2000; })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(icmpv6Of(p)->getType() == 1 && invokingHeaders(p).size() == 2, "I sends the Type " + num(icmpv6Of(p)->getType()) + " with " + invokingDescription(p) + ", where the scenario gives the Type 1 with the tunnel header and the original header (RFC2473-ERR-3, ERR-4, ICMP-1, ICMP-3)"); })
+                  .describe("an ICMPv6 error message from I to B about flow 2000")
+                  .within(1.0))
+        // Expected observations 3 to 5: B relays the error to A.
+        .once(on("routerB.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return icmpv6ErrorOf(p) != nullptr && ip6(p, 0).dst == Ipv6Address("2001:db8:1::a"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(icmpv6Of(p)->getType() == 1 && icmpv6Code(p) == 3, "the message has the Type " + num(icmpv6Of(p)->getType()) + " and the Code " + num(icmpv6Code(p)) + ", where the rule gives 1 and 3 (RFC2473-ERR-7, ERR-15, ICMP-2, ICMP-5, ICMP-8, ICMP-11, ICMP-14, ICMP-15)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(hasAddress(ip6(p, 0), "2001:db8:1::b", "2001:db8:1::a"), "the message is " + fields(ip6(p, 0)) + ", where the rule gives the source 2001:db8:1::b, the outgoing interface, and the destination 2001:db8:1::a (RFC2473-ERR-14, ICMP-12, ICMP-13)"); })
+                  .assertEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return require(invokingHeaders(p).size() == 1 && hasAddress(invokingHeaders(p)[0], "2001:db8:1::a", "2001:db8:4::d"), "the message carries " + invokingDescription(p) + ", where the rule gives the original header from 2001:db8:1::a to 2001:db8:4::d alone (RFC2473-ERR-11, ERR-13)"); })
+                  .describe("an ICMPv6 error message from B to A")
+                  .within(2.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2473_error_unreachable_node compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv6.Ipv6NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// the path: host A on L1, the tunnel entry point B, the intermediate node I, the tunnel exit
+// point C, and host D on L4. Every node has the routes of the configuration, and no other.
+network TunnelPath
+{
+    submodules:
+        configurator: Ipv6NetworkConfigurator {
+            addStaticRoutes = false;
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='2001:db8:1::a'/>" +
+                         "<interface hosts='routerB' names='eth0' address='2001:db8:1::b'/>" +
+                         "<interface hosts='routerB' names='eth1' address='2001:db8:2::b'/>" +
+                         "<interface hosts='routerI' names='eth0' address='2001:db8:2::1'/>" +
+                         "<interface hosts='routerI' names='eth1' address='2001:db8:3::1'/>" +
+                         "<interface hosts='routerC' names='eth0' address='2001:db8:3::c'/>" +
+                         "<interface hosts='routerC' names='eth1' address='2001:db8:4::c'/>" +
+                         "<interface hosts='hostD' names='eth0' address='2001:db8:4::d'/>" +
+                         "<route hosts='hostA' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostA' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:1::b'/>" +
+                         "<route hosts='routerB' destination='2001:db8:1::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerB' destination='2001:db8:2::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:3::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::' prefixLength='64' interface='eth1' gateway='2001:db8:2::1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:2::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerI' destination='2001:db8:3::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerI' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:2::b'/>" +
+                         "<route hosts='routerC' destination='2001:db8:3::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='routerC' destination='2001:db8:4::' prefixLength='64' interface='eth1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:1::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='routerC' destination='2001:db8:2::' prefixLength='64' interface='eth0' gateway='2001:db8:3::1'/>" +
+                         "<route hosts='hostD' destination='2001:db8:4::' prefixLength='64' interface='eth0'/>" +
+                         "<route hosts='hostD' destination='::' prefixLength='0' interface='eth0' gateway='2001:db8:4::c'/>" +
+                         "<route hosts='routerB' destination='2001:db8:4::d' prefixLength='128' interface='tun0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=100,250"); }
+        routerB: Router { hasIpv4 = false; hasIpv6 = true; @display("p=250,250"); }
+        routerI: Router { hasIpv4 = false; hasIpv6 = true; @display("p=400,250"); }
+        routerC: Router { hasIpv4 = false; hasIpv6 = true; @display("p=550,250"); }
+        hostD: StandardHost { hasIpv4 = false; hasIpv6 = true; @display("p=700,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> routerB.ethg++;
+        routerB.ethg++ <--> Eth100M <--> routerI.ethg++;
+        routerI.ethg++ <--> Eth100M <--> routerC.ethg++;
+        routerC.ethg++ <--> Eth100M <--> hostD.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TunnelPath
+sim-time-limit = 11s
+seed-set = 0
+**.ipv6.configurator.networkConfiguratorModule = "configurator"
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.routerB.numTunInterfaces = 1
+*.routerB.tun[0].typename = "Ipv6TunnelInterface"
+*.routerB.tun[0].source = "2001:db8:2::b"
+*.routerB.tun[0].destination = "2001:db8:4::c"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpBasicApp"
+*.hostA.app[0].localPort = 1000
+*.hostA.app[0].destAddresses = "2001:db8:4::d"
+*.hostA.app[0].destPort = 2000
+*.hostA.app[0].messageLength = 100B
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].stopTime = 5.5s
+*.hostA.app[0].sendInterval = 1s
+*.hostA.app[0].timeToLive = 40
+*.hostD.numApps = 1
+*.hostD.app[0].typename = "UdpSink"
+*.hostD.app[0].localPort = 2000
+
+%contains: stdout
+PROTOCOLTEST rfc2473_error_unreachable_node: PASS
