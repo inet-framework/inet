@@ -14,7 +14,7 @@ Commit group: `diffserv-standards-tests`. Gates before the last commit: `check-l
 2. [x] **Step 2, the standards map** — `protocol/diffserv/standards.md`: target level 2, the toolset rule inside the in-scope sections, and the corrected row of RFC 3260: §4 and §7, with §6 at level 3.
 3. [x] **Step 3, the catalogs** — one catalog for each of the seven documents; drafts by Sonnet agents, one line range each; every quote checked against its lines. 216 entries: 26 of RFC 2474, 34 of RFC 2475, 43 of RFC 2597, 58 of RFC 3246, 22 of RFC 2697, 20 of RFC 2698 and 13 of RFC 3260.
 4. [x] **Step 4, the feature map** — `protocol/diffserv/features.md` (`DIFFSERV-F-*`). With step 3 in one commit. 23 features: 17 mandatory, 4 optional and 2 unstated; each entry is in exactly one feature. Three documents write no keyword, so the "only path" reason decides the level of the classifier, the marker and the two meters.
-5. [ ] **Step 5, the checks** — `protocol/diffserv/checks.md` and its `checks/*.md`, with the closing list.
+5. [x] **Step 5, the checks** — `protocol/diffserv/checks.md` and its `checks/*.md`, with the closing list. 8 checks in 4 files; 90 statements are in a check, and the other 126 in the closing list, in 4 groups. The mockup is H1 – R – H2 on point-to-point links, with a traffic conditioner of R for the packets from H1.
 6. [ ] **Step 6, the tests** — `tests/protocol/diffserv/`.
 7. [ ] **Steps 7 to 9, and the ledger** — `model/diffserv/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
 8. [ ] **Notes** — `model/diffserv/notes.md`.
@@ -25,3 +25,6 @@ Working scripts: `audit/diffserv-level2/` in `inet-master` (outside git), with a
 ## Decisions and facts found on the way
 
 - **The worktree takes the build of the AODV pass.** All passes of wave 2 start at `3e51de989f`, so the `src/` trees are the same, and `/var/tmp/claude-wave2/clone-build.sh` gives this worktree that build.
+- **A meter check computes the colors by the algorithm of the RFC.** The meters of RFC 2697 and RFC 2698 are deterministic for a known stream, so each check simulates the token buckets from the arrival time and the size of each packet, and compares the color with the codepoint that the marker writes. The check counts the updates of a bucket as whole numbers, from the arrival times in the integer ticks of the simulation time, so a comparison that falls on a boundary of a token bucket, such as Tc equal to B, has an exact answer.
+- **The DS field is read from the octets of the IPv4 header.** The serializer of the IPv4 header needs a computed checksum, so the mockup sets the checksum mode of IPv4 to computed.
+- **The exploration showed no deviation before the checks.** The colors of both meters, the recommended codepoints, the BA and MF classifiers, the CU bits and the order of an AF microflow all agreed with the RFCs in the exploration.
