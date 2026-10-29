@@ -136,6 +136,14 @@ The start phases of the nodes are random by default. A timer defect can then fal
 
 `opp_test` puts the NED of a test into a namespace of its own. A module class of a test header (for example, a management module that sets a variable of the model) therefore needs `@class(::inet::protocoltest::Name)`, with the leading `::`. The ND pass found it.
 
+### The IPv4 header needs a computed checksum to serialize
+
+The serializer of the IPv4 header throws when the header has a declared checksum, which is the default. A test that reads the octets of the IPv4 header gets no packet at all, because the throw makes the filter a non-match. Set `**.ipv4.ip.checksumMode = "computed"` in the ini file of such a test. The DiffServ pass found it; see [`diffserv/notes.md`](../diffserv/notes.md#the-ds-field-comes-from-the-octets-of-the-ipv4-header).
+
+### A helper with the name of a step of the tester hides the step
+
+The program steps of a test call functions of the tester, such as `at(t)` for an injection. A helper of the same name in a test header hides them, and the compiler reports an error in the program steps, not in the header. Give a helper a name that the tester does not use. The DiffServ pass found it with `at`.
+
 ### The IPv6 configurator gives routes to every node
 
 `Ipv6NetworkConfigurator` gives the hosts a default route and on-link routes, also with `assignAddressesToHosts = false`. For a routing protocol, keep the on-link routes that the protocol imports and remove the others: `addRemoteRoutes = false` and `addDefaultRoutes = false`. For Neighbor Discovery, the hosts must learn their routes: `addStaticRoutes = false`, and `<route>` elements for the routers only. Every IPv6 mockup also needs `**.ipv6.configurator.networkConfiguratorModule = "configurator"`. Examine the result with `dumpRoutes = true`.
