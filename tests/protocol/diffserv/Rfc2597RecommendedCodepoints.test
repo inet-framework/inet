@@ -1,0 +1,551 @@
+%description:
+
+The recommended codepoints.
+
+Checks RFC2475-MARK-1, RFC2474-CS-1, RFC2597-AFCP-2 to AFCP-13 and RFC3246-EFO-2 from the catalog
+under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/diffserv/checks/codepoints.md#the-recommended-codepoints; the
+program steps below map onto its expected observations. Mockup mapping: H1, R and H2 are the
+modules of the same names; L1 is the link between ppp0 of H1 and ppp0 of R, and L2 the link
+between ppp1 of R and ppp0 of H2. The traffic conditioner of the check is the ingress traffic
+conditioner of ppp0 of R. "At R on L1" is the packet that the PPP layer of ppp0 of R passes up,
+"on L2" the packet that ppp1 of R sends. H2 sends a datagram named Clock to H1 every 10 ms, which
+does not pass the conditioner; the last step judges on the first one after the end of the
+procedure.
+
+%includes:
+#include "ProtocolTest.h"
+#include "DiffservChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+enum { GREEN = 0, YELLOW = 1, RED = 2 };
+static const char *COLOR[] = { "green", "yellow", "red" };
+static double now() { return simTime().dbl(); }
+// the arrivals at the meter: the time in picoseconds and the size B in octets
+static std::vector<std::pair<int64_t, long>> arrivals() { std::vector<std::pair<int64_t, long>> v; for (auto& s : atPlace("R in")) v.push_back({ s.ps, s.bytes }); return v; }
+// the number of updates of a bucket of the rate r octets per second by the time t
+static int64_t updates(int64_t ps, int64_t rate) { return (int64_t)((__int128)ps * rate / (__int128)1000000000000LL); }
+// RFC 2697 §3: the colors of the srTCM; pre are the precolors in Color-Aware mode, or null in Color-Blind mode
+static std::vector<int> srTcm(const std::vector<std::pair<int64_t, long>>& pk, int64_t cir, long cbs, long ebs, const std::vector<int> *pre = nullptr)
+{
+    std::vector<int> c;
+    long tc = cbs, te = ebs;
+    int64_t last = 0;
+    for (size_t i = 0; i < pk.size(); i++) {
+        int64_t n = updates(pk[i].first, cir), add = n - last;
+        last = n;
+        long toC = std::min<int64_t>(add, cbs - tc);
+        tc += toC;
+        te = std::min<int64_t>(ebs, te + (add - toC));
+        long b = pk[i].second;
+        int p = pre ? (*pre)[i] : GREEN;
+        if (p == GREEN && tc - b >= 0) { tc -= b; c.push_back(GREEN); }
+        else if (p <= YELLOW && te - b >= 0) { te -= b; c.push_back(YELLOW); }
+        else c.push_back(RED);
+    }
+    return c;
+}
+// RFC 2698 §3: the colors of the trTCM
+static std::vector<int> trTcm(const std::vector<std::pair<int64_t, long>>& pk, int64_t cir, long cbs, int64_t pir, long pbs, const std::vector<int> *pre = nullptr)
+{
+    std::vector<int> c;
+    long tp = pbs, tc = cbs;
+    int64_t lastP = 0, lastC = 0;
+    for (size_t i = 0; i < pk.size(); i++) {
+        int64_t np = updates(pk[i].first, pir), nc = updates(pk[i].first, cir);
+        tp = std::min<int64_t>(pbs, tp + (np - lastP));
+        tc = std::min<int64_t>(cbs, tc + (nc - lastC));
+        lastP = np;
+        lastC = nc;
+        long b = pk[i].second;
+        int p = pre ? (*pre)[i] : GREEN;
+        if (p == RED || tp - b < 0) c.push_back(RED);
+        else if (p == YELLOW || tc - b < 0) { tp -= b; c.push_back(YELLOW); }
+        else { tp -= b; tc -= b; c.push_back(GREEN); }
+    }
+    return c;
+}
+// the DSCP of the datagram with a name on L2; -1 when it is not there
+static int outDscp(const std::string& name) { auto s = find("R out", name); return s ? s->dscp() : -1; }
+// the colors of a list as a short text
+static bool hasAll(const std::vector<int>& c) { bool g = false, y = false, r = false; for (int x : c) { g = g || x == GREEN; y = y || x == YELLOW; r = r || x == RED; } return g && y && r; }
+// a check of the colors that a marker codes: obs, the color, the codepoints of green, yellow and red
+static void colors(int obs, int color, const std::vector<int>& want, const int code[3])
+{
+    auto in = atPlace("R in");
+    for (size_t i = 0; i < in.size() && i < want.size(); i++)
+        if (want[i] == color) {
+            int d = outDscp(in[i].name);
+            collect(obs, d != code[color], "the datagram " + in[i].name + ", " + COLOR[color] + " by the algorithm, leaves R with the DSCP " + (d < 0 ? std::string("none") : bits6(d)) + ", where " + COLOR[color] + " is " + bits6(code[color]));
+        }
+}
+static const int AF1[3] = { 10, 12, 14 }, AF2[3] = { 18, 20, 22 };
+static int portDscp(int port) { for (auto& s : atPlace("R out")) if (s.dstPort == port) return s.dscp(); return -1; }
+static void portIs(int obs, int port, int want, const char *name)
+{
+    for (auto& s : atPlace("R out"))
+        if (s.dstPort == port)
+            collect(obs, s.dscp() != want, "the datagram " + s.name + " to the port " + num(port) + " leaves R with the DSCP " + bits6(s.dscp()) + ", where " + name + " is " + bits6(want));
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2597_recommended_codepoints")
+        // (records the datagrams that R receives on L1)
+        .meanwhile(never(on("R.ppp[0].ppp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "R in"); })
+                  .describe("(records R in)")
+                  .within(6.2)))
+        // (records the datagrams that R sends on L2)
+        .meanwhile(never(on("R.ppp[1].ppp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "R out"); })
+                  .describe("(records R out)")
+                  .within(6.2)))
+        // (records the datagrams that H2 receives)
+        .meanwhile(never(on("H2.ppp[0].ppp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "H2 in"); })
+                  .describe("(records H2 in)")
+                  .within(6.2)))
+        // Expected observations: the violations that the collectors found, in order, judged after 1.2 s.
+        .once(on("H2.ppp[0].ppp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return std::string(p->getName()).find("Clock") == 0 && now() >= 1.2; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool ok = true; for (int port = 999; port <= 1020; port++) { if (port == 1000) continue; bool in = false; for (auto& s : atPlace("R in")) in = in || (s.dstPort == port && s.dsField == 0); ok = ok && in && portDscp(port) >= 0; } return require(ok, "R did not receive with the DS field 0, or did not forward, a stream of the ports 999 to 1020"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (auto& s : atPlace("R out")) { int want = s.dstPort == 999 ? 0 : CPV[s.dstPort - 1001]; collect(2, s.dscp() != want || s.cu() != 0, "the datagram " + s.name + " to the port " + num(s.dstPort) + " leaves R with the DS field " + bits6(s.dscp()) + " " + num(s.cu()) + ", where its marker gives " + bits6(want) + " and H1 sent the CU bits 0"); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 0; i <= 2; i++) portIs(3, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 3; i <= 5; i++) portIs(4, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 6; i <= 8; i++) portIs(5, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 9; i <= 11; i++) portIs(6, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 12; i <= 12; i++) portIs(7, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; static const int CPV[20] = { 10, 12, 14, 18, 20, 22, 26, 28, 30, 34, 36, 38, 46, 8, 16, 24, 32, 40, 48, 56 }; static const char *CPN[20] = { "AF11", "AF12", "AF13", "AF21", "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7" }; for (int i = 13; i <= 19; i++) portIs(8, 1001 + i, CPV[i], CPN[i]); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC2475-MARK-1"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC2597-AFCP-2, AFCP-3, AFCP-4"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC2597-AFCP-5, AFCP-6, AFCP-7"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC2597-AFCP-8, AFCP-9, AFCP-10"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC2597-AFCP-11, AFCP-12, AFCP-13"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC3246-EFO-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC2474-CS-1"); })
+                  .describe("the first clock datagram of H2 after 1.2 s")
+                  .within(6.2));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2597_recommended_codepoints compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.networklayer.diffserv.BehaviorAggregateClassifier;
+import inet.networklayer.diffserv.DscpMarker;
+import inet.networklayer.diffserv.MultiFieldClassifier;
+import inet.networklayer.diffserv.SingleRateThreeColorMeter;
+import inet.networklayer.diffserv.TwoRateThreeColorMeter;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+import inet.queueing.contract.ITrafficConditioner;
+import ned.DatarateChannel;
+
+// the traffic conditioners of the checks, each in the ingress of the interface of R on L1
+module CodepointTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: MultiFieldClassifier { filters = xml("<filters><filter destPort='1001' gate='0'/><filter destPort='1002' gate='1'/><filter destPort='1003' gate='2'/><filter destPort='1004' gate='3'/><filter destPort='1005' gate='4'/><filter destPort='1006' gate='5'/><filter destPort='1007' gate='6'/><filter destPort='1008' gate='7'/><filter destPort='1009' gate='8'/><filter destPort='1010' gate='9'/><filter destPort='1011' gate='10'/><filter destPort='1012' gate='11'/><filter destPort='1013' gate='12'/><filter destPort='1014' gate='13'/><filter destPort='1015' gate='14'/><filter destPort='1016' gate='15'/><filter destPort='1017' gate='16'/><filter destPort='1018' gate='17'/><filter destPort='1019' gate='18'/><filter destPort='1020' gate='19'/></filters>"); }
+        marker: DscpMarker { dscps = "AF11 AF12 AF13 AF21 AF22 AF23 AF31 AF32 AF33 AF41 AF42 AF43 EF CS1 CS2 CS3 CS4 CS5 CS6 CS7 BE"; }
+    connections:
+        in --> classifier.in;
+        for i=0..19 {
+            classifier.out++ --> marker.in++;
+        }
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module MfTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: MultiFieldClassifier { filters = xml("<filters><filter destAddress='H2' protocol='udp' destPort='1000' gate='0'/><filter destPort='2000' gate='1'/><filter destAddress='H2' destPort='3000' gate='2'/></filters>"); }
+        marker: DscpMarker { dscps = "AF11 AF21 AF31 BE"; }
+    connections:
+        in --> classifier.in;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module BaTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: BehaviorAggregateClassifier { dscps = "AF11 EF"; }
+        marker: DscpMarker { dscps = "CS1 CS2 CS7"; }
+    connections:
+        in --> classifier.in;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module SrTcmTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        meter: SingleRateThreeColorMeter;
+        marker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+    connections:
+        in --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+module TrTcmTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        meter: TwoRateThreeColorMeter;
+        marker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+    connections:
+        in --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+// a meter in Color-Blind mode that precolors the stream, and a meter in Color-Aware mode after it
+module SrAwareTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        first: SingleRateThreeColorMeter;
+        firstMarker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+        meter: SingleRateThreeColorMeter { colorAwareMode = true; }
+        marker: DscpMarker { dscps = "AF21 AF22 AF23"; }
+    connections:
+        in --> first.in;
+        first.greenOut --> firstMarker.in++;
+        first.yellowOut --> firstMarker.in++;
+        first.redOut --> firstMarker.in++;
+        firstMarker.out --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+module TrAwareTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        first: TwoRateThreeColorMeter;
+        firstMarker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+        meter: TwoRateThreeColorMeter { colorAwareMode = true; }
+        marker: DscpMarker { dscps = "AF21 AF22 AF23"; }
+    connections:
+        in --> first.in;
+        first.greenOut --> firstMarker.in++;
+        first.yellowOut --> firstMarker.in++;
+        first.redOut --> firstMarker.in++;
+        firstMarker.out --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+// the mockup: H1 and H2 on two point-to-point links through R; the traffic conditioner of a check is in
+// the ingress of the interface of R on L1.
+network DiffservMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator { @display("p=50,50"); }
+        H1: StandardHost { @display("p=100,200"); }
+        R: Router { @display("p=300,200"); }
+        H2: StandardHost { @display("p=500,200"); }
+    connections:
+        H1.pppg++ <--> DatarateChannel { datarate = 10Mbps; } <--> R.pppg++;
+        R.pppg++ <--> DatarateChannel { datarate = 10Mbps; } <--> H2.pppg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = DiffservMockup
+sim-time-limit = 3.2s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.R.ppp[0].ingressTC.typename = "CodepointTC"
+**.ipv4.ip.checksumMode = "computed"
+**.ppp[*].queue.typename = "DropTailQueue"
+**.ppp[*].queue.packetCapacity = 1000
+*.H1.numApps = 22
+*.H2.numApps = 22
+*.H2.app[21].typename = "UdpBasicApp"
+*.H2.app[21].destAddresses = "H1"
+*.H2.app[21].destPort = 9
+*.H2.app[21].messageLength = 10B
+*.H2.app[21].sendInterval = 10ms
+*.H2.app[21].startTime = 1s
+*.H2.app[21].packetName = "Clock"
+*.H1.app[21].typename = "UdpSink"
+*.H1.app[21].localPort = 9
+*.H1.app[0].typename = "UdpBasicApp"
+*.H1.app[0].destAddresses = "H2"
+*.H1.app[0].destPort = 1001
+*.H1.app[0].messageLength = 972B
+*.H1.app[0].sendInterval = 50ms
+*.H1.app[0].startTime = 1s
+*.H1.app[0].stopTime = 1.06s
+*.H1.app[0].packetName = "Flow1001"
+*.H2.app[0].typename = "UdpSink"
+*.H2.app[0].localPort = 1001
+*.H1.app[1].typename = "UdpBasicApp"
+*.H1.app[1].destAddresses = "H2"
+*.H1.app[1].destPort = 1002
+*.H1.app[1].messageLength = 972B
+*.H1.app[1].sendInterval = 50ms
+*.H1.app[1].startTime = 1s
+*.H1.app[1].stopTime = 1.06s
+*.H1.app[1].packetName = "Flow1002"
+*.H2.app[1].typename = "UdpSink"
+*.H2.app[1].localPort = 1002
+*.H1.app[2].typename = "UdpBasicApp"
+*.H1.app[2].destAddresses = "H2"
+*.H1.app[2].destPort = 1003
+*.H1.app[2].messageLength = 972B
+*.H1.app[2].sendInterval = 50ms
+*.H1.app[2].startTime = 1s
+*.H1.app[2].stopTime = 1.06s
+*.H1.app[2].packetName = "Flow1003"
+*.H2.app[2].typename = "UdpSink"
+*.H2.app[2].localPort = 1003
+*.H1.app[3].typename = "UdpBasicApp"
+*.H1.app[3].destAddresses = "H2"
+*.H1.app[3].destPort = 1004
+*.H1.app[3].messageLength = 972B
+*.H1.app[3].sendInterval = 50ms
+*.H1.app[3].startTime = 1s
+*.H1.app[3].stopTime = 1.06s
+*.H1.app[3].packetName = "Flow1004"
+*.H2.app[3].typename = "UdpSink"
+*.H2.app[3].localPort = 1004
+*.H1.app[4].typename = "UdpBasicApp"
+*.H1.app[4].destAddresses = "H2"
+*.H1.app[4].destPort = 1005
+*.H1.app[4].messageLength = 972B
+*.H1.app[4].sendInterval = 50ms
+*.H1.app[4].startTime = 1s
+*.H1.app[4].stopTime = 1.06s
+*.H1.app[4].packetName = "Flow1005"
+*.H2.app[4].typename = "UdpSink"
+*.H2.app[4].localPort = 1005
+*.H1.app[5].typename = "UdpBasicApp"
+*.H1.app[5].destAddresses = "H2"
+*.H1.app[5].destPort = 1006
+*.H1.app[5].messageLength = 972B
+*.H1.app[5].sendInterval = 50ms
+*.H1.app[5].startTime = 1s
+*.H1.app[5].stopTime = 1.06s
+*.H1.app[5].packetName = "Flow1006"
+*.H2.app[5].typename = "UdpSink"
+*.H2.app[5].localPort = 1006
+*.H1.app[6].typename = "UdpBasicApp"
+*.H1.app[6].destAddresses = "H2"
+*.H1.app[6].destPort = 1007
+*.H1.app[6].messageLength = 972B
+*.H1.app[6].sendInterval = 50ms
+*.H1.app[6].startTime = 1s
+*.H1.app[6].stopTime = 1.06s
+*.H1.app[6].packetName = "Flow1007"
+*.H2.app[6].typename = "UdpSink"
+*.H2.app[6].localPort = 1007
+*.H1.app[7].typename = "UdpBasicApp"
+*.H1.app[7].destAddresses = "H2"
+*.H1.app[7].destPort = 1008
+*.H1.app[7].messageLength = 972B
+*.H1.app[7].sendInterval = 50ms
+*.H1.app[7].startTime = 1s
+*.H1.app[7].stopTime = 1.06s
+*.H1.app[7].packetName = "Flow1008"
+*.H2.app[7].typename = "UdpSink"
+*.H2.app[7].localPort = 1008
+*.H1.app[8].typename = "UdpBasicApp"
+*.H1.app[8].destAddresses = "H2"
+*.H1.app[8].destPort = 1009
+*.H1.app[8].messageLength = 972B
+*.H1.app[8].sendInterval = 50ms
+*.H1.app[8].startTime = 1s
+*.H1.app[8].stopTime = 1.06s
+*.H1.app[8].packetName = "Flow1009"
+*.H2.app[8].typename = "UdpSink"
+*.H2.app[8].localPort = 1009
+*.H1.app[9].typename = "UdpBasicApp"
+*.H1.app[9].destAddresses = "H2"
+*.H1.app[9].destPort = 1010
+*.H1.app[9].messageLength = 972B
+*.H1.app[9].sendInterval = 50ms
+*.H1.app[9].startTime = 1s
+*.H1.app[9].stopTime = 1.06s
+*.H1.app[9].packetName = "Flow1010"
+*.H2.app[9].typename = "UdpSink"
+*.H2.app[9].localPort = 1010
+*.H1.app[10].typename = "UdpBasicApp"
+*.H1.app[10].destAddresses = "H2"
+*.H1.app[10].destPort = 1011
+*.H1.app[10].messageLength = 972B
+*.H1.app[10].sendInterval = 50ms
+*.H1.app[10].startTime = 1s
+*.H1.app[10].stopTime = 1.06s
+*.H1.app[10].packetName = "Flow1011"
+*.H2.app[10].typename = "UdpSink"
+*.H2.app[10].localPort = 1011
+*.H1.app[11].typename = "UdpBasicApp"
+*.H1.app[11].destAddresses = "H2"
+*.H1.app[11].destPort = 1012
+*.H1.app[11].messageLength = 972B
+*.H1.app[11].sendInterval = 50ms
+*.H1.app[11].startTime = 1s
+*.H1.app[11].stopTime = 1.06s
+*.H1.app[11].packetName = "Flow1012"
+*.H2.app[11].typename = "UdpSink"
+*.H2.app[11].localPort = 1012
+*.H1.app[12].typename = "UdpBasicApp"
+*.H1.app[12].destAddresses = "H2"
+*.H1.app[12].destPort = 1013
+*.H1.app[12].messageLength = 972B
+*.H1.app[12].sendInterval = 50ms
+*.H1.app[12].startTime = 1s
+*.H1.app[12].stopTime = 1.06s
+*.H1.app[12].packetName = "Flow1013"
+*.H2.app[12].typename = "UdpSink"
+*.H2.app[12].localPort = 1013
+*.H1.app[13].typename = "UdpBasicApp"
+*.H1.app[13].destAddresses = "H2"
+*.H1.app[13].destPort = 1014
+*.H1.app[13].messageLength = 972B
+*.H1.app[13].sendInterval = 50ms
+*.H1.app[13].startTime = 1s
+*.H1.app[13].stopTime = 1.06s
+*.H1.app[13].packetName = "Flow1014"
+*.H2.app[13].typename = "UdpSink"
+*.H2.app[13].localPort = 1014
+*.H1.app[14].typename = "UdpBasicApp"
+*.H1.app[14].destAddresses = "H2"
+*.H1.app[14].destPort = 1015
+*.H1.app[14].messageLength = 972B
+*.H1.app[14].sendInterval = 50ms
+*.H1.app[14].startTime = 1s
+*.H1.app[14].stopTime = 1.06s
+*.H1.app[14].packetName = "Flow1015"
+*.H2.app[14].typename = "UdpSink"
+*.H2.app[14].localPort = 1015
+*.H1.app[15].typename = "UdpBasicApp"
+*.H1.app[15].destAddresses = "H2"
+*.H1.app[15].destPort = 1016
+*.H1.app[15].messageLength = 972B
+*.H1.app[15].sendInterval = 50ms
+*.H1.app[15].startTime = 1s
+*.H1.app[15].stopTime = 1.06s
+*.H1.app[15].packetName = "Flow1016"
+*.H2.app[15].typename = "UdpSink"
+*.H2.app[15].localPort = 1016
+*.H1.app[16].typename = "UdpBasicApp"
+*.H1.app[16].destAddresses = "H2"
+*.H1.app[16].destPort = 1017
+*.H1.app[16].messageLength = 972B
+*.H1.app[16].sendInterval = 50ms
+*.H1.app[16].startTime = 1s
+*.H1.app[16].stopTime = 1.06s
+*.H1.app[16].packetName = "Flow1017"
+*.H2.app[16].typename = "UdpSink"
+*.H2.app[16].localPort = 1017
+*.H1.app[17].typename = "UdpBasicApp"
+*.H1.app[17].destAddresses = "H2"
+*.H1.app[17].destPort = 1018
+*.H1.app[17].messageLength = 972B
+*.H1.app[17].sendInterval = 50ms
+*.H1.app[17].startTime = 1s
+*.H1.app[17].stopTime = 1.06s
+*.H1.app[17].packetName = "Flow1018"
+*.H2.app[17].typename = "UdpSink"
+*.H2.app[17].localPort = 1018
+*.H1.app[18].typename = "UdpBasicApp"
+*.H1.app[18].destAddresses = "H2"
+*.H1.app[18].destPort = 1019
+*.H1.app[18].messageLength = 972B
+*.H1.app[18].sendInterval = 50ms
+*.H1.app[18].startTime = 1s
+*.H1.app[18].stopTime = 1.06s
+*.H1.app[18].packetName = "Flow1019"
+*.H2.app[18].typename = "UdpSink"
+*.H2.app[18].localPort = 1019
+*.H1.app[19].typename = "UdpBasicApp"
+*.H1.app[19].destAddresses = "H2"
+*.H1.app[19].destPort = 1020
+*.H1.app[19].messageLength = 972B
+*.H1.app[19].sendInterval = 50ms
+*.H1.app[19].startTime = 1s
+*.H1.app[19].stopTime = 1.06s
+*.H1.app[19].packetName = "Flow1020"
+*.H2.app[19].typename = "UdpSink"
+*.H2.app[19].localPort = 1020
+*.H1.app[20].typename = "UdpBasicApp"
+*.H1.app[20].destAddresses = "H2"
+*.H1.app[20].destPort = 999
+*.H1.app[20].messageLength = 972B
+*.H1.app[20].sendInterval = 50ms
+*.H1.app[20].startTime = 1s
+*.H1.app[20].stopTime = 1.06s
+*.H1.app[20].packetName = "Flow999"
+*.H2.app[20].typename = "UdpSink"
+*.H2.app[20].localPort = 999
+
+%contains: stdout
+PROTOCOLTEST rfc2597_recommended_codepoints: PASS

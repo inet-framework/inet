@@ -1,0 +1,349 @@
+%description:
+
+The trTCM in Color-Blind mode.
+
+Checks RFC2698-TRMET-3 to TRMET-8, TRMRK-1 and TRMRK-2 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/diffserv/checks/meters.md#the-trtcm-in-color-blind-mode; the
+program steps below map onto its expected observations. Mockup mapping: H1, R and H2 are the
+modules of the same names; L1 is the link between ppp0 of H1 and ppp0 of R, and L2 the link
+between ppp1 of R and ppp0 of H2. The traffic conditioner of the check is the ingress traffic
+conditioner of ppp0 of R. "At R on L1" is the packet that the PPP layer of ppp0 of R passes up,
+"on L2" the packet that ppp1 of R sends. H2 sends a datagram named Clock to H1 every 10 ms, which
+does not pass the conditioner; the last step judges on the first one after the end of the
+procedure.
+
+%includes:
+#include "ProtocolTest.h"
+#include "DiffservChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+enum { GREEN = 0, YELLOW = 1, RED = 2 };
+static const char *COLOR[] = { "green", "yellow", "red" };
+static double now() { return simTime().dbl(); }
+// the arrivals at the meter: the time in picoseconds and the size B in octets
+static std::vector<std::pair<int64_t, long>> arrivals() { std::vector<std::pair<int64_t, long>> v; for (auto& s : atPlace("R in")) v.push_back({ s.ps, s.bytes }); return v; }
+// the number of updates of a bucket of the rate r octets per second by the time t
+static int64_t updates(int64_t ps, int64_t rate) { return (int64_t)((__int128)ps * rate / (__int128)1000000000000LL); }
+// RFC 2697 §3: the colors of the srTCM; pre are the precolors in Color-Aware mode, or null in Color-Blind mode
+static std::vector<int> srTcm(const std::vector<std::pair<int64_t, long>>& pk, int64_t cir, long cbs, long ebs, const std::vector<int> *pre = nullptr)
+{
+    std::vector<int> c;
+    long tc = cbs, te = ebs;
+    int64_t last = 0;
+    for (size_t i = 0; i < pk.size(); i++) {
+        int64_t n = updates(pk[i].first, cir), add = n - last;
+        last = n;
+        long toC = std::min<int64_t>(add, cbs - tc);
+        tc += toC;
+        te = std::min<int64_t>(ebs, te + (add - toC));
+        long b = pk[i].second;
+        int p = pre ? (*pre)[i] : GREEN;
+        if (p == GREEN && tc - b >= 0) { tc -= b; c.push_back(GREEN); }
+        else if (p <= YELLOW && te - b >= 0) { te -= b; c.push_back(YELLOW); }
+        else c.push_back(RED);
+    }
+    return c;
+}
+// RFC 2698 §3: the colors of the trTCM
+static std::vector<int> trTcm(const std::vector<std::pair<int64_t, long>>& pk, int64_t cir, long cbs, int64_t pir, long pbs, const std::vector<int> *pre = nullptr)
+{
+    std::vector<int> c;
+    long tp = pbs, tc = cbs;
+    int64_t lastP = 0, lastC = 0;
+    for (size_t i = 0; i < pk.size(); i++) {
+        int64_t np = updates(pk[i].first, pir), nc = updates(pk[i].first, cir);
+        tp = std::min<int64_t>(pbs, tp + (np - lastP));
+        tc = std::min<int64_t>(cbs, tc + (nc - lastC));
+        lastP = np;
+        lastC = nc;
+        long b = pk[i].second;
+        int p = pre ? (*pre)[i] : GREEN;
+        if (p == RED || tp - b < 0) c.push_back(RED);
+        else if (p == YELLOW || tc - b < 0) { tp -= b; c.push_back(YELLOW); }
+        else { tp -= b; tc -= b; c.push_back(GREEN); }
+    }
+    return c;
+}
+// the DSCP of the datagram with a name on L2; -1 when it is not there
+static int outDscp(const std::string& name) { auto s = find("R out", name); return s ? s->dscp() : -1; }
+// the colors of a list as a short text
+static bool hasAll(const std::vector<int>& c) { bool g = false, y = false, r = false; for (int x : c) { g = g || x == GREEN; y = y || x == YELLOW; r = r || x == RED; } return g && y && r; }
+// a check of the colors that a marker codes: obs, the color, the codepoints of green, yellow and red
+static void colors(int obs, int color, const std::vector<int>& want, const int code[3])
+{
+    auto in = atPlace("R in");
+    for (size_t i = 0; i < in.size() && i < want.size(); i++)
+        if (want[i] == color) {
+            int d = outDscp(in[i].name);
+            collect(obs, d != code[color], "the datagram " + in[i].name + ", " + COLOR[color] + " by the algorithm, leaves R with the DSCP " + (d < 0 ? std::string("none") : bits6(d)) + ", where " + COLOR[color] + " is " + bits6(code[color]));
+        }
+}
+static const int AF1[3] = { 10, 12, 14 }, AF2[3] = { 18, 20, 22 };
+static int portDscp(int port) { for (auto& s : atPlace("R out")) if (s.dstPort == port) return s.dscp(); return -1; }
+static void portIs(int obs, int port, int want, const char *name)
+{
+    for (auto& s : atPlace("R out"))
+        if (s.dstPort == port)
+            collect(obs, s.dscp() != want, "the datagram " + s.name + " to the port " + num(port) + " leaves R with the DSCP " + bits6(s.dscp()) + ", where " + name + " is " + bits6(want));
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2698_trtcm_color_blind")
+        // (records the datagrams that R receives on L1)
+        .meanwhile(never(on("R.ppp[0].ppp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "R in"); })
+                  .describe("(records R in)")
+                  .within(6.2)))
+        // (records the datagrams that R sends on L2)
+        .meanwhile(never(on("R.ppp[1].ppp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "R out"); })
+                  .describe("(records R out)")
+                  .within(6.2)))
+        // (records the datagrams that H2 receives)
+        .meanwhile(never(on("H2.ppp[0].ppp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return record(p, "H2 in"); })
+                  .describe("(records H2 in)")
+                  .within(6.2)))
+        // Expected observations: the violations that the collectors found, in order, judged after 1.2 s.
+        .once(on("H2.ppp[0].ppp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return std::string(p->getName()).find("Clock") == 0 && now() >= 1.2; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto want = trTcm(arrivals(), 250000, 3000, 750000, 4000); return require(atPlace("R in").size() == 50 && atPlace("R out").size() == 50 && hasAll(want), "R did not receive and forward 50 datagrams, or the algorithm gives not every color"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& s : atPlace("R out")) collect(2, s.dscp() != 10 && s.dscp() != 12 && s.dscp() != 14, "the datagram " + s.name + " leaves R with the DSCP " + bits6(s.dscp()) + ", the codepoint of no color"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto want = trTcm(arrivals(), 250000, 3000, 750000, 4000); colors(3, GREEN, want, AF1); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto want = trTcm(arrivals(), 250000, 3000, 750000, 4000); colors(4, YELLOW, want, AF1); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto want = trTcm(arrivals(), 250000, 3000, 750000, 4000); colors(5, RED, want, AF1); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC2698-TRMRK-1, TRMRK-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC2698-TRMET-3, TRMET-4, TRMET-5, TRMET-8"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC2698-TRMET-7"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC2698-TRMET-6"); })
+                  .describe("the first clock datagram of H2 after 1.2 s")
+                  .within(6.2));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2698_trtcm_color_blind compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.networklayer.diffserv.BehaviorAggregateClassifier;
+import inet.networklayer.diffserv.DscpMarker;
+import inet.networklayer.diffserv.MultiFieldClassifier;
+import inet.networklayer.diffserv.SingleRateThreeColorMeter;
+import inet.networklayer.diffserv.TwoRateThreeColorMeter;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+import inet.queueing.contract.ITrafficConditioner;
+import ned.DatarateChannel;
+
+// the traffic conditioners of the checks, each in the ingress of the interface of R on L1
+module CodepointTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: MultiFieldClassifier { filters = xml("<filters><filter destPort='1001' gate='0'/><filter destPort='1002' gate='1'/><filter destPort='1003' gate='2'/><filter destPort='1004' gate='3'/><filter destPort='1005' gate='4'/><filter destPort='1006' gate='5'/><filter destPort='1007' gate='6'/><filter destPort='1008' gate='7'/><filter destPort='1009' gate='8'/><filter destPort='1010' gate='9'/><filter destPort='1011' gate='10'/><filter destPort='1012' gate='11'/><filter destPort='1013' gate='12'/><filter destPort='1014' gate='13'/><filter destPort='1015' gate='14'/><filter destPort='1016' gate='15'/><filter destPort='1017' gate='16'/><filter destPort='1018' gate='17'/><filter destPort='1019' gate='18'/><filter destPort='1020' gate='19'/></filters>"); }
+        marker: DscpMarker { dscps = "AF11 AF12 AF13 AF21 AF22 AF23 AF31 AF32 AF33 AF41 AF42 AF43 EF CS1 CS2 CS3 CS4 CS5 CS6 CS7 BE"; }
+    connections:
+        in --> classifier.in;
+        for i=0..19 {
+            classifier.out++ --> marker.in++;
+        }
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module MfTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: MultiFieldClassifier { filters = xml("<filters><filter destAddress='H2' protocol='udp' destPort='1000' gate='0'/><filter destPort='2000' gate='1'/><filter destAddress='H2' destPort='3000' gate='2'/></filters>"); }
+        marker: DscpMarker { dscps = "AF11 AF21 AF31 BE"; }
+    connections:
+        in --> classifier.in;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module BaTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        classifier: BehaviorAggregateClassifier { dscps = "AF11 EF"; }
+        marker: DscpMarker { dscps = "CS1 CS2 CS7"; }
+    connections:
+        in --> classifier.in;
+        classifier.out++ --> marker.in++;
+        classifier.out++ --> marker.in++;
+        classifier.defaultOut --> marker.in++;
+        marker.out --> out;
+}
+
+module SrTcmTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        meter: SingleRateThreeColorMeter;
+        marker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+    connections:
+        in --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+module TrTcmTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        meter: TwoRateThreeColorMeter;
+        marker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+    connections:
+        in --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+// a meter in Color-Blind mode that precolors the stream, and a meter in Color-Aware mode after it
+module SrAwareTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        first: SingleRateThreeColorMeter;
+        firstMarker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+        meter: SingleRateThreeColorMeter { colorAwareMode = true; }
+        marker: DscpMarker { dscps = "AF21 AF22 AF23"; }
+    connections:
+        in --> first.in;
+        first.greenOut --> firstMarker.in++;
+        first.yellowOut --> firstMarker.in++;
+        first.redOut --> firstMarker.in++;
+        firstMarker.out --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+module TrAwareTC like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        first: TwoRateThreeColorMeter;
+        firstMarker: DscpMarker { dscps = "AF11 AF12 AF13"; }
+        meter: TwoRateThreeColorMeter { colorAwareMode = true; }
+        marker: DscpMarker { dscps = "AF21 AF22 AF23"; }
+    connections:
+        in --> first.in;
+        first.greenOut --> firstMarker.in++;
+        first.yellowOut --> firstMarker.in++;
+        first.redOut --> firstMarker.in++;
+        firstMarker.out --> meter.in;
+        meter.greenOut --> marker.in++;
+        meter.yellowOut --> marker.in++;
+        meter.redOut --> marker.in++;
+        marker.out --> out;
+}
+
+// the mockup: H1 and H2 on two point-to-point links through R; the traffic conditioner of a check is in
+// the ingress of the interface of R on L1.
+network DiffservMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator { @display("p=50,50"); }
+        H1: StandardHost { @display("p=100,200"); }
+        R: Router { @display("p=300,200"); }
+        H2: StandardHost { @display("p=500,200"); }
+    connections:
+        H1.pppg++ <--> DatarateChannel { datarate = 10Mbps; } <--> R.pppg++;
+        R.pppg++ <--> DatarateChannel { datarate = 10Mbps; } <--> H2.pppg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = DiffservMockup
+sim-time-limit = 3.2s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.R.ppp[0].ingressTC.meter.cir = "2Mbps"
+*.R.ppp[0].ingressTC.meter.cbs = 3000B
+*.R.ppp[0].ingressTC.meter.pir = "6Mbps"
+*.R.ppp[0].ingressTC.meter.pbs = 4000B
+*.R.ppp[0].ingressTC.typename = "TrTcmTC"
+**.ipv4.ip.checksumMode = "computed"
+**.ppp[*].queue.typename = "DropTailQueue"
+**.ppp[*].queue.packetCapacity = 1000
+*.H1.numApps = 2
+*.H2.numApps = 2
+*.H2.app[1].typename = "UdpBasicApp"
+*.H2.app[1].destAddresses = "H1"
+*.H2.app[1].destPort = 9
+*.H2.app[1].messageLength = 10B
+*.H2.app[1].sendInterval = 10ms
+*.H2.app[1].startTime = 1s
+*.H2.app[1].packetName = "Clock"
+*.H1.app[1].typename = "UdpSink"
+*.H1.app[1].localPort = 9
+*.H1.app[0].typename = "UdpBasicApp"
+*.H1.app[0].destAddresses = "H2"
+*.H1.app[0].destPort = 1000
+*.H1.app[0].messageLength = 972B
+*.H1.app[0].sendInterval = 1ms
+*.H1.app[0].startTime = 1s
+*.H1.app[0].stopTime = 1.05s
+*.H1.app[0].packetName = "Flow1000"
+*.H2.app[0].typename = "UdpSink"
+*.H2.app[0].localPort = 1000
+
+%contains: stdout
+PROTOCOLTEST rfc2698_trtcm_color_blind: PASS
