@@ -1,0 +1,118 @@
+%description:
+
+The INIT chunk.
+
+Checks RFC9260-INIT-1, INIT-2, INIT-3, INIT-6, INIT-13, INIT-16, INIT-20, INIT-27, INIT-32,
+INIT-37, INIT-39, INIT-40, INIT-41, INIT-45, INIT-57, INIT-62, INIT-63, INIT-64, INIT-65, PKT-13,
+ASSOC-5, ASSOC-6, ASSOC-7 and TAG-1 from the catalog under doc/project/evidence/standard/. The
+English procedure is in doc/project/evidence/protocol/sctp/checks/setup.md#the-init-chunk; the
+program steps below map onto its expected observations. Mockup mapping: endpoint A = hostA,
+endpoint Z = hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1]
+of the two hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0]
+(SctpServer, whose echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_init_chunk")
+        // Expected observations 1 to 7: the INIT chunk of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(sctpOf(p).vtag == 0, "the packet of the INIT chunk has the Verification Tag " + num(sctpOf(p).vtag) + ", where the rule gives 0 (RFC9260-PKT-13)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(sctpOf(p).chunks[0].flags == 0, "the INIT chunk has the Chunk Flags " + num(sctpOf(p).chunks[0].flags) + ", where the rule gives 0 (RFC9260-INIT-1, INIT-13, ASSOC-5)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = sctpOf(p).chunks[0]; return require(initTag(c) != 0 && initArwnd(c) >= 1500 && initOutStreams(c) == 1 && initInStreams(c) == 17, "the INIT chunk has the Initiate Tag " + num(initTag(c)) + ", the a_rwnd " + num(initArwnd(c)) + ", OS " + num(initOutStreams(c)) + " and MIS " + num(initInStreams(c)) + ", where the rule gives a tag not 0, at least 1500, OS 1 and MIS 17 (RFC9260-INIT-3, INIT-16, INIT-20, INIT-27, INIT-32, INIT-37, ASSOC-6, ASSOC-7, TAG-1)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = sctpOf(p).chunks[0]; std::set<int> types; bool twice = false, hostName = false; for (auto& t : initParameters(c)) { if (!types.insert(t.type).second && t.type != 5 && t.type != 6) twice = true; if (t.type == 11) hostName = true; } return require(paramsFit(c, 16) && !twice && !hostName, "the parameters of the INIT chunk do not fill it, or one is there twice, or a Host Name Address parameter is there (RFC9260-INIT-2, INIT-6, INIT-39, INIT-57)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = sctpOf(p).chunks[0]; bool ok = false; for (auto& t : initParameters(c)) if (t.type == 5 && t.length == 8 && u32(t.value, 0) == Ipv4Address("10.0.1.1").getInt()) ok = true; return require(ok, "the INIT chunk has no IPv4 Address parameter of Type 5 and Length 8 with 10.0.1.1 (RFC9260-INIT-40, INIT-41, INIT-45)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = sctpOf(p).chunks[0]; auto ts = initParameters(c); auto t = tlvOf(ts, 12); if (t == nullptr) return true; bool five = false, eleven = false; for (size_t i = 0; i + 1 < t->value.size(); i += 2) { if (u16(t->value, i) == 5) five = true; if (u16(t->value, i) == 11) eleven = true; } return require(five && !eleven, "the Supported Address Types parameter does not list the type 5, or lists the type 11 (RFC9260-INIT-62, INIT-63, INIT-64, INIT-65)"); })
+                  .describe("a packet of A with an INIT chunk")
+                  .within(2.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_init_chunk compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = true
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_init_chunk: PASS

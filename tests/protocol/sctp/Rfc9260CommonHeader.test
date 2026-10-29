@@ -1,0 +1,164 @@
+%description:
+
+The common header and the chunk layout.
+
+Checks RFC9260-PKT-3, PKT-6, PKT-9, PKT-12, CHK-11, CHK-14, CHK-15, CHK-19, CHK-20, CHK-21,
+PAR-7, PAR-8, PAR-9, PAR-11, PAR-12 and PAR-13 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/sctp/checks/format.md#the-common-header-and-the-chunk-layout; the
+program steps below map onto its expected observations. Mockup mapping: endpoint A = hostA,
+endpoint Z = hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1]
+of the two hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0]
+(SctpServer, whose echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static bool collectSide(const Packet *p, char side)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, side);
+    std::string who = side == 'A' ? "A" : "Z";
+    bool init = !w.chunks.empty() && w.chunks[0].type == SCTP_INIT;
+    bool portsOk = side == 'A' ? (w.srcPort == portA && w.dstPort == 6666) : (w.srcPort == 6666 && w.dstPort == portA);
+    collect(2, w.srcPort == 0 || w.dstPort == 0 || !portsOk, "a packet of " + who + " with " + chunkList(w) + " has the ports " + num(w.srcPort) + " -> " + num(w.dstPort) + ", where the association has " + num(portA) + " and 6666");
+    uint32_t expected = side == 'A' ? tagZ : tagA;
+    collect(3, !init && w.vtag != expected, "a packet of " + who + " with " + chunkList(w) + " has the Verification Tag " + num(w.vtag) + ", where the Initiate Tag of the receiver is " + num(expected));
+    collect(4, !w.lengthsFit, "the chunks of a packet of " + who + " with " + chunkList(w) + " do not fill it in steps of 4 octets");
+    bool short4 = false;
+    for (auto& c : w.chunks)
+        if ((c.type == SCTP_COOKIE_ACK || c.type == SCTP_SHUTDOWN_ACK || c.type == SCTP_SHUTDOWN_COMPLETE) && c.length != 4)
+            short4 = true;
+    collect(5, !w.paddingZero || short4, "a packet of " + who + " with " + chunkList(w) + " has a padding octet that is not 0, or an empty chunk with a Chunk Length other than 4");
+    for (auto& c : w.chunks)
+        if ((c.type == SCTP_INIT || c.type == SCTP_INIT_ACK) && !paramsFit(c, 16))
+            collect(6, true, "the parameters of the " + chunkName(c.type) + " chunk of " + who + " do not fill it in steps of 4 octets with zero padding");
+    for (auto& c : w.chunks)
+        if ((c.type == SCTP_INIT || c.type == SCTP_INIT_ACK || c.type == SCTP_SACK || c.type == SCTP_COOKIE_ECHO || c.type == SCTP_COOKIE_ACK || c.type == SCTP_HEARTBEAT || c.type == SCTP_HEARTBEAT_ACK || c.type == SCTP_SHUTDOWN || c.type == SCTP_SHUTDOWN_ACK) && c.flags != 0)
+            collect(7, true, "the " + chunkName(c.type) + " chunk of " + who + " has the Chunk Flags " + num(c.flags) + ", where the rule gives 0");
+    return false;
+}
+static bool collectA(const Packet *p) { return collectSide(p, 'A'); }
+static bool collectZ(const Packet *p) { return collectSide(p, 'Z'); }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_common_header")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[0].mac)
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // Expected observation 1: the INIT chunk of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT); })
+                  .describe("a packet of A with an INIT chunk")
+                  .within(2.0))
+        // Expected observations: the violations that the collectors found, in order.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectA(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-PKT-6, PKT-9"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC9260-PKT-12"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC9260-PKT-3, CHK-14, CHK-19"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC9260-CHK-15, CHK-20, CHK-21"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC9260-PAR-7, PAR-8, PAR-9, PAR-11, PAR-12, PAR-13"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC9260-CHK-11"); })
+                  .describe("the SHUTDOWN COMPLETE chunk of A, at the end of the association")
+                  .within(10.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_common_header compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = true
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_common_header: PASS

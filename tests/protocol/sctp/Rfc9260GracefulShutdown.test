@@ -1,0 +1,171 @@
+%description:
+
+A graceful shutdown.
+
+Checks RFC9260-SHUT-1, SHUT-2, SHUT-3, SHUT-4, SHUT-6, SHUT-10, SHUT-12, SHUT-13, SHUT-14,
+SHUT-16, SHUT-18, SHUT-19, SHUTP-4, SHUTP-24, SHUTP-28, SHUTP-31, STATE-9, STATE-11, STATE-13,
+ASSOC-34 and SACK-11 from the catalog under doc/project/evidence/standard/. The English procedure
+is in doc/project/evidence/protocol/sctp/checks/termination.md#a-graceful-shutdown; the program
+steps below map onto its expected observations. Mockup mapping: endpoint A = hostA, endpoint Z =
+hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1] of the two
+hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0] (SctpServer, whose
+echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static long lastDataA = -1, ackedA = -1;
+static bool collectA(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, 'A');
+    for (auto& c : w.chunks)
+        if (c.type == SCTP_DATA)
+            lastDataA = dataTsn(c);
+    return false;
+}
+static bool collectZ(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, 'Z');
+    for (auto& c : w.chunks)
+        if (c.type == SCTP_SACK)
+            ackedA = sackCumTsn(c);
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_graceful_shutdown")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[0].mac)
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // Expected observations 1 and 2: the SHUTDOWN chunk of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectA(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(lastDataA == itsnA + 4 && ackedA == lastDataA, "A sends the SHUTDOWN chunk after its DATA chunk " + num(lastDataA) + ", of which Z acknowledged up to " + num(ackedA) + ", where the rule gives all 5 DATA chunks acknowledged (RFC9260-SHUTP-4, SHUTP-31, STATE-9)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = *chunkOf(sctpOf(p), SCTP_SHUTDOWN); return require(c.flags == 0 && c.length == 8 && shutdownCumTsn(c) == itsnZ - 1, "the SHUTDOWN chunk has the Chunk Flags " + num(c.flags) + ", the Length " + num(c.length) + " and the Cumulative TSN Ack " + num(shutdownCumTsn(c)) + ", where the rule gives 0, 8 and the Initial TSN of Z minus 1, " + num(itsnZ - 1) + " (RFC9260-SHUT-1, SHUT-2, SHUT-3, SHUT-4, SHUT-6, ASSOC-34, SACK-11)"); })
+                  .describe("a packet of A with a SHUTDOWN chunk")
+                  .within(10.0))
+        // Expected observation 3: the SHUTDOWN ACK chunk of Z.
+        .once(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_ACK); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = *chunkOf(sctpOf(p), SCTP_SHUTDOWN_ACK); return require(c.flags == 0 && c.length == 4, "the SHUTDOWN ACK chunk has the Chunk Flags " + num(c.flags) + " and the Length " + num(c.length) + " (RFC9260-SHUTP-24, SHUT-10, SHUT-12, SHUT-13, STATE-13)"); })
+                  .describe("a packet of Z with a SHUTDOWN ACK chunk")
+                  .within(1.0))
+        // Expected observation 4: the SHUTDOWN COMPLETE chunk of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto c = *chunkOf(sctpOf(p), SCTP_SHUTDOWN_COMPLETE); return require(c.flags == 0 && c.length == 4 && sctpOf(p).vtag == tagZ, "the SHUTDOWN COMPLETE chunk has the Chunk Flags " + num(c.flags) + " and the Length " + num(c.length) + ", in a packet with the Verification Tag " + num(sctpOf(p).vtag) + ", where the rule gives 0, 4 and the tag of Z " + num(tagZ) + " (RFC9260-SHUTP-28, SHUT-14, SHUT-16, SHUT-18, SHUT-19, STATE-11)"); })
+                  .describe("a packet of A with a SHUTDOWN COMPLETE chunk")
+                  .within(1.0))
+        // Expected observation 5: no packet of A after the SHUTDOWN COMPLETE chunk.
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isSctp(p); })
+                  .describe("a packet of A after the end of the association")
+                  .within(3.0)))
+        // Expected observation 5: no packet of Z after the SHUTDOWN COMPLETE chunk.
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isSctp(p); })
+                  .describe("a packet of Z after the end of the association")
+                  .within(3.0)));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_graceful_shutdown compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = false
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_graceful_shutdown: PASS

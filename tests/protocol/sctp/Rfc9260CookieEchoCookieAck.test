@@ -1,0 +1,165 @@
+%description:
+
+The COOKIE ECHO and the COOKIE ACK chunks.
+
+Checks RFC9260-COOKIE-3, COOKIE-5, COOKIE-6, COOKIE-8, COOKIE-10, COOKIE-14, COOKIE-15,
+COOKIE-17, COOKIE-18, PAR-27, SCOOK-13, SCOOK-27, SCOOK-30, ASSOC-15, ASSOC-18, STATE-5, STATE-6
+and INITACK-13 from the catalog under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/sctp/checks/setup.md#the-cookie-echo-and-the-cookie-ack-chunks; the
+program steps below map onto its expected observations. Mockup mapping: endpoint A = hostA,
+endpoint Z = hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1]
+of the two hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0]
+(SctpServer, whose echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static bool echoSeen = false, ackSeen = false;
+static bool collectA(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, 'A');
+    if (chunkOf(w, SCTP_COOKIE_ECHO) != nullptr)
+        echoSeen = true;
+    else
+        collect(4, !echoSeen && chunkOf(w, SCTP_DATA) != nullptr, "A sends a DATA chunk before its COOKIE ECHO chunk");
+    return false;
+}
+static bool collectZ(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, 'Z');
+    if (chunkOf(w, SCTP_COOKIE_ACK) != nullptr)
+        ackSeen = true;
+    else
+        collect(6, !ackSeen && (chunkOf(w, SCTP_DATA) != nullptr || chunkOf(w, SCTP_SACK) != nullptr), "Z sends a DATA or SACK chunk before its COOKIE ACK chunk");
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_cookie_echo_cookie_ack")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[0].mac)
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // Expected observations 1 to 4: the COOKIE ECHO chunk of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_COOKIE_ECHO); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectA(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(2, !firstChunkIs(p, SCTP_COOKIE_ECHO) || sctpOf(p).vtag != tagZ, "the COOKIE ECHO packet holds " + chunkList(sctpOf(p)) + " with the Verification Tag " + num(sctpOf(p).vtag) + ", where the rule gives the COOKIE ECHO chunk first, and the Initiate Tag of the INIT ACK chunk " + num(tagZ)); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto ch = *chunkOf(sctpOf(p), SCTP_COOKIE_ECHO); collect(3, ch.flags != 0 || ch.value != cookie || ch.length != 4 + (int)cookie.size(), "the COOKIE ECHO chunk has the Chunk Flags " + num(ch.flags) + ", the Length " + num(ch.length) + " and " + (ch.value == cookie ? std::string("the cookie") : "a value of " + num(ch.value.size()) + " octets that " + (ch.value.size() > cookie.size() && std::equal(cookie.begin(), cookie.end(), ch.value.begin()) ? std::string("starts with the cookie and has more octets after it") : std::string("differs from the cookie"))) + " of the INIT ACK chunk (" + num(cookie.size()) + " octets)"); return true; })
+                  .describe("a packet of A with a COOKIE ECHO chunk")
+                  .within(2.0))
+        // Expected observations 5 and 6: the COOKIE ACK chunk of Z.
+        .once(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_COOKIE_ACK); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectZ(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto ch = *chunkOf(sctpOf(p), SCTP_COOKIE_ACK); collect(5, ch.flags != 0 || ch.length != 4, "the COOKIE ACK chunk has the Chunk Flags " + num(ch.flags) + " and the Length " + num(ch.length)); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(6, !firstChunkIs(p, SCTP_COOKIE_ACK), "the COOKIE ACK packet holds " + chunkList(sctpOf(p)) + ", where the rule gives the COOKIE ACK chunk first"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-PAR-27, SCOOK-13, ASSOC-15, STATE-6, INITACK-13"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC9260-COOKIE-5, COOKIE-6, COOKIE-8, COOKIE-10"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC9260-COOKIE-3"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC9260-COOKIE-14, COOKIE-17, COOKIE-18, ASSOC-18, SCOOK-27, STATE-5"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC9260-COOKIE-15, SCOOK-30"); })
+                  .describe("a packet of Z with a COOKIE ACK chunk")
+                  .within(1.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_cookie_echo_cookie_ack compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = true
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_cookie_echo_cookie_ack: PASS

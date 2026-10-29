@@ -1,0 +1,144 @@
+%description:
+
+The DATA chunk.
+
+Checks RFC9260-DATA-1, DATA-2, DATA-13, DATA-14, DATA-19, DATA-23, DATA-25, DATA-26, DATA-27,
+DATA-28 and DATA-34 from the catalog under doc/project/evidence/standard/. The English procedure
+is in doc/project/evidence/protocol/sctp/checks/format.md#the-data-chunk; the program steps below
+map onto its expected observations. Mockup mapping: endpoint A = hostA, endpoint Z = hostZ; L1 =
+the link between eth[0] of the two hosts, L2 = the link between eth[1] of the two hosts; the user
+of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0] (SctpServer, whose echo parameter
+gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static long lastTsn = -1;
+static bool collectA(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, 'A');
+    for (size_t i = 0; i < w.chunks.size(); i++) {
+        auto& c = w.chunks[i];
+        if (c.type != SCTP_DATA)
+            continue;
+        counters()["data"]++;
+        collect(2, (c.flags & 0xF0) != 0 || !flagB(c) || !flagE(c), "a DATA chunk of A has the Chunk Flags " + num(c.flags) + ", where the rule gives the Res bits 0 and the B and E bits 1");
+        size_t next = i + 1 < w.chunks.size() ? w.chunks[i + 1].offset : w.octets.size();
+        collect(3, c.length != 117 || next - c.offset != 120, "a DATA chunk of A has the Length " + num(c.length) + " and takes " + num(next - c.offset) + " octets, where the rule gives 117 and 120");
+        collect(4, dataPpid(c) != 0, "a DATA chunk of A has the Payload Protocol Identifier " + num(dataPpid(c)) + ", where the user gave none: 0");
+        collect(5, lastTsn >= 0 && dataTsn(c) != (uint32_t)(lastTsn + 1), "a DATA chunk of A has the TSN " + num(dataTsn(c)) + " after the TSN " + num(lastTsn) + ", where the rule gives consecutive TSNs");
+        lastTsn = dataTsn(c);
+    }
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_data_chunk")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // Expected observations: the violations that the collectors found, in order.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(counters()["data"] == 5, "A sent " + num(counters()["data"]) + " DATA chunks, where the scenario gives 5"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-DATA-1, DATA-2, DATA-28"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC9260-DATA-13, DATA-25, DATA-26, DATA-27"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC9260-DATA-19, DATA-23"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC9260-DATA-14, DATA-34"); })
+                  .describe("the SHUTDOWN COMPLETE chunk of A, at the end of the association")
+                  .within(10.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_data_chunk compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 101
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = false
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_data_chunk: PASS

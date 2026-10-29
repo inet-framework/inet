@@ -1,0 +1,145 @@
+%description:
+
+The number of streams.
+
+Checks RFC9260-ASSOC-35, ASSOC-36, ASSOC-39, SEQ-1 and INITACK-36 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/sctp/checks/setup.md#the-number-of-streams; the program steps below
+map onto its expected observations. Mockup mapping: endpoint A = hostA, endpoint Z = hostZ; L1 =
+the link between eth[0] of the two hosts, L2 = the link between eth[1] of the two hosts; the user
+of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0] (SctpServer, whose echo parameter
+gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static bool collectA(const Packet *p)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    for (auto& c : sctpOf(p).chunks)
+        if (c.type == SCTP_DATA) {
+            counters()["data"]++;
+            counters()["sid" + num(dataSid(c))]++;
+            collect(2, dataSid(c) > 1, "a DATA chunk of A has the Stream Identifier " + num(dataSid(c)) + ", where min(OS 3, MIS 2) gives 0 or 1");
+        }
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_number_of_streams")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // Expected observation 1: the INIT chunk of A with OS 3.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(initOutStreams(sctpOf(p).chunks[0]) == 3, "the INIT chunk has OS " + num(initOutStreams(sctpOf(p).chunks[0])) + ", where the scenario gives 3"); })
+                  .describe("a packet of A with an INIT chunk")
+                  .within(2.0))
+        // Expected observation 1: the INIT ACK chunk of Z with MIS 2.
+        .once(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT_ACK); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(initInStreams(sctpOf(p).chunks[0]) == 2, "the INIT ACK chunk has MIS " + num(initInStreams(sctpOf(p).chunks[0])) + ", where the scenario gives 2"); })
+                  .describe("a packet of Z with an INIT ACK chunk")
+                  .within(1.0))
+        // Expected observations: the violations that the collectors found, in order.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(counters()["data"] == 6 && counters()["sid0"] == 3 && counters()["sid1"] == 3, "A sent " + num(counters()["data"]) + " DATA chunks, " + num(counters()["sid0"]) + " on the stream 0 and " + num(counters()["sid1"]) + " on the stream 1, where the scenario gives 3 on each of the two streams of the association"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-ASSOC-35, ASSOC-36, ASSOC-39, INITACK-36, SEQ-1"); })
+                  .describe("the SHUTDOWN COMPLETE chunk of A, at the end of the association")
+                  .within(10.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_number_of_streams compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 6
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 3
+*.hostA.app[0].inboundStreams = 17
+*.hostA.app[0].streamRequestRatio = "1 1 0"
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = false
+*.hostZ.app[0].inboundStreams = 2
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_number_of_streams: PASS

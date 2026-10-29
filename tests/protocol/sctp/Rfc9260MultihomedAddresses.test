@@ -1,0 +1,171 @@
+%description:
+
+The addresses of a multi-homed endpoint.
+
+Checks RFC9260-INIT-47, ADDR-5, ADDR-6, ADDR-8, MH-2 and MH-3 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/sctp/checks/multihoming.md#the-addresses-of-a-multi-homed-endpoint;
+the program steps below map onto its expected observations. Mockup mapping: endpoint A = hostA,
+endpoint Z = hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1]
+of the two hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0]
+(SctpServer, whose echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+static std::map<std::vector<uint8_t>, Ipv4Address> hbSource;   // Heartbeat Info -> source address
+static bool collectSide(const Packet *p, char side)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    auto w = sctpOf(p);
+    learn(w, side);
+    Ipv4Address d = ipDst(p);
+    bool okDst = side == 'A' ? (d == Ipv4Address("10.0.1.2") || d == Ipv4Address("10.0.2.2")) : (d == Ipv4Address("10.0.1.1") || d == Ipv4Address("10.0.2.1"));
+    collect(2, !okDst, std::string("a packet of ") + side + " with " + chunkList(w) + " goes to " + d.str() + ", which is not an address of the peer");
+    if (side == 'A' && chunkOf(w, SCTP_DATA) != nullptr)
+        collect(3, d != Ipv4Address("10.0.1.2"), "a DATA chunk of A goes to " + d.str() + ", where the primary path is 10.0.1.2");
+    for (auto& c : w.chunks) {
+        if (c.type == SCTP_HEARTBEAT)
+            hbSource[c.value] = ipSrc(p);
+        if (c.type == SCTP_HEARTBEAT_ACK && hbSource.count(c.value))
+            collect(4, d != hbSource[c.value], std::string("a HEARTBEAT ACK chunk of ") + side + " goes to " + d.str() + ", where its HEARTBEAT chunk came from " + hbSource[c.value].str());
+    }
+    return false;
+}
+static bool collectA(const Packet *p) { return collectSide(p, 'A'); }
+static bool collectZ(const Packet *p) { return collectSide(p, 'Z'); }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_multihomed_addresses")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of A on hostA.eth[1].mac)
+        .meanwhile(never(on("hostA.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[0].mac)
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[1].mac)
+        .meanwhile(never(on("hostZ.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // Expected observation 1: the INIT chunk of A lists both addresses of A.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(listsAddress(sctpOf(p).chunks[0], "10.0.1.1") && listsAddress(sctpOf(p).chunks[0], "10.0.2.1"), "the INIT chunk lists " + num(ipv4Parameters(sctpOf(p).chunks[0]).size()) + " IPv4 addresses, where the scenario gives 10.0.1.1 and 10.0.2.1"); })
+                  .describe("a packet of A with an INIT chunk")
+                  .within(2.0))
+        // Expected observation 1: the INIT ACK chunk of Z lists both addresses of Z.
+        .once(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return firstChunkIs(p, SCTP_INIT_ACK); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(listsAddress(sctpOf(p).chunks[0], "10.0.1.2") && listsAddress(sctpOf(p).chunks[0], "10.0.2.2"), "the INIT ACK chunk lists " + num(ipv4Parameters(sctpOf(p).chunks[0]).size()) + " IPv4 addresses, where the scenario gives 10.0.1.2 and 10.0.2.2"); })
+                  .describe("a packet of Z with an INIT ACK chunk")
+                  .within(1.0))
+        // Expected observations: the violations that the collectors found, in order.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectA(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-INIT-47, ADDR-5, ADDR-6"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC9260-ADDR-8, MH-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC9260-MH-3"); })
+                  .describe("the SHUTDOWN COMPLETE chunk of A, at the end of the association")
+                  .within(10.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_multihomed_addresses compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1 10.0.2.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 5
+*.hostA.app[0].requestLength = 100
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2 10.0.2.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = true
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_multihomed_addresses: PASS

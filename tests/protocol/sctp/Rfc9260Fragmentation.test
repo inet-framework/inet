@@ -1,0 +1,162 @@
+%description:
+
+Fragmentation and reassembly.
+
+Checks RFC9260-FRAG-3, FRAG-11, FRAG-13, FRAG-15, FRAG-16, FRAG-18, FRAG-19, FRAG-20, DATA-9,
+DATA-10, DATA-18, DATA-21, DATA-29, DATA-30, DATA-31, DATA-33, XMIT-11 and XMIT-12 from the
+catalog under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/sctp/checks/transfer.md#fragmentation-and-reassembly; the program
+steps below map onto its expected observations. Mockup mapping: endpoint A = hostA, endpoint Z =
+hostZ; L1 = the link between eth[0] of the two hosts, L2 = the link between eth[1] of the two
+hosts; the user of A = hostA.app[0] (SctpClient), the user of Z = hostZ.app[0] (SctpServer, whose
+echo parameter gives the echo of the mockup).
+
+%includes:
+#include "ProtocolTest.h"
+#include "SctpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static uint32_t tagA = 0, tagZ = 0, itsnA = 0, itsnZ = 0, arwndZ = 0;
+static int portA = -1;
+static std::vector<uint8_t> cookie;
+// learns the tags, the port of A, the Initial TSNs and the cookie from the INIT and INIT ACK chunks
+static void learn(const SctpWire& w, char side)
+{
+    if (!w.ok || w.chunks.empty())
+        return;
+    auto& c = w.chunks[0];
+    if (side == 'A' && c.type == SCTP_INIT) { tagA = initTag(c); itsnA = initTsn(c); portA = w.srcPort; }
+    if (side == 'Z' && c.type == SCTP_INIT_ACK) {
+        tagZ = initTag(c); itsnZ = initTsn(c); arwndZ = initArwnd(c);
+        for (auto& t : initParameters(c))
+            if (t.type == 7)
+                cookie = t.value;
+    }
+}
+
+struct Msg { long first = -1, last = -1; int sid = -1, ssn = -1; uint32_t ppid = 0; long bytes = 0; int chunks = 0; bool done = false; };
+static std::map<char, std::vector<Msg>> msgs;
+static bool collectSide(const Packet *p, char side)
+{
+    if (!isSctp(p) || !firstTime(p))
+        return false;
+    std::string who(1, side);
+    collect(2, side == 'A' && ipTotalLength(p) > 1500, "a packet of A is " + num(ipTotalLength(p)) + " octets with the IP header, where the PMTU is 1500");
+    for (auto& c : sctpOf(p).chunks) {
+        if (c.type != SCTP_DATA)
+            continue;
+        auto& list = msgs[side];
+        if (list.empty() || list.back().done) {
+            list.push_back(Msg());
+            collect(4, !flagB(c), "a DATA chunk of " + who + " starts a message with the B/E bits " + num(flagB(c)) + num(flagE(c)) + ", where the first fragment has 10");
+            list.back().first = dataTsn(c); list.back().sid = dataSid(c); list.back().ssn = dataSsn(c); list.back().ppid = dataPpid(c);
+        }
+        else {
+            auto& m = list.back();
+            collect(3, dataTsn(c) != (uint32_t)(m.last + 1) || dataSid(c) != m.sid || dataSsn(c) != m.ssn || dataPpid(c) != m.ppid, "a fragment of " + who + " has the TSN " + num(dataTsn(c)) + ", SID " + num(dataSid(c)) + ", SSN " + num(dataSsn(c)) + " and PPID " + num(dataPpid(c)) + " after the TSN " + num(m.last) + ", SID " + num(m.sid) + ", SSN " + num(m.ssn) + " and PPID " + num(m.ppid));
+            collect(4, flagB(c), "a later fragment of " + who + " has the B bit 1");
+        }
+        auto& m = list.back();
+        m.last = dataTsn(c); m.bytes += dataUserLength(c); m.chunks++;
+        if (flagE(c))
+            m.done = true;
+    }
+    return false;
+}
+static bool collectA(const Packet *p) { return collectSide(p, 'A'); }
+static bool collectZ(const Packet *p) { return collectSide(p, 'Z'); }
+static std::string sizes(char side) { std::string s; for (auto& m : msgs[side]) s += " " + num(m.bytes) + " octets in " + num(m.chunks) + " chunks;"; return s; }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc9260_fragmentation")
+        // (collects the violations of every packet of A on hostA.eth[0].mac)
+        .meanwhile(never(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectA(p); })
+                  .describe("(collects every packet of A)")
+                  .within(15.0)))
+        // (collects the violations of every packet of Z on hostZ.eth[0].mac)
+        .meanwhile(never(on("hostZ.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectZ(p); })
+                  .describe("(collects every packet of Z)")
+                  .within(15.0)))
+        // Expected observations: the violations that the collectors found, in order.
+        .once(on("hostA.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return hasChunk(p, SCTP_SHUTDOWN_COMPLETE); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectA(p); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(msgs['A'].size() == 2 && msgs['A'][0].chunks >= 3 && msgs['A'][0].bytes == 3000 && msgs['A'][1].bytes == 3000, "A sent" + sizes('A') + " where the scenario gives two messages of 3000 octets, each in 3 or more chunks (RFC9260-FRAG-13)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(msgs['Z'].size() == 2 && msgs['Z'][0].bytes == 3000 && msgs['Z'][1].bytes == 3000 && msgs['Z'][1].done, "Z echoes" + sizes('Z') + " where its user received two messages of 3000 octets (RFC9260-FRAG-19, FRAG-20)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC9260-FRAG-3, FRAG-11, XMIT-11, XMIT-12"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC9260-FRAG-15, FRAG-16, DATA-18, DATA-21, DATA-33"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC9260-FRAG-18, DATA-9, DATA-10, DATA-29, DATA-30, DATA-31"); })
+                  .describe("the SHUTDOWN COMPLETE chunk of A, at the end of the association")
+                  .within(10.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc9260_fragmentation compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.StandardHost;
+
+// the mockup: endpoint A and endpoint Z, with two links between them, L1 and L2.
+network SctpPath
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostA' names='eth1' address='10.0.2.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='hostZ' names='eth1' address='10.0.2.2' netmask='255.255.255.0'/>" +
+                         "</config>");
+            @display("p=50,50");
+        }
+        hostA: StandardHost { hasSctp = true; @display("p=150,250"); }
+        hostZ: StandardHost { hasSctp = true; @display("p=450,250"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+        hostA.ethg++ <--> Eth100M <--> hostZ.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SctpPath
+sim-time-limit = 20s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.sctp.checksumMode = "computed"
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "SctpClient"
+*.hostA.app[0].localAddress = "10.0.1.1"
+*.hostA.app[0].connectAddress = "10.0.1.2"
+*.hostA.app[0].connectPort = 6666
+*.hostA.app[0].startTime = 1s
+*.hostA.app[0].numRequestsPerSession = 2
+*.hostA.app[0].requestLength = 3000
+*.hostA.app[0].thinkTime = 0.1s
+*.hostA.app[0].ordered = true
+*.hostA.app[0].outboundStreams = 1
+*.hostA.app[0].inboundStreams = 17
+*.hostZ.numApps = 1
+*.hostZ.app[0].typename = "SctpServer"
+*.hostZ.app[0].localAddress = "10.0.1.2"
+*.hostZ.app[0].localPort = 6666
+*.hostZ.app[0].echo = true
+*.hostZ.app[0].inboundStreams = 17
+*.hostZ.app[0].outboundStreams = 1
+*.hostZ.app[0].numPacketsToReceivePerClient = 0
+
+%contains: stdout
+PROTOCOLTEST rfc9260_fragmentation: PASS
