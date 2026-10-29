@@ -1,6 +1,6 @@
 # BGP-4 level 2 — catalogs, feature map, checks and tests for RFC 4271 and its companions
 
-**Status:** in progress. Started 2026-10-29 on `topic/standards-tests-bgp-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-bgp-level2`.
+**Status:** done. Started and finished 2026-10-29 on `topic/standards-tests-bgp-level2`, from `master` at `3e51de989f`, the base of the earlier passes of wave 2. Worktree: `/home/levy/workspace/inet-standards-tests-bgp-level2`.
 
 The fourth pass of wave 2 ([`standards-tests-wave2.md`](../pending/standards-tests-wave2.md) on `master`). It follows [`derive-tests-from-a-standard.md`](../../doc/project/guide/derive-tests-from-a-standard.md), steps 2 to 9, at **level 2, Core**, for BGP-4: RFC 4271, and the documents of the in-scope set beside it, RFC 4760, RFC 5492, RFC 6793 §3 and §4, and RFC 8212 §3. The level 1 pass of wave 0 wrote the standards map and part 1 of the conformance document; this pass starts from them.
 
@@ -16,9 +16,9 @@ Commit group: `bgp-standards-tests`. Gates before the last commit: `check-links.
 4. [x] **Step 4, the feature map** — `protocol/bgp/features.md` (`BGP-F-*`). With step 3 in one commit. 27 features, 25 mandatory and 2 optional (the optional path attributes, and the optional session attributes of the Finite State Machine); each entry is in exactly one feature.
 5. [x] **Step 5, the checks** — `protocol/bgp/checks.md` and its `checks/*.md`, with the closing list. 16 checks in 5 files; 278 statements are in a check, and the other 386 in the closing list, in 11 groups. One check uses an IPv6 mockup, for the multiprotocol extensions and the capabilities.
 6. [x] **Step 6, the tests** — `tests/protocol/bgp/`, with a helper header that reads the BGP messages from the payload of the TCP segments. 16 tests for the 16 checks; first full run 7 PASS, 2 FAIL declared expected (unimplemented), 7 FAIL.
-7. [ ] **Steps 7 to 9, and the ledger** — `model/bgp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run.
-8. [ ] **Notes** — `model/bgp/notes.md`.
-9. [ ] Gates, then move this plan to `plan/done/`.
+7. [x] **Steps 7 to 9, and the ledger** — `model/bgp/`: `results.md`, `conformance.md` part 2, `categories.md`, `coverage.md`, from one fresh run. The run of record, at `3df7df20cb`: 16 tests, 7 PASS, 9 FAIL, 2 of them declared expected. Ten gaps: eight defects and two unimplemented features (RFC 6793, RFC 8212). The ledger places 664 statements: 121 selected, 157 covered, 31 owed, 190 later, 165 no check. The matrix: 8 `confirmed`, 12 `partial`, 3 `unverified`, 1 `defect` (the collision), 3 `out of claim`. Level 2 reached for the normal path.
+8. [x] **Notes** — `model/bgp/notes.md`, and one shared tooling quirk in `ipv4/notes.md`: a declared FCS has no serializer.
+9. [x] Gates, then move this plan to `plan/done/`. The four gates pass on the series over `origin/master` (links, seals, commits, classification), and so does `check-pull-request.sh`; the link gate reports the 18 broken links of `master`, in the Wi-Fi documents, and none of this pass.
 
 Working scripts: `audit/bgp-level2/` in `inet-master` (outside git), with a `README.md` that says what each one does.
 
@@ -32,3 +32,6 @@ Working scripts: `audit/bgp-level2/` in `inet-master` (outside git), with a `REA
 - **Each test has a clock.** BGP is silent between the first UPDATE messages and the KEEPALIVE messages at 60 seconds, so H1 sends a datagram named Clock to R1 every second from 25 seconds on, and the last step judges on the first one after the end of the procedure.
 - **The model sends an OPEN message only on the connection that it opened, in a collision.** The stimulus of the collision check therefore asks for an OPEN message on each connection, not from both sides on each, so that the rules of the collision get a verdict.
 - **An external session starts at `startDelay` plus its session ID, and its second router adds `ExternalPeerStartDelayOffset`.** So R2 starts 0.5 seconds before R3, its first connection attempt meets no listener, and an offset of 0 for R3 gives the collision.
+- **The next hop of a route changes with the order of the events.** The update-send process reads the type of the session that the event names: the session that a new route came from, or a session that comes up. Observation 3 of the next hop check held only because R2 got the routes of R3 before its session to R1 came up. Gap 8 of `results.md` gives both directions of the error.
+- **The routes with the NEXT_HOP 0.0.0.0 work by proxy ARP.** The model takes an unspecified next hop as reachable and installs the route with no gateway, and INET enables proxy ARP on every interface, so the datagrams of the routes check arrive despite gap 7.
+- **The release notes also claim RFC 5492.** The level 1 pass did not record it. The agent that checked the cited lines again gave two lines of `WHATSNEW` one line too early; a grep gave the correct lines.
