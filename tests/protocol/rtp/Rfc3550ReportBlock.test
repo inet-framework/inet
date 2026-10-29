@@ -1,0 +1,606 @@
+%description:
+
+The report block of an RR.
+
+Checks RFC3550-RR-1, RR-2, REP-4, SR-29, SR-31, SR-35, SR-38, SR-43, SR-45 to SR-49 from the
+catalog under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/rtp/checks/reports.md#the-report-block-of-an-rr; the program steps
+below map onto its expected observations. Mockup mapping: A and B are the modules of the same
+names, and the link is the channel between them. "A sends" is the datagram that the UDP layer of
+A passes to its IPv4 layer, before the queue of the interface, and "B receives" the packet that
+the PPP layer of B passes up. A frame is a burst of RTP packets of A with less than 20 ms between
+two of them. B sends a UDP datagram named Clock to the port 9 of A every second, outside the RTP
+session; the last step judges on the first one after 50 s.
+
+%includes:
+#include "ProtocolTest.h"
+#include "RtpChecks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static const int NODE_A = 0, NODE_B = 1;
+static const char *NAME[] = { "A", "B" };
+static const double CLOCK_RATE = 90000;  // the clock of payload type 32, MPV (RFC 3551 Table 5)
+static const double FRAME = 3600;         // one frame period at 25 frames per second
+// the NTP timestamp of an SR in seconds, and its middle 32 bits
+static double ntp(const RtpMsg& m, const RtcpPart& r) { return srNtpMsw(m, r) + srNtpLsw(m, r) / 4294967296.0; }
+static uint32_t middle(const RtpMsg& m, const RtcpPart& r) { return ((srNtpMsw(m, r) & 0xffff) << 16) | (srNtpLsw(m, r) >> 16); }
+// the report packet of a compound packet: its first packet
+static bool firstIs(const RtpMsg& m, int pt) { auto r = parts(m); return !r.empty() && r[0].pt == pt; }
+static bool hasPart(const RtpMsg& m, int pt) { for (auto& r : parts(m)) if (r.pt == pt) return true; return false; }
+// the SSRC of the RTP packets of A, and of the report packets of B
+static uint32_t ssrcA() { auto v = rtpOf(NODE_A); return v.empty() ? 0 : rtpSsrc(v[0]); }
+static uint32_t ssrcB() { for (auto& m : rtcpOf(NODE_B)) { auto r = parts(m); if (!r.empty()) return partSsrc(m, r[0]); } return 0; }
+static uint32_t ssrcOf(int k) { return k == NODE_A ? ssrcA() : ssrcB(); }
+static double firstRtp() { auto v = rtpOf(NODE_A); return v.empty() ? 1e9 : v[0].time; }
+static double lastRtp() { auto v = rtpOf(NODE_A); return v.empty() ? -1 : v.back().time; }
+// the frames of A: bursts of RTP packets with less than 20 ms between two of them
+static std::vector<std::vector<RtpMsg>> frames()
+{
+    std::vector<std::vector<RtpMsg>> f;
+    double last = -1;
+    for (auto& m : rtpOf(NODE_A)) {
+        if (f.empty() || m.time - last >= 0.02)
+            f.push_back({});
+        f.back().push_back(m);
+        last = m.time;
+    }
+    return f;
+}
+// the payload octets of an RTP packet: without the header, the CSRC list and the padding
+static long payloadOctets(const RtpMsg& m) { return (long)m.o.size() - 12 - 4 * rtpCC(m) - (rtpP(m) && !m.o.empty() ? m.o.back() : 0); }
+// the RTP packets of A that B received until the time t, in the order of the arrivals
+static std::vector<RtpMsg> rtpAtB(double t) { std::vector<RtpMsg> v; for (auto& m : arrivals()) if (m.sender == NODE_B && !m.rtcp() && m.time <= t) v.push_back(m); return v; }
+static double firstAtB() { auto v = rtpAtB(1e9); return v.empty() ? 1e9 : v[0].time; }
+// the last SR of A that B received until the time t; nullptr when there is none
+static const RtpMsg *lastSrAtB(double t) { const RtpMsg *s = nullptr; for (auto& m : arrivals()) if (m.sender == NODE_B && m.rtcp() && m.time <= t && firstIs(m, RTCP_SR)) s = &m; return s; }
+// the extended highest sequence number that B received until the time t, with the cycles counted from 0
+static uint32_t extendedAtB(double t)
+{
+    uint32_t cycles = 0, prev = 0, ext = 0;
+    bool have = false;
+    for (auto& m : rtpAtB(t)) {
+        uint32_t s = rtpSeq(m);
+        if (have && s < prev && prev - s > 32768)
+            cycles++;
+        uint32_t e = (cycles << 16) | s;
+        ext = have ? std::max(ext, e) : e;
+        prev = s;
+        have = true;
+    }
+    return ext;
+}
+// RFC 3550 §6.4.1: the interarrival jitter of the RTP packets of A at B until the time t, in timestamp units
+static double jitterAtB(double t)
+{
+    auto v = rtpAtB(t);
+    double j = 0, prev = 0;
+    for (size_t i = 0; i < v.size(); i++) {
+        double transit = v[i].time * CLOCK_RATE - (double)(int32_t)(rtpTs(v[i]) - rtpTs(v[0]));
+        if (i > 0)
+            j += (std::fabs(transit - prev) - j) / 16;
+        prev = transit;
+    }
+    return j;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc3550_report_block")
+        // (records the packets that A sends)
+        .meanwhile(never(on("A.udp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; feedRtp(p, NODE_A); return false; })
+                  .describe("(records A)")
+                  .within(55.0)))
+        // (records the packets that B sends)
+        .meanwhile(never(on("B.udp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; feedRtp(p, NODE_B); return false; })
+                  .describe("(records B)")
+                  .within(55.0)))
+        // (records the packets that B receives)
+        .meanwhile(never(on("B.ppp[0].ppp").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; feedArrival(p, NODE_B); return false; })
+                  .describe("(records the arrivals at B)")
+                  .within(55.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 50.0 s.
+        .once(on("B.ppp[0].ppp").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return udpOf(p) && udpOf(p)->getDestPort() == 9 && simTime().dbl() >= 50.0; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool rr = false; for (auto& m : rtcpOf(NODE_B)) rr = rr || (firstIs(m, RTCP_RR) && parts(m)[0].count > 0 && lastSrAtB(m.time)); return require(!rtpAtB(1e9).empty() && lastSrAtB(1e9) && rr, "B received no RTP packet or no SR of A, or sent no RR with a report block after an SR of A"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (int k = 0; k < 2; k++) for (auto& m : rtcpOf(k)) { for (auto& r : parts(m)) if (r.pt == RTCP_RR) collect(2, r.length != 1 + 6 * (uint32_t)r.count, std::string(NAME[k]) + " sends " + describe(m) + ", where an RR with " + num(r.count) + " blocks has the length 1 + 6 x " + num(r.count)); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; double from = -1; for (auto& m : rtcpOf(NODE_B)) { if (firstIs(m, RTCP_RR)) { bool heard = false; for (auto& a : rtpAtB(m.time)) heard = heard || a.time > from; auto b = blocks(m, parts(m)[0]); collect(3, heard ? (b.size() != 1 || b[0].ssrc != ssrcA()) : !b.empty(), "B sends " + describe(m) + " at " + num(m.time) + " s, " + (heard ? "after RTP packets of A with the SSRC " + hex(ssrcA()) : std::string("with no RTP packet since its last report"))); } from = m.time; } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) collect(4, b.fractionLost != 0, "B sends a report block with the fraction lost " + num(b.fractionLost) + " at " + num(m.time) + " s, where the link lost no packet"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) collect(5, b.cumulativeLost != 0, "B sends a report block with the cumulative number lost " + num(b.cumulativeLost) + " at " + num(m.time) + " s, where the link lost no packet"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) collect(6, b.highestSeq != extendedAtB(m.time), "B sends a report block with the extended highest sequence number " + num(b.highestSeq) + " at " + num(m.time) + " s, where it received " + num(extendedAtB(m.time))); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) { double j = jitterAtB(m.time); collect(7, std::fabs(b.jitter - j) > 1 + 0.05 * j, "B sends a report block with the jitter " + num(b.jitter) + " at " + num(m.time) + " s, where the formula gives " + num(j) + " from its arrivals"); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) { auto s = lastSrAtB(m.time); uint32_t want = s ? middle(*s, parts(*s)[0]) : 0; collect(8, b.lsr != want, "B sends a report block with the LSR " + num(b.lsr) + " at " + num(m.time) + " s, where " + (s ? "the middle 32 bits of the last SR of A are " + num(want) : std::string("it received no SR of A"))); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; for (auto& m : rtcpOf(NODE_B)) if (firstIs(m, RTCP_RR)) for (auto& b : blocks(m, parts(m)[0])) { auto s = lastSrAtB(m.time); double want = s ? (m.time - s->time) * 65536 : 0; collect(9, s ? std::fabs(b.dlsr - want) > 65.536 : b.dlsr != 0, "B sends a report block with the DLSR " + num(b.dlsr) + " at " + num(m.time) + " s, where " + (s ? num(m.time - s->time) + " s after the last SR of A arrived the value is " + num(want) : std::string("it received no SR of A"))); } return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC3550-RR-1, RR-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC3550-REP-4, SR-29"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC3550-SR-31"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC3550-SR-35"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC3550-SR-38"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC3550-SR-43, SR-45"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC3550-SR-46, SR-47"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(9, "RFC3550-SR-48, SR-49"); })
+                  .describe("the first clock datagram of B after 50.0 s")
+                  .within(55.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc3550_report_block compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.rtp.RtpHost;
+import ned.DatarateChannel;
+
+// the mockup: two RTP end systems on one point-to-point link; A sends, B receives.
+network RtpMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator { @display("p=50,50"); }
+        A: RtpHost {
+            profileName = "inet.transportlayer.rtp.RtpAvProfile";
+            destinationAddress = "B";
+            portNumber = 5004;
+            bandwidth = 8000;
+            @display("p=150,200");
+        }
+        B: RtpHost {
+            profileName = "inet.transportlayer.rtp.RtpAvProfile";
+            destinationAddress = "A";
+            portNumber = 5004;
+            bandwidth = 8000;
+            @display("p=350,200");
+        }
+    connections:
+        A.pppg++ <--> DatarateChannel { datarate = 10Mbps; delay = 1ms; } <--> B.pppg++;
+}
+
+%file: video.gdf
+25 [frames/second] Frame Rate
+0.08 [seconds] Initial Delay
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+46736 [bits] I-Frame
+12000 [bits] B-Frame
+12000 [bits] B-Frame
+24000 [bits] P-Frame
+
+%inifile: omnetpp.ini
+
+[General]
+network = RtpMockup
+sim-time-limit = 52.0s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.B.numApps = 1
+*.B.app[0].typename = "UdpBasicApp"
+*.B.app[0].destAddresses = "A"
+*.B.app[0].destPort = 9
+*.B.app[0].messageLength = 10B
+*.B.app[0].sendInterval = 1s
+*.B.app[0].startTime = 1s
+*.B.app[0].packetName = "Clock"
+*.A.numApps = 1
+*.A.app[0].typename = "UdpSink"
+*.A.app[0].localPort = 9
+*.A.fileName = "video.gdf"
+*.B.fileName = ""
+**.payloadType = 32
+**.sessionEnterDelay = 1s
+**.transmissionStartDelay = 1s
+**.transmissionStopDelay = 30s
+*.B.**.sessionLeaveDelay = 30s
+**.sessionLeaveDelay = 3s
+*.A.**.commonName = "a@example.org"
+*.B.**.commonName = "b@example.org"
+**.ppp*.mtu = 1500B
+**.ipv4.ip.checksumMode = "computed"
+**.autoOutputFileNames = false
+**.outputFileName = ""
+**.outputLogFileName = ""
+
+%contains: stdout
+PROTOCOLTEST rfc3550_report_block: PASS
