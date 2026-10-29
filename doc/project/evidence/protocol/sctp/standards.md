@@ -8,13 +8,15 @@ The relationships come from the RFC-editor metadata (`https://www.rfc-editor.org
 
 ## Target level
 
-**Level 1 — Survey** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). This pass maps the family, pins the in-scope set that a level 2 pass needs, and records the claims of the model. It writes no catalog, no feature map and no test. RFC 9260 is large (133 pages); this pass pins a clause slice for level 2 and puts the rest of the document, and the whole of every extension, in the out-of-scope table below.
+**Level 2 — Core** (see [the levels of the guide](../../../guide/derive-tests-from-a-standard.md#levels-of-depth)). The level 1 pass of 2026-09-23 mapped the family, pinned the in-scope set and recorded the claims of the model. The level 2 pass of 2026-10-29 writes the catalog of the in-scope sections of RFC 9260, the feature map, the checks and the tests.
+
+The level 2 pass applies the toolset rule of the guide inside the in-scope sections, because RFC 9260 puts the normal exchange, its faults and its timers side by side in one section. A rule that a check shows by configuration and observation alone is level 2. A rule that needs a malformed, unexpected or lost packet is level 3: an unrecognized chunk or parameter type (§3.2, §3.2.1), an INIT or INIT ACK chunk with an invalid field (§3.3.2, §3.3.3), a duplicate or unexpected setup chunk (§5.2), a State Cookie that fails its check (§5.1.5), a gap after a lost DATA chunk (§6.7), a packet with a wrong checksum at the receiver (§6.8), and the failover after a path failure (§6.4.1). A rule of a timer is level 4: the T1-init and T1-cookie timers (§5.1), the RTO and the T3-rtx timer (§6.3), the T2-shutdown and T5-shutdown-guard timers (§9.2), the delay of an acknowledgement (§6.2), and zero window probing (§6.1).
 
 | To reach | Add to the in-scope set | Why |
 | --- | --- | --- |
-| level 2, Core | RFC 9260 §3 (packet and chunk formats), §4 (association state diagram, background), §5 (association initialization), §6 (user data transfer, including §6.8 the checksum), §9 (termination of an association) | the normal exchange: the four-way handshake that establishes an association, ordered and unordered data delivery with its acknowledgment, the wire layout of every chunk the handshake and the transfer use, and a graceful shutdown |
-| level 3, Edge | nothing new | §8 (fault management) holds the validity checks: an out-of-the-blue packet, a stale or wrong verification tag, a malformed chunk, and the ABORT it produces; §10 (ICMP handling) is the error-signal companion |
-| level 4, Dynamics | nothing new | §7 (congestion control: slow start, congestion avoidance, fast retransmit) and the retransmission timer of §8 (RTO, its backoff, the heartbeat) are control loops and timers, not single values |
+| level 2, Core | RFC 9260 §3 (packet and chunk formats), §4 (association state diagram), §5 (association initialization), §6 (user data transfer, including §6.8 the checksum), §9 (termination of an association) | the normal exchange: the four-way handshake that establishes an association, ordered and unordered data delivery with its acknowledgment, fragmentation and bundling, the wire layout of every chunk that the exchange uses, path verification of a multi-homed peer, and a graceful shutdown or an abort |
+| level 3, Edge | nothing new | the fault rules inside the in-scope sections (see above); §8 (fault management) holds the validity checks: an out-of-the-blue packet, a stale or wrong verification tag, a malformed chunk, and the ABORT it produces; §10 (ICMP handling) is the error-signal companion |
+| level 4, Dynamics | nothing new | the timer rules inside the in-scope sections (see above); §7 (congestion control: slow start, congestion avoidance, fast retransmit) and the retransmission timer and heartbeat of §8 are control loops and timers, not single values |
 | level 5, Complete | RFC 3758 (PR-SCTP), RFC 5061 (ASCONF), RFC 4895 (AUTH), RFC 6525 (stream reconfiguration), RFC 9260 §11 (the upper-layer interface, not wire-observable) | each extension is optional, lives in its own document, and needs its own scenario on top of the base association |
 
 What a pass actually reached is not recorded here. It is in [`model/sctp/coverage.md`](../../model/sctp/coverage.md#achieved-level).
@@ -67,7 +69,7 @@ The set that a level 2 pass tests against:
 
 | Document | Version | Catalog file |
 | --- | --- | --- |
-| RFC 9260 | June 2022, Proposed Standard; §3, §4, §5, §6 (incl. §6.8), §9 | none yet; level 2 writes `standard/rfc9260/catalog.md` |
+| RFC 9260 | June 2022, Proposed Standard; §3, §4, §5, §6 (incl. §6.8), §9 | [`standard/rfc9260/catalog.md`](../../standard/rfc9260/catalog.md) |
 
 Out of scope, with the reason:
 
