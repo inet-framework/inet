@@ -120,6 +120,10 @@ A step started with `meanwhile(...)` starts at the match of the step before it. 
 
 When a filter or an assertion throws, the tester counts the event as a non-match. What the filter did before the throw stays, and what it would have done after the throw is lost. A `SimTime` constant out of range throws in a comparison, and a dump then looks as if it lost events. See [`igmp/notes.md`](../igmp/notes.md#a-filter-that-throws-is-a-non-match-and-loses-what-it-did-after-the-throw).
 
+### A declared FCS has no serializer: decode a frame up to the length of its IP header
+
+A test that reads the octets of a message serializes the chunks of the packet. The Ethernet FCS is declared by default, and a declared FCS has no serializer, so the serialization of the whole frame throws, and the filter counts as a non-match. Serialize the chunks after the IP header only up to the length that the IP header gives. The BGP pass found it; see [`bgp/notes.md`](../bgp/notes.md#a-bgp-message-is-in-the-tcp-stream-not-in-a-segment).
+
 ### A failure says which step, not why: make the assertions say why
 
 The reason line of a failure in `work/<Test>/test.out` names the pattern of the step, not the text of `describe()`. A missed deadline says only which step it was. A predicate that returns false says only "does not hold". A predicate that throws a sentence gives "the predicate raised:" and the sentence. The RIP pass added a helper for it, `require(holds, "what the message held")`. Collect the reasons of a suite with `grep -A8 ": FAIL" work/*/test.out | grep reason`.
