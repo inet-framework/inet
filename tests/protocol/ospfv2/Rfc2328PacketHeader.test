@@ -1,0 +1,173 @@
+%description:
+
+The packet header.
+
+Checks RFC2328-SEND-5, SEND-7, SEND-8, SEND-9, SEND-10, PKT-2, PKT-3, PKT-4, PKT-5, PKT-6, PKT-8,
+PKT-9, PKT-11 and IFACE-4 from the catalog under doc/project/evidence/standard/. The English
+procedure is in doc/project/evidence/protocol/ospfv2/checks/packets.md#the-packet-header; the
+program steps below map onto its expected observations. Mockup mapping: the routers R1 to R5 and
+the hosts H1 and H2 are the modules of the same names; L1 is the switch S1 with eth0 of R1, R2,
+R3, R5 and H1; L2 is the link between eth1 of R3 and eth0 of R4; L3 is the link between eth1 of
+R4 and eth0 of H2.
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ospfv2Checks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the interfaces of the routers, in the order of the collectors: the module, the router, the link, the
+// Router ID of the router and the address of the interface
+static const char *NODE[] = { "R1", "R2", "R3", "R5", "R3", "R4", "R4" };
+static const char *LINK[] = { "L1", "L1", "L1", "L1", "L2", "L2", "L3" };
+static const char *RIDS[] = { "10.0.1.1", "10.0.1.2", "10.0.2.1", "10.0.1.4", "10.0.2.1", "10.0.3.1", "10.0.3.1" };
+static const char *ADDR[] = { "10.0.1.1", "10.0.1.2", "10.0.1.3", "10.0.1.4", "10.0.2.1", "10.0.2.2", "10.0.3.1" };
+static uint32_t ridOf(int k) { return Ipv4Address(RIDS[k]).getInt(); }
+static uint32_t addrOf(int k) { return Ipv4Address(ADDR[k]).getInt(); }
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static std::string ids(const std::vector<uint32_t>& v) { std::string s; for (auto x : v) s += (s.empty() ? "" : ",") + addr(x); return "{" + s + "}"; }
+static std::string ids(const std::set<uint32_t>& v) { return ids(std::vector<uint32_t>(v.begin(), v.end())); }
+static double now() { return simTime().dbl(); }
+
+static bool collectAt(const Packet *p, int k)
+{
+    if (!isOspf(p) || !firstTime(p))
+        return false;
+    auto w = ospfOf(p);
+    counters()["type" + num(w.type)]++;
+    std::string s = "a " + packetName(w.type) + " packet of " + who(k);
+    collect(2, w.version != 2, s + " has the Version " + num(w.version));
+    collect(3, w.type < 1 || w.type > 5, s + " has the Type " + num(w.type));
+    collect(4, w.length != (int)w.octets.size(), s + " has the Packet length " + num(w.length) + " for " + num(w.octets.size()) + " octets");
+    collect(5, w.router != ridOf(k), s + " has the Router ID " + addr(w.router) + ", where the Router ID of " + NODE[k] + " is " + RIDS[k]);
+    collect(6, w.area != 0, s + " has the Area ID " + addr(w.area));
+    collect(7, w.auType != 0, s + " has the AuType " + num(w.auType));
+    collect(8, !packetChecksumOk(w), s + " has the checksum " + num(w.checksum) + ", which is not the IP checksum of the packet without the Authentication field");
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2328_packet_header")
+        // (collects the violations of every packet on R1.eth[0].mac)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 0); })
+                  .describe("(collects every packet of R1.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R2.eth[0].mac)
+        .meanwhile(never(on("R2.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 1); })
+                  .describe("(collects every packet of R2.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R3.eth[0].mac)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 2); })
+                  .describe("(collects every packet of R3.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R5.eth[0].mac)
+        .meanwhile(never(on("R5.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 3); })
+                  .describe("(collects every packet of R5.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R3.eth[1].mac)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 4); })
+                  .describe("(collects every packet of R3.eth[1].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R4.eth[0].mac)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 5); })
+                  .describe("(collects every packet of R4.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R4.eth[1].mac)
+        .meanwhile(never(on("R4.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 6); })
+                  .describe("(collects every packet of R4.eth[1].mac)")
+                  .within(95.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 85 s.
+        .once(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isOspfType(p, OSPF_HELLO) && now() >= 85; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectAt(p, 0); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(counters()["type1"] > 0 && counters()["type2"] > 0 && counters()["type3"] > 0 && counters()["type4"] > 0 && counters()["type5"] > 0, "the routers sent " + num(counters()["type1"]) + " Hello, " + num(counters()["type2"]) + " Database Description, " + num(counters()["type3"]) + " Link State Request, " + num(counters()["type4"]) + " Link State Update and " + num(counters()["type5"]) + " Link State Acknowledgment packets, where the stimulus needs each type"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC2328-SEND-5, PKT-2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC2328-PKT-3"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC2328-SEND-7, PKT-4"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC2328-SEND-8, PKT-5"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC2328-SEND-9, PKT-6, IFACE-4"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC2328-PKT-11"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC2328-SEND-10, PKT-8, PKT-9"); })
+                  .describe("a Hello packet of R1 after 85 s")
+                  .within(95.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2328_packet_header compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.inet.StandardHost;
+import inet.node.ospfv2.OspfRouter;
+
+// the mockup: R1, R2, R3 and H1 on the LAN L1; the point-to-point link L2 from R3 to R4; the stub
+// LAN L3 from R4 to H2.
+network OspfMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='R1' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R2' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R3' names='eth0' address='10.0.1.3' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R5' names='eth0' address='10.0.1.4' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H1' names='eth0' address='10.0.1.5' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R3' names='eth1' address='10.0.2.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R4' names='eth0' address='10.0.2.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R4' names='eth1' address='10.0.3.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H2' names='eth0' address='10.0.3.2' netmask='255.255.255.0'/>" +
+                         "<route hosts='H1' destination='*' netmask='0.0.0.0' gateway='10.0.1.1' interface='eth0'/>" +
+                         "<route hosts='H2' destination='*' netmask='0.0.0.0' gateway='10.0.3.1' interface='eth0'/>" +
+                         "</config>");
+            addStaticRoutes = false;
+            addDefaultRoutes = false;
+            @display("p=50,50");
+        }
+        S1: EthernetSwitch { @display("p=300,150"); }
+        R1: OspfRouter { @display("p=150,250"); }
+        R2: OspfRouter { @display("p=300,250"); }
+        R3: OspfRouter { @display("p=450,250"); }
+        R4: OspfRouter { @display("p=600,250"); }
+        R5: OspfRouter { @display("p=450,100"); }
+        H1: StandardHost { @display("p=150,100"); }
+        H2: StandardHost { @display("p=750,250"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R2.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> S1.ethg++;
+        R5.ethg++ <--> Eth100M <--> S1.ethg++;
+        H1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R4.ethg++ <--> Eth100M <--> H2.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = OspfMockup
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.ospf.ospfConfig = xml("<OSPFASConfig><Area id='0.0.0.0'/><Router name='R1' RFC1583Compatible='true'><BroadcastInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='1'/></Router><Router name='R2' RFC1583Compatible='true'><BroadcastInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='2'/></Router><Router name='R3' RFC1583Compatible='true'><BroadcastInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='1'/><PointToPointInterface ifName='eth1' areaID='0.0.0.0' interfaceOutputCost='2'/></Router><Router name='R4' RFC1583Compatible='true'><PointToPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='2'/><BroadcastInterface ifName='eth1' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='1'/></Router><Router name='R5' RFC1583Compatible='true'><BroadcastInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='0'/></Router></OSPFASConfig>")
+**.ospf.checksumMode = "computed"
+**.arp.cacheTimeout = 100s
+
+%contains: stdout
+PROTOCOLTEST rfc2328_packet_header: PASS

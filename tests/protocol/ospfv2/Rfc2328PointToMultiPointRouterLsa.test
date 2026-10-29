@@ -1,0 +1,165 @@
+%description:
+
+The Router-LSA of a router on a Point-to-MultiPoint network.
+
+Checks RFC2328-RLSA-45, RLSA-46, RLSA-47, HELLO-15 and ADJ-9 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ospfv2/checks/lsa.md#the-router-lsa-of-a-router-on-a-point-to-multipoint-network;
+the program steps below map onto its expected observations. Mockup mapping: the routers R1 to R5
+and the hosts H1 and H2 are the modules of the same names; L1 is the switch S1 with eth0 of R1,
+R2, R3, R5 and H1; L2 is the link between eth1 of R3 and eth0 of R4; L3 is the link between eth1
+of R4 and eth0 of H2.
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ospfv2Checks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the interfaces of the routers, in the order of the collectors: the module, the router, the link, the
+// Router ID of the router and the address of the interface
+static const char *NODE[] = { "R1", "R2", "R3", "R5", "R3", "R4", "R4" };
+static const char *LINK[] = { "L1", "L1", "L1", "L1", "L2", "L2", "L3" };
+static const char *RIDS[] = { "10.0.1.1", "10.0.1.2", "10.0.2.1", "10.0.1.4", "10.0.2.1", "10.0.3.1", "10.0.3.1" };
+static const char *ADDR[] = { "10.0.1.1", "10.0.1.2", "10.0.1.3", "10.0.1.4", "10.0.2.1", "10.0.2.2", "10.0.3.1" };
+static uint32_t ridOf(int k) { return Ipv4Address(RIDS[k]).getInt(); }
+static uint32_t addrOf(int k) { return Ipv4Address(ADDR[k]).getInt(); }
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static std::string ids(const std::vector<uint32_t>& v) { std::string s; for (auto x : v) s += (s.empty() ? "" : ",") + addr(x); return "{" + s + "}"; }
+static std::string ids(const std::set<uint32_t>& v) { return ids(std::vector<uint32_t>(v.begin(), v.end())); }
+static double now() { return simTime().dbl(); }
+
+static std::map<std::string, int> sent;
+static LsaWire lastR1;
+static std::string l1Name(uint32_t a) { for (int j = 0; j < 4; j++) if (a == addrOf(j)) return NODE[j]; return ""; }
+static bool collectAt(const Packet *p, int k)
+{
+    if (!isOspf(p) || !firstTime(p) || k >= 4)
+        return false;
+    auto w = ospfOf(p);
+    std::string to = l1Name(ipDst(p).getInt());
+    if (w.type == OSPF_HELLO) {
+        counters()[NODE[k]]++;
+        collect(2, to.empty(), "a Hello packet of " + who(k) + " goes to " + ipDst(p).str() + ", where every Hello packet on L1 goes to the address of one router of L1");
+        if (!to.empty())
+            sent[std::string(NODE[k]) + ">" + to]++;
+    }
+    if (w.type == OSPF_LSU)
+        for (auto& l : lsuLsas(w))
+            if (l.type == LSA_ROUTER && l.adv == ridOf(0) && (lastR1.octets.empty() || l.seq >= lastR1.seq))
+                lastR1 = l;
+    return false;
+}
+static std::string links(const LsaWire& l) { std::string s; for (auto& r : routerLinks(l)) s += " (t" + num(r.type) + " " + addr(r.id) + " " + addr(r.data) + " m=" + num(r.metric) + ")"; return s; }
+static int count(const LsaWire& l, int type, uint32_t id, uint32_t data, int metric) { int n = 0; for (auto& r : routerLinks(l)) if (r.type == type && r.id == id && r.data == data && r.metric == metric) n++; return n; }
+static int count(const LsaWire& l, int type) { int n = 0; for (auto& r : routerLinks(l)) if (r.type == type) n++; return n; }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc2328_point_to_multipoint_router_lsa")
+        // (collects the violations of every packet on R1.eth[0].mac)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 0); })
+                  .describe("(collects every packet of R1.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R2.eth[0].mac)
+        .meanwhile(never(on("R2.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 1); })
+                  .describe("(collects every packet of R2.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R3.eth[0].mac)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 2); })
+                  .describe("(collects every packet of R3.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R5.eth[0].mac)
+        .meanwhile(never(on("R5.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return collectAt(p, 3); })
+                  .describe("(collects every packet of R5.eth[0].mac)")
+                  .within(95.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 85 s.
+        .once(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isOspfType(p, OSPF_HELLO) && now() >= 85; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectAt(p, 0); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(counters()["R1"] > 0 && counters()["R2"] > 0 && counters()["R3"] > 0 && counters()["R5"] > 0 && !lastR1.octets.empty(), "not all four routers of L1 sent a Hello packet, or R1 sent no Router-LSA"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; std::string m; for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) if (a != b && !sent.count(std::string(NODE[a]) + ">" + NODE[b])) m += std::string(m.empty() ? "" : ", ") + NODE[a] + ">" + NODE[b]; collect(2, !m.empty(), "no Hello packet goes " + m); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(3, count(lastR1, 3, addrOf(0), 0xFFFFFFFFu, 0) != 1 || count(lastR1, 3) != 1, "the last Router-LSA of R1 has the links" + links(lastR1) + ", where L1 gives one Type 3 link 10.0.1.1 255.255.255.255 with the Metric 0"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; bool ok = count(lastR1, 1) == 3; for (int j : { 1, 2, 3 }) ok = ok && count(lastR1, 1, ridOf(j), addrOf(0), 1) == 1; collect(4, !ok, "the last Router-LSA of R1 has the links" + links(lastR1) + ", where L1 gives a Type 1 link to 10.0.1.2, 10.0.2.1 and 10.0.1.4, each with the Link Data 10.0.1.1 and the Metric 1"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC2328-HELLO-15, ADJ-9, ADJ-10"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC2328-RLSA-45, RLSA-46"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC2328-RLSA-47"); })
+                  .describe("a Hello packet of R1 after 85 s")
+                  .within(95.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc2328_point_to_multipoint_router_lsa compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.inet.StandardHost;
+import inet.node.ospfv2.OspfRouter;
+
+// the mockup: R1, R2, R3 and H1 on the LAN L1; the point-to-point link L2 from R3 to R4; the stub
+// LAN L3 from R4 to H2.
+network OspfMockup
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='R1' names='eth0' address='10.0.1.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R2' names='eth0' address='10.0.1.2' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R3' names='eth0' address='10.0.1.3' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R5' names='eth0' address='10.0.1.4' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H1' names='eth0' address='10.0.1.5' netmask='255.255.255.0'/>" +
+                         "<interface hosts='R3' names='eth1' address='10.0.2.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R4' names='eth0' address='10.0.2.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='R4' names='eth1' address='10.0.3.1' netmask='255.255.255.0'/>" +
+                         "<interface hosts='H2' names='eth0' address='10.0.3.2' netmask='255.255.255.0'/>" +
+                         "<route hosts='H1' destination='*' netmask='0.0.0.0' gateway='10.0.1.1' interface='eth0'/>" +
+                         "<route hosts='H2' destination='*' netmask='0.0.0.0' gateway='10.0.3.1' interface='eth0'/>" +
+                         "</config>");
+            addStaticRoutes = false;
+            addDefaultRoutes = false;
+            @display("p=50,50");
+        }
+        S1: EthernetSwitch { @display("p=300,150"); }
+        R1: OspfRouter { @display("p=150,250"); }
+        R2: OspfRouter { @display("p=300,250"); }
+        R3: OspfRouter { @display("p=450,250"); }
+        R4: OspfRouter { @display("p=600,250"); }
+        R5: OspfRouter { @display("p=450,100"); }
+        H1: StandardHost { @display("p=150,100"); }
+        H2: StandardHost { @display("p=750,250"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R2.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> S1.ethg++;
+        R5.ethg++ <--> Eth100M <--> S1.ethg++;
+        H1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R4.ethg++ <--> Eth100M <--> H2.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = OspfMockup
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+**.ospf.ospfConfig = xml("<OSPFASConfig><Area id='0.0.0.0'/><Router name='R1' RFC1583Compatible='true'><PointToMultiPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1'><PointToMultiPointNeighborList><PointToMultiPointNeighbor>10.0.1.2</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.3</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.4</PointToMultiPointNeighbor></PointToMultiPointNeighborList></PointToMultiPointInterface></Router><Router name='R2' RFC1583Compatible='true'><PointToMultiPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1'><PointToMultiPointNeighborList><PointToMultiPointNeighbor>10.0.1.1</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.3</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.4</PointToMultiPointNeighbor></PointToMultiPointNeighborList></PointToMultiPointInterface></Router><Router name='R3' RFC1583Compatible='true'><PointToMultiPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1'><PointToMultiPointNeighborList><PointToMultiPointNeighbor>10.0.1.1</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.2</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.4</PointToMultiPointNeighbor></PointToMultiPointNeighborList></PointToMultiPointInterface><PointToPointInterface ifName='eth1' areaID='0.0.0.0' interfaceOutputCost='2'/></Router><Router name='R4' RFC1583Compatible='true'><PointToPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='2'/><BroadcastInterface ifName='eth1' areaID='0.0.0.0' interfaceOutputCost='1' routerPriority='1'/></Router><Router name='R5' RFC1583Compatible='true'><PointToMultiPointInterface ifName='eth0' areaID='0.0.0.0' interfaceOutputCost='1'><PointToMultiPointNeighborList><PointToMultiPointNeighbor>10.0.1.1</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.2</PointToMultiPointNeighbor><PointToMultiPointNeighbor>10.0.1.3</PointToMultiPointNeighbor></PointToMultiPointNeighborList></PointToMultiPointInterface></Router></OSPFASConfig>")
+**.ospf.checksumMode = "computed"
+**.arp.cacheTimeout = 100s
+
+%contains: stdout
+PROTOCOLTEST rfc2328_point_to_multipoint_router_lsa: PASS

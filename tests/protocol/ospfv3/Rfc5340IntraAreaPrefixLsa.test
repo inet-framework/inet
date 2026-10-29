@@ -1,0 +1,187 @@
+%description:
+
+The Intra-Area-Prefix-LSA.
+
+Checks RFC5340-IAP-8, IAP-10, IAP-11, IAP-13, IAP-16, IAP-19, IAP-20, IAP-22, IAP-25, IAPF-6,
+IAPF-7 and IAPF-11 from the catalog under doc/project/evidence/standard/. The English procedure
+is in doc/project/evidence/protocol/ospfv3/checks/lsa.md#the-intra-area-prefix-lsa; the program
+steps below map onto its expected observations. Mockup mapping: the routers R1 to R5 are the
+modules of the same names; L1 is the switch S1 with eth0 of R1, R2, R3 and R5; L2 is the link
+between eth1 of R3 and eth0 of R4; L3 is the switch S3 on eth1 of R4.
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ospfv3Checks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the interfaces of the routers, in the order of the collectors: the router, the link and its Router ID
+static const char *NODE[] = { "R1", "R2", "R3", "R5", "R3", "R4", "R4" };
+static const char *LINK[] = { "L1", "L1", "L1", "L1", "L2", "L2", "L3" };
+static const char *RIDS[] = { "1.1.1.1", "2.2.2.2", "3.3.3.3", "5.5.5.5", "3.3.3.3", "4.4.4.4", "4.4.4.4" };
+static uint32_t ridOf(int k) { return Ipv4Address(RIDS[k]).getInt(); }
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static std::string ids(const std::vector<uint32_t>& v) { std::string s; for (auto x : v) s += (s.empty() ? "" : ",") + rid(x); return "{" + s + "}"; }
+static std::string ids(const std::set<uint32_t>& v) { return ids(std::vector<uint32_t>(v.begin(), v.end())); }
+static double now() { return simTime().dbl(); }
+// learned from the Hello packets: the Interface ID and the link-local address of each interface
+static std::map<int, uint32_t> ifIdOf;
+static std::map<int, Ipv6Address> llOf;
+static void learn(const Packet *p, int k)
+{
+    if (isOspfType(p, OSPF_HELLO)) {
+        auto w = ospfOf(p);
+        if (!ifIdOf.count(k)) { ifIdOf[k] = helloInterfaceId(w); llOf[k] = ipSrc(p); }
+    }
+}
+static bool isRid(uint32_t a) { for (int k = 0; k < 7; k++) if (ridOf(k) == a) return true; return false; }
+
+static LsaWire lastR2net, lastR4, lastR1, lastR1rtr;
+static bool collectAt(const Packet *p, int k)
+{
+    if (!isOspfType(p, OSPF_LSU) || !firstTime(p))
+        return false;
+    for (auto& l : lsuLsas(ospfOf(p))) {
+        if (l.type != LSA_INTRA_AREA_PREFIX)
+            continue;
+        auto px = iapPrefixes(l);
+        collect(6, (int)px.size() != iapPrefixCount(l) || (int)(32 + 4 * px.size() + [&]{ int n = 0; for (auto& x : px) n += 4 * x.words; return n; }()) != l.length, "the " + lsaName(l) + " has the # prefixes " + num(iapPrefixCount(l)) + " for the length " + num(l.length));
+        int fc = iapRefType(l) & 0x1FFF;
+        if (l.adv == ridOf(1) && fc == 2 && (lastR2net.octets.empty() || l.seq >= lastR2net.seq)) lastR2net = l;
+        if (l.adv == ridOf(5) && fc == 1 && (lastR4.octets.empty() || l.seq >= lastR4.seq)) lastR4 = l;
+        if (l.adv == ridOf(0) && fc == 1 && (lastR1.octets.empty() || l.seq >= lastR1.seq)) lastR1 = l;
+    }
+    for (auto& l : lsuLsas(ospfOf(p)))
+        if (l.type == LSA_ROUTER && l.adv == ridOf(0) && (lastR1rtr.octets.empty() || l.seq >= lastR1rtr.seq)) lastR1rtr = l;
+    return false;
+}
+static std::string pfx(const std::vector<Prefix>& v) { std::string s; for (auto& x : v) s += " " + x.prefix.str() + "/" + num(x.length) + " metric " + num(x.field); return s; }
+static bool hasPrefix(const std::vector<Prefix>& v, const char *a, int len, int metric) { for (auto& x : v) if (x.prefix == Ipv6Address(a) && x.length == len && x.field == metric) return true; return false; }
+static bool transit(const LsaWire& l) { for (auto& r : routerLinks(l)) if (r.type == LINK_TRANSIT) return true; return false; }
+static bool hasPrefixAny(const std::vector<Prefix>& v, const char *a, int len) { for (auto& x : v) if (x.prefix == Ipv6Address(a) && x.length == len) return true; return false; }
+static bool holdsL1(const LsaWire& l) { for (auto& x : iapPrefixes(l)) if (x.prefix == Ipv6Address("2001:db8:1::") && x.length == 64) return true; return false; }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc5340_intra_area_prefix_lsa")
+        // (collects the violations of every packet on R1.eth[0].mac)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 0); return collectAt(p, 0); })
+                  .describe("(collects every packet of R1.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R2.eth[0].mac)
+        .meanwhile(never(on("R2.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 1); return collectAt(p, 1); })
+                  .describe("(collects every packet of R2.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R3.eth[0].mac)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 2); return collectAt(p, 2); })
+                  .describe("(collects every packet of R3.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R5.eth[0].mac)
+        .meanwhile(never(on("R5.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 3); return collectAt(p, 3); })
+                  .describe("(collects every packet of R5.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R3.eth[1].mac)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 4); return collectAt(p, 4); })
+                  .describe("(collects every packet of R3.eth[1].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R4.eth[0].mac)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 5); return collectAt(p, 5); })
+                  .describe("(collects every packet of R4.eth[0].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R4.eth[1].mac)
+        .meanwhile(never(on("R4.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 6); return collectAt(p, 6); })
+                  .describe("(collects every packet of R4.eth[1].mac)")
+                  .within(95.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 85 s.
+        .once(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isOspfType(p, OSPF_HELLO) && now() >= 85; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collectAt(p, 0); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(!lastR2net.octets.empty() && !lastR4.octets.empty() && ifIdOf.count(1), "no Intra-Area-Prefix-LSA of R2 that refers to a Network-LSA, or none of R4 that refers to a Router-LSA"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(7, iapRefId(lastR2net) != ifIdOf[1] || iapRefAdv(lastR2net) != ridOf(1), "the last Intra-Area-Prefix-LSA of R2 for a network refers to the Link State ID " + num(iapRefId(lastR2net)) + " and " + rid(iapRefAdv(lastR2net)) + ", where its Network-LSA for L1 has " + num(ifIdOf[1]) + " and 2.2.2.2"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(2, iapRefType(lastR2net) != LSA_NETWORK || iapRefId(lastR2net) != ifIdOf[1] || iapRefAdv(lastR2net) != ridOf(1), "the last Intra-Area-Prefix-LSA of R2 refers to " + hex(iapRefType(lastR2net)) + "/" + num(iapRefId(lastR2net)) + "/" + rid(iapRefAdv(lastR2net)) + ", where its Network-LSA is 0x2002/" + num(ifIdOf[1]) + "/2.2.2.2"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto px = iapPrefixes(lastR2net); collect(8, px.size() == 1 && hasPrefixAny(px, "2001:db8:1::", 64) && px[0].field != 0, "the prefix of the last Intra-Area-Prefix-LSA of R2 for L1 has the Metric " + num(px.empty() ? 0 : px[0].field) + ", where the rule gives 0"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto px = iapPrefixes(lastR2net); collect(3, px.size() != 1 || !hasPrefixAny(px, "2001:db8:1::", 64), "the last Intra-Area-Prefix-LSA of R2 for L1 holds" + pfx(px) + ", where L1 gives 2001:db8:1::/64 with the metric 0"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto px = iapPrefixes(lastR4); collect(9, px.size() != 1 || !hasPrefixAny(px, "2001:db8:3::", 64), "the last Intra-Area-Prefix-LSA of R4 for its Router-LSA holds" + pfx(px) + ", where L3 gives 2001:db8:3::/64 only"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto px = iapPrefixes(lastR4); collect(10, px.size() == 1 && hasPrefixAny(px, "2001:db8:3::", 64) && px[0].field != 1, "in the last Intra-Area-Prefix-LSA of R4 for its Router-LSA, 2001:db8:3::/64 has the Metric " + num(px.empty() ? 0 : px[0].field) + ", where the cost of the interface to L3 is 1"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; auto px = iapPrefixes(lastR4); collect(4, iapRefType(lastR4) != LSA_ROUTER || iapRefId(lastR4) != 0 || iapRefAdv(lastR4) != ridOf(5), "the last Intra-Area-Prefix-LSA of R4 for its Router-LSA refers to " + hex(iapRefType(lastR4)) + "/" + num(iapRefId(lastR4)) + "/" + rid(iapRefAdv(lastR4)) + ", where the rule gives 0x2001/0/4.4.4.4"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; collect(5, lastR1rtr.octets.empty() || !transit(lastR1rtr) || lastR1.octets.empty() || holdsL1(lastR1), lastR1rtr.octets.empty() || !transit(lastR1rtr) ? std::string("the last Router-LSA of R1 has no Type 2 link") : lastR1.octets.empty() ? std::string("R1 sent no Intra-Area-Prefix-LSA that refers to its Router-LSA") : "the last Intra-Area-Prefix-LSA of R1 that refers to its Router-LSA, with the sequence number " + hex(lastR1.seq) + ", holds 2001:db8:1::/64, where the last Router-LSA of R1, with the sequence number " + hex(lastR1rtr.seq) + ", reports L1 as a Type 2 link"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC5340-IAP-10, IAPF-7"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC5340-IAP-11, IAP-13, IAPF-11"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC5340-IAP-20"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC5340-IAP-22"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC5340-IAPF-6"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC5340-IAP-8"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC5340-IAP-16"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(9, "RFC5340-IAP-19"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(10, "RFC5340-IAP-25"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .describe("a Hello packet of R1 after 85 s")
+                  .within(95.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc5340_intra_area_prefix_lsa compiled\n";
+
+%file: test.ned
+
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.ethernet.EthernetHost;
+import inet.node.ospfv3.Ospfv3Router;
+
+// the mockup: R1, R2, R3 and R5 on the LAN L1; the point-to-point link L2 from R3 to R4; the stub
+// LAN L3 of R4, with a switch and no other router.
+network Ospfv3Mockup
+{
+    submodules:
+        S1: EthernetSwitch { @display("p=300,150"); }
+        S3: EthernetSwitch { @display("p=750,250"); }
+        R1: Ospfv3Router { @display("p=150,250"); }
+        R2: Ospfv3Router { @display("p=300,250"); }
+        R3: Ospfv3Router { @display("p=450,250"); }
+        R4: Ospfv3Router { @display("p=600,250"); }
+        R5: Ospfv3Router { @display("p=450,100"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R2.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> S1.ethg++;
+        R5.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R4.ethg++ <--> Eth100M <--> S3.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = Ospfv3Mockup
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.R1.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>1.1.1.1</RouterID></Process></OSPFv3>")
+*.R1.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::1/64</Ipv6Address></Interface></Interfaces>")
+*.R2.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>2.2.2.2</RouterID></Process></OSPFv3>")
+*.R2.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>2</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::2/64</Ipv6Address></Interface></Interfaces>")
+*.R3.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>3.3.3.3</RouterID></Process></OSPFv3>")
+*.R3.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::3/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::1/64</Ipv6Address></Interface></Interfaces>")
+*.R4.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>4.4.4.4</RouterID></Process></OSPFv3>")
+*.R4.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::2/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:3::1/64</Ipv6Address></Interface></Interfaces>")
+*.R5.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>5.5.5.5</RouterID></Process></OSPFv3>")
+*.R5.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>0</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::4/64</Ipv6Address></Interface></Interfaces>")
+**.ospf.**.checksumMode = "computed"
+**.ospf.checksumMode = "computed"
+
+%contains: stdout
+PROTOCOLTEST rfc5340_intra_area_prefix_lsa: PASS

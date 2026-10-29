@@ -1,0 +1,146 @@
+%description:
+
+The routes of the area.
+
+Checks RFC5340-SPF-2, SPF-4, SPF-13, SPF-21, SPF-23, SPF-27, SPF-30 and SPF-31 from the catalog
+under doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ospfv3/checks/flooding.md#the-routes-of-the-area; the program steps
+below map onto its expected observations. Mockup mapping: the routers R1 to R5 are the modules of
+the same names; L1 is the switch S1 with eth0 of R1, R2, R3 and R5; L2 is the link between eth1
+of R3 and eth0 of R4; L3 is the switch S3 on eth1 of R4.
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ospfv3Checks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the interfaces of the routers, in the order of the collectors: the router, the link and its Router ID
+static const char *NODE[] = { "R1", "R2", "R3", "R5", "R3", "R4", "R4" };
+static const char *LINK[] = { "L1", "L1", "L1", "L1", "L2", "L2", "L3" };
+static const char *RIDS[] = { "1.1.1.1", "2.2.2.2", "3.3.3.3", "5.5.5.5", "3.3.3.3", "4.4.4.4", "4.4.4.4" };
+static uint32_t ridOf(int k) { return Ipv4Address(RIDS[k]).getInt(); }
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static std::string ids(const std::vector<uint32_t>& v) { std::string s; for (auto x : v) s += (s.empty() ? "" : ",") + rid(x); return "{" + s + "}"; }
+static std::string ids(const std::set<uint32_t>& v) { return ids(std::vector<uint32_t>(v.begin(), v.end())); }
+static double now() { return simTime().dbl(); }
+// learned from the Hello packets: the Interface ID and the link-local address of each interface
+static std::map<int, uint32_t> ifIdOf;
+static std::map<int, Ipv6Address> llOf;
+static void learn(const Packet *p, int k)
+{
+    if (isOspfType(p, OSPF_HELLO)) {
+        auto w = ospfOf(p);
+        if (!ifIdOf.count(k)) { ifIdOf[k] = helloInterfaceId(w); llOf[k] = ipSrc(p); }
+    }
+}
+static bool isRid(uint32_t a) { for (int k = 0; k < 7; k++) if (ridOf(k) == a) return true; return false; }
+
+static std::map<std::string, std::set<std::string>> seen;
+static bool isDatagram(const Packet *p) { return ipDstIs(p, "2001:db8:3::1") && !isOspf(p) && std::string(p->getName()).find("UdpBasicAppData") == 0; }
+static bool at(const Packet *p, const char *where) { if (isDatagram(p)) seen[where].insert(p->getName()); return false; }
+static std::string count(const char *where) { return num(seen[where].size()); }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc5340_routes")
+        // (records the datagrams that R1 sent)
+        .meanwhile(never(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return at(p, "R1 sent"); })
+                  .describe("(records the datagrams that R1 sent)")
+                  .within(95.0)))
+        // (records the datagrams that R3 received)
+        .meanwhile(never(on("R3.eth[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return at(p, "R3 received"); })
+                  .describe("(records the datagrams that R3 received)")
+                  .within(95.0)))
+        // (records the datagrams that R3 sent)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return at(p, "R3 sent"); })
+                  .describe("(records the datagrams that R3 sent)")
+                  .within(95.0)))
+        // (records the datagrams that R4 received)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return at(p, "R4 received"); })
+                  .describe("(records the datagrams that R4 received)")
+                  .within(95.0)))
+        // Expected observations: the datagrams along the path, judged after 85 s.
+        .once(on("R1.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isOspfType(p, OSPF_HELLO) && now() >= 85; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(seen["R1 sent"].size() >= 2, "R1 sent " + count("R1 sent") + " datagrams to 2001:db8:3::1 onto L1"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(seen["R3 received"] == seen["R1 sent"], "of the " + count("R1 sent") + " datagrams of R1 on L1, R3 received " + count("R3 received") + " (RFC5340-SPF-2, SPF-4, SPF-13, SPF-27)"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(seen["R3 sent"] == seen["R1 sent"] && seen["R4 received"] == seen["R1 sent"], "of the " + count("R1 sent") + " datagrams of R1, R3 sent " + count("R3 sent") + " onto L2 and R4 received " + count("R4 received") + " (RFC5340-SPF-21, SPF-23, SPF-30, SPF-31)"); })
+                  .describe("a Hello packet of R1 after 85 s")
+                  .within(95.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc5340_routes compiled\n";
+
+%file: test.ned
+
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.ethernet.EthernetHost;
+import inet.node.ospfv3.Ospfv3Router;
+
+// the mockup: R1, R2, R3 and R5 on the LAN L1; the point-to-point link L2 from R3 to R4; the stub
+// LAN L3 of R4, with a switch and no other router.
+network Ospfv3Mockup
+{
+    submodules:
+        S1: EthernetSwitch { @display("p=300,150"); }
+        S3: EthernetSwitch { @display("p=750,250"); }
+        R1: Ospfv3Router { @display("p=150,250"); }
+        R2: Ospfv3Router { @display("p=300,250"); }
+        R3: Ospfv3Router { @display("p=450,250"); }
+        R4: Ospfv3Router { @display("p=600,250"); }
+        R5: Ospfv3Router { @display("p=450,100"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R2.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> S1.ethg++;
+        R5.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R4.ethg++ <--> Eth100M <--> S3.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = Ospfv3Mockup
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.R1.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>1.1.1.1</RouterID></Process></OSPFv3>")
+*.R1.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::1/64</Ipv6Address></Interface></Interfaces>")
+*.R2.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>2.2.2.2</RouterID></Process></OSPFv3>")
+*.R2.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>2</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::2/64</Ipv6Address></Interface></Interfaces>")
+*.R3.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>3.3.3.3</RouterID></Process></OSPFv3>")
+*.R3.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::3/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::1/64</Ipv6Address></Interface></Interfaces>")
+*.R4.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>4.4.4.4</RouterID></Process></OSPFv3>")
+*.R4.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::2/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:3::1/64</Ipv6Address></Interface></Interfaces>")
+*.R5.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>5.5.5.5</RouterID></Process></OSPFv3>")
+*.R5.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>0</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::4/64</Ipv6Address></Interface></Interfaces>")
+**.ospf.**.checksumMode = "computed"
+**.ospf.checksumMode = "computed"
+*.R1.hasUdp = true
+*.R1.numApps = 1
+*.R1.app[0].typename = "UdpBasicApp"
+*.R1.app[0].destAddresses = "2001:db8:3::1"
+*.R1.app[0].destPort = 1000
+*.R1.app[0].messageLength = 100B
+*.R1.app[0].sendInterval = 5s
+*.R4.hasUdp = true
+*.R4.numApps = 1
+*.R4.app[0].typename = "UdpSink"
+*.R4.app[0].localPort = 1000
+*.R1.app[0].startTime = 70s
+
+%contains: stdout
+PROTOCOLTEST rfc5340_routes: PASS

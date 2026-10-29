@@ -1,0 +1,190 @@
+%description:
+
+The database exchange.
+
+Checks RFC5340-DDF-7, DDF-8, DDF-9, DDF-10, DDF-11, DDF-13, DDF-14, DDF-15, DDF-16, PROC-25,
+PROC-27, LSRF-7, LSRF-8, LSRF-9, LSRF-5 and LSRF-6 from the catalog under
+doc/project/evidence/standard/. The English procedure is in
+doc/project/evidence/protocol/ospfv3/checks/adjacency.md#the-database-exchange; the program steps
+below map onto its expected observations. Mockup mapping: the routers R1 to R5 are the modules of
+the same names; L1 is the switch S1 with eth0 of R1, R2, R3 and R5; L2 is the link between eth1
+of R3 and eth0 of R4; L3 is the switch S3 on eth1 of R4.
+
+%includes:
+#include "ProtocolTest.h"
+#include "Ospfv3Checks.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// the interfaces of the routers, in the order of the collectors: the router, the link and its Router ID
+static const char *NODE[] = { "R1", "R2", "R3", "R5", "R3", "R4", "R4" };
+static const char *LINK[] = { "L1", "L1", "L1", "L1", "L2", "L2", "L3" };
+static const char *RIDS[] = { "1.1.1.1", "2.2.2.2", "3.3.3.3", "5.5.5.5", "3.3.3.3", "4.4.4.4", "4.4.4.4" };
+static uint32_t ridOf(int k) { return Ipv4Address(RIDS[k]).getInt(); }
+static std::string who(int k) { return std::string(NODE[k]) + " on " + LINK[k]; }
+static std::string ids(const std::vector<uint32_t>& v) { std::string s; for (auto x : v) s += (s.empty() ? "" : ",") + rid(x); return "{" + s + "}"; }
+static std::string ids(const std::set<uint32_t>& v) { return ids(std::vector<uint32_t>(v.begin(), v.end())); }
+static double now() { return simTime().dbl(); }
+// learned from the Hello packets: the Interface ID and the link-local address of each interface
+static std::map<int, uint32_t> ifIdOf;
+static std::map<int, Ipv6Address> llOf;
+static void learn(const Packet *p, int k)
+{
+    if (isOspfType(p, OSPF_HELLO)) {
+        auto w = ospfOf(p);
+        if (!ifIdOf.count(k)) { ifIdOf[k] = helloInterfaceId(w); llOf[k] = ipSrc(p); }
+    }
+}
+static bool isRid(uint32_t a) { for (int k = 0; k < 7; k++) if (ridOf(k) == a) return true; return false; }
+
+static int firstOf[2] = { 0, 0 };
+static bool negotiated = false;
+static long lastR4 = -1;
+static bool lastM[2] = { true, true };
+static std::set<uint32_t> r4init;
+static std::set<std::string> described, described2, answered2;
+static std::vector<std::set<std::string>> pending;
+static std::string key(uint32_t type, uint32_t id, uint32_t adv) { return hex(type) + " " + num(id) + " " + rid(adv); }
+static std::string key2(uint32_t id, uint32_t adv) { return num(id) + " " + rid(adv); }
+static void judgeRequest() { if (pending.empty()) return; for (auto& id : pending.back()) collect(7, !answered2.count(id), "the Link State Update packets of R3 after a request of R4 hold no LSA with the Link State ID and the Advertising Router " + id); }
+static bool collectAt(const Packet *p, int k)
+{
+    if (!isOspf(p) || !firstTime(p))
+        return false;
+    auto w = ospfOf(p);
+    int r = k == 4 ? 0 : 1;
+    if (w.type == OSPF_DD) {
+        counters()[NODE[k]]++;
+        std::string s = "a Database Description packet of " + who(k) + " with the flags " + num(ddFlags(w)) + " and the DD sequence number " + num(ddSeq(w));
+        if (!firstOf[r]++)
+            collect(2, ddFlags(w) != 7 || !ddHeaders(w).empty(), "the first " + s + " and " + num(ddHeaders(w).size()) + " LSA headers");
+        if (r == 1 && (ddFlags(w) & DD_I)) r4init.insert(ddSeq(w));
+        if (r == 0 && !(ddFlags(w) & DD_MS) && !negotiated) {
+            negotiated = true;
+            collect(2, !r4init.count(ddSeq(w)), "the first " + s + " with MS 0 has not the DD sequence number of a packet of R4 with the I bit");
+        }
+        else if (negotiated) {
+            collect(2, (r == 1) != ((ddFlags(w) & DD_MS) != 0), "after the negotiation " + s);
+            if (r == 0) collect(3, (long)ddSeq(w) != lastR4, s + ", where the last packet of R4 had " + num(lastR4));
+            if (r == 1 && !(ddFlags(w) & DD_I) && lastR4 >= 0) collect(3, (long)ddSeq(w) != lastR4 + 1 && (long)ddSeq(w) != lastR4, s + ", where the previous one had " + num(lastR4));
+        }
+        if (r == 1) lastR4 = ddSeq(w);
+        if (!(ddFlags(w) & DD_I)) lastM[r] = (ddFlags(w) & DD_M) != 0;
+        collect(5, ddReserved1(w) != 0 || ddReserved2(w) != 0 || ddMtu(w) != 1500, s + " has the reserved octets " + num(ddReserved1(w)) + " and " + num(ddReserved2(w)) + " and the Interface MTU " + num(ddMtu(w)));
+        collect(8, ddOptions(w) != 0x13, s + " has the Options " + hex(ddOptions(w)) + ", where V6, E and R give 0x13");
+        collect(9, (ddOptions(w) & ~0x3Fu) != 0, s + " has the Options " + hex(ddOptions(w)) + ", with a bit that RFC 5340 A.2 does not define");
+        if (r == 0)
+            for (auto& h : ddHeaders(w)) {
+                described.insert(key(h.type, h.id, h.adv));
+                described2.insert(key2(h.id, h.adv));
+            }
+    }
+    if (k == 5 && w.type == OSPF_LSR) {
+        counters()["lsr"]++;
+        judgeRequest();
+        answered2.clear();
+        std::set<std::string> want;
+        collect(6, (w.length - 16) % 12 != 0 || w.length <= 16, "a Link State Request packet of R4 has " + num(w.length - 16) + " octets of requests");
+        for (auto& e : lsrEntries(w)) {
+            std::string id = key(e.type, e.id, e.adv);
+            collect(6, e.zero != 0 || !described.count(id), "R4 requests " + id + (e.zero ? " with a non-zero first field" : ", which R3 did not describe"));
+            collect(10, !described2.count(key2(e.id, e.adv)), "R4 requests the Link State ID and the Advertising Router " + key2(e.id, e.adv) + ", which no LSA header of R3 holds");
+            want.insert(key2(e.id, e.adv));
+        }
+        pending.push_back(want);
+    }
+    if (k == 4 && w.type == OSPF_LSU)
+        for (auto& l : lsuLsas(w)) answered2.insert(key2(l.id, l.adv));
+    return false;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc5340_database_exchange")
+        // (collects the violations of every packet on R3.eth[1].mac)
+        .meanwhile(never(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 4); return collectAt(p, 4); })
+                  .describe("(collects every packet of R3.eth[1].mac)")
+                  .within(95.0)))
+        // (collects the violations of every packet on R4.eth[0].mac)
+        .meanwhile(never(on("R4.eth[0].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; learn(p, 5); return collectAt(p, 5); })
+                  .describe("(collects every packet of R4.eth[0].mac)")
+                  .within(95.0)))
+        // Expected observations: the violations that the collectors found, in order, judged after 85 s.
+        .once(on("R3.eth[1].mac").signal("packetSentToLower")
+                  .filterEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return isOspfType(p, OSPF_HELLO) && now() >= 85; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return require(counters()["R3"] > 0 && counters()["R4"] > 0 && counters()["lsr"] > 0 && !described.empty(), "no exchange of Database Description and Link State Request packets on L2"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; judgeRequest(); collect(4, lastM[0] || lastM[1], std::string("the last Database Description packet of ") + (lastM[0] ? "R3" : "R4") + " has M 1"); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; printViolations(); return true; })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(2, "RFC5340-DDF-8, DDF-9, DDF-13, DDF-15, PROC-25, RFC2328-NBST-39, SDD-8, RDD-12"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(3, "RFC5340-DDF-16, RFC2328-RDD-34"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(4, "RFC5340-DDF-14"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(5, "RFC5340-DDF-7, DDF-11"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(6, "RFC5340-LSRF-7, LSRF-9, LSRF-5"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(7, "RFC5340-LSRF-6"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(8, "RFC5340-DDF-10"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(9, "RFC5340-PROC-27"); })
+                  .assertEvent([](const MatchContext& ctx) { const Packet *p = ctx.event.packet; (void)p; return judge(10, "RFC5340-LSRF-8"); })
+                  .describe("a Hello packet of R3 after 85 s")
+                  .within(95.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc5340_database_exchange compiled\n";
+
+%file: test.ned
+
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.ethernet.EthernetHost;
+import inet.node.ospfv3.Ospfv3Router;
+
+// the mockup: R1, R2, R3 and R5 on the LAN L1; the point-to-point link L2 from R3 to R4; the stub
+// LAN L3 of R4, with a switch and no other router.
+network Ospfv3Mockup
+{
+    submodules:
+        S1: EthernetSwitch { @display("p=300,150"); }
+        S3: EthernetSwitch { @display("p=750,250"); }
+        R1: Ospfv3Router { @display("p=150,250"); }
+        R2: Ospfv3Router { @display("p=300,250"); }
+        R3: Ospfv3Router { @display("p=450,250"); }
+        R4: Ospfv3Router { @display("p=600,250"); }
+        R5: Ospfv3Router { @display("p=450,100"); }
+    connections:
+        R1.ethg++ <--> Eth100M <--> S1.ethg++;
+        R2.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> S1.ethg++;
+        R5.ethg++ <--> Eth100M <--> S1.ethg++;
+        R3.ethg++ <--> Eth100M <--> R4.ethg++;
+        R4.ethg++ <--> Eth100M <--> S3.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = Ospfv3Mockup
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-express-mode = true
+cpu-time-limit = 60s
+*.R1.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>1.1.1.1</RouterID></Process></OSPFv3>")
+*.R1.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::1/64</Ipv6Address></Interface></Interfaces>")
+*.R2.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>2.2.2.2</RouterID></Process></OSPFv3>")
+*.R2.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>2</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::2/64</Ipv6Address></Interface></Interfaces>")
+*.R3.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>3.3.3.3</RouterID></Process></OSPFv3>")
+*.R3.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::3/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::1/64</Ipv6Address></Interface></Interfaces>")
+*.R4.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>4.4.4.4</RouterID></Process></OSPFv3>")
+*.R4.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>2</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:2::2/64</Ipv6Address></Interface><Interface name='eth1'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>1</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:3::1/64</Ipv6Address></Interface></Interfaces>")
+*.R5.ospf.ospfv3Splitter.ospfv3RoutingConfig = xml("<OSPFv3><Process id='1' af='IPv6'><RouterID>5.5.5.5</RouterID></Process></OSPFv3>")
+*.R5.ospf.ospfv3Splitter.ospfv3IntConfig = xml("<Interfaces><Interface name='eth0'><Process id='1'><Instance AF='IPv6'><InterfaceType>Broadcast</InterfaceType><Area>0.0.0.0</Area><RouterPriority>0</RouterPriority><InterfaceCost>1</InterfaceCost></Instance></Process><Ipv6Address>2001:db8:1::4/64</Ipv6Address></Interface></Interfaces>")
+**.ospf.**.checksumMode = "computed"
+**.ospf.checksumMode = "computed"
+
+%contains: stdout
+PROTOCOLTEST rfc5340_database_exchange: PASS
