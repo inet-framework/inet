@@ -35,7 +35,7 @@ void Tx::initialize(int stage)
         endIfsTimer = new cMessage("endIFS");
         rx = dynamic_cast<IRx *>(findModuleByPath(par("rxModule")));
         WATCH(transmitting);
-        WATCH_EXPR("txState", endIfsTimer != nullptr && endIfsTimer->isScheduled() ? "WAIT_IFS" : transmitting ? "TRANSMIT" : frame ? "WAIT_RADIO" : "IDLE");
+        WATCH_EXPR("txState", endIfsTimer != nullptr && endIfsTimer->isScheduled() ? "WAIT_IFS" : transmitting ? "TRANSMIT" : hasTransmission() ? "WAIT_RADIO" : "IDLE");
         WATCH_EXPR("txFramePrefix", frame ? std::string(frame->getName()) + "\n" : "");
     }
 }
@@ -48,19 +48,24 @@ void Tx::transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& head
 void Tx::transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, simtime_t ifs, bool updateLocalNav, ITx::ICallback *txCallback, int64_t *requestId)
 {
     Enter_Method("transmitFrame(\"%s\")", packet->getName());
-    ASSERT(this->txCallback == nullptr);
+    ASSERT(!hasTransmission());
     this->txCallback = txCallback;
     this->updateLocalNav = updateLocalNav;
     finalizeMpdu(packet);
     this->frame = packet->dup();
-    ASSERT(!endIfsTimer->isScheduled() && !transmitting); // we are idle
-    auto id = frame->getId();
+    scheduleTransmissionStart(frame->getId(), ifs, requestId);
+}
+
+void Tx::scheduleTransmissionStart(int64_t id, simtime_t ifs, int64_t *requestId)
+{
+    ASSERT(!endIfsTimer->isScheduled() && !transmitting);
+    transmissionRequestId = id;
     if (requestId)
         *requestId = id;
     transmissionStartTime = simTime() + ifs;
     // The MAC may withdraw or replace this request inside the start hook.
     bool deferred = mac->shouldDeferTransmissionStart(id, transmissionStartTime);
-    if (!frame || frame->getId() != id || transmitting)
+    if (transmissionRequestId != id || transmitting)
         return;
     if (deferred) {
         if (!startDeadlineTimer) {
@@ -79,12 +84,25 @@ void Tx::transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& head
 bool Tx::startPendingTransmission(int64_t requestId)
 {
     Enter_Method("startPendingTransmission");
-    if (!frame || frame->getId() != requestId || transmitting || endIfsTimer->isScheduled() || simTime() != transmissionStartTime)
+    if (!hasTransmission() || transmissionRequestId != requestId || transmitting || endIfsTimer->isScheduled() || simTime() != transmissionStartTime)
         return false;
     if (startDeadlineTimer)
         cancelEvent(startDeadlineTimer);
     transmitting = true;
-    txCallback->transmissionStarted(*frame);
+    if (aggregateCallback) {
+        auto packet = aggregateCallback->prepareAggregateTransmission();
+        if (!packet) {
+            auto callback = aggregateCallback;
+            transmitting = false;
+            clearPendingTransmission();
+            mac->notifyTransmissionWithdrawn(requestId);
+            callback->aggregateTransmissionCancelled();
+            return false;
+        }
+        frame = packet->dup();
+    }
+    else
+        txCallback->transmissionStarted(*frame);
     mac->sendDownFrame(frame->dup());
     return true;
 }
@@ -92,7 +110,7 @@ bool Tx::startPendingTransmission(int64_t requestId)
 bool Tx::cancelPendingTransmission(int64_t requestId)
 {
     Enter_Method("cancelPendingTransmission");
-    if (!frame || frame->getId() != requestId || transmitting)
+    if (!hasTransmission() || transmissionRequestId != requestId || transmitting)
         return false;
     cancelEvent(endIfsTimer);
     if (startDeadlineTimer)
@@ -108,6 +126,8 @@ void Tx::clearPendingTransmission()
     delete frame;
     frame = nullptr;
     txCallback = nullptr;
+    aggregateCallback = nullptr;
+    transmissionRequestId = -1;
     updateLocalNav = false;
 }
 
@@ -138,12 +158,37 @@ void Tx::finalizeMpdu(Packet *packet)
     packet->insertAtBack(updatedTrailer);
 }
 
+void Tx::transmitAggregate(simtime_t ifs, IAggregateCallback *callback)
+{
+    Enter_Method("transmitAggregate");
+    ASSERT(!hasTransmission() && !endIfsTimer->isScheduled() && !transmitting && !frame);
+    aggregateCallback = callback;
+    updateLocalNav = false;
+    scheduleTransmissionStart(nextAggregateRequestId--, ifs, nullptr);
+}
+
+bool Tx::cancelPendingAggregate(IAggregateCallback *callback)
+{
+    Enter_Method("cancelPendingAggregate");
+    return aggregateCallback && aggregateCallback == callback && cancelPendingTransmission(transmissionRequestId);
+}
+
 void Tx::radioTransmissionFinished()
 {
     Enter_Method("radioTransmissionFinished");
     if (transmitting) {
         EV_DETAIL << "Tx: radioTransmissionFinished()\n";
         transmitting = false;
+        transmissionRequestId = -1;
+        if (aggregateCallback) {
+            auto completedFrame = frame;
+            auto callback = aggregateCallback;
+            frame = nullptr;
+            aggregateCallback = nullptr;
+            callback->transmissionComplete(completedFrame, nullptr);
+            delete completedFrame;
+            return;
+        }
         ASSERT(txCallback != nullptr);
         const auto& header = frame->peekAtFront<Ieee80211MacHeader>();
         auto duration = header->getDurationField();
@@ -164,11 +209,11 @@ void Tx::handleMessage(cMessage *msg)
 {
     if (msg == endIfsTimer) {
         EV_DETAIL << "Tx: endIfsTimer expired\n";
-        startPendingTransmission(frame->getId());
+        startPendingTransmission(transmissionRequestId);
     }
     else if (msg == startDeadlineTimer) {
-        auto callback = txCallback;
-        auto requestId = frame->getId();
+        ICallback *callback = aggregateCallback ? aggregateCallback : txCallback;
+        auto requestId = transmissionRequestId;
         clearPendingTransmission();
         mac->notifyTransmissionWithdrawn(requestId);
         mac->sendDownPendingRadioConfigMsg();

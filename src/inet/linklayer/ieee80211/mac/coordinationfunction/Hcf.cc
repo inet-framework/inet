@@ -20,6 +20,7 @@
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/framesequence/FrameSequenceStep.h"
 #include "inet/linklayer/ieee80211/mac/framesequence/HcfFs.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/RateSelection.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/Ieee80211PeerModeSelection.h"
 #include "inet/linklayer/ieee80211/mac/recipient/RecipientAckProcedure.h"
@@ -78,6 +79,12 @@ void Hcf::initialize(int stage)
         originatorDataService = check_and_cast<IOriginatorMacDataService *>(getSubmodule(("originatorMacDataService")));
         recipientDataService = check_and_cast<IRecipientQosMacDataService *>(getSubmodule("recipientMacDataService"));
         originatorAckPolicy = check_and_cast<IOriginatorQoSAckPolicy *>(getSubmodule("originatorAckPolicy"));
+        originatorAckPolicy->setProbeEligibility([this](InProgressFrames *frames, Tid tid) {
+            auto header = makeShared<Ieee80211DataHeader>();
+            header->setType(ST_DATA_WITH_QOS);
+            header->setTid(tid);
+            return edca->getEdcaf(edca->classifyFrame(header))->getInProgressFrames() == frames;
+        });
         recipientAckPolicy = check_and_cast<IRecipientQosAckPolicy *>(getSubmodule("recipientAckPolicy"));
         singleProtectionMechanism = check_and_cast<SingleProtectionMechanism *>(getSubmodule("singleProtectionMechanism"));
         rtsProcedure = new RtsProcedure();
@@ -210,7 +217,12 @@ std::set<const Packet *> Hcf::getReferencedDataFrames() const
         auto context = frameSequenceHandler->getContext();
         for (int i = 0; i < context->getNumSteps(); i++) {
             auto step = context->getStep(i);
-            if (auto transmit = dynamic_cast<ITransmitStep *>(step))
+            if (auto aggregate = dynamic_cast<AmpduTransmitStep *>(step)) {
+                for (auto member : aggregate->getPreparedData()->batch->members)
+                    if (context->getInProgressFrames()->containsFrame(member))
+                        frames.insert(member);
+            }
+            else if (auto transmit = dynamic_cast<ITransmitStep *>(step))
                 frames.insert(transmit->getFrameToTransmit());
             if (auto rts = dynamic_cast<RtsTransmitStep *>(step))
                 frames.insert(rts->getProtectedFrame());
@@ -716,12 +728,15 @@ void Hcf::scheduleBasicBlockAckIdleTimer()
 
 void Hcf::discardAgreementData(MacAddress peer, Tid tid, bool all, int64_t highestTransmittedDataIndex)
 {
+    bool cancelledAggregate = false;
     if (frameSequenceHandler->isSequenceRunning()) {
         auto prepared = frameSequenceHandler->getContext()->getQoSContext()->preparedData.get();
         if (prepared) {
             auto header = prepared->frame->peekAtFront<Ieee80211DataHeader>();
-            if (header->getReceiverAddress() == peer && header->getTid() == tid)
+            if (header->getReceiverAddress() == peer && header->getTid() == tid) {
                 prepared->cancelled = true;
+                cancelledAggregate = prepared->batch && tx->cancelPendingAggregate(this);
+            }
         }
     }
     for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
@@ -774,6 +789,8 @@ void Hcf::discardAgreementData(MacAddress peer, Tid tid, bool all, int64_t highe
         if (!frameSequenceHandler->isSequenceRunning() || frameSequenceHandler->getContext()->getInProgressFrames() != frames)
             frames->clearDroppedFrames();
     }
+    if (cancelledAggregate)
+        aggregateTransmissionCancelled();
 }
 
 void Hcf::firstDataDiscarded(const Ptr<const Ieee80211DataHeader>& header)
@@ -1575,10 +1592,13 @@ void Hcf::frameSequenceFinished()
         if (lastStep && lastStep->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED) {
             auto receiveStep = dynamic_cast<IReceiveStep *>(lastStep);
             auto transmitStep = check_and_cast<ITransmitStep *>(receiveStep ? context->getStepBeforeLast() : lastStep);
-            auto transmitted = transmitStep->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>();
-            bool rtsCompleted = transmitted->getType() == ST_RTS && receiveStep &&
+            bool aggregateCompleted = dynamic_cast<AmpduTransmitStep *>(transmitStep) != nullptr;
+            Ptr<const Ieee80211MacHeader> transmitted;
+            if (!aggregateCompleted)
+                transmitted = transmitStep->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>();
+            bool rtsCompleted = transmitted && transmitted->getType() == ST_RTS && receiveStep &&
                 receiveStep->getReceivedFrame()->peekAtFront<Ieee80211MacHeader>()->getType() == ST_CTS;
-            if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(transmitted) || dynamicPtrCast<const Ieee80211BlockAckReq>(transmitted) || rtsCompleted)
+            if (aggregateCompleted || dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(transmitted) || dynamicPtrCast<const Ieee80211BlockAckReq>(transmitted) || rtsCompleted)
                 // IEEE Std 802.11-2024, 10.23.2.2(b): the final successful PPDU may be RTS when DATA is refused.
                 // Select the next backoff at CWmin. RX keeps the countdown frozen until TXNAV expires.
                 edcaf->getRecoveryProcedure()->txopCompleted();
@@ -1794,12 +1814,26 @@ void Hcf::transmissionStarted(const Packet& packet)
             if (agreement && agreement->getIsAddbaResponseReceived())
                 agreement->recordTransmittedData(packet.getTag<Ieee80211DataSequenceTag>()->getAllocationIndex());
         }
+        else if (auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(packet.peekAtFront<Ieee80211MacHeader>())) {
+            auto agreement = originatorBlockAckAgreementHandler->getAgreement(bar->getReceiverAddress(), bar->getTidInfo());
+            if (agreement)
+                agreement->setPendingProbe(false);
+        }
     }
 }
 
 void Hcf::transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header)
 {
     Enter_Method("transmissionComplete");
+    if (!header) {
+        auto owner = edca->getChannelOwner();
+        auto prepared = frameSequenceHandler->getContext()->getQoSContext()->preparedData.get();
+        auto step = check_and_cast<AmpduTransmitStep *>(frameSequenceHandler->getContext()->getLastStep());
+        step->setPpduEnd(simTime());
+        owner->getTxopProcedure()->recordTransmittedDuration(prepared->duration);
+        frameSequenceHandler->transmissionComplete();
+        return;
+    }
     auto edcaf = edca->getChannelOwner();
     if (edcaf) {
         originatorTxRequestId = -1;
@@ -1821,7 +1855,10 @@ void Hcf::transmissionStartFailed()
     Enter_Method_Silent();
     if (frameSequenceHandler->isSequenceRunning()) {
         originatorTxRequestId = -1;
-        frameSequenceHandler->transmissionWithdrawn();
+        if (dynamic_cast<AmpduTransmitStep *>(frameSequenceHandler->getContext()->getLastStep()))
+            frameSequenceHandler->transmissionCancelled();
+        else
+            frameSequenceHandler->transmissionWithdrawn();
     }
 }
 
@@ -1841,7 +1878,7 @@ void Hcf::originatorProcessRtsProtectionFailed(Packet *packet)
         }
         protectedHeader = packet->peekAtFront<Ieee80211DataOrMgmtHeader>();
     }
-    if (prepared && prepared->frame == packet && prepared->preparation) {
+    if (prepared && prepared->frame == packet && (prepared->preparation || prepared->batch)) {
         // IEEE Std 802.11-2024, 10.23.2.2 and 10.23.2.12.1: BA RTS failure updates QSRC/CW.
         // The uncommitted sources retain their lifetimes. No provisional sequence owns an SRC entry.
         if (validatePreparedData(*prepared, simTime()))
@@ -1898,6 +1935,18 @@ void Hcf::originatorProcessTransmittedFrame(Packet *packet)
 {
     Enter_Method("originatorProcessTransmittedFrame");
     auto edcaf = edca->getChannelOwner();
+    auto prepared = frameSequenceHandler->getContext()->getQoSContext()->preparedData.get();
+    if (prepared && prepared->batch && prepared->envelope.get() == packet) {
+        if (prepared->cancelled)
+            return;
+        for (auto member : prepared->batch->members) {
+            if (!edcaf->getInProgressFrames()->containsFrame(member))
+                continue;
+            edcaf->emit(packetSentToPeerSignal, member);
+            edcaf->getAckHandler()->processTransmittedImplicitBlockAckMember(member->peekAtFront<Ieee80211DataHeader>());
+        }
+        return;
+    }
     if (edcaf)
         edcaf->emit(packetSentToPeerSignal, packet);
     if (obsoleteActions.count(packet->getId()) ||
@@ -1994,6 +2043,11 @@ void Hcf::originatorProcessTransmittedControlFrame(const Ptr<const Ieee80211MacH
 void Hcf::originatorProcessFailedFrame(Packet *failedPacket)
 {
     Enter_Method("originatorProcessFailedFrame");
+    auto prepared = frameSequenceHandler->getContext()->getQoSContext()->preparedData.get();
+    if (prepared && prepared->batch && prepared->envelope.get() == failedPacket) {
+        processAggregateOutcome(nullptr);
+        return;
+    }
     auto failedHeader = failedPacket->peekAtFront<Ieee80211MacHeader>();
     auto edcaf = edca->getChannelOwner();
     if (obsoleteActions.count(failedPacket->getId()) ||
@@ -2072,6 +2126,11 @@ void Hcf::originatorProcessReceivedFrame(Packet *receivedPacket, Packet *lastTra
 {
     Enter_Method("originatorProcessReceivedFrame");
     emit(packetReceivedFromPeerSignal, receivedPacket);
+    auto prepared = frameSequenceHandler->getContext()->getQoSContext()->preparedData.get();
+    if (prepared && prepared->batch && prepared->envelope.get() == lastTransmittedPacket) {
+        processAggregateOutcome(receivedPacket->peekAtFront<Ieee80211CompressedBlockAck>());
+        return;
+    }
     if (obsoleteActions.count(lastTransmittedPacket->getId()) ||
         (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(lastTransmittedPacket->peekAtFront<Ieee80211MacHeader>()) &&
             !edca->getChannelOwner()->getInProgressFrames()->containsFrame(lastTransmittedPacket)))
@@ -2390,16 +2449,20 @@ simtime_t Hcf::computeBlockAckExchangeDuration(Packet *packet, const Ptr<const I
 
 bool Hcf::isInitialDataException(const FrameSequenceContext *context, const PreparedDataTransmission& prepared) const
 {
+    if (prepared.batch && (prepared.batch->members.size() != 1 || !prepared.batch->queued.empty()))
+        return false;
     auto header = prepared.frame->peekAtFront<Ieee80211DataHeader>();
     // IEEE Std 802.11-2024, 10.23.2.9: the same-size single-MPDU retry exception also permits an A-MSDU.
     // Committed Compressed MPDUs retain their payload and length throughout retry; this path forms no A-MPDU.
     bool committedRetry = !prepared.preparation && header->getRetry();
+    if (prepared.batch && !committedRetry)
+        return false;
     if (!committedRetry && (header->getAMsduPresent() || header->getRetry()))
         return false;
     for (int i = 0; i < context->getNumSteps(); i++) {
         auto step = dynamic_cast<TransmitStep *>(context->getStep(i));
-        if (step && step->getPpduEnd() >= SIMTIME_ZERO &&
-            dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(step->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>()))
+        if (step && step->getPpduEnd() >= SIMTIME_ZERO && (dynamic_cast<AmpduTransmitStep *>(step) ||
+            dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(step->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>())))
             return false;
     }
     return true;
@@ -2410,8 +2473,8 @@ Hcf::ExchangeTiming Hcf::computePreparedDataTiming(const PreparedDataTransmissio
     auto sifs = modeSet->getSifsTime();
     auto roundTrip = txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION ?
         getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
-    auto dataDuration = prepared.dataMode->getDuration(prepared.frame->getDataLength());
-    auto dataCost = dataDuration + (prepared.ackMode ? sifs + prepared.ackMode->getDuration(LENGTH_ACK) + roundTrip : SIMTIME_ZERO);
+    auto dataDuration = prepared.dataMode->getDuration(prepared.batch ? prepared.envelope->getDataLength() : prepared.frame->getDataLength());
+    auto dataCost = dataDuration + (prepared.ackMode ? sifs + prepared.ackMode->getDuration(prepared.batch ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_ACK) + roundTrip : SIMTIME_ZERO);
     if (!protect)
         return {dataCost, SIMTIME_ZERO};
     auto rtsDuration = prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength());
@@ -2553,15 +2616,15 @@ simtime_t Hcf::forecastZeroLimitFragments(const Packet *packet, simtime_t comple
 }
 
 bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const PreparedDataTransmission& prepared,
-        simtime_t ifs, bool protect, bool completingOpeningRts) const
+        simtime_t ifs, bool protect, bool completingOpeningRts, simtime_t elapsedIfs) const
 {
     auto txop = context->getQoSContext()->txopProcedure;
     auto cost = computePreparedDataTiming(prepared, txop, protect).completeDuration;
     int previousData = 0;
     for (int i = 0; i < context->getNumSteps(); i++) {
         auto step = dynamic_cast<TransmitStep *>(context->getStep(i));
-        if (step && step->getPpduEnd() >= SIMTIME_ZERO &&
-            dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(step->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>()))
+        if (step && step->getPpduEnd() >= SIMTIME_ZERO && (dynamic_cast<AmpduTransmitStep *>(step) ||
+            dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(step->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>())))
             previousData++;
     }
     // IEEE Std 802.11-2024, 10.23.2.9: zero permits one SU DATA PPDU, including an A-MSDU.
@@ -2569,8 +2632,15 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
         if (previousData != 0)
             return false;
     }
-    else if (ifs + cost > txop->getRemaining() && !isInitialDataException(context, prepared))
-        return false;
+    else {
+        bool initialOverrun = ifs + cost > txop->getRemaining() && isInitialDataException(context, prepared);
+        if (ifs + cost > txop->getRemaining() && !initialOverrun)
+            return false;
+        // IEEE Std 802.11-2024, 9.2.5.2(b)(4): a rounded reservation can exceed the TXOP deadline.
+        if (txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
+            txop->getReservationEnd() > txop->getStart() + txop->getLimit() && !initialOverrun)
+            return false;
+    }
     bool later = context->getNumSteps() > 0;
     // The current TransmitStep is already present at the final submission check.
     if (later) {
@@ -2580,7 +2650,7 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
     // IEEE Std 802.11-2024, 10.23.2.8 checks TXNAV before starting an additional exchange.
     // The DATA after the opening CTS completes the exchange already admitted under multiple protection.
     if (later && ((txop->getLimit() > 0 && !completingOpeningRts) || txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION) &&
-        cost >= rx->getTxnavRemaining())
+        cost >= rx->getTxnavRemaining() + (txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION ? elapsedIfs : SIMTIME_ZERO))
         return false;
     if (later && protect && txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
         !txop->canEncodeRtsReservation(simTime() + ifs))
@@ -2599,6 +2669,31 @@ bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime
         !isProfileAllowed(header->getReceiverAddress(), true))
         return false;
     auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+    if (prepared.batch) {
+        if (!service->isBatchValid(*prepared.batch, start))
+            return false;
+        auto frames = edca->getChannelOwner()->getInProgressFrames();
+        for (auto member : prepared.batch->members) {
+            bool queued = false;
+            for (const auto& preview : prepared.batch->queued)
+                queued |= preview->packet.get() == member;
+            if (!queued && (!frames->containsFrame(member) || !isFrameEligible(member, true) ||
+                    edca->getLifetimeHandler()->isExpired(member, start)))
+                return false;
+            if (!agreement->containsSequence(member->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber()))
+                return false;
+        }
+        auto peer = mib->findPeerHtState(header->getReceiverAddress());
+        if (!peer || !isPeerCompatibleMode(modeSet, peer, prepared.dataMode, &mib->getHtOperation(), true) ||
+            (prepared.rtsMode && !isPeerCompatibleMode(modeSet, peer, prepared.rtsMode, &mib->getHtOperation(), true)) ||
+            (prepared.ctsMode && rateSelection->computeResponseCtsFrameMode(prepared.rtsPrediction.get(),
+                prepared.rtsPrediction->peekAtFront<Ieee80211RtsFrame>(), ResponseQueryRole::PREDICT) != prepared.ctsMode))
+            return false;
+        const auto& caps = peer->negotiatedCapabilities->localTxPeerRx;
+        return caps.valid && prepared.limits.maxLength == B((1 << (13 + caps.receiverMaxAmpduLengthExponent)) - 1) &&
+            prepared.limits.minimumMpduStartSpacing == caps.receiverMinimumMpduStartSpacing &&
+            rateSelection->computeCompressedBlockAckResponseMode(prepared.dataMode) == prepared.ackMode;
+    }
     if (prepared.preparation) {
         if (!service->isPreparationValid(*prepared.preparation, start))
             return false;
@@ -2646,7 +2741,7 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
     if (frames->containsFrame(candidate))
         prepared->frame = candidate;
     else {
-        prepared->preparation = service->prepareFrame(edca->getChannelOwner()->getPendingQueue(), true);
+        prepared->preparation = service->prepareFrame(edca->getChannelOwner()->getPendingQueue(), !service->hasAMpduAggregation());
         if (!prepared->preparation)
             return DataPreparationResult::DEFERRED;
         prepared->frame = prepared->preparation->packet.get();
@@ -2657,6 +2752,8 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
     auto txop = context->getQoSContext()->txopProcedure;
     prepared->dataMode = rateSelection->computeMode(prepared->frame,
         prepared->frame->peekAtFront<Ieee80211DataHeader>(), txop);
+    if (service->hasAMpduAggregation() && prepareAggregateData(context, *prepared))
+        return DataPreparationResult::READY;
     const IIeee80211Mode *selectedRtsMode = nullptr;
     for (;;) {
         auto packet = prepared->frame;
@@ -2701,6 +2798,210 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
             return DataPreparationResult::DEFERRED;
         prepared->frame = prepared->preparation->packet.get();
     }
+}
+
+bool Hcf::prepareAggregateData(FrameSequenceContext *context, const PreparedDataTransmission& selected)
+{
+    auto ht = dynamic_cast<const Ieee80211HtMode *>(selected.dataMode);
+    if (!ht || ht->getDataMode()->getBandwidth() != MHz(20) || ht->isHtShortGuardInterval() ||
+        ht->getPreambleMode()->getPreambleFormat() != Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED)
+        return false;
+    auto header = selected.frame->peekAtFront<Ieee80211DataHeader>();
+    if (header->getAMsduPresent() || header->getMoreFragments() || header->getFragmentNumber() != 0)
+        return false;
+    auto peer = mib->findPeerHtState(header->getReceiverAddress());
+    if (!peer || !peer->negotiatedCapabilities->localTxPeerRx.valid)
+        return false;
+    auto prepared = std::make_unique<PreparedDataTransmission>();
+    prepared->modeSet = modeSet;
+    prepared->agreement = selected.agreement;
+    prepared->dataMode = selected.dataMode;
+    auto& limits = prepared->limits;
+    const auto& caps = peer->negotiatedCapabilities->localTxPeerRx;
+    limits.receiver = header->getReceiverAddress();
+    limits.transmitter = mac->getAddress();
+    limits.tid = header->getTid();
+    limits.windowStart = selected.agreement->getStartingSequenceNumber();
+    limits.windowSize = selected.agreement->getWindowSize();
+    limits.maxLength = B((1 << (13 + caps.receiverMaxAmpduLengthExponent)) - 1);
+    limits.minimumMpduStartSpacing = caps.receiverMinimumMpduStartSpacing;
+    limits.mode = selected.dataMode;
+    auto owner = edca->getChannelOwner();
+    std::vector<Packet *> retained;
+    for (auto packet : context->getInProgressFrames()->getEligibleFrames()) {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (data && data->getReceiverAddress() == limits.receiver && data->getTid() == limits.tid &&
+            !data->getAMsduPresent() && !data->getMoreFragments() && data->getFragmentNumber() == 0 &&
+            selected.agreement->containsSequence(data->getSequenceNumber()))
+            retained.push_back(packet);
+    }
+    auto isRetry = [owner](Packet *packet) {
+        return owner->getAckHandler()->getQoSDataAckStatus(packet->peekAtFront<Ieee80211DataHeader>()) !=
+            QosAckHandler::Status::FRAME_NOT_YET_TRANSMITTED;
+    };
+    std::stable_sort(retained.begin(), retained.end(), [&](Packet *left, Packet *right) {
+        if (isRetry(left) != isRetry(right))
+            return isRetry(left);
+        return OriginatorBlockAckAgreement::computeSequenceDistance(limits.windowStart,
+            left->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber()) <
+            OriginatorBlockAckAgreement::computeSequenceDistance(limits.windowStart,
+                right->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber());
+    });
+    auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+    prepared->batch = service->prepareBatch(owner->getPendingQueue(), retained, limits);
+    if (!prepared->batch)
+        return false;
+    auto& batch = *prepared->batch;
+    const IIeee80211Mode *rtsMode = nullptr;
+    while (!batch.members.empty()) {
+        if (batch.members.size() == 1 && (!batch.queued.empty() || !isRetry(batch.members.front())))
+            break;
+        prepared->frame = batch.members.front();
+        prepared->setEnvelope(service->buildAggregate(batch, limits));
+        if (!prepared->envelope)
+            break;
+        prepared->ackMode = rateSelection->computeCompressedBlockAckResponseMode(prepared->dataMode);
+        auto data = prepared->frame->peekAtFront<Ieee80211DataHeader>();
+        bool protect = rtsPolicy->isRtsNeeded(prepared->envelope.get(), data);
+        prepared->setRtsPrediction(nullptr);
+        prepared->rtsMode = prepared->ctsMode = nullptr;
+        if (protect) {
+            prepared->setRtsPrediction(new Packet("prepared-RTS", rtsProcedure->buildRtsFrame(data)));
+            prepared->rtsPrediction->insertAtBack(makeShared<Ieee80211MacTrailer>());
+            auto rts = prepared->rtsPrediction->peekAtFront<Ieee80211RtsFrame>();
+            if (!rtsMode)
+                rtsMode = rateSelection->computeMode(prepared->rtsPrediction.get(), rts, context->getQoSContext()->txopProcedure);
+            prepared->rtsMode = rtsMode;
+            setFrameMode(prepared->rtsPrediction.get(), rts, rtsMode);
+            prepared->ctsMode = rateSelection->computeResponseCtsFrameMode(prepared->rtsPrediction.get(), rts, ResponseQueryRole::PREDICT);
+            auto legalControl = [](const IIeee80211Mode *mode) {
+                return mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM ||
+                    mode->getModulationClass() == IIeee80211Mode::ModulationClass::ERP_OFDM;
+            };
+            if (!legalControl(rtsMode) || !legalControl(prepared->ctsMode))
+                throw cRuntimeError("HT A-MPDU protection requires non-HT OFDM or ERP-OFDM RTS and CTS modes");
+        }
+        if (validatePreparedData(*prepared, simTime() + context->getIfs()) &&
+            canAdmitPreparedData(context, *prepared, context->getIfs(), protect)) {
+            context->getQoSContext()->preparedData = std::move(prepared);
+            return true;
+        }
+        auto removed = batch.members.back();
+        batch.members.pop_back();
+        batch.queued.erase(std::remove_if(batch.queued.begin(), batch.queued.end(),
+            [removed](const std::unique_ptr<PreparedQosData>& preview) { return preview->packet.get() == removed; }), batch.queued.end());
+    }
+    return false;
+}
+
+Packet *Hcf::prepareAggregateTransmission()
+{
+    Enter_Method("prepareAggregateTransmission");
+    auto context = frameSequenceHandler->getContext();
+    auto prepared = context->getQoSContext()->preparedData.get();
+    bool completingOpeningRts = context->getNumSteps() == 3 &&
+        dynamic_cast<RtsTransmitStep *>(context->getStep(0)) != nullptr &&
+        context->getStep(1)->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED;
+    if (!prepared || !prepared->batch || !validatePreparedData(*prepared, simTime()) ||
+        !canAdmitPreparedData(context, *prepared, SIMTIME_ZERO, false, completingOpeningRts,
+            check_and_cast<AmpduTransmitStep *>(context->getLastStep())->getIfs()))
+        return nullptr;
+    auto owner = edca->getChannelOwner();
+    auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+    std::vector<Packet *> committed;
+    if (!service->commitPreparedBatch(*prepared->batch, committed))
+        return nullptr;
+    for (auto packet : committed)
+        owner->getInProgressFrames()->adoptPreparedFrame(packet);
+    auto txop = owner->getTxopProcedure();
+    auto response = modeSet->getSifsTime() + prepared->ackMode->getDuration(LENGTH_COMPRESSED_BLOCKACK);
+    if (txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION)
+        response += getMultipleProtectionResponseRoundTripTimeBound();
+    if (txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION)
+        prepared->duration = encodeDuration(response, true);
+    else {
+        auto ppduDuration = prepared->dataMode->getDuration(prepared->envelope->getDataLength());
+        auto reservation = std::max(SIMTIME_ZERO, txop->getReservationEnd() - simTime());
+        auto remaining = std::max(SIMTIME_ZERO, txop->getStart() + txop->getLimit() - simTime());
+        bool overrun = txop->getLimit() > 0 && ppduDuration + response > txop->getRemaining() &&
+            isInitialDataException(context, *prepared);
+        prepared->duration = overrun ? computeMultipleProtectionDuration(0, 0, 0, ppduDuration, ppduDuration + response, false) :
+            computeMultipleProtectionDuration(txop->getLimit(), remaining, reservation, ppduDuration,
+                ppduDuration + response, txop->getReservationEnd() != 0);
+    }
+    for (auto packet : prepared->batch->members) {
+        auto data = packet->removeAtFront<Ieee80211DataHeader>();
+        auto status = owner->getAckHandler()->getQoSDataAckStatus(data);
+        data->setRetry(status != QosAckHandler::Status::FRAME_NOT_YET_TRANSMITTED);
+        data->setAckPolicy(NORMAL_ACK);
+        data->setDurationField(prepared->duration);
+        packet->insertAtFront(data);
+        tx->finalizeMpdu(packet);
+    }
+    prepared->setEnvelope(service->buildAggregate(*prepared->batch, prepared->limits));
+    ASSERT(prepared->envelope);
+    prepared->envelope->addTagIfAbsent<Ieee80211ModeReq>()->setMode(prepared->dataMode);
+    prepared->submitted = true;
+    for (auto packet : prepared->batch->members) {
+        prepared->agreement->recordTransmittedData(packet->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex());
+        RateSelection::emitDatarateSelected(this, packet->peekAtFront<Ieee80211DataHeader>(), prepared->dataMode);
+    }
+    return prepared->envelope.get();
+}
+
+void Hcf::aggregateTransmissionCancelled()
+{
+    Enter_Method("aggregateTransmissionCancelled");
+    frameSequenceHandler->transmissionCancelled();
+    mac->sendDownPendingRadioConfigMsg();
+}
+
+void Hcf::processAggregateOutcome(const Ptr<const Ieee80211CompressedBlockAck>& response)
+{
+    auto context = frameSequenceHandler->getContext();
+    auto prepared = context->getQoSContext()->preparedData.get();
+    auto owner = edca->getChannelOwner();
+    auto agreement = originatorBlockAckAgreementHandler->getAgreement(prepared->limits.receiver, prepared->limits.tid);
+    if (prepared->cancelled || !prepared->submitted || !agreement || agreement != prepared->agreement)
+        return;
+    auto frames = owner->getInProgressFrames();
+    std::set<std::pair<MacAddress, std::pair<Tid, SequenceControlField>>> acked;
+    if (response) {
+        acked = owner->getAckHandler()->processReceivedCompressedBlockAck(response, agreement);
+        originatorBlockAckAgreementHandler->processReceivedBlockAck(response, this);
+        auto step = check_and_cast<AmpduTransmitStep *>(context->getStepBeforeLast());
+        rx->successfulFrameTransmitted(step->getPpduEnd(), prepared->duration);
+    }
+    else {
+        owner->getRecoveryProcedure()->edcaTransmissionFailed();
+        agreement->setPendingProbe(true);
+    }
+    for (auto packet : prepared->batch->members) {
+        if (!frames->containsFrame(packet))
+            continue;
+        auto data = packet->peekAtFront<Ieee80211DataHeader>();
+        bool acknowledged = response && owner->getAckHandler()->getQoSDataAckStatus(data) == QosAckHandler::Status::BLOCK_ACK_ARRIVED_ACKED;
+        FrameTransmissionDetails details;
+        details.setStatus(acknowledged ? FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED : FRAME_TRANSMISSION_STATUS_UNACKNOWLEDGED);
+        emit(Ieee80211Mac::frameTransmissionOutcomeSignal, packet, &details);
+        if (!acknowledged) {
+            owner->getRecoveryProcedure()->implicitBlockAckMemberFailed(packet, data);
+            if (!response)
+                owner->getAckHandler()->processFailedImplicitBlockAckMember(data);
+            auto updated = packet->removeAtFront<Ieee80211DataHeader>();
+            updated->setRetry(true);
+            packet->insertAtFront(updated);
+        }
+    }
+    for (int i = 0; i < frames->getLength(); i++) {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(frames->getFrames(i)->peekAtFront<Ieee80211MacHeader>());
+        if (data && owner->getAckHandler()->getQoSDataAckStatus(data) == QosAckHandler::Status::BLOCK_ACK_ARRIVED_ACKED)
+            owner->getRecoveryProcedure()->dropFrame(data);
+    }
+    frames->dropFrames(acked);
+    owner->getAckHandler()->dropFrames(acked);
+    advanceOriginatorWindows();
+    completeTransfers();
 }
 
 simtime_t Hcf::forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header,
@@ -3066,9 +3367,16 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
     Enter_Method("transmitFrame");
     auto channelOwner = edca->getChannelOwner();
     if (channelOwner) {
-        auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto context = frameSequenceHandler->getContext();
         auto prepared = context->getQoSContext()->preparedData.get();
+        if (dynamic_cast<AmpduTransmitStep *>(context->getLastStep())) {
+            if (!prepared || !validatePreparedData(*prepared, simTime() + ifs) ||
+                !canAdmitPreparedData(context, *prepared, ifs, false))
+                return false;
+            tx->transmitAggregate(ifs, this);
+            return true;
+        }
+        auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto rtsStep = dynamic_cast<RtsTransmitStep *>(context->getLastStep());
         bool dataAfterCts = false;
         if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header) && context->getNumSteps() >= 3) {
@@ -3085,7 +3393,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             !canAdmitPreparedData(context, *prepared, ifs, rtsStep != nullptr, completingOpeningRts)))
             return false;
         if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header) &&
-            !(preparedStep && prepared->preparation) &&
+            !(preparedStep && (prepared->preparation || prepared->batch)) &&
             !channelOwner->getInProgressFrames()->containsFrame(packet))
             return false;
         if (!isFrameEligible(packet, true))

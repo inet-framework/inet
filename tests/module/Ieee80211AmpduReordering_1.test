@@ -92,8 +92,11 @@ class ReorderPhysicalHcf : public Hcf
         auto radio = check_and_cast<IRadio *>(mac->gate("lowerLayerOut")->getNextGate()->getOwnerModule());
         auto transmitter = check_and_cast<const Ieee80211Transmitter *>(radio->getTransmitter());
         auto channel = transmitter->getChannel();
-        mib->setPrimaryChannel(channel->getChannelNumber(), channel->getBand());
-        mib->setPeerHtCapabilities(MacAddress("02:00:00:00:00:02"), mib->localHtCapabilities, mib->getHtOperation());
+        Ieee80211HtOperation operation;
+        operation.primaryChannel = channel->getChannelNumber();
+        mib->commitBss(mib->getBssData().ssid, mib->getBssData().bssid, channel->getBand(),
+                operation.primaryChannel, &operation);
+        mib->setPeerHtCapabilities(MacAddress("02:00:00:00:00:02"), mib->getLocalHtCapabilities());
         delete recipientBlockAckAgreementHandler;
         auto accepted = new ReorderAcceptedAgreements();
         recipientBlockAckAgreementHandler = accepted;
@@ -134,13 +137,13 @@ class ReorderResponseTx : public Tx
 {
   public:
     void transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
-            simtime_t ifs, bool updateLocalNav, ITx::ICallback *callback) override {
+            simtime_t ifs, bool updateLocalNav, ITx::ICallback *callback, int64_t *requestId = nullptr) override {
         auto hcf = check_and_cast<ReorderPhysicalHcf *>(getModuleByPath("^.hcf"));
         if (!hcf->actualResponses && dynamicPtrCast<const Ieee80211BlockAck>(header)) {
             hcf->blockResponses++;
             return;
         }
-        Tx::transmitFrame(packet, header, ifs, updateLocalNav, callback);
+        Tx::transmitFrame(packet, header, ifs, updateLocalNav, callback, requestId);
     }
 };
 Define_Module(ReorderResponseTx);
@@ -251,6 +254,8 @@ class ReorderPhysicalDriver : public cSimpleModule, public cListener, public ITx
         delete packet;
     }
   public:
+    void transmissionStarted(const Packet&) override {}
+    void transmissionStartFailed() override { throw cRuntimeError("Unexpected start failure"); }
     void transmissionComplete(Packet *, const Ptr<const Ieee80211MacHeader>& header) override {
         ASSERT(header && header->getType() == ST_CTS);
         unrelatedCompletions++;
