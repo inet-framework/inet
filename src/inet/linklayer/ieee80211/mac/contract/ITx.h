@@ -71,6 +71,7 @@ class INET_API ITx
     // Stale, early, late and repeated notifications return false.
     // If the MAC deferred the start and the deadline expires, Tx reports transmissionStartFailed().
     virtual bool startPendingTransmission(int64_t requestId) = 0;
+    virtual void finalizeMpdu(Packet *packet) = 0;
     /**
      * The query returns true while Tx retains an accepted frame,
      * including any wait before transmission and the transmission itself.

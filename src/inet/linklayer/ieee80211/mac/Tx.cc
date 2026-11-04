@@ -51,28 +51,7 @@ void Tx::transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& head
     ASSERT(this->txCallback == nullptr);
     this->txCallback = txCallback;
     this->updateLocalNav = updateLocalNav;
-    auto macAddressInd = packet->addTagIfAbsent<MacAddressInd>();
-    const auto& updatedHeader = packet->removeAtFront<Ieee80211MacHeader>();
-    if (auto oneAddressHeader = dynamicPtrCast<Ieee80211OneAddressHeader>(updatedHeader)) {
-        macAddressInd->setDestAddress(oneAddressHeader->getReceiverAddress());
-    }
-    if (auto twoAddressHeader = dynamicPtrCast<Ieee80211TwoAddressHeader>(updatedHeader)) {
-        twoAddressHeader->setTransmitterAddress(mac->getAddress());
-        macAddressInd->setSrcAddress(twoAddressHeader->getTransmitterAddress());
-    }
-    packet->insertAtFront(updatedHeader);
-    const auto& updatedTrailer = packet->removeAtBack<Ieee80211MacTrailer>(B(4));
-    updatedTrailer->setFcsMode(mac->getFcsMode());
-    if (mac->getFcsMode() == FCS_COMPUTED) {
-        const auto& fcsBytes = packet->peekAllAsBytes();
-        auto bufferLength = fcsBytes->getChunkLength().get<B>();
-        auto buffer = new uint8_t[bufferLength];
-        fcsBytes->copyToBuffer(buffer, bufferLength);
-        auto fcs = ethernetFcs(buffer, bufferLength);
-        updatedTrailer->setFcs(fcs);
-        delete[] buffer;
-    }
-    packet->insertAtBack(updatedTrailer);
+    finalizeMpdu(packet);
     this->frame = packet->dup();
     ASSERT(!endIfsTimer->isScheduled() && !transmitting); // we are idle
     auto id = frame->getId();
@@ -130,6 +109,33 @@ void Tx::clearPendingTransmission()
     frame = nullptr;
     txCallback = nullptr;
     updateLocalNav = false;
+}
+
+void Tx::finalizeMpdu(Packet *packet)
+{
+    Enter_Method("finalizeMpdu");
+    auto macAddressInd = packet->addTagIfAbsent<MacAddressInd>();
+    const auto& updatedHeader = packet->removeAtFront<Ieee80211MacHeader>();
+    if (auto oneAddressHeader = dynamicPtrCast<Ieee80211OneAddressHeader>(updatedHeader)) {
+        macAddressInd->setDestAddress(oneAddressHeader->getReceiverAddress());
+    }
+    if (auto twoAddressHeader = dynamicPtrCast<Ieee80211TwoAddressHeader>(updatedHeader)) {
+        twoAddressHeader->setTransmitterAddress(mac->getAddress());
+        macAddressInd->setSrcAddress(twoAddressHeader->getTransmitterAddress());
+    }
+    packet->insertAtFront(updatedHeader);
+    const auto& updatedTrailer = packet->removeAtBack<Ieee80211MacTrailer>(B(4));
+    updatedTrailer->setFcsMode(mac->getFcsMode());
+    if (mac->getFcsMode() == FCS_COMPUTED) {
+        const auto& fcsBytes = packet->peekAllAsBytes();
+        auto bufferLength = fcsBytes->getChunkLength().get<B>();
+        auto buffer = new uint8_t[bufferLength];
+        fcsBytes->copyToBuffer(buffer, bufferLength);
+        auto fcs = ethernetFcs(buffer, bufferLength);
+        updatedTrailer->setFcs(fcs);
+        delete[] buffer;
+    }
+    packet->insertAtBack(updatedTrailer);
 }
 
 void Tx::radioTransmissionFinished()

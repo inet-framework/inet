@@ -47,6 +47,7 @@ class INET_API Tx : public SimpleModule, public ITx
     virtual void transmitFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, simtime_t ifs, bool updateLocalNav, ITx::ICallback *txCallback, int64_t *requestId = nullptr) override;
     virtual bool cancelPendingTransmission(int64_t requestId) override;
     virtual bool startPendingTransmission(int64_t requestId) override;
+    void finalizeMpdu(Packet *packet) override;
     [[nodiscard]] bool hasTransmission() const override { return txCallback != nullptr; }
     virtual void radioTransmissionFinished() override;
 };
