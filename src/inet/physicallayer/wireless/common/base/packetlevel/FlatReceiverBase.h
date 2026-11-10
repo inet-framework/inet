@@ -29,10 +29,8 @@ class INET_API FlatReceiverBase : public NarrowbandReceiverBase
     virtual void initialize(int stage) override;
 
     using NarrowbandReceiverBase::computeIsReceptionPossible;
-    using NarrowbandReceiverBase::computeIsReceptionSuccessful;
-    virtual bool computeIsReceptionSuccessful(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir) const override;
 
-    virtual Packet *computeReceivedPacket(const ISnir *snir, bool isReceptionSuccessful) const override;
+    virtual Packet *computeReceivedPacket(const ISnir *snir, const std::vector<const IReceptionDecision *> *decisions) const override;
 
     /** @name Regions of the signal parts */
     //@{
@@ -88,6 +86,7 @@ class INET_API FlatReceiverBase : public NarrowbandReceiverBase
     virtual W getMinReceptionPower() const override { return sensitivity; }
 
     virtual const IListeningDecision *computeListeningDecision(const IListening *listening, const IInterference *interference) const override;
+    virtual const IReceptionDecision *computeReceptionDecision(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir) const override;
     virtual const IReceptionResult *computeReceptionResult(const IListening *listening, const IReception *reception, const IInterference *interference, const ISnir *snir, const std::vector<const IReceptionDecision *> *decisions) const override;
 
     virtual const IErrorModel *getErrorModel() const { return errorModel; }

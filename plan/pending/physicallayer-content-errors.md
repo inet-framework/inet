@@ -489,18 +489,20 @@ Verification: the fingerprints must keep all values. The module tests of P3 chec
 
 ### P3
 
-Status: open. Purpose and scope: `FlatReceiverBase::computeReceptionDecision()` with the chain of the parts and `computeIsPartSuccessful()` (section 4.5), with one region for each part in all four modes. The decision draws only for an attempted reception. Remove the override of `computeIsReceptionSuccessful()` with its error-model draw. The corruption of a failed reception stays as on master until Q3. Update all fingerprints that move. Release note `doc/whatsnew/incompatible/physicallayer-part-error-decisions.txt`, the users guide paragraph, and the migration guide section.
+Status: done. Purpose and scope: `FlatReceiverBase::computeReceptionDecision()` with the chain of the parts and `computeIsPartSuccessful()` (section 4.5), with one region for each part in all four modes. The decision draws only for an attempted reception. Remove the override of `computeIsReceptionSuccessful()` with its error-model draw. The corruption of a failed reception stays as on master until Q3. Update all fingerprints that move. Release note `doc/whatsnew/incompatible/physicallayer-part-error-decisions.txt`, the users guide paragraph, and the migration guide section.
 
 Verification:
 
-- A new module test `tests/module/PartErrorDecisions_ApskScalarRadio_1.test` sends one UDP packet with `ApskScalarRadio` and prints the decisions and the draws of the receiver. Its runs: late interference, with and without separate parts; interference over the header; an error model with the rate 0 for the header and 0.5 for the data, without and with separate parts; and a reception that the receiver does not attempt, which must draw nothing.
-- A new module test `tests/module/PartErrorDecisions_Ieee80211Radio_1.test` sends a PSDU without a MAC, so that no backoff or retry changes the timing. It runs ERP-OFDM, HT, and HR/DSSS modes, the NIST, Yans, and BER table models, and the dimensional radio.
+- A new module test `tests/module/PartErrorDecisions_ApskScalarRadio_1.test` sends one UDP packet with `ApskScalarRadio` and prints the decisions and the draws of the receiver. Its runs: late interference, with and without separate parts; interference over the header; an error model with the rate 0 for the header and 0.5 for the data, without and with separate parts; and a reception that the receiver does not attempt, which must draw nothing. For the last run, the listener asks for the decision of the second frame when its arrival starts, because the attempted flag depends on the time of the query.
+- A new module test `tests/module/PartErrorDecisions_Ieee80211Radio_1.test` sends a PSDU without a MAC, so that no backoff or retry changes the timing. It runs ERP-OFDM, HT, and HR/DSSS modes, the NIST, Yans, and BER table models, and the dimensional radio with late interference, and ERP-OFDM without interference and with interference from the header on.
 - The full fingerprint run shows which configurations move. Each moved configuration must be a wireless configuration with errors in the reception, or a configuration of `examples/wireless/corruptionmode`.
 - The statistical comparison of section 7 (D22).
 
+Implementation facts: `ErrorModelBase` computes the region rate as 1 − (1 − BER)^length in the numerical form of the whole-part rates, so a very small bit error rate gives exactly 0 and draws no number, as on master. When the header rate is exactly 0, the data draws the same random number against the same rate as the whole signal on master. Thus most IEEE 802.11 configurations keep their fingerprints, and P3 moved 147 fingerprints of 49 configurations on master `7adc565ce9`, where draft 3 moved 217 of 78. On master `a60e52cfd3`, P3 moves 121 fingerprints of 47 configurations, because the store of master keeps fewer runs of the combo example and of the coexistence showcase.
+
 ### P4
 
-P4 records the executed results of pull request 2 in section 9. The plan stays in `plan/pending/`.
+Status: done. P4 records the executed results of pull requests 1 and 2 in section 9. The plan stays in `plan/pending/`.
 
 ### Q1 (pull request 3)
 
@@ -524,15 +526,17 @@ The fingerprints must keep all values.
 
 ### Q3
 
-Status: open. Purpose and scope: `computeIsPartSuccessful()` decides one region for each chunk in the `chunk`, `byte`, and `bit` modes and gives the failed regions that the packet holds, with their bit error rates. The decisions keep them, and the override `FlatReceiverBase::computeReceivedPacket(snir, decisions)` gives the regions of the WHOLE decision to the error model. Remove the old path: `IErrorModel::computeCorruptedPacket(snir)`; `corruptPacket()`, `corruptChunks()`, `corruptBytes()`, `corruptBits()`, `computeCorruptedPacket(packet, ber)`, `hasProbabilisticError()`, and the retry loop of `ErrorModelBase`; the `bool` override of `FlatReceiverBase::computeReceivedPacket()`; the refusal of `Ieee80211ErrorModelBase`. Update the fingerprints that move. Release notes, the users guide paragraph, and the migration guide section.
+Status: done. Purpose and scope: `computeIsPartSuccessful()` decides one region for each chunk in the `chunk`, `byte`, and `bit` modes and gives the failed regions that the packet holds, with their bit error rates. The decisions keep them, and the override `FlatReceiverBase::computeReceivedPacket(snir, decisions)` gives the regions of the WHOLE decision to the error model. Remove the old path: `IErrorModel::computeCorruptedPacket(snir)`; `corruptPacket()`, `corruptChunks()`, `corruptBytes()`, `corruptBits()`, `computeCorruptedPacket(packet, ber)`, `hasProbabilisticError()`, and the retry loop of `ErrorModelBase`; the `bool` override of `FlatReceiverBase::computeReceivedPacket()`; the refusal of `Ieee80211ErrorModelBase`. Update the fingerprints that move. Release notes, the users guide paragraph, and the migration guide section.
 
 Verification:
 
-- A new module test `tests/module/ContentErrors_ApskScalarRadio_1.test` prints the flag of each chunk of the received frame and the draws of the receiver. Its runs: the chunk mode under late interference, with and without separate parts; interference over the header; an error model that gives the rates 0, 1, and 0.5 to the regions in turn, without and with separate parts; and the byte and bit modes under late interference. In the byte and bit modes, the number of flipped units must be below the number of units.
+- A new module test `tests/module/ContentErrors_ApskScalarRadio_1.test` prints the flag of each chunk of the received frame and the draws of the receiver. Its runs: the packet mode and the chunk mode under late interference, the chunk mode with separate parts; interference over the header; an error model that gives the rates 0, 1, and 0.5 to the regions in turn, without and with separate parts; an error model with the rate 0 for the header and 0.5 for the data in the packet mode; and the byte and bit modes under late interference. In the byte and bit modes, the test prints the number of units that differ from the transmitted content: 980 of 1000 bytes and 2981 of 8000 bits, which agree with the bit error rate of about 0.37 under the interferer.
 - A new module test `tests/module/ContentErrors_Ieee80211Radio_1.test` sends a PSDU of three chunks without a MAC. It runs ERP-OFDM, HT, and HR/DSSS modes, the NIST, Yans, and BER table models, the dimensional radio, and the chunk, byte, and bit modes. The PSDU bound has no test, because `TapRadioMedium` changes received packets after the decisions.
 - A new module test `tests/module/ConcurrentRadio_7.test` runs two overlapping receptions in the chunk mode with the dimensional radio.
 - The reception tests check that no module deletes a packet that it does not own.
 - The full fingerprint run must move only the configurations of `examples/wireless/corruptionmode`.
+
+Implementation facts: Q3 moves 9 fingerprints, of the `ChunkCorruptionMode`, `ByteCorruptionMode`, and `BitCorruptionMode` configurations. `PacketCorruptionMode` and all other configurations keep the values of P3, because the packet mode gives the same packet through `computeCorruptedPacket()` as before.
 
 ### Q4 and Q5
 
@@ -557,7 +561,7 @@ The statistical and chart suites run in the copy of the GitHub job on P3 and Q3.
 The statistical comparison checks that P3 keeps the distributions (D22). It runs one time, with release builds of master and of P3 in the copy of the GitHub job, and its files stay outside the repository:
 
 - **E1, no interference:** one transmitter sends 20000 broadcast UDP packets of 100 bytes to one receiver, at a distance that gives a loss ratio of about 30 %. The runs: IEEE 802.11 ERP-OFDM at 6 Mbps and at 54 Mbps with the NIST model, HR/DSSS at 11 Mbps, and `ApskScalarRadio`. Expected: the loss ratio of P3 is equal to the loss ratio of master within three standard deviations of the binomial distribution.
-- **E2, an interferer over the end of each frame:** a hidden transmitter overlaps the last third of each frame. Expected: the loss ratios differ, because the header and the first part of the data no longer see the SNIR of the end. The record gives both ratios.
+- **E2, an interferer over the end of each frame:** a hidden transmitter overlaps the last third of each frame. Expected: with the `"min"` SNIR modes, the loss ratios are equal, because the minimum SNIR of the data is the minimum SNIR of the whole signal. With the `"mean"` modes, they differ, because the data no longer sees the SNIR of the preamble and the header. The record gives both ratios.
 
 ## 8. Risks, unresolved decisions, and approval scope
 
@@ -603,7 +607,44 @@ The earlier approval covered draft 3, the commits C0 to C7 of that draft, and th
 
 ## 9. Results
 
-Status: draft 4 is not implemented. Master `91219b0fa7` contains the four repairs #1445 to #1448.
+Status: pull request 1 is on master as `7adc565ce9` (#1451). Pull request 2 is done on its branch, not merged (#1452). Pull request 3 is open. Master `91219b0fa7` contains the four repairs #1445 to #1448.
+
+**Pull request 1, `topic/physicallayer-snir-interval` (S1).** All runs use OMNeT++ 6.x on master `91219b0fa7`:
+
+- The debug and release builds have no warnings. The unit suite gives 153 PASS, and the module suite 842 PASS with `SnirInterval_1`.
+- The protocol suite gives the same 67 unexpected failures as master, test by test. The fingerprint suite gives 1767 PASS, so S1 moves no fingerprint; `examples/ipv6/mipv6 -c Handover` fails as on master, and 22 configurations need features that the build does not have.
+- `SnirInterval_1` gives 33.93 dB before the interferer and −12.04 dB under it, which agree with a calculation by hand. Without the rule for an interval of one point, those intervals give an infinite minimum and a mean that is not a number.
+- `check-pull-request.sh` passes with the description. `check-source-seals.sh`, `check-architecture.sh`, and `check-naming.sh` pass, and `check-interfaces.sh` reports the same 16 old violations as master.
+
+**Pull request 2, `topic/physicallayer-part-error-decisions` (P0 to P4).** It stands on S1. After S1 landed, the branch moved onto master `7adc565ce9` without a change of its source, so the checks below still hold. The baselines of this first record are superseded; the record of the move onto master `a60e52cfd3` follows the list:
+
+- Each commit builds alone without warnings. The fingerprint suite on P2 gives 1767 PASS, so P1 and P2 move no fingerprint; this checks the SERVICE move.
+- On P3, the debug and release builds have no warnings. The unit suite gives 154 PASS and the module suite 845 PASS, with `RegionErrorRates_1`, `RegionErrorRates_2`, and the two `PartErrorDecisions` tests. The protocol suite gives the same 67 unexpected failures as master. The fingerprint suite gives 1767 PASS with the updated store.
+- A13: `RegionErrorRates_2` finds no difference for APSK, the stochastic model with `packetErrorRate`, IEEE 802.15.4, and IEEE 802.11 with DSSS, HR/DSSS, ERP-OFDM, HT, and VHT modes and the NIST, Yans, and BER table models. So the DATA formula holds for all these modes (R6).
+- P3 moves 147 fingerprints of 49 configurations: 135 of 45 wireless configurations with a flat radio and an error model, and the 12 of the four configurations of `examples/wireless/corruptionmode`. The update tool also changed the three entries of `examples/ipv6/mipv6 -c Handover`, which fails on master; the store keeps their old values.
+- Statistics and charts in the copy of the GitHub job (ubuntu 24.04, clang 16, release build, OMNeT++ `omnetpp-6.x` `66ab32fb91`, opp_repl `github_ci` `39e15bc`), with the rule D17. With P3, 141 statistical tests fail that pass on master: 97 change only in the cache counters of the radio medium, and 44 change their trajectory, all of them with moved fingerprints. The branch `topic/physicallayer-part-error-decisions` of the statistics repository updates them in `71f398c` and `8d75f17`. Then the suite gives 845 PASS and the same 81 unexpected failures as master. 6 charts fail that pass on master: two of coexistence, one of ieee802154, two of power, and BMac of sensornetwork. The same branch of the media repository updates them in `0c0005b`, and then the chart suite gives the 19 failures of master. These commits are local (R3).
+- Not updated (D17): the fingerprints of `showcases/visualizer/canvas/networkpathactivity -c ChangingPaths`, `showcases/visualizer/canvas/spectrum -c PowerDensityMap`, and `tutorials/configurator -c Step9` move with P3, but their statistical tests already fail on master.
+- E1 (D22), master against P3, 20000 broadcast packets in each run, a sweep of the distance for ERP-OFDM at 6 Mbps and 54 Mbps, HR/DSSS at 11 Mbps, and `ApskScalarRadio`: 58 of the 84 runs have a loss ratio between 0.5 % and 99.5 %. Their z values have the mean −0.01 and the standard deviation 0.80; the largest is 2.48, and one is above 2. At 54 Mbps, master and P3 give the same counts in all runs, because the header rate is exactly 0. So P3 keeps the loss ratios.
+- E2 (D22), a hidden interferer over the last third of each ERP-OFDM frame at 54 Mbps, with six interferer powers: with the default `"min"` SNIR modes, master and P3 give the same counts in all runs. With the `"mean"` modes, P3 loses more frames, for example 45.9 % against 11.9 % with the strongest interferer, because the SNIR of the preamble and the header no longer raises the mean SNIR of the data. The release note of P3 tells this.
+- `check-pull-request.sh` passes with the description; its one note asks about the two kinds of fingerprint runs of P3, and the P3 message answers it. The other gates give the results of pull request 1.
+
+**The move of pull request 2 onto master `a60e52cfd3` (2026-12-08).** The only conflict was `tests/fingerprint/store.json`, and the source did not change. The baselines were recorded again in a copy of the GitHub job (Ubuntu 26.04, clang 21, release build, OMNeT++ `omnetpp-6.x` `58ffac80a2`, opp_repl `github_ci` `f785f91`):
+
+- At P2, the fingerprint suite (1136 PASS, 1 expected error), the statistical suite (934 PASS, 8 expected skips), and the chart suite (225 PASS, 11 expected skips) have no unexpected result. So P1 and P2 move no result, and each test that P3 moves passes at its parent.
+- P3 moves 121 fingerprints of 47 configurations. They are the entries of the first record that the store of master still has: master now keeps only run 7 of `showcases/wireless/coexistence -c Coexistence`, and it removed the runs of `examples/wireless/combo` that moved.
+- P3 moves 205 statistical tests. In 158 of them, only the cache counters of the radio medium change. The other 47 change their trajectory, and they are exactly the configurations with moved fingerprints. The first record had 141 tests. 65 more tests move now, because they failed on the earlier master and D17 kept their baselines; they also include the three configurations of the item "Not updated". `examples/wireless/lan80211 -c Ping1` does not move now, because its run makes no reception decision since `ad34cc37dc`.
+- The same 6 charts as in the first record move.
+- The baseline commits are on the branches `topic/physicallayer-part-error-decisions` of the statistics repository (`b81aa863`) and of the media repository (`bb9de66`). P3 pins them with trailers, and the landing job puts them onto the masters. This replaces R3 for pull request 2.
+- At P3 with the new baselines, the three suites give the same numbers as at P2. The debug build gives 162 PASS in the unit suite. The protocol suite gives 960 PASS, 306 expected skips, 45 expected failures, and no unexpected result. The module suite gives 853 PASS and 4 failures, `ExternalProcess_1` to `ExternalProcess_4`, because `ping` has no right to open a raw socket in the container.
+- With the `"mean"` SNIR modes of the coexistence showcase, Wifi receives 5700.5 packets instead of 5979.0, and WPAN 46.625 instead of 50.0, when both transmit. The first record had the same values. With the `"mean"` modes, a short part no longer gets the SNIR of the rest of the frame: in run 0, 73 of the 74 failed parts are headers of WPAN frames, which take 64 µs and which a Wifi frame can cover completely. No Wifi frame has an error. P3 corrects the text of the showcase, which gave the old results.
+
+Facts found during pull requests 1 and 2:
+
+- `ErrorModelBase` must compute the region rate in the numerical form of the whole-part rates, 1 − (1 − BER)^length. A form that keeps very small rates above 0 draws a number where master draws none, and moves fingerprints without a change of a probability.
+- When the header rate is exactly 0, the data draws the same random number against the same rate as the whole signal on master. Thus most IEEE 802.11 configurations keep their fingerprints.
+- The attempted flag of a decision depends on the time of the query: for the frame of an interferer, a query at the end of its arrival gives true, when the receiver no longer receives the first frame. A test of a reception without an attempt must ask at the start of the arrival.
+- `StochasticErrorModel` needs all three of its rates, because the receiver reports the bit and symbol error rates of each reception (F5).
+- Tests must not run in a worktree while a suite runs there: the single runs replace the log and the work folders of the suite.
 
 **The implementation of draft 3.** PR #1443 holds it at `b703ae8ccf`, which the reference `refs/backup/physicallayer-content-errors-pr1443-v4` keeps. The record of its checks is in the plan of that commit. In short: each commit built alone; the unit, module, and protocol suites gave the results of master with the new tests; the behavior commit moved 217 fingerprints, 141 statistics baselines, and 6 charts. The earlier references `-draft2`, `-draft3`, and `-pr1443-v1` to `-pr1443-v3` stay until the landing. The statistics commit `e8f63b9` for #1446 is on the statistics master. The statistics commits `07c613c` and `155109b` and the chart commit `96688de` of draft 3 are local and stale (R7).
 
