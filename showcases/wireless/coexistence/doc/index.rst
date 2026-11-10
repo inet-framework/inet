@@ -358,10 +358,11 @@ signal spectra and power levels can be compared.
 
 The Wifi and WPAN hosts detect each others' transmissions (but cannot receive them),
 and this causes them to defer from transmitting. Sometimes they transmit at the same
-time, and the transmissions interfere. However, the interference doesn't ruin the
-receptions.
+time, and the transmissions interfere. The interference doesn't ruin the Wifi
+receptions, but it ruins some of the WPAN receptions.
 
-The reason is that the overlap in the time-frequency space is not large.
+In most of the frame, the interference does little harm, because the overlap in the
+time-frequency space is not large.
 The two transmissions overlap in frequency, but it is not substantial from
 the perspective of the Wifi (the WPAN transmission's spectrum is small compared
 to the Wifi's). Similarly, the transmissions overlap in time, but the overlap is
@@ -369,6 +370,13 @@ not substantial from the perspective of the WPAN (the Wifi transmission's durati
 is small compared to the WPAN's). (Despite the low time-frequency space overlap,
 if the signal power for one of the transmissions were significantly higher than
 the other, the lower power transmission might not be correctly receivable.)
+
+The header of a WPAN frame is different. The receiver decides the header and the data
+of a frame separately, each with the mean SNIR of its own time. The header takes only
+64 microseconds, but a Wifi data frame takes almost 400 microseconds, so a Wifi frame
+can overlap the whole header. Then the mean SNIR of the header is low, the header is
+received with errors, and the WPAN frame is lost. The WPAN host gets no ACK, and
+transmits the frame again.
 
 In the video, ``wifiHost1`` and ``wpanHost1`` transmit concurrently. The Wifi
 transmission is correctly received and successfully ACKED. Then, ``wifiHost2``
@@ -396,15 +404,20 @@ Here are the performance results:
    :align: center
 
 In this particular scenario, the performance of Wifi is decreased
-by about 5 percent compared to the base performance. The performance of
-WPAN didn't decrease, because it had packets to send infrequently; it could
-send them all despite the Wifi traffic. Note that the fractional number of
-packets is due to the averaging of the repetitions.
+by about 9 percent compared to the base performance, and the performance of
+WPAN by about 6.5 percent. Note that the fractional number of packets is due to
+the averaging of the repetitions.
 
-In this scenario, the transmissions of both technologies could be received
-correctly when interfering with each other. The decrease in performance comes
-from the fact that hosts defer from transmitting when they detect ongoing
-transmissions.
+The two decreases have different reasons. The Wifi frames could be received
+correctly when interfering with the WPAN transmissions. The decrease in the
+performance of Wifi comes from the fact that the Wifi hosts defer from
+transmitting when they detect ongoing WPAN transmissions.
+
+The decrease in the performance of WPAN comes from the interference, which ruins
+some of the frames. The WPAN host has packets to send infrequently, so it has
+time to transmit the lost frames again: on average, it transmits 108 frames for
+50 packets. Most packets arrive in this way, but the host drops some of them when
+it reaches the retry limit. The repeated frames also take more air time from Wifi.
 
 Sources: :download:`omnetpp.ini <../omnetpp.ini>`, :download:`CoexistenceShowcase.ned <../CoexistenceShowcase.ned>`
 
