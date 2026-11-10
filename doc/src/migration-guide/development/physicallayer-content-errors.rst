@@ -41,3 +41,25 @@ a region with the protected :cpp:`computeCorruptedChunk()`, and
 :cpp:`corruptUnits()` gives the units with errors of a failed region for a unit
 error rate. An :cpp:`IErrorModel` implementation outside INET no longer compiles
 until it overrides the two methods.
+
+Error Decisions of Signal Regions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+In the ``chunk``, ``byte``, and ``bit`` corruption modes,
+:cpp:`FlatReceiverBase::computeIsPartSuccessful()` now decides one region for
+each chunk of a part, and it has a new last parameter for the failed regions:
+
+.. code-block:: c++
+
+   virtual bool computeIsPartSuccessful(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir, std::vector<ErrorRegion>& errorRegions) const;
+
+The decision of a part keeps its failed regions, and the decision of the whole
+signal keeps the failed regions of the data. :cpp:`FlatReceiverBase` overrides
+:cpp:`computeReceivedPacket(snir, decisions)` and gives these regions to
+:cpp:`IErrorModel::computeCorruptedPacket(packet, regions)`. A failed header
+gives a packet-level bit error and no regions.
+
+:cpp:`FlatReceiverBase` no longer overrides
+:cpp:`computeReceivedPacket(snir, isReceptionSuccessful)`. A MAC that reads a
+received packet in these modes must check the incorrect flags of the chunks
+before it reads their content, for example with :cpp:`Packet::hasBitError()`.
