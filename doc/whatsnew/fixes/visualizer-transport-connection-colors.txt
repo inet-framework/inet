@@ -1,0 +1,3 @@
+A new transport connection gets a color and letter that no displayed connection has
+
+After TCP deleted a connection, TransportConnectionVisualizer could give a new connection the color and letter of a displayed one. A new connection now takes the first combination of color and letter that no displayed connection has. Simulation results do not change.
