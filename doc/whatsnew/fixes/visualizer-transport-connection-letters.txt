@@ -1,0 +1,3 @@
+The letters of transport connection icons are shown while two displayed connections share a color
+
+TransportConnectionCanvasVisualizer showed the letters only while more connections were displayed than the iconColor set has colors. After TCP deleted a connection, two displayed connections could have the same color with no letters to tell them apart. The letters are now shown in this case too. Simulation results do not change.
