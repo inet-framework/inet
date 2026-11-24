@@ -1,3 +1,0 @@
-The automatic window scale factor of TCP is the shift count of Linux
-
-With windowScalingFactor = -1, Tcp selected a shift count by its own rule. RFC 7323 leaves the shift count to the receiver, and Linux takes ilog2 of the window less 15, from 0 to 14, and clamps the window to 65535 shifted by it. Tcp now takes the shift count of Linux, as the NED comment of windowScalingFactor says, so a window in the band just below a power of two (for example 131071 bytes) gets a shift count one less than the smallest exact one, and the connection offers at most 65535 shifted by it. A simulation with an automatic window scale and a window above 65535 bytes can show other window fields from the SYN on.
