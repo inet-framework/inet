@@ -57,10 +57,10 @@ The simulation proceeds in two phases:
 1. **IGP Convergence**: Initially, OSPF converges within each AS. You can see
    OSPF HELLO and LSU packets being exchanged, and the routing tables filling
    with internal routes.
-2. **BGP Session Establishment**: After a configured delay (``startDelay = 60s``
-   in ``BGPConfig_EBGP.xml``), RA4 and RB1 initiate their BGP session.
+2. **BGP Session Establishment**: After a configured delay (``*.R*.bgp.startDelay = 60s``
+   in ``omnetpp.ini``), RA4 and RB1 initiate their BGP session.
 
-Once the E-BGP session is established at approximately 61.5s:
+Once the E-BGP session is established at approximately 61.9s:
 
 - RA4 receives BGP UPDATE messages from RB1 containing all the internal networks of AS 64600 (the ``20.0.0.0/30`` subnets).
 - RB1 receives BGP UPDATE messages from RA4 containing all the internal networks of AS 64500 (the ``10.0.0.0/30`` subnets).
