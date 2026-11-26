@@ -55,7 +55,7 @@ sequence:
 
 In the routing table log (``step1.rt``), we can observe the impact of these exchanges:
 
-- At approximately 6.5s, RB1 installs a route to ``10.0.0.8/30`` with the next hop set to RA1 (``10.0.0.6``).
+- At approximately 6.9s, RB1 installs a route to ``10.0.0.8/30`` with the next hop set to RA1 (``10.0.0.6``).
 - Simultaneously, RA1 installs a route to ``10.0.0.0/30`` with the next hop set to RB1 (``10.0.0.5``).
 
 Note that in this basic step, RA2 and RB2 do not learn these routes because
