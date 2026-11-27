@@ -31,6 +31,7 @@ module Hcf extends Module like IHcf
         string modeSetModule = default(""); // Required catalog provider; supplied by the enclosing MAC // Configured MAC catalog provider
         bool isBlockAckSupported = default(false);
         string blockAckVariant = default("compressed"); // Compressed requires usable HT state. Select Basic explicitly for historical compatibility.
+        int basicBlockAckReqRetryLimit = default(2); // Maximum retransmissions of an unanswered Basic BAR in fresh TXOPs.
         double zeroLimitFragmentRoundTripTime @unit(s) = default(0s); // Propagation allowance per response in a multiple-protection fragment burst.
         double multipleProtectionResponseAirtimeBound @unit(s) = default(0s); // Upper bound on each ACK or CTS PPDU from any peer, including PHY overhead. Zero uses the longest response in the local mode set.
         double multipleProtectionResponseRoundTripTimeBound @unit(s) = default(0s); // Bound on outbound plus return propagation for each ACK or CTS in positive-limit multiple protection with Block Ack disabled. Zero assumes nominal timing.
