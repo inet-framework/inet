@@ -25,4 +25,5 @@ class Ieee80211ConfigureRadioCommand extends ConfigureRadioCommand
     int channelNumber = -1;                // new default channel number in the range [0, numChannels] or -1 if not set.
     Hz operatingWidth = Hz(0);             // Requested bonded width when changing the channel. Zero selects primary 20 MHz.
     int secondaryChannelOffset = 0;        // HT40 secondary channel offset. Zero selects the mapped 5 GHz pair.
+    bool passiveScan = false;              // allow a passive channel scan to leave a channel occupied by energy alone
 }

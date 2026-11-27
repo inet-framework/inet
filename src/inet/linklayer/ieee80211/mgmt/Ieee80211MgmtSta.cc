@@ -349,6 +349,7 @@ void Ieee80211MgmtSta::changeChannel(int channelNum, Hz operatingWidth, int seco
     configureCommand->setChannelNumber(channelNum);
     configureCommand->setOperatingWidth(operatingWidth);
     configureCommand->setSecondaryChannelOffset(secondaryChannelOffset);
+    configureCommand->setPassiveScan(isScanning && !scanning.activeScan);
     auto request = new Request("changeChannel", RADIO_C_CONFIGURE);
     request->setControlInfo(configureCommand);
     send(request, "macOut");
