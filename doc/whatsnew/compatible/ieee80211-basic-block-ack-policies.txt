@@ -1,0 +1,3 @@
+Optional IEEE 802.11 policies for protected Basic Block Ack exchanges
+
+Custom QoS data services can implement IBasicBlockAckDataPreparation to preview and commit a fresh DATA successor inside a protected Basic exchange.
