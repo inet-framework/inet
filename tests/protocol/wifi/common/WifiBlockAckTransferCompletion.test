@@ -2,20 +2,23 @@
 Production Basic transfers below the BAR threshold must request final feedback and end with DELBA.
 The two-packet case exhausts the queue after one Block Ack DATA frame.
 The four-packet case uses a one-position window and requires BAR before more DATA.
-Both cases use real association, production ADDBA, threshold five, and seed zero.
+Each case runs with immediate teardown and a 5 ms completion grace.
+A second burst within the grace reuses the agreement. With zero grace, the
+originator completes teardown before the second burst, which uses Normal Ack.
+All runs use real association, production ADDBA, threshold five, and seed zero.
 IEEE Std 802.11-2024, 10.25.4 supplies the final-transfer teardown requirement.
 Basic remains an INET compatibility profile.
 
-%extraargs: -r 0..1
+%extraargs: -r 0..5
 
 %file: BlockAckTransferCompletion.cc
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
 
 namespace inet::protocoltest {
-Define_ProtocolTest(wifi_block_ack_transfer_completion)
+static ProtocolTest checkTransferCompletion(const char *name, bool reuseAgreement, bool expectNormalAck)
 {
-    return ProtocolTest("wifi_block_ack_transfer_completion")
+    auto test = ProtocolTest(name)
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211AddbaRequest)")
             .capture("tid", "Ieee80211AddbaRequest.tid")
@@ -48,24 +51,89 @@ Define_ProtocolTest(wifi_block_ack_transfer_completion)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
             .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
-            .describe("matching Block Ack resolves the group").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .capture("feedbackTime", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .describe("matching Block Ack resolves the group").within(0.01));
+    if (reuseAgreement) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterEvent([](const MatchContext& context) {
+                auto header = context.event.packet->peekAtFront<Ieee80211MacHeader>();
+                return dynamicPtrCast<const Ieee80211Delba>(header) ||
+                    dynamicPtrCast<const Ieee80211AddbaRequest>(header) ||
+                    header->getType() == ST_DATA_WITH_QOS;
+            })
+            .assertEvent([](const MatchContext& context) {
+                auto data = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return data && data->getAckPolicy() == BLOCK_ACK && data->getTid() == context.get("tid").intValue() &&
+                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+            }).describe("the second burst reuses the existing Basic agreement").within(0.01))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterPacket("has(Ieee80211BasicBlockAck)")
+                .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
+                .capture("feedbackTime", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                .describe("the second burst receives Basic feedback").within(0.01));
+    }
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211Delba)")
             .assertPacket("Ieee80211Delba.initiator == true && Ieee80211Delba.tid == {tid}")
-            .describe("originator ends the completed transfer").within(0.03))
+            .assertEvent([=](const MatchContext& context) {
+                auto network = cSimulation::getActiveSimulation()->getSystemModule();
+                auto hcf = network->getModuleByPath("sta1.wlan[0].mac.hcf");
+                SimTime grace = hcf->par("basicBlockAckIdleGrace");
+                if (expectNormalAck && context.event.time >= SimTime(1003, SIMTIME_MS))
+                    return false;
+                return context.event.time >= SimTime(context.get("feedbackTime").doubleValue()) + grace;
+            })
+            .describe("originator ends the completed transfer after its configured grace").within(0.03))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("ieee80211mac.type == 29")
             .describe("recipient acknowledges completion DELBA").within(0.01));
+    if (expectNormalAck) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("has(Ieee80211DataHeader)")
+            .assertEvent([](const MatchContext& context) {
+                auto data = context.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return data->getAckPolicy() == NORMAL_ACK && data->getTid() == context.get("tid").intValue() &&
+                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+            }).describe("the second burst sends DATA with Normal Ack after zero-grace teardown").within(0.01))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterPacket("ieee80211mac.type == 29")
+                .describe("the recipient acknowledges the second burst DATA").within(0.01));
+    }
+    return test;
+}
+
+Define_ProtocolTest(wifi_block_ack_transfer_completion)
+{
+    return checkTransferCompletion("wifi_block_ack_transfer_completion", false, false);
+}
+
+Define_ProtocolTest(wifi_basic_idle_grace_reuse)
+{
+    return checkTransferCompletion("wifi_basic_idle_grace_reuse", true, false);
+}
+
+Define_ProtocolTest(wifi_basic_idle_grace_immediate_teardown)
+{
+    return checkTransferCompletion("wifi_basic_idle_grace_immediate_teardown", false, true);
 }
 }
 
 %inifile: test.ini
 [General]
 cmdenv-stop-batch-on-error = false
-*.tester.testName = "wifi_block_ack_transfer_completion"
+*.tester.testName = ${scenario="ordinary","smallWindow","twoBursts"} == "twoBursts" ? (${idleGrace=0ms,5ms} > 0s ? "wifi_basic_idle_grace_reuse" : "wifi_basic_idle_grace_immediate_teardown") : "wifi_block_ack_transfer_completion"
+*.sta1.numApps = ${scenario} == "twoBursts" ? 2 : 1
 *.sta1.app[0].sendInterval = 0.1ms
-*.sta1.app[0].stopTime = ${smallWindow=false,true} ? 1.00035s : 1.00015s
-**.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${smallWindow} ? 1 : 64
+*.sta1.app[0].stopTime = ${scenario} == "smallWindow" ? 1.00035s : 1.00015s
+*.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].destAddresses = "sta2"
+*.sta1.app[1].destPort = 5000
+*.sta1.app[1].messageLength = 1000B
+*.sta1.app[1].sendInterval = 0.1ms
+*.sta1.app[1].startTime = 1.003s
+*.sta1.app[1].stopTime = 1.00305s
+**.hcf.basicBlockAckIdleGrace = ${idleGrace}
+**.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${scenario} == "smallWindow" ? 1 : 64
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
 sim-time-limit = 1.1s
 include ../../ini/_blockackLifecycle.ini
@@ -73,5 +141,11 @@ include ../../ini/_blockackLifecycle.ini
 %contains: stdout
 PROTOCOLTEST wifi_block_ack_transfer_completion: PASS
 
-%not-contains: stdout
-PROTOCOLTEST wifi_block_ack_transfer_completion: FAIL
+%contains: stdout
+PROTOCOLTEST wifi_basic_idle_grace_reuse: PASS
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_idle_grace_immediate_teardown: PASS
+
+%not-contains-regex: stdout
+PROTOCOLTEST .*: FAIL
