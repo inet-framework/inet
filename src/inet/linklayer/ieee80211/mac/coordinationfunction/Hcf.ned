@@ -32,6 +32,7 @@ module Hcf extends Module like IHcf
         string blockAckVariant = default("compressed"); // Compressed requires usable HT state. Select Basic explicitly for historical compatibility.
         int basicBlockAckReqRetryLimit = default(2); // Maximum retransmissions of an unanswered Basic BAR in fresh TXOPs.
         double basicBlockAckReqMaxDelay @unit(s) = default(0s); // Set a positive value to wait for a Basic Block Ack batch across TXOPs.
+        bool basicBlockAckAirtimeUrgency = default(false); // At an expiry boundary, admit a ready fragment if its feedback also fits.
         double zeroLimitFragmentRoundTripTime @unit(s) = default(0s); // Propagation allowance per response in a multiple-protection fragment burst.
 
         string rxModule;
