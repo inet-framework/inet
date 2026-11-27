@@ -47,6 +47,16 @@ class INET_API IOriginatorQosMacDataService : public IOriginatorMacDataService
     virtual Packet *commitPreparedFrame(PreparedQosData& preparation) = 0;
 };
 
+// Optional reversible preparation for a Basic DATA exchange with an airtime budget.
+class INET_API IBasicBlockAckDataPreparation
+{
+  public:
+    virtual ~IBasicBlockAckDataPreparation() = default;
+
+    virtual std::unique_ptr<Packet> previewBasicFirstMpdu(Packet *packet) = 0;
+    virtual std::unique_ptr<std::vector<Packet *>> commitBasicFrames(PreparedQosData& preparation) = 0;
+};
+
 } // namespace ieee80211
 } // namespace inet
 
