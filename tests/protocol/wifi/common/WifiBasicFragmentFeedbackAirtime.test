@@ -1,0 +1,99 @@
+%description:
+A partial Basic batch becomes urgent in a 2,500 B payload, 250 B threshold
+scenario. With airtime-aware feedback enabled, the next fragment can precede
+BAR when both fit. A shorter DATA lifetime requires BAR first even with the
+option enabled. All runs verify BAR and Block Ack in the original grant.
+
+%extraargs: -r 0..2
+
+%file: BasicFragmentFeedbackAirtime.cc
+#include "BlockAckLifecycleTestSupport.h"
+
+namespace inet::protocoltest {
+Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
+{
+    auto sent = [] { return on("wifiHost1.wlan[0].mac").signal("packetSentToLower"); };
+    auto received = [] { return on("wifiHost1.wlan[0].mac").signal("packetReceivedFromLower"); };
+    auto expectFragment = cSimulation::getActiveSimulation()->getSystemModule()->par("expectFragment").boolValue();
+    auto txopStart = [] {
+        auto root = cSimulation::getActiveSimulation()->getSystemModule();
+        auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("wifiHost1.wlan[0].mac.hcf.edca.edcaf[2].txopProcedure"));
+        return txop->getStart();
+    };
+    auto sameGrant = [=](const MatchContext& context) {
+        return txopStart().dbl() == context.get("txop").doubleValue();
+    };
+    auto test = ProtocolTest("wifi_basic_fragment_feedback_airtime")
+        .once(sent().filterEvent([](const MatchContext& context) {
+            auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
+            return header && header->getAckPolicy() == BLOCK_ACK && header->getFragmentNumber() == 0;
+        }).capture("sequence", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+        }).capture("tid", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
+        }).capture("txop", [=](const PacketEvent&) { return cValue(txopStart().dbl()); })
+            .describe("the originator sends the first Basic fragment under single protection").within(0.007));
+    if (expectFragment)
+        test.once(sent().assertEvent([=](const MatchContext& context) {
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
+            return sameGrant(context) && data && data->getSequenceNumber().get() == context.get("sequence").intValue() &&
+                data->getTid() == context.get("tid").intValue() && data->getFragmentNumber() == 1;
+        }).describe("the next fragment starts in the original grant").within(0.001));
+    auto barEvent = sent();
+    if (expectFragment)
+        barEvent.filterPacket("has(Ieee80211BasicBlockAckReq)");
+    return test.once(barEvent.assertEvent([=](const MatchContext& context) {
+            auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
+            return sameGrant(context) && bar && bar->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
+                bar->getTidInfo() == context.get("tid").intValue();
+        }).describe("the BAR follows the admitted DATA in the original grant").within(0.006))
+        .once(received().filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
+            .assertEvent(sameGrant)
+            .describe("the matching Block Ack completes in the original grant").within(0.001));
+}
+}
+
+%file: BasicFragmentFeedbackAirtime.ned
+import inet.protocoltest.ProtocolTester;
+import inet.showcases.wireless.fragmentation.FragmentationShowcase;
+
+network BasicFragmentFeedbackNetwork extends FragmentationShowcase
+{
+    parameters:
+        bool expectFragment;
+    submodules:
+        tester: ProtocolTester;
+}
+
+%inifile: test.ini
+[General]
+cmdenv-express-mode = true
+cmdenv-event-banners = false
+**.cmdenv-log-level = warn
+network = BasicFragmentFeedbackNetwork
+abstract = false
+seed-set = 9
+sim-time-limit = 0.008s
+*.expectFragment = ${scenario="disabled","fits","shortLifetime"} == "fits"
+**.edcaf[*].msduLifetime = ${scenario} == "shortLifetime" ? 1ms : 10ms
+ned-path = ../../../../../showcases
+*.tester.testName = "wifi_basic_fragment_feedback_airtime"
+*.wifiHost1.app[0].messageLength = 2500B
+**.mtu = 12500B
+**.fragmentationThreshold = 250B
+*.wifiHost*.wlan[*].mac.qosStation = true
+**.wlan[*].classifier.typename = "QosClassifier"
+**.mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.maxBlockAckPolicyFrameLength = 2000B
+*.wifiHost*.wlan[*].mac.hcf.isBlockAckSupported = true
+*.wifiHost*.wlan[*].mac.hcf.blockAckVariant = "basic"
+**.hcf.basicBlockAckReqMaxDelay = 20ms
+**.hcf.basicBlockAckAirtimeUrgency = ${scenario} != "disabled"
+include ../../../../../showcases/wireless/fragmentation/omnetpp.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_fragment_feedback_airtime: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_basic_fragment_feedback_airtime: FAIL
