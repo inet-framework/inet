@@ -168,9 +168,7 @@ class INET_API Aodv : public RoutingProtocolBase, public NetfilterBase::HookBase
 
     /* Control Packet handlers */
     void handleRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr);
-    void handleLegacyRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr);
     void handleRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsigned int timeToLive);
-    void handleLegacyRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsigned int timeToLive);
     void handleRERR(const Ptr<const Rerr>& rerr, const L3Address& sourceAddr);
     void handleHelloMessage(const Ptr<Rrep>& helloMessage);
     void handleRREPACK(const Ptr<const RrepAck>& rrepACK, const L3Address& neighborAddr);
