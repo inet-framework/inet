@@ -1395,7 +1395,9 @@ void Aodv::handleRERR(const Ptr<const Rerr>& rerr, const L3Address& sourceAddr)
 
         if (routeData->isActive() && route->getNextHopAsGeneric() == sourceAddr) {
             for (unsigned int j = 0; j < unreachableArraySize; j++) {
-                if (route->getDestinationAsGeneric() == rerr->getUnreachableNodes(j).addr) {
+                if (route->getSource() == this && route->getDestinationAsGeneric() == rerr->getUnreachableNodes(j).addr &&
+                        (!routeData->hasValidDestNum() || AodvSequence::isAtLeast(
+                            rerr->getUnreachableNodes(j).seqNum, routeData->getDestSeqNum()))) {
                     // 1. The destination sequence number of this routing entry, if it
                     // exists and is valid, is incremented for cases (i) and (ii) above,
                     // ! and copied from the incoming RERR in case (iii) above.
