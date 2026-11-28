@@ -1791,6 +1791,10 @@ The statistical tests of `Ping` (215 of 4703 values), `TCP` (2546 of 4733; 432 o
 2. *`nclients`.* (a) A new entry for `examples/inet/nclients` and `examples/ipv6/nclients`, repaired later in a change of
    its own (recommended: R18 stays the size that the plan approved). (b) Repair them in R18 too.
 
+**Gate A (2026-11-29).** The maintainer accepted both recommendations ("I approve R18 gate A with your
+recommendations"): the mapping goes into `[General]`, and `nclients` is the new entry BD-55 of
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md), which a later change repairs.
+
 **Commit** (with the recommended answers): **C18: `examples: fix: each client application of shutdownrestart draws
 from its own random stream`** (BD-36), `examples/inet/shutdownrestart/omnetpp.ini`. No protocol test: the change is an
 ini file of an example. Its check is the experiment above.

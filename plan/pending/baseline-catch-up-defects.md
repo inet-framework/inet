@@ -25,7 +25,9 @@ and BD-50 by `858477687b` and `dd73c4376b` after it. This plan holds the 44 open
 change R2 of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) against the RFC found two
 more faults, and the maintainer added them as BD-51 and BD-52 ("yes to all of your questions"), so the list has 53
 entries. On 2026-11-26 the re-check of change R6 closed BD-35 and found two narrower faults, and the maintainer added
-them as BD-53 and BD-54 ("agreed"), so the list has 55 entries. The list itself is a file of
+them as BD-53 and BD-54 ("agreed"), so the list has 55 entries. On 2026-11-29 the preparation of change R18 found the
+fault of BD-36 in two more examples, and the maintainer added it as BD-55 ("I approve R18 gate A with your
+recommendations"), so the list has 56 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1165,6 +1167,23 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** the tests of `examples/inet/shutdownrestart`. A repair re-records them once.
 - **Repair:** one stream for each client.
 - **Check:** the experiment of step 52 again.
+
+#### BD-55: `examples/inet/nclients` and `examples/ipv6/nclients` map no random stream
+
+- **State (2026-11-29):** open. Found by change R10 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and named at the gate A of R18; a later
+  change of that plan repairs it.
+- **Place:** the ini files of [examples/inet/nclients](../../examples/inet/nclients) and
+  [examples/ipv6/nclients](../../examples/ipv6/nclients).
+- **Fault:** the random draws of the four `TelnetApp` clients share the stream rng-0, as in BD-36. R10 (C17, the delayed
+  ACK of a data segment of 1 byte) changed the application data of `nclients` `inet__lwip` from 2226 to 1038 bytes and
+  of `lwip__inet` from 1075 to 1471 bytes. With one stream for each client, 5 of the 8 clients of these two
+  configurations kept their values (§6.3, R10 of the plan of the repairs); the other 3 changed through the segment
+  sizes that `TelnetApp` reads.
+- **Baselines:** the statistical tests and the fingerprints of the configurations of both examples with `TelnetApp`. A
+  repair re-records them once.
+- **Repair:** one stream for each client application, as in BD-36.
+- **Check:** a small change of the timing moves the values of a client only through its own traffic.
 
 ## 5. What this plan does not establish
 
