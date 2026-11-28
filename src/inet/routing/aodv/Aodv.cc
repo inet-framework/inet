@@ -172,7 +172,7 @@ void Aodv::processPacket(Packet *packet)
         case RREQ:
         case RREQ_IPv6:
             checkIpVersionAndPacketTypeCompatibility(packetType);
-            handleLegacyRREQ(CHK(dynamicPtrCast<Rreq>(aodvPacket->dupShared())), sourceAddr, arrivalPacketTTL);
+            handleRREQ(CHK(dynamicPtrCast<Rreq>(aodvPacket->dupShared())), sourceAddr, arrivalPacketTTL);
             delete packet;
             return;
 
@@ -442,7 +442,7 @@ const Ptr<Rreq> Aodv::createRREQ(const L3Address& destAddr)
     rreqPacket->setChunkLength(usingIpv6 ? B(48) : B(24));
 
     rreqPacket->setGratuitousRREPFlag(askGratuitousRREP);
-    IRoute *lastKnownRoute = routingTable->findBestMatchingRoute(destAddr);
+    IRoute *lastKnownRoute = findExactRoute(destAddr);
 
     // The Originator Sequence Number in the RREQ message is the
     // node's own sequence number, which is incremented prior to
@@ -517,12 +517,10 @@ const Ptr<Rrep> Aodv::createRREP(const Ptr<Rreq>& rreq, IRoute *destRoute, IRout
     if (rreq->getDestAddr() == getSelfIPAddress()) { // node is itself the requested destination
         // 6.6.1. Route Reply Generation by the Destination
 
-        // If the generating node is the destination itself, it MUST increment
-        // its own sequence number by one if the sequence number in the RREQ
-        // packet is equal to that incremented value.
-
-        if (!rreq->getUnknownSeqNumFlag() && sequenceNum + 1 == rreq->getDestSeqNum())
-            sequenceNum++;
+        // Model interpretation of RFC 3561 sections 6.1 and 6.6.1: adopt a known
+        // fresher request, without an additional unconditional increment.
+        if (!rreq->getUnknownSeqNumFlag() && AodvSequence::isNewer(rreq->getDestSeqNum(), sequenceNum))
+            sequenceNum = rreq->getDestSeqNum();
 
         // The destination node places its (perhaps newly incremented)
         // sequence number into the Destination Sequence Number field of
