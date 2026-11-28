@@ -2754,15 +2754,17 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto txop = channelOwner->getTxopProcedure();
         auto qos = context->getQoSContext();
         bool singleProtection = txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION;
-        bool scopedSingle = singleProtection && !par("isBlockAckSupported").boolValue();
+        bool zeroLimit = txop->getLimit() == 0;
+        bool blockAckDisabled = !par("isBlockAckSupported").boolValue();
+        bool scopedSingle = singleProtection && blockAckDisabled;
+        bool scopedMultiple = !singleProtection && !zeroLimit && blockAckDisabled;
         bool basicDataExchange = originatorBlockAckAgreementHandler && blockAckVariant == BlockAckVariant::BASIC &&
             !header->getReceiverAddress().isMulticast() && (rtsStep || dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header));
         auto dataOrMgmt = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header);
-        bool zeroLimit = txop->getLimit() == 0;
         if (zeroLimit && rtsStep && !preparedStep && context->getNumSteps() > 1)
             return false;
         bool dataAfterCts = false;
-        if ((scopedSingle || basicDataExchange || zeroLimit) && context->getNumSteps() >= 3) {
+        if ((scopedSingle || scopedMultiple || basicDataExchange || zeroLimit) && context->getNumSteps() >= 3) {
             auto precedingRts = dynamic_cast<RtsTransmitStep *>(context->getStep(context->getNumSteps() - 3));
             auto receiveStep = dynamic_cast<IReceiveStep *>(context->getStepBeforeLast());
             dataAfterCts = precedingRts && precedingRts->getProtectedFrame() == packet && receiveStep &&
@@ -2788,13 +2790,13 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             protectedData->getAckPolicy() == BLOCK_ACK &&
             (rtsStep || dataAfterCts);
         Packet *retainedPacket = packet;
-        auto retainedModeTag = scopedSingle || basicContinuation || basicOpening || zeroLimitFragment ?
+        auto retainedModeTag = scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitFragment ?
             retainedPacket->findTag<Ieee80211ModeReq>() : nullptr;
         auto retainedMode = retainedModeTag ? retainedModeTag->getMode() : nullptr;
         auto compressedBar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(header);
         auto mode = preparedStep ? (rtsStep ? prepared->rtsMode : prepared->dataMode) :
             compressedBar ? rateSelection->computeCompressedBlockAckReqMode(packet, compressedBar, context->getNumSteps() == 1) :
-            dataAfterCts && (scopedSingle || basicContinuation || basicOpening || zeroLimitBasicProtection) ? packet->getTag<Ieee80211ModeReq>()->getMode() :
+            dataAfterCts && (scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitBasicProtection) ? packet->getTag<Ieee80211ModeReq>()->getMode() :
             rateSelection->computeMode(packet, header, txop);
         if (!zeroLimitBasicProtection || rtsStep)
             setFrameMode(packet, header, mode);
@@ -2835,7 +2837,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         simtime_t responseDuration = SIMTIME_ZERO;
         simtime_t nextFrameDuration = SIMTIME_ZERO;
         simtime_t cost = SIMTIME_ZERO;
-        if (scopedSingle || basicContinuation || basicOpening || zeroLimitFragment) {
+        if (scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitFragment) {
             cost = mode->getDuration(packet->getDataLength());
             auto sifs = modeSet->getSifsTime();
             if (auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(header)) {
@@ -2867,6 +2869,11 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             bool checkContinuation = basicContinuation || (!dataAfterCts && context->getNumSteps() > 1);
             bool insufficientContinuationTime = checkContinuation && (cost >= rx->getTxnavRemaining() ||
                 (zeroLimit ? !fragmentContinuation : ifs + cost > txop->getRemaining()));
+            // Recheck the remaining part of an admitted continuation after CTS. Propagation
+            // can consume time beyond the nominal RTS/CTS estimate. The opening exchange
+            // retains the existing model's initial-frame allowance.
+            bool insufficientTimeAfterCts = scopedMultiple && dataAfterCts && context->getNumSteps() > 3 &&
+                ifs + cost > txop->getRemaining();
             // IEEE Std 802.11-2024, 9.2.5.2(b)(2): subtract the leading SIFS and DATA PPDU
             // from the established reservation before checking the advertised ACK coverage.
             bool insufficientAckReservation = fragmentContinuation && !singleProtection &&
@@ -2874,7 +2881,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     sifs + responseDuration;
             bool oversizedFreshOpening = basicOpening && ifs + cost > txop->getRemaining() &&
                 channelOwner->getAckHandler()->getQoSDataAckStatus(protectedData) == QosAckHandler::Status::FRAME_NOT_YET_TRANSMITTED;
-            if (insufficientContinuationTime || insufficientAckReservation || oversizedFreshOpening) {
+            if (insufficientContinuationTime || insufficientTimeAfterCts || insufficientAckReservation || oversizedFreshOpening) {
                 if (retainedModeTag)
                     retainedPacket->addTagIfAbsent<Ieee80211ModeReq>()->setMode(retainedMode);
                 else
