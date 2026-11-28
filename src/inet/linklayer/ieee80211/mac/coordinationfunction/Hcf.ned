@@ -37,6 +37,7 @@ module Hcf extends Module like IHcf
         double zeroLimitBasicBlockAckAirtimeBound @unit(s) = default(0s); // Basic Block Ack reply PPDU airtime bound for zero-limit multiple protection. Zero uses the longest reply in the local mode set.
         double zeroLimitFragmentRoundTripTime @unit(s) = default(0s); // Propagation allowance per response in a multiple-protection fragment burst.
         double multipleProtectionResponseAirtimeBound @unit(s) = default(0s); // Upper bound on each ACK or CTS PPDU from any peer, including PHY overhead. Zero uses the longest response in the local mode set.
+        double multipleProtectionResponseRoundTripTimeBound @unit(s) = default(0s); // Bound on outbound plus return propagation for each ACK or CTS in positive-limit multiple protection with Block Ack disabled. Zero assumes nominal timing.
 
         string rxModule;
         string txModule;
