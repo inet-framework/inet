@@ -1729,6 +1729,74 @@ C17 moves `tcp_stresstest_msgq_1` again.
 - The protocol job of master passed, in about 68 minutes, where it took 26 to 38 minutes before. All other workflows
   of the full run passed, so the two stress tests are the only failures.
 - Master is red, so the repair lands through a pull request with the bypass (PR-LAND-BYPASS), with this plan commit.
+- The maintainer allowed the bypass ("yes"). The pull request [#1509](https://github.com/inet-framework/inet/pull/1509)
+  passed its other 25 checks, and "Rebase and merge" with the bypass made the plan commit `09c7539723`, the repair
+  `a07a1cbffc` and the plan commit `3139b4b2de` on master. The full run of master `3139b4b2de` passed, and `Master
+  green` was green again on 2026-11-28.
+
+#### R18: a random stream for each client of `shutdownrestart` (BD-36), prepared 2026-11-28
+
+The maintainer asked to continue with several independent defects ("continue fixing defects, you can go on with
+multiple independent ones"). Background agents prepare R11, R12 and R13 in worktrees of their own; the assistant
+prepares R18.
+
+**Re-check.** On master `3139b4b2de`, `examples/inet/shutdownrestart/omnetpp.ini` maps no random stream: the two client
+applications of each configuration, and all other modules, draw from rng-0.
+
+**The fault, shown again.** R10 is the change of the timing that the check of the plan asks for ("the experiment of
+step 52 again"). Runs of `TCP` in the image of the CI before and after C17 of R10 (`runs/r18-experiment.sh` and
+`runs/r18/` of the folder of D10), with the streams of the ini file and with one stream for each client:
+
+| scenario | streams of the ini file, before → after R10 | one stream for each client, before → after R10 |
+| --- | --- | --- |
+| `scenario_node` | server receives 191 → 240 bytes; client 0 sends 24 → 141 keystrokes, client 1 167 → 99 | server 221 → 221; clients 163 and 58 → the same |
+| `scenario_app` | no change (server 304) | no change (server 229) |
+| `scenario_iface` | no change (server 129) | no change (server 267) |
+
+So with a stream for each client, the change of R10 moves no value of the applications; with the shared stream, it
+changes the course of the sessions.
+
+**The design (preview `54bd8c1973` on the branch `preview/r18`, which does not land).** In `[General]`:
+`num-rngs = 3`, `**.cli[0].app[*].rng-0 = 1` and `**.cli[1].app[*].rng-0 = 2`, with a comment. `[General]` reaches
+each configuration: `TelnetApp` of `TCP`, `TcpBasicClientApp` of `TcpLwip` and `PingApp` of `Ping` draw random
+numbers; the UDP applications of the example draw none.
+
+**What the preview moves** (image of the CI, `runs/r18-preview/`, only `examples/inet/shutdownrestart`): 9 of its 18
+fingerprint runs and 3 of its 6 statistical tests.
+
+| fingerprint run | `tplx` | `~tNl` | `~tND` |
+| --- | --- | --- | --- |
+| `Ping` run 0 | `b920-b920` → `4936-2262` | `861e-668f` → `ccf1-f5bb` | `32af-cfa9` → `6f93-62df` |
+| `Ping` run 1 | `9956-8910` → `c304-00f2` | `152e-6a75` → `76ed-059e` | `f3f3-1c1f` → `17bb-a268` |
+| `Ping` run 2 | `823c-70da` → `0e8e-ee12` | `0c57-061a` → `b9e7-a489` | `8756-2838` → `f936-2782` |
+| `TCP` run 0 | `daad-a58a` → `95b0-774c` | `c50a-cf39` → `0136-85cf` | `cd31-308a` → `b1b4-5030` |
+| `TCP` run 1 | `61be-6b14` → `d714-7c36` | `14eb-d9c9` → `c3b2-7f6f` | same |
+| `TCP` run 2 | `b571-8944` → `a87e-5523` | `fd11-954a` → `5468-ef0c` | same |
+| `TcpLwip` run 0 | `8ae1-b60d` → `352d-8bc4` | `c393-4591` → `59ff-e9e4` | `fd84-01fe` → `0778-9548` |
+| `TcpLwip` run 1 | `bbdf-fe86` → `3606-6e9e` | same | same |
+| `TcpLwip` run 2 | `cd3e-3242` → `fefe-b588` | same | same |
+
+The statistical tests of `Ping` (215 of 4703 values), `TCP` (2546 of 4733; 432 only stored, 23 only new) and
+`TcpLwip` (2304 of 5179; 358 only stored, 87 only new) move; those of `UDP_Basic_Echo`, `UDP_Burst_Sink` and
+`UDP_VideoStream` do not.
+
+**The same fault elsewhere.** R10 found it in `examples/inet/nclients` and `examples/ipv6/nclients`: their four
+`TelnetApp` clients share rng-0 too (§6.3, R10). The defect list has no entry for them.
+
+**Design questions for gate A.**
+
+1. *The scope in `shutdownrestart`.* (a) `[General]`, each client application of each configuration (recommended: the
+   fault is the same in `TcpLwip` and `Ping`, and one re-record covers all). (b) Only `[Config TCP_common]`, the
+   `TelnetApp` clients that the entry names; then `Ping` and `TcpLwip` keep the fault and their values.
+2. *`nclients`.* (a) A new entry for `examples/inet/nclients` and `examples/ipv6/nclients`, repaired later in a change of
+   its own (recommended: R18 stays the size that the plan approved). (b) Repair them in R18 too.
+
+**Commit** (with the recommended answers): **C18: `examples: fix: each client application of shutdownrestart draws
+from its own random stream`** (BD-36), `examples/inet/shutdownrestart/omnetpp.ini`. No protocol test: the change is an
+ini file of an example. Its check is the experiment above.
+
+**Expected baselines.** The 9 fingerprint runs and the 3 statistical tests above; their re-record needs the approval of
+the exact values.
 
 ## 7. Verification
 
