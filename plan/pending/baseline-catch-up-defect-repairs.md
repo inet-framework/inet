@@ -1798,6 +1798,67 @@ ini file of an example. Its check is the experiment above.
 **Expected baselines.** The 9 fingerprint runs and the 3 statistical tests above; their re-record needs the approval of
 the exact values.
 
+#### R13: one recorder for each QUIC signal name (BD-41), prepared 2026-11-29
+
+A background agent prepared R13 in a worktree of its own (`inet-cpp-r13`, at master `3139b4b2de`), and the assistant
+checked its work. Its report is `runs/r13/prepare-report.md` of the folder of D10.
+
+**Re-check.** `Statistics::createStatisticEntry()` still calls `getEnvir()->addResultRecorders()` at each call, and
+`Dplpmtud::initPmtuValidator()` makes a new `PmtuValidator` at each entry into the state COMPLETE, whose constructor
+asks for its three entries again. The other callers of `createStatisticEntry()` run once for each object, with a postfix
+of their own, so BD-41 has this one cause. A debug run of `DecreasingPmtuWithoutPtb` equals its stored result row by
+row, and writes two vectors of each of the names `pmtuValidatorNumberOfLostPackets_cid=0_pid=0`,
+`pmtuValidatorTimeBetweenLostPackets_cid=0_pid=0` and `pmtuValidatorPersistentCongestions_cid=0_pid=0`: the first holds
+the samples (1, 0 and 1), the second none. Of the 24 stored QUIC configurations, 4 have the duplicates:
+`DecreasingPmtu`, `DecreasingPmtuWithoutPtb`, `IncreasingPmtu` and `IncreasingPmtuWithoutPtb`, the configurations that
+complete the search twice; only `DecreasingPmtuWithoutPtb` has samples in them.
+
+**The fault, shown.** `tests/module/QuicUniqueVectorNames_1.test` runs the network and the configuration of
+`DecreasingPmtuWithoutPtb` (same event count and network hash as the example) and counts the vectors of each name in
+the `.vec` file. It fails on master with two vectors of each of the three names, and passes with the repair.
+
+**The design (preview `53e7f393c9` on the branch `preview/r13`, which does not land).** `Statistics` keeps the set of
+the signals that have their result recorders, and `createStatisticEntry()` adds the recorders only for a new signal: 6
+lines in `Statistics.h` and `Statistics.cc`, and a release note. A probe shows that the single vector holds what the
+first vector holds today; the second vector only repeated its tail.
+
+- In debug mode, the 3 QUIC module tests pass with the repair (the new one fails on master), and the 11 QUIC protocol
+  tests give the same result before and after (10 PASS, 1 marked failure).
+- In the image of the CI (`runs/r13-preview/`, only `examples/quic` and `showcases/quic`): the 43 stored fingerprint
+  runs pass, so no fingerprint moves. Of the 24 statistical tests, 23 pass and `DecreasingPmtuWithoutPtb` fails (10
+  different, 6 only new): the comparison pairs the rows of the duplicate vectors crosswise, as the entry says. Locally,
+  each of the 4 files loses its 27 rows of the duplicate vectors (3 vectors of 9 fields), and no other row changes.
+
+**Two findings outside BD-41.**
+
+- Three callers keep their signal in a `static` local, so the recorders exist once for each process, not for each
+  connection: `Connection.cc:398` (`totalRcvAppData`, also with a `static` byte counter), `ReliabilityManager.cc:144`
+  (`latestRtt`) and `ReliabilityManager.cc:508` (`persistentCongestionPeriod`). In `examples/quic/multiserver`
+  `oneclienthost_reconnect`, the vector `latestRtt_cid=0` of the client also holds the samples of connection 1, and the
+  server records no `latestRtt` vector.
+- The statistical comparison of `opp_repl` (`github_ci` `93ee86dbe7`, `opp_repl/common/util.py:824`) merges the rows
+  with `how='outer'` on keys without an occurrence number, as the old INET tool did. With one unrelated changed row in
+  the stored `DecreasingPmtuWithoutPtb`, it reported 21 differences, 20 of them false pairs; with an occurrence column
+  in the key, 1. The `statistics` repository has 702 `.sca` files with a duplicated key, mostly of TSN and measurement
+  showcases, which are not QUIC.
+
+**Design questions for gate A.**
+
+1. *The repair.* (a) `Statistics` adds the recorders once for each signal (recommended: 6 lines, it covers each caller).
+   (b) One `PmtuValidator` that the search resets (about 25 lines in four files).
+2. *The re-record.* The 4 files lose their duplicate rows. Re-record all 4 (recommended), or only
+   `DecreasingPmtuWithoutPtb`, the one that the comparison sees, if the update tool writes no file whose test passes.
+3. *The `static` signals.* A new entry, repaired later (recommended: its repair adds vectors and moves other QUIC
+   baselines).
+4. *opp_repl.* A note to its maintainers about the occurrence column (recommended), not a change in this plan.
+
+**Commit** (with the recommended answers): **C(R13): `quic: fix: a statistic entry adds its result recorders once for
+each signal name`** (BD-41), `Statistics.h`, `Statistics.cc`, the module test and the release note
+`doc/whatsnew/fixes/quic-statistic-recorded-once.txt`. No protocol test and no reviewer document: the commit changes no
+protocol behavior.
+
+**Expected baselines.** The statistics of the 4 `dplpmtud` configurations above; no fingerprint.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
