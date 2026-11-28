@@ -97,9 +97,9 @@ Verification: compile both modes; use the **pinned-base versions** of `M(Ieee802
 
 ### C02
 
-Subject: `icmpv6: fix: compute checksums with final IPv6 addresses and bound error size`. Source: `00b1253950`. Dependency: C01. Owner: `Icmpv6` checksum hook/error construction. The original gap computes without the final pseudoheader and budgets an error without the outer IPv6 header. Preserve final-address checksum completion, extension-header offset handling, the local-indication bypass and the 1280-byte complete-error bound.
+Subject: `icmpv6: fix: include the IPv6 header in the error quote budget`. Source: the quote-size fix from `00b1253950`. Dependency: C01. Upstream's `8c133b1662` already computes and checks the ICMPv6 pseudoheader after IPv6 address selection and supplies the local and raw-dissection handling. Keep that implementation. Reserve the outer IPv6 header when `Icmpv6` constructs an error to cap the complete packet at 1280 bytes.
 
-Port `U(Icmpv6PseudoHeader)` and `M(Icmpv6LocalChecksum|Icmpv6ExtensionChecksum)`. Add proposed `tests/protocol/ipv6/Ipv6ComputedIcmp.test` and `computed-icmp.md`, derived from the existing `Rfc4443PacketTooBig.test` hostA–router–hostB network. With computed checksums and seed 0, send ordinary Echo traffic plus a 1500-byte original across an egress MTU 1280 link. Independently recompute the received Echo/PTB pseudoheader checksums using final addresses; require no oversized/fragmented error, correct advertised MTU and a bounded matching quote. Existing module vectors separately cover extension and local-indication branches; this protocol case must observe actual IPv6/MAC output. Compare the same new fixture on the parent; old source establishes the gap, while its exact runtime outcome remains unexecuted. Use the original protocol suite's existing topology/configurator/support library; no optional LoWPAN dependency is permitted.
+Carry forward `tests/protocol/ipv6/Ipv6ComputedIcmp.test` and its reviewer document. With computed checksums and seed 0, send Echo traffic and a 1500-byte UDP packet across an egress link with a 1280-byte MTU. Check the Echo request and reply as preservation controls. Check the Packet Too Big message on the wire, including its checksum, advertised MTU, and the length and bytes of its quote. Use the same fixture on both revisions.
 
 ### C03
 
