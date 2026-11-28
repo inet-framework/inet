@@ -172,14 +172,14 @@ void Aodv::processPacket(Packet *packet)
         case RREQ:
         case RREQ_IPv6:
             checkIpVersionAndPacketTypeCompatibility(packetType);
-            handleRREQ(CHK(dynamicPtrCast<Rreq>(aodvPacket->dupShared())), sourceAddr, arrivalPacketTTL);
+            handleLegacyRREQ(CHK(dynamicPtrCast<Rreq>(aodvPacket->dupShared())), sourceAddr, arrivalPacketTTL);
             delete packet;
             return;
 
         case RREP:
         case RREP_IPv6:
             checkIpVersionAndPacketTypeCompatibility(packetType);
-            handleRREP(CHK(dynamicPtrCast<Rrep>(aodvPacket->dupShared())), sourceAddr);
+            handleLegacyRREP(CHK(dynamicPtrCast<Rrep>(aodvPacket->dupShared())), sourceAddr);
             delete packet;
             return;
 
@@ -610,7 +610,7 @@ const Ptr<Rrep> Aodv::createGratuitousRREP(const Ptr<Rreq>& rreq, IRoute *origin
     return grrep;
 }
 
-void Aodv::handleRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr)
+void Aodv::handleLegacyRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr)
 {
     // 6.7. Receiving and Forwarding Route Replies
 
@@ -778,7 +778,107 @@ void Aodv::handleRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr)
     }
 }
 
-void Aodv::updateRoutingTable(IRoute *route, const L3Address& nextHop, unsigned int hopCount, bool hasValidDestNum, unsigned int destSeqNum, bool isActive, simtime_t lifeTime)
+void Aodv::handleRREP(const Ptr<Rrep>& rrep, const L3Address& sourceAddr)
+{
+    if (rrep->getOriginatorAddr().isUnspecified()) {
+        if (rrep->getDestAddr() == sourceAddr)
+            handleHelloMessage(rrep);
+        return;
+    }
+
+    // RFC 3561 section 6.7. An aliased previous hop must not preempt reply selection.
+    if (sourceAddr != rrep->getDestAddr())
+        refreshNeighbor(sourceAddr);
+    IRoute *destRoute = findExactRoute(rrep->getDestAddr());
+    expireRouteIfDue(destRoute);
+    auto data = destRoute ? check_and_cast<AodvRouteData *>(destRoute->getProtocolData()) : nullptr;
+    uint32_t sequence = rrep->getDestSeqNum();
+    unsigned int hops = unsigned(rrep->getHopCount()) + 1;
+    bool accepted = rrep->getLifeTime() > SIMTIME_ZERO && hops <= 255 &&
+        (!data || !data->hasValidDestNum() || AodvSequence::isNewer(sequence, data->getDestSeqNum()) ||
+         (sequence == data->getDestSeqNum() && (!data->isActive() || hops < unsigned(destRoute->getMetric()))));
+    if (!accepted)
+        return;
+
+    rrep->setHopCount(hops);
+    if (destRoute)
+        updateRoutingTable(destRoute, sourceAddr, hops, true, sequence, true, simTime() + rrep->getLifeTime());
+    else
+        destRoute = createRoute(rrep->getDestAddr(), sourceAddr, hops, true, sequence, true,
+                simTime() + rrep->getLifeTime());
+    data = check_and_cast<AodvRouteData *>(destRoute->getProtocolData());
+
+    if (getSelfIPAddress() == rrep->getOriginatorAddr()) {
+        if (!gatewayAddress.isUnspecified() && rrep->getDestAddr() == gatewayAddress) {
+            if (!defaultGatewayRoute)
+                createDefaultGatewayRoute();
+            updateGatewayRoute();
+        }
+        if (hasOngoingRouteDiscovery(rrep->getDestAddr()))
+            completeRouteDiscovery(rrep->getDestAddr());
+        return;
+    }
+
+    auto reverse = findExactRoute(rrep->getOriginatorAddr());
+    expireRouteIfDue(reverse);
+    auto reverseData = reverse ? check_and_cast<AodvRouteData *>(reverse->getProtocolData()) : nullptr;
+    if (!reverseData || !reverseData->isActive())
+        return;
+    updateValidRouteLifeTime(rrep->getOriginatorAddr(), simTime() + activeRouteTimeout);
+    if (simTime() > rebootTime + deletePeriod || rebootTime == 0) {
+        if (rrep->getAckRequiredFlag()) {
+            sendRREPACK(createRREPACK(), sourceAddr);
+            rrep->setAckRequiredFlag(false);
+        }
+        auto nextHop = reverse->getNextHopAsGeneric();
+        data->addPrecursor(nextHop);
+        if (auto neighbor = findExactRoute(destRoute->getNextHopAsGeneric()))
+            check_and_cast<AodvRouteData *>(neighbor->getProtocolData())->addPrecursor(nextHop);
+        forwardRREP(rrep, nextHop, 100);
+    }
+}
+
+IRoute *Aodv::findExactRoute(const L3Address& destination) const
+{
+    for (int i = 0; i < routingTable->getNumRoutes(); i++) {
+        auto route = routingTable->getRoute(i);
+        if (route->getSource() == this && route->getDestinationAsGeneric() == destination &&
+                route->getPrefixLength() == addressType->getMaxPrefixLength())
+            return route;
+    }
+    return nullptr;
+}
+
+void Aodv::expireRouteIfDue(IRoute *route)
+{
+    if (!route)
+        return;
+    auto data = check_and_cast<AodvRouteData *>(route->getProtocolData());
+    if (data->isActive() && data->getLifeTime() <= simTime()) {
+        // RFC 3561 section 6.11. Idle expiry preserves sequence knowledge.
+        data->setIsActive(false);
+        data->setLifeTime(simTime() + deletePeriod);
+        scheduleExpungeRoutes();
+    }
+}
+
+void Aodv::refreshNeighbor(const L3Address& sender)
+{
+    auto route = findExactRoute(sender);
+    expireRouteIfDue(route);
+    if (!route)
+        createRoute(sender, sender, 1, false, 0, true, simTime() + activeRouteTimeout);
+    else {
+        auto data = check_and_cast<AodvRouteData *>(route->getProtocolData());
+        auto lifetime = simTime() + activeRouteTimeout;
+        if (data->isActive())
+            lifetime = std::max(lifetime, data->getLifeTime());
+        // The previous hop's sequence is unrelated to the advertised destination.
+        updateRoutingTable(route, sender, 1, data->hasValidDestNum(), data->getDestSeqNum(), true, lifetime);
+    }
+}
+
+void Aodv::updateRoutingTable(IRoute *route, const L3Address& nextHop, unsigned int hopCount, bool hasValidDestNum, uint32_t destSeqNum, bool isActive, simtime_t lifeTime)
 {
     EV_DETAIL << "Updating existing route: " << route << endl;
 
@@ -842,7 +942,7 @@ void Aodv::socketClosed(UdpSocket *socket)
         startActiveOperationExtraTimeOrFinish(par("stopOperationExtraTime"));
 }
 
-void Aodv::handleRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsigned int timeToLive)
+void Aodv::handleLegacyRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsigned int timeToLive)
 {
     EV_INFO << "AODV Route Request arrived with source addr: " << sourceAddr << " originator addr: " << rreq->getOriginatorAddr()
             << " destination addr: " << rreq->getDestAddr() << endl;
@@ -1045,8 +1145,67 @@ void Aodv::handleRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsign
         EV_WARN << "Can't forward the RREQ because of its small (<= 1) TTL: " << timeToLive << " or the AODV reboot has not completed yet" << endl;
 }
 
+void Aodv::handleRREQ(const Ptr<Rreq>& rreq, const L3Address& sourceAddr, unsigned int timeToLive)
+{
+    if (containsKey(blacklist, sourceAddr))
+        return;
+    // RFC 3561 sections 6.2 and 6.5. Only the originator transition owns an aliased record.
+    if (sourceAddr != rreq->getOriginatorAddr())
+        refreshNeighbor(sourceAddr);
+    if (rreq->getOriginatorAddr() == getSelfIPAddress())
+        return;
+    RreqIdentifier identifier(rreq->getOriginatorAddr(), rreq->getRreqId());
+    auto previous = rreqsArrivalTime.find(identifier);
+    if (previous != rreqsArrivalTime.end() && simTime() - previous->second <= pathDiscoveryTime)
+        return;
+    rreqsArrivalTime[identifier] = simTime();
+    unsigned int hops = unsigned(rreq->getHopCount()) + 1;
+    if (hops > 255)
+        return;
+    rreq->setHopCount(hops);
+    IRoute *reverse = findExactRoute(rreq->getOriginatorAddr());
+    expireRouteIfDue(reverse);
+    auto reverseData = reverse ? check_and_cast<AodvRouteData *>(reverse->getProtocolData()) : nullptr;
+    uint32_t sequence = rreq->getOriginatorSeqNum();
+    simtime_t lifetime = std::max(simTime(), simTime() + 2 * netTraversalTime - 2 * hops * nodeTraversalTime);
+    if (!reverse)
+        reverse = createRoute(rreq->getOriginatorAddr(), sourceAddr, hops, true, sequence, true, lifetime);
+    else if (!reverseData->hasValidDestNum() || AodvSequence::isNewer(sequence, reverseData->getDestSeqNum()) ||
+            (sequence == reverseData->getDestSeqNum() && hops < unsigned(reverse->getMetric())))
+        updateRoutingTable(reverse, sourceAddr, hops, true, sequence, true, lifetime);
+
+    auto destination = findExactRoute(rreq->getDestAddr());
+    expireRouteIfDue(destination);
+    auto destinationData = destination ? check_and_cast<AodvRouteData *>(destination->getProtocolData()) : nullptr;
+    if (rreq->getDestAddr() == getSelfIPAddress()) {
+        sendRREP(createRREP(rreq, destination, reverse, sourceAddr), rreq->getOriginatorAddr(), 255);
+        return;
+    }
+    bool known = destinationData && destinationData->hasValidDestNum();
+    bool fresh = known && (rreq->getUnknownSeqNumFlag() ||
+        AodvSequence::isAtLeast(destinationData->getDestSeqNum(), rreq->getDestSeqNum()));
+    if (fresh && destinationData->isActive() && !rreq->getDestOnlyFlag() &&
+            !destination->getNextHopAsGeneric().isUnspecified() && destination->getNextHopAsGeneric() != sourceAddr)
+    {
+        sendRREP(createRREP(rreq, destination, reverse, sourceAddr), rreq->getOriginatorAddr(), 255);
+        if (rreq->getGratuitousRREPFlag())
+            sendGRREP(createGratuitousRREP(rreq, reverse), rreq->getDestAddr(), 100);
+        return;
+    }
+    if (timeToLive > 0 && (simTime() > rebootTime + deletePeriod || rebootTime == 0)) {
+        // RFC 3561 section 6.5. Unknown placeholders are not serial operands.
+        if (known) {
+            if (rreq->getUnknownSeqNumFlag() ||
+                    AodvSequence::isNewer(destinationData->getDestSeqNum(), rreq->getDestSeqNum()))
+                rreq->setDestSeqNum(destinationData->getDestSeqNum());
+            rreq->setUnknownSeqNumFlag(false);
+        }
+        forwardRREQ(rreq, timeToLive);
+    }
+}
+
 IRoute *Aodv::createRoute(const L3Address& destAddr, const L3Address& nextHop,
-        unsigned int hopCount, bool hasValidDestNum, unsigned int destSeqNum,
+        unsigned int hopCount, bool hasValidDestNum, uint32_t destSeqNum,
         bool isActive, simtime_t lifeTime)
 {
     // create a new route
