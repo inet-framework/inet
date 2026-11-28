@@ -56,7 +56,9 @@ SimulationProject(
                         # the workflow of the fingerprint jobs: a change of another workflow does not select them
                         "test_selection": {"ci_files": [r"^\.github/workflows/fingerprint-tests\.yml$"]}},
         "chart":       {"defaults": {"filter": "showcases", "mode": "release"},
-                        "baseline": {"repository": "inet-framework/media", "trailer": "Chart-Baseline", "folder": "media", "read_folder": "doc/media"}},
+                        "baseline": {"repository": "inet-framework/media", "trailer": "Chart-Baseline", "folder": "media", "read_folder": "doc/media"},
+                        # the workflows of the chart job and of its map
+                        "test_selection": {"ci_files": [r"^\.github/workflows/chart-(tests|test-map)\.yml$"]}},
         "validation":  {"runner": "inet.test.validation:run_validation_tests"},
         "unit":        {"defaults": {"test_folder": "tests/unit", "mode": "debug"}},
         "module":      {"defaults": {"test_folder": "tests/module", "mode": "debug"}},
