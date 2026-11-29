@@ -471,7 +471,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   from `~Tcp`, so R11 lands before R15. `TcpCubic` (`LinuxTcp`) and `TcpVegas` do not grow it. `DcTcp` with ECN counts
   the byte in `processEce()`. So the "4 cwnd rows" below come from step 17, before `f7ff78102b`: on master the case
   occurs in `tcpapp` with `TcpNewReno`, and no stored result moves. Gate A of R11 approved the repair on 2026-11-29.
-- **State (2026-11-29, later):** repaired by `5097235939` on the branch `topic/baseline-catch-up-defect-repairs`
+- **State (2026-11-29, later):** repaired by `a3d4064df9` on the branch `topic/baseline-catch-up-defect-repairs`
   (change R11), with the protocol tests `Rfc5681HandshakeAckNoWindowGrowth.test`, `...Tahoe.test` and
   `...Westwood.test` and the reviewer document `tests/protocol/tcp/handshake-ack-no-window-growth.md`. The ACK that
   completes the handshake in SYN_RCVD no longer reaches the congestion control, with or without data, except for the
@@ -1177,7 +1177,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-36: `examples/inet/shutdownrestart` maps no random stream
 
-- **State (2026-11-29):** repaired by `632c010ba3` on the branch `topic/baseline-catch-up-defect-repairs` (change R18
+- **State (2026-11-29):** repaired by `6a74edfc82` on the branch `topic/baseline-catch-up-defect-repairs` (change R18
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)): `[General]` sets `num-rngs = 3` and
   gives the application of each client a stream of its own. With it, neither a change of the timing (R10) nor a change
   of the draws of one client changes the values of the other client. It moves 9 fingerprint runs and the statistics of
