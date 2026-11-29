@@ -50,5 +50,5 @@ So the series adds a rule, `TR-EXPECT-NO-LINE`, and a gate that keeps it true. N
 ## Steps
 
 1. [x] C1, the plan.
-2. [ ] C2, the rule and the gate.
+2. [x] C2, the rule and the gate. On `master` (a3947d6101) the gate reads 2351 `.test` files with 4840 checked sections in 0.3 s and finds no violation.
 3. [ ] C3, the gate in the pull-request audit.
