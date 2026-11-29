@@ -463,6 +463,12 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-15: the ACK of the SYN-ACK grows cwnd on the passive side
 
 - **State (2026-11-24):** open on master `d8a58564ee`. A pure ACK of the SYN-ACK does not reach the algorithm (`TcpConnectionRcvSegment.cc:1858` skips it in SYN_RCVD), so the fault occurs only when the ACK of the SYN-ACK carries data (`:750-756`). Change R11 of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) repairs it.
+- **State (2026-11-29):** the re-check of R11 found that the effect of the 1 byte depends on the flavour on master.
+  `TcpTahoe` and `TcpWestwood` grow cwnd by one SMSS at that ACK. `TcpNewReno`, `TcpReno` and `DcTcp` do not grow it,
+  only because the cwnd-limited check of slow start (`f7ff78102b`, BD-18) holds the byte back; R15 removes that check
+  from `~Tcp`, so R11 lands before R15. `TcpCubic` (`LinuxTcp`) and `TcpVegas` do not grow it. `DcTcp` with ECN counts
+  the byte in `processEce()`. So the "4 cwnd rows" below come from step 17, before `f7ff78102b`: on master the case
+  occurs in `tcpapp` with `TcpNewReno`, and no stored result moves. Gate A of R11 approved the repair on 2026-11-29.
 - **Place:** `TcpClassicAlgorithmBase::established()` and `receivedAckForUnackedData()`. From `a653d3bfbc` (step 17);
   the form with one MSS is older than G.
 - **Fault:** `established()` sets cwnd to the initial window. Then the same ACK reaches `receivedAckForUnackedData()`
