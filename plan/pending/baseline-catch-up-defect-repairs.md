@@ -1950,7 +1950,11 @@ initial window; this is from the memory of the agent, as no Linux source is on t
 3. *The three tests.* Keep all three (recommended): the test of the default flavour is the guard that R15 needs.
 4. *The order and the entry.* R11 lands before R15, and the entry BD-15 gets the table above (recommended).
 
-**Commit** (with the recommended answers): **C(R11): `tcp: fix: the ACK of the SYN-ACK that carries data does not grow
+**Gate A (2026-11-29).** The maintainer accepted the four recommendations ("all 4 is agreed"). The entry BD-15 of
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md) has the table. The commit is C19. A web agent reads the
+Linux source to check the statement about Linux in the reviewer document.
+
+**Commit** (with the recommended answers): **C19: `tcp: fix: the ACK of the SYN-ACK that carries data does not grow
 cwnd (RFC 5681)`** (BD-15), `TcpConnectionRcvSegment.cc`, the three tests, the reviewer document
 `tests/protocol/tcp/handshake-ack-no-window-growth.md` and the release note
 `doc/whatsnew/fixes/tcp-handshake-ack-no-window-growth.txt`.
