@@ -1,0 +1,79 @@
+%description:
+
+In this test, packets are produced periodically by an active packet source (ActivePacketSource)
+and pushed into a compound queue (RedDropperQueue). The input gate of the compound queue is
+connected straight to its first submodule (the RED dropper), and the source pushes through the
+compound queue, so pushPacket() of the compound queue runs for each packet. The packets are
+collected periodically by an active packet sink (ActivePacketSink) that pulls them from the
+compound queue.
+
+The test checks that the compound queue counts each packet that enters one time: the queue
+length is the number of the packets that entered minus the number of the packets that left.
+
+%file: test.ned
+
+import inet.queueing.queue.RedDropperQueue;
+import inet.queueing.sink.ActivePacketSink;
+import inet.queueing.source.ActivePacketSource;
+
+network TestCompoundQueueFedByPushes
+{
+    submodules:
+        producer: ActivePacketSource {
+            @display("p=100,100");
+        }
+        queue: RedDropperQueue {
+            @display("p=200,100");
+        }
+        collector: ActivePacketSink {
+            @display("p=300,100");
+        }
+    connections allowunconnected:
+        producer.out --> queue.in;
+        queue.out --> collector.in;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TestCompoundQueueFedByPushes
+sim-time-limit = 5.5s
+cmdenv-event-banners = false
+cmdenv-log-prefix = "At %ts %N: "
+**.vector-recording = false
+*.producer.packetLength = 8B
+*.producer.productionInterval = 1s
+*.collector.collectionInterval = 2s
+
+%# remove formatting
+%subst: /\x1B\[[0-9;]*m//
+
+%subst: /\nRunning simulation\.\.\.\n//
+%# remove method call lines added in OMNeT++ 6.4
+%subst: /^At \S+ \S+: Method call [^\n]*\n//m
+
+%#--------------------------------------------------------------------------------------------------------------
+%# the six packets are pushed into the compound queue, and three of them leave
+%contains-regex: stdout
+At 0s producer: Producing packet, .*?producer-0.*?
+At 0s queue: Pushing packet, .*?producer-0.*?
+At 0s red: Passing through packet, .*?producer-0.*?
+At 0s fifo: Pushing packet, .*?producer-0.*?
+At 0s fifo: Pulling packet, .*?producer-0.*?
+At 0s collector: Collecting packet, .*?producer-0.*?
+
+%#--------------------------------------------------------------------------------------------------------------
+%# the queue length is the number of the packets that entered minus the number of the packets that left
+%postrun-command: gawk '$1 == "scalar" && $2 == "TestCompoundQueueFedByPushes.queue" { v[$3] = $4 } END { printf "incomingPackets=%d outgoingPackets=%d\n", v["incomingPackets:count"], v["outgoingPackets:count"]; printf "queueLength=%d queueBitLength=%d\n", v["queueLength:last"], v["queueBitLength:last"]; printf "incomingPacketsAreProduced=%s\n", (v["incomingPackets:count"] == 6) ? "YES" : "NO"; printf "queueLengthIsIncomingMinusOutgoing=%s\n", (v["queueLength:last"] == v["incomingPackets:count"] - v["outgoingPackets:count"]) ? "YES" : "NO"; printf "queueBitLengthIsIncomingMinusOutgoing=%s\n", (v["queueBitLength:last"] == v["incomingPacketLengths:sum"] - v["outgoingPacketLengths:sum"]) ? "YES" : "NO"; printf "queueLengthIsNotNegative=%s\n", (v["queueLength:last"] >= 0 && v["queueLength:max"] >= 0) ? "YES" : "NO" }' results/*.sca > verdict.out
+%contains: verdict.out
+incomingPackets=6 outgoingPackets=3
+queueLength=3 queueBitLength=192
+incomingPacketsAreProduced=YES
+queueLengthIsIncomingMinusOutgoing=YES
+queueBitLengthIsIncomingMinusOutgoing=YES
+queueLengthIsNotNegative=YES
+
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object:

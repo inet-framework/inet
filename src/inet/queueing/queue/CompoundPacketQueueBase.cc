@@ -14,6 +14,20 @@ namespace queueing {
 
 Define_Module(CompoundPacketQueueBase);
 
+bool CompoundPacketQueueBase::InputGate::deliver(cMessage *message, const SendOptions& options, simtime_t time)
+{
+    if (queue->inputGate == this) {
+        if (auto packet = dynamic_cast<Packet *>(message))
+            queue->handlePacketArrived(packet);
+    }
+    return cGate::deliver(message, options, time);
+}
+
+cGate *CompoundPacketQueueBase::createGateObject(cGate::Type type)
+{
+    return type == cGate::INPUT ? new InputGate(this) : PacketQueueBase::createGateObject(type);
+}
+
 void CompoundPacketQueueBase::initialize(int stage)
 {
     PacketQueueBase::initialize(stage);
@@ -67,6 +81,15 @@ void CompoundPacketQueueBase::pushPacket(Packet *packet, const cGate *gate)
         }
     }
     ASSERT(!isOverloaded());
+    cNamedObject packetPushEndedDetails("atomicOperationEnded");
+    emit(packetPushEndedSignal, nullptr, &packetPushEndedDetails);
+}
+
+void CompoundPacketQueueBase::handlePacketArrived(Packet *packet)
+{
+    Enter_Method_Silent("handlePacketArrived");
+    cNamedObject packetPushStartedDetails("atomicOperationStarted");
+    emit(packetPushStartedSignal, packet, &packetPushStartedDetails);
     cNamedObject packetPushEndedDetails("atomicOperationEnded");
     emit(packetPushEndedSignal, nullptr, &packetPushEndedDetails);
 }
