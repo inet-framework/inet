@@ -1795,6 +1795,21 @@ The statistical tests of `Ping` (215 of 4703 values), `TCP` (2546 of 4733; 432 o
 recommendations"): the mapping goes into `[General]`, and `nclients` is the new entry BD-55 of
 [baseline-catch-up-defects.md](baseline-catch-up-defects.md), which a later change repairs.
 
+**A later start in place of the streams?** The maintainer asked: "for R18, perhaps it would be more realistic to use a
+start time to desync?" Runs of `TCP` in the image of the CI (`runs/r18-variant.sh`, `runs/r18/compare.py` and
+`compare-tweak.py`), with the shared stream and client 1 started 10 s later (`startTime = 10s + exponential(3s)`),
+against a stream for each client:
+
+| change | later start of client 1, shared stream | a stream for each client |
+| --- | --- | --- |
+| R10, before → after C17 | no value of the applications changes | no value changes |
+| client 0 only: `thinkTime` `truncnormal(1s,2s)` → `truncnormal(1.1s,2s)` | client 1 changes in each scenario: 211 → 259, 87 → 126, 175 → 231 keystrokes | client 1 does not change: 58, 128, 175 keystrokes |
+
+So a later start keeps the order of the draws when a change only shifts the time, but a change that alters the draws of
+one client still changes the random values of the other one. The streams make the clients independent by
+construction. The first run of the variants had a fault in its script: it read the commit after a `shift`, so both
+sides ran at master `3139b4b2de` and agreed for that reason; the table holds the runs of the corrected script.
+
 **Commit** (with the recommended answers): **C18: `examples: fix: each client application of shutdownrestart draws
 from its own random stream`** (BD-36), `examples/inet/shutdownrestart/omnetpp.ini`. No protocol test: the change is an
 ini file of an example. Its check is the experiment above.
