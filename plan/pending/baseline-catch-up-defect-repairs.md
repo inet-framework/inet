@@ -340,7 +340,7 @@ No sealed file changes. No consumer outside INET changes.
   moves 11 fingerprint runs and 9 statistical tests of Telnet examples. Test: with delayed ACKs, a segment of 1
   byte in an open window gets a delayed ACK, and a zero-window probe still gets its ACK at once.
   - `tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)`.
-- [x] **Step 11. R11: the SYN is no acknowledged data (BD-15).** Repaired as C19 `5097235939`; gate B approved on
+- [x] **Step 11. R11: the SYN is no acknowledged data (BD-15).** Repaired as C19 `a3d4064df9`; gate B approved on
   2026-11-29 (§6.3, R11). It moves no stored result, and it lands before R15 when the maintainer asks. First check §2.4
   with a run of `tcpapp`
   `BurstyTraffic`. Test: on the passive side, cwnd after the ACK of the SYN-ACK with data equals the initial window.
@@ -371,7 +371,7 @@ No sealed file changes. No consumer outside INET changes.
 - [ ] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
   - `tcp: fix: the sends of the RFC 6675 recovery record unacked`.
-- [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Repaired as C18 `632c010ba3`,
+- [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Repaired as C18 `6a74edfc82`,
   with the `statistics` commit `44d06bde86`; gate B approved on 2026-11-29 (§6.3, R18). It lands when the maintainer
   asks. The mapping covers each client application of the example, and BD-55 takes the same fault in `nclients`.
   Check: the experiment of step 52
@@ -1830,7 +1830,7 @@ the exact values.
 `inet.opp`), so the series was rebased first. In the image of the CI, at C18, with `statistics` at the head of its
 master `8f59814f` (`runs/record-baselines.sh`, `runs/r18-record/` of the folder of D10): the 9 fingerprint runs got
 exactly the values of the table, and the statistics of `Ping`, `TCP` and `TcpLwip` went into the commit `44d06bde86` of
-the branch `topic/baseline-catch-up-defect-repairs` of `statistics`. C18 is `632c010ba3`, with the store, the
+the branch `topic/baseline-catch-up-defect-repairs` of `statistics`. C18 is `632c010ba3` (`6a74edfc82` after the rebase onto `837e2876fa`), with the store, the
 `Baseline changes:` lines, the obligations `fingerprint statistical whatsnew` and the trailer `Statistical-Baseline:`.
 
 **The gates (2026-11-29)**, on the head `728877f8e4`:
@@ -1971,7 +1971,7 @@ cwnd (RFC 5681)`** (BD-15), `TcpConnectionRcvSegment.cc`, the three tests, the r
 
 **Expected baselines.** None.
 
-**C19 and its gates (2026-11-29).** C19 is `5097235939`, on master `a3947d6101` after C18; it carries the preview with
+**C19 and its gates (2026-11-29).** C19 is `5097235939` (`a3d4064df9` after the rebase onto `837e2876fa`), on master `a3947d6101` after C18; it carries the preview with
 the reviewer document corrected to name C19. In the image of the CI (`runs/r11-c19-module/`, `runs/r11-c19-protocol/`,
 `runs/r11-c19/`, `evidence/runs/5097235939/`): 387 TCP module tests pass, 387 of 388 TCP protocol tests pass (the one
 marked failure), all release fingerprints give 1846 PASS and 1 expected ERROR, and all statistical tests give 934 PASS
@@ -2046,7 +2046,7 @@ release note `doc/whatsnew/fixes/queueing-compound-queue-counts-arriving-packets
 
 **Expected baselines.** The 41 statistical tests above; no fingerprint.
 
-**What C20 moves (2026-11-29).** C20 is `cd4633dcc8`, on master `a3947d6101` after C18 and C19. In the image of the
+**What C20 moves (2026-11-29).** C20 is `cd4633dcc8`, on master `a3947d6101` after C18 and C19 (`835f18f00f` after the re-record below). In the image of the
 CI (`runs/r12-c20/`, `evidence/runs/cd4633dcc8/`): all release fingerprints pass (1846 PASS, 1 expected ERROR), and
 the same 41 statistical tests as with the preview move, 893 pass and 11 are skipped. In each, the rows of the compound
 queues change: the incoming counts, the incoming lengths and the queue length and bit length (last, max, time average),
@@ -2054,6 +2054,29 @@ and rows of the incoming lengths appear that a queue with 0 incoming packets did
 are `tutorials/bgp` `Step3` (1635 of 61202 values; 352 only new) and `Step7` (1544 of 46555; 288 only new); the
 smallest `netperfmeter` `TraceFile-Udp` (13 of 4349; 4 only new), where `queueLength:last` goes from -3443 to 0 and
 `incomingPackets:count` from 0 to 3443. The re-record of these values needs the approval of the maintainer.
+
+**The re-record (2026-11-29).** The maintainer approved the re-record of exactly these values ("yes, I approve").
+Master was at `837e2876fa` (documents, and the gate `check-source-lines.sh`, which passes on the series), so the series
+was rebased first: C18 is `6a74edfc82`, C19 `a3d4064df9`. In the image of the CI, at C20, with `statistics` at
+`44d06bde86` of R18 (`runs/record-baselines.sh` over all statistical tests, `runs/r12-record/` of the folder of D10):
+41 UPDATE, 893 KEEP and 11 expected SKIP, so the update wrote exactly the 41 approved tests, and no fingerprint
+changed. In `netperfmeter` `TraceFile-Udp`, `queueLength:last` is 0 and `incomingPackets:count` 3443. The statistics
+went into the commit `c8f363cc0f` of the branch `topic/baseline-catch-up-defect-repairs` of `statistics`, after
+`44d06bde86`. C20 is `835f18f00f`, with the obligations `statistical test whatsnew` and the trailer
+`Statistical-Baseline:`; it changes no fingerprint, so it has no `Baseline changes:` lines.
+
+**The gates (2026-11-29)**, on the head `a9a019c9d2`:
+
+- `check-baselines.sh` with the local clones and `check-baseline-attribution.sh plan` pass, and so does
+  `check-source-lines.sh`.
+- The attribution run in the job copy passes (`runs/r12-attribution/`): for C18 and for C20, the parent matches the
+  stored values, and the commit matches the new values (3 statistical tests and 9 fingerprint runs of C18, 41
+  statistical tests of C20).
+- All release fingerprints give 1846 PASS and 1 expected ERROR (`runs/r12-gate-after-record/`), and all statistical
+  tests give 934 PASS and 11 expected SKIP (`evidence/runs/a9a019c9d2/` of the job copy).
+- `check-pull-request.sh` has two expected violations: the `statistics` commits of R18 and R12 are not on GitHub yet.
+- The module tests of the code of C20 ran with the preview in the image of the CI (840 PASS; the other 7 fail at master
+  in that image too).
 
 ## 7. Verification
 
