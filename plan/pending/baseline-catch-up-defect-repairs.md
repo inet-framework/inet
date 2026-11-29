@@ -1951,8 +1951,13 @@ initial window; this is from the memory of the agent, as no Linux source is on t
 4. *The order and the entry.* R11 lands before R15, and the entry BD-15 gets the table above (recommended).
 
 **Gate A (2026-11-29).** The maintainer accepted the four recommendations ("all 4 is agreed"). The entry BD-15 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md) has the table. The commit is C19. A web agent reads the
-Linux source to check the statement about Linux in the reviewer document.
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md) has the table. The commit is C19. A web agent read the
+Linux source (`net/ipv4/tcp_input.c` and `tcp_minisocks.c` of the master of Linux, 2026-11-29) and confirmed the
+statement of the reviewer document for a passive open without TCP Fast Open: `tcp_create_openreq_child()` sets
+`snd_una = snt_isn + 1`, so in `tcp_rcv_state_process()` for `TCP_SYN_RECV` the call `tcp_ack()` takes the path
+`no_queue` (`prior_packets` is 0), which calls no `tcp_cong_control()`; then `tcp_init_transfer()` sets `snd_cwnd` to
+`tcp_init_cwnd()`, and only then `tcp_data_queue()` takes the data of the segment. The path of TCP Fast Open was not
+read.
 
 **Commit** (with the recommended answers): **C19: `tcp: fix: the ACK of the SYN-ACK that carries data does not grow
 cwnd (RFC 5681)`** (BD-15), `TcpConnectionRcvSegment.cc`, the three tests, the reviewer document
