@@ -301,7 +301,7 @@ A checked section of a `.test` file — `%contains`, `%not-contains`, `%equals`,
 
 A source line moves when a change above it adds or removes a line, also a comment. A test that checks the line then fails for a change that does nothing. The change-based test selection of opp_repl (`doc/test_map.md`) therefore selects no test for a change that only moves lines; a test that checks a source line breaks that assumption, and a pull request does not run it.
 
-*Enforced at T3 — [check-source-lines.sh](../enforcement/check-source-lines.sh), by hand; T2 — the check V4 of the nightly full run finds a test that the selection misses.*
+*Enforced at T3 — [check-source-lines.sh](../enforcement/check-source-lines.sh), a series gate of the pull-request CI; T2 — the check V4 of the nightly full run finds a test that the selection misses.*
 
 ## Determinism
 

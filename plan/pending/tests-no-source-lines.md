@@ -1,6 +1,6 @@
 # No source line numbers in the checks of opp tests
 
-**Status:** in progress. Written 2026-11-29 on `topic/tests-no-source-lines`, after the user approved the design of the opp_repl plan `test-selection.md` (phase 5, "R3 for the opp kinds").
+**Status:** done; C4 moves this file to `plan/done`. Written 2026-11-29 on `topic/tests-no-source-lines`, after the user approved the design of the opp_repl plan `test-selection.md` (phase 5, "R3 for the opp kinds").
 
 ## Goal
 
@@ -47,8 +47,18 @@ So the series adds a rule, `TR-EXPECT-NO-LINE`, and a gate that keeps it true. N
 - **Expected behavior:** `check-pull-request.sh` runs one more gate, and its report has one more row.
 - **Verification:** the regression tests; `check-pull-request.sh --base origin/master --head HEAD` over the series.
 
+### C4 — the plan to done
+
+- **Subject:** `plan: location: move the plan for no source line numbers in the checks of opp tests to done`
+- **Purpose:** the plan is complete. The move is its own commit, with no change of the file (PR-SPLIT-MOVE).
+- **Depends on:** C3.
+- **Component, files:** `plan/pending/tests-no-source-lines.md` to `plan/done/tests-no-source-lines.md`.
+- **Expected behavior:** none.
+- **Verification:** `check-pull-request.sh` over the series.
+
 ## Steps
 
 1. [x] C1, the plan.
 2. [x] C2, the rule and the gate. On `master` (a3947d6101) the gate reads 2351 `.test` files with 4840 checked sections in 0.3 s and finds no violation.
-3. [ ] C3, the gate in the pull-request audit.
+3. [x] C3, the gate in the pull-request audit. The guide `review-a-pull-request.md` also gets the gate `check-required-contexts.sh` in its list, which it did not name.
+4. [x] C4, the plan to done.
