@@ -1817,6 +1817,25 @@ ini file of an example. Its check is the experiment above.
 **Expected baselines.** The 9 fingerprint runs and the 3 statistical tests above; their re-record needs the approval of
 the exact values.
 
+**The re-record (2026-11-29).** The maintainer kept the streams and approved the re-record of exactly these values
+("yes, I approve R18"). Master was at `a3947d6101` (two CI commits and the test selection of the chart tests in
+`inet.opp`), so the series was rebased first. In the image of the CI, at C18, with `statistics` at the head of its
+master `8f59814f` (`runs/record-baselines.sh`, `runs/r18-record/` of the folder of D10): the 9 fingerprint runs got
+exactly the values of the table, and the statistics of `Ping`, `TCP` and `TcpLwip` went into the commit `44d06bde86` of
+the branch `topic/baseline-catch-up-defect-repairs` of `statistics`. C18 is `632c010ba3`, with the store, the
+`Baseline changes:` lines, the obligations `fingerprint statistical whatsnew` and the trailer `Statistical-Baseline:`.
+
+**The gates (2026-11-29)**, on the head `728877f8e4`:
+
+- `check-baselines.sh` with the local clones and `check-baseline-attribution.sh plan` pass. The first run of
+  `check-baselines.sh` failed because the local clone of `statistics` had not fetched since the landing of R9 and R10:
+  it took the step from `9c8912f0`. After a fetch it passes.
+- The attribution run in the job copy passes (`runs/r18-attribution/`): the parent of C18 matches the stored values of
+  the 3 statistical tests and the 9 fingerprint runs, and C18 matches the new values.
+- All release fingerprints give 1846 PASS and 1 expected ERROR (`runs/r18-gate-after-record/`), and all statistical
+  tests give 934 PASS and 11 expected SKIP (`evidence/runs/728877f8e4/` of the job copy).
+- `check-pull-request.sh` has the one expected violation: the `statistics` commit is not on GitHub yet.
+
 #### R13: one recorder for each QUIC signal name (BD-41), prepared 2026-11-29
 
 A background agent prepared R13 in a worktree of its own (`inet-cpp-r13`, at master `3139b4b2de`), and the assistant
