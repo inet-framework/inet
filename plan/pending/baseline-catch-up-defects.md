@@ -471,6 +471,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   from `~Tcp`, so R11 lands before R15. `TcpCubic` (`LinuxTcp`) and `TcpVegas` do not grow it. `DcTcp` with ECN counts
   the byte in `processEce()`. So the "4 cwnd rows" below come from step 17, before `f7ff78102b`: on master the case
   occurs in `tcpapp` with `TcpNewReno`, and no stored result moves. Gate A of R11 approved the repair on 2026-11-29.
+- **State (2026-11-29, later):** repaired by `5097235939` on the branch `topic/baseline-catch-up-defect-repairs`
+  (change R11), with the protocol tests `Rfc5681HandshakeAckNoWindowGrowth.test`, `...Tahoe.test` and
+  `...Westwood.test` and the reviewer document `tests/protocol/tcp/handshake-ack-no-window-growth.md`. The ACK that
+  completes the handshake in SYN_RCVD no longer reaches the congestion control, with or without data, except for the
+  data of a TCP Fast Open server. No stored result moves.
 - **Place:** `TcpClassicAlgorithmBase::established()` and `receivedAckForUnackedData()`. From `a653d3bfbc` (step 17);
   the form with one MSS is older than G.
 - **Fault:** `established()` sets cwnd to the initial window. Then the same ACK reaches `receivedAckForUnackedData()`
