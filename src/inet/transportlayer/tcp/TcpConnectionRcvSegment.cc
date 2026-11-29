@@ -747,8 +747,14 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                     state->ack_now = true;
 
                 if (seqGreater(state->snd_una, old_snd_una)) {
-                    // notify
-                    tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
+                    // notify, but not of the ACK that completes the handshake in SYN_RCVD, as in
+                    // processAckInEstabEtc(): it acknowledges only the SYN-ACK, the SYN is no data
+                    // for the congestion control (RFC 5681 section 3.1), and established() has
+                    // just initialized the algorithm. A TCP Fast Open server can have sent data
+                    // in SYN_RCVD: an ACK beyond the SYN-ACK acknowledges data.
+                    bool acksFastOpenData = state->fastopenAccelerated && seqGreater(tcpHeader->getAckNo(), state->iss + 1);
+                    if (fsm.getState() != TCP_S_SYN_RCVD || acksFastOpenData)
+                        tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
 
                     // in the receivedAckForUnackedData we need the old value
                     state->dupacks = 0;

@@ -1,0 +1,97 @@
+%description:
+
+RFC 5681 section 3.1 -- the ACK of the SYN-ACK that carries data does not change cwnd on the passive side.
+
+Checks RFC5681-IW-2 (must not) from doc/project/evidence/standard/rfc5681/catalog.md: "the SYN/ACK and
+the acknowledgment of the SYN/ACK MUST NOT increase the size of the congestion window". Rfc5681InitialWindow
+reads the active side and a pure ACK; this test reads the passive side and an ACK that carries data.
+
+The rule is the same as for slow start, which grows cwnd "for each ACK received that cumulatively
+acknowledges new data": the only sequence number that the ACK of a SYN-ACK acknowledges is the one of
+the SYN, and a SYN is no data. The code treated the two forms of this ACK in two ways: a pure ACK
+of the SYN-ACK did not reach the congestion control (established() has just set the window), but an
+ACK of the SYN-ACK that carries data did, as an ACK of 1 byte, the SYN (BD-15 of the defect list).
+Some algorithms then grew cwnd at that ACK.
+
+Host A opens the connection and sends 1000 bytes at the same instant, so its ACK of the SYN-ACK
+carries the data. Host B echoes twenty times the data, so it has data to send as soon as the data has
+arrived. The segment size is 1000 bytes, without TCP options, and the initial window is 2 segments,
+2000 bytes. This test runs TcpTahoe; the other tests of the family have the same program with their own
+algorithm.
+
+Observation: each value of `cwnd` that host B publishes between the arrival of the ACK of its SYN-ACK
+and the first ACK of data that it receives is the initial window. The first ACK of data cannot
+arrive in less than one round trip, 40 ms after the reply leaves, so the observation lasts 30 ms.
+A value other than 2000 is a change of the window by an ACK that acknowledges no data. A model that
+publishes the initial window itself, as the establishment does, passes too.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 2 segments of 1000 bytes.
+const double INITIAL_WINDOW = 2000;
+
+static bool notInitialWindow(const MatchContext& context)
+{
+    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681HandshakeAckNoWindowGrowthTahoe")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+            app.sendData(app.socket(), 1000);
+        }))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN-ACK of host B")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("the ACK of the SYN-ACK, with the data of host A, arrives at host B")
+                  .within(0.5))
+        .meanwhile(never(on("host2.tcp").signal("cwnd")
+                             .filterEvent(notInitialWindow)
+                             .describe("a value of cwnd other than the initial window, before host B has data acknowledged")
+                             .within(0.03)))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("host B starts to send its reply")
+                  .within(0.03))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo != {isn} + 1")
+                  .first()
+                  .describe("the first ACK of the reply arrives at host B")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc5681HandshakeAckNoWindowGrowthTahoe compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+**.tcp.tcpAlgorithmClass = "TcpTahoe"
+*.linkDelay = 10ms
+*.host1.app[0].typename = "TcpTestApp"
+*.host2.app[0].echoFactor = 20
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681HandshakeAckNoWindowGrowthTahoe: PASS
