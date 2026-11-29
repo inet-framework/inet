@@ -34,6 +34,7 @@ Every test rule in document order.
 | [TR-BASELINE-PARENT](#tr-baseline-parent) | A baseline changes only for a test that passes on the parent commit and that the change moves |
 | [TR-BASELINE-ATTRIBUTION](#tr-baseline-attribution) | The code that moves baseline values is the smallest fragment that produces them, and a run proves it |
 | [TR-BASELINE-REPOSITORY](#tr-baseline-repository) | The baseline commits of a change are on a branch of `statistics` or `media`, and only the landing job, a maintainer and an admin move its `master` |
+| [TR-EXPECT-NO-LINE](#tr-expect-no-line) | An opp test checks no line number of a source file |
 
 **Determinism**
 
@@ -291,6 +292,16 @@ Prefer `commit`. [PR-SPLIT-PREPARE](pull-request.md#pr-split-prepare) gives that
 The branch has the name of the INET branch, or the commits are on a pull request from a fork. After the landing in INET, the landing job puts each step of a pin trailer onto `master` of the baseline repository, by a fast-forward or a rebase, and adds a mark commit. At an overlap the landing job fails, and a maintainer repairs the baseline by hand and adds the mark. The baseline repositories have no workflow and no token of their own.
 
 *Enforced at T2 — a ruleset on `master` of each baseline repository lets only its bypass actors update it: the deploy key of the landing job, the roles maintain and admin, and the organization admins.*
+
+### TR-EXPECT-NO-LINE
+
+**An opp test checks no line number of a source file.**
+
+A checked section of a `.test` file — `%contains`, `%not-contains`, `%equals`, `%not-equals`, and their `-regex` forms — holds no line of a C++, MSG or NED file, such as `Foo.cc:123`, `Foo\.cc:[0-9]+` or `at line 123`. Check the text of an assertion or of an error without its position. The line of a file of the test itself, which `%file` or `%inifile` writes, is allowed.
+
+A source line moves when a change above it adds or removes a line, also a comment. A test that checks the line then fails for a change that does nothing. The change-based test selection of opp_repl (`doc/test_map.md`) therefore selects no test for a change that only moves lines; a test that checks a source line breaks that assumption, and a pull request does not run it.
+
+*Enforced at T3 — [check-source-lines.sh](../enforcement/check-source-lines.sh), by hand; T2 — the check V4 of the nightly full run finds a test that the selection misses.*
 
 ## Determinism
 
