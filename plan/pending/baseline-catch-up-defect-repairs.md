@@ -340,9 +340,11 @@ No sealed file changes. No consumer outside INET changes.
   moves 11 fingerprint runs and 9 statistical tests of Telnet examples. Test: with delayed ACKs, a segment of 1
   byte in an open window gets a delayed ACK, and a zero-window probe still gets its ACK at once.
   - `tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)`.
-- [ ] **Step 11. R11: the SYN is no acknowledged data (BD-15).** First check §2.4 with a run of `tcpapp`
+- [x] **Step 11. R11: the SYN is no acknowledged data (BD-15).** Repaired as C19 `5097235939`; gate B approved on
+  2026-11-29 (§6.3, R11). It moves no stored result, and it lands before R15 when the maintainer asks. First check §2.4
+  with a run of `tcpapp`
   `BurstyTraffic`. Test: on the passive side, cwnd after the ACK of the SYN-ACK with data equals the initial window.
-  Baselines: `examples/inet/tcpapp` `BurstyTraffic`, `RequestResponseTraffic`.
+  Baselines: none on master (the plan expected `examples/inet/tcpapp` `BurstyTraffic`, `RequestResponseTraffic`).
   - `tcp: fix: the ACK of the SYN-ACK does not grow cwnd by the SYN`.
 - [ ] **Step 12. R12: the compound queue counts the packets that enter (BD-24).** First check the cause of §2.4 with a
   run of `TraceFile-Udp`. If the run does not confirm it, the entry leaves this plan by a revision
@@ -1968,6 +1970,15 @@ cwnd (RFC 5681)`** (BD-15), `TcpConnectionRcvSegment.cc`, the three tests, the r
 `doc/whatsnew/fixes/tcp-handshake-ack-no-window-growth.txt`.
 
 **Expected baselines.** None.
+
+**C19 and its gates (2026-11-29).** C19 is `5097235939`, on master `a3947d6101` after C18; it carries the preview with
+the reviewer document corrected to name C19. In the image of the CI (`runs/r11-c19-module/`, `runs/r11-c19-protocol/`,
+`runs/r11-c19/`, `evidence/runs/5097235939/`): 387 TCP module tests pass, 387 of 388 TCP protocol tests pass (the one
+marked failure), all release fingerprints give 1846 PASS and 1 expected ERROR, and all statistical tests give 934 PASS
+and 11 expected SKIP. `check-pull-request.sh` finds nothing in C19.
+
+**Gate B** approved by the maintainer on 2026-11-29 ("yes"). The repair commit of BD-15 is in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R11 lands when the maintainer asks, before R15.
 
 #### R12: the compound queue counts the packets that enter (BD-24), prepared 2026-11-29
 
