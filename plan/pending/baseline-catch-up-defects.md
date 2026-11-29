@@ -27,7 +27,9 @@ more faults, and the maintainer added them as BD-51 and BD-52 ("yes to all of yo
 entries. On 2026-11-26 the re-check of change R6 closed BD-35 and found two narrower faults, and the maintainer added
 them as BD-53 and BD-54 ("agreed"), so the list has 55 entries. On 2026-11-29 the preparation of change R18 found the
 fault of BD-36 in two more examples, and the maintainer added it as BD-55 ("I approve R18 gate A with your
-recommendations"), so the list has 56 entries. The list itself is a file of
+recommendations"), so the list has 56 entries. On 2026-11-29 the preparation of change R12 found two older faults
+of the compound queues, and the maintainer added them as BD-56 and BD-57 ("I approve, yes"), so the list has 58
+entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1057,6 +1059,13 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-24: the queue length of the compound `REDQueue` of netperfmeter becomes negative
 
 - **State (2026-11-24):** open on master `d8a58564ee`. A code read finds the probable cause: the upper layer pushes through the gate `in`, which is connected to `red.in`, so `CompoundPacketQueueBase::pushPacket()` does not run and the compound emits no `packetPushStarted`, but the MAC pulls through the module, so the compound emits `packetPulled`. `queueLength` counts only the local signals of the compound (`CompoundPacketQueueBase.ned:33`). `RedDropperQueue` has the same connection. Change R12 of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) checks the cause with a run and repairs it.
+- **State (2026-11-29):** the run of R12 confirms the effect and corrects the mechanism and the scope. The network layer
+  does not push: `Ipv4::sendPacketToNIC()` sends a message, and `cGate::deliver()` of OMNeT++ passes it through the gate
+  `in` of the compound to the first submodule, so `pushPacket()` and `handleMessage()` of the compound never run. Each
+  compound queue that extends `CompoundPacketQueueBase` and gets its packets by message has the fault, not only
+  `REDQueue` and `RedDropperQueue`: mainly `EthernetQosQueue` of the Ethernet interfaces, with 41 stored statistical
+  tests. A sender that calls `pushPacket()` of the compound counts right. Gate A of R12 approved the repair: the input
+  gate of the compound counts the arrival. BD-56 and BD-57 take two older faults of the same class.
 - **Place:** [netperfmeter.ned](../../examples/inet/netperfmeter/netperfmeter.ned) (in --> red.in, red.out --> fifo.in,
   fifo.out --> out, with the base `CompoundPacketQueueBase`) and
   [CompoundPacketQueueBase.cc](../../src/inet/queueing/queue/CompoundPacketQueueBase.cc). Older than G; found in the
@@ -1195,6 +1204,34 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   repair re-records them once.
 - **Repair:** one stream for each client application, as in BD-36.
 - **Check:** a small change of the timing moves the values of a client only through its own traffic.
+
+#### BD-56: a compound queue does not count a packet that a submodule drops
+
+- **State (2026-11-29):** left out; found by the preparation of change R12 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) (N1) and added by the maintainer at its
+  gate A. It waits for a revision of that plan.
+- **Place:** [CompoundPacketQueueBase.ned](../../src/inet/queueing/queue/CompoundPacketQueueBase.ned) and
+  `CompoundPacketQueueBase.cc`: `queueLength` counts only the local signals of the compound, and the `packetDropped` of a
+  submodule is none.
+- **Fault:** a `RedDropperQueue` fed by pushes with RED `minth = 0`, `maxth = 1` and `wq = 1` counts 31 incoming
+  packets, 4 outgoing and 27 RED drops, and `queueLength:last` is 27 while the queue is empty. Older than v4.7.0.
+- **Baselines:** none known: no stored result has a drop inside a compound queue (`queue.red droppedPackets:count` is 0
+  in `netperfmeter`, `redmarker` and `dctcp`).
+- **Repair:** count the drops of the submodules as drops of the compound.
+- **Check:** a queueing test of a compound queue whose submodule drops: the queue length equals the packets in it.
+
+#### BD-57: the drop path of `CompoundPacketQueueBase::pushPacket()` subtracts a packet twice
+
+- **State (2026-11-29):** left out; found by the preparation of change R12 (N2) and added by the maintainer at its
+  gate A. It waits for a revision of that plan.
+- **Place:** [CompoundPacketQueueBase.cc](../../src/inet/queueing/queue/CompoundPacketQueueBase.cc) `pushPacket()`.
+- **Fault:** when the compound is overloaded, `pushPacket()` calls its own `removePacket()`, which emits the local
+  `packetRemoved`, and then `dropPacket()`, which emits the local `packetDropped`, so each drop counts -2. A
+  `RedDropperQueue` fed by pushes with `packetCapacity = 2` and `PacketAtCollectionEndDropper` counts 31 incoming
+  packets, 4 outgoing and 25 drops, and `queueLength:last` is -23 while the fifo holds 2. Older than v4.7.0.
+- **Baselines:** none known: no stored result has such a drop.
+- **Repair:** emit one signal for a dropped packet.
+- **Check:** a queueing test of an overloaded compound queue with a dropper: the queue length equals the packets in it.
 
 ## 5. What this plan does not establish
 

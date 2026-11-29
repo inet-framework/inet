@@ -126,7 +126,10 @@ The code read of 2026-11-24 found these differences from the text of
   connected to `red.in`, so `CompoundPacketQueueBase::pushPacket()` does not run and the compound emits no
   `packetPushStarted`. The MAC pulls through the module, so the compound emits `packetPulled`. The statistic
   `queueLength` counts only the local signals of the compound (`CompoundPacketQueueBase.ned:33`), so it falls by one
-  for each outgoing packet. `RedDropperQueue` (`RedMarkerQueue.ned:16`) has the same connection.
+  for each outgoing packet. `RedDropperQueue` (`RedMarkerQueue.ned:16`) has the same connection. Corrected by the run
+  of R12 (2026-11-29, §6.3, R12): the network layer sends the packet as a message, and OMNeT++ delivers it through the
+  gate `in` to the first submodule, so the compound sees it only as a hop of the path; each compound queue that gets
+  its packets by message has the fault, mainly `EthernetQosQueue`.
 - **BD-39.** The numbers of `inet-westwood` come from before `7beeb0dc88`, which changes the threshold of Westwood.
   R5 measures them again.
 - **BD-47.** `computeObjectLoss()` takes no reflection at the second surface: the code is a comment, with
@@ -2016,7 +2019,17 @@ packet takes another path, and no event moves.
 2. *The scope.* R12 counts the arrivals only; N1 and N2 become entries of their own (recommended).
 3. *The entry.* A plan commit corrects §2.4 and BD-24 with the mechanism and the scope above (recommended).
 
-**Commit** (with the recommended answers): **C(R12): `queueing: fix: a compound queue counts the packets that enter
+**Gate A (2026-11-29).** The maintainer asked first: "why don't we do this in handleMessage? the packet is surely
+delivered there, so we would not need to derive from cGate, no?" The answer: `cGate::deliver()`
+(`omnetpp/src/sim/cgate.cc:483`) calls `arrived()`, and so `handleMessage()`, only for the last gate of a path; a gate
+with a `nextGate` passes the message on. The gate `in` of each compound queue is connected to a submodule
+(`RedMarkerQueue.ned:26`, `EthernetQosQueue.ned:55`), so the message reaches `handleMessage()` of `red` or
+`classifier`, never the one of the compound. To use `handleMessage()`, each compound NED would drop its inner
+connection from `in`, which is A2/A4 with its costs. Then the maintainer approved the three recommendations ("I approve,
+yes"): A1, the arrivals only, and the correction of §2.4 and BD-24. N1 and N2 are the new entries BD-56 and BD-57 of
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+
+**Commit** (with the recommended answers): **C20: `queueing: fix: a compound queue counts the packets that enter
 through its input gate`** (BD-24), `CompoundPacketQueueBase.h`, `CompoundPacketQueueBase.cc`, the two tests and the
 release note `doc/whatsnew/fixes/queueing-compound-queue-counts-arriving-packets.txt`.
 
