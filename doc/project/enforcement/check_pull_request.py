@@ -52,6 +52,7 @@ def gates(commit_range, description, required_contexts_file=None, base=None):
         ("check-includes.sh", "PR-SERIES-BUILDS: every #include resolves", [commit_range]),
         ("check-ned-params.sh", "PR-SERIES-BUILDS: every par() is declared", [commit_range]),
         ("check-whatsnew.sh", "RR-WHATSNEW-FILE, RR-MIGRATE-FILE", [commit_range]),
+        ("check-source-lines.sh", "TR-EXPECT-NO-LINE", [commit_range]),
         ("check-baselines.sh", "TR-BASELINE-PIN, TR-BASELINE-PROVENANCE, TR-BASELINE-ATTRIBUTION, PR-REQ-BASELINES",
          [commit_range] + (["--description-file" if description[0] == "--file" else "--pr", description[1]] if description else [])),
         ("check-required-contexts.sh", "TR-REQ-REPORTS, TR-REQ-GREEN",
