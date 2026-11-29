@@ -366,7 +366,10 @@ No sealed file changes. No consumer outside INET changes.
 - [ ] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
   - `tcp: fix: the sends of the RFC 6675 recovery record unacked`.
-- [ ] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Check: the experiment of step 52
+- [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Repaired as C18 `632c010ba3`,
+  with the `statistics` commit `44d06bde86`; gate B approved on 2026-11-29 (§6.3, R18). It lands when the maintainer
+  asks. The mapping covers each client application of the example, and BD-55 takes the same fault in `nclients`.
+  Check: the experiment of step 52
   of the catch-up again. Baselines: the tests of `examples/inet/shutdownrestart`, re-recorded once.
   - `examples: fix: each TelnetApp of shutdownrestart draws from its own random stream`.
 - [ ] **Step 19. R19: the deprecated alias parameters go (BD-34).** A Sonnet subagent changes each use to
@@ -1835,6 +1838,10 @@ the branch `topic/baseline-catch-up-defect-repairs` of `statistics`. C18 is `632
 - All release fingerprints give 1846 PASS and 1 expected ERROR (`runs/r18-gate-after-record/`), and all statistical
   tests give 934 PASS and 11 expected SKIP (`evidence/runs/728877f8e4/` of the job copy).
 - `check-pull-request.sh` has the one expected violation: the `statistics` commit is not on GitHub yet.
+
+**Gate B** approved by the maintainer on 2026-11-29 ("yes"). The repair commit of BD-36 is in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R18 lands when the maintainer asks, through a pull
+request; its `statistics` branch goes to GitHub first.
 
 #### R13: one recorder for each QUIC signal name (BD-41), prepared 2026-11-29
 
