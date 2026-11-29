@@ -2046,6 +2046,15 @@ release note `doc/whatsnew/fixes/queueing-compound-queue-counts-arriving-packets
 
 **Expected baselines.** The 41 statistical tests above; no fingerprint.
 
+**What C20 moves (2026-11-29).** C20 is `cd4633dcc8`, on master `a3947d6101` after C18 and C19. In the image of the
+CI (`runs/r12-c20/`, `evidence/runs/cd4633dcc8/`): all release fingerprints pass (1846 PASS, 1 expected ERROR), and
+the same 41 statistical tests as with the preview move, 893 pass and 11 are skipped. In each, the rows of the compound
+queues change: the incoming counts, the incoming lengths and the queue length and bit length (last, max, time average),
+and rows of the incoming lengths appear that a queue with 0 incoming packets did not record ("only new"). The largest
+are `tutorials/bgp` `Step3` (1635 of 61202 values; 352 only new) and `Step7` (1544 of 46555; 288 only new); the
+smallest `netperfmeter` `TraceFile-Udp` (13 of 4349; 4 only new), where `queueLength:last` goes from -3443 to 0 and
+`incomingPackets:count` from 0 to 3443. The re-record of these values needs the approval of the maintainer.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
