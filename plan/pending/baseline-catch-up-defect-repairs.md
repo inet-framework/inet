@@ -1878,6 +1878,115 @@ protocol behavior.
 
 **Expected baselines.** The statistics of the 4 `dplpmtud` configurations above; no fingerprint.
 
+#### R11: the ACK of the SYN-ACK that carries data does not grow cwnd (BD-15), prepared 2026-11-29
+
+A background agent prepared R11 in a worktree of its own (`inet-cpp-r11`), and the assistant checked its work. Its
+report is `runs/r11/prepare-report.md` of the folder of D10.
+
+**Re-check, and a correction of §2.4.** `processAckInEstabEtc()` keeps the algorithm out of the ACK of the SYN-ACK
+without data, and `processSegment1stThru8th()` tells it about that ACK when it carries data, as an ACK of 1 byte. What
+the algorithm does with that byte differs by flavour:
+
+| flavour | at the ACK of the SYN-ACK with data, on master |
+| --- | --- |
+| `TcpTahoe`, `TcpWestwood` | cwnd grows by one SMSS |
+| `TcpNewReno`, `TcpReno`, `DcTcp` | no growth, only because the cwnd-limited check of slow start (`f7ff78102b`, BD-18) holds the byte back; R15 removes that check from `~Tcp` |
+| `TcpCubic` (`LinuxTcp`), `TcpVegas` | no growth |
+| `DcTcp` with ECN | `processEce()` counts the byte |
+
+So the "4 cwnd rows" of the entry come from step 17, before `f7ff78102b`: on master the case occurs in `tcpapp`
+`BurstyTraffic` and `RequestResponseTraffic` with `TcpNewReno`, and it moves nothing there.
+
+**The fault, shown.** `Rfc5681HandshakeAckNoWindowGrowthTahoe.test` and `...Westwood.test`: host A sends data with its
+ACK of the SYN-ACK, and host B must publish no cwnd other than the initial window until the first ACK of data. Both fail
+on master at 0.16019424 s (cwnd 3000 for an initial window of 2000) and pass with the repair.
+`Rfc5681HandshakeAckNoWindowGrowth.test` runs the default `TcpNewReno` and passes before and after: it guards the case
+for R15.
+
+**The design (preview `b86d44c4c6` on the branch `preview/r11`, which does not land).** In
+`processSegment1stThru8th()`, the call `receivedAckForUnackedData()` gets the condition of the path without data: not in
+SYN_RCVD, unless a TCP Fast Open server has sent data that the ACK acknowledges (8 lines with the comment). Linux agrees:
+the ACK of the SYN-ACK acknowledges nothing in the write queue of the child socket, and `tcp_init_transfer()` sets the
+initial window; this is from the memory of the agent, as no Linux source is on this machine. So no parameter of Linux
+(D7).
+
+- In the image of the CI (`runs/r11-module/`, `runs/r11-protocol/`, `runs/r11-preview/`, `evidence/runs/b86d44c4c6/`):
+  all 387 TCP module tests pass, 387 of the 388 TCP protocol tests pass (the one marked failure), all fingerprints pass
+  (1846 PASS, 1 expected ERROR), and all statistical tests pass (934 PASS, 11 SKIP). R11 moves no stored result.
+- Not run: the packetdrill tests of `tcp/linux` and `tcp/packetdrill`, which need `inet-gpl`; the pull request runs
+  them.
+
+**Design questions for gate A.**
+
+1. *The repair.* Skip the call for the ACK that completes the handshake in SYN_RCVD, as the path without data does
+   (recommended). The alternative, the call with `iss + 1`, still lets Tahoe and Westwood grow by a segment.
+2. *TCP Fast Open.* Its count of the SYN as 1 byte stays as it is in both paths (recommended); no fault is shown.
+3. *The three tests.* Keep all three (recommended): the test of the default flavour is the guard that R15 needs.
+4. *The order and the entry.* R11 lands before R15, and the entry BD-15 gets the table above (recommended).
+
+**Commit** (with the recommended answers): **C(R11): `tcp: fix: the ACK of the SYN-ACK that carries data does not grow
+cwnd (RFC 5681)`** (BD-15), `TcpConnectionRcvSegment.cc`, the three tests, the reviewer document
+`tests/protocol/tcp/handshake-ack-no-window-growth.md` and the release note
+`doc/whatsnew/fixes/tcp-handshake-ack-no-window-growth.txt`.
+
+**Expected baselines.** None.
+
+#### R12: the compound queue counts the packets that enter (BD-24), prepared 2026-11-29
+
+A background agent prepared R12 in a worktree of its own (`inet-cpp-r12`), and the assistant checked its work. Its
+report is `runs/r12/prepare-report.md` of the folder of D10.
+
+**Re-check, and a correction of §2.4.** A debug run of `netperfmeter` gives the stored values: in `TraceFile-Udp`,
+`queueLength:last` -3443, `incomingPackets:count` 0 and `outgoingPackets:count` 3443 at the compound, while `queue.red`
+counts 3443 incoming packets. The cause of §2.4 holds in effect, but not its mechanism and its scope:
+
+- The network layer does not push into the interface: `Ipv4::sendPacketToNIC()` sends a message, and OMNeT++ delivers a
+  message sent into a gate of a compound module to the first simple module on the path, here `red`. So
+  `CompoundPacketQueueBase::pushPacket()` does not run, and the compound emits no `packetPushStarted`, but the MAC pulls
+  through the compound, which emits `packetPulled`.
+- Each compound queue that extends `CompoundPacketQueueBase` and gets its packets by message has the fault, not only
+  `REDQueue` and `RedDropperQueue`. The main case in the stored results is `EthernetQosQueue` of the Ethernet
+  interfaces. A pusher that calls `pushPacket()` of the compound counts right.
+
+**The fault, shown.** `tests/queueing/CompoundQueue_2.test`: a simple module sends six packets by message into a
+`RedDropperQueue`, and a sink pulls four. On master the compound reads `incomingPackets=0 outgoingPackets=4` and
+`queueLength=-4`; with the repair `incomingPackets=6`, `queueLength=2`. `CompoundQueue_3.test` feeds the same compound
+by pushes and passes before and after, so the repair counts no packet twice.
+
+**The design (preview `b1490e2e0c` on the branch `preview/r12`, which does not land).** `CompoundPacketQueueBase` makes
+its input gates of its own class (`createGateObject()`), whose `deliver()` counts a packet that arrives at the gate `in`
+by emitting `packetPushStarted` and `packetPushEnded` from the compound, and then delivers the message unchanged, as
+`NetworkInterface::LocalGate` does. 40 added lines in two files, two tests and a release note. No NED file changes, no
+packet takes another path, and no event moves.
+
+- In the image of the CI (`runs/r12-preview/`, `evidence/runs/b1490e2e0c/`): all fingerprints pass (1846 PASS, 1
+  expected ERROR), so no event moves. 41 statistical tests move: `arptest` and `arptest2`, `dctcp` (2), `netperfmeter`
+  (4), `redmarker`, `ipv6/mipv6` (2), `mipv6roaming`, `mld` (2), `ipv6/nclients` `ETH`, `pmipv6`, `pim/dm_ipv6`,
+  `sm_ipv6` and `ssm_ipv6`, `voipstream`, `showcases/general/diffserv` `WithQueueing`,
+  `showcases/visualizer/canvas/packetdrop`, 5 Ethernet ini files of `tests/fingerprint`, and the 14 steps of
+  `tutorials/bgp`. Locally, each compound queue that moves changes its incoming counts and its queue length, and
+  nothing else changes.
+- All module tests in the image of the CI (`runs/r12-module/`): 840 PASS. The other 7 fail at master in that image too
+  (`runs/env-check-master/`): 3 call `gawk`, which the image lacks, and 4 are the `ExternalProcess_*` tests.
+- Not covered: a channel with a delay before the gate `in` (the count happens at the send), and two older faults of the
+  push path that the agent found: a drop inside a submodule is not counted (N1), and a drop in `pushPacket()` subtracts
+  twice (N2). No stored result has such a drop.
+
+**Design questions for gate A.**
+
+1. *The place and the form.* (A1) A gate of the compound counts the arrival and leaves the delivery unchanged
+   (recommended: one place, no NED change, no change of behavior). (A2) The arrival becomes a `pushPacket()` of the
+   compound: a fuller model, but the capacity and the dropper of the compound begin to act, and fingerprints move.
+   (A3) Listen to the first submodule. (A4) Change each NED compound.
+2. *The scope.* R12 counts the arrivals only; N1 and N2 become entries of their own (recommended).
+3. *The entry.* A plan commit corrects §2.4 and BD-24 with the mechanism and the scope above (recommended).
+
+**Commit** (with the recommended answers): **C(R12): `queueing: fix: a compound queue counts the packets that enter
+through its input gate`** (BD-24), `CompoundPacketQueueBase.h`, `CompoundPacketQueueBase.cc`, the two tests and the
+release note `doc/whatsnew/fixes/queueing-compound-queue-counts-arriving-packets.txt`.
+
+**Expected baselines.** The 41 statistical tests above; no fingerprint.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
