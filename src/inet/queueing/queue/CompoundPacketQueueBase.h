@@ -20,6 +20,20 @@ namespace queueing {
 class INET_API CompoundPacketQueueBase : public PacketQueueBase, public cListener
 {
   protected:
+    /**
+     * A message that arrives at the input gate goes straight to the first submodule, so
+     * pushPacket() does not run. This gate counts such a packet as pushed into the queue.
+     */
+    class INET_API InputGate : public cGate {
+      protected:
+        CompoundPacketQueueBase *queue;
+
+      public:
+        InputGate(CompoundPacketQueueBase *queue) : queue(queue) { }
+
+        virtual bool deliver(cMessage *message, const SendOptions& options, simtime_t time) override;
+    };
+
     int packetCapacity = -1;
     b dataCapacity = b(-1);
 
@@ -30,7 +44,10 @@ class INET_API CompoundPacketQueueBase : public PacketQueueBase, public cListene
     IPacketDropperFunction *packetDropperFunction = nullptr;
 
   protected:
+    virtual cGate *createGateObject(cGate::Type type) override;
     virtual void initialize(int stage) override;
+
+    virtual void handlePacketArrived(Packet *packet);
 
     virtual IPacketDropperFunction *createDropperFunction(const char *dropperClass) const;
 

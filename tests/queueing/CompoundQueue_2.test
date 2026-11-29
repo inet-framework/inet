@@ -1,0 +1,132 @@
+%description:
+
+In this test, packets are sent by message from a plain simple module (TestMessageSender)
+into a compound queue (RedDropperQueue), as the network layer sends the packets of an
+interface. The input gate of the compound queue is connected straight to its first
+submodule (the RED dropper), so the packets never go through pushPacket() of the compound
+queue. The packets are collected periodically by an active packet sink (ActivePacketSink)
+that pulls them from the compound queue.
+
+The test checks the statistics that the compound queue records on its own signals: the
+queue length is the number of the packets that entered minus the number of the packets
+that left, and it is never negative.
+
+%file: test.ned
+
+import inet.queueing.queue.RedDropperQueue;
+import inet.queueing.sink.ActivePacketSink;
+
+simple TestMessageSender
+{
+    parameters:
+        int numPackets;
+        double packetLength @unit(b);
+        double sendingInterval @unit(s);
+        @class(::TestMessageSender);
+    gates:
+        output out;
+}
+
+network TestCompoundQueueFedByMessages
+{
+    submodules:
+        sender: TestMessageSender {
+            @display("p=100,100");
+        }
+        queue: RedDropperQueue {
+            @display("p=200,100");
+        }
+        collector: ActivePacketSink {
+            @display("p=300,100");
+        }
+    connections allowunconnected:
+        sender.out --> queue.in;
+        queue.out --> collector.in;
+}
+
+%file: Test.cc
+
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+
+using namespace inet;
+
+class TestMessageSender : public cSimpleModule
+{
+  protected:
+    int numPackets = 0;
+    int numSentPackets = 0;
+    b packetLength;
+    simtime_t sendingInterval;
+    cMessage *timer = nullptr;
+
+  protected:
+    virtual void initialize() override {
+        numPackets = par("numPackets");
+        packetLength = b(par("packetLength").doubleValueInUnit("b"));
+        sendingInterval = par("sendingInterval");
+        timer = new cMessage("timer");
+        scheduleAt(simTime(), timer);
+    }
+
+    virtual void handleMessage(cMessage *message) override {
+        auto packet = new Packet("packet", makeShared<ByteCountChunk>(packetLength));
+        EV_INFO << "Sending packet, name = " << packet->getName() << ", numSentPackets = " << numSentPackets << std::endl;
+        send(packet, "out");
+        if (++numSentPackets < numPackets)
+            scheduleAt(simTime() + sendingInterval, timer);
+    }
+
+  public:
+    virtual ~TestMessageSender() { cancelAndDelete(timer); }
+};
+
+Define_Module(TestMessageSender);
+
+%inifile: omnetpp.ini
+
+[General]
+network = TestCompoundQueueFedByMessages
+sim-time-limit = 7s
+cmdenv-event-banners = false
+cmdenv-log-prefix = "At %ts %N: "
+**.vector-recording = false
+*.sender.numPackets = 6
+*.sender.packetLength = 8B
+*.sender.sendingInterval = 1s
+*.collector.collectionInterval = 2s
+
+%# remove formatting
+%subst: /\x1B\[[0-9;]*m//
+
+%subst: /\nRunning simulation\.\.\.\n//
+%# remove method call lines added in OMNeT++ 6.4
+%subst: /^At \S+ \S+: Method call [^\n]*\n//m
+
+%#--------------------------------------------------------------------------------------------------------------
+%# the six packets arrive in the red dropper and not in the compound queue, and four of them leave
+%contains-regex: stdout
+At 0s sender: Sending packet, .*?numSentPackets = 0.*?
+At 0s red: Passing through packet, .*?
+At 0s fifo: Pushing packet, .*?
+At 0s fifo: Pulling packet, .*?
+At 0s collector: Collecting packet, .*?
+
+%not-contains: stdout
+At 0s queue: Pushing packet
+
+%#--------------------------------------------------------------------------------------------------------------
+%# the queue length is the number of the packets that entered minus the number of the packets that left
+%postrun-command: gawk '$1 == "scalar" && $2 == "TestCompoundQueueFedByMessages.queue" { v[$3] = $4 } END { printf "incomingPackets=%d outgoingPackets=%d\n", v["incomingPackets:count"], v["outgoingPackets:count"]; printf "queueLength=%d queueBitLength=%d\n", v["queueLength:last"], v["queueBitLength:last"]; printf "incomingPacketsAreSent=%s\n", (v["incomingPackets:count"] == 6) ? "YES" : "NO"; printf "queueLengthIsIncomingMinusOutgoing=%s\n", (v["queueLength:last"] == v["incomingPackets:count"] - v["outgoingPackets:count"]) ? "YES" : "NO"; printf "queueBitLengthIsIncomingMinusOutgoing=%s\n", (v["queueBitLength:last"] == v["incomingPacketLengths:sum"] - v["outgoingPacketLengths:sum"]) ? "YES" : "NO"; printf "queueLengthIsNotNegative=%s\n", (v["queueLength:last"] >= 0 && v["queueLength:max"] >= 0) ? "YES" : "NO" }' results/*.sca > verdict.out
+%contains: verdict.out
+incomingPackets=6 outgoingPackets=4
+queueLength=2 queueBitLength=128
+incomingPacketsAreSent=YES
+queueLengthIsIncomingMinusOutgoing=YES
+queueBitLengthIsIncomingMinusOutgoing=YES
+queueLengthIsNotNegative=YES
+
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object:
