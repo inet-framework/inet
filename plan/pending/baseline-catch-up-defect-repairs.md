@@ -354,7 +354,9 @@ No sealed file changes. No consumer outside INET changes.
   `in` is connected to a submodule; `queueLength` is the count of the packets in it. Baselines: `netperfmeter`
   `TraceFile-Tcp`, `TraceFile-Sctp`, `TraceFile-Udp`, and the users of `RedDropperQueue`.
   - `queueing: fix: a compound queue counts the packets that enter through its input gate`.
-- [ ] **Step 13. R13: one recorder for each QUIC signal name (BD-41).** Test: the result file of
+- [x] **Step 13. R13: one recorder for each QUIC signal name (BD-41).** Repaired as C21 `279a9c1ad8`, with
+  the `statistics` commit `0e445c8692`; gate B approved on 2026-11-30 (§6.3, R13), with the landing. It moves 1
+  statistical test and no fingerprint. Test: the result file of
   `examples/quic/dplpmtud` `DecreasingPmtuWithoutPtb` has one vector of each name. Check also whether the comparison of
   opp_repl has the problem of duplicate rows, and record the answer.
   - `quic: fix: a statistic entry adds its result recorders once for each signal name`.
@@ -1945,6 +1947,10 @@ local clone, and the attribution plan names 1 statistical test.
   `0bcdeccc1d`, and at C21 against `0e445c8692`: "PASS: each run proves its attribution".
 - All release fingerprints (`runs/r13-gate-after-record/`): 1846 PASS and 1 expected ERROR.
 - All statistical tests (`evidence/runs/b1613b5a26/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+**Gate B** approved by the maintainer on 2026-11-30, with the landing ("I approve R13 results and landing"). The
+repair commit of BD-41 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R13 lands through a pull
+request; its `statistics` branch goes to GitHub first.
 
 Lesson for a record: the update tool writes a file whose text differs, also when the statistical test passes. Restore
 each written file whose test passes before the statistics commit, as TR-BASELINE-PARENT asks.
