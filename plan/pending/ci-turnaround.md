@@ -222,15 +222,27 @@ the merge queue, then the merge queue in INET.
   the module splits 7 min instead of 12) and #1522 (statistical and chart, 3 splits).
 - [x] 5. The merge queue in a test repository of the organization (3.8): the facts of 3.8,
   2026-11-30, in three rounds.
-- [ ] 6A. The merge queue in INET (3.8): the required workflows also start on `merge_group`, a
+- [x] 6A. The merge queue in INET (3.8): the required workflows also start on `merge_group`, a
   workflow reports the checks of the pull request for a group, the opp kinds get aggregate checks,
   the push check skips the branches of the queue, and PR-LAND-WAYS, PR-LAND-WAIT and TR-CI-FULL-RUN
   get the new text. At the landing, an admin changes the ruleset: "Require merge queue", the six
   aggregate checks of the opp kinds, and no `Master green` (14 checks). The full runs after a push
-  and `Master green` stay as a check of the queue.
+  and `Master green` stay as a check of the queue. #1528 landed on 2026-11-30 as 870cbeb30d to
+  1f728d0194, after all 14 target checks had reported green on its head. The same day the ruleset
+  `master: required checks` (28155693) changed through the API: 14 required checks and the merge
+  queue (the rebase method, `max_entries_to_build` 1, up to 4 pull requests in a group, a wait of 5
+  min, all groups green, a timeout of 120 min). The copy of the ruleset before the queue can bring
+  the old landing back. The first queued pull request is this record of the plan, by the choice of
+  the user: it runs the opp kinds in full, the enforcement tests and `Check: merge group`, and the
+  fingerprint, statistical and chart workflows pass it at once (no relevant path).
 - [ ] 6B. When the runs after a push agree with the queue for some days: the full runs on a push
   stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files).
-- [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5).
+- [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5). The
+  prototype is on the branch `topic/ci-image-prototype` (pushed on 2026-11-30): the Containerfile
+  `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
+  `ghcr.io/inet-framework/inet-ci:prototype` and measures the setup three times each on the runner,
+  on the runner with a shorter apt list, and in the image. Locally with podman, the image has 1.91
+  GB, and the setup in it takes 29 s on 32 cores.
 - [ ] 8. The pull request jobs of the opp kinds (3.3), with the ruleset change of an admin.
 - [ ] 9. The always-selected tests and the log line (3.4).
 - [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
