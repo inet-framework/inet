@@ -2295,6 +2295,21 @@ with the preview. A measurement of the update (`runs/r17-update-measure/`, nothi
   blocks of the vector file, not a value of the model.
 - The update tool also wrote the three QUIC copy files of R13 again; they are restored (TR-BASELINE-PARENT).
 
+**The re-record (2026-11-30).** The maintainer approved the re-record of exactly these 23 files ("I approve
+them"). The measurement of the update above is the record: the statistics commit `e1c3e979ef` holds the 23 files,
+after the commit `e4bd529b61` of R16 on the branch of `statistics`. C23 has the obligations `statistical test
+whatsnew` and the trailer `Statistical-Baseline: e1c3e979ef…`. `check-baselines.sh` passes with the local clone.
+Master moved to `1f728d0194` (workflows, documents and a plan: the landing goes through the merge queue), and the
+series was rebased; C23 is now `981659de18`.
+
+**The gates (2026-11-30)**, in the image of the CI at the head `40d0ead0c0` before that rebase (the same tree apart
+from the workflows):
+
+- The attribution run (`runs/r17-attribution/`): the 23 tests pass at the parent against `e4bd529b61` and at C23
+  against `e1c3e979ef`; the tests of R13 and R16 pass as before.
+- All release fingerprints (`runs/r17-gate-after-record/`): 1846 PASS and 1 expected ERROR.
+- All statistical tests (`evidence/runs/40d0ead0c0/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
 A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
