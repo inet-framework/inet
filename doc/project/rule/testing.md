@@ -359,7 +359,7 @@ The selection compares the change with the test map of the newest finished push 
 
 The job selects before the build, and with `Selected 0 of M` it skips the build. That needs a list of all tests of the kind without a build, because the selection always selects a new test that the map does not know. The fingerprint tests have this list in `tests/fingerprint/store.json`. A kind with no such list, such as the statistical and chart tests, uses a list of the paths that can change a result before the build.
 
-*Enforced at T2 — the fingerprint jobs select their tests, and the statistical and chart jobs read their list of paths. The opp tests run only on `master` until the test selection gives them jobs for pull requests.*
+*Enforced at T2 — the fingerprint jobs and the jobs of the unit, module, queueing, protocol and packet tests select their tests, and the statistical, chart and validation jobs read their list of paths.*
 
 ### TR-CI-MERGE
 

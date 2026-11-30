@@ -4,15 +4,21 @@ on:
   push:
     branches:
       - master
-  # a pull request passes this check without a test until these kinds get their selection (step 8C of
-  # plan/pending/ci-turnaround.md); the commit of a group of the merge queue gets the full run (TR-CI-FULL-RUN) when it
-  # changes a path that can change a result of these tests, and else the check passes at once
+  # a pull request and the commit of a group of the merge queue run all tests (TR-CI-SELECTION, TR-CI-FULL-RUN) when
+  # they change a path that can change a result of these tests, and else the check passes at once; the validation tests
+  # have no records in the test map, so they have no selection
   pull_request:
     branches:
       - master
   merge_group:
   workflow_dispatch:
     # nothing
+
+# A new commit of a pull request stops the old run of the pull request, whose result does not count any more. The other
+# runs each have a group of their own, so that no run of master or of the merge queue waits for another or stops it.
+concurrency:
+  group: validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -86,8 +92,8 @@ jobs:
 
   validation-tests:
     needs: changes
-    # No `if:` for the job (TR-REQ-REPORTS): its steps skip on a pull request, for a push or a group of the merge
-    # queue that changes no path that can change a result, and for a trivial landing.
+    # No `if:` for the job (TR-REQ-REPORTS): its steps skip for a change without a path that can change a result, and
+    # for a trivial landing.
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
@@ -95,14 +101,12 @@ jobs:
         mode: ["release"]
       fail-fast: false
     env:
-      # the tests run for a push to master and for a group of the merge queue that change a path that can change a
-      # result, but not for a trivial landing; a pull request gets its selected tests with step 8C of
-      # plan/pending/ci-turnaround.md
-      RUN_TESTS: ${{ github.event_name != 'pull_request' && needs.changes.outputs.relevant == 'true' }}
+      # the tests run for a change with a path that can change a result, but not for a trivial landing
+      RUN_TESTS: ${{ needs.changes.outputs.relevant == 'true' }}
     steps:
       - name: No test is necessary
         if: env.RUN_TESTS != 'true'
-        run: echo "No validation test runs. A pull request gets its tests with step 8C of plan/pending/ci-turnaround.md; for a push or a group of the merge queue, the summary of the job 'Paths that can change a result' gives the reason. The check passes."
+        run: echo "No validation test runs; the summary of the job 'Paths that can change a result' gives the reason. The check passes."
       - uses: actions/checkout@v6
         if: env.RUN_TESTS == 'true'
         with:
