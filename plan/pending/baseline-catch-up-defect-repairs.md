@@ -2200,6 +2200,31 @@ event moves.
 
 **Expected baselines.** The 23 statistical tests; no fingerprint.
 
+#### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
+
+A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
+`TcpSackRexmitQueue::discardUpTo()` (`TcpSackRexmitQueue.cc:81`). A background agent found the cause (report
+`runs/rexmit-assert/report.md` of the folder of D10), and the assistant read the code that it names.
+
+- **The cause.** `Rfc6675Recovery::stepA()` calls `discardUpTo(snd_una)` when an ACK ends the SACK recovery.
+  `sendFin()` sends a FIN that goes alone, but no caller puts it into the rexmit queue. When the ACK of that FIN ends
+  the recovery, `snd_una` is one past the end of the queue, and the assertion fails. `processAckInEstabEtc()` discarded
+  the acknowledged data before, at `TcpConnectionRcvSegment.cc:1795`, so the discard of `stepA()` does nothing in each
+  other case.
+- **Older than R20.** The fault occurs on the source of master at the same event, with the old lower limit. In 24
+  variants of the scenario, 12 stop on master; the 12 others close after the recovery, or have no SACK recovery. The
+  first report, "with the old limit it does not stop", was wrong: that run ended at a failed step of the test before
+  the ACK of the FIN. A release build has no assertion, and the queue gets `begin > end` on a connection that sends no
+  more data.
+- **The stored runs.** No stored fingerprint run or statistical run of R20 reaches the case.
+- **The proposed repair.** Delete the discard in `stepA()` (`repair-stepA.diff`). With it, the 24 variants and 15
+  variants with the FIN on the last data segment pass, 693 of 694 TCP protocol tests pass (the one marked failure), and
+  368 of 378 TCP module tests pass (the 10 that print "Network hash" on this machine). The event logs of four scenarios
+  are identical with and without the repair.
+- **The proposed test.** `Rfc6675FinAckedInRecovery.test`: it fails on master in a debug run and passes with the repair.
+- **Not decided.** A new entry, BD-59, with a change of its own, or a part of R20. The maintainer decides at gate A
+  of R20.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
