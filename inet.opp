@@ -60,14 +60,20 @@ SimulationProject(
                         # the workflows of the chart job and of its map
                         "test_selection": {"ci_files": [r"^\.github/workflows/chart-(tests|test-map)\.yml$"]}},
         "validation":  {"runner": "inet.test.validation:run_validation_tests"},
-        "unit":        {"defaults": {"test_folder": "tests/unit", "mode": "debug"}},
-        "module":      {"defaults": {"test_folder": "tests/module", "mode": "debug"}},
-        "packet":      {"defaults": {"test_folder": "tests/packet", "executable": "packet_test", "config": "UnitTest", "mode": "debug"}},
-        "queueing":    {"defaults": {"test_folder": "tests/queueing", "mode": "debug"}},
+        # the workflow of each kind of opp tests: a change of another workflow does not select them
+        "unit":        {"defaults": {"test_folder": "tests/unit", "mode": "debug"},
+                        "test_selection": {"ci_files": [r"^\.github/workflows/unit-tests\.yml$"]}},
+        "module":      {"defaults": {"test_folder": "tests/module", "mode": "debug"},
+                        "test_selection": {"ci_files": [r"^\.github/workflows/module-tests\.yml$"]}},
+        "packet":      {"defaults": {"test_folder": "tests/packet", "executable": "packet_test", "config": "UnitTest", "mode": "debug"},
+                        "test_selection": {"ci_files": [r"^\.github/workflows/packet-tests\.yml$"]}},
+        "queueing":    {"defaults": {"test_folder": "tests/queueing", "mode": "debug"},
+                        "test_selection": {"ci_files": [r"^\.github/workflows/queueing-tests\.yml$"]}},
         # every direct subfolder of tests/protocol is a suite: its tests run from the suite
         # folder, at any depth below it, and link the shared tests/protocol/lib
         "protocol":    {"defaults": {"test_folder": "tests/protocol", "mode": "debug", "suite_folders": True,
-                                     "lib_folder": "tests/protocol/lib", "lib_name": "protocoltest"}},
+                                     "lib_folder": "tests/protocol/lib", "lib_name": "protocoltest"},
+                        "test_selection": {"ci_files": [r"^\.github/workflows/protocol-tests\.yml$"]}},
         # coverage reports leave out the generated message files and the third-party code: the lwIP
         # stack (not INET's tcp_lwip glue) and src/3rdparty; each folder below src/inet is one area
         "coverage":    {"report": {"exclude": ["_m\\.(cc|h)$", "/lwip/", "/3rdparty/"], "areas": "src/inet/*"}},
