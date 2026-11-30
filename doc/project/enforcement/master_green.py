@@ -22,11 +22,12 @@ the workflow `Check: master green` decides it with check-trivial-change.sh for e
 and then runs `trivial-landing`:
 
   trivial-landing  --commit A --before B: posts the status `Trivial landing` "Master green follows B"
-                   on A, and cancels the runs of A of the opp tests, the fingerprint tests and the
-                   Linux build. The landing job runs: it also lands the pins of an earlier push whose
-                   waiting landing job GitHub replaced. The statistical and chart tests skip.
+                   on A, and cancels the run of A of the Linux build. The landing job runs: it also
+                   lands the pins of an earlier push whose waiting landing job GitHub replaced. The
+                   test workflows skip their tests, so that their runs end green and their badges
+                   stay green.
   is-trivial       --commit A: waits for the job `Landing` on A, then prints "trivial" or "not
-                   trivial"; the statistical and chart tests ask it before they test a commit of master
+                   trivial"; the test workflows ask it before they test a commit of master
 
 `Master green` of a commit with the mark is the state of the commit that the mark names, and so on.
 
@@ -58,8 +59,9 @@ ENVIRONMENT = (("omnetpp", "omnetpp/omnetpp", "omnetpp-6.x"), ("opp_repl", "omne
 PAUSE = 1.0   # seconds between two posts: GitHub allows about 80 writes in a minute
 TRIVIAL_CONTEXT = "Trivial landing"
 TRIVIAL_PREFIX = "Master green follows "
-CANCELLED_ON_TRIVIAL = ("Test: unit", "Test: module", "Test: queueing", "Test: protocol", "Test: packet",
-                        "Test: validation", "Test: fingerprint", "Build: Linux")
+# the test workflows skip their tests for a trivial landing (is-trivial), because a cancelled run makes the badge of
+# its workflow red
+CANCELLED_ON_TRIVIAL = ("Build: Linux",)
 DECIDER = ("Check: master green", "Landing")   # the workflow and the job that decide a trivial landing
 
 
