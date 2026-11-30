@@ -117,6 +117,15 @@ Packet *InProgressFrames::peekFrameToTransmitExcluding(const Packet *excludedFra
     return check_and_cast<IOriginatorQosMacDataService *>(dataService)->peekEligibleFrame(pendingQueue);
 }
 
+Packet *InProgressFrames::peekFrameToTransmitExcluding(const std::vector<Packet *>& excludedFrames, simtime_t time)
+{
+    for (auto frame : inProgressFrames) {
+        if (std::find(excludedFrames.begin(), excludedFrames.end(), frame) == excludedFrames.end() && isEligibleToTransmit(frame, time))
+            return frame;
+    }
+    return check_and_cast<IOriginatorQosMacDataService *>(dataService)->peekEligibleFrame(pendingQueue);
+}
+
 Packet *InProgressFrames::peekInProgressFrameToTransmitExcluding(const Packet *excludedFrame, simtime_t time)
 {
     for (auto frame : inProgressFrames) {

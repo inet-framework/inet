@@ -58,6 +58,7 @@ class INET_API InProgressFrames : public SimpleModule
     virtual Packet *peekFrameToTransmit();
     // A null exclusion selects the ordinary candidate.
     virtual Packet *peekFrameToTransmitExcluding(const Packet *excludedFrame) final;
+    Packet *peekFrameToTransmitExcluding(const std::vector<Packet *>& excludedFrames, simtime_t time);
     // Select a borrowed in-progress candidate in transmission order at the supplied time.
     virtual Packet *peekInProgressFrameToTransmitExcluding(const Packet *excludedFrame, simtime_t time);
     SequenceNumberCyclic getCandidateSequenceNumber(Packet *packet) const;
