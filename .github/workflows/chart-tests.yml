@@ -306,8 +306,14 @@ jobs:
           jq -r "$selection.selected | to_entries[] | \"\(.key)\n    \(.value | join(\"\n    \"))\"" $RUNNER_TEMP/selection.json > $RUNNER_TEMP/selection.txt
           head -400 $RUNNER_TEMP/selection.txt
           echo "::endgroup::"
+          age=$(jq -r .map_age $RUNNER_TEMP/selection.json)
           {
-            echo "Selected $selected of $total chart tests; the map is $(jq -r .map_age $RUNNER_TEMP/selection.json) commits older than the base."
+            if [ "$total" = null ]; then
+              # an ini, anf or opp file changed after the map, so the selection knows the tests only after the build
+              echo "The chart tests are known only after the build, because an ini, anf or opp file changed after the map; the test run selects them. The map is $age commits older than the base."
+            else
+              echo "Selected $selected of $total chart tests; the map is $age commits older than the base."
+            fi
             if [ -n "$everything" ]; then
               echo "All tests are selected: $everything"
             fi
