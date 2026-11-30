@@ -154,6 +154,11 @@ void Rfc6675Recovery::stepC()
             if (retransmission && sentBytes > 0)
                 countUndoRetransmission(seqNum, seqNum + sentBytes);
 
+            // new data moved snd_max, as in sendData() and sendOneNewSegment(); a
+            // retransmission leaves the unacknowledged bytes as they are
+            if (!retransmission)
+                conn->emit(unackedSignal, state->snd_max - state->snd_una);
+
             //"
             // (C.4) The estimate of the amount of data outstanding in the
             //       network must be updated by incrementing pipe by the number
@@ -371,6 +376,7 @@ void Rfc6675Recovery::receivedDuplicateAck()
                             break;
                         state->pipe += sentBytes;
                         state->limitedTransmitBytes += state->snd_max - oldSndMax;
+                        conn->emit(unackedSignal, state->snd_max - state->snd_una);
                     }
                     else
                         break;
