@@ -1123,6 +1123,12 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-41: QUIC records two vectors with the same name
 
+- **State (2026-11-30):** repaired by `279a9c1ad8` on the branch `topic/baseline-catch-up-defect-repairs` (change R13
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the module test
+  `QuicUniqueVectorNames_1.test`. `Statistics` adds the result recorders once for each signal. It moves 1 statistical
+  test (`statistics` `0e445c8692`) and no fingerprint: `DecreasingPmtuWithoutPtb` loses the 27 rows of its second
+  vectors. Three other `dplpmtud` configurations lose exact copies only, so their stored files stay. BD-58 takes the
+  `static` QUIC signals.
 - **Place:** [Statistics.cc](../../src/inet/transportlayer/quic/Statistics.cc) `createStatisticEntry()` and
   [Dplpmtud.cc](../../src/inet/transportlayer/quic/dplpmtud/Dplpmtud.cc) `initPmtuValidator()`. Older than G; found at
   step 70 (`666f0f0bc2`).
