@@ -53,7 +53,7 @@ Every test rule in document order.
 | [TR-CI-SELECTION](#tr-ci-selection) | A test job of a pull request runs only the tests that the change can affect, and it reports `Selected N of M` |
 | [TR-CI-MERGE](#tr-ci-merge) | A test job of a pull request tests the merge with `master`, against the baseline that its landing will make |
 | [TR-CI-ONLY-TEST](#tr-ci-only-test) | A test job only tests: it records no baseline and uploads no candidate values |
-| [TR-CI-FULL-RUN](#tr-ci-full-run) | Each push to `master` runs the test jobs of each kind, and the full run of the head of `master` decides `Master green` |
+| [TR-CI-FULL-RUN](#tr-ci-full-run) | The commit of each group of the merge queue gets the full run of each kind, and the full run decides the landing |
 | [TR-CI-FEATURE-MATRIX](#tr-ci-feature-matrix) | A feature is built with its neighbours switched off |
 | [TR-FLAKY](#tr-flaky) | A flaky test is repaired or disabled with an issue, never re-run until green |
 
@@ -379,11 +379,11 @@ The author records a baseline on their own machine ([TR-BASELINE-COMMIT](#tr-bas
 
 ### TR-CI-FULL-RUN
 
-**Each push to `master` runs the test jobs of each kind, and the full run of the head of `master` decides `Master green`**
+**The commit of each group of the merge queue gets the full run of each kind, and the full run decides the landing**
 
-The full run is the newest attempt of each of the ten workflows of a push to `master`: the landing job `Check: baseline masters`, the six kinds of opp tests, and the fingerprint, statistical and chart tests. A scheduled run and the weekly runs do not count, and the checks V4 and V5 of the test selection, in the job `Test map`, do not count. A cancelled run is red. A red counts also when its cause is a new omnetpp or opp_repl; the status then names the commits of both, for this run and for the newest green commit of `master`. `Master green` follows a new attempt of a failed job: run a job again only for a red that the environment causes, such as a failed runner, never for a flaky test ([TR-FLAKY](#tr-flaky)). A trivial landing ([PR-LAND-TRIVIAL](pull-request.md#pr-land-trivial)) starts no full run, and `Master green` keeps the state of the commit before it.
+The full run is the run of each required test workflow on the commit of a group of the merge queue (`merge_group`): the fingerprint, statistical and chart tests and the six kinds of opp tests, each in splits with the heads of omnetpp and opp_repl, and the enforcement checker tests. A group that changes no path that can change a result of a kind passes that kind at once. A push to `master` still runs the ten workflows of the old full run, which `Master green` reads: the landing job `Check: baseline masters`, the six kinds of opp tests, and the fingerprint, statistical and chart tests. That run checks the queue, and it no longer decides a landing. A scheduled run and the weekly runs do not count, and the checks V4 and V5 of the test selection, in the job `Test map`, do not count. A cancelled run is red. A red counts also when its cause is a new omnetpp or opp_repl; the status then names the commits of both, for this run and for the newest green commit of `master`. `Master green` follows a new attempt of a failed job: run a job again only for a red that the environment causes, such as a failed runner, never for a flaky test ([TR-FLAKY](#tr-flaky)). A trivial landing ([PR-LAND-TRIVIAL](pull-request.md#pr-land-trivial)) starts no full run, and `Master green` keeps the state of the commit before it.
 
-*Enforced at T2 — [master_green.py](../enforcement/master_green.py), through the workflow `Check: master green`.*
+*Enforced at T2 — the required aggregate checks of the test workflows in the merge queue of the ruleset of `master`; [master_green.py](../enforcement/master_green.py) for the run after a push.*
 
 ### TR-CI-FEATURE-MATRIX
 

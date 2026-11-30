@@ -79,9 +79,9 @@ Every rule in document order. The identifier links to the rule; the statement is
 
 | Rule | Statement |
 | --- | --- |
-| [PR-LAND-WAYS](#pr-land-ways) | A change goes into `master` through a pull request with "Rebase and merge", or, when it is trivial, as a checked commit that its author pushes |
+| [PR-LAND-WAYS](#pr-land-ways) | A change goes into `master` through the merge queue of a pull request, or, when it is trivial, as a checked commit that its author pushes |
 | [PR-LAND-TRIVIAL](#pr-land-trivial) | A trivial change needs no pull request: the push check decides, and the same commit then goes to `master` |
-| [PR-LAND-WAIT](#pr-land-wait) | A landing waits until the full run of the head of `master` is finished and green |
+| [PR-LAND-WAIT](#pr-land-wait) | A landing waits for the full run of the tree that lands |
 | [PR-LAND-BYPASS](#pr-land-bypass) | A maintainer or an admin bypasses the required checks only through a pull request, to repair a red `master` or a broken check |
 | [PR-LAND-REVIEW](#pr-land-review) | No rule asks for a review by a second person, except for a sealed source path |
 | [PR-LAND-NO-NUDGE](#pr-land-no-nudge) | Nobody adds comments to the pull request of another author to ask for checks or updates |
@@ -488,11 +488,11 @@ The ruleset of `master` and the workflows enforce these rules. [contribute-a-cha
 
 ### PR-LAND-WAYS
 
-**A change goes into `master` through a pull request with "Rebase and merge", or, when it is trivial, as a checked commit that its author pushes**
+**A change goes into `master` through the merge queue of a pull request, or, when it is trivial, as a checked commit that its author pushes**
 
-A pull request lands when each required check of `master` is green ([TR-REQ-GREEN](testing.md#tr-req-green)). The only merge button is "Rebase and merge": a merge commit and a squash can lose the `Change:` trailers and the pin trailers of the commits. The workflows of a pull request from a first-time contributor start only after a collaborator approves the run. A pull request does not have to be up to date with `master`: [PR-LAND-WAIT](#pr-land-wait) lets one landing at a time onto a `master` that is checked, so a red from old results names that landing, and its revert is the repair.
+A pull request enters the merge queue of `master` when each required check of `master` is green on its head ([TR-REQ-GREEN](testing.md#tr-req-green)); the maintainer presses "Merge when ready". The queue lands with the rebase method only: a merge commit and a squash can lose the `Change:` trailers and the pin trailers of the commits. The workflows of a pull request from a first-time contributor start only after a collaborator approves the run. A pull request does not have to be up to date with `master`: the queue tests it on top of `master` and of the pull requests before it ([PR-LAND-WAIT](#pr-land-wait)).
 
-A person with the role write or more pushes a trivial change ([PR-LAND-TRIVIAL](#pr-land-trivial)) to `master` directly. Each other change needs a pull request. No workflow pushes to `master`.
+A person with the role write or more pushes a trivial change ([PR-LAND-TRIVIAL](#pr-land-trivial)) to `master` directly. Each other change needs a pull request. No workflow pushes to `master`; the merge queue of GitHub pushes the commits that it tested.
 
 ### PR-LAND-TRIVIAL
 
@@ -511,11 +511,11 @@ Push the branch to a branch other than `master`. The job `Push check` decides, a
 
 ### PR-LAND-WAIT
 
-**A landing waits until the full run of the head of `master` is finished and green**
+**A landing waits for the full run of the tree that lands**
 
-The required check `Master green` is green only then ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)). While that run is in progress or red, nothing else lands: each landing is checked before the next one, and a red names one landing. When `master` is red, only the repair or the revert lands, through the bypass ([PR-LAND-BYPASS](#pr-land-bypass)). A full run needs 25 to 40 minutes, so about two landings fit into one hour.
+The merge queue of `master` tests a group of queued pull requests on top of `master` and of the groups before it with the full run ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)), and it pushes the group only when each required check is green on the commit of the group. So `master` holds only trees whose full run passed, and the next landing does not wait for a run after a push. A group that fails takes its pull request out of the queue, and the pull requests before it land. When `master` is red anyway, for example after a new omnetpp, only the repair or the revert lands, through the queue or through the bypass ([PR-LAND-BYPASS](#pr-land-bypass)). The queue tests up to 4 pull requests in one group. The commit status `Master green` of the run after a push is information, not a required check.
 
-*Enforced at T2 — the required check `Master green`, through [master_green.py](../enforcement/master_green.py).*
+*Enforced at T2 — the merge queue of the ruleset of `master`, with its required checks.*
 
 ### PR-LAND-BYPASS
 
@@ -647,9 +647,9 @@ The tiers are the ones defined in [architectural-requirements.md](architecture.m
 | PR-REQ-STORY | T3+T4 | notes from the description gate (T3) + agent review: can a reviewer restate the answers from the summary alone? (T4) |
 | PR-REQ-BASELINES | T3+T4 | the baseline gate: a section "Baseline changes" that names each commit that changes a baseline, with a summary (T3) + agent review of the summaries (T4) |
 | PR-REQ-* | T4→T5 | agent review for completeness; topic and size are human judgment |
-| PR-LAND-WAYS | T2 | the ruleset of `master`: the required checks, and "Rebase and merge" as the only merge button |
+| PR-LAND-WAYS | T2 | the ruleset of `master`: the required checks, and the merge queue with the rebase method |
 | PR-LAND-TRIVIAL | T2+T3 | `check-trivial-change.sh` in the push check and in the job `Landing` (T3); GitHub refuses a push of a commit whose required checks are not green (T2) |
-| PR-LAND-WAIT | T2 | the required check `Master green` |
+| PR-LAND-WAIT | T2 | the merge queue of the ruleset of `master` |
 | PR-LAND-BYPASS | T2 | the bypass mode of the ruleset of `master` |
 | PR-LAND-REVIEW | T2 | the required check `Source seal policy` and the environment `sealed-source-change` |
 | PR-LAND-NO-NUDGE | T5 | human discipline |
