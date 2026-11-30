@@ -1,0 +1,105 @@
+%description:
+Confirm forward progress when the station predicts a faster CTS than the AP
+sends for unfragmented Basic DATA in a zero-limit TXOP.
+
+%extraargs: -r 0..1
+
+%file: BasicZeroTxopAsymmetricCts.cc
+#include "BlockAckLifecycleTestSupport.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+namespace inet::protocoltest {
+
+struct CtsReservation
+{
+    simtime_t rtsDuration;
+    simtime_t ctsEnd;
+    simtime_t reservationEnd;
+};
+
+static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
+{
+    auto reservation = std::make_shared<CtsReservation>();
+    auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
+    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
+    auto data = [&] {
+        return sent().filterPacket("has(Ieee80211DataHeader)").filterEvent([](const MatchContext& c) {
+            return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getAckPolicy() == BLOCK_ACK;
+        });
+    };
+    auto recordCts = [&] {
+        return received().filterPacket("has(Ieee80211CtsFrame)").assertEvent([=](const MatchContext& c) {
+            reservation->ctsEnd = c.event.time;
+            reservation->reservationEnd = c.event.time + c.event.packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
+            return true;
+        });
+    };
+    auto test = ProtocolTest(name);
+    test.once(sent().filterPacket("has(Ieee80211RtsFrame)").filterEvent([](const MatchContext& c) {
+        return c.event.time >= SimTime(1020, SIMTIME_MS);
+    }).assertEvent([=](const MatchContext& c) {
+        reservation->rtsDuration = c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+        return true;
+    }).describe("first RTS for queued Basic DATA").within(1.03));
+    test.once(recordCts().describe("accept the first CTS").within(0.001));
+    if (slowerCts) {
+        test.never(data().describe("DATA within the short reservation").within(0.00005));
+        test.once(sent().filterPacket("has(Ieee80211RtsFrame)").assertEvent([=](const MatchContext& c) {
+            return c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField() > reservation->rtsDuration;
+        }).describe("a fresh RTS advertises room for the slower CTS").within(0.005));
+        test.once(recordCts().describe("accept the corrected CTS reservation").within(0.001));
+    }
+    test.once(data().assertEvent([=](const MatchContext& c) {
+        auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+        return c.event.time == reservation->ctsEnd + mode->getSifsTime() &&
+            c.event.time + mode->getDuration(c.event.packet->getDataLength()) <= reservation->reservationEnd;
+    }).describe("Basic DATA at SIFS inside the live reservation").within(0.001));
+    return test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([](const MatchContext& c) {
+        return c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getBlockAckBitmap(0).getBit(0);
+    }).describe("a bitmap acknowledges the first DATA").within(0.012));
+}
+
+Define_ProtocolTest(wifi_basic_zero_txop_matched_cts) { return verifyCtsReservation("wifi_basic_zero_txop_matched_cts", false); }
+Define_ProtocolTest(wifi_basic_zero_txop_asymmetric_cts) { return verifyCtsReservation("wifi_basic_zero_txop_asymmetric_cts", true); }
+
+}
+
+%inifile: test.ini
+[General]
+*.tester.testName = ${case="wifi_basic_zero_txop_matched_cts","wifi_basic_zero_txop_asymmetric_cts"}
+*.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 1ns
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+*.ap.wlan[0].mac.hcf.edca.edcaf[3].aifsn = 8
+*.sta1.numApps = 2
+*.sta1.app[0].messageLength = 100B
+*.sta1.app[0].startTime = 1.02s
+*.sta1.app[0].stopTime = 1.0200005s
+*.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].destAddresses = "sta2"
+*.sta1.app[1].destPort = 5000
+*.sta1.app[1].messageLength = 700B
+*.sta1.app[1].startTime = 1.020001s
+*.sta1.app[1].sendInterval = 1us
+*.sta1.app[1].stopTime = 1.0200025s
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.sta1.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${6Mbps,24Mbps ! case}
+*.ap.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = 0s
+**.hcf.originatorAckPolicy.blockAckReqThreshold = 8
+**.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 1200B
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.hcf.rtsPolicy.rtsThreshold = 3000B
+sim-time-limit = 1.04s
+include ../../ini/_blockackLifecycle.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_matched_cts: PASS
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_asymmetric_cts: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_.*: FAIL
