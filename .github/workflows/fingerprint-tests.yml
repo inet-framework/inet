@@ -23,6 +23,8 @@ on:
   pull_request:
     branches:
       - master
+  # the commit of a group of the merge queue: the full run of the tree that lands (TR-CI-FULL-RUN)
+  merge_group:
   schedule:
     # each night; the run does nothing if nothing changed since the last full map
     - cron: "17 2 * * *"
@@ -56,21 +58,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
-          # a push to master and a run by hand test the branch; a pull request runs the tests only when it
-          # changes a path that can change a fingerprint, and else the checks pass
-          if [ -z "$NUMBER" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/fingerprint|python|_scripts|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/fingerprint-tests\.yml$'
-          # a renamed file has its old path in previous_filename
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' \
-            > "$RUNNER_TEMP/files.txt"
-          # GitHub lists at most 3000 files of a pull request; a longer list can hide a path
-          if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge 3000 ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the commit of a group of the merge queue: the files of the group since master. The compare API lists at most
+            # 300 files, and a longer list can hide a path.
+            gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            limit=300
+          else
+            # a push to master and a run by hand test the branch; a pull request runs the tests only when it
+            # changes a path that can change a fingerprint, and else the checks pass
+            if [ -z "$NUMBER" ]; then
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # a renamed file has its old path in previous_filename
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            limit=3000
+          fi
+          # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
+          if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"

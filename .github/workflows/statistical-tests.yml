@@ -17,6 +17,8 @@ on:
   pull_request:
     branches:
       - master
+  # the commit of a group of the merge queue: the full run of the tree that lands (TR-CI-FULL-RUN)
+  merge_group:
   workflow_dispatch:
     inputs:
       pull-request:
@@ -54,58 +56,70 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number || inputs.pull-request }}
           LANDED: ${{ github.event.workflow_run.head_sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
-          # master after the landing job, and a run by hand with no pull request, test the branch; a pull request runs the
-          # tests only when it changes a path that can change a statistical result, and else the check passes
-          if [ -z "$NUMBER" ]; then
-            # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
-            if [ "$GITHUB_EVENT_NAME" = workflow_run ] \
-                && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$LANDED")" = trivial ]; then
-              echo "relevant=false" >> "$GITHUB_OUTPUT"
-              echo "The landing of ${LANDED:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! [[ "$NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "error: '$NUMBER' is not a pull request number" >&2
-            exit 2
-          fi
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            # GitHub computes the merge of a pull request in the background: mergeable is null until it is known
-            for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pull.json"
-              [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" != null ] && break
-              sleep 6
-            done
-            if [ "$(jq -r '.state + " " + .base.ref' "$RUNNER_TEMP/pull.json")" != "open master" ]; then
-              echo "error: #$NUMBER is not an open pull request to master" >&2
-              exit 2
-            fi
-            echo "head=$(jq -r .head.sha "$RUNNER_TEMP/pull.json")" >> "$GITHUB_OUTPUT"
-            echo "ref=refs/pull/$NUMBER/merge" >> "$GITHUB_OUTPUT"
-            if [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" = null ]; then
-              echo "error: GitHub did not compute the merge of #$NUMBER in 60 s; run the workflow again" >&2
-              exit 1
-            fi
-            if [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" = false ]; then
-              echo "conflict=true" >> "$GITHUB_OUTPUT"
-              echo "relevant=false" >> "$GITHUB_OUTPUT"
-              echo "#$NUMBER has a conflict with master, so no merge exists to test." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/statistical-tests\.yml$|^doc/project/enforcement/baseline_'
-          # a renamed file has its old path in previous_filename
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' \
-            > "$RUNNER_TEMP/files.txt"
-          # a pin trailer moves the baseline with no change of inet.opp
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/commits" --jq '.[].commit.message' > "$RUNNER_TEMP/messages.txt"
-          # GitHub lists at most 3000 files of a pull request; a longer list can hide a path
-          if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge 3000 ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt" \
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the commit of a group of the merge queue: the files and the commit messages of the group since master. The
+            # compare API lists at most 300 files, and a longer list can hide a path.
+            gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.commits[].commit.message' > "$RUNNER_TEMP/messages.txt"
+            limit=300
+          else
+            # master after the landing job, and a run by hand with no pull request, test the branch; a pull request runs the
+            # tests only when it changes a path that can change a statistical result, and else the check passes
+            if [ -z "$NUMBER" ]; then
+              # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
+              if [ "$GITHUB_EVENT_NAME" = workflow_run ] \
+                  && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$LANDED")" = trivial ]; then
+                echo "relevant=false" >> "$GITHUB_OUTPUT"
+                echo "The landing of ${LANDED:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! [[ "$NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "error: '$NUMBER' is not a pull request number" >&2
+              exit 2
+            fi
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              # GitHub computes the merge of a pull request in the background: mergeable is null until it is known
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pull.json"
+                [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" != null ] && break
+                sleep 6
+              done
+              if [ "$(jq -r '.state + " " + .base.ref' "$RUNNER_TEMP/pull.json")" != "open master" ]; then
+                echo "error: #$NUMBER is not an open pull request to master" >&2
+                exit 2
+              fi
+              echo "head=$(jq -r .head.sha "$RUNNER_TEMP/pull.json")" >> "$GITHUB_OUTPUT"
+              echo "ref=refs/pull/$NUMBER/merge" >> "$GITHUB_OUTPUT"
+              if [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" = null ]; then
+                echo "error: GitHub did not compute the merge of #$NUMBER in 60 s; run the workflow again" >&2
+                exit 1
+              fi
+              if [ "$(jq -r .mergeable "$RUNNER_TEMP/pull.json")" = false ]; then
+                echo "conflict=true" >> "$GITHUB_OUTPUT"
+                echo "relevant=false" >> "$GITHUB_OUTPUT"
+                echo "#$NUMBER has a conflict with master, so no merge exists to test." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            # a renamed file has its old path in previous_filename
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            # a pin trailer moves the baseline with no change of inet.opp
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/commits" --jq '.[].commit.message' > "$RUNNER_TEMP/messages.txt"
+            limit=3000
+          fi
+          # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
+          if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt" \
             || grep -qiE '^Statistical-Baseline:' "$RUNNER_TEMP/messages.txt"; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
