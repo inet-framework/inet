@@ -15,6 +15,9 @@ jobs:
         # TODO: add debug/release mode when it becomes supported
         # MODEs or executables based on command line arguments or envvars
         mode: ["debug"]
+        # the full run in 4 splits of about the same number of tests, so that the run of master takes the time of
+        # one split (step 4C of plan/pending/ci-turnaround.md); Master green reads the result of the workflow
+        split: [0, 1, 2, 3]
       fail-fast: false
     steps:
       - uses: actions/checkout@v6
@@ -79,5 +82,5 @@ jobs:
 
           echo "::group::Running protocol tests"
           # INET's inet.opp gives the suites of tests/protocol, the shared lib and the mode (debug)
-          opp_run_protocol_tests --load $INET_ROOT -p inet
+          opp_run_protocol_tests --load $INET_ROOT -p inet --split-count 4 --split-index ${{ matrix.split }}
           echo "::endgroup::"
