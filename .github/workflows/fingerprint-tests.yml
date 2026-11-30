@@ -336,11 +336,14 @@ jobs:
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
       - name: Build and test
+        id: build
         if: steps.select.outputs.build == 'true'
         run: |
           source $GITHUB_WORKSPACE/venv/bin/activate
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
+          # the compilations that the restored cache did not have, for the save step of the coverage cache
+          echo "ccache_misses=$(ccache --print-stats | awk '$1 == "cache_miss" { print $2 }')" >> $GITHUB_OUTPUT
 
           cd $GITHUB_WORKSPACE/inet
           mkdir -p $RUNNER_TEMP/results
@@ -371,6 +374,16 @@ jobs:
             echo "::endgroup::"
           fi
           exit $status
+      # The weekly coverage run saves the coverage cache, and the coverage jobs of each push and of the map workflows
+      # restore it. Without this step they compile each change since the last Sunday. Split 0 of a run on master saves
+      # it after a build that compiled something, also when a test failed.
+      - uses: actions/cache/save@v5
+        if: >-
+          always() && github.ref == 'refs/heads/master' && matrix.mode == 'coverage' && matrix.split == 0 &&
+          steps.build.outputs.ccache_misses != '' && steps.build.outputs.ccache_misses != '0'
+        with:
+          path: /home/runner/work/ccache
+          key: native-coverage-ccache-${{ github.run_id }}
       - uses: actions/upload-artifact@v7
         if: always() && steps.select.outputs.build == 'true'
         with:
