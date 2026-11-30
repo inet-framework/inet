@@ -2096,6 +2096,94 @@ request; its `statistics` branch goes to GitHub first.
 - The workflow `check-baseline-masters.yml` (run 46391834380) moved master of `statistics` by a fast-forward over
   `44d06bde86` and `c8f363cc0f`, and added the mark `0bcdeccc1d`.
 - This plan commit is a trivial change, and it goes to master by the push check after the full run of the new master.
+  The push check had to run again after the full run, so that its status `Master green` took the green state; then
+  the commit went to master.
+
+#### R16: a connection records its initial cwnd and ssthresh (BD-3), prepared 2026-11-30
+
+The maintainer said: "you can continue with other steps if that is possible". Background agents prepared R16, R17 and
+R20 in worktrees of their own (`inet-cpp-r16`, `-r17`, `-r20`), and the assistant checked their work. The report of R16
+is `runs/r16/prepare-report.md` of the folder of D10.
+
+**Re-check.** No flavour publishes `cwnd` or `ssthresh` at the establishment: the first `cwnd` sample comes with the
+first growth, a round trip later, and the first `ssthresh` sample with the first loss, if any. A connection that only
+receives, and each BGP session, has no sample at all. The places: `cwnd` is set in `TcpAlgorithmBase::established()`
+for each flavour with a window, and `ssthresh` lives in four places (`TcpClassicAlgorithmBase`, `TcpTahoe`,
+`TcpWestwood`, `TcpVegas`). `TcpNoCongestionControl` and `DumbTcp` have neither value to publish.
+
+**The fault, shown.** `Rfc5681InitialWindowRecorded.test` and its variants `...Tahoe`, `...Westwood`, `...Vegas` and
+`...Cubic` read the first `cwnd` and `ssthresh` of each host: with `initialCwnd = 2` and `initialSsthresh = 8000`, they
+must be 2000 and 8000, at the time of the establishment. Before the repair all five fail at the first step: the first
+`cwnd` of host A is 3000 (4000 with `TcpCubic`), at the first ACK of data. A mutation check shows that the `ssthresh`
+steps read the signal too.
+
+**The design (preview `c06f9d17d6` on the branch `preview/r16`, which does not land).** `TcpAlgorithmBase::established()`
+emits `cwnd` after it sets the initial window, and the four flavours that own `ssthresh` emit it in their
+`established()` (`TcpVegas` gets one): +25 and -2 lines in 8 files. No state, timer, parameter or NED file changes, so
+no event moves. Four test descriptions and the reviewer document of R11, which said that the model publishes no initial
+value, are corrected.
+
+- In the image of the CI (`runs/r16-module/`, `runs/r16-protocol/`, `runs/r16-preview/`, `evidence/runs/c06f9d17d6/`):
+  387 TCP module tests pass, 392 of 393 TCP protocol tests pass (the one marked failure), all fingerprints pass (no
+  move), and 85 statistical tests move. In each, only the rows `cwnd:vector:*` and `ssthresh:vector:*` of the
+  established connections change, by one sample at the front.
+- The default `initialSsthresh` is 4294967295, so the first sample makes the sum, the mean and the standard deviation
+  of each `ssthresh` vector very large.
+
+**Design questions for gate A.**
+
+1. *The place.* `cwnd` once in `TcpAlgorithmBase::established()`, `ssthresh` in the four flavours that own it
+   (recommended). The alternative moves `ssthresh` into the base state, which changes three message files.
+2. *The flavours without the values.* `TcpNoCongestionControl` and `DumbTcp` publish nothing (recommended).
+3. *The first `ssthresh` value.* Publish it as it is, 4294967295 by default (recommended: the record starts with the
+   initial threshold, as BD-3 asks; the cost is the very large sum, mean and standard deviation). The alternative
+   publishes nothing while the threshold is "infinite".
+4. *The tests and documents.* The five tests, the reviewer document, the release note and the four corrected
+   descriptions (recommended).
+5. *A TCP Fast Open server* publishes its first values at the SYN, where it sets its window (accept, recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: a connection records its initial cwnd and ssthresh` (BD-3), with
+the obligations `statistical test whatsnew` and the trailer `Statistical-Baseline:`.
+
+**Expected baselines.** The 85 statistical tests; no fingerprint.
+
+#### R17: the SACK recovery publishes `unacked` when it sends new data (BD-10), prepared 2026-11-30
+
+A background agent prepared R17 (report `runs/r17/prepare-report.md`), and the assistant checked its work.
+
+**Re-check, and a correction of BD-10.** `Rfc6675Recovery::stepC()` and its Limited Transmit loop call `sendSegment()`,
+which moves SND.MAX but does not emit `unacked`; the other send paths emit it, and a retransmission needs no sample,
+because it leaves SND.MAX - SND.UNA as it is. The sentence of BD-10 that `unacked` does not change for a second is not
+exact: the ACKs publish it. What is missing are the samples of the new data that step (C) and the Limited Transmit send
+between two ACKs: 247 samples of conn-17 of `bulktransfer` `inet_inet_2b`. The new data of the tail loss probe
+(`sendTlpProbe()`) has the same gap.
+
+**The fault, shown.** `Rfc6675RecoveryUnackedFollowsSends.test` (the default, RACK, which reaches step C) and
+`...Dupthresh.test` (which reaches the Limited Transmit too): at each ACK, the last `unacked` must equal the bytes sent
+and not acknowledged. Before the repair both fail (20000 against 21000 bytes, at 0.40134256 s and 0.40125632 s); with
+it, both pass. Each of the two places is needed.
+
+**The design (preview `4c1fef6366` on the branch `preview/r17`, which does not land).** After each segment of new data
+in step (C) and in the Limited Transmit, `emit(unackedSignal, snd_max - snd_una)`: 6 lines in `Rfc6675Recovery.cc`. No
+event moves.
+
+- In the image of the CI (`runs/r17-module/`, `runs/r17-protocol/`, `runs/r17-preview/`, `evidence/runs/4c1fef6366/`):
+  387 TCP module tests pass, 389 of 390 TCP protocol tests pass (the one marked failure), all fingerprints pass (no
+  move), and 23 statistical tests move, in the rows `unacked:vector:*` only, as the agent predicted.
+
+**Design questions for gate A.**
+
+1. *Which sends publish.* Only new data of step (C) and the Limited Transmit (recommended). Each send of step (C), also
+   a retransmission, as before `d6da042a42`, adds 2853 repeated samples in the same 23 files.
+2. *The tail loss probe.* A new entry, repaired later (recommended: it is no send of the recovery and moves other
+   files), or the same commit.
+3. *The tests.* Keep both (recommended).
+4. *The entry.* BD-10 gets the correction above (recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data`
+(BD-10), with the obligations `statistical test whatsnew` and the trailer `Statistical-Baseline:`.
+
+**Expected baselines.** The 23 statistical tests; no fingerprint.
 
 ## 7. Verification
 
