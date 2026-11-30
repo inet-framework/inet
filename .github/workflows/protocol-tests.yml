@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - master
+  # a pull request passes this check without a test until these kinds get their selection (step 8 of
+  # plan/pending/ci-turnaround.md); the commit of a group of the merge queue gets the full run (TR-CI-FULL-RUN)
+  pull_request:
+    branches:
+      - master
+  merge_group:
   workflow_dispatch:
     # nothing
 
@@ -17,31 +23,40 @@ jobs:
         mode: ["debug"]
         # the full run in 4 splits of about the same number of tests, so that the run of master takes the time of
         # one split (step 4C of plan/pending/ci-turnaround.md); Master green reads the result of the workflow
-        split: [0, 1, 2, 3]
+        split: ${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2, 3]') }}
       fail-fast: false
     steps:
+      - name: No test on a pull request
+        if: github.event_name == 'pull_request'
+        run: echo "The protocol tests run in the merge queue and on master, not on a pull request (step 8 of plan/pending/ci-turnaround.md). The check passes."
       - uses: actions/checkout@v6
+        if: github.event_name != 'pull_request'
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
           ref: omnetpp-6.x
       - uses: actions/checkout@v6
+        if: github.event_name != 'pull_request'
         with:
           path: inet
       # the packetdrill wrappers in tests/protocol/tcp/{linux,packetdrill} run the scripts of
       # inet-gpl; without it they skip
       - uses: actions/checkout@v6
+        if: github.event_name != 'pull_request'
         with:
           repository: inet-framework/inet-gpl
           path: inet-gpl
       - run: mkdir -p /home/runner/work/ccache
+        if: github.event_name != 'pull_request'
       - uses: actions/cache/restore@v5
+        if: github.event_name != 'pull_request'
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
       - name: Build and test
+        if: github.event_name != 'pull_request'
         env:
           MODE: ${{ matrix.mode }}
         run: |
@@ -84,3 +99,22 @@ jobs:
           # INET's inet.opp gives the suites of tests/protocol, the shared lib and the mode (debug)
           opp_run_protocol_tests --load $INET_ROOT -p inet --split-count 4 --split-index ${{ matrix.split }}
           echo "::endgroup::"
+
+  result:
+    name: Protocol tests
+    # The required check of this workflow (TR-REQ-REPORTS): one name in each run, whatever the matrix of the test job is.
+    # `always()` runs it also after a failed or a cancelled job, and then it fails; a skipped required check would count
+    # as green.
+    needs: [protocol-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the result of the tests
+        env:
+          TESTS: ${{ needs.protocol-tests.result }}
+        run: |
+          echo "protocol-tests: $TESTS"
+          if [ "$TESTS" != success ]; then
+            echo "A job of the protocol tests did not pass: $TESTS." >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
