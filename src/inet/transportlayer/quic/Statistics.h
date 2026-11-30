@@ -10,6 +10,7 @@
 
 #include <omnetpp/cmodule.h>
 #include <omnetpp/cproperties.h>
+#include <set>
 
 using namespace omnetpp;
 
@@ -31,6 +32,7 @@ public:
 private:
     cModule *module;
     std::string statEntryNamePostfix;
+    std::set<simsignal_t> signalsWithResultRecorders;
 };
 
 } /* namespace quic */

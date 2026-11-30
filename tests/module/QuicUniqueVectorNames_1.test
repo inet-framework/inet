@@ -1,0 +1,86 @@
+%description:
+The result file of a QUIC run has one vector of each name.
+
+The DPLPMTUD of the sender completes its search for the PMTU twice. At 5 s the
+path changes to a link with an MTU of 1280 bytes instead of 1300. The sender
+does not use the Packet Too Big message, so its PMTU validator finds the lost
+PMTU from the loss pattern, and the search starts again and completes. Each
+completed search makes a new PMTU validator, and the validator asks for the
+result recorders of its three statistics. A statistic records into one vector,
+so the file must hold each vector name once, and the vector of a validator
+statistic holds the samples that any validator emits.
+
+The check prints each name that the file declares more than once, then the
+number of vectors and the number of samples of the three statistics of the PMTU
+validator.
+
+%file: vectors.awk
+$1 == "vector" {
+    key = $3 " " $4
+    keyOfVector[$2] = key
+    vectors[key]++
+    if (!(key in samples))
+        samples[key] = 0
+    next
+}
+$1 in keyOfVector {
+    samples[keyOfVector[$1]]++
+}
+END {
+    for (key in vectors)
+        if (vectors[key] > 1)
+            print "duplicate", key, vectors[key]
+    for (key in vectors)
+        if (key ~ /pmtuValidator/)
+            print key, "vectors", vectors[key], "samples", samples[key]
+}
+
+%inifile: omnetpp.ini
+[General]
+network = inet.examples.quic.dplpmtud.Dplpmtud
+ned-path = .;../../../../src;../../../../examples;../../lib
+sim-time-limit = 10s
+seed-set = 0
+cmdenv-express-mode = true
+record-scalar-results = false
+record-vector-results = true
+
+**.quic.typename = "Quic"
+**.router1.ppp[2].ppp.mtu = 1280B
+**.router3.ppp[0].ppp.mtu = 1280B
+**.router1.ppp[1].ppp.mtu = 1300B
+**.router2.ppp[0].ppp.mtu = 1300B
+**.ppp[*].ppp.mtu = 1500B
+*.scenarioManager.script = xml("<x> <at t='5'> <disconnect src-module='router1' dest-module='router2'/> </at> </x>")
+
+**.sender.hasQuic = true
+**.sender.numApps = 1
+**.sender.app[*].typename = "TrafficgenCompound"
+**.sender.app[*].handler.typename = "QuicTrafficgen"
+**.sender.app[*].handler.localPort = 1001
+**.sender.app[*].handler.connectPort = 1000
+**.sender.app[*].handler.connectAddress = "receiver"
+**.sender.app[0].numGenerators = 1
+**.sender.app[0].generator[0].typename = "TrafficgenSimple"
+**.sender.app[0].generator[0].id = 1
+**.sender.app[0].generator[0].packetSize = 2000B
+**.sender.app[0].generator[0].startTime = 0s
+**.sender.app[0].generator[0].stopTime = 6s
+**.sender.app[0].generator[0].packetInterval = 200ms
+**.sender.quic.useDplpmtud = true
+**.sender.quic.dplpmtudUsePtb = false
+**.sender.quic.dplpmtudCandidateSequence = "OptBinary"
+**.icmp.quoteLength = 100B
+
+**.receiver.hasQuic = true
+**.receiver.numApps = 1
+**.receiver.app[*].typename = "QuicDiscardServer"
+**.receiver.app[*].localAddress = ""
+**.receiver.app[*].localPort = 1000
+
+%postrun-command: awk -f vectors.awk 'results/General-#0.vec' | LC_ALL=C sort > vectors.out
+
+%equals: vectors.out
+Dplpmtud.sender.quic pmtuValidatorNumberOfLostPackets_cid=0_pid=0:vector vectors 1 samples 1
+Dplpmtud.sender.quic pmtuValidatorPersistentCongestions_cid=0_pid=0:vector vectors 1 samples 1
+Dplpmtud.sender.quic pmtuValidatorTimeBetweenLostPackets_cid=0_pid=0:vector vectors 1 samples 0
