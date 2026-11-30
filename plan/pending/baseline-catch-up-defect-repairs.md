@@ -1916,15 +1916,38 @@ each signal name`** (BD-41), `Statistics.h`, `Statistics.cc`, the module test an
 `doc/whatsnew/fixes/quic-statistic-recorded-once.txt`. No protocol test and no reviewer document: the commit changes no
 protocol behavior.
 
-**Expected baselines.** The statistics of the 4 `dplpmtud` configurations above; no fingerprint.
+**Expected baselines.** The statistics of `DecreasingPmtuWithoutPtb`; no fingerprint. The 4 `dplpmtud` configurations
+above lose their duplicate rows, but only that one in its values (the re-record below).
 
 **What C21 moves (2026-11-30).** C21 is `9e8a6b42b3`, on master `2f59618e7c` after the plan commits. In the image of
 the CI (`runs/r13-c21-module/`, `runs/r13-c21/`): the 3 QUIC module tests pass, the 43 QUIC fingerprint runs pass, and
 of the 24 QUIC statistical tests only `DecreasingPmtuWithoutPtb` fails ("10 different, 6 only current", the crosswise
-pairs of the duplicate rows). The other three `dplpmtud` tests pass, because their duplicate vectors hold equal values,
-so the update tool writes only `DecreasingPmtuWithoutPtb` (answer 2 of gate A). Its file loses the 27 rows of the three
-duplicate vectors (3 vectors of 9 fields, 4312 to 4285 rows locally), and no other row changes. The re-record of this
-file needs the approval of the maintainer.
+pairs of the duplicate rows). The other three `dplpmtud` tests pass, because their duplicate vectors hold equal values.
+The file of `DecreasingPmtuWithoutPtb` loses the 27 rows of the three duplicate vectors (3 vectors of 9 fields, 4312 to
+4285 rows locally), and no other row changes. The re-record of this file needs the approval of the maintainer. (This
+paragraph first said that the update tool writes only this file; the record below showed that it writes all four.)
+
+**The re-record (2026-11-30).** The maintainer approved the re-record of `DecreasingPmtuWithoutPtb` ("yes, I
+approve"). Master had moved to `bc3e379396` (documents of `doc/project/enforcement` only), so the series was rebased
+first. The record in the image of the CI (`runs/r13-record/`, `record-baselines.sh` with `-w (examples|showcases)/quic
+-c .`, statistical) wrote all four `dplpmtud` files: each loses its 27 duplicate rows, and in the three that pass,
+those rows were exact copies of the rows that stay. The assistant asked whether the three other files go into the
+commit too, and the maintainer said "yes". But `check-baselines.sh` refused them, by TR-BASELINE-PARENT of
+`doc/project/rule/testing.md`: "A baseline file whose values do not change is not a part of a baseline commit." So the
+three files keep their copies, and the statistics commit `0e445c8692` (on statistics master `0bcdeccc1d`) holds only
+`DecreasingPmtuWithoutPtb`, the change of the first approval. C21 is now `279a9c1ad8`, with the obligations
+`statistical test whatsnew` and the trailer `Statistical-Baseline: 0e445c8692…`. `check-baselines.sh` passes with the
+local clone, and the attribution plan names 1 statistical test.
+
+**The gates (2026-11-30)**, in the image of the CI at the head `b1613b5a26`:
+
+- The attribution run (`runs/r13-attribution/`): `DecreasingPmtuWithoutPtb` passes at the parent against statistics
+  `0bcdeccc1d`, and at C21 against `0e445c8692`: "PASS: each run proves its attribution".
+- All release fingerprints (`runs/r13-gate-after-record/`): 1846 PASS and 1 expected ERROR.
+- All statistical tests (`evidence/runs/b1613b5a26/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+Lesson for a record: the update tool writes a file whose text differs, also when the statistical test passes. Restore
+each written file whose test passes before the statistics commit, as TR-BASELINE-PARENT asks.
 
 #### R11: the ACK of the SYN-ACK that carries data does not grow cwnd (BD-15), prepared 2026-11-29
 
