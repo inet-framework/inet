@@ -43,7 +43,7 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::comput
 {
     bool honorBufferSize = txop && txop->getLimit() == 0 &&
         txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION;
-    return selectBlockAckRequest(frames, agreements, nullptr, simTime(), nullptr, honorBufferSize);
+    return selectBlockAckRequest(frames, agreements, nullptr, simTime(), {}, honorBufferSize);
 }
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersAfterData(InProgressFrames *frames,
@@ -52,9 +52,16 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::comput
     return selectBlockAckRequest(frames, agreements, data, dataEnd);
 }
 
+std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersAfterBurst(InProgressFrames *frames,
+        IOriginatorBlockAckAgreementHandler *agreements, Packet *lastData, simtime_t dataEnd,
+        const std::vector<Packet *>& precedingData) const
+{
+    return selectBlockAckRequest(frames, agreements, lastData, dataEnd, precedingData, true);
+}
+
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::selectBlockAckRequest(InProgressFrames *frames,
         IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
-        Packet *precedingData, bool honorBufferSize) const
+        const std::vector<Packet *>& precedingData, bool honorBufferSize) const
 {
     using Id = std::pair<MacAddress, Tid>;
     std::map<Id, std::vector<Packet *>> groups;
@@ -64,9 +71,11 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::select
         return preview && frame == transmittingData ? frames->getCandidateSequenceNumber(frame) :
             frame->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber();
     };
-    if (precedingData && !frames->isExpired(precedingData, selectionTime) &&
-        std::find(outstanding.begin(), outstanding.end(), precedingData) == outstanding.end())
-        outstanding.push_back(precedingData);
+    for (auto frame : precedingData) {
+        if (frame && !frames->isExpired(frame, selectionTime) &&
+            std::find(outstanding.begin(), outstanding.end(), frame) == outstanding.end())
+            outstanding.push_back(frame);
+    }
     if (transmittingData && !frames->isExpired(transmittingData, selectionTime))
         outstanding.push_back(transmittingData);
     for (auto frame : outstanding) {
@@ -77,7 +86,14 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::select
     }
     if (groups.empty())
         return std::make_tuple(MacAddress::UNSPECIFIED_ADDRESS, SequenceNumberCyclic(0), Tid(-1));
-    auto candidate = transmittingData ? frames->peekFrameToTransmitExcluding(transmittingData) : frames->peekFrameToTransmit();
+    Packet *candidate;
+    if (honorBufferSize && transmittingData) {
+        auto projected = precedingData;
+        projected.push_back(transmittingData);
+        candidate = frames->peekFrameToTransmitExcluding(projected, selectionTime);
+    }
+    else
+        candidate = transmittingData ? frames->peekFrameToTransmitExcluding(transmittingData) : frames->peekFrameToTransmit();
     auto data = candidate ? dynamicPtrCast<const Ieee80211DataHeader>(candidate->peekAtFront<Ieee80211MacHeader>()) : nullptr;
     auto result = std::make_tuple(MacAddress::UNSPECIFIED_ADDRESS, SequenceNumberCyclic(0), Tid(-1));
     simtime_t oldestArrival = SIMTIME_MAX;
@@ -117,7 +133,7 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::select
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersForPreview(InProgressFrames *frames,
         IOriginatorBlockAckAgreementHandler *agreements, Packet *candidate, Packet *precedingData, simtime_t completion) const
 {
-    return selectBlockAckRequest(frames, agreements, candidate, completion, precedingData);
+    return selectBlockAckRequest(frames, agreements, candidate, completion, {precedingData});
 }
 
 AckPolicy OriginatorQosAckPolicy::computeAckPolicy(Packet *packet, const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const

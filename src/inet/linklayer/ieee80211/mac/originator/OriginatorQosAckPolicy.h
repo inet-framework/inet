@@ -16,7 +16,7 @@
 namespace inet {
 namespace ieee80211 {
 
-class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginatorQoSAckPolicy
+class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginatorQoSAckPolicy, public IBasicBlockAckReqForecast
 {
   protected:
     IQosRateSelection *rateSelection = nullptr;
@@ -33,7 +33,7 @@ class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginat
     virtual bool checkAgreementPolicy(const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const;
     std::tuple<MacAddress, SequenceNumberCyclic, Tid> selectBlockAckRequest(InProgressFrames *frames,
             IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
-            Packet *precedingData = nullptr, bool honorBufferSize = false) const;
+            const std::vector<Packet *>& precedingData = {}, bool honorBufferSize = false) const;
 
   public:
     virtual bool isAckNeeded(const Ptr<const Ieee80211MgmtHeader>& header) const override;
@@ -45,6 +45,9 @@ class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginat
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParameters(InProgressFrames *inProgressFrames, TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements) const override;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterData(InProgressFrames *frames,
             const TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const override;
+    virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterBurst(InProgressFrames *frames,
+            IOriginatorBlockAckAgreementHandler *agreements, Packet *lastData, simtime_t dataEnd,
+            const std::vector<Packet *>& precedingData) const override;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersForPreview(InProgressFrames *frames,
             IOriginatorBlockAckAgreementHandler *agreements, Packet *candidate, Packet *precedingData, simtime_t completion) const override;
 

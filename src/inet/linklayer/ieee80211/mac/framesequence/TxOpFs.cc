@@ -83,7 +83,7 @@ bool TxOpFs::isRtsCtsNeeded(OptionalFs *frameSequence, FrameSequenceContext *con
         return false; // The previous exchange reserved a direct DATA transmission.
     auto header = protectedFrame->peekAtFront<Ieee80211MacHeader>();
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-    if (context->usesProtectedBasicFragment(data))
+    if (context->usesZeroLimitBasicProtection(data))
         return context->getNumSteps() == 0;
     if (context->getNumSteps() == 0 && context->getQoSContext()->basicOpeningFits && data && data->getAckPolicy() == BLOCK_ACK)
         return true;
