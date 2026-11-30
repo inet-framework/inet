@@ -5,6 +5,8 @@ on:
   pull_request:
     branches:
       - master
+  # the commit of a group of the merge queue: two pull requests can each pass the checker tests and fail together
+  merge_group:
   workflow_dispatch:
     # nothing
 
