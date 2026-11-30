@@ -273,7 +273,7 @@ the merge queue, then the merge queue in INET.
   baseline and are single jobs today, so their splits come with their full runs. #1521 (protocol and
   module, landed as b610f9f94d: the slowest protocol split took 13 min instead of one job of 28 min,
   the module splits 7 min instead of 12) and #1522 (statistical and chart, 3 splits).
-- [ ] 4D. A repair of 4C, in opp_repl a633a3b (on `main` and `github_ci` since 2026-12-01). Each
+- [x] 4D. A repair of 4C, in opp_repl a633a3b (on `main` and `github_ci` since 2026-12-01). Each
   split job lists its tests itself, and `get_opp_test_tasks` takes the `.test` files in the order of
   the file system of the runner. The split by count took every fourth test of that list, and the
   split id of each opp test task (and of each statistical task) is the same text, `test`, so the
@@ -282,9 +282,11 @@ the merge queue, then the merge queue in INET.
   was complete. The repair: the split id is the name of the test in the map, else the parameters of
   the task, and the split by count takes the tasks in the order of these ids; the split by time
   breaks a tie of weights with them. Checked: the self tests of opp_repl, and the 1224 protocol
-  tests of INET in four orders, one for each split: each test runs once. After the push of opp_repl,
-  a new run of the protocol tests of the head of `master` runs the tests that the full runs since
-  b610f9f94d could miss. The times of 4C come from splits that overlapped.
+  tests of INET in four orders, one for each split: each test runs once. Then attempt 2 of the
+  protocol push run 46538698085 of ee4b0f2b0a ran each of the 1229 tests once (1181 PASS, 48
+  expected FAIL); attempt 1 of the same run had run 230 tests twice and 231 tests not at all, 10 of
+  them with an expected FAIL. So the overlap hid no failure on `master`. The times of 4C come from
+  splits that overlapped.
 - [x] 5. The merge queue in a test repository of the organization (3.8): the facts of 3.8,
   2026-11-30, in three rounds.
 - [x] 6A. The merge queue in INET (3.8): the required workflows also start on `merge_group`, a
@@ -389,7 +391,7 @@ the merge queue, then the merge queue in INET.
   tests (848 runs) and of the protocol tests (1005 runs, see 4D), and it failed for the unit,
   queueing and packet tests (see 8D). Each job `Test map` ended before the landing, so the group
   did not show whether such a job continues after the queue removes the branch of the group.
-- [ ] 8D. The record folders of the map jobs, a repair of 8B and of the updates of 15.6 of the
+- [x] 8D. The record folders of the map jobs, a repair of 8B and of the updates of 15.6 of the
   opp_repl plan. `download-artifact` with a pattern extracts each matched artifact into a folder
   of its name, but a single matched artifact into the path itself. So the job `Test map` of the
   unit, queueing and packet tests (always one artifact) found no `test-map-records-0` and failed
@@ -399,7 +401,28 @@ the merge queue, then the merge queue in INET.
   records into the folder `test-map-records-<split>`, which the artifact then holds, and the map
   job downloads with `merge-multiple: true`, which gives the same folders for one artifact and for
   more. It changes the five opp workflows, `fingerprint-tests.yml` and `statistical-test-map.yml`.
-- [ ] 8C. The pull request jobs of the opp kinds (3.3).
+  Landed through the merge queue on 2026-12-01 as #1543 (653707a00e and bf32ef5f54). A push to
+  `master` at 10:02 made the queue build a second group; the queued runs of the first group stayed
+  and waited for runners. The second group waited about 30 min for runners, and it landed 1 h 16
+  min after its start. In it, the job `Test map` of each of the five kinds passed and wrote the map
+  of bf32ef5f54 with opp_repl a42b288 (version 4): unit 157, module 848 and protocol 1231 runs, each
+  test once (see 4D). The unit, queueing and packet tests have one artifact of records each. Each
+  job `Test map` ended before the landing.
+- [ ] 8C. The pull request jobs of the opp kinds (3.3). The five kinds with records get the job
+  `Environment and test map` of the fingerprint workflow: on a pull request with a relevant path,
+  it finds the newest map, selects once in the environment of the map (D9), and gives the test job
+  the splits that hold a selected test; with no selected test, the test job reports without a
+  build, and with the label `full-tests` or without a map, the jobs run all tests. The test job
+  runs with `--changes HEAD --test-map` and, for the splits by time, `--split-used`; it fetches the
+  history of INET only then. A pull request with a path of the validation tests runs all of them.
+  A new commit of a pull request stops its old run (a concurrency group only for pull requests).
+  In `inet.opp`, each opp kind names its workflow (H6). Checked: `check-required-contexts.sh`, and
+  a local run in the CI image of a pull request of the module tests, as GitHub tests it (a merge
+  commit whose first parent is the commit of the local map of 8B, with a change of
+  `PingApp::handleStopOperation`): the job `Environment and test map` selected 7 of 847 tests
+  (the map 0 commits older than the base) in 36 s, with 1 of 2 splits by time (38.9 s of run
+  time), and the test job ran exactly these 7 tests in debug mode (7 PASS in 29 s), with the
+  opp_repl of the map installed from its short commit.
 - [ ] 9. The always-selected tests and the log line (3.4).
 - [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
   `-j $(nproc)` for the packetdrill runner (3.6).
@@ -626,3 +649,15 @@ is on the opp_repl branches `main` and `github_ci` since 2026-12-01.
   `Test map` writes a map also when only one artifact of records exists. Files: the five opp
   workflows, `fingerprint-tests.yml`, `statistical-test-map.yml`. Check: a local run of the unit
   and module jobs in the CI image, with the `run` text of the workflow.
+
+### Step 8C
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-8C-1** `plan: change: the commits of step 8C`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-8C-2** `build: change: a pull request runs the selected opp tests`. Purpose: a failure of
+  the opp kinds shows on the pull request and not in the merge queue. Files: the six opp
+  workflows (the job `Environment and test map`, the matrix of the used splits, the selection
+  options of the run command, the concurrency group of a pull request, the validation tests on a
+  pull request), `inet.opp` (`test_selection: ci_files` of each opp kind) and TR-CI-SELECTION.
+  Check: `check-required-contexts.sh` and the local run of a pull request of the module tests.
