@@ -2186,6 +2186,12 @@ value, are corrected.
    descriptions (recommended).
 5. *A TCP Fast Open server* publishes its first values at the SYN, where it sets its window (accept, recommended).
 
+**Gate A (2026-11-30).** The maintainer saw the diff of the preview and approved the design with the five recommended
+answers ("Yes, approve"): `cwnd` once in `TcpAlgorithmBase::established()` and `ssthresh` in the four flavours that
+own it; `TcpNoCongestionControl` and `DumbTcp` publish nothing; the first `ssthresh` sample is the initial threshold as
+it is, 4294967295 by default; the five tests, the reviewer document, the release note and the four corrected
+descriptions; and a TCP Fast Open server publishes its first values at the SYN. The commit is C22.
+
 **Commit** (with the recommended answers): `tcp: fix: a connection records its initial cwnd and ssthresh` (BD-3), with
 the obligations `statistical test whatsnew` and the trailer `Statistical-Baseline:`.
 
