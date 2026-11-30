@@ -1918,6 +1918,14 @@ protocol behavior.
 
 **Expected baselines.** The statistics of the 4 `dplpmtud` configurations above; no fingerprint.
 
+**What C21 moves (2026-11-30).** C21 is `9e8a6b42b3`, on master `2f59618e7c` after the plan commits. In the image of
+the CI (`runs/r13-c21-module/`, `runs/r13-c21/`): the 3 QUIC module tests pass, the 43 QUIC fingerprint runs pass, and
+of the 24 QUIC statistical tests only `DecreasingPmtuWithoutPtb` fails ("10 different, 6 only current", the crosswise
+pairs of the duplicate rows). The other three `dplpmtud` tests pass, because their duplicate vectors hold equal values,
+so the update tool writes only `DecreasingPmtuWithoutPtb` (answer 2 of gate A). Its file loses the 27 rows of the three
+duplicate vectors (3 vectors of 9 fields, 4312 to 4285 rows locally), and no other row changes. The re-record of this
+file needs the approval of the maintainer.
+
 #### R11: the ACK of the SYN-ACK that carries data does not grow cwnd (BD-15), prepared 2026-11-29
 
 A background agent prepared R11 in a worktree of its own (`inet-cpp-r11`), and the assistant checked its work. Its
