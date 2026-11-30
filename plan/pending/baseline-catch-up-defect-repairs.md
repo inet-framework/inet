@@ -2197,6 +2197,25 @@ the obligations `statistical test whatsnew` and the trailer `Statistical-Baselin
 
 **Expected baselines.** The 85 statistical tests; no fingerprint.
 
+**What C22 moves (2026-11-30).** C22 is `61d136a8be`, local, after the plan commits of R13 at the head of the pull
+request #1524. In the image of the CI (`runs/r16-c22-module/`, `-module-tcpapp/`, `-protocol/`, `runs/r16-c22/`,
+`evidence/runs/61d136a8be/`): the 379 TCP module tests and the 8 `tcpapp_lifecycle` tests pass; 392 of the 393 TCP
+protocol tests of `tcp/rfc`, `tcp/parameter` and `tcp/app` pass (the one marked failure); the 1847 release fingerprint
+runs give 1846 PASS and 1 expected ERROR, so no event moves; 85 statistical tests move, the same 85 as with the
+preview. A measurement of the update (`runs/r16-update-measure/`, nothing committed) gives the moved rows:
+
+- In the 85 files, 2663 connections get one sample more at the front of `cwnd:vector` and of `ssthresh:vector`: their
+  `count`, `sum`, `sumweights`, `mean` and `starttime` move, and `min`, `max`, `endtime` and `stddev` where the new
+  sample sets them.
+- 2534 of the 2663 connections had no `ssthresh` sample before; now they have the one sample 4294967295. In each
+  connection, `ssthresh:vector:max` becomes 4294967295, and the sum, the mean and the standard deviation become large:
+  in `examples/ethernet/arptest` `ARPTest`, the mean of `client.tcp.conn-2` goes from 11765 to 477229046.
+- 43 rows of other vectors (`rtt`, `queueingTime`, `endToEndDelay`, `incomingDataRate`, `outgoingDataRate`,
+  `throughput`, `nav`, `utilization`) in 12 of the 85 files change in the last digits only (relative 1e-16 to 3e-14).
+  No count changes, and the fingerprints show that no event moves. Probably the new samples change the blocks of the
+  vector file, and so the order of the additions of a sum.
+- The update tool also wrote the three QUIC copy files of R13 again; they are restored (TR-BASELINE-PARENT).
+
 #### R17: the SACK recovery publishes `unacked` when it sends new data (BD-10), prepared 2026-11-30
 
 A background agent prepared R17 (report `runs/r17/prepare-report.md`), and the assistant checked its work.
