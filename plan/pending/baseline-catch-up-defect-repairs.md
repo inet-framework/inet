@@ -2216,6 +2216,19 @@ preview. A measurement of the update (`runs/r16-update-measure/`, nothing commit
   vector file, and so the order of the additions of a sum.
 - The update tool also wrote the three QUIC copy files of R13 again; they are restored (TR-BASELINE-PARENT).
 
+**The re-record (2026-11-30).** The maintainer approved the re-record of exactly these 85 files ("I approve these
+changes"). The measurement of the update above is the record: the statistics commit `e4bd529b61` holds the 85 files,
+after the commit `0e445c8692` of R13 on the branch of `statistics`. C22 is now `2c3c005564`, with the obligations
+`statistical test whatsnew` and the trailer `Statistical-Baseline: e4bd529b61…`. `check-baselines.sh` passes with the
+local clone, and the attribution plan names 85 statistical tests.
+
+**The gates (2026-11-30)**, in the image of the CI at the head `ccdc700715`:
+
+- The attribution run (`runs/r16-attribution/`): the 85 tests pass at the parent against `0e445c8692` and at C22
+  against `e4bd529b61`; the test of R13 passes as before.
+- All release fingerprints (`runs/r16-gate-after-record/`): 1846 PASS and 1 expected ERROR.
+- All statistical tests (`evidence/runs/ccdc700715/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
 #### R17: the SACK recovery publishes `unacked` when it sends new data (BD-10), prepared 2026-11-30
 
 A background agent prepared R17 (report `runs/r17/prepare-report.md`), and the assistant checked its work.
