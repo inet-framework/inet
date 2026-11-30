@@ -186,15 +186,14 @@ class TrivialLandingTest(unittest.TestCase):
         self.assertEqual([(sha[0], state) for sha, state, _, _ in github.posts], [("a", "success")])
         self.assertIn("no post on the pull requests", out.getvalue())
 
-    def test_the_mark_cancels_the_opp_tests_and_the_fingerprint_tests_but_not_the_landing_job(self):
+    def test_the_mark_cancels_the_linux_build_but_not_the_test_workflows_or_the_landing_job(self):
         runs = [run(name, status="in_progress") for name in FULL_RUN] + [dict(run("Test: unit"), name="Build: Linux", id=500, status="queued")]
         github = FakeGitHub(runs)
         self.assertEqual(main(["trivial-landing", "--commit", HEAD, "--before", OLD], github=github, out=io.StringIO()), 0)
         self.assertEqual(github.posts, [(HEAD, "success", "Trivial landing", f"Master green follows {OLD}")])
         cancelled = {r["name"] for r in runs if r["id"] in github.cancelled}
-        self.assertEqual(cancelled, set(master_green.CANCELLED_ON_TRIVIAL))
+        self.assertEqual(cancelled, {"Build: Linux"})
         self.assertNotIn("Check: baseline masters", cancelled)
-        self.assertNotIn("Test: statistical", cancelled)
 
     def test_is_trivial_waits_for_the_job_landing(self):
         decider = dict(run("Test: unit"), name="Check: master green", id=700)

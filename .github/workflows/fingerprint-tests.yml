@@ -10,8 +10,9 @@ name: "Test: fingerprint"
 # their commit as the artifact test-map-fingerprint. A full run checks the selection against the
 # results of the previous full run (check V4); an update checks the records of the sample against
 # the old map (check V5). Before the selection, the job `Paths that can change a result` reads the
-# paths of a pull request: when no path can change a fingerprint, the jobs run no selection, no
-# build and no test (TR-CI-SELECTION of doc/project/rule/testing.md). The job `Environment and test
+# paths of a pull request, of a group of the merge queue and of a push: when no path can change a
+# fingerprint, or when a push is a trivial landing, the jobs run no selection, no build and no test
+# (TR-CI-SELECTION and TR-CI-FULL-RUN of doc/project/rule/testing.md). The job `Environment and test
 # map` selects once, and the matrix holds only the splits that hold a selected test: by run time
 # when the map has the times of its runs (opp_select_tests --split-count), else by count. The job
 # `Fingerprint tests` is the required check, so the names of the splits can change from run to run.
@@ -48,11 +49,19 @@ jobs:
     name: Paths that can change a result
     runs-on: ubuntu-latest
     permissions:
+      actions: read # the job Landing of a push
       contents: read
       pull-requests: read
+      statuses: read # the status Trivial landing of a push
     outputs:
       relevant: ${{ steps.paths.outputs.relevant }}
     steps:
+      - uses: actions/checkout@v6
+        # master_green.py, which decides if a push is a trivial landing
+        if: github.event_name == 'push'
+        with:
+          sparse-checkout: doc/project/enforcement
+          persist-credentials: false
       - name: Select the paths of the pull request
         id: paths
         env:
@@ -60,6 +69,7 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/fingerprint|python|_scripts|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|Makefile|setenv)$'
@@ -70,9 +80,14 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
               > "$RUNNER_TEMP/files.txt"
             limit=300
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            # a push to master: the files of the push
+            gh api "repos/$GITHUB_REPOSITORY/compare/$PUSH_BEFORE...$GITHUB_SHA" --jq '.files[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            limit=300
           else
-            # a push to master and a run by hand test the branch; a pull request runs the tests only when it
-            # changes a path that can change a fingerprint, and else the checks pass
+            # a scheduled run and a run by hand test the branch; a pull request runs the tests only when it changes a
+            # path that can change a fingerprint, and else the checks pass
             if [ -z "$NUMBER" ]; then
               echo "relevant=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -84,10 +99,18 @@ jobs:
           fi
           # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
           if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_EVENT_NAME" = push ] \
+                && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$GITHUB_SHA")" = trivial ]; then
+              # a trivial landing starts no test (TR-CI-FULL-RUN): the job Landing of "Check: master green" decides it, and
+              # Master green follows the commit before the push
+              echo "relevant=false" >> "$GITHUB_OUTPUT"
+              echo "The landing of ${GITHUB_SHA:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No path of the pull request can change a fingerprint; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+            echo "No path of the change can change a fingerprint; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   environment:
@@ -155,7 +178,7 @@ jobs:
           cat $RUNNER_TEMP/map.txt
       - name: Find the last full map
         id: full
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && needs.changes.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

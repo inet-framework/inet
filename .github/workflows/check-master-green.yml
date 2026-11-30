@@ -11,8 +11,8 @@ name: "Check: master green"
 # A trivial landing starts no full run and does not change Master green (TR-CI-FULL-RUN): at a push to master,
 # the job `Landing` runs check-trivial-change.sh over the commits of the push. For a trivial change it
 # marks the head with the status `Trivial landing`, which names the head before the push, and cancels
-# the opp tests, the fingerprint tests and the Linux build of the head; the statistical and chart
-# tests skip. Master green then follows the head before the push.
+# the Linux build of the head; the test workflows skip their tests, so that their runs end green and
+# their badges stay green. Master green then follows the head before the push.
 #
 # Each trigger runs the file of master: a push to master, workflow_run and pull_request_target. The
 # jobs read no content of a pull request.
