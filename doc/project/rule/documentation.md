@@ -82,7 +82,7 @@ The exceptions are the kinds whose *nature* is historical: a report is a dated s
 
 ### DR-NO-SECOND-COPY
 
-**An agent instruction file — `AGENTS.md`, `CLAUDE.md`, `.agent/rules/` — points into `doc/project/`. It never holds a rule of its own.**
+**An agent instruction file — `AGENTS.md`, `CLAUDE.md` — points into `doc/project/`. It never holds a rule of its own.**
 
 A second copy of the repository map is a copy that nobody updates, and an agent that reads it acts on last year's structure. These files say where to look and what to read first; the rules stay where they are owned.
 
