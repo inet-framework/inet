@@ -1,0 +1,163 @@
+%description:
+
+RFC 4271 section 9.1.2.2 f) -- of two routes that tie through step e), a BGP speaker keeps the
+route advertised by the speaker with the lower BGP Identifier, even when that speaker has the
+higher peer address.
+
+RFC 4271, rfc4271.txt:4565-4567: "Remove from consideration all routes other than the route that
+was advertised by the BGP speaker with the lowest BGP Identifier value." Step f) comes before
+step g) (rfc4271.txt:4569, the lowest peer address), and rfc4271.txt:4458-4459 says "The
+criteria MUST be applied in the order specified."
+
+The network, an IPv6 diamond: A (autonomous system (AS) 65001) has external BGP (EBGP) sessions to
+B (AS 65002) and D (AS 65004), and both have one to C (AS 65003), which advertises
+2001:db8:3::/64, host C's network. A learns that prefix from B (AS_PATH 65002 65003, peer address
+2001:db8:12::2) and from D (AS_PATH 65004 65003, peer address 2001:db8:14::4). The two routes tie
+on LOCAL_PREF, AS_PATH length and ORIGIN, both are EBGP routes, and both NEXT_HOPs are on A's own
+links, so both interior costs are 0. B's BGP Identifier is 5.5.5.5 and D's is 4.4.4.4, so step f)
+picks D's route; B's peer address is the lower one, so step g) alone picks B's.
+
+Host A sends datagrams to host C from 20 s, after the sessions are up.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc4271_lowest_bgp_identifier")
+        // Expected observation 1: a datagram of host A reaches host C.
+        .once(on("hostC.udp").signal("packetReceivedFromLower")
+                  .filterPacket("udp.destPort == 5000")
+                  .describe("a datagram of host A, received by host C")
+                  .within(25.0))
+        // Expected observation 2: no datagram of host A reaches B. A uses the route through D,
+        // whose BGP Identifier is the lower one.
+        .never(on("B.eth[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("udp.destPort == 5000")
+                  .describe("a datagram of host A, received by B from A")
+                  .within(4.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc4271_lowest_bgp_identifier compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv6.Ipv6NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.ipv6.StandardHost6;
+
+// A (AS 65001) with host A behind it; B (AS 65002) and D (AS 65004) between A and C (AS 65003);
+// host C behind C.
+network BgpIpv6Diamond
+{
+    submodules:
+        configurator: Ipv6NetworkConfigurator {
+            config = xml("<config>" +
+                         "<interface hosts='hostA' address='2001:db8:1::100'/>" +
+                         "<interface hosts='A' towards='hostA' address='2001:db8:1::1'/>" +
+                         "<interface hosts='A' towards='B' address='2001:db8:12::1'/>" +
+                         "<interface hosts='B' towards='A' address='2001:db8:12::2'/>" +
+                         "<interface hosts='B' towards='C' address='2001:db8:23::2'/>" +
+                         "<interface hosts='C' towards='B' address='2001:db8:23::3'/>" +
+                         "<interface hosts='A' towards='D' address='2001:db8:14::1'/>" +
+                         "<interface hosts='D' towards='A' address='2001:db8:14::4'/>" +
+                         "<interface hosts='D' towards='C' address='2001:db8:43::4'/>" +
+                         "<interface hosts='C' towards='D' address='2001:db8:43::3'/>" +
+                         "<interface hosts='C' towards='hostC' address='2001:db8:3::1'/>" +
+                         "<interface hosts='hostC' address='2001:db8:3::100'/>" +
+                         "</config>");
+            addRemoteRoutes = false;
+            @display("p=100,50");
+        }
+        hostA: StandardHost6 { @display("p=100,200"); }
+        A: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=300,200"); }
+        B: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=500,100"); }
+        D: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=500,300"); }
+        C: Router { hasBgp = true; hasIpv4 = false; hasIpv6 = true; @display("p=700,200"); }
+        hostC: StandardHost6 { @display("p=900,200"); }
+    connections:
+        hostA.ethg++ <--> Eth100M <--> A.ethg++;
+        A.ethg++ <--> Eth100M <--> B.ethg++;
+        B.ethg++ <--> Eth100M <--> C.ethg++;
+        A.ethg++ <--> Eth100M <--> D.ethg++;
+        D.ethg++ <--> Eth100M <--> C.ethg++;
+        C.ethg++ <--> Eth100M <--> hostC.ethg++;
+}
+
+%file: bgp.xml
+
+<BGPConfig>
+    <AS id="65001">
+        <Router interAddr="2001:db8:1::1">
+            <Network address="2001:db8:1::"/>
+        </Router>
+    </AS>
+    <AS id="65002">
+        <Router interAddr="2001:db8:12::2"/>
+    </AS>
+    <AS id="65003">
+        <Router interAddr="2001:db8:3::1">
+            <Network address="2001:db8:3::"/>
+        </Router>
+    </AS>
+    <AS id="65004">
+        <Router interAddr="2001:db8:14::4"/>
+    </AS>
+    <Session id="1">
+        <Router exterAddr="2001:db8:12::1"/>
+        <Router exterAddr="2001:db8:12::2"/>
+    </Session>
+    <Session id="2">
+        <Router exterAddr="2001:db8:23::2"/>
+        <Router exterAddr="2001:db8:23::3"/>
+    </Session>
+    <Session id="3">
+        <Router exterAddr="2001:db8:14::1"/>
+        <Router exterAddr="2001:db8:14::4"/>
+    </Session>
+    <Session id="4">
+        <Router exterAddr="2001:db8:43::4"/>
+        <Router exterAddr="2001:db8:43::3"/>
+    </Session>
+</BGPConfig>
+
+%inifile: omnetpp.ini
+
+[General]
+network = BgpIpv6Diamond
+sim-time-limit = 30s
+seed-set = 0
+
+**.ipv6.configurator.networkConfiguratorModule = "configurator"
+
+*.*.bgp.addressFamily = "ipv6"
+*.*.bgp.routingTableModule = "^.ipv6.routingTable"
+*.*.bgp.bgpConfig = xmldoc("bgp.xml")
+*.*.bgp.startDelay = 2s
+*.A.bgp.routerId = "1.1.1.1"
+*.B.bgp.routerId = "5.5.5.5"
+*.C.bgp.routerId = "3.3.3.3"
+*.D.bgp.routerId = "4.4.4.4"
+
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpBasicApp"
+*.hostA.app[0].destAddresses = "2001:db8:3::100"
+*.hostA.app[0].destPort = 5000
+*.hostA.app[0].localPort = 4000
+*.hostA.app[0].messageLength = 100B
+*.hostA.app[0].startTime = 20s
+*.hostA.app[0].sendInterval = 1s
+*.hostC.numApps = 1
+*.hostC.app[0].typename = "UdpSink"
+*.hostC.app[0].localPort = 5000
+
+%contains: stdout
+PROTOCOLTEST rfc4271_lowest_bgp_identifier: PASS

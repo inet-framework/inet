@@ -113,6 +113,8 @@ public:
     NetworkInterface *getLinkIntf() const { return _info.linkIntf; }
     bool getCheckConnection() const { return _info.checkConnection; }
     L3Address getPeerAddr() const { return _info.peerAddr; }
+    Ipv4Address getPeerBgpIdentifier() const { return _info.peerBgpIdentifier; }
+    void setPeerBgpIdentifier(Ipv4Address peerBgpIdentifier) { _info.peerBgpIdentifier = peerBgpIdentifier; }
     L3Address getMyAddr() const { return _info.myAddr; }
     bool getNextHopSelf() const { return _info.nextHopSelf; }
     int getLocalPreference() const { return _info.localPreference; }

@@ -574,6 +574,7 @@ void BgpRouter::processMessage(const BgpOpenMessage& msg)
             << session->getPeerAddr().str()
             << " with contents: \n";
     printOpenMessage(msg);
+    session->setPeerBgpIdentifier(msg.getBgpIdentifier());
     session->getFsm()->OpenMsgEvent();
 }
 
@@ -1128,7 +1129,18 @@ bool BgpRouter::isBetterRoute(const BgpRouteInfo *candidate, const BgpRouteInfo 
     int currentCost = getInteriorCost(current->getNextHopAsGeneric());
     if (candidateCost != -1 && currentCost != -1 && candidateCost != currentCost)
         return candidateCost < currentCost;
+    // RFC 4271 9.1.2.2 f): prefer the route advertised by the BGP speaker with the lowest BGP Identifier
+    uint32_t candidateId = getPeerBgpIdentifier(candidate).getInt();
+    uint32_t currentId = getPeerBgpIdentifier(current).getInt();
+    if (candidateId != 0 && currentId != 0 && candidateId != currentId)
+        return candidateId < currentId;
     return candidate->getSourcePeerAddress() < current->getSourcePeerAddress();
+}
+
+Ipv4Address BgpRouter::getPeerBgpIdentifier(const BgpRouteInfo *route) const
+{
+    auto it = _bgpSessions.find(route->getSourceSessionId());
+    return it != _bgpSessions.end() ? it->second->getPeerBgpIdentifier() : Ipv4Address::UNSPECIFIED_ADDRESS;
 }
 
 int BgpRouter::getInteriorCost(const L3Address& nextHop) const

@@ -190,6 +190,8 @@ class INET_API BgpRouter : public TcpSocket::BufferingCallback
     bool isBetterRoute(const BgpRouteInfo *candidate, const BgpRouteInfo *current) const;
     /** The metric of the non-BGP route the routing table uses for \p nextHop (RFC 4271 9.1.2.2 e), 0 if that route is on-link, or -1 if there is none */
     int getInteriorCost(const L3Address& nextHop) const;
+    /** The BGP Identifier of the speaker that advertised \p route (RFC 4271 9.1.2.2 f), unspecified if not known */
+    Ipv4Address getPeerBgpIdentifier(const BgpRouteInfo *route) const;
     BgpRouteInfo *cloneRoute(const BgpRouteInfo *entry) const;
 
     /**
