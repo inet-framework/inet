@@ -1899,7 +1899,7 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
     }
     else if (dynamicPtrCast<const Ieee80211RtsFrame>(header))
         ; // void
-    else if (dynamicPtrCast<const Ieee80211CtsFrame>(header)) {
+    else if (auto cts = dynamicPtrCast<const Ieee80211CtsFrame>(header)) {
         // IEEE Std 802.11-2024, 10.3.3: reception of CTS in response to RTS resets the SSRC to 0.
         // Dispatch the reset to the recovery procedure for the protected frame.
         // The preceding RTS step retains the actual protected frame throughout
@@ -1912,6 +1912,15 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
                 rtsStep->setProtectedFrame(selected);
         }
         auto protectedHeader = rtsStep->getProtectedFrame()->peekAtFront<Ieee80211DataOrMgmtHeader>();
+        if (context->usesProtectedBasicFragment(dynamicPtrCast<const Ieee80211DataHeader>(protectedHeader))) {
+            auto rts = rtsStep->getFrameToTransmit();
+            auto rtsHeader = rts->peekAtFront<Ieee80211RtsFrame>();
+            auto indication = packet->findTag<Ieee80211ModeInd>();
+            auto ctsMode = indication ? indication->getMode() :
+                rateSelection->computeResponseCtsFrameMode(rts, rtsHeader, ResponseQueryRole::PREDICT);
+            auto rtsBudget = rtsHeader->getDurationField() - modeSet->getSifsTime() - ctsMode->getDuration(LENGTH_CTS);
+            context->getQoSContext()->basicFragmentReservationEnd = simTime() + std::min(rtsBudget, cts->getDurationField());
+        }
         if (dynamicPtrCast<const Ieee80211MgmtHeader>(protectedHeader))
             edcaf->getMgmtAndNonQoSRecoveryProcedure()->ctsFrameReceived(edcaf->getStationRetryCounters());
     }
@@ -2073,6 +2082,53 @@ simtime_t Hcf::computePreparedDataCost(const PreparedDataTransmission& prepared,
         cost += prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength()) +
             sifs + prepared.ctsMode->getDuration(LENGTH_CTS) + sifs;
     return cost;
+}
+
+simtime_t Hcf::forecastBasicFragments(const FrameSequenceContext *context, Packet *packet, simtime_t completionTime,
+        simtime_t budget, bool wholeBurst)
+{
+    auto frames = context->getInProgressFrames();
+    auto qos = context->getQoSContext();
+    auto header = packet->peekAtFront<Ieee80211DataHeader>();
+    auto peer = header->getReceiverAddress();
+    auto tid = header->getTid();
+    auto agreement = qos->blockAckAgreementHandler->getAgreement(peer, tid);
+    auto forecast = dynamic_cast<const IBasicBlockAckReqForecast *>(qos->ackPolicy);
+    if (!header->getMoreFragments() || !agreement || !agreement->getIsAddbaResponseReceived() || !forecast)
+        return SIMTIME_ZERO;
+    // IEEE Std 802.11e-2005, 9.10.3: each outstanding MPDU consumes one advertised buffer.
+    auto slots = std::min(agreement->getBufferSize(), forecast->getBlockAckReqThreshold()) - 1;
+    for (auto outstanding : frames->getOutstandingFrames(simTime())) {
+        auto data = outstanding->peekAtFront<Ieee80211DataHeader>();
+        if (data->getReceiverAddress() == peer && data->getTid() == tid)
+            slots--;
+    }
+    auto sifs = modeSet->getSifsTime();
+    auto first = frames->peekInProgressFrameToTransmitExcluding(packet, completionTime);
+    auto previous = packet;
+    simtime_t duration;
+    for (int i = 0; i < frames->getLength() && slots > 0; i++) {
+        auto candidate = frames->getFrames(i);
+        if (previous == packet && candidate != first)
+            continue;
+        if (!FrameSequenceContext::isNextFragment(previous, candidate) ||
+            frames->isExpired(candidate, completionTime + duration + sifs) || !isFrameEligible(candidate, true))
+            break;
+        auto data = candidate->peekAtFront<Ieee80211DataHeader>();
+        if (!edca->getChannelOwner()->getAckHandler()->isEligibleToTransmit(data) ||
+            qos->ackPolicy->computeAckPolicy(candidate, data, agreement) != BLOCK_ACK)
+            break;
+        auto mode = rateSelection->computeMode(candidate, data, qos->txopProcedure);
+        auto cost = sifs + mode->getDuration(candidate->getDataLength());
+        if (duration + cost > budget)
+            break;
+        duration += cost;
+        if (!wholeBurst)
+            break;
+        previous = candidate;
+        slots--;
+    }
+    return duration;
 }
 
 simtime_t Hcf::forecastZeroLimitFragments(const Packet *packet, simtime_t completionTime, simtime_t budget, bool wholeBurst)
@@ -2525,16 +2581,20 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 receiveStep->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED &&
                 receiveStep->getReceivedFrame()->peekAtFront<Ieee80211MacHeader>()->getType() == ST_CTS;
         }
+        auto protectedData = rtsStep ? dynamicPtrCast<const Ieee80211DataHeader>(rtsStep->getProtectedFrame()->peekAtFront<Ieee80211MacHeader>()) :
+            dynamicPtrCast<const Ieee80211DataHeader>(header);
+        bool protectedBasicFragment = context->usesProtectedBasicFragment(protectedData);
         bool fragmentContinuation = zeroLimit && dataOrMgmt && !preparedStep && context->getNumSteps() > 1 && !dataAfterCts;
-        if (fragmentContinuation && (!context->isFragmentContinuation(packet, context->getNumSteps() - 1) ||
+        bool basicFragmentContinuation = protectedBasicFragment && fragmentContinuation &&
+            context->isProtectedBasicFragmentContinuation(packet, context->getNumSteps() - 1);
+        if (fragmentContinuation && !basicFragmentContinuation &&
+            (!context->isFragmentContinuation(packet, context->getNumSteps() - 1) ||
             !recipientAckPolicy->isAckNeeded(dataOrMgmt)))
             return false;
         bool zeroLimitFragment = zeroLimit && dataOrMgmt && recipientAckPolicy->isAckNeeded(dataOrMgmt) &&
             (dataOrMgmt->getMoreFragments() || dataOrMgmt->getFragmentNumber() != 0);
         // DATA after the opening RTS/CTS is still part of the opening exchange.
-        bool basicContinuation = basicDataExchange && context->getNumSteps() > (dataAfterCts ? 3 : 1);
-        auto protectedData = rtsStep ? dynamicPtrCast<const Ieee80211DataHeader>(rtsStep->getProtectedFrame()->peekAtFront<Ieee80211MacHeader>()) :
-            dynamicPtrCast<const Ieee80211DataHeader>(header);
+        bool basicContinuation = basicDataExchange && !protectedBasicFragment && context->getNumSteps() > (dataAfterCts ? 3 : 1);
         bool basicOpening = qos->basicOpeningFits && !basicContinuation && protectedData &&
             (protectedData->getAMsduPresent() || qos->openingBasicData) &&
             protectedData->getAckPolicy() == BLOCK_ACK &&
@@ -2546,9 +2606,10 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto compressedBar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(header);
         auto mode = preparedStep ? (rtsStep ? prepared->rtsMode : prepared->dataMode) :
             compressedBar ? rateSelection->computeCompressedBlockAckReqMode(packet, compressedBar, context->getNumSteps() == 1) :
-            dataAfterCts && (scopedSingle || basicContinuation || basicOpening) ? packet->getTag<Ieee80211ModeReq>()->getMode() :
+            dataAfterCts && (scopedSingle || basicContinuation || basicOpening || protectedBasicFragment) ? packet->getTag<Ieee80211ModeReq>()->getMode() :
             rateSelection->computeMode(packet, header, txop);
-        setFrameMode(packet, header, mode);
+        if (!protectedBasicFragment || rtsStep)
+            setFrameMode(packet, header, mode);
         if (packet->getId() == qos->plannedBasicDataId) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
             if (!data || data->getAckPolicy() != BLOCK_ACK)
@@ -2621,7 +2682,39 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 return false;
             }
         }
-        if (preparedStep) {
+        if (protectedBasicFragment) {
+            // IEEE Std 802.11e-2005, 7.1.4, 9.9.1.2, 9.9.1.4 and 9.10.3.
+            auto sifs = modeSet->getSifsTime();
+            auto maxDuration = SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US);
+            auto airtime = mode->getDuration(packet->getDataLength());
+            simtime_t duration;
+            if (rtsStep) {
+                auto first = const_cast<Packet *>(rtsStep->getProtectedFrame());
+                auto dataMode = rateSelection->computeMode(first, protectedData, txop);
+                auto ctsMode = rateSelection->computeResponseCtsFrameMode(packet, staticPtrCast<const Ieee80211RtsFrame>(header), ResponseQueryRole::PREDICT);
+                auto opening = 2 * sifs + ctsMode->getDuration(LENGTH_CTS) + dataMode->getDuration(first->getDataLength());
+                if (opening > maxDuration)
+                    return false;
+                setFrameMode(first, protectedData, dataMode);
+                duration = opening + forecastBasicFragments(context, first, simTime() + ifs + airtime + opening,
+                    maxDuration - opening, true);
+            }
+            else {
+                auto agreement = qos->blockAckAgreementHandler->getAgreement(protectedData->getReceiverAddress(), protectedData->getTid());
+                auto remaining = qos->basicFragmentReservationEnd - simTime();
+                if (qos->ackPolicy->computeAckPolicy(packet, protectedData, agreement) != BLOCK_ACK ||
+                    (!dataAfterCts && !basicFragmentContinuation) || ifs + airtime > remaining ||
+                    (basicFragmentContinuation && ifs + airtime > rx->getTxnavRemaining()))
+                    return false;
+                setFrameMode(packet, header, mode);
+                auto completion = simTime() + ifs + airtime;
+                duration = forecastBasicFragments(context, packet, completion, (remaining - ifs - airtime).trunc(SIMTIME_US), false);
+            }
+            auto updated = packet->removeAtFront<Ieee80211MacHeader>();
+            updated->setDurationField(encodeDuration(duration, true));
+            packet->insertAtFront(updated);
+        }
+        else if (preparedStep) {
             auto response = rtsStep ? prepared->ctsMode->getDuration(LENGTH_CTS) :
                 prepared->ackMode ? prepared->ackMode->getDuration(LENGTH_ACK) : SIMTIME_ZERO;
             simtime_t duration;
