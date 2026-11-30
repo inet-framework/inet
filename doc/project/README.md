@@ -138,4 +138,4 @@ A seal covers a path, a whole document, or one unit inside a document ([SR-SCOPE
 | `plan/pending/`, `plan/done/` | the design and implementation plans; a done plan is one step of the history |
 | `doc/src/` | the published user's, developer's and migration guides |
 | `/.clang-tidy` | the C++ gate for the naming and quality rules |
-| `/AGENTS.md`, `.agent/rules/` | pointers into this folder; they hold no rules of their own |
+| `/AGENTS.md` | pointers into this folder; it holds no rules of its own |
