@@ -1,0 +1,118 @@
+name: "Prototype: CI image"
+
+# Step 7 of plan/pending/ci-turnaround.md: measures the setup of a test job in three ways, three times each. The
+# runner as now (apt, the configuration of omnetpp, opp_nedtool, the venv and opp_repl), the runner with a shorter
+# apt list (without doxygen, graphviz and gdb), and the image of _scripts/github/ci-image, which the first job builds
+# and pushes. The workflow runs only on a push to its own branch; it builds and tests no INET code.
+
+on:
+  push:
+    branches:
+      - topic/ci-image-prototype
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/inet-framework/inet-ci:prototype
+
+jobs:
+  image:
+    name: Build the image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+      - uses: actions/checkout@v6
+        with:
+          repository: omnetpp/omnetpp
+          path: omnetpp
+          ref: omnetpp-6.x
+      - name: Build and push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp omnetpp/python/requirements.txt inet/_scripts/github/ci-image/requirements.txt
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          start=$(date +%s)
+          docker build -t "$IMAGE" inet/_scripts/github/ci-image
+          echo "The build took $(( $(date +%s) - start )) s." >> $GITHUB_STEP_SUMMARY
+          docker push "$IMAGE"
+          docker image inspect "$IMAGE" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
+          docker manifest inspect "$IMAGE" | jq '[.layers[].size] | add' | xargs printf 'The pushed layers have %s bytes compressed.\n' >> $GITHUB_STEP_SUMMARY
+
+  measure-runner:
+    name: Setup (${{ matrix.variant }}, ${{ matrix.attempt }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [runner, runner-short]
+        attempt: [1, 2, 3]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+      - uses: actions/checkout@v6
+        with:
+          repository: omnetpp/omnetpp
+          path: omnetpp
+          ref: omnetpp-6.x
+      - name: Install the tools
+        run: |
+          start=$(date +%s)
+          packages="git wget curl ca-certificates make ccache clang lld bison flex perl libxml2-dev zlib1g-dev
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev python3 python3-venv jq"
+          [ "$VARIANT" = runner ] && packages="$packages gdb doxygen graphviz"
+          sudo apt update && sudo apt install -y --no-install-recommends $packages
+          apt_done=$(date +%s)
+          source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
+          make -C $GITHUB_WORKSPACE/omnetpp MODE=release -j $(nproc) nedxml > /dev/null
+          tools_done=$(date +%s)
+          python3 -m venv $GITHUB_WORKSPACE/venv
+          source $GITHUB_WORKSPACE/venv/bin/activate
+          python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
+          pip_done=$(date +%s)
+          echo "$VARIANT: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s" >> $GITHUB_STEP_SUMMARY
+
+  measure-container:
+    name: Setup (container, ${{ matrix.attempt }})
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3]
+    container:
+      image: ghcr.io/inet-framework/inet-ci:prototype
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+      - uses: actions/checkout@v6
+        with:
+          repository: omnetpp/omnetpp
+          path: omnetpp
+          ref: omnetpp-6.x
+      - name: Install the tools
+        run: |
+          start=$(date +%s)
+          source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
+          make -C $GITHUB_WORKSPACE/omnetpp MODE=release -j $(nproc) nedxml > /dev/null
+          tools_done=$(date +%s)
+          # the venv of the image has the requirements of opp_repl
+          python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
+          pip_done=$(date +%s)
+          echo "container: apt 0 s, configure and opp_nedtool $((tools_done - start)) s, opp_repl $((pip_done - tools_done)) s" >> $GITHUB_STEP_SUMMARY

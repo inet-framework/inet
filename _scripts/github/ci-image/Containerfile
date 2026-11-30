@@ -1,0 +1,19 @@
+# The environment of the INET test jobs on GitHub (step 7 of plan/pending/ci-turnaround.md): ubuntu-latest is
+# ubuntu-26.04 with clang 21, the apt packages of the workflows, the LLVM tools of the coverage mode, and a Python
+# venv with the requirements of omnetpp (omnetpp.scave) and of opp_repl. A job installs opp_repl itself, at the
+# commit of its test map (decision D9 of the opp_repl plan), which takes seconds with its requirements here.
+FROM docker.io/library/ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends git wget curl ca-certificates python3 jq \
+      make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
+      libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
+      python3-dev python3-pip python3-venv pkg-config diffutils file \
+ && llvm=$(clang -dumpversion | cut -d. -f1) \
+ && apt-get install -y --no-install-recommends libclang-rt-$llvm-dev llvm-$llvm \
+ && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt /tmp/omnetpp-requirements.txt
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install -q -r /tmp/omnetpp-requirements.txt \
+ && /opt/venv/bin/pip install -q pyyaml \
+ && rm -rf /root/.cache/pip
+ENV PATH=/opt/venv/bin:$PATH
