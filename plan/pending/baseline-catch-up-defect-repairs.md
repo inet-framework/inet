@@ -340,13 +340,13 @@ No sealed file changes. No consumer outside INET changes.
   moves 11 fingerprint runs and 9 statistical tests of Telnet examples. Test: with delayed ACKs, a segment of 1
   byte in an open window gets a delayed ACK, and a zero-window probe still gets its ACK at once.
   - `tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)`.
-- [x] **Step 11. R11: the SYN is no acknowledged data (BD-15).** Repaired as C19 `a3d4064df9`; gate B approved on
+- [x] **Step 11. R11: the SYN is no acknowledged data (BD-15).** Landed on master on 2026-11-30 as C19 `04ef5ba63b` through the pull request #1516; gate B approved on
   2026-11-29 (§6.3, R11). It moves no stored result, and it lands before R15 when the maintainer asks. First check §2.4
   with a run of `tcpapp`
   `BurstyTraffic`. Test: on the passive side, cwnd after the ACK of the SYN-ACK with data equals the initial window.
   Baselines: none on master (the plan expected `examples/inet/tcpapp` `BurstyTraffic`, `RequestResponseTraffic`).
   - `tcp: fix: the ACK of the SYN-ACK does not grow cwnd by the SYN`.
-- [x] **Step 12. R12: the compound queue counts the packets that enter (BD-24).** Repaired as C20 `835f18f00f`, with
+- [x] **Step 12. R12: the compound queue counts the packets that enter (BD-24).** Landed on master on 2026-11-30 as C20 `e9b409eb00` through the pull request #1516, with
   the `statistics` commit `c8f363cc0f`; gate B approved on 2026-11-30 (§6.3, R12). It lands when the maintainer asks.
   It moves 41 statistical tests and no fingerprint. First check the cause of §2.4 with a
   run of `TraceFile-Udp`. If the run does not confirm it, the entry leaves this plan by a revision
@@ -373,7 +373,7 @@ No sealed file changes. No consumer outside INET changes.
 - [ ] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
   - `tcp: fix: the sends of the RFC 6675 recovery record unacked`.
-- [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Repaired as C18 `6a74edfc82`,
+- [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Landed on master on 2026-11-30 as C18 `dfc4f042f4` through the pull request #1516,
   with the `statistics` commit `44d06bde86`; gate B approved on 2026-11-29 (§6.3, R18). It lands when the maintainer
   asks. The mapping covers each client application of the example, and BD-55 takes the same fault in `nclients`.
   Check: the experiment of step 52
@@ -2083,6 +2083,19 @@ went into the commit `c8f363cc0f` of the branch `topic/baseline-catch-up-defect-
 **Gate B** approved by the maintainer on 2026-11-30 ("yes, I approve"). The repair commit of BD-24 is in
 [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R12 lands when the maintainer asks, through a pull
 request; its `statistics` branch goes to GitHub first.
+
+**Landing of R11, R12 and R18 (2026-11-30).** The maintainer said: "land what is repaired".
+
+- The branch of `statistics` went to GitHub by a fast-forward (`76f97c7f..c8f363cc`), and so did the INET branch.
+- After the red master of R9 and R10, the module tests and the protocol tests, with the packetdrill scripts of
+  `inet-gpl`, ran on the INET branch by `workflow_dispatch` before the merge, because a pull request does not run them:
+  both passed (runs 46385299254 and 46385303742).
+- The pull request [#1516](https://github.com/inet-framework/inet/pull/1516) passed its 29 checks, and `Master green`
+  was green after the full run of master `505449eb35` (a fix of the coverage workflow).
+- "Rebase and merge" made C18 `dfc4f042f4`, C19 `04ef5ba63b` and C20 `e9b409eb00`, on master `1c6b64d368`.
+- The workflow `check-baseline-masters.yml` (run 46391834380) moved master of `statistics` by a fast-forward over
+  `44d06bde86` and `c8f363cc0f`, and added the mark `0bcdeccc1d`.
+- This plan commit is a trivial change, and it goes to master by the push check after the full run of the new master.
 
 ## 7. Verification
 
