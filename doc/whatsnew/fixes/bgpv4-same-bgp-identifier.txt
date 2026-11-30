@@ -1,0 +1,3 @@
+A BGP router sends the same BGP Identifier on every session
+
+An IPv4 Border Gateway Protocol (BGP) router put the local address of each session's Transmission Control Protocol (TCP) connection into the BGP Identifier of its OPEN message, so a router with sessions on several interfaces announced several identifiers. RFC 4271 section 4.2 requires one value, "the same for every local interface and BGP peer". The OPEN message now carries the router's BGP Identifier: the routerId parameter of the BGP module, or else the router ID of the routing table, as IPv6 BGP already did. The routerId parameter therefore now also sets the BGP Identifier of an IPv4 router.

@@ -372,11 +372,11 @@ void BgpRouter::processMessageFromTcp(cMessage *msg)
         }
 
         // RFC 4271 §6.8 connection collision detection: if we already have a live connection to
-        // this peer, the peer connected too — keep exactly one. The BGP Identifier is the
-        // connection's local address (see BgpSession::sendOpenMessage): ours is our source
-        // address for the session, the peer's is this incoming connection's remote address
-        // (== peerAddr). The connection opened by the higher-Identifier speaker survives; both
-        // ends compute the same winner, so they agree.
+        // this peer, the peer connected too — keep exactly one. RFC 4271 compares the BGP
+        // Identifiers from the OPEN messages, which have not arrived yet; this compares the
+        // session addresses instead: ours is our source address for the session, the peer's is
+        // this incoming connection's remote address (== peerAddr). The connection opened by the
+        // speaker with the higher address survives; both ends compute the same winner, so they agree.
         TcpSocket *current = _bgpSessions[i]->getSocket();
         EV_INFO << "Incoming BGP connection from " << peerAddr << " for session " << i
                 << "; existing socket state="
@@ -385,7 +385,7 @@ void BgpRouter::processMessageFromTcp(cMessage *msg)
             L3Address ourId = (_bgpSessions[i]->getType() == EGP)
                 ? getInterfaceAddress(_bgpSessions[i]->getLinkIntf())
                 : internalAddress;
-            // higher BGP Identifier wins; keep the IPv4 comparison exact (byte-identical)
+            // higher session address wins; keep the IPv4 comparison exact (byte-identical)
             bool weWin = isIpv6() ? (ourId > peerAddr)
                                   : (ourId.toIpv4().getInt() > peerAddr.toIpv4().getInt());
             if (weWin) {

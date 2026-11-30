@@ -161,8 +161,8 @@ void BgpSession::sendOpenMessage()
     const auto& openMsg = makeShared<BgpOpenMessage>();
     openMsg->setMyAS(_info.ASValue);
     openMsg->setHoldTime(_holdTime);
-    // BGP Identifier is a 4-octet router id; for IPv6 it cannot be the (IPv6) local address
-    openMsg->setBgpIdentifier(bgpRouter.isIpv6() ? bgpRouter.getRouterId() : _info.socket->getLocalAddress().toIpv4());
+    // RFC 4271 4.2: the BGP Identifier "is the same for every local interface and BGP peer"
+    openMsg->setBgpIdentifier(bgpRouter.getRouterId());
 
     // For an IPv6 session, advertise the Multiprotocol Extensions capability (RFC 4760 /
     // RFC 5492) so the peer learns we use the IPv6 (AFI=2, SAFI=1) address family. IPv4
