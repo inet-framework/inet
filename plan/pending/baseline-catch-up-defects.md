@@ -306,7 +306,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-3: TCP does not record the initial cwnd and ssthresh
 
-- **State (2026-11-30):** repaired by `2c3c005564` on the branch `topic/baseline-catch-up-defect-repairs` (change R16
+- **State (2026-11-30):** repaired by `c1d5ede7d9`, on master on 2026-11-30 through the pull request #1524 (change R16
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
   `Rfc5681InitialWindowRecorded.test` and its variants for `TcpTahoe`, `TcpWestwood`, `TcpVegas` and `TcpCubic`. Each
   flavour with a window publishes `cwnd` and `ssthresh` at the establishment. It moves 85 statistical tests
@@ -408,11 +408,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-10: the `unacked` vector keeps an old value during SACK recovery
 
-- **State (2026-11-30):** repaired by `981659de18` on the branch `topic/baseline-catch-up-defect-repairs` (change R17
+- **State (2026-11-30):** repaired by `f0a591dd66` on the branch `topic/baseline-catch-up-defect-repairs` (change R17
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
   `Rfc6675RecoveryUnackedFollowsSends.test` and `Rfc6675RecoveryUnackedFollowsSendsDupthresh.test`. The recovery
   publishes `unacked` after each segment of new data of step (C) and of the Limited Transmit. It moves 23 statistical
-  tests (`statistics` `e1c3e979ef`) and no fingerprint. BD-59 takes the same gap at the tail loss probe.
+  tests (`statistics` `e07b15e02d`) and no fingerprint. BD-59 takes the same gap at the tail loss probe.
 - **Place:** `Rfc6675Recovery::stepC()` and its Limited Transmit loop. From `d6da042a42` (step 12).
 - **Fault:** these sends call `conn->sendSegment()`, which moves SND.MAX but does not emit `unacked`. Before
   `d6da042a42`, the recovery path of the connection emitted it. On master, `Rfc6675Recovery` emits `unacked` nowhere.
@@ -1141,7 +1141,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-41: QUIC records two vectors with the same name
 
-- **State (2026-11-30):** repaired by `279a9c1ad8` on the branch `topic/baseline-catch-up-defect-repairs` (change R13
+- **State (2026-11-30):** repaired by `adfd99ce3b`, on master on 2026-11-30 through the pull request #1524 (change R13
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the module test
   `QuicUniqueVectorNames_1.test`. `Statistics` adds the result recorders once for each signal. It moves 1 statistical
   test (`statistics` `0e445c8692`) and no fingerprint: `DecreasingPmtuWithoutPtb` loses the 27 rows of its second

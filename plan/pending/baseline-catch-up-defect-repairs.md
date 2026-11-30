@@ -354,7 +354,7 @@ No sealed file changes. No consumer outside INET changes.
   `in` is connected to a submodule; `queueLength` is the count of the packets in it. Baselines: `netperfmeter`
   `TraceFile-Tcp`, `TraceFile-Sctp`, `TraceFile-Udp`, and the users of `RedDropperQueue`.
   - `queueing: fix: a compound queue counts the packets that enter through its input gate`.
-- [x] **Step 13. R13: one recorder for each QUIC signal name (BD-41).** Repaired as C21 `279a9c1ad8`, with
+- [x] **Step 13. R13: one recorder for each QUIC signal name (BD-41).** Landed on master on 2026-11-30 as C21 `adfd99ce3b` through the pull request #1524, with
   the `statistics` commit `0e445c8692`; gate B approved on 2026-11-30 (§6.3, R13), with the landing. It moves 1
   statistical test and no fingerprint. Test: the result file of
   `examples/quic/dplpmtud` `DecreasingPmtuWithoutPtb` has one vector of each name. Check also whether the comparison of
@@ -369,13 +369,13 @@ No sealed file changes. No consumer outside INET changes.
   start, for each value of the parameter. Baselines: the 42 tests of step 18 of the catch-up and `DcTcpIncast`.
   - `tcp: add: a parameter for the slow-start limit of Linux tcp_is_cwnd_limited(), set by LinuxTcp` (no result moves).
   - `tcp: change: the slow start of ~Tcp grows cwnd with no limit of Linux (RFC 5681)` (results move).
-- [x] **Step 16. R16: the initial cwnd and ssthresh are recorded (BD-3).** Repaired as C22 `2c3c005564`, with the
+- [x] **Step 16. R16: the initial cwnd and ssthresh are recorded (BD-3).** Landed on master on 2026-11-30 as C22 `c1d5ede7d9` through the pull request #1524, with the
   `statistics` commit `e4bd529b61`; gate B approved on 2026-11-30 (§6.3, R16), with the landing together with R13. It
   moves 85 statistical tests and no fingerprint. Test: the first samples of the two vectors
   have the time of the establishment. Baselines: many statistical tests get new rows; the record lists them.
   - `tcp: fix: a connection records its initial cwnd and ssthresh`.
-- [x] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Repaired as C23 `981659de18`, with the
-  `statistics` commit `e1c3e979ef`; gate B approved on 2026-11-30 (§6.3, R17), with the landing after #1524. It moves
+- [x] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Repaired as C23 `f0a591dd66`, with the
+  `statistics` commit `e07b15e02d`; gate B approved on 2026-11-30 (§6.3, R17), with the landing after #1524. It moves
   23 statistical tests and no fingerprint. Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
   - `tcp: fix: the sends of the RFC 6675 recovery record unacked`.
@@ -2237,6 +2237,20 @@ local clone, and the attribution plan names 85 statistical tests.
 ("yes", to the question whether R16 joins that landing). The repair commit of BD-3 is in
 [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
+**Landing of R13 and R16 (2026-11-30).**
+
+- The branch of `statistics` went to GitHub by fast-forwards (`c8f363cc..0e445c86..e4bd529b`), and so did the INET
+  branch; the pull request [#1524](https://github.com/inet-framework/inet/pull/1524) holds both changes.
+- Master moved three times during the landing (workflows, documents and plans only), so the series was rebased each
+  time. The last move, `1f728d0194`, made the merge queue the way to land (PR-LAND-WAYS): the required checks are
+  aggregate checks of the new workflows, so the pull request got the rebased series again.
+- The debug fingerprints of the head in the image of the CI passed (`runs/r13-r16-landing/`), and the required checks
+  of the pull request passed. The maintainer put #1524 into the merge queue, and the queue merged it at 20:59 UTC: C21
+  `adfd99ce3b` and C22 `c1d5ede7d9`, on master `7cb5a6c643`.
+- The workflow `check-baseline-masters.yml` (run 46511991112) moved master of `statistics` by a fast-forward over
+  `0e445c8692` and `e4bd529b61`, and added the mark `7b7e9dcf`.
+- This plan commit goes to master with the pull request of R17.
+
 #### R17: the SACK recovery publishes `unacked` when it sends new data (BD-10), prepared 2026-11-30
 
 A background agent prepared R17 (report `runs/r17/prepare-report.md`), and the assistant checked its work.
@@ -2302,7 +2316,8 @@ them"). The measurement of the update above is the record: the statistics commit
 after the commit `e4bd529b61` of R16 on the branch of `statistics`. C23 has the obligations `statistical test
 whatsnew` and the trailer `Statistical-Baseline: e1c3e979ef…`. `check-baselines.sh` passes with the local clone.
 Master moved to `1f728d0194` (workflows, documents and a plan: the landing goes through the merge queue), and the
-series was rebased; C23 is now `981659de18`.
+series was rebased; C23 is now `981659de18`. After the landing of R13 and R16, the statistics commit moved onto the
+new master of `statistics` as `e07b15e02d` (the same tree as `e1c3e979ef`), and C23 with its new pin is `f0a591dd66`.
 
 **The gates (2026-11-30)**, in the image of the CI at the head `40d0ead0c0` before that rebase (the same tree apart
 from the workflows):
