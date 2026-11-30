@@ -148,7 +148,8 @@ The user chose this order on 2026-11-30: steps 1 to 4 first (no rule change), th
 the merge queue, then the merge queue in INET.
 
 - [x] 1. The ccache of pull requests (3.1, first part): #1518, landed on 2026-11-30 as 2f59618e7c.
-- [ ] 2. The coverage ccache on each push, and `ccache -s` (3.1): #1519.
+- [x] 2. The coverage ccache on each push, and `ccache -s` (3.1): #1519, landed on 2026-11-30 as
+  19e274e45b to 63ccc25e62.
 - [x] 3. opp_repl: the time of each run in the map, the splits by time, and the used splits in
   `opp_select_tests` (3.2): opp_repl c480256 and f26ff84, pushed on 2026-11-30. CI uses it after
   a map with times exists (D9): the first full map after the push. Checked on a map of the 6039
@@ -158,13 +159,19 @@ the merge queue, then the merge queue in INET.
   s against 745 s for TCP). So the run commands take `--split-used U` from the selection, and all
   tests go into the started splits. The AODV change selects 99 fingerprint tests (1 split), 36
   smoke tests, 10 module tests and the 306 packetdrill tests of the protocol kind (3.4).
-- [ ] 4A. INET: one aggregate job in each of the fingerprint, statistical and chart workflows,
+- [x] 4A. INET: one aggregate job in each of the fingerprint, statistical and chart workflows,
   and then one change of the ruleset by an admin: the 3 aggregate checks replace the 10 checks
   `fingerprint-tests (…)`, `statistical-tests (release)` and `chart-tests (release)` (3.2). The
   matrices stay, so the old checks still report until the ruleset changes, and nothing waits.
-- [ ] 4B. INET: the central selection and the matrix of the used splits in these workflows, and
-  the job badges of `README.md` (3.2, 3.7).
-- [ ] 4C. INET: the splits by time for the full run of the opp kinds (3.7).
+  #1520 landed on 2026-11-30 as da3e356826 to bc3e379396, and the three checks reported green on
+  it. The same day the ruleset `master: required checks` (28155693) changed through the API: the
+  3 aggregate checks replace the 10 old ones, so it has 9 checks, all from GitHub Actions, and
+  `check-required-contexts.sh` finds no difference to the README list.
+- [ ] 4B. INET: the central selection and the matrix of the used splits in the fingerprint
+  workflow, and its badge in `README.md` (3.2).
+- [ ] 4C. INET: the splits by time for the full runs of the statistical and chart workflows and of
+  the opp kinds (3.7). The statistical and chart jobs select only after the checkout of their
+  baseline and are single jobs today, so their splits come with their full runs.
 - [ ] 5. The merge queue in a test repository of the organization (3.8, the open fact).
 - [ ] 6. The merge queue in INET, with the new text of PR-LAND-WAIT and TR-CI-FULL-RUN (3.8).
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5).
@@ -236,3 +243,59 @@ protocol, a model or a test, so protocol tests and a protocol reviewer document 
   checks the names of the README list. Check: 5 new tests (a pass, a missing job, an `if:` that
   the gate cannot read, a job of the README list before the ruleset names it, a required job
   without `always()`), the 641 enforcement tests, and the gate passes on the three workflows.
+
+### Step 4B
+
+- **CT-4B-1** `plan: change: the entries of step 4B`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-4B-2** `build: change: the fingerprint workflow selects once and starts only the splits with
+  a selected test`. Depends on 4A (the required check `Fingerprint tests`) and on opp_repl
+  f26ff84 (`--split-count`, `--split-used`) in the map. Purpose: a small selection takes 1 runner
+  for each mode instead of 4, and no split job selects for itself (3.2). Files:
+  `fingerprint-tests.yml` (the step `Select the tests` moves into the job `Environment and test
+  map`, which gives the outputs `splits`, `build` and `split_used`; the matrix value `split` comes
+  from `splits`; the split job only installs its tools, and its run takes `--split-used`),
+  `README.md` (one badge for `Fingerprint tests` instead of the 8 badges of the splits, which the
+  push runs with their modes coverage and release never had). Expected: with a map of run times,
+  the matrix holds the used splits of `opp_select_tests --split-count 4`; with an old opp_repl or a
+  map without times, the splits by count (at most the number of selected tests); an unknown test
+  list, a full run or a run without a map, all 4 splits; an empty selection or no relevant path,
+  split 0 without a build. Check: a harness runs the decision part of the step with a stub of
+  `opp_select_tests` on six cases from two real selections of the map of 6039 records (TCP: 445
+  tests, 1 used split; an empty selection) and four cases made from them (3 used splits, an old
+  opp_repl with 445 and with 2 tests, an unknown test list); each case gives the expected matrix.
+  Order: 4B lands only after the admin changed the ruleset of 4A; with the old ruleset, a small
+  selection runs split 0 only, and each pull request waits for the old names of the other splits
+  (the gate only gives a note, because it cannot compute the names of this matrix).
+  On GitHub: the pull request itself runs the full fingerprint tests (the change of the workflow
+  selects all of them, H6), so all 4 splits; a later pull request with a small change shows the
+  smaller matrix.
+
+### Step 4C
+
+The full runs on master take the time of their longest single job: the protocol job (1221 tests,
+24.5 min of tests), the statistical job (945 tests, 18 min), the chart job (17 min) and the module
+job (about 10 min). In the opp kinds, the outer task list holds single tests, not suites (1221
+protocol and 847 module tasks), so a round-robin split is already balanced: the 4 protocol slices
+have 306, 305, 305 and 305 tests with 37 packetdrill wrappers each, and the 2 module slices 424 and
+423. The splits by time would need the weekly map in each job, and that map is not published yet,
+so these splits are by count; the splits by time can follow when the map exists. The description
+of an opp task is only `test`, so the split by time breaks equal weights of opp tests by the list
+position; a better id (the path of the `.test` file) is a later refinement of opp_repl.
+
+- **CT-4C-1** `plan: change: the entries of step 4C`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-4C-2** `build: change: the full runs of the protocol and module tests run in splits`: #1521.
+  Depends on nothing: these jobs run only on a push, and no required check comes from them.
+  Purpose: the run of master no longer waits for one job of 1221 protocol tests (3.7). Files:
+  `protocol-tests.yml` (4 splits), `module-tests.yml` (2 splits), and their badges in `README.md`.
+  Expected: each split runs `--split-count N --split-index i`; `Master green` reads the result of
+  the workflow, so it does not change. Check: the slices above, computed locally from the task
+  lists of the run commands; on GitHub, the first push after the landing.
+- **CT-4C-3** `build: change: the full runs of the statistical and chart tests run in 3 splits`.
+  Depends on 4A and on the change of its ruleset: the job of a pull request becomes
+  `statistical-tests (release, 0)` and `chart-tests (release, 0)`. Purpose: the runs of master and
+  the runs by hand take the time of one third of the tests (3.7). Files: `statistical-tests.yml`,
+  `chart-tests.yml` (a matrix value `split`, `[0]` for a pull request and `[0, 1, 2]` else; the
+  split options for a full run; one result artifact for each split). Expected: a pull request runs
+  its selection in one job as before; the run after the landing job and a run by hand run 3 jobs.
+  Check: `check-required-contexts.sh` with the required contexts of the new ruleset passes, and the
+  aggregate jobs still need each job; on GitHub, the first run of master after the landing.
