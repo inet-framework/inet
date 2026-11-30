@@ -1,0 +1,188 @@
+%description:
+
+RFC 6675 sections 4 and 5 -- the `unacked` signal of the sender follows the segments that the Limited Transmit and the loss recovery send, with the loss detection of DupThresh.
+
+The signal `unacked` is the number of bytes that the sender has sent and the peer has not
+acknowledged: SND.MAX - SND.UNA, in the words of RFC 9293 section 3.3.1. Each place that changes
+SND.MAX or SND.UNA publishes it: the arrival of an ACK, and the send of new data by `sendData()`.
+The loss recovery of RFC 6675 sends in two places of its own, step (C) and the Limited Transmit of
+step (3), and they changed SND.MAX without publishing the new value (BD-10 of the defect list). So
+the statistic `unacked` kept its last value while the recovery sent a window of new data, and showed
+the values of the ACKs only.
+
+Host A sends 200000 bytes to host B, in segments of 1000 bytes without options, over a link with a
+round trip of 40 ms. The relay removes the 30th data segment of host A once, so the later segments
+bring duplicate ACKs with SACK blocks. This test runs the loss detection of DupThresh
+(`lossDetectionMode = "dupthresh"`), as RFC 6675 describes it: the first two duplicate ACKs do not
+start the recovery, so step (3) of section 5, the Limited Transmit, sends new data at them, and
+the third one starts the recovery, which sends new data by step (C). The test with the default loss
+detection (Rfc6675RecoveryUnackedFollowsSends) enters the recovery with the timer of RACK, before the
+first duplicate ACK, so it reaches step (C) only.
+
+Observation: three observers run beside the ordered steps. They keep the end of the highest data
+that host A has sent, the highest cumulative ACK that host A has received, and the last value of
+`unacked` that host A has published. A guard checks each ACK when it arrives at host A, before TCP
+processes it. By then everything that host A has sent for the earlier events has left, so the last
+published value must be the bytes that host A has sent and not yet had acknowledged, the end of the
+highest data minus the cumulative ACK. An old value is a failure. The ordered steps require that the hole is closed by the
+ACK of the retransmission after host A has sent new data at the first two duplicate ACKs (the
+Limited Transmit) and at the later ones (step (C)), so that the test reaches the two places of the
+recovery that send, and that the run ends with the ACK of all data.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// What host A has sent, received and published, kept by observers that run beside the ordered
+// steps. The engine offers every event to the running guards first and to the ordered step after
+// them, so a step reads values that already include its own event. All sequence numbers are
+// compared modulo 2^32.
+static long highestSent = -1;         // the end of the highest data that host A has sent
+static long cumulativeAck = -1;       // the highest acknowledgment that host A has received
+static long lastUnacked = -1;         // the last value of unacked that host A has published
+static int duplicates = 0;            // consecutive duplicates of cumulativeAck
+static int limitedTransmitSegments = 0; // segments of new data sent at the first two duplicate ACKs
+static int recoverySegments = 0;      // segments of new data sent at a later duplicate ACK
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool isAfter(long a, long b)
+{
+    return (int32_t)(uint32_t)(a - b) > 0;
+}
+
+// At host A's TCP a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// Observer: each value that host A publishes. Never a match.
+static bool recordUnacked(const MatchContext& context)
+{
+    lastUnacked = (long)context.event.value;
+    return false;
+}
+
+// Observer: each data segment that host A sends. A segment that ends beyond the highest data is
+// new data; one that leaves at the first or the second duplicate ACK is sent by the Limited
+// Transmit, one that leaves at a later duplicate ACK by the recovery. Never a match.
+static bool recordSend(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    long end = (long)(uint32_t)(fieldOf(packet, "tcp.sequenceNo") + length);
+    if (highestSent < 0 || isAfter(end, highestSent)) {
+        highestSent = end;
+        if (duplicates == 1 || duplicates == 2)
+            limitedTransmitSegments++;
+        else if (duplicates > 2)
+            recoverySegments++;
+    }
+    return false;
+}
+
+// Guard: true for an ACK that arrives while the last published value of unacked is not the
+// number of bytes that host A has sent and not had acknowledged. It updates the cumulative ACK
+// and the count of duplicates after the check. RFC 5681 section 2 counts an ACK as a duplicate
+// when it carries no data and repeats the highest acknowledgment number.
+static bool unackedIsOld(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    long ack = fieldOf(packet, "tcp.ackNo");
+    if (ack < 0)
+        return false;
+    bool old = false;
+    if (lastUnacked >= 0 && highestSent >= 0) {
+        long expected = (long)(uint32_t)(highestSent - cumulativeAck);
+        old = lastUnacked != expected;
+        if (old)
+            EV_INFO << "an ACK arrives at host A while the last unacked is " << lastUnacked
+                    << " and the bytes sent and not acknowledged are " << expected << "\n";
+    }
+    if (cumulativeAck < 0 || isAfter(ack, cumulativeAck)) {
+        cumulativeAck = ack;
+        duplicates = 0;
+    }
+    else if (ack == cumulativeAck && dataLengthOf(packet) == 0)
+        duplicates++;
+    return old;
+}
+
+static bool newDataWasSentDuringDuplicates(const MatchContext&)
+{
+    return limitedTransmitSegments >= 1 && recoverySegments >= 4;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675RecoveryUnackedFollowsSendsDupthresh")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 29 * 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the 30th data segment of host A, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("unacked")
+                             .filterEvent(recordUnacked)
+                             .describe("each value of unacked that host A publishes")
+                             .within(10.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSend)
+                             .describe("each data segment that host A sends")
+                             .within(10.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(unackedIsOld)
+                             .describe("an ACK that arrives at host A while its last unacked is not the bytes sent and not acknowledged")
+                             .within(10.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo > {isn} + 1 + 30 * 1000")
+                  .first()
+                  .assertEvent(newDataWasSentDuringDuplicates)
+                  .describe("the ACK that closes the first hole, after host A has sent new data at the duplicate ACKs, by the Limited Transmit and by the recovery")
+                  .within(5.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 200000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6675RecoveryUnackedFollowsSendsDupthresh compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.lossDetectionMode = "dupthresh"
+*.linkDelay = 10ms
+*.host1.app[0].sendBytes = 200000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675RecoveryUnackedFollowsSendsDupthresh: PASS
