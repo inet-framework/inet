@@ -83,6 +83,8 @@ bool TxOpFs::isRtsCtsNeeded(OptionalFs *frameSequence, FrameSequenceContext *con
         return false; // The previous exchange reserved a direct DATA transmission.
     auto header = protectedFrame->peekAtFront<Ieee80211MacHeader>();
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
+    if (context->usesProtectedBasicFragment(data))
+        return context->getNumSteps() == 0;
     if (context->getNumSteps() == 0 && context->getQoSContext()->basicOpeningFits && data && data->getAckPolicy() == BLOCK_ACK)
         return true;
     // IEEE Std 802.11-2024, 10.23.2.9(a)(1) and (c)(1): a zero-limit fragment burst shares one protection exchange.

@@ -41,7 +41,9 @@ bool OriginatorQosAckPolicy::isBlockAckReqNeeded(InProgressFrames *frames, TxopP
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParameters(InProgressFrames *frames, TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements) const
 {
-    return selectBlockAckRequest(frames, agreements, nullptr, simTime());
+    bool honorBufferSize = txop && txop->getLimit() == 0 &&
+        txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION;
+    return selectBlockAckRequest(frames, agreements, nullptr, simTime(), nullptr, honorBufferSize);
 }
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersAfterData(InProgressFrames *frames,
@@ -51,7 +53,8 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::comput
 }
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::selectBlockAckRequest(InProgressFrames *frames,
-        IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime, Packet *precedingData) const
+        IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
+        Packet *precedingData, bool honorBufferSize) const
 {
     using Id = std::pair<MacAddress, Tid>;
     std::map<Id, std::vector<Packet *>> groups;
@@ -84,7 +87,8 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::select
         if (preview && (int)entry.second.size() < blockAckReqThreshold)
             continue;
         // INET BAR policy defers a short group only for DATA within that group's window.
-        if ((int)entry.second.size() < blockAckReqThreshold && data &&
+        auto threshold = honorBufferSize ? std::min(blockAckReqThreshold, agreement->getBufferSize()) : blockAckReqThreshold;
+        if ((int)entry.second.size() < threshold && data &&
             data->getReceiverAddress() == id.first && data->getTid() == id.second &&
             agreement->containsSequence(frames->getCandidateSequenceNumber(candidate)))
             continue;

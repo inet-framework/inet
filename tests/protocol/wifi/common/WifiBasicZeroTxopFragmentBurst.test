@@ -1,0 +1,183 @@
+%description:
+A zero-limit single-protection grant sends Basic Block Ack fragments of one
+MSDU after RTS/CTS. Check SIFS, protection, the next grant, and the bitmap.
+Shorten the first CTS to fit only two fragments or no DATA. Also limit the
+negotiated recipient buffer to two MPDUs.
+
+%extraargs: -r 0..3
+
+%file: BasicZeroTxopFragmentBurst.cc
+#include "BlockAckLifecycleTestSupport.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+namespace inet::protocoltest {
+
+using namespace physicallayer;
+
+enum class Reservation { FULL, SHORT, EMPTY, TWO_BUFFERS };
+
+struct BurstEvidence
+{
+    simtime_t grant;
+    simtime_t ctsEnd;
+    simtime_t ctsReservationEnd;
+    simtime_t dataEnd;
+    simtime_t dataReservationEnd;
+    simtime_t feedbackGrant;
+    int sequence = -1;
+};
+
+static cModule *network()
+{
+    return cSimulation::getActiveSimulation()->getSystemModule();
+}
+
+static TxopProcedure *procedure()
+{
+    return check_and_cast<TxopProcedure *>(network()->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
+}
+
+static ProtocolTest testBurst(const char *name, Reservation reservation)
+{
+    auto evidence = std::make_shared<BurstEvidence>();
+    auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
+    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
+    auto burstRts = [&] {
+        return sent().filterPacket("has(Ieee80211RtsFrame)").filterEvent([](const MatchContext& c) {
+            return c.event.time >= SimTime(1020, SIMTIME_MS);
+        });
+    };
+    auto test = ProtocolTest(name);
+    if (reservation == Reservation::SHORT || reservation == Reservation::EMPTY) {
+        test.intercept(tap("radioMedium").from("ap").to("sta1").filterPacket("has(Ieee80211CtsFrame)").nth(1)
+            .mutate([reservation](Packet *packet) {
+                std::vector<Ptr<Chunk>> prefix;
+                while (!dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>()))
+                    prefix.push_back(packet->removeAtFront<Chunk>(packet->peekAtFront<Chunk>()->getChunkLength()));
+                auto cts = packet->removeAtFront<Ieee80211CtsFrame>();
+                cts->setDurationField(reservation == Reservation::EMPTY ? SIMTIME_ZERO :
+                    cts->getDurationField() - SimTime(1, SIMTIME_US));
+                packet->insertAtFront(cts);
+                for (auto it = prefix.rbegin(); it != prefix.rend(); ++it)
+                    packet->insertAtFront(*it);
+            }).describe("shorten the first CTS at the originator"));
+    }
+    auto cts = [=] {
+        return received().filterPacket("has(Ieee80211CtsFrame)").assertEvent([evidence](const MatchContext& c) {
+            auto header = c.event.packet->peekAtFront<Ieee80211CtsFrame>();
+            evidence->ctsEnd = c.event.time;
+            evidence->ctsReservationEnd = c.event.time + header->getDurationField();
+            return procedure()->getStart() == evidence->grant;
+        });
+    };
+    test.once(burstRts().assertEvent([evidence](const MatchContext& c) {
+        evidence->grant = procedure()->getStart();
+        return evidence->grant == c.event.time && procedure()->getLimit() == 0 &&
+            lifecycleHcf(network(), "sta1")->hasOriginator(MacAddress("02:00:00:00:00:01"), 6);
+    }).describe("open the grant with RTS after negotiating Basic Block Ack").within(1.03));
+    test.once(cts().describe("receive the CTS that authorizes the first DATA").within(0.001));
+    if (reservation == Reservation::EMPTY) {
+        test.never(sent().filterPacket("has(Ieee80211DataHeader)").filterEvent([evidence](const MatchContext&) {
+            return procedure()->getStart() == evidence->grant;
+        }).describe("send no DATA in the grant whose CTS reserves zero airtime").within(0.00015));
+        test.once(burstRts().assertEvent([evidence](const MatchContext& c) {
+            auto previous = evidence->grant;
+            evidence->grant = procedure()->getStart();
+            return evidence->grant == c.event.time && evidence->grant > previous;
+        }).describe("retry protection in a fresh grant").within(0.01));
+        test.once(cts().describe("receive the replacement reservation").within(0.001));
+    }
+    auto data = [=](int number, bool sameGrant, bool reservesNext) {
+        return sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
+            auto packet = c.event.packet;
+            auto header = packet->peekAtFront<Ieee80211DataHeader>();
+            auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
+            auto previousEnd = number == 0 ? evidence->ctsEnd : evidence->dataEnd;
+            auto previousReservationEnd = number == 0 ? evidence->ctsReservationEnd : evidence->dataReservationEnd;
+            evidence->dataEnd = c.event.time + mode->getDuration(packet->getDataLength());
+            evidence->dataReservationEnd = evidence->dataEnd + header->getDurationField();
+            if (number == 0)
+                evidence->sequence = header->getSequenceNumber().get();
+            if (header->getSequenceNumber().get() != evidence->sequence || header->getFragmentNumber() != number ||
+                header->getAckPolicy() != BLOCK_ACK || header->getMoreFragments() != (number != 2) ||
+                (header->getDurationField() > 0) != reservesNext)
+                return false;
+            if (!sameGrant)
+                return procedure()->getStart() > evidence->grant && c.event.time > previousEnd + mode->getSifsTime();
+            return procedure()->getStart() == evidence->grant && c.event.time == previousEnd + mode->getSifsTime() &&
+                evidence->dataEnd <= previousReservationEnd && evidence->dataReservationEnd <= evidence->ctsReservationEnd;
+        });
+    };
+    bool full = reservation == Reservation::FULL || reservation == Reservation::EMPTY;
+    test.once(data(0, true, true).describe("send Basic fragment zero at SIFS and reserve fragment one").within(0.001));
+    test.once(data(1, true, full).describe("continue the same MSDU after SIFS").within(0.001));
+    if (reservation != Reservation::TWO_BUFFERS)
+        test.once(data(2, full, false).describe("send the last fragment within its allowed grant").within(0.01));
+    test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
+        auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        evidence->feedbackGrant = procedure()->getStart();
+        return evidence->feedbackGrant == c.event.time && evidence->feedbackGrant > evidence->grant &&
+            bar->getStartingSequenceNumber().get() == evidence->sequence;
+    }).describe("open a separate grant for the Basic BAR").within(0.01));
+    test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
+        auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+        auto bitmap = ba->getBlockAckBitmap(0);
+        return procedure()->getStart() == evidence->feedbackGrant && ba->getStartingSequenceNumber().get() == evidence->sequence &&
+            bitmap.getBit(0) && bitmap.getBit(1) && bitmap.getBit(2) == (reservation != Reservation::TWO_BUFFERS);
+    }).describe("acknowledge exactly the fragments sent in the block").within(0.001));
+    if (reservation == Reservation::TWO_BUFFERS)
+        test.once(data(2, false, false).describe("send the last fragment only after buffer space is available").within(0.01));
+    return test.once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([evidence](const MatchContext& c) {
+        auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+        return procedure()->getStart() > evidence->feedbackGrant &&
+            header->getSequenceNumber().get() != evidence->sequence && header->getFragmentNumber() == 0;
+    }).describe("start the next MSDU in a fresh grant").within(0.01));
+}
+
+Define_ProtocolTest(wifi_basic_zero_txop_fragments) { return testBurst("wifi_basic_zero_txop_fragments", Reservation::FULL); }
+Define_ProtocolTest(wifi_basic_zero_txop_short_cts) { return testBurst("wifi_basic_zero_txop_short_cts", Reservation::SHORT); }
+Define_ProtocolTest(wifi_basic_zero_txop_empty_cts) { return testBurst("wifi_basic_zero_txop_empty_cts", Reservation::EMPTY); }
+Define_ProtocolTest(wifi_basic_zero_txop_two_buffers) { return testBurst("wifi_basic_zero_txop_two_buffers", Reservation::TWO_BUFFERS); }
+
+} // namespace inet::protocoltest
+
+%inifile: test.ini
+[General]
+*.tester.testName = ${case="wifi_basic_zero_txop_fragments","wifi_basic_zero_txop_short_cts","wifi_basic_zero_txop_empty_cts","wifi_basic_zero_txop_two_buffers"}
+*.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 1ns
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+*.ap.wlan[0].mac.hcf.edca.edcaf[3].aifsn = 8
+*.sta1.numApps = 2
+*.sta1.app[0].messageLength = 100B
+*.sta1.app[0].startTime = 1.02s
+*.sta1.app[0].stopTime = 1.0200005s
+*.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].destAddresses = "sta2"
+*.sta1.app[1].destPort = 5000
+*.sta1.app[1].messageLength = 700B
+*.sta1.app[1].startTime = 1.020001s
+*.sta1.app[1].sendInterval = 1us
+*.sta1.app[1].stopTime = 1.0200025s
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = 0s
+**.hcf.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${64,64,64,2 ! case}
+**.hcf.originatorAckPolicy.blockAckReqThreshold = 3
+**.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 300B
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.hcf.rtsPolicy.rtsThreshold = 3000B
+sim-time-limit = 1.1s
+include ../../ini/_blockackLifecycle.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_fragments: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_short_cts: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_empty_cts: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_two_buffers: PASS
+%not-contains: stdout
+: FAIL
