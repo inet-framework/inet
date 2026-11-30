@@ -17,16 +17,13 @@ The segment size here is 536 bytes, set in the ini: the value RFC 1122 gives for
 that learns nothing else. 536 falls in the lowest band of the table, so the bound
 is 4 * 536 = 2144 bytes.
 
-One property of the model decides what "the initial window" means here. The window is
-published only when the algorithm changes it, not when the connection sets it up, so the
-first value the signal carries arrives with the first acknowledgment at about t=0.2.
-
-**The window is measured on the wire, not read from the signal.** The model never publishes
-the initial congestion window. `TcpBaseAlg::established` sets it and emits nothing, so the
-first publication of `cwnd` is already one acknowledgment later, by which time slow start has
-changed it. An earlier version of this check read that first publication, and it passed --
-for the wrong reason, because the grown value is still inside the bound. It established
-nothing about the initial window.
+**The window is measured on the wire, not read from the signal.** The signal `cwnd` starts
+with the initial window, published when the connection is established
+(Rfc5681InitialWindowRecorded reads it). This check reads the window where the rule speaks of
+it, on the wire. A check that read the first publication of `cwnd` of a model that publishes
+the window only when it changes it would read the window after the first growth, a round trip
+after the establishment, and it would pass for the wrong reason, because the grown value is
+still inside the bound.
 
 What the initial window decides, and what the wire shows, is how much data the sender may put
 in flight before any of it is acknowledged. So the check adds up the data host A sends up to

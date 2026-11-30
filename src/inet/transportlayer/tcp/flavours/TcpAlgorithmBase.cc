@@ -229,6 +229,9 @@ void TcpAlgorithmBase::established(bool active)
     else
         state->snd_cwnd = state->snd_effmss; // RFC 2001
 
+    // the record of cwnd starts with the initial window, at the time of the establishment
+    conn->emit(cwndSignal, state->snd_cwnd);
+
     if (active) {
         // finish connection setup with ACK (possibly piggybacked on data)
         EV_INFO << "Completing connection setup by sending ACK (possibly piggybacked on data)\n";

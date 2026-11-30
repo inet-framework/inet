@@ -13,12 +13,10 @@ The scenario is the one `Rfc6298TimeoutAfterLostSyn.test` uses, as the check not
 SYN changes both control loops, and the two answers come from the same episode. The relay
 discards the first SYN and lets the retry through.
 
-**The window is measured on the wire, not read from the signal.** The model never publishes
-the initial congestion window. `TcpBaseAlg::established` sets it and emits nothing, so the
-first publication of `cwnd` is already one acknowledgment later, by which time slow start has
-changed it. A check that read the first publication would be reading the wrong number, and it
-would pass for the wrong reason, because the grown value is still inside the bound the rule
-gives.
+**The window is measured on the wire, not read from the signal.** The signal `cwnd` starts
+with the window that the connection is established with (Rfc5681InitialWindowRecorded reads
+it), but this check reads the window where the rule speaks of it, on the wire: what the
+initial window decides is how much data the sender puts in flight.
 
 What the initial window does decide, and what the wire shows, is how much data the sender may
 put in flight before any of it is acknowledged. That quantity is the window. So the check adds
