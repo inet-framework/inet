@@ -374,7 +374,9 @@ No sealed file changes. No consumer outside INET changes.
   moves 85 statistical tests and no fingerprint. Test: the first samples of the two vectors
   have the time of the establishment. Baselines: many statistical tests get new rows; the record lists them.
   - `tcp: fix: a connection records its initial cwnd and ssthresh`.
-- [ ] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Test: the vector changes at each send of
+- [x] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Repaired as C23 `981659de18`, with the
+  `statistics` commit `e1c3e979ef`; gate B approved on 2026-11-30 (§6.3, R17), with the landing after #1524. It moves
+  23 statistical tests and no fingerprint. Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
   - `tcp: fix: the sends of the RFC 6675 recovery record unacked`.
 - [x] **Step 18. R18: a random stream for each client of `shutdownrestart` (BD-36).** Landed on master on 2026-11-30 as C18 `dfc4f042f4` through the pull request #1516,
@@ -2309,6 +2311,10 @@ from the workflows):
   against `e1c3e979ef`; the tests of R13 and R16 pass as before.
 - All release fingerprints (`runs/r17-gate-after-record/`): 1846 PASS and 1 expected ERROR.
 - All statistical tests (`evidence/runs/40d0ead0c0/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+**Gate B** approved by the maintainer on 2026-11-30, with the landing after the pull request #1524 ("yes, I
+approve"). The repair commit of BD-10 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R17 lands
+through a pull request of its own, through the merge queue.
 
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 

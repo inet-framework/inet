@@ -408,6 +408,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-10: the `unacked` vector keeps an old value during SACK recovery
 
+- **State (2026-11-30):** repaired by `981659de18` on the branch `topic/baseline-catch-up-defect-repairs` (change R17
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
+  `Rfc6675RecoveryUnackedFollowsSends.test` and `Rfc6675RecoveryUnackedFollowsSendsDupthresh.test`. The recovery
+  publishes `unacked` after each segment of new data of step (C) and of the Limited Transmit. It moves 23 statistical
+  tests (`statistics` `e1c3e979ef`) and no fingerprint. BD-59 takes the same gap at the tail loss probe.
 - **Place:** `Rfc6675Recovery::stepC()` and its Limited Transmit loop. From `d6da042a42` (step 12).
 - **Fault:** these sends call `conn->sendSegment()`, which moves SND.MAX but does not emit `unacked`. Before
   `d6da042a42`, the recovery path of the connection emitted it. On master, `Rfc6675Recovery` emits `unacked` nowhere.
