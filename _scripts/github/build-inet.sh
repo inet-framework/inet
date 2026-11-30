@@ -13,3 +13,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/configure-inet.sh"
 echo "::group::Compiling inet"
 make MODE=$MODE -j $(nproc)
 echo "::endgroup::"
+
+# the hits and misses since build-omnetpp.sh: a miss is a compilation that the cache of the job did not have
+echo "::group::ccache statistics"
+ccache --show-stats
+echo "::endgroup::"

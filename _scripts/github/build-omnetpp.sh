@@ -10,6 +10,9 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/configure-omnetpp.sh"
 
+# the statistics of build-inet.sh then count only the compilations of this job
+ccache --zero-stats > /dev/null
+
 echo "::group::Compiling omnetpp"
 make MODE=$MODE -j $(nproc) base
 echo "::endgroup::"
