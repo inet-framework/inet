@@ -32,6 +32,10 @@ simsignal_t Statistics::createStatisticEntry(std::string name, std::string templ
     simsignal_t signalId;
 
     signalId = module->registerSignal(fullName.c_str());
+    if (!signalsWithResultRecorders.insert(signalId).second) {
+        // the signal has its result recorders already, and a second set would record a second vector of the same name
+        return signalId;
+    }
     statisticTemplate = module->getProperties()->get("statisticTemplate", templateName.c_str());
 
     getEnvir()->addResultRecorders(module, signalId, fullName.c_str(), statisticTemplate);
