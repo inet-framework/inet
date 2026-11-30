@@ -288,8 +288,8 @@ Each edge node sends fixed-size frames to the controller at a steady rate, and
 the controller answers each node. Because there is no IP stack, the
 applications speak raw Ethernet: an :ned:`EthernetSourceApp` is a packet
 source plus a socket, an :ned:`EthernetSinkApp` is a socket plus a sink, and
-``*.*.ethernet.hasSocketSupport = true`` is what gives the host the socket
-layer they bind to.
+the host's default :ned:`EthernetEncapsulation` module is the socket layer
+they bind to.
 
 .. literalinclude:: ../omnetpp.ini
    :language: ini
