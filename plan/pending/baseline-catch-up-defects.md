@@ -29,7 +29,8 @@ them as BD-53 and BD-54 ("agreed"), so the list has 55 entries. On 2026-11-29 th
 fault of BD-36 in two more examples, and the maintainer added it as BD-55 ("I approve R18 gate A with your
 recommendations"), so the list has 56 entries. On 2026-11-29 the preparation of change R12 found two older faults
 of the compound queues, and the maintainer added them as BD-56 and BD-57 ("I approve, yes"), so the list has 58
-entries. The list itself is a file of
+entries. On 2026-11-30 the preparation of change R13 found that three QUIC signals exist once for each process, and
+the maintainer added it as BD-58 ("I approve this change"), so the list has 59 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1241,6 +1242,29 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** none known: no stored result has such a drop.
 - **Repair:** emit one signal for a dropped packet.
 - **Check:** a queueing test of an overloaded compound queue with a dropper: the queue length equals the packets in it.
+
+#### BD-58: three QUIC signals exist once for each process, not for each connection
+
+- **State (2026-11-30):** left out; found by the preparation of change R13 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and added by the maintainer at its gate
+  A. It waits for a revision of that plan.
+- **Place:** [Connection.cc](../../src/inet/transportlayer/quic/Connection.cc) line 398 (`totalRcvAppData`, with a
+  `static` byte counter of the whole process) and
+  [ReliabilityManager.cc](../../src/inet/transportlayer/quic/ReliabilityManager.cc) lines 144 (`latestRtt`) and 508
+  (`persistentCongestionPeriod`): each keeps its signal in a `static` local, so `createStatisticEntry()` runs once for
+  the whole process.
+- **Fault:** the second connection and the second QUIC module get no recorders of their own. In
+  `examples/quic/multiserver` `oneclienthost_reconnect`, the vector `latestRtt_cid=0` of the client also holds the
+  samples of connection 1, there is no `latestRtt_cid=1`, the server records no `latestRtt` vector, and
+  `server.quic totalRcvAppData_cid=0` also counts the bytes of connection 1. `twoclienthosts` has `latestRtt` for
+  `client1.quic` only. Older than v4.7.0.
+- **Baselines:** the QUIC examples with more than one connection or more than one QUIC module; a repair adds vectors.
+- **Repair:** create the entries for each connection, as the other callers of `createStatisticEntry()` do.
+- **Check:** each connection records its own `latestRtt`, `persistentCongestionPeriod` and `totalRcvAppData`.
+- **A note for `opp_repl`:** its statistical comparison (`opp_repl/common/util.py:824`, branch `github_ci`
+  `93ee86dbe7`) merges rows with `how='outer'` on keys without an occurrence number, so duplicate rows pair crosswise
+  and give false differences (21 reported for 1 real in a test of R13); an occurrence column in the key reports the 1.
+  702 stored `.sca` files have a duplicated key. This is for the maintainers of `opp_repl`, not a change of this plan.
 
 ## 5. What this plan does not establish
 

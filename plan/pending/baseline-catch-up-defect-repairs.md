@@ -1904,7 +1904,14 @@ first vector holds today; the second vector only repeated its tail.
    baselines).
 4. *opp_repl.* A note to its maintainers about the occurrence column (recommended), not a change in this plan.
 
-**Commit** (with the recommended answers): **C(R13): `quic: fix: a statistic entry adds its result recorders once for
+**Gate A (2026-11-30).** The maintainer asked for the diff ("show me the diff for R13, I always want to see the diff")
+and then approved the change with the four recommendations ("I approve this change"): `Statistics` adds the recorders
+once for each signal; the re-record takes the files that the update tool writes; the three `static` QUIC signals are
+the new entry BD-58 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md); and the duplicate rows of the
+comparison of `opp_repl` stay a note for its maintainers, here and in BD-58. From now on each gate A shows the diff of
+its preview. The commit is C21.
+
+**Commit** (with the recommended answers): **C21: `quic: fix: a statistic entry adds its result recorders once for
 each signal name`** (BD-41), `Statistics.h`, `Statistics.cc`, the module test and the release note
 `doc/whatsnew/fixes/quic-statistic-recorded-once.txt`. No protocol test and no reviewer document: the commit changes no
 protocol behavior.
