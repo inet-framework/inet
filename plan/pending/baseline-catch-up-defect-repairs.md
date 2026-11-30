@@ -346,7 +346,9 @@ No sealed file changes. No consumer outside INET changes.
   `BurstyTraffic`. Test: on the passive side, cwnd after the ACK of the SYN-ACK with data equals the initial window.
   Baselines: none on master (the plan expected `examples/inet/tcpapp` `BurstyTraffic`, `RequestResponseTraffic`).
   - `tcp: fix: the ACK of the SYN-ACK does not grow cwnd by the SYN`.
-- [ ] **Step 12. R12: the compound queue counts the packets that enter (BD-24).** First check the cause of §2.4 with a
+- [x] **Step 12. R12: the compound queue counts the packets that enter (BD-24).** Repaired as C20 `835f18f00f`, with
+  the `statistics` commit `c8f363cc0f`; gate B approved on 2026-11-30 (§6.3, R12). It lands when the maintainer asks.
+  It moves 41 statistical tests and no fingerprint. First check the cause of §2.4 with a
   run of `TraceFile-Udp`. If the run does not confirm it, the entry leaves this plan by a revision
   ([PLR-REVISION](../../doc/project/rule/planning.md#plr-revision)). Test: a queueing test of a compound queue whose
   `in` is connected to a submodule; `queueLength` is the count of the packets in it. Baselines: `netperfmeter`
@@ -2077,6 +2079,10 @@ went into the commit `c8f363cc0f` of the branch `topic/baseline-catch-up-defect-
 - `check-pull-request.sh` has two expected violations: the `statistics` commits of R18 and R12 are not on GitHub yet.
 - The module tests of the code of C20 ran with the preview in the image of the CI (840 PASS; the other 7 fail at master
   in that image too).
+
+**Gate B** approved by the maintainer on 2026-11-30 ("yes, I approve"). The repair commit of BD-24 is in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R12 lands when the maintainer asks, through a pull
+request; its `statistics` branch goes to GitHub first.
 
 ## 7. Verification
 

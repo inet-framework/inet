@@ -1071,6 +1071,10 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   `REDQueue` and `RedDropperQueue`: mainly `EthernetQosQueue` of the Ethernet interfaces, with 41 stored statistical
   tests. A sender that calls `pushPacket()` of the compound counts right. Gate A of R12 approved the repair: the input
   gate of the compound counts the arrival. BD-56 and BD-57 take two older faults of the same class.
+- **State (2026-11-30):** repaired by `835f18f00f` on the branch `topic/baseline-catch-up-defect-repairs` (change R12
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the queueing tests
+  `CompoundQueue_2.test` and `CompoundQueue_3.test`. It moves 41 statistical tests (`statistics` `c8f363cc0f`) and no
+  fingerprint: in `netperfmeter` `TraceFile-Udp`, `queueLength:last` goes from -3443 to 0.
 - **Place:** [netperfmeter.ned](../../examples/inet/netperfmeter/netperfmeter.ned) (in --> red.in, red.out --> fifo.in,
   fifo.out --> out, with the base `CompoundPacketQueueBase`) and
   [CompoundPacketQueueBase.cc](../../src/inet/queueing/queue/CompoundPacketQueueBase.cc). Older than G; found in the
