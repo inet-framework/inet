@@ -1123,7 +1123,26 @@ bool BgpRouter::isBetterRoute(const BgpRouteInfo *candidate, const BgpRouteInfo 
     // RFC 4271 9.1.2.2 d): prefer a route received via EBGP to one received via IBGP
     if (candidate->isIBgpLearned() != current->isIBgpLearned())
         return !candidate->isIBgpLearned();
+    // RFC 4271 9.1.2.2 e): prefer the lower interior cost to the NEXT_HOP; skipped when a cost cannot be determined
+    int candidateCost = getInteriorCost(candidate->getNextHopAsGeneric());
+    int currentCost = getInteriorCost(current->getNextHopAsGeneric());
+    if (candidateCost != -1 && currentCost != -1 && candidateCost != currentCost)
+        return candidateCost < currentCost;
     return candidate->getSourcePeerAddress() < current->getSourcePeerAddress();
+}
+
+int BgpRouter::getInteriorCost(const L3Address& nextHop) const
+{
+    if (nextHop.isUnspecified())
+        return -1;
+    const IRoute *route = rt->findBestMatchingRoute(nextHop);
+    if (route == nullptr || route->getSourceType() == IRoute::BGP)
+        return -1;
+    // a NEXT_HOP on a directly connected network is reached without crossing a router: its interior cost is 0,
+    // whatever metric the on-link route carries (an interface metric is on a different scale from an IGP path cost)
+    if (route->getNextHopAsGeneric().isUnspecified())
+        return 0;
+    return route->getMetric();
 }
 
 BgpRouteInfo *BgpRouter::cloneRoute(const BgpRouteInfo *entry) const

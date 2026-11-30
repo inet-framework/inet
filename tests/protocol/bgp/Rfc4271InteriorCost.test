@@ -1,0 +1,195 @@
+%description:
+
+RFC 4271 section 9.1.2.2 e) -- a router that learns one prefix over internal BGP (IBGP) from two
+border routers, with the same LOCAL_PREF, AS_PATH length and ORIGIN, keeps the route whose
+NEXT_HOP has the lower interior cost.
+
+RFC 4271, rfc4271.txt:4547-4550: "Remove from consideration any routes with less-preferred
+interior cost. The interior cost of a route is determined by calculating the metric to the
+NEXT_HOP for the route using the Routing Table." Step e) comes before step g)
+(rfc4271.txt:4569, the lowest peer address), and rfc4271.txt:4458-4459 says "The criteria MUST be
+applied in the order specified."
+
+The network: RA (autonomous system (AS) 64500) advertises netA, 10.0.0.0/30. RB1 and RB2
+(AS 64600) each have an external BGP (EBGP) session to RA and advertise netA over IBGP with themselves as NEXT_HOP. RB3 (AS 64600)
+reaches RB1 through RX1 and RB2 through RX2. Open Shortest Path First (OSPF) runs in AS 64600;
+every OSPF interface costs 10, except RB3's interface to RX1, which costs 100. The interior cost
+from RB3 to RB1's NEXT_HOP (200.0.0.1) is 110, and to RB2's (200.0.0.9) it is 20. RB3 learns
+netA over IBGP from both. The two routes tie on LOCAL_PREF (100), AS_PATH length (1) and
+ORIGIN, and both are IBGP routes. RB1's peer address, 200.0.0.1, is lower than RB2's, 200.0.0.9,
+so step g) alone picks the route through RB1. RX1 and RX2 run only OSPF and have a static default
+route to RB1 and to RB2.
+
+The internal addresses (200.0.0.0/24) are higher than the EBGP peer addresses (192.168.0.0/24),
+so RB1 and RB2 keep their EBGP routes by step g) even without step d).
+
+BGP starts at 60 s. The OSPF adjacencies restart when the 40 s Wait timer elects a designated
+router, and RB3's routing table holds its last OSPF route change at 50.1 s. Host B, behind RB3,
+sends datagrams to host A on netA from 100 s.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc4271_interior_cost")
+        // Expected observation 1: a datagram of host B reaches host A.
+        .once(on("hostA.udp").signal("packetReceivedFromLower")
+                  .filterPacket("udp.destPort == 5000")
+                  .describe("a datagram of host B, received by host A")
+                  .within(105.0))
+        // Expected observation 2: no datagram of host B reaches RX1. RB3 uses the route through
+        // RB2, whose NEXT_HOP has the lower interior cost.
+        .never(on("RX1.eth[1].mac").signal("packetReceivedFromLower")
+                  .filterPacket("udp.destPort == 5000")
+                  .describe("a datagram of host B, received by RX1 from RB3")
+                  .within(4.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc4271_interior_cost compiled\n";
+
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.inet.Router;
+import inet.node.inet.StandardHost;
+
+// RA in AS 64500 with netA behind it; RB1, RB2, RB3, RX1 and RX2 in AS 64600; RB3 reaches RB1
+// through RX1 and RB2 through RX2; host B behind RB3.
+network BgpInteriorCost
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator {
+            addStaticRoutes = false;
+            config = xml("<config>" +
+                         "<interface hosts='RB1' names='eth0' address='200.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RX1' names='eth0' address='200.0.0.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RX1' names='eth1' address='200.0.0.5' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB3' names='eth0' address='200.0.0.6' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB2' names='eth0' address='200.0.0.9' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RX2' names='eth0' address='200.0.0.10' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RX2' names='eth1' address='200.0.0.13' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB3' names='eth1' address='200.0.0.14' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB1' names='eth1' address='192.168.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RA' names='eth0' address='192.168.0.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB2' names='eth1' address='192.168.0.5' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RA' names='eth1' address='192.168.0.6' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RA' names='eth2' address='10.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='hostA' names='eth0' address='10.0.0.2' netmask='255.255.255.252'/>" +
+                         "<interface hosts='RB3' names='eth2' address='40.0.0.1' netmask='255.255.255.252'/>" +
+                         "<interface hosts='hostB' names='eth0' address='40.0.0.2' netmask='255.255.255.252'/>" +
+                         "<route hosts='hostA' destination='*' netmask='0.0.0.0' gateway='10.0.0.1' interface='eth0'/>" +
+                         "<route hosts='hostB' destination='*' netmask='0.0.0.0' gateway='40.0.0.1' interface='eth0'/>" +
+                         "<route hosts='RX1' destination='*' netmask='0.0.0.0' gateway='200.0.0.1' interface='eth0'/>" +
+                         "<route hosts='RX2' destination='*' netmask='0.0.0.0' gateway='200.0.0.9' interface='eth0'/>" +
+                         "</config>");
+            @display("p=100,50");
+        }
+        RA: Router { @display("p=100,250"); }
+        RB1: Router { @display("p=300,150"); }
+        RB2: Router { @display("p=300,350"); }
+        RX1: Router { @display("p=500,150"); }
+        RX2: Router { @display("p=500,350"); }
+        RB3: Router { @display("p=700,250"); }
+        hostA: StandardHost { @display("p=100,400"); }
+        hostB: StandardHost { @display("p=900,250"); }
+    connections:
+        RB1.ethg++ <--> Eth100M <--> RX1.ethg++;
+        RX1.ethg++ <--> Eth100M <--> RB3.ethg++;
+        RB2.ethg++ <--> Eth100M <--> RX2.ethg++;
+        RX2.ethg++ <--> Eth100M <--> RB3.ethg++;
+        RB1.ethg++ <--> Eth100M <--> RA.ethg++;
+        RB2.ethg++ <--> Eth100M <--> RA.ethg++;
+        RA.ethg++ <--> Eth100M <--> hostA.ethg++;
+        RB3.ethg++ <--> Eth100M <--> hostB.ethg++;
+}
+
+%file: bgp.xml
+
+<BGPConfig>
+    <AS id="64500">
+        <Router interAddr="10.0.0.1">
+            <Network address="10.0.0.0"/>
+        </Router>
+    </AS>
+    <AS id="64600">
+        <Router interAddr="200.0.0.1"/>
+        <Router interAddr="200.0.0.9"/>
+        <Router interAddr="200.0.0.6"/>
+    </AS>
+    <Session id="1">
+        <Router exterAddr="192.168.0.2"/>
+        <Router exterAddr="192.168.0.1"/>
+    </Session>
+    <Session id="2">
+        <Router exterAddr="192.168.0.6"/>
+        <Router exterAddr="192.168.0.5"/>
+    </Session>
+</BGPConfig>
+
+%file: ospf.xml
+
+<OSPFASConfig>
+    <Router name="RB1">
+        <BroadcastInterface ifName="eth0" interfaceOutputCost="10"/>
+        <BroadcastInterface ifName="eth1" interfaceMode="NoOSPF"/>
+    </Router>
+    <Router name="RB2">
+        <BroadcastInterface ifName="eth0" interfaceOutputCost="10"/>
+        <BroadcastInterface ifName="eth1" interfaceMode="NoOSPF"/>
+    </Router>
+    <Router name="RX1">
+        <BroadcastInterface ifName="eth0" interfaceOutputCost="10"/>
+        <BroadcastInterface ifName="eth1" interfaceOutputCost="10"/>
+    </Router>
+    <Router name="RX2">
+        <BroadcastInterface ifName="eth0" interfaceOutputCost="10"/>
+        <BroadcastInterface ifName="eth1" interfaceOutputCost="10"/>
+    </Router>
+    <Router name="RB3">
+        <BroadcastInterface ifName="eth0" interfaceOutputCost="100"/>
+        <BroadcastInterface ifName="eth1" interfaceOutputCost="10"/>
+        <BroadcastInterface ifName="eth2" interfaceMode="NoOSPF"/>
+    </Router>
+</OSPFASConfig>
+
+%inifile: omnetpp.ini
+
+[General]
+network = BgpInteriorCost
+sim-time-limit = 110s
+seed-set = 0
+
+*.R?.hasBgp = true
+*.RB?.hasBgp = true
+*.R*.bgp.bgpConfig = xmldoc("bgp.xml")
+*.R*.bgp.startDelay = 60s
+*.RB1.bgp.nextHopSelf = true
+*.RB2.bgp.nextHopSelf = true
+
+*.RB?.hasOspf = true
+*.RX?.hasOspf = true
+*.R*.ospf.ospfConfig = xmldoc("ospf.xml")
+
+*.hostB.numApps = 1
+*.hostB.app[0].typename = "UdpBasicApp"
+*.hostB.app[0].destAddresses = "10.0.0.2"
+*.hostB.app[0].destPort = 5000
+*.hostB.app[0].localPort = 4000
+*.hostB.app[0].messageLength = 100B
+*.hostB.app[0].startTime = 100s
+*.hostB.app[0].sendInterval = 1s
+*.hostA.numApps = 1
+*.hostA.app[0].typename = "UdpSink"
+*.hostA.app[0].localPort = 5000
+
+%contains: stdout
+PROTOCOLTEST rfc4271_interior_cost: PASS
