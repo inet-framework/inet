@@ -2316,6 +2316,69 @@ from the workflows):
 approve"). The repair commit of BD-10 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R17 lands
 through a pull request of its own, through the merge queue.
 
+#### R20: the floor 2*SMSS of the ssthresh after a loss counts SMSS without the timestamp option (BD-6), prepared 2026-11-30
+
+A background agent prepared R20 in the worktree `inet-cpp-r20` (report `runs/r20/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is the commit `8665789ec4` on the branch `preview/r20`.
+
+**Re-check, and a correction of BD-6.** The code is as BD-6 says, but the entry is wrong in two points. First,
+`snd_effmss` is 12 bytes smaller than `snd_mss` in nearly every connection, because the timestamp option is on each
+segment (`5118cd85ec`, `timestampSupport = true`); so "no result changes" is false. Second, the floor of equation (4)
+of RFC 5681 has three places, not two:
+
+| Function | Formula on the head | Used at |
+| --- | --- | --- |
+| `TcpAlgorithmBase::calculateSsthresh(bytes)` | `max(bytes/2, 2*snd_effmss)` | the third duplicate ACK without SACK |
+| `TcpClassicAlgorithmBase::calculateSsthreshForRto()` | `max((snd_max - snd_una)/2, 2*snd_mss)` | the first timeout of a segment |
+| `TcpAlgorithmBase::calculateSsthreshForFastRecovery()` | `max(getFlightSize()/2, 2*snd_mss)` | the entry of the SACK recovery (the default) and the tail loss probe |
+
+So in the default configuration (`TcpNewReno`, SACK and timestamps on), the floor is 2920 at a timeout and at a fast
+retransmit, but 2896 at a fast retransmit without SACK. The two floors with `snd_mss` came two days before
+`ecd0f4c8ed`, which converted the other uses of SMSS to `snd_effmss` and named the reading.
+
+**What SMSS means.** RFC 5681 section 2: SMSS is "the size of the largest segment that the sender can transmit",
+without "the TCP/IP headers and options". RFC 1122 section 4.2.2.6 (the effective send MSS) and RFC 6691 section 2 ("the
+sender MUST reduce the TCP data length to account for any IP or TCP options that it is including") agree. With the
+timestamp option on each segment, SMSS is 1448 where the MSS option is 1460. The initial window, the growth and the
+loss window of the model already count `snd_effmss`.
+
+**The fault, shown.** `Rfc5681TimeoutThresholdSmss.test` (a timeout) and `Rfc5681FastRetransmitThresholdSmss.test` (a
+fast retransmit with SACK) read FlightSize and SMSS from the wire. Before the repair both fail with ssthresh 2920
+against 2896; with it, both pass. `Rfc5681FastRetransmitThresholdSmssReno.test` (without SACK) passes before and
+after, as a guard. `tcp/parameter/recovery/TcpFrtoEnabledOff.test` asserts 2920 and changes to 2896.
+
+**The design (preview `8665789ec4`).** `calculateSsthreshForRto()` returns `calculateSsthresh(snd_max - snd_una)`, and
+`calculateSsthreshForFastRecovery()` returns `calculateSsthresh(conn->getFlightSize())`: 3 lines in 2 files, so one
+function has equation (4). No parameter changes, and `TcpCubic` keeps its own formulas.
+
+- In the image of the CI on the base of 2026-11-30 (before R16): 8 fingerprint runs move (`bulktransfer` `inet__inet`,
+  `inet_inet_2a`, `inet_inet_2b`; `nclients/filetransfer.ini` run 0; `tcpclientserver` `inet-newreno` and `inet-reno`
+  runs 5 and 6), and 7 statistical tests (`ethernet/arptest`, `bulktransfer` 3, `flatnet`, `nclients/filetransfer.ini`,
+  `shutdownrestart` `TCP` run 0). Each difference starts with a floor that is 24 bytes lower (2920 to 2896).
+- The commit of R20 is measured again on the branch after R16 and R17, because R16 adds the first `ssthresh` sample to
+  the same vectors.
+
+**Design questions for gate A.**
+
+1. *The reading of SMSS.* The floor counts `snd_effmss` (recommended). The alternative keeps `snd_mss` and closes
+   BD-6 with no change.
+2. *The scope.* (A) only the timeout, as BD-6 says: 6 runs, but the default then has 2896 at a timeout and 2920 at a
+   fast retransmit, and the second test fails. (B) both functions (recommended): 2 more runs, the same statistical
+   tests. (C) two commits: more attribution work for the same result.
+3. *The tests.* The three tests and the new expectation of `TcpFrtoEnabledOff.test` (recommended).
+4. *Findings left out of R20.* One new entry for each, repaired later (recommended): `snd_mss` where SMSS is meant in
+   `TcpTahoe`, `TcpWestwood`, `TcpVegas`, `DcTcp`, `calculateSsthreshForEce()` and `Rfc6582Recovery`; and the probe of the
+   tail loss probe, which starts at `snd_max - snd_mss` and so sends the last 12 bytes of the segment before the last.
+5. *The assertion at the ACK of a FIN that went alone* (the finding below): a new entry with a change of its own, one
+   line out of `Rfc6675Recovery::stepA()` and the test `Rfc6675FinAckedInRecovery.test` (recommended: it is older than
+   R20 and independent of it, and it moves no stored result), or a part of R20.
+6. *The re-record.* Ask for the exact values after the image of the CI measures the commit on the branch
+   (recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: the floor of ssthresh counts SMSS without the timestamp option
+(RFC 5681)` (BD-6), with the obligations `fingerprint statistical test whatsnew`, the trailer `Statistical-Baseline:`
+and the list `Baseline changes:`.
+
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
 A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
@@ -2338,8 +2401,8 @@ A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin,
   368 of 378 TCP module tests pass (the 10 that print "Network hash" on this machine). The event logs of four scenarios
   are identical with and without the repair.
 - **The proposed test.** `Rfc6675FinAckedInRecovery.test`: it fails on master in a debug run and passes with the repair.
-- **Not decided.** A new entry, BD-59, with a change of its own, or a part of R20. The maintainer decides at gate A
-  of R20.
+- **Not decided.** A new entry with a change of its own, or a part of R20. The maintainer decides at gate A of R20
+  (question 5 of the entry of R20 above). BD-59 went to the tail loss probe of R17 meanwhile.
 
 ## 7. Verification
 
