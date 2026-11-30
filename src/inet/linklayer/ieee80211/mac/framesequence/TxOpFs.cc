@@ -67,6 +67,9 @@ int TxOpFs::selectTxOpSequence(AlternativesFs *frameSequence, FrameSequenceConte
         auto updatedHeader = frameToTransmit->removeAtFront<Ieee80211DataHeader>();
         updatedHeader->setAckPolicy(ackPolicy);
         frameToTransmit->insertAtFront(updatedHeader);
+        if (context->getNumSteps() == 0)
+            qos->zeroLimitBasicProtection = agreement && agreement->getIsAddbaResponseReceived() &&
+                context->usesZeroLimitBasicProtection(updatedHeader);
         if (ackPolicy == AckPolicy::BLOCK_ACK)
             return 0;
         else if (ackPolicy == AckPolicy::NORMAL_ACK)
@@ -79,11 +82,12 @@ int TxOpFs::selectTxOpSequence(AlternativesFs *frameSequence, FrameSequenceConte
 bool TxOpFs::isRtsCtsNeeded(OptionalFs *frameSequence, FrameSequenceContext *context)
 {
     auto protectedFrame = context->getDataFrameToTransmit();
-    if (protectedFrame->getId() == context->getQoSContext()->plannedBasicDataId)
+    auto qos = context->getQoSContext();
+    if (protectedFrame->getId() == qos->plannedBasicDataId)
         return false; // The previous exchange reserved a direct DATA transmission.
     auto header = protectedFrame->peekAtFront<Ieee80211MacHeader>();
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-    if (context->usesProtectedBasicFragment(data))
+    if (qos->zeroLimitBasicProtection && context->usesZeroLimitBasicProtection(data))
         return context->getNumSteps() == 0;
     if (context->getNumSteps() == 0 && context->getQoSContext()->basicOpeningFits && data && data->getAckPolicy() == BLOCK_ACK)
         return true;

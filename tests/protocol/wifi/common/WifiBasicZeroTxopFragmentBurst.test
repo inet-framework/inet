@@ -1,10 +1,10 @@
 %description:
-A zero-limit single-protection grant sends Basic Block Ack fragments of one
-MSDU after RTS/CTS. Check SIFS, protection, the next grant, and the bitmap.
-Shorten the first CTS to fit only two fragments or no DATA. Also limit the
-negotiated recipient buffer to two MPDUs.
+A zero-limit single-protection grant sends Basic Block Ack DATA after RTS/CTS
+and can close with a due Basic BAR. Check SIFS, the reservation, and the bitmap.
+Shorten the first CTS to exclude the BAR or all DATA. Also test a two-MPDU
+agreement and an unfragmented MSDU.
 
-%extraargs: -r 0..3
+%extraargs: -r 0..4
 
 %file: BasicZeroTxopFragmentBurst.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -15,7 +15,7 @@ namespace inet::protocoltest {
 
 using namespace physicallayer;
 
-enum class Reservation { FULL, SHORT, EMPTY, TWO_BUFFERS };
+enum class Reservation { FULL, SHORT, EMPTY, TWO_BUFFERS, UNFRAGMENTED };
 
 struct BurstEvidence
 {
@@ -88,7 +88,7 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
         }).describe("retry protection in a fresh grant").within(0.01));
         test.once(cts().describe("receive the replacement reservation").within(0.001));
     }
-    auto data = [=](int number, bool sameGrant, bool reservesNext) {
+    auto data = [=](int number, bool sameGrant, bool reservesFollowingFrame) {
         return sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
             auto packet = c.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
@@ -100,8 +100,9 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
             if (number == 0)
                 evidence->sequence = header->getSequenceNumber().get();
             if (header->getSequenceNumber().get() != evidence->sequence || header->getFragmentNumber() != number ||
-                header->getAckPolicy() != BLOCK_ACK || header->getMoreFragments() != (number != 2) ||
-                (header->getDurationField() > 0) != reservesNext)
+                header->getAckPolicy() != BLOCK_ACK ||
+                header->getMoreFragments() != (reservation != Reservation::UNFRAGMENTED && number != 2) ||
+                (header->getDurationField() > 0) != reservesFollowingFrame)
                 return false;
             if (!sameGrant)
                 return procedure()->getStart() > evidence->grant && c.event.time > previousEnd + mode->getSifsTime();
@@ -109,22 +110,34 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
                 evidence->dataEnd <= previousReservationEnd && evidence->dataReservationEnd <= evidence->ctsReservationEnd;
         });
     };
-    bool full = reservation == Reservation::FULL || reservation == Reservation::EMPTY;
-    test.once(data(0, true, true).describe("send Basic fragment zero at SIFS and reserve fragment one").within(0.001));
-    test.once(data(1, true, full).describe("continue the same MSDU after SIFS").within(0.001));
-    if (reservation != Reservation::TWO_BUFFERS)
-        test.once(data(2, full, false).describe("send the last fragment within its allowed grant").within(0.01));
+    bool sameGrantFeedback = reservation != Reservation::SHORT;
+    test.once(data(0, true, true).describe("send the first Basic DATA at SIFS and reserve the next transmission").within(0.001));
+    if (reservation != Reservation::UNFRAGMENTED) {
+        test.once(data(1, true, true).describe("continue the same MSDU after SIFS").within(0.001));
+        if (reservation != Reservation::TWO_BUFFERS)
+            test.once(data(2, true, sameGrantFeedback).describe("send the last fragment and reserve feedback only when it fits").within(0.01));
+    }
     test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
-        auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        auto packet = c.event.packet;
+        auto bar = packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
+        auto sifs = mode->getSifsTime();
         evidence->feedbackGrant = procedure()->getStart();
-        return evidence->feedbackGrant == c.event.time && evidence->feedbackGrant > evidence->grant &&
-            bar->getStartingSequenceNumber().get() == evidence->sequence;
-    }).describe("open a separate grant for the Basic BAR").within(0.01));
+        if (bar->getStartingSequenceNumber().get() != evidence->sequence)
+            return false;
+        if (!sameGrantFeedback)
+            return evidence->feedbackGrant == c.event.time && evidence->feedbackGrant > evidence->grant &&
+                c.event.time > evidence->dataEnd + sifs;
+        auto reservationEnd = c.event.time + mode->getDuration(packet->getDataLength()) + bar->getDurationField();
+        return evidence->feedbackGrant == evidence->grant && c.event.time == evidence->dataEnd + sifs &&
+            reservationEnd <= evidence->dataReservationEnd && reservationEnd <= evidence->ctsReservationEnd;
+    }).describe("send the Basic BAR at SIFS only when the reservation covers its reply").within(0.01));
     test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
         auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
         auto bitmap = ba->getBlockAckBitmap(0);
         return procedure()->getStart() == evidence->feedbackGrant && ba->getStartingSequenceNumber().get() == evidence->sequence &&
-            bitmap.getBit(0) && bitmap.getBit(1) && bitmap.getBit(2) == (reservation != Reservation::TWO_BUFFERS);
+            bitmap.getBit(0) && bitmap.getBit(1) == (reservation != Reservation::UNFRAGMENTED) &&
+            bitmap.getBit(2) == (reservation != Reservation::TWO_BUFFERS && reservation != Reservation::UNFRAGMENTED);
     }).describe("acknowledge exactly the fragments sent in the block").within(0.001));
     if (reservation == Reservation::TWO_BUFFERS)
         test.once(data(2, false, false).describe("send the last fragment only after buffer space is available").within(0.01));
@@ -139,12 +152,13 @@ Define_ProtocolTest(wifi_basic_zero_txop_fragments) { return testBurst("wifi_bas
 Define_ProtocolTest(wifi_basic_zero_txop_short_cts) { return testBurst("wifi_basic_zero_txop_short_cts", Reservation::SHORT); }
 Define_ProtocolTest(wifi_basic_zero_txop_empty_cts) { return testBurst("wifi_basic_zero_txop_empty_cts", Reservation::EMPTY); }
 Define_ProtocolTest(wifi_basic_zero_txop_two_buffers) { return testBurst("wifi_basic_zero_txop_two_buffers", Reservation::TWO_BUFFERS); }
+Define_ProtocolTest(wifi_basic_zero_txop_unfragmented) { return testBurst("wifi_basic_zero_txop_unfragmented", Reservation::UNFRAGMENTED); }
 
 } // namespace inet::protocoltest
 
 %inifile: test.ini
 [General]
-*.tester.testName = ${case="wifi_basic_zero_txop_fragments","wifi_basic_zero_txop_short_cts","wifi_basic_zero_txop_empty_cts","wifi_basic_zero_txop_two_buffers"}
+*.tester.testName = ${case="wifi_basic_zero_txop_fragments","wifi_basic_zero_txop_short_cts","wifi_basic_zero_txop_empty_cts","wifi_basic_zero_txop_two_buffers","wifi_basic_zero_txop_unfragmented"}
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
 *.radioMedium.propagation.propagationTime = 1ns
@@ -163,9 +177,9 @@ Define_ProtocolTest(wifi_basic_zero_txop_two_buffers) { return testBurst("wifi_b
 *.sta1.app[1].stopTime = 1.0200025s
 *.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
 *.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = 0s
-**.hcf.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${64,64,64,2 ! case}
-**.hcf.originatorAckPolicy.blockAckReqThreshold = 3
-**.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 300B
+**.hcf.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${64,64,64,2,64 ! case}
+**.hcf.originatorAckPolicy.blockAckReqThreshold = ${3,3,3,3,1 ! case}
+**.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${300B,300B,300B,300B,1200B ! case}
 **.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.hcf.rtsPolicy.rtsThreshold = 3000B
 sim-time-limit = 1.1s
@@ -179,5 +193,7 @@ PROTOCOLTEST wifi_basic_zero_txop_short_cts: PASS
 PROTOCOLTEST wifi_basic_zero_txop_empty_cts: PASS
 %contains: stdout
 PROTOCOLTEST wifi_basic_zero_txop_two_buffers: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_zero_txop_unfragmented: PASS
 %not-contains: stdout
 : FAIL

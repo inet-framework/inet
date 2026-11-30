@@ -175,7 +175,9 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
             TxopProcedure *txop, simtime_t ppduDuration);
     simtime_t forecastZeroLimitFragments(const Packet *packet, simtime_t completionTime, simtime_t budget, bool wholeBurst);
     simtime_t forecastBasicFragments(const FrameSequenceContext *context, Packet *packet, simtime_t completionTime,
-            simtime_t budget, bool wholeBurst);
+            simtime_t budget, std::vector<Packet *> *continuations = nullptr);
+    simtime_t forecastZeroLimitBasicBar(const FrameSequenceContext *context, Packet *data, simtime_t dataEnd,
+            simtime_t budget, const std::vector<Packet *>& precedingData = {});
     virtual bool hasFrameToTransmit();
     virtual bool hasFrameToTransmit(AccessCategory ac);
     bool hasEligibleFrameToTransmit(AccessCategory ac) const;

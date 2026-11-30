@@ -55,6 +55,11 @@ class INET_API IBasicBlockAckReqForecast
     virtual ~IBasicBlockAckReqForecast() = default;
 
     virtual int getBlockAckReqThreshold() const = 0;
+
+    // DATA earlier in the reservation is still pending when HCF forecasts an entire burst.
+    virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterBurst(InProgressFrames *frames,
+            IOriginatorBlockAckAgreementHandler *agreements, Packet *lastData, simtime_t dataEnd,
+            const std::vector<Packet *>& precedingData) const = 0;
 };
 
 } // namespace ieee80211
