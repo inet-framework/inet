@@ -30,7 +30,10 @@ jobs:
         with:
           path: inet
       - run: mkdir -p /home/runner/work/ccache
-      - uses: actions/cache@v5
+      # A pull request reads the cache of master, but it does not save one: its entries of about 1 GB
+      # filled the 10 GB of the repository, and GitHub then evicted the entries of master, which the
+      # test jobs of each pull request read.
+      - uses: actions/cache/restore@v5
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
@@ -51,3 +54,8 @@ jobs:
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
 
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
+      - uses: actions/cache/save@v5
+        if: github.ref == 'refs/heads/master'
+        with:
+          path: /home/runner/work/ccache
+          key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
