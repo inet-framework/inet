@@ -1,0 +1,43 @@
+name: "Check: merge group"
+
+# The merge queue of master waits for each required check of the ruleset on the commit of a group
+# (PR-LAND-WAIT of doc/project/rule/pull-request.md). Four of them judge a pull request itself:
+# `Mechanical audit`, `Baseline merge`, `Source seal policy` and `Attribution runs`. Trusted workflows
+# run them on the head of the pull request, and they never run its content. GitHub queues a pull
+# request only when its required checks passed on its head, and a new push takes it out of the
+# queue, so these four checks hold for each pull request of a group. This workflow reports them for
+# the commit of the group. The tests of the group run in their own workflows, which also start on
+# `merge_group`: the full run of the fingerprint, statistical and chart tests and of the opp kinds,
+# and the enforcement checker tests.
+
+on:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Mechanical audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each pull request of the group passed it on its head
+        run: echo "GitHub queued each pull request of the group only after its required checks passed on its head."
+  baseline-merge:
+    name: Baseline merge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each pull request of the group passed it on its head
+        run: echo "GitHub queued each pull request of the group only after its required checks passed on its head."
+  seal:
+    name: Source seal policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each pull request of the group passed it on its head
+        run: echo "GitHub queued each pull request of the group only after its required checks passed on its head."
+  attribution:
+    name: Attribution runs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each pull request of the group passed it on its head
+        run: echo "GitHub queued each pull request of the group only after its required checks passed on its head."
