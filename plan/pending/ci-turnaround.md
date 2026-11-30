@@ -1,0 +1,183 @@
+# The time from a push to green
+
+Status: approved by the user on 2026-11-30, with the merge queue (3.8) instead of a selection on
+`master`. Step 1 is pull request #1518.
+
+## 1. The problem
+
+A small pull request waits 12 to 45 minutes for its checks, and each landing makes all pull
+requests wait 30 to 70 minutes more. The change-based test selection of opp_repl (its
+`plan/pending/test-selection.md`) makes the tests of a small change few, but the time now goes to
+other things: a build without a cache, the setup of each job, the limit of runners, and the full
+run of `master` after each landing. The full run stays, because it keeps accidental errors out of
+`master` (the user, 2026-11-30), but it must be fast and it must not stop the next landing. The
+goal: a small pull request in a rarely used protocol is green in about 8 minutes, a full run takes
+about 15 minutes, and `master` is green at the moment of each landing.
+
+## 2. Facts (measured on 2026-11-30)
+
+| Fact | Source |
+| --- | --- |
+| The checks of #1499 (aodv, dymo) were green after 26 min, #1508 (TCP) after 45 min, #1516 (queueing, TCP) after 12 min, #1513 (802.11) after 37 min. | check runs of the head commits |
+| Each job of #1508 got "Cache not found"; the build of INET took 15 to 30 min, and its tests 1.5 to 18 min. With the cache, the build of #1516 took 8 to 25 s. | job logs |
+| The cache of the repository had 9.8 of its 10 GB, and 12 of its 20 entries came from pull requests (0.85 to 1.27 GB each). Only `build-linux.yml` saved on a pull request. | `gh cache list` |
+| The statistical job of #1516 needed 9.6 min: 3.9 min of setup (apt 0.5, omnetpp configure and `opp_nedtool` without ccache 1.0, pip 0.3, the clone of the statistics baseline 0.9, a second setup after the ccache restore 0.5), 1.5 min of opp_repl before the first test, and 4.3 min of tests. Its step "Selecting the tests" printed "Selected 0 of null", and then 176 tests ran. | job log |
+| The organization has the free plan: 20 concurrent jobs. A pull request starts about 20 jobs: 8 fingerprint jobs, the statistical and chart jobs, the 2 Linux builds and the checks. Some jobs of #1513 waited 14 min for a runner. | `gh api orgs/inet-framework`, check runs |
+| On `master`, the opp kinds run all tests on each push: `Test: protocol` ran 1221 tests in 24.5 min (505449eb35) and needed 69 min after the TCP fix (cca7bf83a8). | workflow runs |
+| `Master green` is a required check of each pull request. It is green only when the full run of the head of `master` is finished and green (PR-LAND-WAIT, TR-CI-FULL-RUN). So after each landing, each pull request waits for the full run of `master`. | `check-master-green.yml`, `pull-request.md`, `testing.md` |
+| The opp kinds have no pull request jobs. The 306 packetdrill tests are always selected locally (no inet-gpl). Nobody checked whether the protocol job on GitHub gives their records. The 2 module tests that start `bin/inet` have no records. | opp_repl plan, phase 5 |
+
+## 3. Design
+
+Each item names the time that it removes.
+
+### 3.1 The ccache (removes 15 to 30 min when the cache is missing)
+
+- A pull request restores the cache of `master` and saves none; only a run on `master` saves
+  (#1518). The branch run 46392685583 restored the newest entry of `master` and saved none.
+- The coverage ccache: only the weekly run saves it, so the coverage jobs of each push and of the
+  map workflows compile all changes since Sunday. Split 0 of the coverage jobs of the fingerprint
+  push run also saves it, as the weekly run does. Without the entries of pull requests, the cache
+  holds about 5 generations of `master` (1.7 GB each).
+- `ccache -s` at the end of each build, so that each log shows the hit rate.
+
+### 3.2 Fewer runners for a small selection (removes the wait for runners)
+
+The required contexts stay: a job that a job-level `if:` skips does not report its matrix name
+(F4 of `required-checks.md`). The job `Environment and test map` of the fingerprint workflow
+selects once, for all splits, and packs the selected tests into as few splits as their time
+needs (for example, all into split 0 below about 200 tests). A split with no test skips all its
+steps with a step-level `if:` and reports in seconds. A pull request then holds 2 runners for its
+fingerprint tests instead of 8.
+
+### 3.3 The opp kinds get pull request jobs (removes the late failures on `master`)
+
+Item 15.2 of the opp_repl plan, for unit, module, queueing, protocol, packet and validation: one
+job for each kind with the selection, and an admin adds the new contexts to the ruleset (G11).
+Then a failure of these kinds shows on the pull request and not after the landing.
+
+### 3.4 The tests that are always selected
+
+- Check whether the protocol job on GitHub, which has inet-gpl, gives records of the 306
+  packetdrill tests; if not, repair it, because they add several minutes to each protocol job.
+- The 2 module tests that start `bin/inet`: their runs give records.
+- The step "Selecting the tests" of the statistical and chart jobs prints the true result.
+
+### 3.5 A container image for the jobs (removes about 2 of the 3.9 min of setup)
+
+An image `ghcr.io/inet-framework/inet-ci:<tag>` holds the apt packages of the jobs, a Python venv
+with the requirements of omnetpp and of opp_repl, and omnetpp built at the commit that the test
+map names, in the modes release, debug and coverage, with `opp_nedtool` and the scave bindings.
+The tag is a hash of the Containerfile and of the omnetpp commit. A workflow of INET builds and
+pushes the image when the tag is new. The jobs run in this image with `container:`, and they
+still install opp_repl at the commit of the map (D9), which takes seconds when its requirements
+are in the image. The same image runs locally with podman, so a local check uses the CI
+environment. First a prototype on one job measures the pull time against the time that it saves.
+
+### 3.6 The rest of the setup
+
+- The clone of the statistics baseline (0.9 min in each statistical job): measure a cache of the
+  clone, keyed by the baseline commit, against a partial clone.
+- The 1.5 min of opp_repl before the first test: the job selects two times (the step and the
+  run). The run takes the selection of the step.
+
+### 3.7 The full run in splits of equal time (the full run from 28 to 69 min to about 15 min)
+
+The full run needs about 150 runner-minutes, but a few long single jobs decide its time: the
+protocol job runs 1221 tests (24.5 min of tests), the statistical job 18 min, the chart job 17 min
+and the module job about 10 min. Only the fingerprint tests run in splits. Each kind of the full
+run gets splits whose tests take about the same time, with about 6 min of tests or less in each
+job. The test map records the time of each run, so opp_repl makes the splits from it; a test
+without a time counts as the median. The names of required jobs change only together with the
+ruleset (W2).
+
+### 3.8 The full run before the push: the merge queue (`master` is green at each landing)
+
+The full run now comes after the push: it finds an error after the error is on `master`, and
+PR-LAND-WAIT stops the next landing until `master` is green again. With the merge queue of GitHub,
+the maintainer adds a pull request to the queue, and the queue does the full run on the exact tree
+that will land: `master`, the pull requests before it in the queue, and this pull request. GitHub
+pushes the tree only when the full run is green, with the rebase method, so the commits and their
+trailers stay as with "Rebase and merge". A failed pull request leaves the queue, and GitHub tests
+the pull requests behind it again without it.
+
+- An accidental error never reaches `master`.
+- `Master green` is true at the moment of the push, so the next landing does not wait.
+- One full run tests a group of 2 to 4 pull requests (the merge limits), and the build
+  concurrency stays at 1 or 2, because of the 20 runners.
+- The pull requests keep only the selected tests (about 8 min of feedback).
+- The push to `master` runs only the update of the map, and nobody waits for it. The nightly full
+  run (D14 of the opp_repl plan) stays.
+
+What changes: each required workflow also starts on `merge_group` (without it, the required checks
+do not report and the merge fails); PR-LAND-WAIT and TR-CI-FULL-RUN say that the full run of the
+tree that lands decides; `Master green`, the landing job of trivial changes and `Baseline merge`
+follow; an admin turns on "Require merge queue" in the ruleset of `master`.
+
+Open fact: the GitHub pages do not say if the merge queue is available for a public repository of
+an organization on the free plan. A test repository of the organization checks it first, with the
+rebase method and one workflow. If GitHub does not give the queue, the fallback is a landing run
+that the maintainer starts on the pull request: the full run on its tree, and `Master green`
+follows from the same tree. The landings then stay one after the other, at about 15 min each.
+
+### 3.9 Not chosen
+
+- A selection on `master` instead of the full run, with the full run only at night: an
+  accidental error would reach `master` and stay there until the night (the user, 2026-11-30).
+- Self-hosted runners: a pull request from a fork runs code that nobody reviewed, so it must not
+  run on our machines. They stay an option only for the nightly and weekly runs.
+- One build job for each mode and an artifact for the test jobs: with a warm ccache, the build
+  takes 8 to 25 s, so an artifact of several hundred MB saves nothing.
+
+## 4. Steps
+
+Each step is one pull request (or one opp_repl push), and the user approves each one.
+
+The user chose this order on 2026-11-30: steps 1 to 4 first (no rule change), then the test of
+the merge queue, then the merge queue in INET.
+
+- [ ] 1. The ccache of pull requests (3.1, first part): #1518.
+- [ ] 2. The coverage ccache on each push, and `ccache -s` (3.1).
+- [ ] 3. Central selection and packing of the fingerprint splits (3.2).
+- [ ] 4. The full run in splits of equal time (3.7).
+- [ ] 5. The merge queue in a test repository of the organization (3.8, the open fact).
+- [ ] 6. The merge queue in INET, with the new text of PR-LAND-WAIT and TR-CI-FULL-RUN (3.8).
+- [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5).
+- [ ] 8. The pull request jobs of the opp kinds (3.3), with the ruleset change of an admin.
+- [ ] 9. The always-selected tests and the log line (3.4).
+- [ ] 10. The baseline clone and the double selection (3.6).
+
+After each step: measure again the time to green of a small pull request and of `master`, and
+write the numbers here.
+
+## 5. Commits
+
+Each step gets its commit entries before its pull request. None of these commits changes a
+protocol, a model or a test, so protocol tests and a protocol reviewer document do not apply.
+
+### Step 1 (#1518)
+
+- **CT-1** `build: fix: only master saves the ccache of the Linux build`. Purpose: the master
+  entries stay in the cache (3.1). Files: `build-linux.yml`. Expected: a pull request restores the
+  newest master entry and saves none. Check: the branch run 46392685583 restored
+  `native-…-ccache-46391834379`, skipped the save, and left no entry of the branch.
+
+### Step 2
+
+- **CT-2a** `plan: add: the time from a push to green`. Purpose: this plan. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-2b** `build: change: each build shows its ccache statistics`. Depends on nothing. Purpose:
+  each log shows the hits and misses of its build, so a missing or cold cache shows at once.
+  Files: `_scripts/github/build-omnetpp.sh` (zero the counters before the build of omnetpp),
+  `_scripts/github/build-inet.sh` (show them after the build of INET). Expected: a group "ccache
+  statistics" after "Compiling inet" in each job that uses these scripts. Check: locally, an
+  empty cache gives 1 miss for a new compilation and then 0 after `--zero-stats`; on the pull
+  request, the logs of its build jobs show the group.
+- **CT-2c** `build: change: each push saves the coverage ccache of master`. Depends on CT-2b (the
+  counter of misses). Purpose: the coverage jobs of each push and of the map workflows restore a
+  cache of the newest master, and not the cache of the last Sunday (3.1). Files:
+  `fingerprint-tests.yml`. Expected: split 0 of the coverage jobs of a run on master saves
+  `native-coverage-ccache-<run id>` when its build had a miss; a run of a pull request or without
+  a miss saves none. Check: the YAML and the shell lines locally; the save step is skipped on the
+  pull request; after the landing, the first push with a change in `src/` saves an entry (to be
+  written here).
