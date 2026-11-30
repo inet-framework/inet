@@ -203,10 +203,17 @@ jobs:
     strategy:
       matrix:
         mode: ["release"]
+        # a pull request runs its selection in one job; the full run of master and a run by hand run in 3 splits of
+        # about the same number of tests (step 4C of plan/pending/ci-turnaround.md). The required check is the job
+        # `Statistical tests`, so the names of the splits do not matter.
+        split: ${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2]') }}
       fail-fast: false
     env:
       # the selection of a pull request with a map: its merge commit against the map
       SELECT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.map == 'true' }}
+      # the number of splits of the matrix above
+      SPLIT_COUNT: ${{ github.event_name == 'pull_request' && '1' || '3' }}
+      SPLIT: ${{ matrix.split }}
       # a pull request tests in the environment of the map (decision D9); master and a run by hand test with the heads
       OPP_REPL_COMMIT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.opp_repl_commit || 'github_ci' }}
     steps:
@@ -346,12 +353,15 @@ jobs:
           if [ "$SELECT" = true ]; then
             args+=(--changes HEAD --test-map $RUNNER_TEMP/test-map)
           fi
+          if [ "$SPLIT_COUNT" != 1 ]; then
+            args+=(--split-count $SPLIT_COUNT --split-index $SPLIT)
+          fi
           opp_run_statistical_tests "${args[@]}"
           echo "::endgroup::"
       - uses: actions/upload-artifact@v7
         if: always() && steps.select.outputs.build == 'true' # even if the test failed, of course
         with:
-          name: statistical-test-results
+          name: statistical-test-results-${{ matrix.split }}
           path: ${{ github.workspace }}/inet/statistics/**/*.diff
           if-no-files-found: ignore
 
