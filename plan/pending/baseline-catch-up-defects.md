@@ -304,6 +304,12 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-3: TCP does not record the initial cwnd and ssthresh
 
+- **State (2026-11-30):** repaired by `2c3c005564` on the branch `topic/baseline-catch-up-defect-repairs` (change R16
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
+  `Rfc5681InitialWindowRecorded.test` and its variants for `TcpTahoe`, `TcpWestwood`, `TcpVegas` and `TcpCubic`. Each
+  flavour with a window publishes `cwnd` and `ssthresh` at the establishment. It moves 85 statistical tests
+  (`statistics` `e4bd529b61`) and no fingerprint; the first `ssthresh` sample is the initial threshold, 4294967295 by
+  default.
 - **Place:** the TCP flavours, at the establishment of a connection. Older than G; shown by `13b4b270cc` (step 5).
 - **Fault:** TCP does not emit cwnd and ssthresh when a connection is established. Before `13b4b270cc`, the initial
   ssthresh was visible only because Reno emitted the unchanged value at each growth step.
