@@ -39,7 +39,8 @@ jobs:
           cp omnetpp/python/requirements.txt inet/_scripts/github/ci-image/requirements.txt
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           start=$(date +%s)
-          docker build -t "$IMAGE" inet/_scripts/github/ci-image
+          # docker reads a Dockerfile unless -f names the file
+          docker build -f inet/_scripts/github/ci-image/Containerfile -t "$IMAGE" inet/_scripts/github/ci-image
           echo "The build took $(( $(date +%s) - start )) s." >> $GITHUB_STEP_SUMMARY
           docker push "$IMAGE"
           docker image inspect "$IMAGE" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
@@ -79,7 +80,7 @@ jobs:
           source $GITHUB_WORKSPACE/venv/bin/activate
           python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
           pip_done=$(date +%s)
-          echo "$VARIANT: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s" >> $GITHUB_STEP_SUMMARY
+          echo "$VARIANT: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s" | tee -a $GITHUB_STEP_SUMMARY
 
   measure-container:
     name: Setup (container, ${{ matrix.attempt }})
@@ -115,4 +116,4 @@ jobs:
           # the venv of the image has the requirements of opp_repl
           python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
           pip_done=$(date +%s)
-          echo "container: apt 0 s, configure and opp_nedtool $((tools_done - start)) s, opp_repl $((pip_done - tools_done)) s" >> $GITHUB_STEP_SUMMARY
+          echo "container: apt 0 s, configure and opp_nedtool $((tools_done - start)) s, opp_repl $((pip_done - tools_done)) s" | tee -a $GITHUB_STEP_SUMMARY
