@@ -4,8 +4,9 @@ on:
   push:
     branches:
       - master
-  # a pull request passes this check without a test until these kinds get their selection (step 8 of
-  # plan/pending/ci-turnaround.md); the commit of a group of the merge queue gets the full run (TR-CI-FULL-RUN)
+  # a pull request passes this check without a test until these kinds get their selection (step 8C of
+  # plan/pending/ci-turnaround.md); the commit of a group of the merge queue gets the full run (TR-CI-FULL-RUN) when it
+  # changes a path that can change a result of these tests, and else the check passes at once
   pull_request:
     branches:
       - master
@@ -14,38 +15,92 @@ on:
     # nothing
 
 jobs:
+  changes:
+    name: Paths that can change a result
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      relevant: ${{ steps.paths.outputs.relevant }}
+    steps:
+      - name: Select the paths of the change
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          # the build, the NED folders (a test can load a NED type of each of them), the tests of this kind, the scripts
+          # and the configuration of the build and of the run, and this workflow
+          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/validation|python|_scripts|bin)/'
+          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
+          paths+='|^\.github/workflows/validation-tests\.yml$'
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the commit of a group of the merge queue: the files of the group since master. The compare API lists at most
+            # 300 files, and a longer list can hide a path.
+            gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            limit=300
+          else
+            # a push to master and a run by hand test the branch
+            if [ -z "$NUMBER" ]; then
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # a renamed file has its old path in previous_filename
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' \
+              > "$RUNNER_TEMP/files.txt"
+            limit=3000
+          fi
+          # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
+          if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            echo "No path of the change can change a result of the validation tests; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   validation-tests:
+    needs: changes
+    # No `if:` for the job (TR-REQ-REPORTS): its steps skip on a pull request and for a group of the merge queue
+    # that changes no path that can change a result.
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
       matrix:
         mode: ["release"]
       fail-fast: false
+    env:
+      # the tests run on master and for a group of the merge queue that changes a path that can change a result; a
+      # pull request gets its selected tests with step 8C of plan/pending/ci-turnaround.md
+      RUN_TESTS: ${{ github.event_name != 'pull_request' && needs.changes.outputs.relevant == 'true' }}
     steps:
-      - name: No test on a pull request
-        if: github.event_name == 'pull_request'
-        run: echo "The validation tests run in the merge queue and on master, not on a pull request (step 8 of plan/pending/ci-turnaround.md). The check passes."
+      - name: No test is necessary
+        if: env.RUN_TESTS != 'true'
+        run: echo "No validation test runs. A pull request gets its tests with step 8C of plan/pending/ci-turnaround.md; for a group of the merge queue, the summary of the job 'Paths that can change a result' gives the reason. The check passes."
       - uses: actions/checkout@v6
-        if: github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true'
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
           ref: omnetpp-6.x
       - uses: actions/checkout@v6
-        if: github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true'
         with:
           path: inet
       - run: mkdir -p /home/runner/work/ccache
-        if: github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true'
       - uses: actions/cache/restore@v5
-        if: github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true'
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
       - name: Build and test
-        if: github.event_name != 'pull_request'
+        if: env.RUN_TESTS == 'true'
         env:
           MODE: ${{ matrix.mode }}
         run: |
@@ -80,16 +135,17 @@ jobs:
     # The required check of this workflow (TR-REQ-REPORTS): one name in each run, whatever the matrix of the test job is.
     # `always()` runs it also after a failed or a cancelled job, and then it fails; a skipped required check would count
     # as green.
-    needs: [validation-tests]
+    needs: [changes, validation-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Check the result of the tests
+      - name: Check the results of the jobs
         env:
+          CHANGES: ${{ needs.changes.result }}
           TESTS: ${{ needs.validation-tests.result }}
         run: |
-          echo "validation-tests: $TESTS"
-          if [ "$TESTS" != success ]; then
-            echo "A job of the validation tests did not pass: $TESTS." >> $GITHUB_STEP_SUMMARY
+          echo "changes: $CHANGES, validation-tests: $TESTS"
+          if [ "$CHANGES" != success ] || [ "$TESTS" != success ]; then
+            echo "A job of the validation tests did not pass: changes $CHANGES, validation-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
