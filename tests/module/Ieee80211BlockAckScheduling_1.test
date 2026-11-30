@@ -5,6 +5,7 @@ Compressed cases supply peer HT capabilities; the fixture does not test capabili
 Response events include SIFS and the selected response airtime.
 Cases cover short bursts, windows smaller than the threshold, two peers, BAR timeout,
 negative bitmap bits, Normal Ack window progress, and late BAR admission.
+The zero-limit Basic case checks the reservation for same-grant feedback under single protection.
 
 %extraargs: -r 0..75
 
@@ -194,8 +195,10 @@ class SchedulingHcf : public Hcf {
     SchedulingRecipient *recipient = nullptr;
     simtime_t responseEnd;
     simtime_t txopDeadline;
+    simtime_t zeroLimitDataDuration;
     int scenario() const { return par("scenario"); }
     bool compressed() const { return std::string(par("blockAckVariant").stringValue()) == "compressed"; }
+    bool expectsZeroLimitBasicFeedback() const { return scenario() == 10 && !compressed() && !par("multiple").boolValue(); }
     b responseLength() const { return compressed() ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_BASIC_BLOCKACK; }
     Tid barTid(const Ptr<const Ieee80211BlockAckReq>& bar) const {
         return compressed() ? check_and_cast<const Ieee80211CompressedBlockAckReq *>(bar.get())->getTidInfo() :
@@ -353,7 +356,11 @@ class SchedulingHcf : public Hcf {
         header = packet->peekAtFront<Ieee80211MacHeader>();
         if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
             auto txop = edca->getChannelOwner()->getTxopProcedure();
-            if (!par("multiple").boolValue() && txop->getLimit() == 0 && data->getAckPolicy() == BLOCK_ACK)
+            if (expectsZeroLimitBasicFeedback()) {
+                ASSERT(txop->getLimit() == 0 && data->getAckPolicy() == BLOCK_ACK);
+                zeroLimitDataDuration = data->getDurationField();
+            }
+            else if (!par("multiple").boolValue() && txop->getLimit() == 0 && data->getAckPolicy() == BLOCK_ACK)
                 ASSERT(data->getDurationField() == SIMTIME_ZERO);
             if (!par("multiple").boolValue() && scenario() == 3 && compressed()) {
                 ASSERT(dataInTxop == 0);
@@ -393,6 +400,10 @@ class SchedulingHcf : public Hcf {
             auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             auto responseMode = rateSelection->computeResponseBlockAckFrameMode(packet, bar, ResponseQueryRole::PREDICT);
             auto cost = mode->getDuration(packet->getDataLength()) + modeSet->getSifsTime() + responseMode->getDuration(responseLength());
+            if (expectsZeroLimitBasicFeedback()) {
+                ASSERT(dataInTxop == 1 && ifs == modeSet->getSifsTime());
+                ASSERT(zeroLimitDataDuration == ifs + cost);
+            }
             auto txop = edca->getChannelOwner()->getTxopProcedure();
             auto end = simTime() + ifs + cost;
             if (dataInTxop > 0 && txop->getLimit() > 0)
@@ -543,7 +554,7 @@ class SchedulingHcf : public Hcf {
             }
             if (compressed() && scenario() >= 15 && scenario() <= 17)
                 ASSERT(retries == (scenario() == 15 ? 0 : scenario() == 16 ? 1 : 4) && bars == (scenario() == 15 ? 1 : 2));
-            if (scenario() == 8 && !compressed() && !par("multiple").boolValue())
+            if ((scenario() == 8 && !compressed() && !par("multiple").boolValue()) || expectsZeroLimitBasicFeedback())
                 ASSERT(!firstBarWasStandalone);
             else if (scenario() == 8 || scenario() == 10 || (scenario() == 13 && !normalFallback))
                 ASSERT(firstBarWasStandalone);
