@@ -366,6 +366,28 @@ jobs:
             ${{ github.workspace }}/inet/media/**/*-diff.png
           if-no-files-found: ignore
 
+  result:
+    name: Chart tests
+    # The required check of this workflow (TR-REQ-REPORTS): one name in each run, whatever the matrix of the test jobs
+    # is, so that their splits can change without a change of the ruleset, and the merge queue gets the same name as a
+    # pull request. `always()` runs it also after a failed or a cancelled job, and then it fails; a skipped required
+    # check would count as green.
+    needs: [changes, environment, chart-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results of the jobs
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          ENVIRONMENT: ${{ needs.environment.result }}
+          TESTS: ${{ needs.chart-tests.result }}
+        run: |
+          echo "changes: $CHANGES, environment: $ENVIRONMENT, chart-tests: $TESTS"
+          if [ "$CHANGES" != success ] || [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
+            echo "A job of the chart tests did not pass: changes $CHANGES, environment $ENVIRONMENT, chart-tests $TESTS." >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+
   status:
     name: Commit status of the pull request
     needs: [changes, chart-tests]

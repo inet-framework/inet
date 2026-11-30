@@ -126,16 +126,9 @@ The ruleset `master: required checks` of GitHub is the source; this list is its 
 - `Mechanical audit`
 - `Baseline merge`
 - `Attribution runs`
-- `statistical-tests (release)`
-- `chart-tests (release)`
-- `fingerprint-tests (debug, 0)`
-- `fingerprint-tests (debug, 1)`
-- `fingerprint-tests (debug, 2)`
-- `fingerprint-tests (debug, 3)`
-- `fingerprint-tests (release, 0)`
-- `fingerprint-tests (release, 1)`
-- `fingerprint-tests (release, 2)`
-- `fingerprint-tests (release, 3)`
+- `Statistical tests`
+- `Chart tests`
+- `Fingerprint tests`
 - `Enforcement checker tests`
 - `Source seal policy`
 - `Master green`
