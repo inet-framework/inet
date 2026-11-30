@@ -2268,6 +2268,11 @@ event moves.
 3. *The tests.* Keep both (recommended).
 4. *The entry.* BD-10 gets the correction above (recommended).
 
+**Gate A (2026-11-30).** The maintainer saw the diff of the preview and approved the design with the four
+recommended answers ("I approve R17"): only the new data of step (C) and of the Limited Transmit publishes `unacked`;
+the tail loss probe is the new entry BD-59 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md), repaired
+later; both tests stay; and BD-10 gets the correction above. The commit is C23.
+
 **Commit** (with the recommended answers): `tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data`
 (BD-10), with the obligations `statistical test whatsnew` and the trailer `Statistical-Baseline:`.
 

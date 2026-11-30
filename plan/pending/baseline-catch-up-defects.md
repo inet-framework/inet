@@ -30,7 +30,9 @@ fault of BD-36 in two more examples, and the maintainer added it as BD-55 ("I ap
 recommendations"), so the list has 56 entries. On 2026-11-29 the preparation of change R12 found two older faults
 of the compound queues, and the maintainer added them as BD-56 and BD-57 ("I approve, yes"), so the list has 58
 entries. On 2026-11-30 the preparation of change R13 found that three QUIC signals exist once for each process, and
-the maintainer added it as BD-58 ("I approve this change"), so the list has 59 entries. The list itself is a file of
+the maintainer added it as BD-58 ("I approve this change"), so the list has 59 entries. On 2026-11-30 the
+preparation of change R17 found the fault of BD-10 at the tail loss probe, and the maintainer added it as BD-59 ("I
+approve R17"), so the list has 60 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -407,12 +409,17 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-10: the `unacked` vector keeps an old value during SACK recovery
 
 - **Place:** `Rfc6675Recovery::stepC()` and its Limited Transmit loop. From `d6da042a42` (step 12).
-- **Fault:** these sends call `conn->sendSegment()`, which does not emit `unacked`. In `inet_inet_2b`, server conn-17,
-  more than 40 segments leave from t=20.81 s to 21.81 s, and `unacked` does not change. Before `d6da042a42`, the
-  recovery path of the connection emitted it. On master, `Rfc6675Recovery` emits `unacked` nowhere.
+- **Fault:** these sends call `conn->sendSegment()`, which moves SND.MAX but does not emit `unacked`. Before
+  `d6da042a42`, the recovery path of the connection emitted it. On master, `Rfc6675Recovery` emits `unacked` nowhere.
+  Corrected at gate A of R17 (2026-11-30): the first text said that more than 40 segments leave from t=20.81 s to
+  21.81 s and `unacked` does not change. That does not hold: the ACKs publish it, 110 samples in that window, and most
+  sends there are retransmissions, which leave SND.MAX - SND.UNA as it is. What is missing are the samples of the new
+  data that step (C) and the Limited Transmit send between two ACKs: 247 of the 4997 samples of server conn-17 of
+  `inet_inet_2b`, and its recorded maximum is 28800 bytes where the connection had 33120.
 - **Baselines:** `examples/inet/bulktransfer` `inet_inet_2b` (from step 12).
-- **Repair:** emit `unacked` after each send of the recovery, as the normal send path does.
-- **Check:** the vector of `inet_inet_2b` changes at each send of the recovery.
+- **Repair:** emit `unacked` after each segment of new data that the recovery sends, as the normal send path does.
+- **Check:** at each ACK that arrives at the sender during a SACK recovery, the last `unacked` equals the bytes sent
+  and not acknowledged.
 
 #### BD-11: with SACK, the sender sends beyond the right edge of the window after a timeout
 
@@ -1277,6 +1284,21 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   `93ee86dbe7`) merges rows with `how='outer'` on keys without an occurrence number, so duplicate rows pair crosswise
   and give false differences (21 reported for 1 real in a test of R13); an occurrence column in the key reports the 1.
   702 stored `.sca` files have a duplicated key. This is for the maintainers of `opp_repl`, not a change of this plan.
+
+#### BD-59: a tail loss probe of new data does not publish `unacked`
+
+- **State (2026-11-30):** left out; found by the preparation of change R17 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and added by the maintainer at its gate
+  A. It waits for a revision of that plan.
+- **Place:** `TcpConnection::sendTlpProbe()` ([TcpConnectionUtil.cc](../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc)
+  line 2457), the probe of new data.
+- **Fault:** the probe of new data calls `sendSegment()`, which moves SND.MAX but does not emit `unacked`, as at the
+  sends of the SACK recovery of BD-10. In an experiment of R17 (`runs/r17/tlp-experiment/` of the folder of the
+  repairs), the relay removes the ACKs of host B for 1 s, the probe timeout at 1.2 s sends 1000 bytes of new data,
+  and the next ACK finds the last `unacked` at 4000 bytes against 5000 sent and not acknowledged.
+- **Baselines:** the stored runs with a tail loss probe of new data; a repair moves rows `unacked:vector:*`.
+- **Repair:** emit `unacked` after the probe of new data, as `sendData()` does.
+- **Check:** after a probe of new data, the last `unacked` equals the bytes sent and not acknowledged.
 
 ## 5. What this plan does not establish
 
