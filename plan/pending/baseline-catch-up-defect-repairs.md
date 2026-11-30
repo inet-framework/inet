@@ -369,7 +369,9 @@ No sealed file changes. No consumer outside INET changes.
   start, for each value of the parameter. Baselines: the 42 tests of step 18 of the catch-up and `DcTcpIncast`.
   - `tcp: add: a parameter for the slow-start limit of Linux tcp_is_cwnd_limited(), set by LinuxTcp` (no result moves).
   - `tcp: change: the slow start of ~Tcp grows cwnd with no limit of Linux (RFC 5681)` (results move).
-- [ ] **Step 16. R16: the initial cwnd and ssthresh are recorded (BD-3).** Test: the first samples of the two vectors
+- [x] **Step 16. R16: the initial cwnd and ssthresh are recorded (BD-3).** Repaired as C22 `2c3c005564`, with the
+  `statistics` commit `e4bd529b61`; gate B approved on 2026-11-30 (§6.3, R16), with the landing together with R13. It
+  moves 85 statistical tests and no fingerprint. Test: the first samples of the two vectors
   have the time of the establishment. Baselines: many statistical tests get new rows; the record lists them.
   - `tcp: fix: a connection records its initial cwnd and ssthresh`.
 - [ ] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Test: the vector changes at each send of
@@ -2228,6 +2230,10 @@ local clone, and the attribution plan names 85 statistical tests.
   against `e4bd529b61`; the test of R13 passes as before.
 - All release fingerprints (`runs/r16-gate-after-record/`): 1846 PASS and 1 expected ERROR.
 - All statistical tests (`evidence/runs/ccdc700715/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+**Gate B** approved by the maintainer on 2026-11-30, with the landing together with R13 in the pull request #1524
+("yes", to the question whether R16 joins that landing). The repair commit of BD-3 is in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 #### R17: the SACK recovery publishes `unacked` when it sends new data (BD-10), prepared 2026-11-30
 
