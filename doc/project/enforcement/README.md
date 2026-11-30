@@ -129,9 +129,14 @@ The ruleset `master: required checks` of GitHub is the source; this list is its 
 - `Statistical tests`
 - `Chart tests`
 - `Fingerprint tests`
+- `Unit tests`
+- `Module tests`
+- `Queueing tests`
+- `Protocol tests`
+- `Packet tests`
+- `Validation tests`
 - `Enforcement checker tests`
 - `Source seal policy`
-- `Master green`
 
 The rules for a required job ([TR-REQ-REPORTS](../rule/testing.md#tr-req-reports)):
 
