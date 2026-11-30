@@ -20,6 +20,12 @@ context that neither reports: both are old.
           workflow of a required job a path filter in its pull request trigger
           note: the range adds or changes the job-level `if:` of another required job, which must
           be true for each event of a pull request
+  VIOLATION: a required aggregate job (no matrix, a job-level `if:` with `always()`) does not need
+          a job of its workflow that runs on a pull request: a failure of that job would then not
+          block the landing. A job counts unless its job-level `if:` is false for each event of a
+          pull request, or it needs the aggregate job. The gate checks the required contexts and
+          the list in doc/project/enforcement/README.md, so a new aggregate job is checked before
+          the ruleset names it.
   note    a required context that neither the base nor the head reports, a job whose names the
           gate cannot compute, and a list in doc/project/enforcement/README.md that differs from
           the ruleset (TR-REQ-GREEN)
@@ -89,6 +95,7 @@ class Source:
 class Contexts:
     found: dict = field(default_factory=dict)      # context -> Source
     unknown: list = field(default_factory=list)    # (path, job, reason) of jobs with names the gate cannot compute
+    workflows: dict = field(default_factory=dict)  # path -> (the pull request events, the jobs) of each workflow with them
 
 
 def triggers(document):
@@ -120,14 +127,19 @@ class Unknown(Exception):
 
 
 EXPRESSION = re.compile(r"^\$\{\{(.*)\}\}$", re.S)
-TOKEN = re.compile(r"\s*(?:('(?:[^']|'')*')|(-?\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_.-]*)|(==|!=|&&|\|\||[!()]))")
+TOKEN = re.compile(r"\s*(?:('(?:[^']|'')*')|(-?\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_.-]*)|(==|!=|&&|\|\||[!(),]))")
+UNKNOWN = object()  # a value of a partial evaluation that the gate does not know
 
 
-def evaluate(value, event):
+def evaluate(value, event, partial=False):
     """The value of a matrix entry for a pull request of the event. A text "${{ ... }}" is an
     expression of GitHub; the gate knows literals, github.event_name, ==, !=, &&, || and ! with the
     rules of GitHub (&& and || give one of their operands, and texts compare without case),
-    parentheses and fromJSON. Raises Unknown for any other expression."""
+    parentheses and fromJSON. Raises Unknown for any other expression.
+
+    With partial, the value of another name or function is UNKNOWN instead, except always(), which
+    is true, and an operator of an UNKNOWN operand gives UNKNOWN unless the other operand decides
+    the result: false && x is false, true || x is true."""
     if not isinstance(value, str):
         return value
     match = EXPRESSION.match(value.strip())
@@ -179,11 +191,25 @@ def evaluate(value, event):
             take("(")
             argument = disjunction()
             take(")")
+            if argument is UNKNOWN:
+                return UNKNOWN
             try:
                 return json.loads(argument)
             except (TypeError, ValueError):
                 raise Unknown(source) from None
-        raise Unknown(source)
+        if not partial or name is None:
+            raise Unknown(source)
+        if peek("("):
+            # a function: always() is true, any other gives UNKNOWN; skip its arguments
+            take("(")
+            depth = 1
+            while depth:
+                if index >= len(tokens):
+                    raise Unknown(source)
+                depth += {"(": 1, ")": -1}.get(tokens[index][3], 0)
+                index += 1
+            return True if name.lower() == "always" else UNKNOWN
+        return UNKNOWN
 
     def comparison():
         nonlocal index
@@ -192,6 +218,9 @@ def evaluate(value, event):
             equal = peek("==")
             index += 1
             right = negation()
+            if left is UNKNOWN or right is UNKNOWN:
+                left = UNKNOWN
+                continue
             same = left.lower() == right.lower() if isinstance(left, str) and isinstance(right, str) else left == right
             left = same if equal else not same
         return left
@@ -200,7 +229,8 @@ def evaluate(value, event):
         nonlocal index
         if peek("!"):
             index += 1
-            return not truthy(negation())
+            value = negation()
+            return UNKNOWN if value is UNKNOWN else not truthy(value)
         return primary()
 
     def conjunction():
@@ -209,7 +239,10 @@ def evaluate(value, event):
         while peek("&&"):
             index += 1
             right = comparison()
-            left = right if truthy(left) else left
+            if left is UNKNOWN:
+                left = False if right is not UNKNOWN and not truthy(right) else UNKNOWN
+            else:
+                left = right if truthy(left) else left
         return left
 
     def disjunction():
@@ -218,7 +251,10 @@ def evaluate(value, event):
         while peek("||"):
             index += 1
             right = conjunction()
-            left = left if truthy(left) else right
+            if left is UNKNOWN:
+                left = True if right is not UNKNOWN and truthy(right) else UNKNOWN
+            else:
+                left = left if truthy(left) else right
         return left
 
     result = disjunction()
@@ -305,6 +341,7 @@ def contexts_at(commit):
         events, filtered = pull_request_trigger(triggers(document))
         if not events or not isinstance(document.get("jobs"), dict):
             continue
+        result.workflows[path] = (events, document["jobs"])
         for job_id, job in document["jobs"].items():
             if not isinstance(job, dict):
                 continue
@@ -318,6 +355,52 @@ def contexts_at(commit):
                 result.found[context] = Source(path, job_id, "job", has_matrix,
                                                None if job_if is None else str(job_if), filtered)
     return result
+
+
+AGGREGATE_IF = re.compile(r"\balways\s*\(\s*\)")
+
+
+def as_list(value):
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def may_run(condition, events):
+    """False only when the job-level if: is false for a pull request of each of the events; an
+    expression that the gate cannot read may run."""
+    if condition is None:
+        return True
+    if isinstance(condition, bool):
+        return condition
+    expression = str(condition).strip()
+    if not EXPRESSION.match(expression):
+        expression = "${{ " + expression + " }}"
+    for event in events:
+        try:
+            value = evaluate(expression, event, partial=True)
+        except Unknown:
+            return True
+        if value is UNKNOWN or value not in (False, 0, "", None):
+            return True
+    return False
+
+
+def missing_needs(source, workflows):
+    """The jobs of the workflow of a required aggregate job that run on a pull request but that it does not
+    need, or None when the job is no aggregate job: a job without a matrix whose job-level if: holds always()."""
+    if source is None or source.kind != "job" or source.matrix or not AGGREGATE_IF.search(source.job_if or ""):
+        return None
+    events, jobs = workflows[source.path]
+    needs = set(as_list(jobs[source.job].get("needs")))
+    # the jobs after the aggregate job: they need it, directly or through another such job
+    after = {source.job}
+    while True:
+        more = {job_id for job_id, job in jobs.items() if isinstance(job, dict) and job_id not in after
+                and after & set(as_list(job.get("needs")))}
+        if not more:
+            break
+        after |= more
+    return [job_id for job_id, job in jobs.items()
+            if isinstance(job, dict) and job_id not in after and job_id not in needs and may_run(job.get("if"), events)]
 
 
 def workflows_exist(commit):
@@ -462,8 +545,22 @@ def main(argv=None):
         print("  ok")
 
     print()
-    print(f"== TR-REQ-GREEN: the list of the required contexts in {README} ==")
+    print("== TR-REQ-REPORTS: a required aggregate job needs each job of its workflow that runs on a pull request ==")
     listed = readme_list(landed)
+    quiet = True
+    for context in sorted(set(required) | set(listed or [])):
+        source = after.found.get(context)
+        missing = missing_needs(source, after.workflows)
+        if missing:
+            violations.append(f"the aggregate job '{source.job}' ('{context}') of {source.path} does not need the job(s) "
+                              f"{', '.join(missing)}, which run on a pull request: a failure of them would not block the landing (TR-REQ-REPORTS)")
+            print(f"  VIOLATION: {violations[-1]}")
+            quiet = False
+    if quiet:
+        print("  ok")
+
+    print()
+    print(f"== TR-REQ-GREEN: the list of the required contexts in {README} ==")
     if not full:
         print("  skipped: the head does not merge into the base")
     elif listed is None:

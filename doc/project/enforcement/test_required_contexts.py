@@ -51,6 +51,53 @@ jobs:
             -f context="Baseline merge" -f description="ok"
 """
 
+AGGREGATE = """\
+name: "Test: statistical"
+on:
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+jobs:
+  changes:
+    name: Paths that can change a result
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo changes
+  tests:
+    needs: changes
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        split: ${{ fromJSON(needs.changes.outputs.splits) }}
+    steps:
+      - run: echo test
+  result:
+    name: Statistical tests
+    needs: [changes, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo result
+  test-map:
+    needs: tests
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && needs.tests.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo map
+  status:
+    needs: [changes, tests]
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.pull-request != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo status
+  report:
+    needs: result
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo report
+"""
+
 FINGERPRINT = [f"fingerprint-tests ({m}, {s})" for m in ("debug", "release") for s in (0, 1)]
 REQUIRED = FINGERPRINT + ["Mechanical audit", "Baseline merge"]
 
@@ -237,6 +284,40 @@ class RequiredContextsTest(unittest.TestCase):
         for expression in ("${{ github.ref == 'master' }}", "${{ (1 }}", "${{ fromJSON('[') }}", "${{ 1 2 }}"):
             with self.assertRaises(Unknown, msg=expression):
                 evaluate(expression, "push")
+
+    def aggregate_series(self, workflow=AGGREGATE):
+        self.write(".github/workflows/statistical-tests.yml", workflow)
+        self.commit("build: an aggregate job")
+        self.required(REQUIRED + ["Statistical tests"])
+
+    def test_an_aggregate_job_that_needs_each_job_on_a_pull_request_passes(self):
+        # test-map and status do not run on a pull request, and report runs after the aggregate job
+        self.aggregate_series()
+        result = self.check()
+        self.assert_pass(result)
+        self.assertIn("needs each job of its workflow that runs on a pull request ==\n  ok", result.stdout)
+
+    def test_an_aggregate_job_without_a_job_of_a_pull_request_is_a_violation(self):
+        self.aggregate_series(AGGREGATE.replace("    needs: [changes, tests]\n    if: always()\n", "    needs: [tests]\n    if: always()\n"))
+        self.assert_violation(self.check(), "the aggregate job 'result' ('Statistical tests') of .github/workflows/statistical-tests.yml "
+                                            "does not need the job(s) changes")
+
+    def test_a_job_whose_condition_the_gate_cannot_read_may_run(self):
+        self.aggregate_series(AGGREGATE.replace("  report:\n    needs: result\n",
+                                                "  report:\n    if: contains(github.event.pull_request.labels.*.name, 'x')\n"))
+        self.assert_violation(self.check(), "does not need the job(s) report")
+
+    def test_an_aggregate_job_in_the_readme_list_is_checked_before_the_ruleset_names_it(self):
+        self.write(".github/workflows/statistical-tests.yml", AGGREGATE.replace("    needs: [changes, tests]\n    if: always()\n",
+                                                                                 "    needs: [changes]\n    if: always()\n"))
+        items = "".join(f"- `{c}`\n" for c in REQUIRED + ["Statistical tests"])
+        self.write("doc/project/enforcement/README.md", f"# Gates\n\n## Required checks of master\n\n{items}")
+        self.commit("build: an aggregate job, listed for the ruleset")
+        self.assert_violation(self.check(), "does not need the job(s) tests")
+
+    def test_a_required_job_without_always_is_no_aggregate_job(self):
+        self.aggregate_series(AGGREGATE.replace("    needs: [changes, tests]\n    if: always()\n", "    needs: [tests]\n"))
+        self.assert_pass(self.check())
 
     def test_unknown_required_contexts_give_a_note_and_pass(self):
         result = subprocess.run(["bash", str(CHECKER), f"{self.base}..HEAD", "--required-file", str(self.root / "missing.txt")],
