@@ -60,11 +60,64 @@ small selection starts 1 fingerprint job for each mode instead of 4, and no job 
 change of the ruleset replaces the 10 contexts `fingerprint-tests (…)`, `statistical-tests
 (release)` and `chart-tests (release)` with the 3 aggregate contexts.
 
-### 3.3 The opp kinds get pull request jobs (removes the late failures on `master`)
+### 3.3 The opp kinds get pull request jobs (removes the late failures in the queue)
 
 Item 15.2 of the opp_repl plan, for unit, module, queueing, protocol, packet and validation: one
-job for each kind with the selection, and an admin adds the new contexts to the ruleset (G11).
-Then a failure of these kinds shows on the pull request and not after the landing.
+job for each kind with the selection. Then a failure of these kinds shows on the pull request and
+not in the merge queue. Step 6A already gave these kinds their aggregate checks in the ruleset, so
+step 8 needs no change of the ruleset.
+
+Facts (2026-11-30):
+
+- A group of the merge queue runs the six opp kinds in full, also when it changes only a document.
+  The first group, #1533, changed only a plan, and its protocol tests needed 17.5 min.
+- A pull request runs no opp test, so a failure of these kinds shows only in the queue, and the
+  failed pull request leaves the queue.
+- The selection lists the opp tests of a kind at C from their `.test` files, so it can select
+  before the build (TR-CI-SELECTION). The validation tests have no records in the weekly map, so
+  they keep a list of paths.
+- The only map of the opp kinds is the weekly map (`inet-framework/coverage`, now of 505449eb35,
+  10790 runs). `master` got 38 more commits on the same day, and about 30 commits each day in the
+  last week. An older map selects more tests, because the changes from the map commit to the base
+  also count.
+- The replay of the opp kinds (opp_repl plan, D12; 16 commits of `master`, each with the map of
+  its parent): 7 commits select all tests of each kind; the others select 319 to 649 of about
+  1200 protocol tests, because the 306 packetdrill tests are always selected (3.4), and 0 to 377
+  of 847 module tests.
+- D12 of the opp_repl plan (the user, 2026-11-26): the opp kinds get their records from their full
+  run in coverage mode, as the fingerprint tests. In the weekly run, the opp kinds pass in coverage
+  mode with the verdicts of the debug mode (protocol: 1173 PASS and 48 expected FAIL), and the
+  protocol tests took 22.9 min in coverage mode and 24.5 min in debug mode (one job each).
+
+Design, in three steps:
+
+- 8A: each of the six workflows gets the job `Paths that can change a result`, in the form of the
+  fingerprint workflow. The paths: the build (`src`, `Makefile`, the configuration of the build
+  and of the features), the NED folders, because a test can load a NED type of each of them, the
+  tests of the kind, `python`, `_scripts` and `bin`, and the workflow of the kind. A group without
+  such a path passes the kind at once (TR-CI-FULL-RUN already allows it). A pull request still
+  gets no opp test. The badges (found on 2026-11-30): the job `Landing` cancelled the push runs of
+  the opp and fingerprint tests of the trivial landing of #1533, and a badge of a GitHub workflow
+  shows the last run on `master`, a cancelled run as failing, so seven badges of the README were
+  red. So on a push the job also reads the files of the push, and for a push with a relevant path it
+  asks `master_green.py is-trivial`, as the statistical and chart workflows do. The runs of a
+  trivial landing then end green, and `trivial-landing` cancels only the Linux build.
+- 8B: the full run moved from the push to the merge queue, so the maps of D12 come from there. The
+  full run of a group runs the unit, module, queueing, protocol and packet tests in coverage mode
+  with records, and a job `Test map` writes the map of the group commit as the artifact
+  `test-map-<kind>`. The queue pushes the commit that it tested, so each landing through the queue
+  gives a full map of the new `master`. `get-test-map.sh` also takes the maps of the `merge_group`
+  runs whose commit is an ancestor of the base; the map of a group that failed is of a commit that
+  never landed, so it is not an ancestor. The push runs keep the debug mode until 6B.
+- 8C: the pull request jobs of the five kinds select once, as the fingerprint workflow does (the
+  job `Environment and test map`, `--split-count`, the matrix of the used splits), in the
+  environment of the map (D9); with the label `full-tests`, they run all tests. The validation
+  tests run in full on a pull request that changes one of their paths. Each opp kind names its
+  workflow in `test_selection: ci_files` of `inet.opp`, so that a change of another workflow does
+  not select all its tests (H6).
+
+Open: the paths of the fingerprint, statistical and chart workflows do not have `.nedfolders` and
+`.nedexclusions.default`, which change the NED types that a run can load.
 
 ### 3.4 The tests that are always selected
 
@@ -236,14 +289,29 @@ the merge queue, then the merge queue in INET.
   the user: it runs the opp kinds in full, the enforcement tests and `Check: merge group`, and the
   fingerprint, statistical and chart workflows pass it at once (no relevant path).
 - [ ] 6B. When the runs after a push agree with the queue for some days: the full runs on a push
-  stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files).
+  stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files). The
+  badges of the README then need a new source: a badge of a workflow shows its last run on
+  `master`, which would stay the last full run after a push.
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5). The
   prototype is on the branch `topic/ci-image-prototype` (pushed on 2026-11-30): the Containerfile
   `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
   `ghcr.io/inet-framework/inet-ci:prototype` and measures the setup three times each on the runner,
   on the runner with a shorter apt list, and in the image. Locally with podman, the image has 1.91
   GB, and the setup in it takes 29 s on 32 cores.
-- [ ] 8. The pull request jobs of the opp kinds (3.3), with the ruleset change of an admin.
+- [ ] 8A. The job `Paths that can change a result` in the six opp workflows (3.3): a group of the
+  merge queue without such a path passes these kinds at once. On a push, these workflows and the
+  fingerprint workflow skip the tests of a push without a relevant path and of a trivial landing,
+  instead of the cancel by the job `Landing`, which made their badges red. Checked locally: the YAML
+  of the seven workflows, `check-required-contexts.sh` with the 14 checks of the ruleset, the 641
+  enforcement tests, and two harnesses of the new step with stubs of `gh` and of
+  `master_green.py`: 17 cases of groups and pull requests (a plan, a source, a test of one kind,
+  the workflow of one kind, another workflow, a page of a showcase, `.nedfolders`, the fingerprint
+  store, a rename out of `src`, and 300 and 3000 files), and 16 cases with pushes (a trivial plan,
+  another workflow, a source that is trivial or not, a trivial page of a showcase, a unit test, 300
+  files), a run by hand and a scheduled run. On 2026-11-30, the seven cancelled push runs of
+  358ad2521c ran again, by the choice of the user, so that the badges are green again.
+- [ ] 8B. The full run of a group writes the maps of the five opp kinds with records (3.3).
+- [ ] 8C. The pull request jobs of the opp kinds (3.3).
 - [ ] 9. The always-selected tests and the log line (3.4).
 - [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
   `-j $(nproc)` for the packetdrill runner (3.6).
@@ -406,4 +474,23 @@ the landing is their check on GitHub.
   `check-required-contexts.sh` with the new ruleset finds no difference to the README list.
 
 A doc-only group still runs the six opp kinds in full, because they have no job `changes` yet;
-step 8 gives them one with their selection.
+step 8A gives them one.
+
+### Step 8A
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-8A-1** `plan: change: the facts and the design of step 8`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-8A-2** `build: change: a merge group without a relevant path passes the opp kinds at once`.
+  Purpose: a group that changes only documents or plans does not wait for the full run of the six
+  opp kinds. Files: the six workflows (the job `Paths that can change a result`, its need in the
+  test job and in the aggregate job, the steps and the splits of the test job). Check: the YAML,
+  `check-required-contexts.sh` with the 14 checks of the ruleset, and the harness of 8A.
+- **CT-8A-3** `build: change: the opp and fingerprint tests skip a push that cannot change a
+  result`. Purpose: the push runs of a trivial landing end green instead of cancelled, so that the
+  badges stay green. Files: the job `changes` of the six opp workflows and of the fingerprint
+  workflow (the files of a push and `is-trivial`), the step `Find the last full map` of the
+  fingerprint workflow, `master_green.py` and its test (only the Linux build is cancelled),
+  `check-master-green.yml`, the enforcement README and TR-CI-FULL-RUN. Check: the 641 enforcement
+  tests and both harnesses of 8A.
