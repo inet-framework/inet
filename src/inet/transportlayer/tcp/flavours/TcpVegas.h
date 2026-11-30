@@ -37,6 +37,9 @@ class INET_API TcpVegas : public TcpAlgorithmBase
     /** Reads the thresholds of Vegas */
     virtual void initializeAlgorithm() override;
 
+    /** Records the initial ssthresh */
+    virtual void established(bool active) override;
+
     /** Redefine what should happen when data got acked, to add congestion window management */
     virtual void receivedAckForUnackedData(uint32_t firstSeqAcked) override;
 

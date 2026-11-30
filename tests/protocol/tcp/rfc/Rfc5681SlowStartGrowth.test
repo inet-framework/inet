@@ -19,11 +19,10 @@ is captured and used as the bound. That length includes the TCP header, so the b
 larger than SMSS by about twenty bytes. The bound is therefore slightly generous, and a
 model that grew the window by two segments would still fail it by a wide margin.
 
-**One expected observation cannot be made.** The check also asks for the threshold to be
-read before any loss. `TcpReno` publishes `ssthresh` only when it changes it, which happens
-on a loss, so a run without loss publishes it never. This is the same gap the RFC 6298
-checks met from the other side: the model publishes a control variable only where it
-recomputes it, not where it is used.
+**The threshold is read elsewhere.** The check also asks for the threshold to be read
+before any loss. The signal `ssthresh` starts with the initial threshold, published when
+the connection is established, and Rfc5681InitialWindowRecorded reads it, so this test
+does not.
 
 Observation 3 of the check, that the window roughly doubles each round trip, is weaker than
 the bound above and is not asserted. A model that grows more slowly meets the `MUST` and

@@ -60,6 +60,9 @@ void TcpClassicAlgorithmBase::established(bool active)
 {
     TcpAlgorithmBase::established(active);
 
+    // the record of ssthresh starts with the initial threshold, at the time of the establishment
+    conn->emit(ssthreshSignal, state->ssthresh);
+
     recovery = createRecovery();
     congestionControl = createCongestionControl();
 }

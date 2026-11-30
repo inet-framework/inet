@@ -1,0 +1,113 @@
+%description:
+
+RFC 5681 section 3.1 -- a connection publishes its initial congestion window and its initial slow-start
+threshold when it is established.
+
+Covers RFC5681-IW-1 (the initial window) and RFC5681-SSTH-1 (the initial threshold) of
+doc/project/evidence/standard/rfc5681/catalog.md: those rules are about the values, and this test is about
+their record, the signals `cwnd` and `ssthresh`. Rfc5681InitialWindow reads the initial window on the wire,
+from the data that the sender puts in flight before the first ACK; this test reads the record.
+
+A connection sets cwnd at its establishment, to the initial window, and its algorithm sets ssthresh when
+the connection is made. The record of a variable is a vector of the values it takes, so its first
+sample must be the value that the connection starts with, at the time that it starts with it. The code
+published a variable only where an algorithm changed it, so the first sample of a connection was the
+value after its first change: the first growth of cwnd, a round trip after the establishment, and the
+first loss for ssthresh, if there was one (BD-3 of the defect list). The initial values were not in the
+record of any run.
+
+Host A opens the connection at 0.1 s, and host B accepts it. The segment size is 1000 bytes, without
+TCP options, the initial window is 2 segments, 2000 bytes, and the initial threshold is 8000 bytes, not the
+default, so that no default value matches by chance. The link has a delay of 10 ms.
+This test runs TcpWestwood; the other tests of the family have the same program
+with their own algorithm.
+
+Observation: host A establishes the connection when the SYN-ACK arrives, and host B when the ACK of the
+SYN-ACK arrives. For each host, the first value of `cwnd` is 2000, and the first value of `ssthresh` is
+8000, and each has the time of the arrival of that segment. A later first sample, or a first sample
+with another value, is the fault.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window and the initial threshold of the ini: 2 segments of 1000 bytes, and 8 segments.
+const double INITIAL_WINDOW = 2000;
+const double INITIAL_SSTHRESH = 8000;
+
+static cValue timeOfEvent(const PacketEvent& event)
+{
+    return cValue(event.time.dbl());
+}
+
+static MatchPredicate atTheTimeOf(const char *capture)
+{
+    return [capture](const MatchContext& context) {
+        return context.event.time.dbl() == context.get(capture).doubleValue();
+    };
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681InitialWindowRecordedWestwood")
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isn", "tcp.sequenceNo")
+                  .capture("activeOpenedAt", timeOfEvent)
+                  .describe("the SYN-ACK arrives at host A, which establishes the connection")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("cwnd")
+                  .first()
+                  .assertValue(INITIAL_WINDOW)
+                  .assertEvent(atTheTimeOf("activeOpenedAt"))
+                  .describe("the first value of cwnd of host A, the initial window at the time of the establishment")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .first()
+                  .assertValue(INITIAL_SSTHRESH)
+                  .assertEvent(atTheTimeOf("activeOpenedAt"))
+                  .describe("the first value of ssthresh of host A, the initial threshold at the time of the establishment")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1")
+                  .first()
+                  .capture("passiveOpenedAt", timeOfEvent)
+                  .describe("the ACK of the SYN-ACK arrives at host B, which establishes the connection")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("cwnd")
+                  .first()
+                  .assertValue(INITIAL_WINDOW)
+                  .assertEvent(atTheTimeOf("passiveOpenedAt"))
+                  .describe("the first value of cwnd of host B, the initial window at the time of the establishment")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("ssthresh")
+                  .first()
+                  .assertValue(INITIAL_SSTHRESH)
+                  .assertEvent(atTheTimeOf("passiveOpenedAt"))
+                  .describe("the first value of ssthresh of host B, the initial threshold at the time of the establishment")
+                  .within(0.5));
+}
+
+%activity:
+EV << "Rfc5681InitialWindowRecordedWestwood compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+**.tcp.initialSsthresh = 8000
+**.tcp.tcpAlgorithmClass = "TcpWestwood"
+*.linkDelay = 10ms
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681InitialWindowRecordedWestwood: PASS

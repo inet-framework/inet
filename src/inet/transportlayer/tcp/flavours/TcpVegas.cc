@@ -53,6 +53,14 @@ void TcpVegas::initializeAlgorithm()
     state->ssthresh = conn->getTcpMain()->par("initialSsthresh");
 }
 
+void TcpVegas::established(bool active)
+{
+    TcpAlgorithmBase::established(active);
+
+    // the record of ssthresh starts with the initial threshold, at the time of the establishment
+    conn->emit(ssthreshSignal, state->ssthresh);
+}
+
 // Same as TcpReno
 void TcpVegas::recalculateSlowStartThreshold()
 {

@@ -74,6 +74,9 @@ void TcpWestwood::established(bool active)
 {
     TcpAlgorithmBase::established(active);
 
+    // the record of ssthresh starts with the initial threshold, at the time of the establishment
+    conn->emit(ssthreshSignal, state->ssthresh);
+
     // RFC 6582 section 3.2, step 1, starts recover at the ISS; it starts one below, as
     // in Rfc6582Recovery, so that a loss of the first data segment gets a fast retransmit
     state->recover = state->iss - 1;
