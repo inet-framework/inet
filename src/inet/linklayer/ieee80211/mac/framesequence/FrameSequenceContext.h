@@ -78,6 +78,7 @@ class INET_API QoSContext
     std::unique_ptr<PreparedQosData> plannedPostBarData;
     simtime_t plannedPostBarDuration;
     std::function<bool(Packet *)> basicOpeningFits;
+    simtime_t basicFragmentReservationEnd;
 };
 
 class INET_API NonQoSContext
@@ -123,6 +124,8 @@ class INET_API FrameSequenceContext : public cObject
     Packet *getDataFrameToTransmit() const;
     static bool isNextFragment(const Packet *previous, const Packet *candidate);
     bool isFragmentContinuation(const Packet *candidate, int numCompletedSteps) const;
+    bool usesProtectedBasicFragment(const Ptr<const Ieee80211DataHeader>& data) const;
+    bool isProtectedBasicFragmentContinuation(const Packet *candidate, int numCompletedSteps) const;
     virtual IRtsProcedure *getRtsProcedure() const { return rtsProcedure; }
     virtual IRtsPolicy *getRtsPolicy() const { return rtsPolicy; }
 

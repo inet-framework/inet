@@ -83,9 +83,12 @@ bool HcfFs::hasMoreTxOps(RepeatingFs *frameSequence, FrameSequenceContext *conte
             return next && next->getId() == qos->plannedBasicDataId && qos->txopProcedure->getRemaining() > 0;
         }
     }
-    if (!bar && frameSequence->getCount() != 0 && qos->txopProcedure->getLimit() == 0 &&
-        context->isFragmentContinuation(frames->peekFrameToTransmit(), context->getNumSteps()))
-        return true;
+    if (!bar && frameSequence->getCount() != 0 && qos->txopProcedure->getLimit() == 0) {
+        auto next = frames->peekFrameToTransmit();
+        if (context->isFragmentContinuation(next, context->getNumSteps()) ||
+            context->isProtectedBasicFragmentContinuation(next, context->getNumSteps()))
+            return true;
+    }
     if (!bar && qos->prepareData) {
         auto preparation = qos->prepareData(context);
         if (preparation == DataPreparationResult::READY)
