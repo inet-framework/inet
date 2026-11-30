@@ -43,12 +43,22 @@ Each item names the time that it removes.
 
 ### 3.2 Fewer runners for a small selection (removes the wait for runners)
 
-The required contexts stay: a job that a job-level `if:` skips does not report its matrix name
-(F4 of `required-checks.md`). The job `Environment and test map` of the fingerprint workflow
-selects once, for all splits, and packs the selected tests into as few splits as their time
-needs (for example, all into split 0 below about 200 tests). A split with no test skips all its
-steps with a step-level `if:` and reports in seconds. A pull request then holds 2 runners for its
-fingerprint tests instead of 8.
+opp_repl splits by time (the map keeps the time of each run): a split count N, the weight of a
+test is the time of its runs in the map (the median without one), the selection uses
+`ceil(N × selected weight / weight of all tests)` splits, and the longest test goes first into
+the split with the least time. `opp_select_tests --split-count N` writes the number of used
+splits, and each split of the run command takes the same assignment. Without a map with times,
+the split stays round-robin.
+
+The required names are the obstacle: a split changes a required name (TR-REQ-REPORTS), a job that
+a job-level `if:` skips does not report its matrix name (F4 of `required-checks.md`), and the merge
+queue (3.8) needs the same required names as a pull request. So each test workflow gets one
+aggregate job with a fixed name, which needs all its split jobs, always runs, and fails when a
+split failed. Only the aggregate jobs are required, and the splits are free. The job `Environment
+and test map` selects once and gives the matrix of the used splits, so a pull request with a
+small selection starts 1 fingerprint job for each mode instead of 4, and no job waits idle. One
+change of the ruleset replaces the 10 contexts `fingerprint-tests (…)`, `statistical-tests
+(release)` and `chart-tests (release)` with the 3 aggregate contexts.
 
 ### 3.3 The opp kinds get pull request jobs (removes the late failures on `master`)
 
@@ -87,9 +97,10 @@ The full run needs about 150 runner-minutes, but a few long single jobs decide i
 protocol job runs 1221 tests (24.5 min of tests), the statistical job 18 min, the chart job 17 min
 and the module job about 10 min. Only the fingerprint tests run in splits. Each kind of the full
 run gets splits whose tests take about the same time, with about 6 min of tests or less in each
-job. The test map records the time of each run, so opp_repl makes the splits from it; a test
-without a time counts as the median. The names of required jobs change only together with the
-ruleset (W2).
+job, with the splits by time of 3.2. The statistical and chart workflows get their splits with
+their aggregate jobs (3.2). The opp kinds run only on a push, and no required name comes from
+them, so their splits need no change of the ruleset; they get aggregate jobs only when the merge
+queue needs them as required checks.
 
 ### 3.8 The full run before the push: the merge queue (`master` is green at each landing)
 
@@ -136,10 +147,24 @@ Each step is one pull request (or one opp_repl push), and the user approves each
 The user chose this order on 2026-11-30: steps 1 to 4 first (no rule change), then the test of
 the merge queue, then the merge queue in INET.
 
-- [ ] 1. The ccache of pull requests (3.1, first part): #1518.
-- [ ] 2. The coverage ccache on each push, and `ccache -s` (3.1).
-- [ ] 3. Central selection and packing of the fingerprint splits (3.2).
-- [ ] 4. The full run in splits of equal time (3.7).
+- [x] 1. The ccache of pull requests (3.1, first part): #1518, landed on 2026-11-30 as 2f59618e7c.
+- [ ] 2. The coverage ccache on each push, and `ccache -s` (3.1): #1519.
+- [x] 3. opp_repl: the time of each run in the map, the splits by time, and the used splits in
+  `opp_select_tests` (3.2): opp_repl c480256 and f26ff84, pushed on 2026-11-30. CI uses it after
+  a map with times exists (D9): the first full map after the push. Checked on a map of the 6039
+  records of run 46366656851 with two local changes (AODV and TCP): the protocol, module, unit and
+  queueing kinds get the same splits in `opp_select_tests` and in the run commands; for the
+  fingerprint and smoke kinds the selection counts more weight than the commands have tasks (1383
+  s against 745 s for TCP). So the run commands take `--split-used U` from the selection, and all
+  tests go into the started splits. The AODV change selects 99 fingerprint tests (1 split), 36
+  smoke tests, 10 module tests and the 306 packetdrill tests of the protocol kind (3.4).
+- [ ] 4A. INET: one aggregate job in each of the fingerprint, statistical and chart workflows,
+  and then one change of the ruleset by an admin: the 3 aggregate checks replace the 10 checks
+  `fingerprint-tests (…)`, `statistical-tests (release)` and `chart-tests (release)` (3.2). The
+  matrices stay, so the old checks still report until the ruleset changes, and nothing waits.
+- [ ] 4B. INET: the central selection and the matrix of the used splits in these workflows, and
+  the job badges of `README.md` (3.2, 3.7).
+- [ ] 4C. INET: the splits by time for the full run of the opp kinds (3.7).
 - [ ] 5. The merge queue in a test repository of the organization (3.8, the open fact).
 - [ ] 6. The merge queue in INET, with the new text of PR-LAND-WAIT and TR-CI-FULL-RUN (3.8).
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5).
@@ -181,3 +206,33 @@ protocol, a model or a test, so protocol tests and a protocol reviewer document 
   a miss saves none. Check: the YAML and the shell lines locally; the save step is skipped on the
   pull request; after the landing, the first push with a change in `src/` saves an entry (to be
   written here).
+
+### Step 4A
+
+- **CT-4A-1** `plan: change: the aggregate checks, and the splits by time of opp_repl`. Purpose:
+  the design of 3.2 and 3.7 with the aggregate jobs, steps 1 and 3 done, and these entries.
+  Files: `plan/pending/ci-turnaround.md`.
+- **CT-4A-2** `build: change: each test workflow with a required check has one aggregate job`.
+  Depends on nothing. Purpose: a required name that does not depend on the matrix of the test
+  jobs (3.2). Files: `fingerprint-tests.yml`, `statistical-tests.yml`, `chart-tests.yml` (the job
+  `result` with the names `Fingerprint tests`, `Statistical tests` and `Chart tests`), and the
+  list of the required checks in `doc/project/enforcement/README.md`. Expected: each run of the
+  three workflows reports its aggregate check, which passes only when the jobs `changes`,
+  `environment` and the test job passed; the old checks still report. Check: locally, the step
+  passes only for three times `success` and fails for `failure`, `skipped` and `cancelled`;
+  `check-required-contexts.sh` passes (the 16 required contexts still report); on the pull
+  request, the three new checks report. After the landing, an admin changes the ruleset, and
+  `check-required-contexts.sh` then finds no difference to the README list.
+- **CT-4A-3** `doc: change: the required-context gate checks the needs of an aggregate job`.
+  Depends on CT-4A-2 (the aggregate jobs that it checks). Purpose: a test job that a later change
+  adds to a workflow, but not to the `needs` of the aggregate job, would not block the landing
+  when it fails; the gate finds it. Files: `doc/project/rule/testing.md` (the aggregate job in
+  TR-REQ-REPORTS), `doc/project/enforcement/required_contexts.py` (a partial evaluation of a
+  job-level `if:` with three values, and the check), `test_required_contexts.py`, and the
+  inventory row in `doc/project/enforcement/README.md`. Expected: a violation when a required
+  aggregate job (no matrix, `always()` in its `if:`) does not need a job of its workflow that can
+  run on a pull request; a job whose `if:` is false for each pull request event (the job
+  `test-map`, the job `status`) or that needs the aggregate job does not count; the gate also
+  checks the names of the README list. Check: 5 new tests (a pass, a missing job, an `if:` that
+  the gate cannot read, a job of the README list before the ruleset names it, a required job
+  without `always()`), the 641 enforcement tests, and the gate passes on the three workflows.
