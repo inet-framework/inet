@@ -297,8 +297,13 @@ the merge queue, then the merge queue in INET.
   `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
   `ghcr.io/inet-framework/inet-ci:prototype` and measures the setup three times each on the runner,
   on the runner with a shorter apt list, and in the image. Locally with podman, the image has 1.91
-  GB, and the setup in it takes 29 s on 32 cores.
-- [ ] 8A. The job `Paths that can change a result` in the six opp workflows (3.3): a group of the
+  GB, and the setup in it takes 29 s on 32 cores. The local run of 8B found that the image needs
+  more than the apt list of the jobs: the runner of GitHub has `gawk`, `ping` and `killall`, and 4
+  module tests call them (`IPv4_dont_fragment_drop_reason`, `AarfRateControlPerReceiver_1`,
+  `ExternalProcess_2` and `ExternalProcess_3`). In the image, the first three fail, and
+  `ExternalProcess_3` does not end, because its `ping` never stops; the packages `gawk`,
+  `iputils-ping` and `psmisc` repair all four. No other command of the opp tests is missing.
+- [x] 8A. The job `Paths that can change a result` in the six opp workflows (3.3): a group of the
   merge queue without such a path passes these kinds at once. On a push, these workflows and the
   fingerprint workflow skip the tests of a push without a relevant path and of a trivial landing,
   instead of the cancel by the job `Landing`, which made their badges red. Checked locally: the YAML
@@ -309,8 +314,22 @@ the merge queue, then the merge queue in INET.
   store, a rename out of `src`, and 300 and 3000 files), and 16 cases with pushes (a trivial plan,
   another workflow, a source that is trivial or not, a trivial page of a showcase, a unit test, 300
   files), a run by hand and a scheduled run. On 2026-11-30, the seven cancelled push runs of
-  358ad2521c ran again, by the choice of the user, so that the badges are green again.
-- [ ] 8B. The full run of a group writes the maps of the five opp kinds with records (3.3).
+  358ad2521c ran again, by the choice of the user, so that the badges are green again. #1540
+  landed on 2026-11-30 as dfe0c88989 to ec4ead1b0e. Its group changed the workflows, so it ran the
+  opp kinds and the fingerprint tests in full: 19 min from the queue to the push, with the
+  fingerprint tests (18.7 min) and the protocol tests (13.1 min) as the longest runs.
+- [ ] 8B. The full run of a group writes the maps of the five opp kinds with records (3.3). For
+  a group, the test jobs of the unit, module, queueing, protocol and packet tests run in coverage
+  mode with `--test-map-records`, split 0 adds the build tables, and the new job `Test map` writes
+  the artifact `test-map-<kind>`; it runs only after tests that passed and is not part of the
+  required check. The new job `Environment` selects the commits of omnetpp and opp_repl once for
+  all jobs of a run. `get-test-map.sh` also reads the `merge_group` runs. Checked: a harness of
+  `get-test-map.sh` with a stub of `gh` (5 cases), the new query on GitHub (the group of #1533),
+  `check-required-contexts.sh`, and a local run of the module jobs and of the job `Test map` in
+  the CI image, each job in a fresh workspace with the `run` text of the workflow: the two splits
+  in coverage mode passed 424 and 423 tests in about 1 min each (with a warm ccache), with 39 and
+  36 MB of records, and the job `Test map` wrote in 24 s a map of 847 runs (51 MB), with the run
+  time of each run.
 - [ ] 8C. The pull request jobs of the opp kinds (3.3).
 - [ ] 9. The always-selected tests and the log line (3.4).
 - [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
@@ -494,3 +513,19 @@ None of these commits changes a protocol, a model or a test.
   fingerprint workflow, `master_green.py` and its test (only the Linux build is cancelled),
   `check-master-green.yml`, the enforcement README and TR-CI-FULL-RUN. Check: the 641 enforcement
   tests and both harnesses of 8A.
+
+### Step 8B
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-8B-1** `plan: change: the commits of step 8B`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-8B-2** `build: change: the search for a test map also takes the maps of the merge queue`.
+  Purpose: the newest map of a kind can come from the run of a group. Files: `_scripts/github/get-test-map.sh`
+  (the `merge_group` runs, sorted with the runs of master by their id). Check: the harness of
+  `get-test-map.sh` and the query on GitHub.
+- **CT-8B-3** `build: change: the full run of a group writes the maps of the opp kinds`. Purpose: a
+  map of the unit, module, queueing, protocol and packet tests at each landing, for the pull
+  request jobs of 8C (D12). Files: the five workflows (the job `Environment`, the coverage mode,
+  the records and the build tables of a group, the job `Test map`, the needs of the aggregate
+  job), TR-CI-SELECTION and TR-CI-FULL-RUN. Check: `check-required-contexts.sh` and the local run
+  of the module jobs and of the job `Test map` in the CI image.
