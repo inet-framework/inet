@@ -126,6 +126,34 @@ Open: the paths of the fingerprint, statistical and chart workflows do not have 
 - The 2 module tests that start `bin/inet`: their runs give records.
 - The step "Selecting the tests" of the statistical and chart jobs prints the true result.
 
+The facts (2026-12-01):
+
+- In the weekly map of 505449eb35, which the coverage workflow makes with inet-gpl, the 306
+  packetdrill runs and the 2 module tests that start `bin/inet` (`Ieee80211BlockAckVariant_1`,
+  `Lan80211MobilityIndependence_1`) have a profile (552 and 920 source files with functions)
+  and a file trace, but no NED types. So their runs did not end normally, and rule 4.3 of
+  opp_repl selected these 308 tests for each change. A `%testprog` test starts a program that
+  opp_repl does not know, so opp_repl cannot ask its processes for their NED types, and OMNeT++
+  takes no option from the environment. opp_repl uses the NED types only in its rules N1 to N3.
+- 3 of the 306 runs (expected FAIL) have exit code 2, no end line and no profile.
+- The protocol job in coverage mode (a group, step 8B) builds `packetdrill_inet_coverage`: the
+  job sets `MODE`, and the Makefile of the inet-gpl packetdrill runner reads it.
+- 12 of the last 50 pull request runs of the statistical and chart jobs printed "Selected 0 of
+  null". For these kinds, the selection does not know the tests before the build when an `.ini`,
+  `.anf` or `.opp` file changed after the map. The test run then selects them: the statistical
+  runs of these 6 pull requests ran 945, 2, 2, 945, 3 and 2 tests.
+
+The design:
+
+- opp_repl: the record of a `%testprog` test has `own_program`. Its run ends normally with a
+  profile and exit code 0, because only the exit code of the program shows that each of its
+  processes ended. The new rule N6 selects such a run for each changed NED file, in place of its
+  NED types. Such a run is never the shortest run of R4. The map gets version 4, so an older
+  opp_repl does not read a map without N6. The workflows do not change: a group installs the head
+  of the opp_repl branch `github_ci`, and a pull request the opp_repl of its map (D9).
+- The step "Selecting the tests" of the statistical and chart jobs says, in place of "Selected 0
+  of null", that the tests are known only after the build, and why.
+
 ### 3.5 A container image for the jobs (removes about 2 of the 3.9 min of setup)
 
 An image `ghcr.io/inet-framework/inet-ci:<tag>` holds the apt packages of the jobs, a Python venv
@@ -346,7 +374,7 @@ the merge queue, then the merge queue in INET.
   `ExternalProcess_2` and `ExternalProcess_3`). In the image, the first three fail, and
   `ExternalProcess_3` does not end, because its `ping` never stops; the packages `gawk`,
   `iputils-ping` and `psmisc` repair all four. No other command of the opp tests is missing.
-- [ ] 7A. More tries of apt for each package (3.5). On 2026-12-01, two groups of the merge queue
+- [x] 7A. More tries of apt for each package (3.5). On 2026-12-01, two groups of the merge queue
   failed in the installation of the packages and not in a test, and each failed group removed its
   pull request from the queue: the group of #1502 at 14:27 (a module split) and the group of #1547
   at 14:52 (the queueing split). The runner (Ubuntu 26.04) has three mirrors in its list:
@@ -358,7 +386,9 @@ the merge queue, then the merge queue in INET.
   tries each package for a longer time before the job fails. Checked: the two commands in an
   Ubuntu 26.04 container, and `apt-config` shows the value. The image of step 7 removes the
   installation from most jobs. Commits: `plan: change: more tries of apt for each package` and
-  `build: change: apt tries each package more times`.
+  `build: change: apt tries each package more times`. Landed through the merge queue on 2026-12-01
+  as #1550 (878f749d08 and d3307120ab); its group and the runs after its push passed with the
+  option in all 15 workflows. The 10 apt calls that 8C added get the option in step 9.
 - [x] 8A. The job `Paths that can change a result` in the six opp workflows (3.3): a group of the
   merge queue without such a path passes these kinds at once. On a push, these workflows and the
   fingerprint workflow skip the tests of a push without a relevant path and of a trivial landing,
@@ -408,7 +438,7 @@ the merge queue, then the merge queue in INET.
   of bf32ef5f54 with opp_repl a42b288 (version 4): unit 157, module 848 and protocol 1231 runs, each
   test once (see 4D). The unit, queueing and packet tests have one artifact of records each. Each
   job `Test map` ended before the landing.
-- [ ] 8C. The pull request jobs of the opp kinds (3.3). The five kinds with records get the job
+- [x] 8C. The pull request jobs of the opp kinds (3.3). The five kinds with records get the job
   `Environment and test map` of the fingerprint workflow: on a pull request with a relevant path,
   it finds the newest map, selects once in the environment of the map (D9), and gives the test job
   the splits that hold a selected test; with no selected test, the test job reports without a
@@ -422,13 +452,36 @@ the merge queue, then the merge queue in INET.
   `PingApp::handleStopOperation`): the job `Environment and test map` selected 7 of 847 tests
   (the map 0 commits older than the base) in 36 s, with 1 of 2 splits by time (38.9 s of run
   time), and the test job ran exactly these 7 tests in debug mode (7 PASS in 29 s), with the
-  opp_repl of the map installed from its short commit.
-- [ ] 9. The always-selected tests and the log line (3.4).
+  opp_repl of the map installed from its short commit. Landed through the merge queue on
+  2026-12-02 as #1547 (ea64ad351d and a17f1f2593). Its first entry left the queue on 2026-12-01 at
+  14:55, because apt could not download 5 packages in the queueing split (7A); the second entry
+  came after #1549 and #1550.
+- [ ] 9. The always-selected tests and the log line (3.4). opp_repl a42b288 (on `main` and
+  `github_ci` since 2026-12-01): the runs of `%testprog` tests end normally, and rule N6 selects
+  them for a NED change. Checked: the self tests of opp_repl (272), and the selection of the new
+  code on a copy of the weekly map of 505449eb35 with these runs (the records are the same), against
+  the old code and map: a change of a function body of AODV selects 3 instead of 306 protocol tests
+  (the 3 runs without a profile) and 8 instead of 10 module tests; a change of
+  `TcpConnection::processTimer` 331 instead of 473 protocol tests (161 packetdrill tests by R2); a
+  changed parameter of `Aodv.ned` all 306 packetdrill tests and the 2 module tests by N6, as before
+  by 4.3. On GitHub, the first maps of opp_repl a42b288 came from the group of #1543 (bf32ef5f54):
+  of the 306 runs of `%testprog` protocol tests, 303 end normally, and so do the 2 module runs. The
+  other 3 are expected FAILs with exit code 2, so 4.3 still selects them for each change. INET: the
+  line of the statistical and chart jobs, checked with the `run` text of the step and three
+  selections (tests not known, some tests, all tests with an environment reason). The apt calls
+  of the selection steps of 8C get the retry option of 7A.
 - [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
   `-j $(nproc)` for the packetdrill runner (3.6).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
+
+Measured on 2026-12-01, from the events of the merge queue and the check runs of the pull
+requests: 9 pull requests landed with one entry each, 5 to 111 min after they entered the queue
+(median 44 min), and #1502 needed 4 entries and 265 min (a timeout of its checks, apt, a removal
+by hand). The required checks of a pull request took 12 to 57 min with free runners, and 114 to
+149 min from 12:00 to 15:30 UTC, when 8 pull requests selected all fingerprint and statistical
+tests with old maps (3.10). The fingerprint tests were the last check of 5 of 9 pull requests.
 
 ## 5. Commits
 
@@ -661,3 +714,17 @@ None of these commits changes a protocol, a model or a test.
   options of the run command, the concurrency group of a pull request, the validation tests on a
   pull request), `inet.opp` (`test_selection: ci_files` of each opp kind) and TR-CI-SELECTION.
   Check: `check-required-contexts.sh` and the local run of a pull request of the module tests.
+
+### Step 9
+
+None of these commits changes a protocol, a model or a test. The opp_repl commit a42b288 is on
+the opp_repl branches `main` and `github_ci` since 2026-12-01.
+
+- **CT-9-1** `plan: change: the commits of step 9`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-9-2** `build: change: the statistical and chart jobs print the true result of the
+  selection`. Purpose: a job whose selection does not know its tests before the build says so,
+  in place of "Selected 0 of null". Files: `statistical-tests.yml`, `chart-tests.yml`. Check:
+  the `run` text of the step with three selections.
+- **CT-9-3** `build: fix: the selection steps of the opp tests try each apt package more times`.
+  Purpose: the 10 apt calls that 8C added get the retry option of 7A. Files: the five opp
+  workflows. Check: no `sudo apt update` or `sudo apt install` without the option.
