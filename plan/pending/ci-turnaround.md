@@ -90,6 +90,16 @@ environment. First a prototype on one job measures the pull time against the tim
   clone, keyed by the baseline commit, against a partial clone.
 - The 1.5 min of opp_repl before the first test: the job selects two times (the step and the
   run). The run takes the selection of the step.
+- The use of the cores (measured on 2026-11-30): each build runs `make -j $(nproc)` on the 4 vCPUs
+  of a runner, and opp_repl runs the tests in a pool of `cpu_count()` threads. In the test phase of
+  the 4 protocol splits of run 46414132512, the sum of the test times divided by the wall time is
+  3.28, 3.18, 3.07 and 3.23 of 4; for the smoke tests of the weekly run it is 3.97. The loss is the
+  tail: the tests run in folder order, so a few long tests run alone at the end.
+  - The longest tests first in each job: with the run times of the map (3.2), opp_repl starts the
+    tasks of a concurrent run in the order of decreasing weight, which leaves the short tests for
+    the tail.
+  - The packetdrill runner of inet-gpl builds with `make -C tests/packetdrill build` on one core in
+    each protocol split and in the suites job of the coverage run; it gets `-j $(nproc)`.
 
 ### 3.7 The full run in splits of equal time (the full run from 28 to 69 min to about 15 min)
 
@@ -120,16 +130,51 @@ the pull requests behind it again without it.
 - The push to `master` runs only the update of the map, and nobody waits for it. The nightly full
   run (D14 of the opp_repl plan) stays.
 
-What changes: each required workflow also starts on `merge_group` (without it, the required checks
-do not report and the merge fails); PR-LAND-WAIT and TR-CI-FULL-RUN say that the full run of the
-tree that lands decides; `Master green`, the landing job of trivial changes and `Baseline merge`
-follow; an admin turns on "Require merge queue" in the ruleset of `master`.
+The facts of the test (step 5, 2026-11-30, the repository `inet-framework/merge-queue-test` with one
+workflow on `pull_request` and `merge_group` and a ruleset with "Require merge queue"):
 
-Open fact: the GitHub pages do not say if the merge queue is available for a public repository of
-an organization on the free plan. A test repository of the organization checks it first, with the
-rebase method and one workflow. If GitHub does not give the queue, the fallback is a landing run
-that the maintainer starts on the pull request: the full run on its tree, and `Master green`
-follows from the same tree. The landings then stay one after the other, at about 15 min each.
+- The organization has the free plan, and GitHub accepted the rule and landed queued pull requests.
+- The rebase method keeps each commit, its author and its trailers; the committer is the account
+  that queued the pull request. The commit that the queue pushes is the commit that it tested.
+- The queue runs the workflows of the group commit on `gh-readonly-queue/<branch>/pr-<n>-<sha>`,
+  and the required check reports from it. Two groups ran at the same time (`max_entries_to_build`
+  2). From the queue to the push took 1 to 4 min, most of it the wait for a runner.
+- A textual conflict with an earlier queued pull request makes the pull request `UNMERGEABLE` at
+  once. A failed group (two pull requests that pass alone and fail together) removes only its own
+  pull request; the pull requests before it land, and it stays open.
+- GitHub refuses to queue a pull request whose required check failed on the pull request ("Pull
+  request has failing required statuses"), and a new push removes a pull request from the queue.
+
+What changes in INET (step 6). The queue waits for the same required checks as a pull request, on
+the group commit:
+
+- `Fingerprint tests`, `Statistical tests` and `Chart tests`: their workflows also start on
+  `merge_group`. The job `changes` reads the diff of the group (`merge_group.base_sha` to
+  `head_sha`); a group that changes no relevant path passes at once. Else the jobs do the full run,
+  in splits, with the heads of omnetpp and opp_repl, as the full run of master does now.
+- The opp kinds (unit, module, queueing, protocol, packet, validation): each workflow gets an
+  aggregate job with a fixed name, which becomes required. On a pull request it passes without a
+  test until step 8 gives these kinds their selection; on `merge_group` the workflow does the full
+  run in splits.
+- `Enforcement checker tests`: also on `merge_group`, because two pull requests can each pass the
+  checker tests and fail together.
+- `Mechanical audit`, `Baseline merge`, `Source seal policy` and `Attribution runs` judge the pull
+  request itself and come from trusted workflows that never run its content. A new workflow on
+  `merge_group` reports them as passed, because GitHub queues only a pull request on whose head they
+  passed; the trusted workflows do not change.
+- `Master green` leaves the ruleset: `master` holds only trees that a full run passed. PR-LAND-WAIT
+  and TR-CI-FULL-RUN get the new text: the full run of the group that lands decides, and the queue
+  lands only a green group. The full runs on a push to `master` (the opp kinds, the statistical and
+  chart runs after the landing job) stop; the update of the maps on a push and the nightly full
+  maps stay.
+- The ruleset of `master` gets "Require merge queue": the rebase method, `max_entries_to_build` 1,
+  up to 4 pull requests in a group, a wait of a few minutes for a group, all groups green, and a
+  timeout above the longest full run. An admin changes it at the landing of step 6 (W2).
+- A trivial landing (TR-CI-FULL-RUN) stays a direct push of a maintainer with the bypass of the
+  ruleset.
+
+If GitHub had refused the queue, the fallback was a landing run that the maintainer starts on the
+pull request; the test showed that it is not necessary.
 
 ### 3.9 Not chosen
 
@@ -167,17 +212,29 @@ the merge queue, then the merge queue in INET.
   it. The same day the ruleset `master: required checks` (28155693) changed through the API: the
   3 aggregate checks replace the 10 old ones, so it has 9 checks, all from GitHub Actions, and
   `check-required-contexts.sh` finds no difference to the README list.
-- [ ] 4B. INET: the central selection and the matrix of the used splits in the fingerprint
-  workflow, and its badge in `README.md` (3.2).
-- [ ] 4C. INET: the splits by time for the full runs of the statistical and chart workflows and of
+- [x] 4B. INET: the central selection and the matrix of the used splits in the fingerprint
+  workflow, and its badge in `README.md` (3.2): #1522, landed on 2026-11-30 as 7ad0e9e8bc to
+  b9a728b2d6.
+- [x] 4C. INET: the splits by time for the full runs of the statistical and chart workflows and of
   the opp kinds (3.7). The statistical and chart jobs select only after the checkout of their
-  baseline and are single jobs today, so their splits come with their full runs.
-- [ ] 5. The merge queue in a test repository of the organization (3.8, the open fact).
-- [ ] 6. The merge queue in INET, with the new text of PR-LAND-WAIT and TR-CI-FULL-RUN (3.8).
+  baseline and are single jobs today, so their splits come with their full runs. #1521 (protocol and
+  module, landed as b610f9f94d: the slowest protocol split took 13 min instead of one job of 28 min,
+  the module splits 7 min instead of 12) and #1522 (statistical and chart, 3 splits).
+- [x] 5. The merge queue in a test repository of the organization (3.8): the facts of 3.8,
+  2026-11-30, in three rounds.
+- [ ] 6A. The merge queue in INET (3.8): the required workflows also start on `merge_group`, a
+  workflow reports the checks of the pull request for a group, the opp kinds get aggregate checks,
+  the push check skips the branches of the queue, and PR-LAND-WAYS, PR-LAND-WAIT and TR-CI-FULL-RUN
+  get the new text. At the landing, an admin changes the ruleset: "Require merge queue", the six
+  aggregate checks of the opp kinds, and no `Master green` (14 checks). The full runs after a push
+  and `Master green` stay as a check of the queue.
+- [ ] 6B. When the runs after a push agree with the queue for some days: the full runs on a push
+  stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files).
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5).
 - [ ] 8. The pull request jobs of the opp kinds (3.3), with the ruleset change of an admin.
 - [ ] 9. The always-selected tests and the log line (3.4).
-- [ ] 10. The baseline clone and the double selection (3.6).
+- [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
+  `-j $(nproc)` for the packetdrill runner (3.6).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -299,3 +356,42 @@ position; a better id (the path of the `.test` file) is a later refinement of op
   its selection in one job as before; the run after the landing job and a run by hand run 3 jobs.
   Check: `check-required-contexts.sh` with the required contexts of the new ruleset passes, and the
   aggregate jobs still need each job; on GitHub, the first run of master after the landing.
+
+### Step 6A
+
+None of these commits changes a protocol, a model or a test. Each workflow change is checked
+locally by its YAML and, where it has new shell logic, by a harness with a stub of `gh`; GitHub
+runs the new `merge_group` paths only after the ruleset has the queue, so the first group after
+the landing is their check on GitHub.
+
+- **CT-6A-1** `plan: change: the facts of the merge queue, the design of step 6, and the use of the
+  cores`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-6A-2** `build: change: the push check skips the branches of the merge queue`. Purpose: for a
+  trivial change, the push check marks the required contexts green on the pushed commit; on the
+  commit of a group, that would let the group land without its checks. Files: `check-push.yml`.
+- **CT-6A-3** `build: add: a workflow reports the checks of the pull request for a merge group`.
+  Purpose: `Mechanical audit`, `Baseline merge`, `Source seal policy` and `Attribution runs` judge
+  the pull request itself in trusted workflows that never run its content; GitHub queues only a
+  pull request on whose head they passed (round 3 of step 5), so the new workflow reports them as
+  passed for the group. Files: `check-merge-group.yml`.
+- **CT-6A-4** `build: change: the enforcement checker tests also run for a merge group`. Purpose:
+  two pull requests can each pass the checker tests and fail together. Files:
+  `enforcement-tests.yml`.
+- **CT-6A-5** `build: change: the fingerprint, statistical and chart workflows run all tests for a
+  merge group`. Purpose: the full run of these kinds before the push. Files: the three workflows
+  (the trigger, and the files and commit messages of the group from the compare API in the job
+  `changes`). Check: a harness of the new step with a stub of `gh` on a group with a document
+  change, a source change, only a pin trailer and 300 files, and on a pull request.
+- **CT-6A-6** `build: change: the opp kinds have aggregate checks and run all tests for a merge
+  group`. Purpose: the full run of the six opp kinds before the push, with a required name for each
+  kind. Files: the six workflows (`pull_request` without a test until step 8, `merge_group` with
+  the full run, the aggregate job). Check: `check-required-contexts.sh` with the 14 checks of the
+  new ruleset passes, also its check of the needs of the aggregate jobs.
+- **CT-6A-7** `doc: change: a landing goes through the merge queue`. Purpose: the rules that
+  describe the landing. Files: `pull-request.md` (PR-LAND-WAYS, PR-LAND-WAIT), `testing.md`
+  (TR-CI-FULL-RUN), the list of the required checks in `doc/project/enforcement/README.md`, and
+  `run-the-gates.md`. Check: the 641 enforcement tests, `check-seals.sh`, and
+  `check-required-contexts.sh` with the new ruleset finds no difference to the README list.
+
+A doc-only group still runs the six opp kinds in full, because they have no job `changes` yet;
+step 8 gives them one with their selection.
