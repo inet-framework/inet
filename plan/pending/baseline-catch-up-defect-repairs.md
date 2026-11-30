@@ -2278,6 +2278,23 @@ later; both tests stay; and BD-10 gets the correction above. The commit is C23.
 
 **Expected baselines.** The 23 statistical tests; no fingerprint.
 
+**What C23 moves (2026-11-30).** C23 is `27ec625c4a`, local, after the commits of R16 at the head of the pull
+request #1524. In the image of the CI (`runs/r17-c23-module/`, `-protocol/`, `runs/r17-c23/`,
+`evidence/runs/27ec625c4a/`): the 387 TCP module tests pass (`tcp_*` and `tcpapp_lifecycle`); 394 of the 395 TCP
+protocol tests of `tcp/rfc`, `tcp/parameter` and `tcp/app` pass (the one marked failure); the 1847 release
+fingerprint runs give 1846 PASS and 1 expected ERROR, so no event moves; 23 statistical tests move, the same 23 as
+with the preview. A measurement of the update (`runs/r17-update-measure/`, nothing committed) gives the moved rows:
+
+- In the 23 files, the `unacked:vector` rows of 73 connections move: `count`, `sum`, `sumweights`, `mean` and
+  `stddev` in each, `max` in 68 and `endtime` in 6. In `examples/inet/bulktransfer` `inet_inet_2b`, server conn-17
+  goes from 4750 to 4997 samples, and its maximum from 28800 to 33120 bytes.
+- 102 rows of other vectors (`rtt`, `srtt`, `rttvar`, `rcvSeq`, `rcvAck`, `sndNxt`, `queueingTime`, `endToEndDelay`,
+  `incomingDataRate`) in 7 of the 23 files change in the last digits only (relative 1e-16 to 2.1e-14), as with R16.
+  Some of them go back to the stored value of before R16: the sum of `rtt` of server conn-17 of `inet__inet` was
+  278.53999999999996, R16 made it 278.54, and C23 makes it 278.53999999999996 again. So the last digit follows the
+  blocks of the vector file, not a value of the model.
+- The update tool also wrote the three QUIC copy files of R13 again; they are restored (TR-BASELINE-PARENT).
+
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
 A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
