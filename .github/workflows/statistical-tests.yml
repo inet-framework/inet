@@ -397,7 +397,9 @@ jobs:
           if [ "$SPLIT_COUNT" != 1 ]; then
             args+=(--split-count $SPLIT_COUNT --split-index $SPLIT)
           fi
-          opp_run_statistical_tests "${args[@]}"
+          # with INFO lines and an output without a buffer, the log shows when each phase before the first test (the
+          # builds, the collection of the tests, the selection) starts and ends
+          PYTHONUNBUFFERED=1 opp_run_statistical_tests "${args[@]}" -l INFO
           echo "::endgroup::"
       - uses: actions/upload-artifact@v7
         if: always() && steps.select.outputs.build == 'true' # even if the test failed, of course

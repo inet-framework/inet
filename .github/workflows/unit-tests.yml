@@ -357,7 +357,9 @@ jobs:
             # the tests that the change of the merge commit can affect, with the map of the job Environment and test map
             args+=(--changes HEAD --test-map $RUNNER_TEMP/test-map)
           fi
-          opp_run_unit_tests "${args[@]}"
+          # with INFO lines and an output without a buffer, the log shows when each phase before the first test (the
+          # builds, the collection of the tests, the selection) starts and ends
+          PYTHONUNBUFFERED=1 opp_run_unit_tests "${args[@]}" -l INFO
           echo "::endgroup::"
 
           if [ "$RECORDS" = true ]; then
