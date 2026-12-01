@@ -137,6 +137,12 @@ bool OriginatorQosAckPolicy::isBlockAckPolicyEligibleFrame(Packet *packet, const
     return isBlockAckPolicyEligibleFrame(packet->getDataLength(), header);
 }
 
+bool OriginatorQosAckPolicy::supportsBlockAckPolicyLengthPreview() const
+{
+    // A subclass can override packet eligibility independently of the length check.
+    return typeid(*this) == typeid(OriginatorQosAckPolicy);
+}
+
 bool OriginatorQosAckPolicy::isBlockAckPolicyEligibleFrame(b length, const Ptr<const Ieee80211DataHeader>& header) const
 {
     return header->getType() == ST_DATA_WITH_QOS && length < B(maxBlockAckPolicyFrameLength);

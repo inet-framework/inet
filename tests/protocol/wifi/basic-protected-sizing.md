@@ -6,13 +6,23 @@ The configured A-MSDU limit can admit a queue prefix whose complete MPDU is too 
 
   Two further runs give the station room for a pair. With seed 0, a 4 ms TXOP and a 2,500-byte A-MSDU limit, the stock data service sends both MSDUs. A service that allows only one MSDU through its original `prepareFrame(queue, allowAggregation)` override sends a 1,066-byte MPDU. Both runs inspect the A-MSDU Present bit, complete length and transmission time one SIFS after the bitmap.
 
+  Two runs replace the ACK policy with a subclass that overrides the original packet-based eligibility method. One permits a 2,132-byte A-MSDU even though its inherited length limit is 1,200 bytes. The parent of the sizing change sends that pair, while the initial sizing implementation sends a 1,066-byte single MSDU. The second policy rejects any A-MSDU and the fixture checks that none is sent in the immediate post-bitmap window. Both policies inspect the actual A-MSDU Present header field.
+
+  A third policy accepts a pair but rejects a 3,184-byte three-MSDU aggregate. The fixture confirms that it sees the larger candidate during the second burst and observes the 2,132-byte pair at SIFS after the bitmap. The initial sizing implementation rejects the larger candidate without sending a fitting prefix in that window.
+
   ```mermaid
   flowchart LR
       BA["Basic Block Ack arrives"] --> Select["Prepare the continuation"]
       Select --> Stock["Stock service permits a pair"]
       Select --> Single["Custom service permits one MSDU"]
+      Select --> Accept["Custom ACK policy accepts the pair"]
+      Select --> Reject["Custom ACK policy rejects aggregates"]
+      Select --> Prefix["Custom ACK policy rejects three MSDUs"]
       Stock --> A["2,132 bytes, A-MSDU Present"]
       Single --> B["1,066 bytes, A-MSDU Present clear"]
+      Accept --> A
+      Reject --> C["No rejected aggregate after the bitmap"]
+      Prefix --> A
   ```
 
 - `WifiBasicContinuationAirtimeLimit.test` queues several 1,000-byte application messages during the first Basic DATA. At 6 Mbps, the remaining airtime in the 4 ms TXOP permits a single MSDU. The fixture checks that the station sends a 1,066-byte MPDU with the A-MSDU Present bit clear one SIFS after the Block Ack.

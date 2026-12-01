@@ -1,3 +1,5 @@
 Optional IEEE 802.11 policies for protected Basic Block Ack exchanges
 
 Custom A-MSDU aggregation, QoS acknowledgment and QoS data service modules can opt into airtime-bounded Basic Block Ack exchanges. The built-in modules provide the optional interfaces.
+
+Protected DATA sizing honors an existing packet-based ACK eligibility override. A policy that examines aggregate contents can accept the proposed A-MSDU or let the sender try a shorter prefix. A custom policy can opt into the length shortcut when it gives the same answer for every candidate.

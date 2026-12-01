@@ -40,6 +40,9 @@ class INET_API IBasicBlockAckDataPreview
   public:
     virtual ~IBasicBlockAckDataPreview() = default;
 
+    // True when the length check on the first source header agrees with the
+    // packet eligibility method for every aggregate formed from that source.
+    virtual bool supportsBlockAckPolicyLengthPreview() const = 0;
     virtual bool isBlockAckPolicyEligibleFrame(b length, const Ptr<const Ieee80211DataHeader>& header) const = 0;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersForPreview(InProgressFrames *frames,
             IOriginatorBlockAckAgreementHandler *agreements, Packet *candidate, Packet *precedingData, simtime_t completion) const = 0;
