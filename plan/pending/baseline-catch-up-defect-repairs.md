@@ -2449,6 +2449,19 @@ committed), writes the 22 fingerprint values and exactly the 7 `.sca` files, wit
 (3; examples/inet 2, examples/ethernet 1): ssthresh:vector:mean, ssthresh:vector:min, ssthresh:vector:stddev,
 ssthresh:vector:sum". The re-record waits for the approval of the maintainer.
 
+**The re-record (2026-12-01).** The maintainer approved the re-record of exactly these values ("I approve the
+re-record"). The `statistics` commit `8160a3491c` holds the 7 files, on the master of `statistics` `7c44ee5e` (job copy
+and the clone of the worktree). C24 got the 22 fingerprint values of the update, the obligations
+`fingerprint statistical test whatsnew`, the trailer `Statistical-Baseline: 8160a3491c…` and the list
+`Baseline changes:`; C24 is now `e7ef08505d`, and C25 of R22 after it is `df42037931`. `check-baselines.sh` passes.
+
+**The gates (2026-12-01)**, in the image of the CI at the head `df42037931`:
+
+- The attribution run (`runs/r20-attribution/`): the parent `3bad7b3a0d` and C24 each pass their own expectations, 7
+  statistical tests and 18 fingerprint tests.
+- All release fingerprints (`runs/r20-gate-after-record/`): 1846 PASS and 1 expected ERROR.
+- All statistical tests (`evidence/runs/df42037931/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
 A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
