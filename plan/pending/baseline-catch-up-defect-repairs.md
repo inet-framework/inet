@@ -90,8 +90,10 @@ found on master.
 
 | R20 | BD-6 | TCP: the lower limit of the ssthresh after a timeout uses `snd_mss` | new (`b2313324ef`) | yes: 1 line; it moves 6 fingerprint runs | `TcpClassicAlgorithmBase.h:66` |
 | R21 | BD-9 | TCP: step (2) of RFC 6675 tests `isLost(snd_una + 1)` | new (`d6da042a42`) | yes: 1 line; it moves 1 fingerprint run | `Rfc6675Recovery.cc:332` |
+| R22 | BD-62 | TCP: the end of a SACK recovery at the ACK of a FIN that went alone fails an assertion | older | yes: delete 1 line | `Rfc6675Recovery.cc:69` |
 
-R20 and R21 were part of R1 until the revision of 2026-11-24 (§6.3, R1).
+R20 and R21 were part of R1 until the revision of 2026-11-24 (§6.3, R1). R22 came at gate A of R20 on 2026-12-01
+(§6.3, R20).
 
 The entries of R2, R6, R8, R9, R14 and R15 are not easy. They are in scope because they are new since v4.7.0.
 
@@ -399,7 +401,12 @@ No sealed file changes. No consumer outside INET changes.
   `examples/inet/shutdownrestart` `TCP`, whose Telnet segments are 1 byte long. The cycle of §6.1 explains the move,
   writes a protocol test with a segment of 1 byte at SND.UNA, and re-records.
   - `tcp: change: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`.
-- [ ] **Step 22. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
+- [ ] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Added at gate A of R20 on
+  2026-12-01 (§6.3, "A finding of R20"). The repair deletes the discard of `Rfc6675Recovery::stepA()`. Test:
+  `Rfc6675FinAckedInRecovery.test`, which fails in a debug build before the repair. Baselines: none is expected to move;
+  the image of the CI checks it.
+  - `tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion`.
+- [ ] **Step 23. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
   `plan/done/`.
   - **C(last): `plan: location: move the plan of the defect repairs of the baseline catch-up to done`.**
 
@@ -2390,6 +2397,14 @@ function has equation (4). No parameter changes, and `TcpCubic` keeps its own fo
 6. *The re-record.* Ask for the exact values after the image of the CI measures the commit on the branch
    (recommended).
 
+**Gate A (2026-12-01).** The maintainer saw the diff of the preview and approved the design with the six recommended
+answers ("I approve this with your recommendations"): the floor counts `snd_effmss`; both functions call
+`calculateSsthresh()`; the three tests stay and `TcpFrtoEnabledOff.test` expects 2896; BD-6 gets the correction above;
+the other uses of `snd_mss` where SMSS is meant are the new entry BD-60, and the start of the probe of the tail loss
+probe is the new entry BD-61, both repaired later; the assertion at the ACK of a FIN that went alone is the new entry
+BD-62 with a change of its own, R22 (step 22 of §6.2); and the re-record waits for the measurement of the commit on the
+branch. The commit is C24.
+
 **Commit** (with the recommended answers): `tcp: fix: the floor of ssthresh counts SMSS without the timestamp option
 (RFC 5681)` (BD-6), with the obligations `fingerprint statistical test whatsnew`, the trailer `Statistical-Baseline:`
 and the list `Baseline changes:`.
@@ -2416,8 +2431,8 @@ A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin,
   368 of 378 TCP module tests pass (the 10 that print "Network hash" on this machine). The event logs of four scenarios
   are identical with and without the repair.
 - **The proposed test.** `Rfc6675FinAckedInRecovery.test`: it fails on master in a debug run and passes with the repair.
-- **Not decided.** A new entry with a change of its own, or a part of R20. The maintainer decides at gate A of R20
-  (question 5 of the entry of R20 above). BD-59 went to the tail loss probe of R17 meanwhile.
+- **Decided at gate A of R20 (2026-12-01).** The fault is the new entry BD-62, and the change R22 (step 22 of §6.2)
+  repairs it with `repair-stepA.diff` and the test `Rfc6675FinAckedInRecovery.test`.
 
 ## 7. Verification
 

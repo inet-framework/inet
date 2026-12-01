@@ -32,7 +32,9 @@ of the compound queues, and the maintainer added them as BD-56 and BD-57 ("I app
 entries. On 2026-11-30 the preparation of change R13 found that three QUIC signals exist once for each process, and
 the maintainer added it as BD-58 ("I approve this change"), so the list has 59 entries. On 2026-11-30 the
 preparation of change R17 found the fault of BD-10 at the tail loss probe, and the maintainer added it as BD-59 ("I
-approve R17"), so the list has 60 entries. The list itself is a file of
+approve R17"), so the list has 60 entries. On 2026-12-01 the preparation of change R20 found three more faults, and
+the maintainer added them as BD-60, BD-61 and BD-62 ("I approve this with your recommendations"), so the list has 63
+entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -355,11 +357,16 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Place:** [TcpClassicAlgorithmBase.cc](../../src/inet/transportlayer/tcp/flavours/TcpClassicAlgorithmBase.cc),
   `calculateSsthreshForRto()`. From `b2313324ef` (step 8).
 - **Fault:** the function repeats the formula of `calculateSsthresh()` with `2*snd_mss` in place of `2*snd_effmss`.
-  Now `snd_effmss` equals `snd_mss`, so no result changes. If the effective MSS differs one day, the lower limit after
-  a timeout differs from the lower limit after a fast retransmit.
-- **Baselines:** none.
-- **Repair:** use one function for both cases, with `snd_effmss`.
-- **Check:** the fingerprints do not change.
+  `TcpAlgorithmBase::calculateSsthreshForFastRecovery()`, the floor at the entry of the SACK recovery and at the tail
+  loss probe, has the same fault. SMSS of RFC 5681 equation (4) does not include the TCP options, so it is
+  `snd_effmss`. Corrected at gate A of R20 (2026-12-01): the first text said that `snd_effmss` equals `snd_mss`, so no
+  result changes. That does not hold: the timestamp option is on each segment (`5118cd85ec`), so `snd_effmss` is 12
+  bytes smaller in nearly every connection, and the floor is 2920 where it must be 2896.
+- **Baselines:** in the image of the CI before R16, 8 fingerprint runs and 7 statistical tests (§6.3, R20 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)).
+- **Repair:** both functions call `calculateSsthresh()`, which counts `snd_effmss`.
+- **Check:** after a timeout and at the entry of a SACK recovery, the first `ssthresh` is `max(FlightSize/2, 2*SMSS)`
+  with SMSS from the wire.
 
 #### BD-7: after an ECN-Echo at a cwnd of one MSS, new data leaves at once
 
@@ -1304,6 +1311,54 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** the stored runs with a tail loss probe of new data; a repair moves rows `unacked:vector:*`.
 - **Repair:** emit `unacked` after the probe of new data, as `sendData()` does.
 - **Check:** after a probe of new data, the last `unacked` equals the bytes sent and not acknowledged.
+
+#### BD-60: other TCP flavours count `snd_mss` where RFC 5681 means SMSS
+
+- **State (2026-12-01):** left out; found by the preparation of change R20 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and added by the maintainer at its gate
+  A. It waits for a revision of that plan.
+- **Place:** the floor of the ssthresh in `TcpTahoe.cc:135`, `TcpWestwood.cc:114-115`, `TcpVegas.cc:82` and
+  `DcTcp.cc:82`; `TcpClassicAlgorithmBase::calculateSsthreshForEce()` (`TcpClassicAlgorithmBase.h:72`); the loss
+  window of `TcpTahoe.cc:137` and `TcpWestwood.cc:117`; and `Rfc6582Recovery.cc:62`. Lines of the topic branch on
+  2026-12-01.
+- **Fault:** these lines count SMSS as `snd_mss`, the MSS option without the timestamp option. With the timestamp
+  option on each segment, SMSS is `snd_effmss`, 12 bytes smaller (BD-6, and RFC 5681 section 2). The other parts of
+  the model count `snd_effmss`.
+- **Baselines:** the stored runs of these flavours, and the ECN runs; not measured.
+- **Repair:** count `snd_effmss` where SMSS is meant, one flavour at a time.
+- **Check:** a protocol test of each floor, with SMSS from the wire, as the tests of R20.
+
+#### BD-61: the tail loss probe retransmits from 12 bytes before the last segment
+
+- **State (2026-12-01):** left out; found by the preparation of change R20 and added by the maintainer at its gate A.
+  It waits for a revision of the plan of the repairs.
+- **Place:** `TcpConnection::sendTlpProbe()` ([TcpConnectionUtil.cc](../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc)
+  line 2498), the probe that retransmits.
+- **Fault:** the probe starts at `snd_max - min(snd_mss, ...)`. With the timestamp option, a segment holds `snd_effmss`
+  bytes, 12 fewer than `snd_mss`, so the probe starts 12 bytes before the last segment. In the scenario of
+  `Rfc5681TimeoutThresholdSmss.test` with `tlpEnabled = true`, the log says "TLP: probing by retransmitting the last
+  12 bytes" (`runs/r20/base-tests/finding-tlp.out` of the folder of the repairs). RFC 8985 section 7.3 retransmits the
+  last segment that the sender sent.
+- **Baselines:** the stored runs with a tail loss probe that retransmits; not measured.
+- **Repair:** start the probe at the start of the last segment that the connection sent.
+- **Check:** a protocol test where the probe retransmits: the probe holds the whole last segment.
+
+#### BD-62: the ACK of a FIN that went alone ends a SACK recovery with a failed assertion
+
+- **State (2026-12-01):** in scope as change R22 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md); found by the preparation of change R20
+  and added by the maintainer at its gate A.
+- **Place:** `Rfc6675Recovery::stepA()`
+  ([Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc) line 69). Older than R20.
+- **Fault:** when an ACK ends the SACK recovery, `stepA()` calls `discardUpTo(snd_una)`. `sendFin()` sends a FIN that
+  goes alone and does not put it into the rexmit queue. So when the ACK of that FIN ends the recovery, `snd_una` is
+  one past the end of the queue, and the debug assertion `seqLE(seqNum, end)` of `TcpSackRexmitQueue::discardUpTo()`
+  fails. A release build has no assertion, and the queue gets `begin > end`. In 24 variants of the scenario, 12 stop on
+  master (`runs/rexmit-assert/report.md` of the folder of the repairs). `processAckInEstabEtc()` already discards the
+  acknowledged data, so the discard of `stepA()` does nothing in each other case.
+- **Baselines:** none is expected: no stored run reaches the case.
+- **Repair:** delete the discard of `stepA()`.
+- **Check:** `Rfc6675FinAckedInRecovery.test` fails in a debug build before the repair and passes after it.
 
 ## 5. What this plan does not establish
 
