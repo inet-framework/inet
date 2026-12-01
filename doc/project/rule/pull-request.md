@@ -505,15 +505,15 @@ A change is trivial when each changed file is trivial, when no commit has a pin 
 - a sealed source path, a document with a seal unit, and the seal registry;
 - a new, removed or renamed C++ or NED file, and a change of the file mode.
 
-Push the branch to a branch other than `master`. The job `Push check` decides, and for a trivial change it marks the required checks on the head commit; `Master green` keeps the state of `master`. Then push the same commit to `master`. If `master` moved, rebase the branch and push it again. A trivial landing starts no full run, and `Master green` keeps the state of the commit before it, so it does not block the next landing.
+Push the branch to a branch other than `master`. The job `Push check` decides, and for a trivial change it marks the required checks on the head commit. Then push the same commit to `master`. If `master` moved, rebase the branch and push it again. A trivial landing starts no test run, as no push to `master` does ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)).
 
-*Enforced at T2+T3 — [check-trivial-change.sh](../enforcement/check-trivial-change.sh) in the push check and in the job `Landing` of `Check: master green` (T3); GitHub refuses a push to `master` of a commit whose required checks are not green (T2).*
+*Enforced at T2+T3 — [check-trivial-change.sh](../enforcement/check-trivial-change.sh) in the push check (T3); GitHub refuses a push to `master` of a commit whose required checks are not green (T2).*
 
 ### PR-LAND-WAIT
 
 **A landing waits for the full run of the tree that lands**
 
-The merge queue of `master` tests a group of queued pull requests on top of `master` and of the groups before it with the full run ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)), and it pushes the group only when each required check is green on the commit of the group. So `master` holds only trees whose full run passed, and the next landing does not wait for a run after a push. A group that fails takes its pull request out of the queue, and the pull requests before it land. When `master` is red anyway, for example after a new omnetpp, only the repair or the revert lands, through the queue or through the bypass ([PR-LAND-BYPASS](#pr-land-bypass)). The queue tests up to 4 pull requests in one group. The commit status `Master green` of the run after a push is information, not a required check.
+The merge queue of `master` tests a group of queued pull requests on top of `master` and of the groups before it with the full run ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)), and it pushes the group only when each required check is green on the commit of the group. So `master` holds only trees whose full run passed, and no test runs again after the push. A group that fails takes its pull request out of the queue, and the pull requests before it land. When `master` is red anyway, for example after a new omnetpp, only the repair or the revert lands, through the queue or through the bypass ([PR-LAND-BYPASS](#pr-land-bypass)). The queue tests up to 4 pull requests in one group.
 
 *Enforced at T2 — the merge queue of the ruleset of `master`, with its required checks.*
 
@@ -648,7 +648,7 @@ The tiers are the ones defined in [architectural-requirements.md](architecture.m
 | PR-REQ-BASELINES | T3+T4 | the baseline gate: a section "Baseline changes" that names each commit that changes a baseline, with a summary (T3) + agent review of the summaries (T4) |
 | PR-REQ-* | T4→T5 | agent review for completeness; topic and size are human judgment |
 | PR-LAND-WAYS | T2 | the ruleset of `master`: the required checks, and the merge queue with the rebase method |
-| PR-LAND-TRIVIAL | T2+T3 | `check-trivial-change.sh` in the push check and in the job `Landing` (T3); GitHub refuses a push of a commit whose required checks are not green (T2) |
+| PR-LAND-TRIVIAL | T2+T3 | `check-trivial-change.sh` in the push check (T3); GitHub refuses a push of a commit whose required checks are not green (T2) |
 | PR-LAND-WAIT | T2 | the merge queue of the ruleset of `master` |
 | PR-LAND-BYPASS | T2 | the bypass mode of the ruleset of `master` |
 | PR-LAND-REVIEW | T2 | the required check `Source seal policy` and the environment `sealed-source-change` |

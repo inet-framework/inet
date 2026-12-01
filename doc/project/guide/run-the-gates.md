@@ -72,7 +72,7 @@ opp_run_fingerprint_tests --changes origin/master...HEAD --test-map coverage/tes
 
 Step 4 is [TR-SELECTED-PASS](../rule/testing.md#tr-selected-pass). The map of a CI run holds the fingerprint tests. Report the line `Selected N of M`, the map commit, each environment difference that `--ignore-environment` ignored, and the reason when all tests are selected.
 
-CI, integration and release campaigns may run broader suites and build matrices. Their result is additional evidence; it does not erase the focused change-to-test mapping. The fingerprint, statistical and chart jobs of a pull request run only the selected tests, in the environment of the map; the maps of the statistical and chart tests come from `statistical-test-map.yml` and `chart-test-map.yml`, which run on `master` after the landing job and do not count for `Master green`; the label `full-tests` runs all of them, also for a change that needs a newer omnetpp or opp_repl than the map. A push to `master` runs the selected tests and a random sample of the other tests, and updates the map; the runs of `master` wait for each other, and a newer push cancels a run that waits; each night when `master`, omnetpp or opp_repl changed, a scheduled run runs all tests and makes a full map. The merge queue runs all tests of each kind on the commit of each group, and it lands only a group whose full run passed ([TR-CI-FULL-RUN](../rule/testing.md#tr-ci-full-run)).
+CI, integration and release campaigns may run broader suites and build matrices. Their result is additional evidence; it does not erase the focused change-to-test mapping. The fingerprint, statistical and chart jobs of a pull request run only the selected tests, in the environment of the map; the maps of the statistical and chart tests come from `statistical-test-map.yml` and `chart-test-map.yml`, which run for each group of the merge queue and after a landing outside the queue; the label `full-tests` runs all of them, also for a change that needs a newer omnetpp or opp_repl than the map. The merge queue runs all tests of each kind on the commit of each group, writes the maps of the fingerprint and opp tests of the group commit, and lands only a group whose full run passed ([TR-CI-FULL-RUN](../rule/testing.md#tr-ci-full-run)); a push to `master` runs no test. Each night when `master`, omnetpp or opp_repl changed, the scheduled runs of the fingerprint tests and of the two map workflows run all tests and make full maps.
 
 ## A trivial change
 
@@ -84,7 +84,7 @@ git push origin HEAD:topic/<name>      # the job "Push check" marks the required
 git push origin HEAD:master            # the same commit, after the push check is done
 ```
 
-GitHub refuses the push to `master` when a required check of the commit is missing; the summary of the push check gives the reasons. A push to a branch other than `master` starts no build and no test. A trivial landing on `master` starts no full run, and `Master green` keeps the state of the commit before it ([TR-CI-FULL-RUN](../rule/testing.md#tr-ci-full-run)), so it does not block the next landing.
+GitHub refuses the push to `master` when a required check of the commit is missing; the summary of the push check gives the reasons. A push to a branch other than `master` starts no build and no test, and a push to `master`, also a trivial landing, starts no test ([TR-CI-FULL-RUN](../rule/testing.md#tr-ci-full-run)).
 
 ## When the change touches this document set
 
