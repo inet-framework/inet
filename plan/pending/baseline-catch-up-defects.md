@@ -354,6 +354,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-6: `calculateSsthreshForRto()` repeats the formula of `calculateSsthresh()`
 
+- **State (2026-12-01):** repaired by `e7ef08505d` on the branch `topic/baseline-catch-up-defect-repairs` (change R20
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
+  `Rfc5681TimeoutThresholdSmss.test`, `Rfc5681FastRetransmitThresholdSmss.test` and
+  `Rfc5681FastRetransmitThresholdSmssReno.test`. Both floors call `calculateSsthresh()`. It moves 8 fingerprint runs
+  and 7 statistical tests (`statistics` `8160a3491c`). BD-60 and BD-61 take the other uses of `snd_mss`.
 - **Place:** [TcpClassicAlgorithmBase.cc](../../src/inet/transportlayer/tcp/flavours/TcpClassicAlgorithmBase.cc),
   `calculateSsthreshForRto()`. From `b2313324ef` (step 8).
 - **Fault:** the function repeats the formula of `calculateSsthresh()` with `2*snd_mss` in place of `2*snd_effmss`.
@@ -1345,9 +1350,10 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-62: the ACK of a FIN that went alone ends a SACK recovery with a failed assertion
 
-- **State (2026-12-01):** in scope as change R22 of
-  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md); found by the preparation of change R20
-  and added by the maintainer at its gate A. Its design is approved at gate A of R22 on 2026-12-01.
+- **State (2026-12-01):** repaired by `df42037931` on the branch `topic/baseline-catch-up-defect-repairs` (change R22
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol test
+  `Rfc6675FinAckedInRecovery.test`; found by the preparation of change R20 and added by the maintainer at its gate A.
+  It moves no stored result.
 - **Place:** `Rfc6675Recovery::stepA()`
   ([Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc) line 69). Older than R20.
 - **Fault:** when an ACK ends the SACK recovery, `stepA()` calls `discardUpTo(snd_una)`. `sendFin()` sends a FIN that
