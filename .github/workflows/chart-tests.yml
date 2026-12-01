@@ -2,18 +2,11 @@ name: "Test: chart"
 
 # A pull request that changes a path that can change a chart runs only the chart tests that its change can affect: the
 # change-based test selection of opp_repl (its doc/test_map.md, and its plan plan/pending/test-selection.md, section
-# 15.7), with the map that chart-test-map.yml writes on master. A run of master after the landing job of a push that
-# changes such a path, and a run by hand, run all tests in release mode with the newest omnetpp and opp_repl.
+# 15.7), with the map that chart-test-map.yml writes. A group of the merge queue that changes such a path, and a run by
+# hand, run all tests in release mode with the newest omnetpp and opp_repl. A push to master runs no test: the group of
+# the merge queue tested the pushed commit (TR-CI-FULL-RUN).
 
 on:
-  # master: after the landing job, so that the baseline repositories hold the baseline of the pushed commit
-  workflow_run:
-    workflows:
-      - "Check: baseline masters"
-    types:
-      - completed
-    branches:
-      - master
   pull_request:
     branches:
       - master
@@ -34,30 +27,19 @@ jobs:
     name: Paths that can change a result
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
       pull-requests: read
-      statuses: read
     outputs:
       relevant: ${{ steps.paths.outputs.relevant }}
       ref: ${{ steps.paths.outputs.ref }}
       head: ${{ steps.paths.outputs.head }}
       conflict: ${{ steps.paths.outputs.conflict }}
     steps:
-      - uses: actions/checkout@v6
-        # master_green.py and get-push-files.sh, from master
-        if: github.event_name == 'workflow_run'
-        with:
-          sparse-checkout: |
-            doc/project/enforcement
-            _scripts/github
-          persist-credentials: false
       - name: Select the paths of the pull request
         id: paths
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number || inputs.pull-request }}
-          LANDED: ${{ github.event.workflow_run.head_sha }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
@@ -70,21 +52,6 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
               > "$RUNNER_TEMP/files.txt"
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.commits[].commit.message' > "$RUNNER_TEMP/messages.txt"
-            limit=300
-          elif [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            # master after the landing job: a trivial landing starts no test (M9), and the job Landing of "Check: master
-            # green" decides it; another push runs the tests only when it changes a path that can change a chart
-            # result, as a group does
-            if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$LANDED")" = trivial ]; then
-              echo "relevant=false" >> "$GITHUB_OUTPUT"
-              echo "The landing of ${LANDED:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            if ! _scripts/github/get-push-files.sh "$LANDED" "$RUNNER_TEMP/files.txt" "$RUNNER_TEMP/messages.txt"; then
-              echo "relevant=true" >> "$GITHUB_OUTPUT"
-              echo "The files of the push of ${LANDED:0:10} are not known; the tests run." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
             limit=300
           else
             # a run by hand with no pull request tests the branch; a pull request runs the tests only when it changes a path
@@ -145,7 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # the test maps of the runs of master
+      actions: read # the test maps of the groups and of the map workflow
       pull-requests: read # the labels of the pull request
     outputs:
       map: ${{ steps.map.outputs.found }}
@@ -192,7 +159,7 @@ jobs:
           MAP_OPP_REPL_COMMIT: ${{ steps.map.outputs.opp_repl_commit }}
         run: |
           # A pull request with a map tests in the environment of the map, so that only its own change can change a
-          # result (decision D9); without a map, it tests with the heads of the branches, as a run of master does.
+          # result (decision D9); without a map, it tests with the heads of the branches, as a group does.
           if [ "$MAP" = true ]; then
             omnetpp=$MAP_OMNETPP_COMMIT
             opp_repl=$MAP_OPP_REPL_COMMIT
@@ -227,7 +194,7 @@ jobs:
     strategy:
       matrix:
         mode: ["release"]
-        # a pull request runs its selection in one job; the full run of master and a run by hand run in 3 splits of
+        # a pull request runs its selection in one job; the full run of a group and a run by hand run in 3 splits of
         # about the same number of tests (step 4C of plan/pending/ci-turnaround.md). The required check is the job
         # `Chart tests`, so the names of the splits do not matter.
         split: ${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2]') }}
@@ -238,7 +205,7 @@ jobs:
       # the number of splits of the matrix above
       SPLIT_COUNT: ${{ github.event_name == 'pull_request' && '1' || '3' }}
       SPLIT: ${{ matrix.split }}
-      # a pull request tests in the environment of the map (decision D9); master and a run by hand test with the heads
+      # a pull request tests in the environment of the map (decision D9); a group and a run by hand test with the heads
       OPP_REPL_COMMIT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.opp_repl_commit || 'github_ci' }}
     steps:
       - name: No test is necessary
@@ -254,9 +221,9 @@ jobs:
         if: needs.changes.outputs.relevant == 'true'
         with:
           path: inet
-          # the commit of the landing job for master, empty for a pull request, and the merge ref of the
-          # pull request for a run by hand
-          ref: ${{ needs.changes.outputs.ref || github.event.workflow_run.head_sha }}
+          # the merge ref of the pull request for a run by hand; empty for a pull request and a group, which test the
+          # commit of their event
+          ref: ${{ needs.changes.outputs.ref }}
           # the trailer form of a baseline needs the history of the commit and of master
           fetch-depth: 0
           filter: blob:none

@@ -2,27 +2,22 @@ name: "Test: fingerprint"
 
 # A pull request runs only the fingerprint tests that its change can affect: the change-based test
 # selection of opp_repl (its doc/test_map.md, and its plan plan/pending/test-selection.md, sections
-# 15 and 15.6). A group of the merge queue, a push without a map with build tables, and a scheduled
-# run each night when master, omnetpp or opp_repl changed since the last full map, run all tests with
-# the newest omnetpp and opp_repl, and write a full map. A push to master updates the test map of an
-# earlier run: it runs the selected tests and a random sample of 5% of the other runs, in the
-# environment of that map. These runs run the debug tests in coverage mode, which has all flags of the
-# debug mode, and save the map of their commit as the artifact test-map-fingerprint. The queue pushes
-# the commit of a group that passed, so each landing through the queue has its full map at once, and
-# a pull request does not select with an older map. A full run checks the selection against the
-# results of the previous full run (check V4); an update checks the records of the sample against
-# the old map (check V5). Before the selection, the job `Paths that can change a result` reads the
-# paths of a pull request, of a group of the merge queue and of a push: when no path can change a
-# fingerprint, or when a push is a trivial landing, the jobs run no selection, no build and no test
-# (TR-CI-SELECTION and TR-CI-FULL-RUN of doc/project/rule/testing.md). The job `Environment and test
-# map` selects once, and the matrix holds only the splits that hold a selected test: by run time
-# when the map has the times of its runs (opp_select_tests --split-count), else by count. The job
-# `Fingerprint tests` is the required check, so the names of the splits can change from run to run.
+# 15 and 15.6). A group of the merge queue, and a scheduled run each night when master, omnetpp or
+# opp_repl changed since the last full map, run all tests with the newest omnetpp and opp_repl. These
+# runs run the debug tests in coverage mode, which has all flags of the debug mode, and save the full
+# map of their commit as the artifact test-map-fingerprint. The queue pushes the commit of a group
+# that passed, so each landing through the queue has its full map at once, and a pull request does not
+# select with an older map. A full run checks the selection against the results of the previous full
+# run (check V4). A push to master runs no test: the group of the merge queue tested the pushed commit
+# (TR-CI-FULL-RUN). Before the selection, the job `Paths that can change a result` reads the paths of
+# a pull request and of a group of the merge queue: when no path can change a fingerprint, the jobs run
+# no selection, no build and no test (TR-CI-SELECTION and TR-CI-FULL-RUN of
+# doc/project/rule/testing.md). The job `Environment and test map` selects once, and the matrix holds
+# only the splits that hold a selected test: by run time when the map has the times of its runs
+# (opp_select_tests --split-count), else by count. The job `Fingerprint tests` is the required check,
+# so the names of the splits can change from run to run.
 
 on:
-  push:
-    branches:
-      - master
   pull_request:
     branches:
       - master
@@ -37,13 +32,11 @@ on:
 permissions:
   contents: read
 
-# The runs of master (a push, the nightly run, a run by hand) wait for each other, and a newer run
-# cancels a run that waits. The update run of the newer push selects the changes from the commit of
-# its map, so it also tests the changes of the cancelled run, and the head of master always gets its
-# run, which `Master green` reads. A new commit of a pull request stops the old run of the pull
-# request, whose result does not count any more. The branch of a group of the merge queue names the
-# pull request and the base commit, so a new group with the same name (the pull request left the
-# queue and came back on the same base) stops the run of the old group, which the queue removed.
+# The runs of master (the nightly run, a run by hand) wait for each other, and a newer run cancels a
+# run that waits. A new commit of a pull request stops the old run of the pull request, whose result
+# does not count any more. The branch of a group of the merge queue names the pull request and the
+# base commit, so a new group with the same name (the pull request left the queue and came back on
+# the same base) stops the run of the old group, which the queue removed.
 concurrency:
   group: fingerprint-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
@@ -53,19 +46,11 @@ jobs:
     name: Paths that can change a result
     runs-on: ubuntu-latest
     permissions:
-      actions: read # the job Landing of a push
       contents: read
       pull-requests: read
-      statuses: read # the status Trivial landing of a push
     outputs:
       relevant: ${{ steps.paths.outputs.relevant }}
     steps:
-      - uses: actions/checkout@v6
-        # master_green.py, which decides if a push is a trivial landing
-        if: github.event_name == 'push'
-        with:
-          sparse-checkout: doc/project/enforcement
-          persist-credentials: false
       - name: Select the paths of the pull request
         id: paths
         env:
@@ -73,7 +58,6 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/fingerprint|python|_scripts|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
@@ -82,11 +66,6 @@ jobs:
             # the commit of a group of the merge queue: the files of the group since master. The compare API lists at most
             # 300 files, and a longer list can hide a path.
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
-              > "$RUNNER_TEMP/files.txt"
-            limit=300
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
-            # a push to master: the files of the push
-            gh api "repos/$GITHUB_REPOSITORY/compare/$PUSH_BEFORE...$GITHUB_SHA" --jq '.files[] | .filename, (.previous_filename // empty)' \
               > "$RUNNER_TEMP/files.txt"
             limit=300
           else
@@ -103,15 +82,7 @@ jobs:
           fi
           # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
           if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
-            if [ "$GITHUB_EVENT_NAME" = push ] \
-                && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$GITHUB_SHA")" = trivial ]; then
-              # a trivial landing starts no test (TR-CI-FULL-RUN): the job Landing of "Check: master green" decides it, and
-              # Master green follows the commit before the push
-              echo "relevant=false" >> "$GITHUB_OUTPUT"
-              echo "The landing of ${GITHUB_SHA:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "relevant=true" >> "$GITHUB_OUTPUT"
-            fi
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "No path of the change can change a fingerprint; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
@@ -125,12 +96,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # the test maps of the push runs
+      actions: read # the test maps of the groups and of the nightly runs
       pull-requests: read # the labels of the pull request
     outputs:
       map: ${{ steps.map.outputs.found }}
       map_commit: ${{ steps.map.outputs.commit }}
-      # pull-request, update (a push with a map), full, or skip (a scheduled run after which nothing changed)
+      # pull-request, full, or skip (a scheduled run after which nothing changed)
       run: ${{ steps.commits.outputs.run }}
       # the run of the newest full map, for check V4
       previous_full_run: ${{ steps.full.outputs.run_id }}
@@ -152,25 +123,19 @@ jobs:
           persist-credentials: false
       - name: Find the test map
         id: map
-        if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.changes.outputs.relevant == 'true'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # the labels come from the API and not from the event, so that a new run of the jobs sees a new label
-            if gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.labels[].name' | grep -qx full-tests; then
-              echo "The pull request has the label full-tests: the jobs run all tests." >> $GITHUB_STEP_SUMMARY
-              echo "found=false" >> $GITHUB_OUTPUT
-              exit 0
-            fi
-            # GitHub tests the merge commit of the pull request, whose first parent is the base
-            base=HEAD^1
-          else
-            # a push updates the newest map, and the update needs the build tables of that map
-            export NEED_BUILD_TABLES=true
-            base=HEAD
+          # the labels come from the API and not from the event, so that a new run of the jobs sees a new label
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.labels[].name' | grep -qx full-tests; then
+            echo "The pull request has the label full-tests: the jobs run all tests." >> $GITHUB_STEP_SUMMARY
+            echo "found=false" >> $GITHUB_OUTPUT
+            exit 0
           fi
+          # GitHub tests the merge commit of the pull request, whose first parent is the base
+          base=HEAD^1
           cd $GITHUB_WORKSPACE/inet
           # without a map, the jobs run all tests
           if ! _scripts/github/get-test-map.sh fingerprint-tests.yml fingerprint $base $RUNNER_TEMP/test-map > $RUNNER_TEMP/map.txt; then
@@ -183,8 +148,7 @@ jobs:
       - name: Find the last full map
         id: full
         if: >-
-          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group')
-          && needs.changes.outputs.relevant == 'true'
+          (github.event_name == 'schedule' || github.event_name == 'merge_group') && needs.changes.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -208,13 +172,12 @@ jobs:
           FULL_OPP_REPL_COMMIT: ${{ steps.full.outputs.opp_repl_commit }}
         run: |
           # A pull request with a map tests in the environment of the map, so that only its own change can change a
-          # result (decision D9), and so does the update of a map. Else all jobs of the run use the same heads of the
-          # branches, which a full map needs. Thus the environment of the maps changes only in a full run.
+          # result (decision D9). Else all jobs of the run use the same heads of the branches, which a full map needs.
+          # Thus the environment of the maps changes only in a full run.
           omnetpp_head=$(git ls-remote https://github.com/omnetpp/omnetpp.git refs/heads/omnetpp-6.x | cut -f1)
           opp_repl_head=$(git ls-remote https://github.com/omnetpp/opp_repl.git refs/heads/github_ci | cut -f1)
           case "$GITHUB_EVENT_NAME" in
             pull_request) run=pull-request ;;
-            push) run=$([ "$MAP" = true ] && echo update || echo full) ;;
             schedule)
               if [ "$FULL" = true ] && [ "$FULL_COMMIT" = "$GITHUB_SHA" ] && [ "$FULL_OMNETPP_COMMIT" = "$omnetpp_head" ] \
                   && [ "$FULL_OPP_REPL_COMMIT" = "$opp_repl_head" ]; then
@@ -261,10 +224,8 @@ jobs:
           RUN: ${{ steps.commits.outputs.run }}
           USE_MAP: ${{ steps.map.outputs.found }}
           OPP_REPL_COMMIT: ${{ steps.commits.outputs.opp_repl_commit }}
-          # a pull request tests its merge commit; an update tests the changes since the old map, also a sample of the
-          # other runs for check V5
-          CHANGES: ${{ github.event_name == 'pull_request' && 'HEAD' || format('{0}..HEAD', steps.map.outputs.commit) }}
-          SAMPLE: ${{ github.event_name == 'push' && '0.05' || '' }}
+          # a pull request tests its merge commit
+          CHANGES: HEAD
         run: |
           # One selection for all splits (TR-CI-SELECTION of doc/project/rule/testing.md): the matrix of the job
           # fingerprint-tests holds only the splits that hold a selected test, so a small selection takes 1 runner for
@@ -309,9 +270,6 @@ jobs:
           # for a pull request, HEAD is the merge commit: the selection takes its change and the changes from the map
           # commit to the base
           args=(--load $INET_ROOT -p inet --kind fingerprint --changes $CHANGES --map $RUNNER_TEMP/test-map --json)
-          if [ -n "$SAMPLE" ]; then
-            args+=(--sample $SAMPLE)
-          fi
           # the splits by time need the opp_repl of the map to know --split-count, and the map to have run times
           if opp_select_tests --help | grep -q -- '--split-count'; then
             args+=(--split-count 4)
@@ -363,23 +321,20 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # a group of the merge queue, a push and a scheduled run run the debug tests in coverage mode to write the map
-        # (decision D11)
-        mode: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group') && '["coverage", "release"]' || '["debug", "release"]') }}
+        # a group of the merge queue and a scheduled run run the debug tests in coverage mode to write the map (decision
+        # D11)
+        mode: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'merge_group') && '["coverage", "release"]' || '["debug", "release"]') }}
         split: ${{ fromJSON(needs.environment.outputs.splits || '[0]') }}
       fail-fast: false
     env:
       MODE: ${{ matrix.mode }}
       SPLIT: ${{ matrix.split }}
       USE_MAP: ${{ needs.environment.outputs.map }}
-      RUN: ${{ needs.environment.outputs.run }}
-      # the selection: a pull request tests its merge commit; an update tests the changes since the old map, also a
-      # sample of the other runs for check V5
-      CHANGES: ${{ github.event_name == 'pull_request' && 'HEAD' || format('{0}..HEAD', needs.environment.outputs.map_commit) }}
-      SAMPLE: ${{ github.event_name == 'push' && '0.05' || '' }}
+      # the selection: a pull request tests its merge commit
+      CHANGES: HEAD
       # the number of used splits of the selection, for the splits by time; empty for the split by count
       SPLIT_USED: ${{ needs.environment.outputs.split_used }}
-      # the records of the map: the coverage mode of a group, a push or a scheduled run
+      # the records of the map: the coverage mode of a group or a scheduled run
       RECORDS: ${{ matrix.mode == 'coverage' }}
     steps:
       - name: No test is necessary
@@ -460,9 +415,6 @@ jobs:
                 --result-file $RUNNER_TEMP/results/fingerprint-$MODE-$SPLIT.json)
           if [ "$USE_MAP" = true ]; then
             args+=(--changes $CHANGES --test-map $RUNNER_TEMP/test-map)
-            if [ -n "$SAMPLE" ]; then
-              args+=(--sample $SAMPLE)
-            fi
             if [ -n "$SPLIT_USED" ]; then
               # all selected tests go into the splits that the matrix holds
               args+=(--split-used $SPLIT_USED)
@@ -488,9 +440,9 @@ jobs:
             echo "::endgroup::"
           fi
           exit $status
-      # The weekly coverage run saves the coverage cache, and the coverage jobs of each push and of the map workflows
-      # restore it. Without this step they compile each change since the last Sunday. Split 0 of a run on master saves
-      # it after a build that compiled something, also when a test failed.
+      # The weekly coverage run and the Linux build of each push to master save the coverage cache, and the coverage
+      # jobs of the groups and of the map workflows restore it. Split 0 of the nightly run on master also saves it after
+      # a build that compiled something, also when a test failed.
       - uses: actions/cache/save@v5
         if: >-
           always() && github.ref == 'refs/heads/master' && matrix.mode == 'coverage' && matrix.split == 0 &&
@@ -538,14 +490,12 @@ jobs:
   test-map:
     name: Test map
     needs: [environment, fingerprint-tests]
-    # A push and a scheduled run write the map also if a test failed: the records give what the runs used, and not the
-    # verdicts. A group writes the map of its commit only after its tests passed, because a group whose tests did not
-    # pass never lands, so its map is of no use. The job is not part of the required check, so the queue does not wait
-    # for it.
+    # A scheduled run writes the map also if a test failed: the records give what the runs used, and not the verdicts.
+    # A group writes the map of its commit only after its tests passed, because a group whose tests did not pass never
+    # lands, so its map is of no use. The job is not part of the required check, so the queue does not wait for it.
     if: >-
-      always() && needs.environment.result == 'success'
-      && (needs.environment.outputs.run == 'update' || needs.environment.outputs.run == 'full')
-      && (github.event_name == 'push' || github.event_name == 'schedule'
+      always() && needs.environment.result == 'success' && needs.environment.outputs.run == 'full'
+      && (github.event_name == 'schedule'
           || (github.event_name == 'merge_group' && needs.fingerprint-tests.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
@@ -553,7 +503,6 @@ jobs:
       actions: read # the map and the results of the previous full run
     env:
       OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
-      RUN: ${{ needs.environment.outputs.run }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -563,17 +512,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: inet
-          # the update and the check V4 read the changes from the commit of an earlier map
+          # the check V4 reads the changes from the commit of an earlier map
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - uses: actions/download-artifact@v7
-        if: needs.environment.outputs.run == 'update'
-        with:
-          name: test-map-for-selection
-          path: ${{ runner.temp }}/old-map
-      - uses: actions/download-artifact@v7
-        # an update has no records of a split that ran no test; the next step reports the records that it needs
+        # the next step reports the records that it needs
         continue-on-error: true
         with:
           pattern: test-map-records-*
@@ -602,8 +546,8 @@ jobs:
           source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
 
           echo "::group::Compiling opp_nedtool"
-          # an update and check V4 select the changes since an earlier map, and the selection parses the changed NED
-          # files with opp_nedtool, which only the make of omnetpp gives
+          # check V4 selects the changes since an earlier map, and the selection parses the changed NED files with
+          # opp_nedtool, which only the make of omnetpp gives
           make -C $GITHUB_WORKSPACE/omnetpp MODE=release -j $(nproc) nedxml
           echo "::endgroup::"
 
@@ -617,27 +561,16 @@ jobs:
 
           args=()
           for split in 0 1 2 3; do
-            if [ -d $RUNNER_TEMP/records/test-map-records-$split ]; then
-              args+=(--records $RUNNER_TEMP/records/test-map-records-$split)
-            elif [ "$RUN" = full ]; then
+            if [ ! -d $RUNNER_TEMP/records/test-map-records-$split ]; then
               echo "error: no records of split $split; the full map needs the records of all splits" >&2
               exit 1
             fi
+            args+=(--records $RUNNER_TEMP/records/test-map-records-$split)
           done
           build_tables=$RUNNER_TEMP/records/test-map-records-0/build-tables.json.gz
           if [ ! -f $build_tables ]; then
-            if [ "$RUN" = update ]; then
-              # split 0 builds if the selection gives at least one test, which the sample almost always does
-              echo "Split 0 ran no test, so the run has no build tables and writes no map; the old map stays the newest map." >> $GITHUB_STEP_SUMMARY
-              exit 0
-            fi
             echo "error: split 0 has no build tables" >&2
             exit 1
-          fi
-          if [ "$RUN" = update ]; then
-            # the runs that the selection does not give keep the data of the old map; check V5 compares the new records
-            # of the sample with the old map, and the command fails after it writes the map if one differs
-            args+=(--update-from $RUNNER_TEMP/old-map)
           fi
           set +e
           opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run "${args[@]}" --build-tables $build_tables -o $RUNNER_TEMP/test-map
@@ -649,7 +582,7 @@ jobs:
             jq -r '"The map of \(.commit) has \(.runs) runs and \(.updates) updates since the full map of \(.full_commit)."' $RUNNER_TEMP/test-map/header.json >> $GITHUB_STEP_SUMMARY
           fi
           if [ $status != 0 ]; then
-            echo "The map command failed, for example because check V5 found a defect of the selection: see the log." >> $GITHUB_STEP_SUMMARY
+            echo "The map command failed: see the log." >> $GITHUB_STEP_SUMMARY
           fi
           exit $status
       - uses: actions/upload-artifact@v7
