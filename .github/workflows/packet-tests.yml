@@ -187,7 +187,7 @@ jobs:
           # INET's inet.opp gives the test folder; the mode is debug, or coverage for a group of the merge queue
           args=(--load $INET_ROOT -p inet -m $MODE)
           if [ "$RECORDS" = true ]; then
-            args+=(--test-map-records $RUNNER_TEMP/records)
+            args+=(--test-map-records $RUNNER_TEMP/records/test-map-records-0)
           fi
           opp_run_packet_tests "${args[@]}"
           echo "::endgroup::"
@@ -196,7 +196,7 @@ jobs:
             echo "::group::Making the build tables of the test map"
             # the build tables of this build go into the records, and the job test-map writes the map from the records
             # of all splits
-            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records -o $RUNNER_TEMP/map-of-split-0
+            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records/test-map-records-0 -o $RUNNER_TEMP/map-of-split-0
             echo "::endgroup::"
           fi
       - uses: actions/upload-artifact@v7
@@ -253,6 +253,9 @@ jobs:
         with:
           pattern: test-map-records-*
           path: ${{ runner.temp }}/records
+          # each artifact holds the folder test-map-records-<split>: with merge-multiple, one artifact and more artifacts
+          # give the same folders (without it, download-artifact extracts a single artifact into the path itself)
+          merge-multiple: true
       - name: Write the test map
         run: |
           echo "::group::Installing packages"

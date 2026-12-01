@@ -462,7 +462,7 @@ jobs:
             fi
           fi
           if [ "$RECORDS" = true ]; then
-            args+=(--test-map-records $RUNNER_TEMP/records)
+            args+=(--test-map-records $RUNNER_TEMP/records/test-map-records-$SPLIT)
           fi
           echo "::group::Running fingerprint tests"
           set +e
@@ -475,7 +475,7 @@ jobs:
             echo "::group::Making the build tables of the test map"
             # The build tables of this build go into the records. The job test-map writes the map from the records of
             # all splits, also if a test failed, because the records give what the runs used and not the verdicts.
-            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records -o $RUNNER_TEMP/map-of-split-0
+            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records/test-map-records-$SPLIT -o $RUNNER_TEMP/map-of-split-0
             echo "::endgroup::"
           fi
           exit $status
@@ -564,6 +564,9 @@ jobs:
         with:
           pattern: test-map-records-*
           path: ${{ runner.temp }}/records
+          # each artifact holds the folder test-map-records-<split>: with merge-multiple, one artifact and more artifacts
+          # give the same folders (without it, download-artifact extracts a single artifact into the path itself)
+          merge-multiple: true
       - uses: actions/download-artifact@v7
         continue-on-error: true
         with:
