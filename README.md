@@ -1,38 +1,38 @@
-Result of the last completed run of each workflow
+The builds and the scheduled tests: the last completed run of each workflow. The tests of each change: the run of the merge queue that landed the master head.
 
 [![Build: Linux](https://github.com/inet-framework/inet/actions/workflows/build-linux.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/build-linux.yml)
 [![Build: Mac OS](https://github.com/inet-framework/inet/actions/workflows/build-macos.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/build-macos.yml)
 [![Build: Windows](https://github.com/inet-framework/inet/actions/workflows/build-windows.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/build-windows.yml)
 
-[![Test: chart](https://github.com/inet-framework/inet/actions/workflows/chart-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/chart-tests.yml)
+[![Test: chart](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Chart%20tests&label=Test%3A%20chart&logo=github)](https://github.com/inet-framework/inet/actions/workflows/chart-tests.yml?query=event%3Amerge_group)
 [![Test: coverage](https://github.com/inet-framework/inet/actions/workflows/coverage-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/coverage-tests.yml)
 [![Test: feature](https://github.com/inet-framework/inet/actions/workflows/feature-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/feature-tests.yml)
-[![Test: fingerprint](https://github.com/inet-framework/inet/actions/workflows/fingerprint-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/fingerprint-tests.yml)
-[![Test: module](https://github.com/inet-framework/inet/actions/workflows/module-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/module-tests.yml)
-[![Test: packet](https://github.com/inet-framework/inet/actions/workflows/packet-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/packet-tests.yml)
-[![Test: protocol](https://github.com/inet-framework/inet/actions/workflows/protocol-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/protocol-tests.yml)
-[![Test: queueing](https://github.com/inet-framework/inet/actions/workflows/queueing-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/queueing-tests.yml)
+[![Test: fingerprint](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Fingerprint%20tests&label=Test%3A%20fingerprint&logo=github)](https://github.com/inet-framework/inet/actions/workflows/fingerprint-tests.yml?query=event%3Amerge_group)
+[![Test: module](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Module%20tests&label=Test%3A%20module&logo=github)](https://github.com/inet-framework/inet/actions/workflows/module-tests.yml?query=event%3Amerge_group)
+[![Test: packet](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Packet%20tests&label=Test%3A%20packet&logo=github)](https://github.com/inet-framework/inet/actions/workflows/packet-tests.yml?query=event%3Amerge_group)
+[![Test: protocol](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Protocol%20tests&label=Test%3A%20protocol&logo=github)](https://github.com/inet-framework/inet/actions/workflows/protocol-tests.yml?query=event%3Amerge_group)
+[![Test: queueing](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Queueing%20tests&label=Test%3A%20queueing&logo=github)](https://github.com/inet-framework/inet/actions/workflows/queueing-tests.yml?query=event%3Amerge_group)
 [![Test: speed](https://img.shields.io/badge/Test%3A%20speed-disabled-lightgrey?logo=github)](https://github.com/inet-framework/inet/blob/master/.github/workflows/speed-tests.yml.disabled)
-[![Test: statistical](https://github.com/inet-framework/inet/actions/workflows/statistical-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/statistical-tests.yml)
-[![Test: unit](https://github.com/inet-framework/inet/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/unit-tests.yml)
-[![Test: validation](https://github.com/inet-framework/inet/actions/workflows/validation-tests.yml/badge.svg)](https://github.com/inet-framework/inet/actions/workflows/validation-tests.yml)
+[![Test: statistical](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Statistical%20tests&label=Test%3A%20statistical&logo=github)](https://github.com/inet-framework/inet/actions/workflows/statistical-tests.yml?query=event%3Amerge_group)
+[![Test: unit](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Unit%20tests&label=Test%3A%20unit&logo=github)](https://github.com/inet-framework/inet/actions/workflows/unit-tests.yml?query=event%3Amerge_group)
+[![Test: validation](https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Validation%20tests&label=Test%3A%20validation&logo=github)](https://github.com/inet-framework/inet/actions/workflows/validation-tests.yml?query=event%3Amerge_group)
 
-<!-- A badge above shows the result of the last completed run of its workflow. The collapsed table shows the state of each job on the current master head: queued, pending, passing or failing. All small badges are blue, because shields.io can change the color only for all states together, and its default grey for queued and pending looks inactive. The label of a small badge is the matrix part of the job name. A small badge finds its job by the exact name, so a change of a job name or of a matrix needs the same change here. The fingerprint badge shows the aggregate job `Fingerprint tests`, because the splits of its matrix change from run to run. The three build workflows all have the jobs main (debug) and main (release), so on a head with a weekly build, the small build badges also show the macOS and Windows jobs. The weekly workflows do not run on each head, so they have no row. The speed test needs CPU performance counters, which GitHub runners do not have. -->
+<!-- No test runs after a push to master: the merge queue lands only a group whose full run passed, and it pushes the commit of the group (TR-CI-FULL-RUN). So a test badge above shows the aggregate check of its workflow on the master head, which is the check of the group that landed the head; after a landing outside the queue, it shows "no check runs" until the next landing. A build badge and the badges of the scheduled tests show the result of the last completed run of their workflow. The collapsed table shows the state of each job on the current master head: queued, pending, passing or failing. All small badges are blue, because shields.io can change the color only for all states together, and its default grey for queued and pending looks inactive. The label of a small badge is the matrix part of the job name. A small badge finds its job by the exact name, so a change of a job name or of a matrix needs the same change here: a group runs the unit, module, queueing, protocol and packet tests in coverage mode, and the statistical and chart tests in 3 splits. The fingerprint badge shows the aggregate job `Fingerprint tests`, because the splits of its matrix change from run to run. The three build workflows all have the jobs main (debug) and main (release), so on a head with a weekly build, the small build badges also show the macOS and Windows jobs; a push to master that changes src also builds main (coverage). The weekly workflows do not run on each head, so they have no row. The speed test needs CPU performance counters, which GitHub runners do not have. -->
 
 <details>
 <summary>State of each job on the master head</summary>
 
 | Workflow | Jobs |
 | --- | --- |
-| [Build: Linux][build-linux-runs] | [![Build: Linux: job main (debug) on the master head][build-linux-head-debug]][build-linux-runs][![Build: Linux: job main (release) on the master head][build-linux-head-release]][build-linux-runs] |
-| [Test: chart][chart-tests-runs] | [![Test: chart: job chart-tests (release) on the master head][chart-tests-head-release]][chart-tests-runs] |
+| [Build: Linux][build-linux-runs] | [![Build: Linux: job main (debug) on the master head][build-linux-head-debug]][build-linux-runs][![Build: Linux: job main (release) on the master head][build-linux-head-release]][build-linux-runs][![Build: Linux: job main (coverage) on the master head][build-linux-head-coverage]][build-linux-runs] |
+| [Test: chart][chart-tests-runs] | [![Test: chart: job chart-tests (release, 0) on the master head][chart-tests-head-release-0]][chart-tests-runs][![Test: chart: job chart-tests (release, 1) on the master head][chart-tests-head-release-1]][chart-tests-runs][![Test: chart: job chart-tests (release, 2) on the master head][chart-tests-head-release-2]][chart-tests-runs] |
 | [Test: fingerprint][fingerprint-tests-runs] | [![Test: fingerprint: job Fingerprint tests on the master head][fingerprint-tests-head]][fingerprint-tests-runs] |
-| [Test: module][module-tests-runs] | [![Test: module: job module-tests (debug, 0) on the master head][module-tests-head-debug-0]][module-tests-runs][![Test: module: job module-tests (debug, 1) on the master head][module-tests-head-debug-1]][module-tests-runs] |
-| [Test: packet][packet-tests-runs] | [![Test: packet: job packet-tests (debug) on the master head][packet-tests-head-debug]][packet-tests-runs] |
-| [Test: protocol][protocol-tests-runs] | [![Test: protocol: job protocol-tests (debug, 0) on the master head][protocol-tests-head-debug-0]][protocol-tests-runs][![Test: protocol: job protocol-tests (debug, 1) on the master head][protocol-tests-head-debug-1]][protocol-tests-runs][![Test: protocol: job protocol-tests (debug, 2) on the master head][protocol-tests-head-debug-2]][protocol-tests-runs][![Test: protocol: job protocol-tests (debug, 3) on the master head][protocol-tests-head-debug-3]][protocol-tests-runs] |
-| [Test: queueing][queueing-tests-runs] | [![Test: queueing: job queueing-tests (debug) on the master head][queueing-tests-head-debug]][queueing-tests-runs] |
-| [Test: statistical][statistical-tests-runs] | [![Test: statistical: job statistical-tests (release) on the master head][statistical-tests-head-release]][statistical-tests-runs] |
-| [Test: unit][unit-tests-runs] | [![Test: unit: job unit-tests (debug) on the master head][unit-tests-head-debug]][unit-tests-runs] |
+| [Test: module][module-tests-runs] | [![Test: module: job module-tests (coverage, 0) on the master head][module-tests-head-coverage-0]][module-tests-runs][![Test: module: job module-tests (coverage, 1) on the master head][module-tests-head-coverage-1]][module-tests-runs] |
+| [Test: packet][packet-tests-runs] | [![Test: packet: job packet-tests (coverage) on the master head][packet-tests-head-coverage]][packet-tests-runs] |
+| [Test: protocol][protocol-tests-runs] | [![Test: protocol: job protocol-tests (coverage, 0) on the master head][protocol-tests-head-coverage-0]][protocol-tests-runs][![Test: protocol: job protocol-tests (coverage, 1) on the master head][protocol-tests-head-coverage-1]][protocol-tests-runs][![Test: protocol: job protocol-tests (coverage, 2) on the master head][protocol-tests-head-coverage-2]][protocol-tests-runs][![Test: protocol: job protocol-tests (coverage, 3) on the master head][protocol-tests-head-coverage-3]][protocol-tests-runs] |
+| [Test: queueing][queueing-tests-runs] | [![Test: queueing: job queueing-tests (coverage) on the master head][queueing-tests-head-coverage]][queueing-tests-runs] |
+| [Test: statistical][statistical-tests-runs] | [![Test: statistical: job statistical-tests (release, 0) on the master head][statistical-tests-head-release-0]][statistical-tests-runs][![Test: statistical: job statistical-tests (release, 1) on the master head][statistical-tests-head-release-1]][statistical-tests-runs][![Test: statistical: job statistical-tests (release, 2) on the master head][statistical-tests-head-release-2]][statistical-tests-runs] |
+| [Test: unit][unit-tests-runs] | [![Test: unit: job unit-tests (coverage) on the master head][unit-tests-head-coverage]][unit-tests-runs] |
 | [Test: validation][validation-tests-runs] | [![Test: validation: job validation-tests (release) on the master head][validation-tests-head-release]][validation-tests-runs] |
 
 </details>
@@ -40,27 +40,32 @@ Result of the last completed run of each workflow
 [build-linux-runs]: https://github.com/inet-framework/inet/actions/workflows/build-linux.yml?query=branch%3Amaster
 [build-linux-head-debug]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=main%20%28debug%29&label=debug&color=0969da
 [build-linux-head-release]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=main%20%28release%29&label=release&color=0969da
-[chart-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/chart-tests.yml?query=branch%3Amaster
-[chart-tests-head-release]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=chart-tests%20%28release%29&label=release&color=0969da
-[fingerprint-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/fingerprint-tests.yml?query=branch%3Amaster
+[build-linux-head-coverage]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=main%20%28coverage%29&label=coverage&color=0969da
+[chart-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/chart-tests.yml?query=event%3Amerge_group
+[chart-tests-head-release-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=chart-tests%20%28release%2C%200%29&label=release%200&color=0969da
+[chart-tests-head-release-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=chart-tests%20%28release%2C%201%29&label=release%201&color=0969da
+[chart-tests-head-release-2]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=chart-tests%20%28release%2C%202%29&label=release%202&color=0969da
+[fingerprint-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/fingerprint-tests.yml?query=event%3Amerge_group
 [fingerprint-tests-head]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=Fingerprint%20tests&label=all%20splits&color=0969da
-[module-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/module-tests.yml?query=branch%3Amaster
-[module-tests-head-debug-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=module-tests%20%28debug%2C%200%29&label=debug%200&color=0969da
-[module-tests-head-debug-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=module-tests%20%28debug%2C%201%29&label=debug%201&color=0969da
-[packet-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/packet-tests.yml?query=branch%3Amaster
-[packet-tests-head-debug]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=packet-tests%20%28debug%29&label=debug&color=0969da
-[protocol-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/protocol-tests.yml?query=branch%3Amaster
-[protocol-tests-head-debug-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28debug%2C%200%29&label=debug%200&color=0969da
-[protocol-tests-head-debug-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28debug%2C%201%29&label=debug%201&color=0969da
-[protocol-tests-head-debug-2]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28debug%2C%202%29&label=debug%202&color=0969da
-[protocol-tests-head-debug-3]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28debug%2C%203%29&label=debug%203&color=0969da
-[queueing-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/queueing-tests.yml?query=branch%3Amaster
-[queueing-tests-head-debug]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=queueing-tests%20%28debug%29&label=debug&color=0969da
-[statistical-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/statistical-tests.yml?query=branch%3Amaster
-[statistical-tests-head-release]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=statistical-tests%20%28release%29&label=release&color=0969da
-[unit-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/unit-tests.yml?query=branch%3Amaster
-[unit-tests-head-debug]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=unit-tests%20%28debug%29&label=debug&color=0969da
-[validation-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/validation-tests.yml?query=branch%3Amaster
+[module-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/module-tests.yml?query=event%3Amerge_group
+[module-tests-head-coverage-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=module-tests%20%28coverage%2C%200%29&label=coverage%200&color=0969da
+[module-tests-head-coverage-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=module-tests%20%28coverage%2C%201%29&label=coverage%201&color=0969da
+[packet-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/packet-tests.yml?query=event%3Amerge_group
+[packet-tests-head-coverage]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=packet-tests%20%28coverage%29&label=coverage&color=0969da
+[protocol-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/protocol-tests.yml?query=event%3Amerge_group
+[protocol-tests-head-coverage-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28coverage%2C%200%29&label=coverage%200&color=0969da
+[protocol-tests-head-coverage-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28coverage%2C%201%29&label=coverage%201&color=0969da
+[protocol-tests-head-coverage-2]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28coverage%2C%202%29&label=coverage%202&color=0969da
+[protocol-tests-head-coverage-3]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=protocol-tests%20%28coverage%2C%203%29&label=coverage%203&color=0969da
+[queueing-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/queueing-tests.yml?query=event%3Amerge_group
+[queueing-tests-head-coverage]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=queueing-tests%20%28coverage%29&label=coverage&color=0969da
+[statistical-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/statistical-tests.yml?query=event%3Amerge_group
+[statistical-tests-head-release-0]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=statistical-tests%20%28release%2C%200%29&label=release%200&color=0969da
+[statistical-tests-head-release-1]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=statistical-tests%20%28release%2C%201%29&label=release%201&color=0969da
+[statistical-tests-head-release-2]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=statistical-tests%20%28release%2C%202%29&label=release%202&color=0969da
+[unit-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/unit-tests.yml?query=event%3Amerge_group
+[unit-tests-head-coverage]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=unit-tests%20%28coverage%29&label=coverage&color=0969da
+[validation-tests-runs]: https://github.com/inet-framework/inet/actions/workflows/validation-tests.yml?query=event%3Amerge_group
 [validation-tests-head-release]: https://img.shields.io/github/check-runs/inet-framework/inet/master?nameFilter=validation-tests%20%28release%29&label=release&color=0969da
 
 INET Framework for OMNEST/OMNeT++
