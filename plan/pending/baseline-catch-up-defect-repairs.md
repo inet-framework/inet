@@ -392,13 +392,13 @@ No sealed file changes. No consumer outside INET changes.
   names remains, and the fingerprints do not change.
   - `tests: change: the tests and examples use initialWindow and tcpEcnMode` (no result moves).
   - `tcp: remove: the parameters increasedIWEnabled and ecnWillingness` (D-120 of 2026-10-15).
-- [x] **Step 20. R20: the lower limit of the ssthresh after a timeout (BD-6).** Repaired as C24 `e7ef08505d`, with the
+- [x] **Step 20. R20: the lower limit of the ssthresh after a timeout (BD-6).** Landed on master on 2026-12-01 as C24 `5be047aed2` through the pull request #1546, with the
   `statistics` commit `8160a3491c`; gate B approved on 2026-12-01 (§6.3, R20), with the landing together with R22. It
   moves 8 fingerprint runs and 7 statistical tests. The first attempt, the commit
   `74882daa4e`, is the patch `patches/0020-*.patch` of the folder of D10. It moves 6 fingerprint runs (§6.3, R1). The cycle of §6.1 explains each moved value, writes a protocol test of the
   ssthresh after a timeout with the TS option on each segment, and re-records the fingerprints and the statistics.
   - `tcp: change: the ssthresh after a timeout takes the lower limit 2*SMSS with the effective MSS (RFC 5681)`.
-- [x] **Step 21. R21: step (2) of RFC 6675 at SND.UNA (BD-9).** Repaired as C26 `808070c7f8`; gate B approved on
+- [x] **Step 21. R21: step (2) of RFC 6675 at SND.UNA (BD-9).** Landed on master on 2026-12-01 as C26 `1d91b3d965` through the pull request #1546; gate B approved on
   2026-12-01 (§6.3, R21), with the landing in the pull request #1546 together with R20 and R22. It moves no stored
   result. The first attempt, the commit `38958b1fb8`, is the
   patch `patches/0021-*.patch` of the folder of D10. It moved the run 0 of
@@ -406,7 +406,7 @@ No sealed file changes. No consumer outside INET changes.
   random stream; since R18 it moves no stored result (§6.3, R21, corrected at gate A on 2026-12-01). The cycle of
   §6.1 explains the move and writes a protocol test with a segment of 1 byte at SND.UNA.
   - `tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`.
-- [x] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Repaired as C25 `df42037931`;
+- [x] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Landed on master on 2026-12-01 as C25 `67e0ec8fed` through the pull request #1546;
   gate B approved on 2026-12-01 (§6.3, "A finding of R20"), with the landing together with R20. It moves no stored
   result. Added at gate A of R20 on
   2026-12-01 (§6.3, "A finding of R20"). The repair deletes the discard of `Rfc6675Recovery::stepA()`. Test:
@@ -2590,6 +2590,18 @@ attribution run):
 
 **Gate B** approved by the maintainer on 2026-12-01, with the landing in the pull request #1546 together with R20 and
 R22 ("yes, I approve"). The repair commit of BD-9 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+
+**Landing of R20, R21 and R22 (2026-12-01).**
+
+- The branch of `statistics` went to GitHub by a fast-forward (`e07b15e0..8160a349`), and the INET branch became the
+  pull request [#1546](https://github.com/inet-framework/inet/pull/1546) with R20 and R22; R21 joined it after its
+  gate B, before the checks of #1546 started.
+- The script of the wait put #1546 into the merge queue by the GraphQL mutation when the required checks passed, and
+  the queue merged it at 12:01 UTC, on top of `bf32ef5f54` (the repair of the job "Test map" of the merge group): C24
+  `5be047aed2`, C25 `67e0ec8fed` and C26 `1d91b3d965`, on master `f8c809358f`.
+- The workflow `check-baseline-masters.yml` (run 46642048247) moved master of `statistics` by a fast-forward over
+  `8160a3491c`, and added the mark `832f8d68`.
+- This plan commit goes to master with the next pull request.
 
 #### R19: the deprecated alias parameters go (BD-34), prepared 2026-12-01
 
