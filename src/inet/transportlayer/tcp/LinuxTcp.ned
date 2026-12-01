@@ -80,4 +80,6 @@ simple LinuxTcp extends Tcp
         fastopenExpOptionEnabled = default(true);
         // connection setup: tcp_conn_request() keeps no data of a SYN without Fast Open
         dropSynData = default(true);
+        // a SYN that arrives again in SYN_RCVD of a passive open: tcp_check_req() re-sends the SYN-ACK
+        resendSynAckForRepeatedSyn = default(true);
 }
