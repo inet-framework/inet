@@ -1,0 +1,133 @@
+%description:
+
+RFC 6675 -- the acknowledgment of the FIN that ends a loss recovery. Host A sends four data segments and
+closes the connection at once, so the FIN goes alone behind the data, before host B has answered. The relay
+removes the first data segment once. The three segments behind it make host B repeat its acknowledgment with
+SACK blocks, host A finds the loss and enters the SACK recovery, and it sends the first segment again. The
+acknowledgment of that segment covers the whole window and the FIN: it is a cumulative acknowledgment past
+the recovery point, which ends the recovery (RFC 6675 section 5, step A).
+
+The model keeps the data in a retransmission queue. A FIN that rides on a data segment is in the queue, a FIN
+that goes alone (sendFin()) is not, so when the FIN is acknowledged, snd_una is one past the end of the queue.
+The acknowledgment of the FIN discards the data and the recovery ends with that acknowledgment. In a debug
+build, a discard of the queue up to snd_una past the end of the queue stops the run with an assertion of
+TcpSackRexmitQueue::discardUpTo(), and the line of the verdict does not appear.
+
+The test follows the segments: the FIN alone, the repair of the first segment after it, and the acknowledgment
+of the FIN. At the end the connection of host A has seen the acknowledgment of its FIN and holds no data in
+flight.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+static bool dataSegment(const MatchContext& context)
+{
+    return context.event.packet != nullptr && dataLengthOf(context.event.packet) > 0;
+}
+
+static bool noData(const MatchContext& context)
+{
+    return context.event.packet != nullptr && dataLengthOf(context.event.packet) == 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc6675_fin_acked_in_recovery")
+        // Remove the first data segment once; the three behind it make host B repeat its acknowledgment.
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
+                       .minBytes(100).nth(1)
+                       .drop().describe("the first data segment of host A"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
+                  .filterEvent(dataSegment).first()
+                  .capture("lostSeq", "tcp.sequenceNo")
+                  .describe("the first data segment of host A, which the relay removes")
+                  .within(1.0))
+        // The FIN carries no data: it goes alone, behind the data.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == true")
+                  .filterEvent(noData)
+                  .capture("finSeq", "tcp.sequenceNo")
+                  .describe("the FIN of host A, alone behind the data")
+                  .within(1.0))
+        // The SACK recovery finds the loss and sends the first segment again.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {lostSeq} && tcp.synBit == false")
+                  .filterEvent(dataSegment).first()
+                  .describe("the repair of the first segment, sent in the SACK recovery")
+                  .within(1.0))
+        // The repair fills the hole: host B acknowledges the data and the FIN with one cumulative acknowledgment.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {finSeq} + 1")
+                  .describe("the acknowledgment of the FIN, which ends the recovery")
+                  .within(1.0))
+        .act(action().after(0.1)
+                 .describe("host A has seen the acknowledgment of its FIN and no data is in flight")
+                 .assertModule("host1.tcp.conn-*", "state.fin_ack_rcvd == true && state.snd_una == state.snd_max"));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc6675_fin_acked_in_recovery compiled\n";
+
+%file: test.ned
+
+import inet.node.inet.StandardHost;
+import inet.node.ethernet.Eth100M;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.protocoltest.PacketTap;
+
+// Two hosts with a relay on the link -- note: NO tester (attached at runtime).
+network FinAckedInRecoveryNet
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator { @display("p=100,50"); }
+        host1: StandardHost { @display("p=300,100"); }
+        relay: PacketTap { @display("p=400,100"); }
+        host2: StandardHost { @display("p=500,100"); }
+    connections:
+        host1.ethg++ <--> Eth100M <--> relay.a;
+        relay.b     <--> Eth100M <--> host2.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = FinAckedInRecoveryNet
+sim-time-limit = 30s
+seed-set = 0
+
+**.ipv4.arp.typename = "GlobalArp"
+
+# The default algorithm, TcpNewReno, with SACK on, as the defaults of Tcp set them.
+# The initial window is four segments, which are the whole transfer. The application closes
+# the connection at once (a negative tClose is a close right after the send), so the FIN goes
+# alone behind the data.
+**.tcp.initialCwnd = 4
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "TcpSessionApp"
+*.host1.app[0].connectAddress = "host2"
+*.host1.app[0].connectPort = 1000
+*.host1.app[0].tOpen = 0.1s
+*.host1.app[0].tSend = 0.2s
+*.host1.app[0].sendBytes = 5792B
+*.host1.app[0].tClose = -1s
+*.host2.numApps = 1
+*.host2.app[0].typename = "TcpSinkApp"
+*.host2.app[0].localPort = 1000
+
+%contains: stdout
+PROTOCOLTEST rfc6675_fin_acked_in_recovery: PASS

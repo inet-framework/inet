@@ -66,7 +66,9 @@ void Rfc6675Recovery::stepA()
         state->lossRecovery = false;
         if (state->prrEnabled)
             prrEndCwndReduction(); // RFC 6937: deflate to ssthresh on leaving recovery
-        conn->getRexmitQueueForUpdate()->discardUpTo(state->snd_una);
+        // No discard of the rexmit queue here: processAckInEstabEtc() discards the acknowledged data before it
+        // calls the algorithm, and snd_una can be one past the end of the queue, when the ACK covers a FIN
+        // that sendFin() sent alone (the queue holds the data and the FIN of a data segment).
     }
 }
 
