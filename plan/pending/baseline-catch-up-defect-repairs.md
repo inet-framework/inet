@@ -2678,6 +2678,66 @@ queue ("I approve it"). C27 and C28 have the content of the measured preview, so
 fingerprint and no statistical result moves, and the TCP module and protocol tests pass but the seven tests of the
 aliases, which go. The repair commit of BD-34 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
+#### R14: `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK (BD-17), prepared 2026-12-01
+
+A background agent prepared R14 in the worktree `inet-cpp-r14` (report `runs/r14/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is the commit `51f7050c2d` on the branch `preview/r14`.
+
+**Re-check.** BD-17 holds: `TcpConnectionRcvSegment.cc:222` (the branch is `:202-239` now, not `:211-239`) re-sends the
+SYN-ACK for a SYN that arrives again in SYN_RCVD of a passive open, with no parameter, in `Tcp`, `LinuxTcp` and
+`LegacyTcp`. RFC 9293 section 3.10.7.4 treats that SYN as an unacceptable segment and answers it with a plain ACK
+`<SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>`. Linux `tcp_check_req()` re-sends the SYN-ACK for a pure SYN at `rcv_isn`,
+with a rate limit (`tcp_oow_rate_limited()`) that the model does not have.
+
+**The fault, shown.** `Rfc9293RepeatedSynInSynReceived.test`: the first SYN-ACK of host2 is lost, host1 sends its SYN
+again, and host2 must answer with an ACK and no SYN-ACK. It fails on the head and passes with the preview.
+
+**The design (preview `51f7050c2d`).** `bool resendSynAckForRepeatedSyn`, `default(false)` in `Tcp.ned` (the ACK of
+RFC 9293), `true` in `LinuxTcp.ned` and in `LegacyTcp.ned`; the test of each value
+(`TcpResendSynAckForRepeatedSyn{Off,On}.test`), a reviewer document and a release note in `doc/whatsnew/incompatible/`.
+
+- In the image of the CI (`runs/r14-preview*`, `evidence/runs/51f7050c2d/`): 386 TCP module tests and 396 TCP protocol
+  tests pass, with the one expected failure; 3 fingerprint runs move (`bgpv4/BgpAndOspfv3`, `ipsec` `ipv6.ini`
+  `TCPTraffic6`, `manetrouting/multiradio` `MultiRadio`), and 6 statistical tests (the same three, `tcpwindowscale`
+  `WS_disabled` and `WS_enabled`, and `visualizer/canvas/styling` `Annotation`).
+
+**Design questions for gate A.** (1) The name and the type: the bool `resendSynAckForRepeatedSyn`, as D7
+(recommended), or `@enum("rfc","linux")` as R7 and R8. (2) The defaults: `Tcp` false, `LinuxTcp` true (recommended).
+(3) `LegacyTcp`: it sets `true`, as `LegacyTcp.ned` says ("a change of a default of ~Tcp adds the old value here"), so
+the seven module tests that expect the SYN-ACK stay as they are (recommended); R7 and R8 changed the tests instead, and
+R15 needs the same answer. (4) The simultaneous open keeps the plain ACK (recommended). (5) The rate limit of Linux
+stays out of the model, with no new entry (recommended). (6) Two commits, the parameter with `default(true)` and then
+the change of the default with the re-record (recommended). (7) Ask for the exact values of the re-record after the
+image of the CI measures the second commit (recommended). (8) BD-17 and §2.2 get the place `:202-239`.
+
+#### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
+
+A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is the commit `76f396ab10` on the branch `preview/r15`.
+
+**Re-check.** BD-18 holds: the check of `f7ff78102b` is in `Rfc5681CongestionControl.cc:57` (`TcpReno`, `TcpNewReno`,
+`DcTcp`) and in `TcpCubic.cc:165`; `TcpTahoe`, `TcpWestwood` and `TcpVegas` do not have it. RFC 5681 section 3.1 has
+no such limit; RFC 7661 (experimental) forbids the growth only in its non-validated phase; RFC 9438 section 5.8 says
+that CUBIC does not grow cwnd for a flow that the application limits.
+
+**The fault, shown.** `Rfc5681SlowStartApplicationLimited.test`: a sender that the application limits, in slow
+start; cwnd stays at 2000 bytes with the head code and grows with the preview.
+
+**The design (preview `76f396ab10`).** `bool cwndLimitedSlowStart`, `default(false)` in `Tcp.ned`, `true` in
+`LinuxTcp.ned`; `TcpCubic` keeps the limit with either value; `DcTcp` follows the parameter through the shared code;
+`LegacyTcp` sets nothing; five module tests that encode the limit set it to `true`; four new tests, a reviewer document
+and a release note in `doc/whatsnew/incompatible/`.
+
+- In the image of the CI (`runs/r15-preview*`, `evidence/runs/76f396ab10/`): 386 TCP module tests and 397 TCP protocol
+  tests pass, with the one expected failure; no fingerprint moves; 57 statistical tests move, mostly in the rows
+  `cwnd:vector:sum`, `cwnd:vector:endtime` and `cwnd:vector:stddev` (a sender that the application limits grows cwnd
+  but sends the same packets), and `nclients` `nclients2.ini` in 11841 of 541648 rows.
+
+**Design questions for gate A.** (1) The bool `cwndLimitedSlowStart` (recommended). (2) `TcpCubic` keeps the limit
+without the parameter (recommended). (3) `DcTcp` follows the parameter (recommended). (4) `LegacyTcp`: the same answer
+as question 3 of R14. (5) Two commits, as R14 (recommended). (6) Ask for the exact values of the re-record after the
+measurement of the second commit (recommended).
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
