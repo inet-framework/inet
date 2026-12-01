@@ -91,7 +91,7 @@ void TcpWestwood::processRexmitTimer(TcpEventCode& event)
 
     // RFC 6582 section 3.2, "Retransmit timeouts": "record the highest sequence number
     // transmitted in the variable recover", so that the duplicates of the go-back below
-    // start no fast retransmit (section 6). The fast retransmit of Westwood does not go
+    // start no fast retransmit (section 4). The fast retransmit of Westwood does not go
     // back, so it leaves recover as it is.
     state->recover = state->snd_max - 1;
 
@@ -226,7 +226,7 @@ void TcpWestwood::receivedDuplicateAck()
         recalculateBWE(cumul_ack);
     } // Closes if w_sendtime != nullptr
 
-    // RFC 6582 section 6: after a timeout, the go-back sends again segments that the
+    // RFC 6582 section 4: after a timeout, the go-back sends again segments that the
     // receiver can have, and their duplicates must start no fast retransmit and no fast
     // recovery. As in Rfc6582Recovery, the duplicates count only when the cumulative ACK
     // "covers more than recover" (section 3.2, step 2).

@@ -7,7 +7,7 @@ Included tests:
 
 ## Protocol requirement and current gap
 
-RFC 6582 section 6: after a retransmission timeout, the sender goes back and sends again segments that the receiver can already have. Their duplicate ACKs must not start a fast retransmit. The guard is the variable recover. The step "Retransmit timeouts" of section 3.2: "After a retransmit timeout, record the highest sequence number transmitted in the variable recover", and the third duplicate ACK starts a fast retransmit only when the cumulative ACK covers more than recover.
+RFC 6582 section 4: after a retransmission timeout, the sender goes back and sends again segments that the receiver can already have. Their duplicate ACKs must not start a fast retransmit. The guard is the variable recover. The step "Retransmit timeouts" of section 3.2: "After a retransmit timeout, record the highest sequence number transmitted in the variable recover", and the third duplicate ACK starts a fast retransmit only when the cumulative ACK covers more than recover.
 
 `TcpNewReno` has the guard (`Rfc6582Recovery::onRexmitTimeout()`), and `TcpTahoe` and `TcpWestwood` got it in R5. `TcpReno` and `DcTcp` without SACK use `Rfc5681Recovery`, which had none. So a fast retransmit in the go-back took ssthresh by equation (4) of RFC 5681 from a FlightSize that still held the data of before the timeout. cwnd jumped, and the go-back sent many retransmissions at once. RFC 5681 section 3.1 limits only the sequence numbers to `snd_una + cwnd`, so these retransmissions are no violation of RFC 5681; the fast retransmit itself is the fault.
 

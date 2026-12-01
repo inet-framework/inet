@@ -22,7 +22,7 @@ class INET_API Rfc5681Recovery : public ITcpRecovery
   protected:
     TcpClassicAlgorithmBaseStateVariables *state = nullptr;
     TcpConnection *conn = nullptr;
-    // the guard of RFC 6582 section 6 after a timeout, for TcpReno; TcpNewReno runs the
+    // the guard of RFC 6582 section 4 after a timeout, for TcpReno; TcpNewReno runs the
     // steps of RFC 5681 through this class too, and keeps recover itself
     bool recoverAfterTimeout = false;
 
@@ -37,7 +37,7 @@ class INET_API Rfc5681Recovery : public ITcpRecovery
 
     // RFC 5681 recovery keeps no scoreboard and runs no timer of its own, so
     // four scoreboard and timer hooks of ITcpRecovery do nothing here; a timeout
-    // sets recover (RFC 6582 section 6).
+    // sets recover (RFC 6582 section 4 and step 4 of section 3.2).
     virtual void segmentsAcked(uint32_t fromSeq, uint32_t toSeq) override {}
     virtual void dataSent(uint32_t fromSeq) override {}
     virtual void segmentRetransmitted(uint32_t fromSeq, uint32_t toSeq) override {}
