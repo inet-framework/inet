@@ -3,7 +3,7 @@
 # This script runs the build job of GitHub Actions Workflows.
 #
 # The following environment variables must be set when invoked:
-#    MODE                   - must be "debug" or "release"
+#    MODE                   - "debug", "release" or "coverage"
 #
 #    GITHUB_WORKSPACE       - this is provided by GitHub, most likely has
 #                             the value "/home/runner/work/inet/inet"
