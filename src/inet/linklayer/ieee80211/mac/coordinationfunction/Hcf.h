@@ -162,6 +162,9 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
             const MacAddress& peer, Tid tid, simtime_t budget, simtime_t start, Packet *precedingData);
     void commitPostBarData(const FrameSequenceContext *context, const Ptr<const Ieee80211BasicBlockAck>& response);
     simtime_t computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data);
+    std::unique_ptr<PreparedQosData> prepareBasicSizedData(queueing::IPacketQueue *queue, bool allowAggregation,
+            const Ptr<const Ieee80211DataHeader>& header, const std::function<bool(b)>& fits,
+            const std::function<bool(Packet *)>& eligible);
     void prepareBasicOpeningData(const FrameSequenceContext *context);
     Packet *commitBasicOpeningData(const FrameSequenceContext *context, bool receivedCts);
     simtime_t leaveBasicFeedbackAirtime(const FrameSequenceContext *context, Packet *candidate,

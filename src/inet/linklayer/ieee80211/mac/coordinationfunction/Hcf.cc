@@ -1070,11 +1070,37 @@ simtime_t Hcf::computeBasicOpeningDataBudget(const FrameSequenceContext *context
         singleProtectionMechanism->computeDurationField(rts, ctsMode->getDuration(LENGTH_CTS), SIMTIME_ZERO, false);
 }
 
-void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
+std::unique_ptr<PreparedQosData> Hcf::prepareBasicSizedData(queueing::IPacketQueue *queue, bool allowAggregation,
+        const Ptr<const Ieee80211DataHeader>& header, const std::function<bool(b)>& fits,
+        const std::function<bool(Packet *)>& eligible)
 {
     auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
     auto preparation = check_and_cast<IBasicBlockAckDataPreparation *>(service);
     auto ackPreview = check_and_cast<const IBasicBlockAckDataPreview *>(originatorAckPolicy);
+    if (ackPreview->supportsBlockAckPolicyLengthPreview()) {
+        auto fitsByLength = [&](b length) {
+            return ackPreview->isBlockAckPolicyEligibleFrame(length, header) && fits(length);
+        };
+        return preparation->prepareFrame(queue, allowAggregation, fitsByLength);
+    }
+
+    // A derived policy may use packet contents in its original eligibility method.
+    // Only the materialized candidate can be checked against that virtual method.
+    auto candidate = preparation->prepareFrame(queue, allowAggregation, fits);
+    while (candidate && candidate->aggregate && !eligible(candidate->packet.get())) {
+        auto rejectedLength = candidate->packet->getDataLength();
+        auto shorterPrefixFits = [&](b length) { return length < rejectedLength && fits(length); };
+        candidate = preparation->prepareFrame(queue, allowAggregation, shorterPrefixFits);
+        if (candidate && candidate->aggregate && candidate->packet->getDataLength() >= rejectedLength)
+            return service->prepareFrame(queue, false);
+    }
+    return candidate;
+}
+
+void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
+{
+    auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+    auto preparation = check_and_cast<IBasicBlockAckDataPreparation *>(service);
     auto frames = context->getInProgressFrames();
     auto candidate = frames->peekFrameToTransmit();
     if (!service->hasAMsduAggregation() || !candidate || frames->containsFrame(candidate))
@@ -1102,10 +1128,13 @@ void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
     auto budget = computeBasicOpeningDataBudget(context, header);
     auto minimum = mode->getDuration(candidate->getDataLength());
     budget = leaveBasicFeedbackAirtime(context, candidate, budget, minimum, simTime() + minimum, nullptr);
-    auto fits = [ackPreview, header, mode, budget](b length) {
-        return ackPreview->isBlockAckPolicyEligibleFrame(length, header) && mode->getDuration(length) <= budget;
+    auto fits = [mode, budget](b length) {
+        return mode->getDuration(length) <= budget;
     };
-    auto preview = preparation->prepareFrame(queue, true, fits);
+    auto eligible = [&](Packet *packet) {
+        return originatorAckPolicy->isBlockAckPolicyEligibleFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
+    };
+    auto preview = prepareBasicSizedData(queue, true, header, fits, eligible);
     if (!preview)
         return;
     if (preview->aggregate) {
@@ -1148,15 +1177,16 @@ Packet *Hcf::commitBasicOpeningData(const FrameSequenceContext *context, bool re
         auto cts = check_and_cast<IReceiveStep *>(context->getLastStep())->getReceivedFrame()->peekAtFront<Ieee80211CtsFrame>();
         budget = std::min(budget, cts->getDurationField() - ifs);
     }
-    auto ackPreview = check_and_cast<const IBasicBlockAckDataPreview *>(originatorAckPolicy);
     auto fits = [&](b length) {
-        return length <= opening->packet->getDataLength() && mode->getDuration(length) <= budget &&
-            ackPreview->isBlockAckPolicyEligibleFrame(length, header);
+        return length <= opening->packet->getDataLength() && mode->getDuration(length) <= budget;
     };
     auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
     auto preparation = check_and_cast<IBasicBlockAckDataPreparation *>(service);
     // A failed RTS has no transmitted aggregate. Charge its first MSDU and leave the remaining sources queued.
-    auto selected = preparation->prepareFrame(opening->queue, receivedCts && opening->aggregate, fits);
+    auto eligible = [&](Packet *packet) {
+        return originatorAckPolicy->isBlockAckPolicyEligibleFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
+    };
+    auto selected = prepareBasicSizedData(opening->queue, receivedCts && opening->aggregate, header, fits, eligible);
     if (selected && selected->aggregate && !service->isPreparationValid(*selected, simTime() + ifs))
         selected = service->prepareFrame(opening->queue, false);
     if (!selected || selected->sourceIds.front() != candidateId || !service->isPreparationValid(*selected, simTime() + ifs))
@@ -2326,11 +2356,15 @@ simtime_t Hcf::reserveBasicDataContinuation(const FrameSequenceContext *context,
             auto minimum = encodeDuration(modeSet->getSifsTime() + airtime, false);
             budget = leaveBasicFeedbackAirtime(context, candidate, budget, minimum, start + airtime, precedingData);
         }
-        auto fits = [this, ackPreview, data, mode, budget](b length) {
-            return ackPreview->isBlockAckPolicyEligibleFrame(length, data) &&
-                encodeDuration(modeSet->getSifsTime() + mode->getDuration(length), false) <= budget;
+        auto fits = [this, mode, budget](b length) {
+            return encodeDuration(modeSet->getSifsTime() + mode->getDuration(length), false) <= budget;
         };
-        preview = preparation->prepareFrame(edca->getChannelOwner()->getPendingQueue(), true, fits);
+        auto eligible = [&](Packet *packet) {
+            auto first = preparation->previewBasicFirstMpdu(packet);
+            auto candidatePacket = first ? first.get() : packet;
+            return originatorAckPolicy->isBlockAckPolicyEligibleFrame(candidatePacket, candidatePacket->peekAtFront<Ieee80211DataHeader>());
+        };
+        preview = prepareBasicSizedData(edca->getChannelOwner()->getPendingQueue(), true, data, fits, eligible);
         if (!preview || preview->sourceIds.front() != candidateId || !service->isPreparationValid(*preview, start))
             return SIMTIME_ZERO;
         firstFragment = preparation->previewBasicFirstMpdu(preview->packet.get());
