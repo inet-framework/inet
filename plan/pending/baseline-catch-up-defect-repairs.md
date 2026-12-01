@@ -2578,6 +2578,14 @@ the five recommended answers ("I approve R21"): the class `fix`; the second retr
 get the corrections above; and the commit has no `Statistical-Baseline:` trailer, because no stored result moves.
 The commit is C26.
 
+**The gates (2026-12-01)**, in the image of the CI at C26 `808070c7f8`, on top of C25 of R22 (no re-record, so no
+attribution run):
+
+- All release fingerprints (`runs/r21-gate/`): 1846 PASS and 1 expected ERROR.
+- The TCP module tests (`runs/r21-gate-module/`): 387 PASS. The TCP protocol tests, debug (`runs/r21-gate-protocol/`):
+  399 PASS, the tests of R20, R21 and R22 among them, and the one expected failure.
+- All statistical tests (`evidence/runs/808070c7f8/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
