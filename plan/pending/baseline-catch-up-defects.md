@@ -355,7 +355,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-6: `calculateSsthreshForRto()` repeats the formula of `calculateSsthresh()`
 
-- **State (2026-12-01):** repaired by `e7ef08505d` on the branch `topic/baseline-catch-up-defect-repairs` (change R20
+- **State (2026-12-01):** repaired by `5be047aed2`, on master on 2026-12-01 through the pull request #1546 (change R20
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
   `Rfc5681TimeoutThresholdSmss.test`, `Rfc5681FastRetransmitThresholdSmss.test` and
   `Rfc5681FastRetransmitThresholdSmssReno.test`. Both floors call `calculateSsthresh()`. It moves 8 fingerprint runs
@@ -411,7 +411,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-9: `Rfc6675Recovery` tests `isLost(snd_una + 1)`
 
-- **State (2026-12-01):** repaired by `808070c7f8` on the branch `topic/baseline-catch-up-defect-repairs` (change R21
+- **State (2026-12-01):** repaired by `1d91b3d965`, on master on 2026-12-01 through the pull request #1546 (change R21
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol test
   `Rfc6675RecoveryStepTwoAtSndUna.test`. It moves no stored result. BD-63 takes the reordering timer of RACK.
 - **Place:** [Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc),
@@ -1359,7 +1359,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-62: the ACK of a FIN that went alone ends a SACK recovery with a failed assertion
 
-- **State (2026-12-01):** repaired by `df42037931` on the branch `topic/baseline-catch-up-defect-repairs` (change R22
+- **State (2026-12-01):** repaired by `67e0ec8fed`, on master on 2026-12-01 through the pull request #1546 (change R22
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol test
   `Rfc6675FinAckedInRecovery.test`; found by the preparation of change R20 and added by the maintainer at its gate A.
   It moves no stored result.
