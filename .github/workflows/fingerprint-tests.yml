@@ -468,7 +468,9 @@ jobs:
           fi
           echo "::group::Running fingerprint tests"
           set +e
-          opp_run_fingerprint_tests "${args[@]}"
+          # with INFO lines and an output without a buffer, the log shows when each phase before the first test (the
+          # builds, the collection of the tests, the selection) starts and ends
+          PYTHONUNBUFFERED=1 opp_run_fingerprint_tests "${args[@]}" -l INFO
           status=$?
           set -e
           echo "::endgroup::"
