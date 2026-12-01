@@ -2591,6 +2591,67 @@ attribution run):
 **Gate B** approved by the maintainer on 2026-12-01, with the landing in the pull request #1546 together with R20 and
 R22 ("yes, I approve"). The repair commit of BD-9 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
+#### R19: the deprecated alias parameters go (BD-34), prepared 2026-12-01
+
+A background agent prepared R19 in the worktree `inet-cpp-r19` (report `runs/r19/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is two commits on the branch `preview/r19`, on top of
+`516e8adce9`: `8b185d759b` (the uses, 70 files) and `ad194ca4c7` (the removal, 14 files). `check-pull-request.sh`
+passes on them, `check-classification.sh` among its gates.
+
+**What the old names do** (`TcpConnection::configureStateVariables()` on the head):
+
+| Setting | Effect |
+| --- | --- |
+| `increasedIWEnabled = false`, `ecnWillingness = false` | nothing |
+| `increasedIWEnabled = true` | `initialWindow` "rfc2001" or "rfc3390" becomes "rfc3390"; "rfc6928" is an error. So nothing for `Tcp` (default "rfc3390"), a real change for `LegacyTcp` (default "rfc2001"), an error for `LinuxTcp` |
+| `ecnWillingness = true` | `tcpEcnMode` "off" or "passive" becomes "rfc3168"; another mode is an error |
+
+**The uses** (111 lines in 82 files): 39 module tests (`LegacyTcp`) get `initialWindow = "rfc3390"` for
+`increasedIWEnabled = true`; 10 module tests and the examples `redmarker` and `dctcp` get `tcpEcnMode = "rfc3168"` for
+`ecnWillingness = true`; a line that sets `false` goes, in 13 module tests and 6 example ini files; the users guide,
+the developers guide and the comments of `Tcp.ned` name `initialWindow`. The module test `tcp_iw_4` and the six
+protocol tests `TcpIncreasedIWEnabled{Off,On,Conflict}` and `TcpEcnWillingness{Off,On,Conflict}` test only the
+aliases, so the second commit deletes them with their rows of `parameters.md`; `TcpInitialWindowRfc3390` and
+`TcpTcpEcnModeRfc3168` keep the claims of the new values.
+
+**The removal**: the two parameters of `Tcp.ned`, their reads and their two errors in `TcpConnectionUtil.cc`, the state
+variable `increased_IW_enabled` and its line of the state dump. The state variable `ecnWillingness` stays: it is
+derived from `tcpEcnMode`. A new release note `doc/whatsnew/incompatible/tcp-increasediwenabled-ecnwillingness-removed.txt`
+says what to write in place of each line.
+
+**A correction of §5 (the risk for users).** The table of §5 says that an ini file that sets a removed parameter
+gets an error. It does not: OMNeT++ runs, and at the end it writes the warning "configuration entry had no effect"
+and exits with 0 (`unused-entry-check = warning`, the default). A user who misses the warning gets another result in
+silence: with `LegacyTcp` the initial window falls from 3 segments to 1, and with `ecnWillingness = true` the host no
+longer requests ECN. The release note names `unused-entry-check = error`.
+
+- Local tests of the agent, debug: the 62 changed module tests pass, and the 17 protocol tests of the initial window,
+  the initial cwnd, the initial ssthresh and `tcpEcnMode` pass.
+- No stored result may move. The stored fingerprint runs of the changed examples: `ber` (2), `dctcp` (2),
+  `netperfmeter` (4), `redmarker` (1), `tcpwindowscale` (2); no statistical test names these examples.
+- In the image of the CI, at `ad194ca4c7` (`runs/r19-preview*` of the folder of D10, `evidence/runs/ad194ca4c7/`):
+  1846 fingerprint runs pass and the one expected error, so no fingerprint moves; 386 TCP module tests pass (one less:
+  `tcp_iw_4` goes); 393 TCP protocol tests pass with the one expected failure (six less: the tests of the aliases go);
+  934 statistical tests pass and 11 skip.
+
+**Design questions for gate A.**
+
+1. *The risk.* Accept the warning of OMNeT++, the release note, and the correction of §5 (recommended); or also set
+   `unused-entry-check = error` in the ini files of INET, a wider policy; or keep a parameter that only throws an
+   error, which D-120 does not allow.
+2. *A line that sets `false`.* It goes, because it does nothing (recommended).
+3. *The tests of the aliases.* `tcp_iw_4` and the six protocol tests go (recommended).
+4. *`tcp_iw_2`.* It stays: a module test of `initialWindow = "rfc3390"` at `LegacyTcp` (recommended).
+5. *The first commit.* One commit for the tests, the examples and the guides, one mechanical change of one idea
+   (recommended; `check-classification.sh` accepts it).
+6. *The state variable `ecnWillingness`.* It stays (recommended); a rename is not in scope.
+7. *The release notes.* The new note in `incompatible/`, and the old note of the defaults now says that the parameters
+   are removed (recommended).
+
+**Commits** (with the recommended answers): `tests: change: the tests and examples use initialWindow and tcpEcnMode`
+(no result moves) and `tcp: remove: the parameters increasedIWEnabled and ecnWillingness` (BD-34), with the
+obligations `test whatsnew migration`.
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
