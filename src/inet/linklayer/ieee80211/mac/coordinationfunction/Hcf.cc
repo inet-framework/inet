@@ -1644,11 +1644,8 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
     if (auto ackFrame = dynamicPtrCast<const Ieee80211AckFrame>(header)) {
         if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(lastTransmittedHeader)) {
             if (dataAndMgmtRateControl) {
-                int retryCount;
-                if (dataHeader->getRetry())
-                    retryCount = edcaf->getRecoveryProcedure()->getRetryCount(lastTransmittedPacket, dataHeader);
-                else
-                    retryCount = 0;
+                int retryCount = dataHeader->getRetry() ?
+                    edcaf->getRecoveryProcedure()->getRetryCountOrZero(lastTransmittedPacket, dataHeader) : 0;
                 dataAndMgmtRateControl->frameTransmitted(lastTransmittedPacket, retryCount, true, false);
             }
             edcaf->getRecoveryProcedure()->ackFrameReceived(lastTransmittedPacket, dataHeader);
@@ -1691,6 +1688,8 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
         EV_TRACE << "It has acknowledged the following frames:" << std::endl;
         for (auto it : ackedSeqAndFragNums)
             EV_TRACE << "   sequenceNumber = " << it.second.second.getSequenceNumber() << ", fragmentNumber = " << (int)it.second.second.getFragmentNumber() << std::endl;
+        for (const auto& id : ackedSeqAndFragNums)
+            edcaf->getRecoveryProcedure()->clearRetryCounters(id);
         edcaf->getInProgressFrames()->dropFrames(ackedSeqAndFragNums);
         advanceOriginatorWindows();
         edcaf->getAckHandler()->dropFrames(ackedSeqAndFragNums);

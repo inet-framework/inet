@@ -1,0 +1,3 @@
+Basic Block Ack retires retry state for acknowledged data
+
+Acknowledged MPDUs clear their recorded RTS and DATA retry counts. A Basic retry that falls back to Normal Ack can complete with rate control enabled even when no Normal Ack failure was counted.
