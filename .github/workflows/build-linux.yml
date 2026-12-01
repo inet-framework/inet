@@ -1,5 +1,10 @@
 name: "Build: Linux"
 
+# The Linux build of debug and release mode, for a pull request and for a push to master that changes src. A push to
+# master also builds coverage mode. Only a run on master saves the ccache of each mode, which the test jobs of the pull
+# requests and of the groups of the merge queue restore; the coverage jobs of a group write the records of the test
+# maps (TR-CI-FULL-RUN of doc/project/rule/testing.md).
+
 on:
   push:
     branches:
@@ -19,7 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        mode: ["debug", "release"]
+        # the coverage ccache only for master: a pull request saves no cache
+        mode: ${{ fromJSON(github.event_name == 'push' && '["debug", "release", "coverage"]' || '["debug", "release"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,6 +55,11 @@ jobs:
             make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev \
             libopenscenegraph-dev python3
+          if [ "$MODE" = coverage ]; then
+            # the profile runtime of the compiler and the LLVM tools of its version
+            llvm_version=$(clang -dumpversion | cut -d. -f1)
+            sudo apt -o Acquire::Retries=10 install -y --no-install-recommends libclang-rt-$llvm_version-dev llvm-$llvm_version
+          fi
           echo "::endgroup::"
 
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
