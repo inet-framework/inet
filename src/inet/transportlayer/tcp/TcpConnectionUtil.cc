@@ -1162,9 +1162,6 @@ void TcpConnection::configureStateVariables()
     state->softIcmpErrorsAbortSetup = tcpMain->par("softIcmpErrorsAbortSetup");
     state->icmpSequenceCheck = tcpMain->par("icmpSequenceCheck");
     state->limited_transmit_enabled = tcpMain->par("limitedTransmitEnabled"); // Limited Transmit algorithm (RFC 3042) enabled/disabled
-    state->increased_IW_enabled = tcpMain->par("increasedIWEnabled"); // Increased Initial Window (RFC 3390) enabled/disabled
-    // initialWindow; the deprecated increasedIWEnabled selects RFC 3390, and only the
-    // other increased window, RFC 6928, conflicts with it
     const char *initialWindow = tcpMain->par("initialWindow");
     if (!strcmp(initialWindow, "rfc6928"))
         state->init_cwnd_mode = 2;
@@ -1172,11 +1169,6 @@ void TcpConnection::configureStateVariables()
         state->init_cwnd_mode = 1;
     else
         state->init_cwnd_mode = 0;
-    if (state->increased_IW_enabled) {
-        if (state->init_cwnd_mode == 2)
-            throw cRuntimeError("Tcp: set either the deprecated increasedIWEnabled or initialWindow = \"rfc6928\", not both");
-        state->init_cwnd_mode = 1;
-    }
     int initialCwnd = tcpMain->par("initialCwnd");
     if (initialCwnd < 0)
         throw cRuntimeError("initialCwnd must be 0 or more, but it is %d", initialCwnd);
@@ -1194,14 +1186,7 @@ void TcpConnection::configureStateVariables()
     state->advertisedMss = state->snd_mss; // our own receive limit; stays when snd_mss falls to the MSS of the peer
     state->ts_support = tcpMain->par("timestampSupport"); // if set, this means that current host supports TS (RFC 7323 section 3)
     const char *tcpEcnMode = tcpMain->par("tcpEcnMode");
-    if (tcpMain->par("ecnWillingness").boolValue()) {
-        // the deprecated parameter replaces a mode that requests no ECN: "off" and the
-        // default, "passive"
-        if (strcmp(tcpEcnMode, "off") != 0 && strcmp(tcpEcnMode, "passive") != 0)
-            throw cRuntimeError("Set the deprecated ecnWillingness or tcpEcnMode, not both");
-        state->ecnMode = TCP_ECN_MODE_RFC3168;
-    }
-    else if (!strcmp(tcpEcnMode, "passive"))
+    if (!strcmp(tcpEcnMode, "passive"))
         state->ecnMode = TCP_ECN_MODE_PASSIVE;
     else if (!strcmp(tcpEcnMode, "rfc3168"))
         state->ecnMode = TCP_ECN_MODE_RFC3168;
