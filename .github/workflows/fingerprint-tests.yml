@@ -39,10 +39,12 @@ permissions:
 # cancels a run that waits. The update run of the newer push selects the changes from the commit of
 # its map, so it also tests the changes of the cancelled run, and the head of master always gets its
 # run, which `Master green` reads. A new commit of a pull request stops the old run of the pull
-# request, whose result does not count any more.
+# request, whose result does not count any more. The branch of a group of the merge queue names the
+# pull request and the base commit, so a new group with the same name (the pull request left the
+# queue and came back on the same base) stops the run of the old group, which the queue removed.
 concurrency:
   group: fingerprint-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   changes:
