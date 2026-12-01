@@ -91,9 +91,16 @@ found on master.
 | R20 | BD-6 | TCP: the lower limit of the ssthresh after a timeout uses `snd_mss` | new (`b2313324ef`) | yes: 1 line; it moves 6 fingerprint runs | `TcpClassicAlgorithmBase.h:66` |
 | R21 | BD-9 | TCP: step (2) of RFC 6675 tests `isLost(snd_una + 1)` | new (`d6da042a42`) | yes: 1 line; it moves 1 fingerprint run | `Rfc6675Recovery.cc:332` |
 | R22 | BD-62 | TCP: the end of a SACK recovery at the ACK of a FIN that went alone fails an assertion | older | yes: delete 1 line | `Rfc6675Recovery.cc:69` |
+| R23 | BD-64 | TCP: `TcpCubic` grows cwnd in congestion avoidance for a flow that the application limits | new (`f7ff78102b` gated only slow start) | yes: the gate of slow start in `congestionAvoidance()` | `TcpCubic.cc:175` |
+| R24 | BD-65 | TCP: the congestion avoidance of `TcpReno`, `TcpNewReno` and `DcTcp` grows a window that the sender does not use | older | no: the default, as for R15 | `Rfc5681CongestionControl.cc` |
+| R25 | BD-66 | TCP: `cwndLimitedSlowStart` does not reach `TcpTahoe`, `TcpWestwood` and `TcpVegas` | older | yes: the same gate | `TcpTahoe.cc`, `TcpWestwood.cc`, `TcpVegas.cc` |
+| R26 | BD-67 | TCP: `LegacyTcp` does not hold the defaults of INET 4.7 that its header names | new | no: its role | `LegacyTcp.ned` |
+| R27 | BD-68 | TCP: R5 and R9 cite RFC 6582 section 6 for the guard of section 4 | new | yes: text only | comments, tests, documents |
+| R28 | BD-69 | TCP: the first `ssthresh` sample is the "infinite" 4294967295 | new (R16) | no: what to record | `TcpAlgorithmBase.cc`, `TcpClassicAlgorithmBase.cc` |
 
 R20 and R21 were part of R1 until the revision of 2026-11-24 (§6.3, R1). R22 came at gate A of R20 on 2026-12-01
-(§6.3, R20).
+(§6.3, R20). R23 to R28 came from the review of the direction on 2026-12-01 (§6.4): the maintainer said "yes, we
+should do them".
 
 The entries of R2, R6, R8, R9, R14 and R15 are not easy. They are in scope because they are new since v4.7.0.
 
@@ -418,7 +425,21 @@ No sealed file changes. No consumer outside INET changes.
   `Rfc6675FinAckedInRecovery.test`, which fails in a debug build before the repair. Baselines: none is expected to move;
   the image of the CI checks it.
   - `tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion`.
-- [ ] **Step 23. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
+- [ ] **Step 23. R23: the congestion avoidance of `TcpCubic` for a flow that the application limits (BD-64).** RFC 9438
+  section 5.8: "CUBIC does not increase the congestion window if a flow is application limited". Test: a sender that
+  the application limits, in congestion avoidance, keeps cwnd. Baselines: the runs of `TcpCubic` and of `LinuxTcp`.
+- [ ] **Step 24. R24: the congestion avoidance of the Reno family and a window that the sender does not use (BD-65).**
+  The default and the parameter follow the decision of R15. Test: a sender that the receive window limits, in
+  congestion avoidance, for each value. Baselines: the runs of `Tcp` with such senders.
+- [ ] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Test: the slow start
+  of each with a sender that the application limits. Baselines: the runs of these algorithms.
+- [ ] **Step 26. R26: the role of `LegacyTcp` (BD-67).** The maintainer chooses: the defaults of INET 4.7, or the old
+  value of each changed default; the header of `LegacyTcp.ned` says it. Baselines: the module tests, which select it.
+- [ ] **Step 27. R27: the citation of RFC 6582 (BD-68).** Section 4 and step 4 of section 3.2 in place of section 6, in
+  the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
+- [ ] **Step 28. R28: the first `ssthresh` sample (BD-69).** What a connection records while ssthresh is the
+  "infinite" initial value. Baselines: the 85 statistical tests of R16.
+- [ ] **Step 29. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
   `plan/done/`.
   - **C(last): `plan: location: move the plan of the defect repairs of the baseline catch-up to done`.**
 
