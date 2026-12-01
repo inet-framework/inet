@@ -2433,6 +2433,66 @@ A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin,
 - **The proposed test.** `Rfc6675FinAckedInRecovery.test`: it fails on master in a debug run and passes with the repair.
 - **Decided at gate A of R20 (2026-12-01).** The fault is the new entry BD-62, and the change R22 (step 22 of §6.2)
   repairs it with `repair-stepA.diff` and the test `Rfc6675FinAckedInRecovery.test`.
+- **The preview of R22** is the commit `0d072ca464` on the branch `preview/r22`, on top of C24: the repair, the test,
+  the reviewer document `tests/protocol/tcp/fin-acked-in-sack-recovery.md` and the release note
+  `doc/whatsnew/fixes/tcp-fin-acked-in-sack-recovery.txt`. No stored result is expected to move; the image of the CI
+  checks it. Gate A of R22 asks for the approval of this diff.
+
+#### R21: step (2) of RFC 6675 tests `IsLost(HighACK + 1)` at SND.UNA (BD-9), prepared 2026-12-01
+
+A background agent prepared R21 in the worktree `inet-cpp-r21` (report `runs/r21/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is the commit `91e57b1250` on the branch `preview/r21`, on top
+of C24.
+
+**Re-check.** The place holds: `Rfc6675Recovery.cc:337` (line 332 before R17), `receivedDuplicateAck()`, step (2),
+`isLost(state->snd_una + 1)`. RFC 6675 section 2 defines HighACK as the highest byte that is cumulatively acknowledged,
+so HighACK + 1 is SND.UNA. No other call of `isLost()` (`setPipe()` rule (a), `nextSeg()` rule (1.a)), no code of
+`TcpSackRexmitQueue` and no code of RACK has the same shift.
+
+**A correction of BD-9 and of step 21.** BD-9 says that the results are the same, because the segment at SND.UNA is
+never SACKed. That holds only for the loss detection by DupThresh, which counts the SACKed bytes above a byte. With
+RACK, the default, `isLost(x)` is the lost mark of the segment that holds `x`. When the segment at SND.UNA is 1 byte
+long, SND.UNA + 1 is a byte of the next segment, so the two calls answer differently when RACK marked the segment at
+SND.UNA and not the next one. Step 21 says that the first attempt moved run 0 of `shutdownrestart` `TCP`. That was
+true before R18: with the ini file of before R18, at 6.094179 s, `cli[0]` conn-9 has a keystroke of 1 byte at SND.UNA
+that RACK marks lost, and a probe of 5 bytes above it is SACKed. Today the recovery starts one event later, from the
+reordering timer of RACK; with the repair it starts at the ACK. Since R18 the run draws other values and does not
+reach the case.
+
+**The fault, shown.** `Rfc6675RecoveryStepTwoAtSndUna.test`: host A (no timestamps, Nagle on) sends 1 byte, a
+full-sized segment and 500 bytes that Nagle holds; the relay removes the byte once. At the first duplicate ACK RACK
+marks the byte lost, and DupThresh is not reached, so step (2) decides. The first data segment of host A after that
+ACK must be the retransmission of the byte. Before the repair the test fails at 0.25618304 s: the Limited Transmit
+sends the held bytes first. With the repair it passes.
+
+**The design (preview `91e57b1250`).** `isLost(state->snd_una)`, with a comment that cites RFC 6675 section 5 step
+(2) and says why SND.UNA + 1 is wrong. One line; also the test, the reviewer document
+`tests/protocol/tcp/sack-recovery-step-two-at-snd-una.md` and the release note
+`doc/whatsnew/fixes/tcp-sack-recovery-step-two-at-snd-una.txt`.
+
+- Local tests, debug: `tcp/rfc/` 52 of 53 pass (the one expected failure), `tcp/parameter/` 342 pass, 376 of 386 TCP
+  module tests pass (the ten that print an extra `Network hash` line on this machine).
+- No stored result is expected to move: a build that writes a line where the two calls differ ran 1645 of the 1847
+  stored fingerprint runs and the 111 stored statistical configurations with TCP, and no run reaches the case. The
+  image of the CI measures the preview.
+
+**A finding of R21.** In the case of the old run 0, the repair sends the retransmission at the ACK, and the reordering
+timer of RACK, which the same ACK armed with no delay, then presumes that retransmission lost and sends it again at the
+same instant. No stored run reaches it, and the test of R21 does not reach it either.
+
+**Design questions for gate A.**
+
+1. *The class.* `fix` (recommended): the sender sends new data before the retransmission of a segment that RACK
+   marked lost, which is wrong today. The plan proposed `change`.
+2. *The finding.* A new entry, BD-63, repaired later (recommended); or a second change of the RACK code in R21.
+3. *The test.* One test with RACK (recommended); with DupThresh both calls answer the same, so a test there shows
+   nothing.
+4. *The entry.* BD-9 and step 21 get the corrections above (recommended).
+5. *The baselines.* If the image of the CI moves a result, ask for the exact values (recommended); else the commit has
+   no `Statistical-Baseline:` trailer.
+
+**Commit** (with the recommended answers): `tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`
+(BD-9), with the obligations `test whatsnew`.
 
 ## 7. Verification
 
