@@ -304,6 +304,35 @@ the merge queue, then the merge queue in INET.
   stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files). The
   badges of the README then need a new source: a badge of a workflow shows its last run on
   `master`, which would stay the last full run after a push.
+- [ ] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
+  merge queue when the group is gone. The Actions event `merge_group` has only `checks_requested`;
+  the event `destroyed` exists only as a webhook. On 2026-12-01 at 15:11 UTC, the new group of #1502
+  had 11 runs, and none of them had a runner: the 20 jobs of the limit were 19 jobs of three groups
+  that were gone and one map job of `master`. The three groups were the group of #1547 (out of the
+  queue at 14:55 with `failed_checks`), the group of #1511 (removed by hand at 15:09) and the first
+  group of #1502 (made at 15:09:43, removed by hand at 15:09:48). On the request of the user, 18 runs
+  of these groups were cancelled by hand (2 had ended). The first entry of #1502 had left the queue
+  at 14:02 with `checks_timed_out` (the limit is 120 min), and the wait for a runner counts in that
+  limit. The fingerprint run of the new
+  group of #1502 also waited as `pending`: its concurrency group is the branch, and the branch of a
+  group names only the pull request and the base, so the old group of #1502 on the same base had the
+  same group, and `cancel-in-progress` was true only for a pull request. The repair:
+  - The new workflow `Check: merge queue runs` starts when a group starts (`merge_group`) and when a
+    pull request leaves the queue (`pull_request_target`, `dequeued`). Its script cancels a run of
+    `merge_group` only when GitHub made it before this run, its commit is not the commit of the new
+    group, the branch of its group is gone or points to another commit, and its commit is not in
+    `master`. A read of the queue through GraphQL is not necessary: GitHub deletes the branch of a
+    group that is gone (checked on 2026-12-01: the branches of the three groups above were gone or
+    pointed to the new group), and the check of the branch needs only `contents: read`. A landing
+    removes its pull request with the reason `merged` (#1533, #1542, #1543); that event starts no
+    job, and the runs of a group that landed stay, because they can still run their job `Test
+    map`. The job of this workflow also waits for a runner, so it frees the runners only when it
+    gets one, but each cancelled run frees all its jobs.
+  - The fingerprint workflow cancels the run of the old group with the same branch at once (no
+    runner is necessary for a cancel by concurrency).
+  - Not chosen: one concurrency group for all runs of the groups with `cancel-in-progress`. A new
+    group also starts after a landing, so it would cancel the job `Test map` of the group that
+    landed, and it would be wrong with `max_entries_to_build` above 1.
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5). The
   prototype is on the branch `topic/ci-image-prototype` (pushed on 2026-11-30): the Containerfile
   `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
@@ -521,6 +550,22 @@ the landing is their check on GitHub.
 
 A doc-only group still runs the six opp kinds in full, because they have no job `changes` yet;
 step 8A gives them one.
+
+### Step 6C
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-6C-1** `plan: change: the runs of the groups that are gone stop`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-6C-2** `build: add: a workflow cancels the runs of the groups that left the merge queue`.
+  Purpose: the runs of a group that is gone free their runners for the current group. Files:
+  `check-merge-queue-runs.yml`, `_scripts/github/cancel-old-group-runs.py`. Check: a harness with
+  a fake of GitHub (each reason to keep a run, a run to cancel, a cancel that fails, a dry run, a
+  list that fails) and with a stub of `gh` (404, another error, pages, the cancel call), and a dry
+  run against GitHub with the group of #1502 (it keeps all 8 unfinished runs).
+- **CT-6C-3** `build: fix: a new group of the same pull request cancels the fingerprint run of the
+  old group`. Purpose: the fingerprint run of the new group does not wait for the run of a group
+  that is gone. Files: `fingerprint-tests.yml`.
 
 ### Step 8A
 
