@@ -128,7 +128,7 @@ protocol in the INET framework.
 
 Several protocol features can be turned on/off with parameters like
 :par:`delayedAcksEnabled`, :par:`nagleEnabled`,
-:par:`limitedTransmitEnabled`, :par:`increasedIWEnabled`,
+:par:`limitedTransmitEnabled`, :par:`initialWindow`,
 :par:`sackSupport`, :par:`windowScalingSupport`, or
 :par:`timestampSupport`.
 

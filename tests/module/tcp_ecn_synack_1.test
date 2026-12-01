@@ -17,7 +17,7 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 1000"
-*.srv_tcp.ecnWillingness = true
+*.srv_tcp.tcpEcnMode = "rfc3168"
 
 include ../../lib/defaults.ini
 

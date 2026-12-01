@@ -19,7 +19,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 1000; 1.0 12000"
 *.*_tcp.mss = 1000
-*.cli_tcp.increasedIWEnabled = true
+*.cli_tcp.initialWindow = "rfc3390"
 *.srv_tcp.advertisedWindow = 8000
 *.cli_tcp.pushSegmentsOnWriteBoundary = true
 

@@ -50,7 +50,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.mss = 1000
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.tcpAlgorithmClass = "TcpNewReno"
-*.*_tcp.ecnWillingness = true
+*.*_tcp.tcpEcnMode = "rfc3168"
 *.*_tcp.advertisedWindow = 20000
 
 %#--------------------------------------------------------------------------------------------------------------

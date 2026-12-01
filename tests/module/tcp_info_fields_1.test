@@ -63,7 +63,7 @@ cmdenv-log-prefix="[%c]: "
 
 # tcp settings -- the initial window of RFC 3390 sends four segments at once,
 # instead of ramping up from 1 MSS
-*.*_tcp.increasedIWEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
 *.*_tcp.mss = 1000
 *.*_tcp.advertisedWindow = 20000
 

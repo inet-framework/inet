@@ -18,7 +18,7 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 1072"
-*.cli_tcp.increasedIWEnabled = true # two segments at once
+*.cli_tcp.initialWindow = "rfc3390" # two segments at once
 *.srv_tcp.sendMssOption = false
 
 include ../../lib/defaults.ini

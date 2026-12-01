@@ -17,7 +17,7 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 3072; 2.0 100"
-*.cli_tcp.increasedIWEnabled = true # three full-sized segments at once
+*.cli_tcp.initialWindow = "rfc3390" # three full-sized segments at once
 *.srv_tcp.delayedAckTimeout = 100ms
 *.srv_tcp.delayedAckFrameCount = 3
 

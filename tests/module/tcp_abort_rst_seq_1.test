@@ -20,7 +20,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 3000"
 *.*_tcp.mss = 1000
-*.cli_tcp.increasedIWEnabled = true
+*.cli_tcp.initialWindow = "rfc3390"
 *.cli_app.tAbort=4.0015s
 *.tcptester.script="B2 delete; B3 delete"
 

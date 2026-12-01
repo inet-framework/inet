@@ -19,7 +19,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.corkScript="0.5 1; 1.1 0"
 *.cli_app.sendScript="1.0 1500"
 *.*_tcp.mss = 1000
-*.cli_tcp.increasedIWEnabled = true
+*.cli_tcp.initialWindow = "rfc3390"
 
 include ../../lib/defaults.ini
 

@@ -1,6 +1,6 @@
 %description:
-Tests the deprecated increasedIWEnabled alone: it selects initialWindow =
-"rfc3390", the upper bound of RFC 5681 section 3.1, min(4*SMSS, max(2*SMSS,
+Tests initialWindow = "rfc3390" at LegacyTcp, whose default is "rfc2001". The
+window is the upper bound of RFC 5681 section 3.1, min(4*SMSS, max(2*SMSS,
 4380)) = 4096 bytes with an SMSS of 1024. The client sends four segments before
 the first ACK arrives.
 
@@ -17,7 +17,7 @@ cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 5s
 *.cli_app.sendScript="1.0 20000"
-*.cli_tcp.increasedIWEnabled = true
+*.cli_tcp.initialWindow = "rfc3390"
 
 include ../../lib/defaults.ini
 
