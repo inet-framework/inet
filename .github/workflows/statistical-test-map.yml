@@ -247,7 +247,7 @@ jobs:
 
           # -m coverage replaces the release mode that inet.opp gives the statistical tests
           args=(--load $INET_ROOT -p inet -m coverage --no-build --split-count 2 --split-index $SPLIT
-                --test-map-records $RUNNER_TEMP/records)
+                --test-map-records $RUNNER_TEMP/records/test-map-records-$SPLIT)
           if [ "$RUN" = update ]; then
             args+=(--changes $CHANGES --test-map $RUNNER_TEMP/test-map --sample 0.05)
           fi
@@ -260,10 +260,10 @@ jobs:
           # the records give what the runs used, and not the verdicts, and some results differ in coverage mode
           echo "The statistical tests of split $SPLIT in coverage mode ended with the exit code $status; the verdict does not count." >> $GITHUB_STEP_SUMMARY
 
-          if [ "$SPLIT" = 0 ] && [ -d $RUNNER_TEMP/records ]; then
+          if [ "$SPLIT" = 0 ] && [ -d $RUNNER_TEMP/records/test-map-records-$SPLIT ]; then
             echo "::group::Making the build tables of the test map"
             # the build tables of this build go into the records, for the job Test map
-            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records -o $RUNNER_TEMP/map-of-split-0
+            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records/test-map-records-$SPLIT -o $RUNNER_TEMP/map-of-split-0
             echo "::endgroup::"
           fi
       - uses: actions/upload-artifact@v7
@@ -313,6 +313,9 @@ jobs:
         with:
           pattern: test-map-records-*
           path: ${{ runner.temp }}/records
+          # each artifact holds the folder test-map-records-<split>: with merge-multiple, one artifact and more artifacts
+          # give the same folders (without it, download-artifact extracts a single artifact into the path itself)
+          merge-multiple: true
       - name: Write the test map
         id: write
         run: |
