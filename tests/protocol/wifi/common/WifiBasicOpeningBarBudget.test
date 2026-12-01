@@ -105,6 +105,7 @@ Define_ProtocolTest(wifi_basic_continuation_bar_same_txop)
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = -1
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = ${limit} == 5.9ms ? 2500B : 10000B
+*.sta1.wlan[*].mac.hcf.basicBlockAckReqMaxDelay = ${limit} == 5.9ms ? 4ms : 20ms
 **.hcf.originatorAckPolicy.blockAckReqThreshold = ${limit} == 5.9ms ? 2 : 1
 sim-time-limit = 1.1s
 include ../../ini/_blockackLifecycle.ini

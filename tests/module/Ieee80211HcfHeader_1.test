@@ -168,6 +168,7 @@ constraint = ${policy} != "customNegotiated" || !${rts}
 **.wlan[*].mac.hcf.typename = "HeaderHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
+**.wlan[*].mac.hcf.basicBlockAckReqMaxDelay = 0s
 *.sender.wlan[0].mac.hcf.originatorAckPolicy.typename = ${policy} == "builtin" ? "OriginatorQosAckPolicy" : "HeaderAckPolicy"
 **.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = ${rts} ? 5 : 1
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
