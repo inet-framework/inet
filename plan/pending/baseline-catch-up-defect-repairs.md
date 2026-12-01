@@ -2742,6 +2742,24 @@ expires, so the handshake ends later and the later events move. `baseline_summar
 large (5; examples/inet 3, examples/manetrouting 1, showcases/visualizer 1)" and "statistical tests changed, large (1;
 examples/bgpv4 1)". The re-record waits for the approval of the maintainer.
 
+**The first difference of each moved run (2026-12-01).** The maintainer asked how sure the direction is. Each of the
+6 runs ran twice at C30 in the image of the CI, with `resendSynAckForRepeatedSyn` true (the behavior before C30) and
+false, with the log of the TCP modules only (`runs/r14-divergence/` of the folder of D10). In each run, the two logs
+are equal up to a SYN that arrives again in SYN_RCVD ("SYN with unacceptable seqNum in SYN_RCVD state received"):
+there the old run re-sends the SYN-ACK, and the new run sends `<SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>`.
+
+| Run | Repeated SYNs | The first one |
+| --- | --- | --- |
+| `bgpv4/BgpAndOspfv3` | 5 | 9.00000853 s, `rA3.tcp` |
+| `ipsec` `ipv6.ini` `TCPTraffic6` | 2 | 2.609049059484 s, `server.tcp` |
+| `tcpwindowscale` `WS_disabled`, `WS_enabled` | 1 each | 1.565 s, `server.tcp` |
+| `manetrouting/multiradio` `MultiRadio` | 1 | 2.000085501038 s, `mobileHost[15].tcp` |
+| `visualizer/canvas/styling` `Annotation` | 9 | 1.010353861167 s, `host2.tcp` |
+
+So each moved value has this one cause. The strength of the rule is another matter: RFC 9293 section 3.10.7.4 says
+that an unacceptable segment "should" get an ACK (lowercase), RFC 793 drew a SYN-ACK in its figures, and Linux
+re-sends the SYN-ACK on purpose; `~Tcp` takes the ACK because `Tcp.ned` puts the behavior of Linux behind a parameter.
+
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
 A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
