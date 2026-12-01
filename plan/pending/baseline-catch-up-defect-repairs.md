@@ -2480,6 +2480,11 @@ A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin,
   (`runs/r22-preview*` of the folder of D10, `evidence/runs/0d072ca464/`): 1846 fingerprint runs pass and the one
   expected error; 387 TCP module tests pass; 398 TCP protocol tests pass, the new test among them in debug, with the
   one expected failure; 934 statistical tests pass and 11 skip.
+- **The previews after the landing of R17.** The previews of R21 and R22 moved onto the rebased C24 `42962af605`:
+  `preview/r21` is `46099eadc7` and `preview/r22` is `750f9b10cb`, with the same files.
+- **Gate A of R22 (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the
+  design ("I approve R22"): the discard of `stepA()` goes, and the test, the reviewer document and the release note
+  come with it. R22 moves no stored result, so it needs no re-record. The commit is C25.
 
 #### R21: step (2) of RFC 6675 tests `IsLost(HighACK + 1)` at SND.UNA (BD-9), prepared 2026-12-01
 
