@@ -541,8 +541,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-17: `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK
 
 - **Place:** the processing of a SYN in SYN_RCVD of a passive open
-  ([TcpConnectionRcvSegment.cc](../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc)). From `e8c4285dcd`
-  (step 24).
+  ([TcpConnectionRcvSegment.cc](../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc), lines 202 to 239 on
+  2026-12-01). From `e8c4285dcd` (step 24).
 - **Fault:** `~Tcp` sends the SYN-ACK again for a SYN that arrives again, as Linux `tcp_check_req()` does. RFC 9293
   answers such an unacceptable segment with a plain ACK. This behavior has no parameter and is always on, against the
   rule of `Tcp.ned`.
