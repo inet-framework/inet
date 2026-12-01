@@ -336,7 +336,10 @@ void Rfc6675Recovery::receivedDuplicateAck()
             //     cumulative acknowledgment point, which is taken to indicate loss
             //     -- go to step (4).
             //"
-            if (isLost(state->snd_una + 1))
+            // RFC 6675 section 5 step (2): HighACK is the highest byte that is cumulatively
+            // acknowledged, so HighACK + 1 is SND.UNA. SND.UNA + 1 is a byte of the next segment
+            // when the segment at SND.UNA is 1 byte long, and RACK marks a segment as a whole.
+            if (isLost(state->snd_una))
                 step4();
             else {
                 //"
