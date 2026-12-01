@@ -1444,7 +1444,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-67: `LegacyTcp` does not hold the defaults of INET 4.7 that its header names
 
-- **State (2026-12-01):** in scope as change R26; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **State (2026-12-01):** repaired by `7021a050c3` on the branch `topic/baseline-catch-up-defect-repairs` (change R26):
+  the maintainer chose the old values of the changed defaults as the role of `LegacyTcp`, and its header says it.
 - **Place:** [LegacyTcp.ned](../../src/inet/transportlayer/tcp/LegacyTcp.ned).
 - **Fault:** its header says that it holds "the defaults that ~Tcp had before it took the defaults of the RFCs", and
   that each change of a default of `~Tcp` adds the old value. It inherits the SYN-ACK of R14 and the slow-start limit
@@ -1455,7 +1456,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-68: R5 and R9 cite RFC 6582 section 6 for the guard of section 4
 
-- **State (2026-12-01):** in scope as change R27; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **State (2026-12-01):** repaired by `d3e35c769f` on the branch `topic/baseline-catch-up-defect-repairs` (change R27):
+  15 citations in 11 files cite section 4.
 - **Place:** `TcpTahoe.cc:117`, `TcpWestwood.cc:229`, `Rfc5681Recovery.h:25,40`, `Rfc5681Recovery.cc:23,31,98`, the
   three `Rfc6582*.test` files, `tests/protocol/tcp/reno-no-fast-retransmit-after-timeout.md`,
   `tests/protocol/tcp/one-fast-retransmit-per-window.md` and the two release notes.
