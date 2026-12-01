@@ -116,8 +116,9 @@ Design, in three steps:
   workflow in `test_selection: ci_files` of `inet.opp`, so that a change of another workflow does
   not select all its tests (H6).
 
-Open: the paths of the fingerprint, statistical and chart workflows do not have `.nedfolders` and
-`.nedexclusions.default`, which change the NED types that a run can load.
+The paths of the fingerprint, statistical and chart workflows did not have `.nedfolders` and
+`.nedexclusions.default`, which change the NED types that a run can load. So these jobs passed a
+pull request or a group that changed only these files without a test. Step 10 adds them.
 
 ### 3.4 The tests that are always selected
 
@@ -167,20 +168,42 @@ environment. First a prototype on one job measures the pull time against the tim
 
 ### 3.6 The rest of the setup
 
-- The clone of the statistics baseline (0.9 min in each statistical job): measure a cache of the
-  clone, keyed by the baseline commit, against a partial clone.
-- The 1.5 min of opp_repl before the first test: the job selects two times (the step and the
-  run). The run takes the selection of the step.
-- The use of the cores (measured on 2026-11-30): each build runs `make -j $(nproc)` on the 4 vCPUs
-  of a runner, and opp_repl runs the tests in a pool of `cpu_count()` threads. In the test phase of
-  the 4 protocol splits of run 46414132512, the sum of the test times divided by the wall time is
-  3.28, 3.18, 3.07 and 3.23 of 4; for the smoke tests of the weekly run it is 3.97. The loss is the
-  tail: the tests run in folder order, so a few long tests run alone at the end.
-  - The longest tests first in each job: with the run times of the map (3.2), opp_repl starts the
-    tasks of a concurrent run in the order of decreasing weight, which leaves the short tests for
-    the tail.
-  - The packetdrill runner of inet-gpl builds with `make -C tests/packetdrill build` on one core in
-    each protocol split and in the suites job of the coverage run; it gets `-j $(nproc)`.
+The facts of 2026-12-01 come from 8 statistical and 10 chart jobs of pull requests, from the 4
+protocol splits of run 46538698085, and from local runs in the CI image on 4 cores.
+
+- The clone of the statistics baseline takes 52 to 64 s. A statistical job of a pull request
+  clones in the step "Select the tests", and each split of a group clones in its test step. From
+  this machine, a full clone gets 433 MiB in 42.5 s, and its checkout takes 2.4 s. A clone
+  without blobs takes 2.4 s, but its checkout then gets the 951 files in 97.9 s. A fetch of only
+  the baseline commit takes 55.7 s, because GitHub must make a new pack for it. The cache of the
+  repository holds 10.58 GB in 17 entries, which is more than its limit of 10 GB. So an entry of
+  434 MB for the clone pushes out ccache entries (3.1). The design: the clone stays a full
+  clone, but it starts in the background after the installation of opp_repl, and the step waits
+  for it before the first use. In the step "Select the tests", the clone runs during the
+  configuration of omnetpp and the compilation of `opp_nedtool`. In the test step, it runs during
+  the build of INET (38 to 54 s). The chart baseline takes 12 to 21 s, and the test step of the
+  chart job frees disk space before it clones the media repository. So the chart job does not
+  change.
+- The time before the first test: the step "Select the tests" selects in 1 to 2 s, so the second
+  selection in the run is not the cause. A statistical run starts its first test 82 to 117 s
+  after the start of its log group, also for 2 tests. A protocol split starts its first test 55
+  to 93 s after. In the CI image on 4 local cores, the same phases take 9 s for a protocol split
+  (the load of the project, two builds that do nothing, the collection of the tests). For a
+  statistical run, they take 22.5 s: two builds of 2.4 and 1.8 s, and 13.2 s for the collection
+  of the configs. The log of a job does not show these phases: opp_repl logs only warnings, and
+  Python buffers the output of the run, so the first line comes with the first result. The
+  design: each run command of the 9 workflows of the required checks logs at the INFO level, with
+  an output without a buffer (6 more lines in a protocol split). The next design follows from
+  these logs, for example `--no-build`, which the feature tests already use.
+- The use of the cores: with the order of the split ids of 4D, the protocol splits use 3.85 to 3.98
+  of 4 cores, and each split has a tail of 3 to 6 s. The statistical jobs have a tail of 9 to 14 s,
+  and they use 2.86 to 3.24 of 4 cores. Their loss is between the tests, not at the end. In the CI
+  image on 4 local cores with 4 workers, all 945 statistical tests use 3.99 of 4 cores (549 s, the
+  same results). For 119 tests, the thread and the process scheduler need the same time. So the loss
+  occurs only on a runner, where each test is 1.6 to 2.3 times slower. Open: a run by hand with
+  `--scheduler process` on a runner shows whether a worker waits for the Python lock outside its
+  task. The packetdrill runner only links one executable, in 0.2 s. So the longest tests first and
+  `-j $(nproc)` for the packetdrill runner save 14 s or less (3.9).
 
 ### 3.7 The full run in splits of equal time (the full run from 28 to 69 min to about 15 min)
 
@@ -265,6 +288,10 @@ pull request; the test showed that it is not necessary.
   run on our machines. They stay an option only for the nightly and weekly runs.
 - One build job for each mode and an artifact for the test jobs: with a warm ccache, the build
   takes 8 to 25 s, so an artifact of several hundred MB saves nothing.
+- A clone of the statistics baseline without blobs, a fetch of only its commit, or a cache of the
+  clone (3.6): the first two are slower than the full clone, and the cache is full.
+- The longest tests first in each job, and `-j $(nproc)` for the packetdrill runner (3.6): with
+  the split ids of 4D, the tail of a job is 3 to 14 s, and the runner links in 0.2 s.
 
 ## 4. Steps
 
@@ -334,7 +361,7 @@ the merge queue, then the merge queue in INET.
   stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files). The
   badges of the README then need a new source: a badge of a workflow shows its last run on
   `master`, which would stay the last full run after a push.
-- [ ] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
+- [x] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
   merge queue when the group is gone. The Actions event `merge_group` has only `checks_requested`;
   the event `destroyed` exists only as a webhook. On 2026-12-01 at 15:11 UTC, the new group of #1502
   had 11 runs, and none of them had a runner: the 20 jobs of the limit were 19 jobs of three groups
@@ -363,6 +390,7 @@ the merge queue, then the merge queue in INET.
   - Not chosen: one concurrency group for all runs of the groups with `cancel-in-progress`. A new
     group also starts after a landing, so it would cancel the job `Test map` of the group that
     landed, and it would be wrong with `max_entries_to_build` above 1.
+  Landed through the merge queue on 2026-12-01 as #1549 (dae62a7a72, 7b233c6e66 and e91b136d71).
 - [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5). The
   prototype is on the branch `topic/ci-image-prototype` (pushed on 2026-11-30): the Containerfile
   `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
@@ -404,7 +432,7 @@ the merge queue, then the merge queue in INET.
   landed on 2026-11-30 as dfe0c88989 to ec4ead1b0e. Its group changed the workflows, so it ran the
   opp kinds and the fingerprint tests in full: 19 min from the queue to the push, with the
   fingerprint tests (18.7 min) and the protocol tests (13.1 min) as the longest runs.
-- [ ] 8B. The full run of a group writes the maps of the five opp kinds with records (3.3). For
+- [x] 8B. The full run of a group writes the maps of the five opp kinds with records (3.3). For
   a group, the test jobs of the unit, module, queueing, protocol and packet tests run in coverage
   mode with `--test-map-records`, split 0 adds the build tables, and the new job `Test map` writes
   the artifact `test-map-<kind>`; it runs only after tests that passed and is not part of the
@@ -456,7 +484,7 @@ the merge queue, then the merge queue in INET.
   2026-12-02 as #1547 (ea64ad351d and a17f1f2593). Its first entry left the queue on 2026-12-01 at
   14:55, because apt could not download 5 packages in the queueing split (7A); the second entry
   came after #1549 and #1550.
-- [ ] 9. The always-selected tests and the log line (3.4). opp_repl a42b288 (on `main` and
+- [x] 9. The always-selected tests and the log line (3.4). opp_repl a42b288 (on `main` and
   `github_ci` since 2026-12-01): the runs of `%testprog` tests end normally, and rule N6 selects
   them for a NED change. Checked: the self tests of opp_repl (272), and the selection of the new
   code on a copy of the weekly map of 505449eb35 with these runs (the records are the same), against
@@ -470,8 +498,12 @@ the merge queue, then the merge queue in INET.
   line of the statistical and chart jobs, checked with the `run` text of the step and three
   selections (tests not known, some tests, all tests with an environment reason). The apt calls
   of the selection steps of 8C get the retry option of 7A.
-- [ ] 10. The baseline clone, the double selection, the longest tests first in each job, and
-  `-j $(nproc)` for the packetdrill runner (3.6).
+  Landed through the merge queue on 2026-12-02 as #1552 (d2551ba1cf, 42c56b44ad and 3fa3fd950f).
+- [ ] 10. The clone of the statistics baseline during the setup, and the phases of each run in
+  the log (3.6). Also the NED folder files in the paths of the fingerprint, statistical and chart
+  workflows (3.3). Checked locally in the CI image: the step "Select the tests" took 57 s instead
+  of 81 s on 4 cores and gave the same selection; the test step of a group cloned during the build
+  of INET and did not wait; the INFO level gives 6 to 11 more lines.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -728,3 +760,21 @@ the opp_repl branches `main` and `github_ci` since 2026-12-01.
 - **CT-9-3** `build: fix: the selection steps of the opp tests try each apt package more times`.
   Purpose: the 10 apt calls that 8C added get the retry option of 7A. Files: the five opp
   workflows. Check: no `sudo apt update` or `sudo apt install` without the option.
+
+### Step 10
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-10-1** `plan: change: the facts and the commits of step 10`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-10-2** `build: change: the statistical job clones its baseline during the setup`.
+  Purpose: about 1 min less in each statistical job that runs tests. Files:
+  `statistical-tests.yml`. Check: a local run of the step "Select the tests", the old and the new
+  text, in the CI image on 4 cores, and the test step of a group in a fresh workspace.
+- **CT-10-3** `build: change: the log of a test run shows its phases`. Purpose: the facts for the
+  time before the first test. Files: the 9 workflows of the required checks. Check: the local
+  protocol split with the INFO level in the CI image.
+- **CT-10-4** `build: fix: a change of the NED folders runs the fingerprint, statistical and chart
+  tests`. Purpose: a change of `.nedfolders` or `.nedexclusions.default` can change the result of
+  these tests, as of the opp kinds. Files: `fingerprint-tests.yml`, `statistical-tests.yml`,
+  `chart-tests.yml`. Check: the patterns of the step with these files, the old and the new text.
