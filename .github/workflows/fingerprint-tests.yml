@@ -74,7 +74,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/fingerprint|python|_scripts|bin)/'
-          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|Makefile|setenv)$'
+          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/fingerprint-tests\.yml$'
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             # the commit of a group of the merge queue: the files of the group since master. The compare API lists at most
