@@ -344,6 +344,19 @@ the merge queue, then the merge queue in INET.
   `ExternalProcess_2` and `ExternalProcess_3`). In the image, the first three fail, and
   `ExternalProcess_3` does not end, because its `ping` never stops; the packages `gawk`,
   `iputils-ping` and `psmisc` repair all four. No other command of the opp tests is missing.
+- [ ] 7A. More tries of apt for each package (3.5). On 2026-12-01, two groups of the merge queue
+  failed in the installation of the packages and not in a test, and each failed group removed its
+  pull request from the queue: the group of #1502 at 14:27 (a module split) and the group of #1547
+  at 14:52 (the queueing split). The runner (Ubuntu 26.04) has three mirrors in its list:
+  `us-west-2.ec2.archive.ubuntu.com`, `archive.ubuntu.com` and `security.ubuntu.com`. For each of 5
+  packages of `universe`, apt made 4 tries on these mirrors (the default of `Acquire::Retries` is
+  3), each try waited up to 30 s, and the installation failed after 8 min 11 s; the error names
+  `security.ubuntu.com` only because it is the last mirror. The repair: each `apt update` and
+  `apt install` of the workflows (65 calls in 15 workflows) gets `-o Acquire::Retries=10`, so apt
+  tries each package for a longer time before the job fails. Checked: the two commands in an
+  Ubuntu 26.04 container, and `apt-config` shows the value. The image of step 7 removes the
+  installation from most jobs. Commits: `plan: change: more tries of apt for each package` and
+  `build: change: apt tries each package more times`.
 - [x] 8A. The job `Paths that can change a result` in the six opp workflows (3.3): a group of the
   merge queue without such a path passes these kinds at once. On a push, these workflows and the
   fingerprint workflow skip the tests of a push without a relevant path and of a trivial landing,
