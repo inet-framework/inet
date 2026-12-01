@@ -62,8 +62,8 @@ class INET_API TcpClassicAlgorithmBase : public TcpAlgorithmBase
      */
     virtual void ackProcessed(bool inFastRecovery) {}
 
-    /** The ssthresh that an expired retransmission timer sets: RFC 5681 equation (4), with the outstanding data as FlightSize. */
-    virtual uint32_t calculateSsthreshForRto() { return std::max((state->snd_max - state->snd_una) / 2, 2 * state->snd_mss); }
+    /** The ssthresh that an expired retransmission timer sets: RFC 5681 equation (4), with the outstanding data as FlightSize, by the formula of calculateSsthresh(). */
+    virtual uint32_t calculateSsthreshForRto() { return calculateSsthresh(state->snd_max - state->snd_una); }
 
     /** The loss window that an expired retransmission timer restarts slow start from: one full-sized segment (RFC 5681 section 3.1), whose data the options of each segment reduce. */
     virtual uint32_t calculateCwndForRto() { return state->snd_effmss; }

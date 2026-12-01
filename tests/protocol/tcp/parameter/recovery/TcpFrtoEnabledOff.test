@@ -15,7 +15,7 @@ they act on the same timeout), which sends three segments; the round trip is 40 
 data of host2 in the first 0.5 s by 1.5 s, so the timer of host1 expires, although host2
 has all the data. host1 retransmits the first segment; the ACK of the copy acknowledges all
 three segments, two of them sent only once. Observation: level 3, at 2.5 s, the threshold is still the one of the timeout, 2 * SMSS =
-2920 bytes.
+2896 bytes (SMSS is 1448, the MSS of 1460 less the timestamp option on each segment).
 
 %# parameter: Tcp.frtoEnabled
 %# class: off
@@ -44,7 +44,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("numRtos").describe("the timeout of host1").within(2.0))
         .act(action().at(2.5)
                  .describe("the threshold at 2.5 s")
-                 .assertModule("host1.tcp.conn-*", "state.ssthresh == 2920"));
+                 .assertModule("host1.tcp.conn-*", "state.ssthresh == 2896"));
 }
 
 %activity:

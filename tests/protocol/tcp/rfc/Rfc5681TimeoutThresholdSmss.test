@@ -1,0 +1,180 @@
+%description:
+
+RFC 5681 -- the threshold after a timeout takes the floor 2*SMSS with the SMSS that the segments carry, which
+is the MSS less the timestamp option on each segment.
+
+RFC 5681 section 3.1, equation (4): "ssthresh = max (FlightSize / 2, 2*SMSS)". Section 2 defines SMSS as "the
+size of the largest segment that the sender can transmit", and adds that "the size does not include the TCP/IP
+headers and options". RFC 1122 section 4.2.2.6 calls the segment that TCP really sends the "effective send MSS",
+which is the MSS option of the peer less the TCP header with its options, and RFC 6691 section 2 says that the
+sender "MUST reduce the TCP data length to account for any IP or TCP options". With the timestamp option on each
+segment (RFC 7323 section 3.2) host A sends at most 1448 bytes of data over an MSS option of 1460, so SMSS is
+1448 and not 1460, and the floor is 2896. The slow start, the loss window and the initial window of the same
+model already count SMSS as 1448; BD-6 of the defect list found that the threshold after a timeout kept
+2*1460 = 2920.
+
+The relay removes both data segments of host A of the first window, so the retransmission timer expires with 2896
+bytes outstanding and half of them is below the floor: the threshold after the timeout is the floor itself. An
+observer adds up what host A sent and what host B acknowledged, from the segments and acknowledgments themselves,
+and the check compares the threshold at the expiry with max(FlightSize / 2, 2*SMSS), where SMSS is the largest data
+length that host A sent. A guard forbids a data segment of host A without the timestamp option, because only with
+it the two floors differ, and another one forbids a segment of more than 1448 bytes.
+
+The scenario runs the default algorithm, TcpNewReno, with SACK and the timestamp option, as the model sets them
+up by default, but without the tail loss probe of RFC 8985: the probe would leave 1 s after the last segment, and
+its acknowledgment would start a recovery before the timer expires.
+
+%includes:
+#include <algorithm>
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// What host A has sent and what host B has acknowledged, kept by observers that run beside the
+// ordered steps. The engine offers every event to the running guards first and to the ordered
+// step after them, so a step reads values that already include its own event.
+static long smss = 0;           // the largest data length of host A's segments: SMSS
+static long highestSent = -1;   // one past the highest octet host A has sent
+static long cumulativeAck = -1; // the highest acknowledgment host A has received
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// At host A's TCP a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// Observer: every data segment host A sends. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    smss = std::max(smss, length);
+    highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    return false;
+}
+
+// Observer: every acknowledgment host A receives. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    return false;
+}
+
+// RFC 5681 equation (4) at the expiry of the timer, with FlightSize as the outstanding data and SMSS as the
+// largest data length on the wire. The check tells the two floors apart only when the floor is the larger
+// term, so it fails when half the outstanding data reaches it.
+static bool equationFour(const MatchContext& context)
+{
+    long threshold = (long)context.event.value;
+    long flight = highestSent - cumulativeAck;
+    long expected = std::max(flight / 2, 2 * smss);
+    EV_INFO << "ssthresh " << threshold << ", expected max(" << flight << " / 2, 2 * " << smss << ") = "
+            << expected << "\n";
+    return flight / 2 < 2 * smss && threshold == expected;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("rfc5681_timeout_threshold_smss")
+        // Remove the data segments of the first window, so that only the timer can find the loss. The
+        // retransmission timer expires after 1 s, long after the end of the rule.
+        .intercept(tap("relay")
+                       .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
+                       .minBytes(100).fromNth(1).within(0.6)
+                       .drop().describe("every data segment of host A in the first 0.6 s"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every data segment host A sends")
+                             .within(30.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every acknowledgment host A receives")
+                             .within(30.0)))
+        // The two floors differ only with the timestamp option on each segment: its header is 20 + 12 bytes.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.headerLength != 32B")
+                             .describe("a segment of host A without the timestamp option")
+                             .within(30.0)))
+        .once(on("host1.tcp").signal("numRtos")
+                  .first()
+                  .describe("the retransmission timeout of host A")
+                  .within(5.0))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .first()
+                  .assertEvent(equationFour)
+                  .describe("the threshold after the timeout: max(FlightSize / 2, 2*SMSS)")
+                  .within(1.0));
+}
+
+%activity:
+// present only so opp_test compiles the %global above; this module is not in the network.
+EV << "rfc5681_timeout_threshold_smss compiled\n";
+
+%file: test.ned
+
+import inet.node.inet.StandardHost;
+import inet.node.ethernet.Eth100M;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.protocoltest.PacketTap;
+
+// Two hosts with a relay on the link -- note: NO tester (attached at runtime).
+network TimeoutThresholdNet
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator { @display("p=100,50"); }
+        host1: StandardHost { @display("p=300,100"); }
+        relay: PacketTap { @display("p=400,100"); }
+        host2: StandardHost { @display("p=500,100"); }
+    connections:
+        host1.ethg++ <--> Eth100M <--> relay.a;
+        relay.b     <--> Eth100M <--> host2.ethg++;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TimeoutThresholdNet
+sim-time-limit = 30s
+seed-set = 0
+
+**.ipv4.arp.typename = "GlobalArp"
+
+# The default algorithm, TcpNewReno, with SACK and the timestamp option on, as the defaults of Tcp set them.
+# Two segments of 1448 bytes are the whole transfer and the whole initial window. Without the tail loss probe,
+# only the retransmission timer finds the loss.
+**.tcp.tlpEnabled = false
+*.host1.numApps = 1
+*.host1.app[0].typename = "TcpSessionApp"
+*.host1.app[0].connectAddress = "host2"
+*.host1.app[0].connectPort = 1000
+*.host1.app[0].tOpen = 0.1s
+*.host1.app[0].tSend = 0.2s
+*.host1.app[0].sendBytes = 2896B
+*.host1.app[0].tClose = 20s
+*.host2.numApps = 1
+*.host2.app[0].typename = "TcpSinkApp"
+*.host2.app[0].localPort = 1000
+
+%contains: stdout
+PROTOCOLTEST rfc5681_timeout_threshold_smss: PASS
