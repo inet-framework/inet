@@ -2409,6 +2409,28 @@ branch. The commit is C24.
 (RFC 5681)` (BD-6), with the obligations `fingerprint statistical test whatsnew`, the trailer `Statistical-Baseline:`
 and the list `Baseline changes:`.
 
+**What C24 moves (2026-12-01).** C24 is `78b061b2b6`, on the branch after R17. In the image of the CI (`runs/r20-c24*`
+of the folder of D10, `evidence/runs/78b061b2b6/`): 387 TCP module tests pass; 397 TCP protocol tests pass, with the
+one expected failure; the same 8 fingerprint runs as the preview move (22 values: `tplx`, `~tNl` and `~tND` of 6 runs,
+`tplx` and `~tND` of `tcpclientserver` `inet-newreno` and `inet-reno` run 5), and 1838 pass; the same 7 statistical
+tests as the preview move, and 927 pass. R16 did not change the list.
+
+The update, run as a measurement (`runs/r20-update-measure/`; the job copy holds the new values, nothing is
+committed), writes the 22 fingerprint values and exactly the 7 `.sca` files, with no added and no removed row:
+
+| Statistical test | Changed rows | What moves |
+| --- | --- | --- |
+| `ethernet/arptest` `ARPTest` | 4 of 8912 | `ssthresh` of `client` conn-6: the minimum 2920 to 2896, and its mean, sum and stddev |
+| `inet/flatnet` `General` | 8 of 53601 | the same for `cli[0]` conn-171 and `cli[1]` conn-173 |
+| `inet/shutdownrestart` `TCP` | 12 of 7301 | the same for `cli[0]` conn-9, `cli[1]` conn-11 and `srv` conn-10 |
+| `inet/bulktransfer` `inet__inet` | 1433 of 5765 | the floor 2920 to 2896 at `client2` conn-15 and `server` conn-18 and -19 changes the later window, so the packets, the queues and the delays of 24 connections move |
+| `inet/bulktransfer` `inet_inet_2a`, `inet_inet_2b` | 1449 of 5765 each | the same, with the floor 2904 to 2880 (an MSS option of 1452) |
+| `inet/nclients` `filetransfer.ini` `Filetransfer` | 913 of 9106 | the floor 2920 to 2896 at `cli[1]` conn-24 changes the later window of 32 connections |
+
+`baseline_summary.py`: "statistical tests changed, large (4; examples/inet 4)" and "statistical tests changed, minor
+(3; examples/inet 2, examples/ethernet 1): ssthresh:vector:mean, ssthresh:vector:min, ssthresh:vector:stddev,
+ssthresh:vector:sum". The re-record waits for the approval of the maintainer.
+
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
 A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin, seqNum) && seqLE(seqNum, end)` of
@@ -2435,8 +2457,11 @@ A protocol test of R20 stopped in a debug build with the assertion `seqLE(begin,
   repairs it with `repair-stepA.diff` and the test `Rfc6675FinAckedInRecovery.test`.
 - **The preview of R22** is the commit `0d072ca464` on the branch `preview/r22`, on top of C24: the repair, the test,
   the reviewer document `tests/protocol/tcp/fin-acked-in-sack-recovery.md` and the release note
-  `doc/whatsnew/fixes/tcp-fin-acked-in-sack-recovery.txt`. No stored result is expected to move; the image of the CI
-  checks it. Gate A of R22 asks for the approval of this diff.
+  `doc/whatsnew/fixes/tcp-fin-acked-in-sack-recovery.txt`. Gate A of R22 asks for the approval of this diff.
+- **What the preview of R22 moves: nothing.** In the image of the CI, with the values of the update of R20 in place
+  (`runs/r22-preview*` of the folder of D10, `evidence/runs/0d072ca464/`): 1846 fingerprint runs pass and the one
+  expected error; 387 TCP module tests pass; 398 TCP protocol tests pass, the new test among them in debug, with the
+  one expected failure; 934 statistical tests pass and 11 skip.
 
 #### R21: step (2) of RFC 6675 tests `IsLost(HighACK + 1)` at SND.UNA (BD-9), prepared 2026-12-01
 
