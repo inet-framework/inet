@@ -1,14 +1,16 @@
 name: "Test map: statistical"
 
 # The test map of the statistical tests, for the change-based test selection of opp_repl (its doc/test_map.md, and
-# its plan plan/pending/test-selection.md, sections 15.6 and 15.7). It runs on master after the landing job, as the
-# statistical tests do, and each night. A run after a landing updates the map of an earlier run: it runs the selected
-# statistical tests and a random sample of 5% of the other runs in coverage mode, in the environment of that map, and
-# records what each run uses. A run without a map with build tables, a run by hand, and a scheduled run when master,
-# omnetpp or opp_repl changed since the last full map run all statistical tests with the newest omnetpp and opp_repl,
-# and write a full map. The verdicts of these runs do not count: statistical-tests.yml gives the verdict of master in
-# release mode, and `Master green` does not wait for this workflow. The pull request jobs of statistical-tests.yml
-# take the map from the artifact test-map-statistical.
+# its plan plan/pending/test-selection.md, sections 15.6 and 15.7). It runs for each group of the merge queue, on
+# master after the landing job of a landing outside the merge queue, and each night. A run for a group or after a
+# landing updates the map of an earlier run: it runs the selected statistical tests and a random sample of 5% of the
+# other runs in coverage mode, in the environment of that map, and records what each run uses. The queue pushes the
+# commit of a group that passed, so its map is the map of the new master. A run without a map with build tables, a run
+# by hand, and a scheduled run when master, omnetpp or opp_repl changed since the last full map run all statistical
+# tests with the newest omnetpp and opp_repl, and write a full map. The verdicts of these runs do not count:
+# statistical-tests.yml gives the verdict of master in release mode, the queue does not wait for this workflow, and
+# `Master green` does not wait for it. The pull request jobs of statistical-tests.yml take the map from the artifact
+# test-map-statistical.
 
 on:
   workflow_run:
@@ -18,6 +20,9 @@ on:
       - completed
     branches:
       - master
+  # the commit of a group of the merge queue: its map is ready at the landing or soon after it; the workflow is not a
+  # required check, so the queue does not wait for it
+  merge_group:
   schedule:
     # each night; the run does nothing if nothing changed since the last full map
     - cron: "47 2 * * *"
@@ -28,10 +33,13 @@ permissions:
   contents: read
 
 # The runs of master wait for each other, and a newer run cancels a run that waits: the update of the newer run
-# selects the changes from the commit of its map, so it also covers the changes of the cancelled run.
+# selects the changes from the commit of its map, so it also covers the changes of the cancelled run. The ref of a
+# group of the merge queue names the pull request and the base commit, so a new group with the same ref (the pull
+# request left the queue and came back on the same base) stops the run of the old group, which the queue removed, as
+# in fingerprint-tests.yml; a group that landed gets no new group with its ref.
 concurrency:
   group: statistical-test-map-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'merge_group' }}
 
 jobs:
   environment:
@@ -43,12 +51,12 @@ jobs:
       pull-requests: read
       statuses: read
     outputs:
-      # the commit of the run: the landed commit, or the head of master
+      # the commit of the run: the commit of the group, the landed commit, or the head of master
       commit: ${{ steps.commit.outputs.commit }}
       map: ${{ steps.map.outputs.found }}
       map_commit: ${{ steps.map.outputs.commit }}
-      # update (a run of master with a map), full, or skip (a push that cannot change the map, or a scheduled run
-      # after which nothing changed)
+      # update (a run of a group or of master with a map), full, or skip (a change that cannot change the map, or a
+      # scheduled run after which nothing changed)
       run: ${{ steps.commits.outputs.run }}
       omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
       opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
@@ -66,30 +74,49 @@ jobs:
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           cd $GITHUB_WORKSPACE/inet
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> $GITHUB_OUTPUT
-          if [ "$GITHUB_EVENT_NAME" != workflow_run ]; then
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the commit of a group: the files of the group since master; when they are not known, the run records
+            if ! gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" \
+                --jq '.files[] | .filename, (.previous_filename // empty)' > $RUNNER_TEMP/files.txt; then
+              exit 0
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
+            if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$commit")" = trivial ]; then
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "The landing of ${commit:0:10} is trivial; the run records nothing." >> $GITHUB_STEP_SUMMARY
+              exit 0
+            fi
+            # the files and the type of the push; when they are not known, the run records
+            if ! _scripts/github/get-push-files.sh "$commit" $RUNNER_TEMP/files.txt $RUNNER_TEMP/messages.txt \
+                $RUNNER_TEMP/type.txt; then
+              exit 0
+            fi
+            if [ "$(cat $RUNNER_TEMP/type.txt)" = merge_queue_merge ]; then
+              # the commit of a group that passed: the run of that group writes its map
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "${commit:0:10} landed through the merge queue; the run of its group writes the map." >> $GITHUB_STEP_SUMMARY
+              exit 0
+            fi
+          else
             exit 0
           fi
-          # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
-          if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$commit")" = trivial ]; then
-            echo "skip=true" >> $GITHUB_OUTPUT
-            echo "The landing of ${commit:0:10} is trivial; the run records nothing." >> $GITHUB_STEP_SUMMARY
-            exit 0
-          fi
-          # A push that changes no path that can change what a statistical test uses, and no file of rule H6 of the
+          # A change without a path that can change what a statistical test uses and without a file of rule H6 of the
           # statistical tests (the two statistical workflows and _scripts/github), keeps the map of the commit before it
-          # valid: a selection with that map selects nothing for the push. When the files of the push are not known,
-          # the run records.
+          # valid: a selection with that map selects nothing for the change.
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/statistical-(tests|test-map)\.yml$'
-          if _scripts/github/get-push-files.sh "$commit" $RUNNER_TEMP/files.txt $RUNNER_TEMP/messages.txt \
-              && [ "$(wc -l < $RUNNER_TEMP/files.txt)" -lt 300 ] && ! grep -qE "$paths" $RUNNER_TEMP/files.txt; then
+          # the compare API lists at most 300 files, and a longer list can hide a path
+          if [ "$(wc -l < $RUNNER_TEMP/files.txt)" -lt 300 ] && ! grep -qE "$paths" $RUNNER_TEMP/files.txt; then
             echo "skip=true" >> $GITHUB_OUTPUT
-            echo "No path of the push of ${commit:0:10} can change the map; the run records nothing." >> $GITHUB_STEP_SUMMARY
+            echo "No path of the change of ${commit:0:10} can change the map; the run records nothing." >> $GITHUB_STEP_SUMMARY
           fi
       - name: Find the test map
         id: map
@@ -98,8 +125,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE/inet
-          # a run of master updates the newest map, and the update needs the build tables of that map; without one,
-          # the run writes a full map
+          # a run of a group or of master updates the newest map, and the update needs the build tables of that map;
+          # without one, the run writes a full map
           if ! NEED_BUILD_TABLES=true _scripts/github/get-test-map.sh statistical-test-map.yml statistical HEAD $RUNNER_TEMP/test-map \
               > $RUNNER_TEMP/map.txt; then
             echo "The search for the test map failed: the run writes a full map." >> $RUNNER_TEMP/map.txt
@@ -150,7 +177,7 @@ jobs:
             else
               run=full
             fi
-          elif [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "$MAP" = true ]; then
+          elif { [ "$GITHUB_EVENT_NAME" = workflow_run ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; } && [ "$MAP" = true ]; then
             run=update
           else
             run=full
