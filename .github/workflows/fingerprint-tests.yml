@@ -2,12 +2,14 @@ name: "Test: fingerprint"
 
 # A pull request runs only the fingerprint tests that its change can affect: the change-based test
 # selection of opp_repl (its doc/test_map.md, and its plan plan/pending/test-selection.md, sections
-# 15 and 15.6). A push to master updates the test map of an earlier run: it runs the selected tests
-# and a random sample of 5% of the other runs, in the environment of that map. A push without a map
-# with build tables, and a scheduled run each night when master, omnetpp or opp_repl changed since the
-# last full map, run all tests with the newest omnetpp and opp_repl, and write a full map. These runs
-# run the debug tests in coverage mode, which has all flags of the debug mode, and save the map of
-# their commit as the artifact test-map-fingerprint. A full run checks the selection against the
+# 15 and 15.6). A group of the merge queue, a push without a map with build tables, and a scheduled
+# run each night when master, omnetpp or opp_repl changed since the last full map, run all tests with
+# the newest omnetpp and opp_repl, and write a full map. A push to master updates the test map of an
+# earlier run: it runs the selected tests and a random sample of 5% of the other runs, in the
+# environment of that map. These runs run the debug tests in coverage mode, which has all flags of the
+# debug mode, and save the map of their commit as the artifact test-map-fingerprint. The queue pushes
+# the commit of a group that passed, so each landing through the queue has its full map at once, and
+# a pull request does not select with an older map. A full run checks the selection against the
 # results of the previous full run (check V4); an update checks the records of the sample against
 # the old map (check V5). Before the selection, the job `Paths that can change a result` reads the
 # paths of a pull request, of a group of the merge queue and of a push: when no path can change a
@@ -180,7 +182,9 @@ jobs:
           cat $RUNNER_TEMP/map.txt
       - name: Find the last full map
         id: full
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && needs.changes.outputs.relevant == 'true'
+        if: >-
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group')
+          && needs.changes.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -359,8 +363,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # a push and a scheduled run run the debug tests in coverage mode to write the map (decision D11)
-        mode: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'schedule') && '["coverage", "release"]' || '["debug", "release"]') }}
+        # a group of the merge queue, a push and a scheduled run run the debug tests in coverage mode to write the map
+        # (decision D11)
+        mode: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'merge_group') && '["coverage", "release"]' || '["debug", "release"]') }}
         split: ${{ fromJSON(needs.environment.outputs.splits || '[0]') }}
       fail-fast: false
     env:
@@ -374,7 +379,7 @@ jobs:
       SAMPLE: ${{ github.event_name == 'push' && '0.05' || '' }}
       # the number of used splits of the selection, for the splits by time; empty for the split by count
       SPLIT_USED: ${{ needs.environment.outputs.split_used }}
-      # the records of the map: the coverage mode of a push or a scheduled run
+      # the records of the map: the coverage mode of a group, a push or a scheduled run
       RECORDS: ${{ matrix.mode == 'coverage' }}
     steps:
       - name: No test is necessary
@@ -533,10 +538,15 @@ jobs:
   test-map:
     name: Test map
     needs: [environment, fingerprint-tests]
-    # also if a test failed: the records give what the runs used, and not the verdicts
+    # A push and a scheduled run write the map also if a test failed: the records give what the runs used, and not the
+    # verdicts. A group writes the map of its commit only after its tests passed, because a group whose tests did not
+    # pass never lands, so its map is of no use. The job is not part of the required check, so the queue does not wait
+    # for it.
     if: >-
-      always() && (github.event_name == 'push' || github.event_name == 'schedule') && needs.environment.result == 'success'
+      always() && needs.environment.result == 'success'
       && (needs.environment.outputs.run == 'update' || needs.environment.outputs.run == 'full')
+      && (github.event_name == 'push' || github.event_name == 'schedule'
+          || (github.event_name == 'merge_group' && needs.fingerprint-tests.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
