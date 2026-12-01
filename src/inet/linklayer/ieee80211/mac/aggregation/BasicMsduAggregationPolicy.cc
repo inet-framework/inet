@@ -13,6 +13,11 @@ namespace ieee80211 {
 
 Define_Module(BasicMsduAggregationPolicy);
 
+static b computeSubframeLength(const Packet *packet, const Ptr<const Ieee80211DataHeader>& header, const Ptr<const Ieee80211MacTrailer>& trailer)
+{
+    return packet->getDataLength() - header->getChunkLength() - trailer->getChunkLength() + b(LENGTH_A_MSDU_SUBFRAME_HEADER);
+}
+
 void BasicMsduAggregationPolicy::initialize()
 {
     subframeNumThreshold = par("subframeNumThreshold");
@@ -36,7 +41,7 @@ bool BasicMsduAggregationPolicy::isEligible(Packet *packet, const Ptr<const Ieee
     // The maximum MPDU length that can be transported using A-MPDU aggregation is 4095 octets. An
     // A-MSDU cannot be fragmented. Therefore, an A-MSDU of a length that exceeds 4065 octets (
     // 4095 minus the QoS data MPDU overhead) cannot be transported in an A-MPDU.
-    if (aMsduLength + packet->getDataLength() - header->getChunkLength() - trailer->getChunkLength() + b(LENGTH_A_MSDU_SUBFRAME_HEADER) > maxAMsduSize) // default value of maxAMsduSize is 4065
+    if (aMsduLength + computeSubframeLength(packet, header, trailer) > maxAMsduSize)
         return false;
 
     // The value of TID present in the QoS Control field of the MPDU carrying the A-MSDU indicates the TID for
@@ -79,9 +84,9 @@ std::vector<Packet *> *BasicMsduAggregationPolicy::computeAggregateFrames(queuei
             EV_TRACE << "Queued " << *dataPacket << " is not eligible for A-MSDU aggregation.\n";
             break;
         }
+        auto subframeLength = computeSubframeLength(dataPacket, dataHeader, dataTrailer);
         EV_TRACE << "Queued " << *dataPacket << " is eligible for A-MSDU aggregation.\n";
         frames->push_back(dataPacket);
-        auto subframeLength = dataPacket->getDataLength() - dataHeader->getChunkLength() - dataTrailer->getChunkLength() + b(LENGTH_A_MSDU_SUBFRAME_HEADER);
         unpaddedLength += subframeLength;
         encodedLength = paddedPrefixLength + subframeLength;
         tailPadding = MsduAggregation::computeSubframePadding(subframeLength);
@@ -95,6 +100,37 @@ std::vector<Packet *> *BasicMsduAggregationPolicy::computeAggregateFrames(queuei
         EV_DEBUG << "A-MSDU aggregation is possible, collected " << frames->size() << " packets.\n";
         return frames;
     }
+}
+
+std::vector<Packet *> *BasicMsduAggregationPolicy::computeAggregateFrames(queueing::IPacketQueue *queue, const std::function<bool(b)>& fitsMpdu)
+{
+    Enter_Method("computeAggregateFrames");
+    // Let the configured policy select the MSDUs before limiting its proposal to the grant.
+    std::unique_ptr<std::vector<Packet *>> frames(computeAggregateFrames(queue));
+    if (!frames || frames->size() < 2)
+        return nullptr;
+    if (!fitsMpdu)
+        return frames.release();
+
+    auto outerHeaderLength = MsduAggregation::computeHeaderLength(frames->front()->peekAtFront<Ieee80211DataHeader>());
+    b unpaddedLength(0);
+    b paddedPrefixLength(0);
+    for (size_t i = 0; i < frames->size(); ++i) {
+        auto packet = (*frames)[i];
+        auto header = packet->peekAtFront<Ieee80211DataHeader>();
+        auto trailer = packet->peekAtBack<Ieee80211MacTrailer>(B(4));
+        auto subframeLength = computeSubframeLength(packet, header, trailer);
+        auto encodedLength = paddedPrefixLength + subframeLength;
+        if (i > 0 && !fitsMpdu(outerHeaderLength + encodedLength + trailer->getChunkLength())) {
+            if (i < 2 || !isAggregationPossible(i, unpaddedLength.get<B>()))
+                return nullptr;
+            frames->resize(i);
+            break;
+        }
+        unpaddedLength += subframeLength;
+        paddedPrefixLength = encodedLength + MsduAggregation::computeSubframePadding(subframeLength);
+    }
+    return frames.release();
 }
 
 } /* namespace ieee80211 */
