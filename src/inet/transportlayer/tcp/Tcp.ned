@@ -246,6 +246,14 @@ import inet.transportlayer.contract.ITcp;
 //    Deviation: the congestion window is kept in bytes rather than in segments,
 //    so a rule that counts segments divides the window by the effective MSS
 //    first.
+//    Deviation: in slow start, `TcpReno`, `TcpNewReno` and `DcTcp` grow the
+//    window only while the sender uses it, as Linux (tcp_is_cwnd_limited())
+//    and RFC 7661 (experimental) section 4.4 do. The text of RFC 5681 grows
+//    the window at each ACK that acknowledges new data, also when the
+//    application or the receive window limits the sender, so the window can
+//    grow without a bound that the path ever carried, and the sender can later
+//    send a burst of that size. `cwndLimitedSlowStart = false` gives the text of
+//    RFC 5681, as INET 4.7 had it.
 //    Linux, by parameter: the window update of Linux, which keeps an ACK with a
 //    smaller window a duplicate ACK (`duplicateAckWindowRule`).
 //
@@ -265,7 +273,8 @@ import inet.transportlayer.contract.ITcp;
 //
 //  - RFC 9438 - CUBIC for Fast and Long-Distance Networks (obsoletes RFC 8312)
 //    `TcpCubic`, the algorithm of Linux. It grows by the number of segments that an
-//    ACK acknowledges in slow start (RFC 3465, experimental). The hybrid slow start
+//    ACK acknowledges in slow start (RFC 3465, experimental). It grows cwnd in slow start only while the
+//    sender uses it, as Linux does (see `cwndLimitedSlowStart`). The hybrid slow start
 //    of Linux (`hystartEnabled` of ~TcpCubic) is off by default: RFC 9438 section 4.10 asks for
 //    HyStart++ (RFC 9406), which is not implemented, and calls the hybrid slow
 //    start experimental.
@@ -481,6 +490,7 @@ simple Tcp extends SimpleModule like ITcp
         int initialCwnd = default(0); // the initial congestion window in segments, in place of initialWindow, as the initcwnd of a Linux route (dst_metric(RTAX_INITCWND)); 0: initialWindow
         int initialSsthresh = default(0xFFFFFFFF); // the first slow-start threshold of each algorithm with slow start, in bytes; RFC 5681 section 3.1: it "SHOULD be set arbitrarily high"; 1 to 4294967295
         bool limitedTransmitEnabled = default(true); // Limited Transmit algorithm (RFC 3042) enabled/disabled, for each algorithm class but DumbTcp
+        bool cwndLimitedSlowStart = default(true); // the slow start of TcpReno, TcpNewReno and DcTcp grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) and RFC 7661 (experimental) section 4.4, so a window that the sender does not use does not grow; a deliberate deviation from the text of RFC 5681 (see RFC 5681 in the documentation above). false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)
 
         // loss detection and recovery
         string lossDetectionMode @enum("dupthresh","rack") = default("rack"); // SACK loss detection: classic DupThresh (RFC 6675) or RACK time-based (RFC 8985). RACK requires sackSupport.
