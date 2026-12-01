@@ -7,16 +7,19 @@
 package inet.transportlayer.tcp;
 
 //
-// The ~Tcp module with the defaults that ~Tcp had before it took the
-// defaults of the RFCs. Select it to keep the defaults of older simulations:
+// The ~Tcp module with the old values of the defaults that ~Tcp changed when it
+// took the defaults of the RFCs: no SACK, no timestamps, no window scaling, no
+// delayed ACK, an MSS of 536, one segment as the initial window, TcpReno, and
+// the others below. Select it to keep these values in an older simulation:
 //
 //   **.tcp.typename = "LegacyTcp"
 //
-// It sets each parameter whose default ~Tcp changed since then; a change of
-// a default of ~Tcp adds the old value here. It does not restore the behavior
-// that INET repaired, so the results of an older simulation can still differ.
-// The TCP module tests select it, because their packet dumps were written for
-// these defaults.
+// A change of a default of a parameter of ~Tcp adds the old value here. A
+// behavior that ~Tcp has by default and that no changed default selects, such
+// as a repair of INET or a deliberate deviation from an RFC, ~LegacyTcp has
+// too. So it is no copy of an older release of INET, such as 4.7, and the
+// results of an older simulation can still differ. The TCP module tests select
+// it, because their packet dumps were written for these values.
 //
 // @see ~Tcp, ~LinuxTcp
 //
