@@ -387,7 +387,9 @@ No sealed file changes. No consumer outside INET changes.
   Check: the experiment of step 52
   of the catch-up again. Baselines: the tests of `examples/inet/shutdownrestart`, re-recorded once.
   - `examples: fix: each TelnetApp of shutdownrestart draws from its own random stream`.
-- [ ] **Step 19. R19: the deprecated alias parameters go (BD-34).** A Sonnet subagent changes each use to
+- [x] **Step 19. R19: the deprecated alias parameters go (BD-34).** Repaired as C27 `beebb19025` and C28 `1129be0089`;
+  gate B approved on 2026-12-01 (§6.3, R19), with the landing in a pull request of its own. It moves no stored result.
+  A Sonnet subagent changes each use to
   `initialWindow = "rfc3390"` and `tcpEcnMode = "rfc3168"`; the assistant checks each file. Check: no use of the old
   names remains, and the fingerprints do not change.
   - `tests: change: the tests and examples use initialWindow and tcpEcnMode` (no result moves).
@@ -2670,6 +2672,11 @@ line of the first commit: 37 lines set `initialWindow = "rfc3390"` for `increase
 `tcpEcnMode = "rfc3168"` for `ecnWillingness = true`, 19 lines that set `false` go, and the texts of the guides and the
 tests name the new parameters. After the landing of R20, R21 and R22 the preview moved onto `e4caf0870b` with the same
 content; its commits are C27 (the uses) and C28 (the removal).
+
+**Gate B** approved by the maintainer on 2026-12-01, with the landing in a pull request of its own through the merge
+queue ("I approve it"). C27 and C28 have the content of the measured preview, so its measurement is the gate: no
+fingerprint and no statistical result moves, and the TCP module and protocol tests pass but the seven tests of the
+aliases, which go. The repair commit of BD-34 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 ## 7. Verification
 
