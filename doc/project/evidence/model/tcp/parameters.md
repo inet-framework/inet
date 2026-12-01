@@ -129,6 +129,8 @@ Run on 2026-10-29, worktree `inet-tcp-parameter-tests`, debug mode: 37 PASS. An 
 | `Tcp.syncookiesAlways:on` | `true` | — | the cookie quantizes the MSS of the peer down to {536, 1300, 1440, 1460} | NED; code: `processSegmentInListen()` | W | P | [TcpSyncookiesAlwaysOn](../../../../../tests/protocol/tcp/parameter/setup/TcpSyncookiesAlwaysOn.test) | PASS |
 | `Tcp.dropSynData:keep` | `false` | — | the data of a SYN waits in the receive queue, and the end of the handshake processes it | NED; code: `processSegmentInSynRcvd()` | W | P, T, K | [TcpDropSynDataKeep](../../../../../tests/protocol/tcp/parameter/setup/TcpDropSynDataKeep.test) | PASS |
 | `Tcp.dropSynData:drop` | `true` | LinuxTcp | the data of a SYN is dropped, and the client must send it again | NED; code: `processSegmentInListen()` | W | P, T, K | [TcpDropSynDataDrop](../../../../../tests/protocol/tcp/parameter/setup/TcpDropSynDataDrop.test) | PASS |
+| `Tcp.resendSynAckForRepeatedSyn:off` | `false` | — | a SYN that arrives again in SYN_RCVD of a passive open gets the plain ACK of RFC 9293 section 3.10.7.4 | NED; code: `processSegment1stThru8th()` | W | P, T | [TcpResendSynAckForRepeatedSynOff](../../../../../tests/protocol/tcp/parameter/setup/TcpResendSynAckForRepeatedSynOff.test) | PASS |
+| `Tcp.resendSynAckForRepeatedSyn:on` | `true` | LinuxTcp | a SYN that arrives again in SYN_RCVD of a passive open gets the SYN-ACK again, as Linux `tcp_check_req()` | NED; code: the same | W | P, T | [TcpResendSynAckForRepeatedSynOn](../../../../../tests/protocol/tcp/parameter/setup/TcpResendSynAckForRepeatedSynOn.test) | PASS |
 
 ### send — sending data
 

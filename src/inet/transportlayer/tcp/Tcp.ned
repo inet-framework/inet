@@ -151,6 +151,13 @@ import inet.transportlayer.contract.ITcp;
 //     - Initial sequence numbers come from the simulation clock, or from
 //       `initialSendSequenceNumber`. The hashed generator of RFC 6528 is not
 //       implemented.
+//     - A SYN that arrives again in SYN_RCVD of a passive open gets the SYN-ACK
+//       again, as Linux (tcp_check_req()) does. Section 3.10.7.4 answers an
+//       unacceptable segment with an ACK (a lowercase "should"), but the peer in
+//       SYN-SENT drops an ACK without SYN (section 3.10.7.3), so the handshake
+//       would wait for the retransmission timer of the SYN-ACK.
+//       `resendSynAckForRepeatedSyn = false` gives the ACK of the text, as INET 4.7
+//       had it.
 //    Linux, by parameter: the PSH of Linux (`pushSegmentsOnWriteBoundary`), the
 //    adaptive delayed ACK with its quickack mode (`adaptiveDelayedAcks`), the Nagle
 //    algorithm of Minshall (`minshallNagle`), the zero-window probe of Linux
@@ -430,6 +437,7 @@ simple Tcp extends SimpleModule like ITcp
         bool sackSupport = default(true); // Selective Acknowledgment (RFC 2018, 2883, 6675) support (header option): SACK is in use on a connection when both ends support it; an algorithm without SACK recovery (TcpTahoe, TcpVegas, TcpWestwood, TcpNoCongestionControl, DumbTcp) turns it off in both directions, so such a host offers no SACK-Permitted and sends no SACK blocks
         int synRetries = default(12); // the retransmissions of a SYN or of a SYN-ACK, after which the open fails (Linux net.ipv4.tcp_syn_retries, its default: 6; Linux has tcp_synack_retries for the SYN-ACK); they alone limit the setup, by count, where Linux limits it by the time of the doubled timeouts: with the defaults, an open fails after about 24 minutes, and RFC 9293 section 3.8.3 asks for at least 3 minutes (MUST-23)
         bool sendDataWithFirstAck = default(true); // an active open sends data that waits at the end of the handshake with the ACK of the SYN-ACK; false: a bare ACK first, and then the data
+        bool resendSynAckForRepeatedSyn = default(true); // a SYN that arrives again in SYN_RCVD of a passive open (its SYN-ACK was lost) gets the SYN-ACK again, as Linux (tcp_check_req()); a deliberate deviation from the text of RFC 9293 section 3.10.7.4 (see RFC 9293 in the documentation above), whose plain ACK the peer in SYN-SENT drops (section 3.10.7.3). false: it gets the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT> of that text, as INET 4.7 did, and the SYN-ACK goes out again when its retransmission timer expires. A simultaneous open always gets the plain ACK
         // Linux behaviors (no RFC)
         int synLinearTimeouts = default(0); // the first retransmissions of a SYN that keep the initial timeout before it doubles, as Linux net.ipv4.tcp_syn_linear_timeouts (its default: 4): with 4 and an initial RTO of 1 s, the SYN timeouts are 1, 1, 1, 1, 1, 2, 4 s; 0: the timeout doubles at each expiry (RFC 6298 section 5.5). synRetries still counts the retransmissions, so the linear timeouts shorten the setup: with 6 retries and 4 linear timeouts, the open fails after about 11 s, where Linux, which limits the setup by the time of the doubled timeouts, gives up after about 131 s
         bool syncookiesAlways = default(false); // model Linux tcp_syncookies=2 (a SYN cookie on every passive open): the cookie quantizes the MSS of the peer down to the IPv4 msstab {536, 1300, 1440, 1460} of net/ipv4/syncookies.c; the other options stay exact

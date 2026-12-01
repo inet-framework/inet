@@ -1,0 +1,78 @@
+%description:
+
+Tcp.resendSynAckForRepeatedSyn:off -- a SYN in SYN_RCVD gets a plain ACK.
+
+The claim (Tcp.ned): "a SYN that arrives again in SYN_RCVD of a passive open (its SYN-ACK was lost) gets the SYN-ACK again, as Linux (tcp_check_req()); false: it gets the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT> that RFC 9293 section 3.10.7.4 asks for an unacceptable segment, and the SYN-ACK goes out again when its retransmission timer expires".
+
+The classes: off (false, the default) and on (true; LinuxTcp). The code: the check of an unacceptable segment (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
+
+Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends its SYN, the tap drops the first SYN-ACK of host2, and host1 sends the SYN again after 1 s. Observation: level 1, host2 answers the SYN that arrives again with the plain ACK of RFC 9293 section 3.10.7.4 and sends the SYN-ACK again only when its timer expires.
+
+
+%# parameter: Tcp.resendSynAckForRepeatedSyn
+%# class: off
+%# value: false
+%# key: *.host2.tcp.resendSynAckForRepeatedSyn
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpMutations.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpResendSynAckForRepeatedSynOff")
+        .intercept(tap("tap").from("host2").filterPacket("tcp.synBit == true && tcp.ackBit == true").nth(1).drop()
+                     .describe("the first SYN-ACK of host2 (drop it)"))
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host1")
+                  .within(0.2))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .describe("the SYN-ACK of host2, which the tap drops")
+                  .within(0.2))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.sequenceNo == {isn}")
+                  .describe("the SYN of host1 again, after its timeout of 1 s, while host2 is in SYN_RCVD")
+                  .within(1.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {isn} + 1")
+                  .describe("the plain ACK of host2 for the SYN (RFC 9293 section 3.10.7.4)")
+                  .within(0.2))
+        .never(on("host2.tcp").signal("packetSentToLower")
+                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                   .describe("a SYN-ACK of host2 before its timer expires")
+                   .within(0.5))
+        .once(on("host1.app[0]").signal("socketEstablished")
+                  .describe("host1 opens only when the SYN-ACK timer of host2 expires, at about 3.1 s")
+                  .within(3.0));
+}
+
+%activity:
+EV << "TcpResendSynAckForRepeatedSynOff compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host2.tcp.resendSynAckForRepeatedSyn = false    # the parameter under test
+*.host1.app[0].typename = "TcpTestApp"
+# host1 sends its SYN again after 1 s; the SYN-ACK timer of host2 expires only after 3 s, so
+# an answer within 0.2 s of the second SYN is the answer to that SYN, not the timer
+*.host1.tcp.initialRto = 1s
+*.host2.tcp.initialRto = 3s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpResendSynAckForRepeatedSynOff: PASS
