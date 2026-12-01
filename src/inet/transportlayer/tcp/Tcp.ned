@@ -69,8 +69,7 @@ import inet.transportlayer.contract.ITcp;
 //      that of RFC 3390 (`rfc3390`, min(4*SMSS, max(2*SMSS, 4380 bytes))), or the
 //      ten segments of RFC 6928 (`rfc6928`, min(10*SMSS, max(2*SMSS, 14600
 //      bytes))), which Linux uses. The `initialCwnd` parameter gives a number of
-//      segments instead, as the `initcwnd` of a Linux route. The deprecated
-//      `increasedIWEnabled` parameter selects `rfc3390`.
+//      segments instead, as the `initcwnd` of a Linux route.
 //
 //   -# The `advertisedWindow` parameter defines the amount of data TCP can
 //      receive without the socket being read by the local user. Note that
@@ -245,8 +244,7 @@ import inet.transportlayer.contract.ITcp;
 //
 //  - RFC 3390 - Increasing TCP's Initial Window
 //    The default initial window (`initialWindow = "rfc3390"`), the upper bound of
-//    RFC 5681 section 3.1. `initialWindow = "rfc2001"` gives one segment; the
-//    deprecated `increasedIWEnabled` selects "rfc3390".
+//    RFC 5681 section 3.1. `initialWindow = "rfc2001"` gives one segment.
 //
 //  - RFC 6928 - Increasing TCP's Initial Window (experimental)
 //    IW10, which Linux uses (`initialWindow = "rfc6928"`). A route value can
@@ -473,7 +471,6 @@ simple Tcp extends SimpleModule like ITcp
         string tcpAlgorithmClass @examples("TcpCubic", "TcpVegas", "TcpWestwood", "DcTcp", "TcpNewReno", "TcpReno", "TcpTahoe", "TcpNoCongestionControl") = default("TcpNewReno"); // the NED type of the algorithm of each connection, its submodule algorithm: a type of the package inet.transportlayer.tcp.flavours, or a qualified NED type name; the open command of a socket can choose another one. An algorithm without SACK recovery turns sackSupport off
         string initialWindow @enum("rfc2001","rfc3390","rfc6928") = default("rfc3390"); // the initial congestion window: "rfc2001" = 1 SMSS; "rfc3390" = min(4*SMSS, max(2*SMSS, 4380 bytes)), the upper bound of RFC 5681 section 3.1; "rfc6928" = min(10*SMSS, max(2*SMSS, 14600 bytes)), as Linux
         int initialCwnd = default(0); // the initial congestion window in segments, in place of initialWindow, as the initcwnd of a Linux route (dst_metric(RTAX_INITCWND)); 0: initialWindow
-        bool increasedIWEnabled = default(false); // deprecated: the same as initialWindow = "rfc3390" (RFC 3390); an error with initialWindow = "rfc6928"
         int initialSsthresh = default(0xFFFFFFFF); // the first slow-start threshold of each algorithm with slow start, in bytes; RFC 5681 section 3.1: it "SHOULD be set arbitrarily high"; 1 to 4294967295
         bool limitedTransmitEnabled = default(true); // Limited Transmit algorithm (RFC 3042) enabled/disabled, for each algorithm class but DumbTcp
 
@@ -502,7 +499,6 @@ simple Tcp extends SimpleModule like ITcp
 
         // Explicit Congestion Notification (ECN, AccECN)
         string tcpEcnMode @mutable @enum("off","passive","rfc3168","accecn","accecn-passive") = default("passive"); // ECN: "off": no ECN; "passive": answer an ECN-setup SYN (RFC 3168), but request no ECN in an active open (Linux tcp_ecn=2, its default); "rfc3168": request and answer ECN; "accecn": request Accurate ECN (RFC 9768), and answer it and ECN; "accecn-passive": answer Accurate ECN and ECN, but request nothing. Each connection reads it at its open
-        bool ecnWillingness = default(false); // deprecated: true is tcpEcnMode="rfc3168", in place of "off" or "passive"
         string eceAtOneSegment @enum("rfc","linux") = default("rfc"); // the response of the classic algorithm classes to an ECN-Echo at a congestion window of one segment, which cannot halve. "rfc": reset the retransmission timer and send no new data until it expires, as RFC 3168 section 6.1.2 says ("The sending TCP will then be able to send a new packet only when the retransmit timer expires"); "linux": neither, as Linux, which enters CWR and sends new data as the ACKs arrive (tcp_enter_cwr(), tcp_cwnd_reduction())
         bool accEcnOptionEnabled @mutable = default(true); // AccECN: send the AccECN option, which gives the byte counts of each ECN codepoint (RFC 9768 section 3.2.3: RECOMMENDED); false: only the ACE field (Linux tcp_ecn_option=0). Each connection reads it at its open
         // Linux behaviors (no RFC)

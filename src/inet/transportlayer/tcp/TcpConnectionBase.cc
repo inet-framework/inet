@@ -62,7 +62,6 @@ std::string TcpStateVariables::detailedInfo() const
     out << "fin_ack_rcvd=" << fin_ack_rcvd << "\n";
     out << "nagle_enabled=" << nagle_enabled << "\n";
     out << "limited_transmit_enabled=" << limited_transmit_enabled << "\n";
-    out << "increased_IW_enabled=" << increased_IW_enabled << "\n";
     out << "delayed_acks_enabled=" << delayed_acks_enabled << "\n";
     out << "ws_support=" << ws_support << "\n";
     out << "ws_enabled=" << ws_enabled << "\n";

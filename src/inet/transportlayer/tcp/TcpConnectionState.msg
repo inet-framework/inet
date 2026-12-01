@@ -206,7 +206,6 @@ struct TcpStateVariables
     bool nagle_enabled = false;                 // set if Nagle's algorithm (RFC 896) is enabled
     bool delayed_acks_enabled = false;          // set if delayed ACK algorithm (RFC 1122) is enabled
     bool limited_transmit_enabled = false;      // set if Limited Transmit algorithm (RFC 3042) is enabled
-    bool increased_IW_enabled = false;          // set if Increased Initial Window (RFC 3390) is enabled
     int init_cwnd_mode = 0;                     // initialWindow: 0 = RFC 2001 (one segment), 1 = RFC 3390 (the bound of RFC 5681), 2 = RFC 6928 (IW10)
     uint32_t initialCwndSegments = 0;           // initialCwnd: the initial window in segments, as a Linux route; 0: init_cwnd_mode
 
@@ -306,7 +305,7 @@ struct TcpStateVariables
     bool ect = false; // set if this connection is ECN Capable (ECT stands for ECN-Capable transport, RFC 3168)
     bool endPointIsWillingECN = false; // set if the other end-point is willing to use ECN
     bool ecnSynSent = false; // set if ECN-setup SYN packet was sent
-    int ecnMode = 0; // TCP_ECN_MODE_*, from the tcpEcnMode parameter (or the deprecated ecnWillingness)
+    int ecnMode = 0; // TCP_ECN_MODE_*, from the tcpEcnMode parameter
     bool ecnWillingness = false; // set if current host is willing to use ECN: it answers an ECN-setup SYN (each mode but "off")
     bool rexmit = false; // set if retransmitting data, used to send not-ECT codepoint (RFC 3168, page 20)
     simtime_t eceReactionTime; // records the time of the last ECE reaction
