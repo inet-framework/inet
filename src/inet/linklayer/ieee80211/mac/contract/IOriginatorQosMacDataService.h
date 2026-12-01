@@ -53,6 +53,8 @@ class INET_API IBasicBlockAckDataPreparation
   public:
     virtual ~IBasicBlockAckDataPreparation() = default;
 
+    // The budget constrains aggregation. The configured service still selects or refuses the DATA.
+    virtual std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) = 0;
     virtual std::unique_ptr<Packet> previewBasicFirstMpdu(Packet *packet) = 0;
     virtual std::unique_ptr<std::vector<Packet *>> commitBasicFrames(PreparedQosData& preparation) = 0;
 };

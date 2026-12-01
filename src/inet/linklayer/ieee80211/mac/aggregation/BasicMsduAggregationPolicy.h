@@ -14,7 +14,7 @@
 namespace inet {
 namespace ieee80211 {
 
-class INET_API BasicMsduAggregationPolicy : public IMsduAggregationPolicy, public SimpleModule
+class INET_API BasicMsduAggregationPolicy : public IMsduAggregationPolicy, public SimpleModule, public ISizedMsduAggregationPolicy
 {
   protected:
     bool qOsCheck = false;
@@ -29,6 +29,7 @@ class INET_API BasicMsduAggregationPolicy : public IMsduAggregationPolicy, publi
 
   public:
     virtual std::vector<Packet *> *computeAggregateFrames(queueing::IPacketQueue *queue) override;
+    virtual std::vector<Packet *> *computeAggregateFrames(queueing::IPacketQueue *queue, const std::function<bool(b)>& fitsMpdu) override;
 };
 
 } /* namespace ieee80211 */
