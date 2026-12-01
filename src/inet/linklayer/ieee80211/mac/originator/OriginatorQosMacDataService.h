@@ -27,6 +27,10 @@ namespace ieee80211 {
 
 class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService, public SimpleModule, public IBasicBlockAckDataPreparation
 {
+  private:
+    // Borrowed only while dispatching a bounded request through the ordinary virtual selector.
+    const std::function<bool(b)> *preparationFit = nullptr;
+
   protected:
     // Figure 5-1—MAC data plane architecture
 //    MsduRateLimiting *msduRateLimiting = nullptr;
@@ -53,6 +57,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
 
     virtual void assignSequenceNumber(const Ptr<Ieee80211DataOrMgmtHeader>& header);
     virtual std::vector<Packet *> *fragmentIfNeeded(Packet *frame);
+    std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) override;
     virtual Packet *aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected);
     virtual Packet *aMpduAggregateIfNeeded(std::vector<Packet *> *fragments);
 
