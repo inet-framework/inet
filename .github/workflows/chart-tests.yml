@@ -60,7 +60,7 @@ jobs:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
-          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|Makefile|setenv)$'
+          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/chart-tests\.yml$|^doc/project/enforcement/baseline_'
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             # the commit of a group of the merge queue: the files and the commit messages of the group since master. The
