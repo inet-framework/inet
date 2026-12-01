@@ -398,7 +398,9 @@ No sealed file changes. No consumer outside INET changes.
   `74882daa4e`, is the patch `patches/0020-*.patch` of the folder of D10. It moves 6 fingerprint runs (§6.3, R1). The cycle of §6.1 explains each moved value, writes a protocol test of the
   ssthresh after a timeout with the TS option on each segment, and re-records the fingerprints and the statistics.
   - `tcp: change: the ssthresh after a timeout takes the lower limit 2*SMSS with the effective MSS (RFC 5681)`.
-- [ ] **Step 21. R21: step (2) of RFC 6675 at SND.UNA (BD-9).** The first attempt, the commit `38958b1fb8`, is the
+- [x] **Step 21. R21: step (2) of RFC 6675 at SND.UNA (BD-9).** Repaired as C26 `808070c7f8`; gate B approved on
+  2026-12-01 (§6.3, R21), with the landing in the pull request #1546 together with R20 and R22. It moves no stored
+  result. The first attempt, the commit `38958b1fb8`, is the
   patch `patches/0021-*.patch` of the folder of D10. It moved the run 0 of
   `examples/inet/shutdownrestart` `TCP`, whose Telnet segments are 1 byte long, until R18 gave each client its own
   random stream; since R18 it moves no stored result (§6.3, R21, corrected at gate A on 2026-12-01). The cycle of
@@ -2585,6 +2587,9 @@ attribution run):
 - The TCP module tests (`runs/r21-gate-module/`): 387 PASS. The TCP protocol tests, debug (`runs/r21-gate-protocol/`):
   399 PASS, the tests of R20, R21 and R22 among them, and the one expected failure.
 - All statistical tests (`evidence/runs/808070c7f8/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+**Gate B** approved by the maintainer on 2026-12-01, with the landing in the pull request #1546 together with R20 and
+R22 ("yes, I approve"). The repair commit of BD-9 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 ## 7. Verification
 
