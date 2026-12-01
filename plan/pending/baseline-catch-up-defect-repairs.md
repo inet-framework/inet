@@ -362,9 +362,9 @@ No sealed file changes. No consumer outside INET changes.
   `examples/quic/dplpmtud` `DecreasingPmtuWithoutPtb` has one vector of each name. Check also whether the comparison of
   opp_repl has the problem of duplicate rows, and record the answer.
   - `quic: fix: a statistic entry adds its result recorders once for each signal name`.
-- [x] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Repaired as C29 `f981f32026` and C30
-  `e1ae60cfe2`, with the `statistics` commit `44a949280d`; gate B approved on 2026-12-01 (§6.3, R14), with the landing
-  together with R15. It moves 4 fingerprint runs and 6 statistical tests. Test: a repeated SYN in SYN_RCVD gets an ACK
+- [x] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Repaired as C29 `194c8bc9c4`: a parameter, with
+  the SYN-ACK kept as the default by the decision of the maintainer on 2026-12-01 after the review of the direction
+  (§6.3, R14; §6.4); it moves no result. Test: a repeated SYN in SYN_RCVD gets an ACK
   from `~Tcp` and a SYN-ACK from `~LinuxTcp`. Baselines: `examples/bgpv4/BgpAndOspfv3`,
   `examples/manetrouting/multiradio` `MultiRadio`.
   - `tcp: add: a parameter for the SYN-ACK of Linux for a repeated SYN, set by LinuxTcp` (no result moves).
@@ -2787,6 +2787,18 @@ is `050266afde` and C32 `3b218ce463`. `check-baselines.sh` passes.
 **Gate B** approved by the maintainer on 2026-12-01 ("yes"). R14 lands together with R15, in one pull request. The
 repair commit of BD-17 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
+**The decision after the review: the SYN-ACK stays the default (2026-12-01).** The review of the direction (§6.4) rated
+the default of C30 "reconsider": INET 4.7 sent the plain ACK, and `e8c4285dcd` (2026-10-08) changed it to the SYN-ACK
+because "the active side in SYN_SENT drops an ACK without SYN, so the connection waited for the SYN-ACK timer of the
+passive side"; RFC 9293 3.10.7.3 confirms that drop ("Fifth, if neither of the SYN or RST bits is set, then drop the
+segment and return"); the "should" of 3.10.7.4 is lowercase, not a key word (RFC 9293 section 2.1); Linux re-sends the
+SYN-ACK. The maintainer chose the SYN-ACK as the default ("yes, I agree"), as for R15. C30 and the `statistics` commit
+`44a949280d` are dropped; the clones of `statistics` are back on its master `832f8d68`. C29 is now `194c8bc9c4`:
+`resendSynAckForRepeatedSyn = default(true)` in `Tcp`, next to the parameters of the connection setup and outside the
+group "Linux behaviors"; `Tcp.ned` lists the SYN-ACK as a deliberate deviation from the text of RFC 9293; `false` gives
+the plain ACK of the text, as INET 4.7 had it. Its code and its tests are those of the measured C29, which moved
+nothing. After the rebase onto master `0b1837109a`, C31 of R15 is `c49ca757c7`.
+
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
 A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
@@ -2851,6 +2863,31 @@ reworded, so C30 is now `01a65ca84a`, with the same tree.
 The maintainer also asked for a review of the direction of every change of this plan: strict RFC text, the intent of
 the RFC, Linux and the old INET, with a parameter for each behavior and a default that makes sense for a user who
 changes nothing. A background review writes `runs/direction-review/report.md` of the folder of D10.
+
+### 6.4 The review of the direction (2026-12-01)
+
+The maintainer asked whether each change of this plan goes in the right direction: the strict text of the RFC, its
+intent, Linux and the old INET, with a parameter for each behavior and a default that makes sense for a user who
+changes nothing. A background review read each change (`runs/direction-review/report.md` of the folder of D10; the
+statements about FreeBSD and parts of Linux are from memory).
+
+| Verdict | Changes |
+| --- | --- |
+| keep | R1, R2, R3, R4, R7, R10, R11, R12, R13, R15 (as decided), R17, R18, R19, R20, R21, R22 |
+| keep, with a note | R5 and R9 (they cite "RFC 6582 section 6"; the guard is in section 4 and in step 4 of section 3.2), R8 (the hold lasts one RTO of at least 1 s; `Tcp` requests no ECN by default), R16 (the first `ssthresh` sample is 4294967295, so the max, mean, sum and stddev of `ssthresh` mean nothing in 2534 of 2663 connections) |
+| reconsider the default | R14, decided: the SYN-ACK stays the default (§6.3, R14) |
+| closed | R6 |
+
+What the review found missing, for later decisions of the maintainer, one at a time:
+
+1. The check of a window that the sender does not use acts only in slow start: `Rfc5681CongestionControl::
+   congestionAvoidance()` and `TcpCubic::congestionAvoidance()` have none (read in the code). For `TcpCubic` this is a
+   fault of RFC 9438 section 5.8 ("CUBIC does not increase the congestion window if a flow is application limited").
+2. `cwndLimitedSlowStart` does not reach `TcpTahoe`, `TcpWestwood` and `TcpVegas`.
+3. `LegacyTcp` does not match INET 4.7: it sends the SYN-ACK and has the slow-start limit, and 4.7 had neither. Its role
+   (the defaults of 4.7, or the defaults before each change) needs a decision and a sentence in its header.
+4. The citation of RFC 6582 in R5 and R9.
+5. The first `ssthresh` sample of R16.
 
 ## 7. Verification
 
