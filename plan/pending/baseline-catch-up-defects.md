@@ -1347,7 +1347,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-01):** in scope as change R22 of
   [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md); found by the preparation of change R20
-  and added by the maintainer at its gate A.
+  and added by the maintainer at its gate A. Its design is approved at gate A of R22 on 2026-12-01.
 - **Place:** `Rfc6675Recovery::stepA()`
   ([Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc) line 69). Older than R20.
 - **Fault:** when an ACK ends the SACK recovery, `stepA()` calls `discardUpTo(snd_una)`. `sendFin()` sends a FIN that
