@@ -2743,6 +2743,12 @@ without the parameter (recommended). (3) `DcTcp` follows the parameter (recommen
 as question 3 of R14. (5) Two commits, as R14 (recommended). (6) Ask for the exact values of the re-record after the
 measurement of the second commit (recommended).
 
+**Gate A (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the design with
+the recommended answers ("Yes, I approve R15"). After gate A of R14 the preview became `a3fed583ad`: `LegacyTcp` sets
+`cwndLimitedSlowStart = default(true)`, the old behavior, and `tcp_undo_1` and `tcp_rack_3` lose their line; the three
+module tests of the limit itself keep their explicit line. The commits are C31 (the parameter, with the old behavior as
+its default) and C32 (the change of the default).
+
 ## 7. Verification
 
 ### 7.1 The checks of each change
