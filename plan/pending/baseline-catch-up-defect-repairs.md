@@ -81,7 +81,7 @@ found on master.
 | R11 | BD-15 | TCP: the ACK of the SYN-ACK grows cwnd on the passive side | older; its form changed in `a653d3bfbc` | yes: 3 to 8 lines | `TcpConnectionRcvSegment.cc:750-756` |
 | R12 | BD-24 | the queue length of the compound `REDQueue` becomes negative | older | yes, if the run confirms the cause of §2.4 | `netperfmeter.ned:41-43`, `CompoundPacketQueueBase.cc:51-80` |
 | R13 | BD-41 | QUIC records two vectors with the same name | older | yes: 8 to 12 lines | `quic/Statistics.cc:34-37` |
-| R14 | BD-17 | `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK | new (`e8c4285dcd`) | no: a new parameter | `TcpConnectionRcvSegment.cc:211-239` |
+| R14 | BD-17 | `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK | new (`e8c4285dcd`) | no: a new parameter | `TcpConnectionRcvSegment.cc:202-239` |
 | R15 | BD-18 | the slow start of `~Tcp` has the limit of Linux | new (`f7ff78102b`) | no: a new parameter | `Rfc5681CongestionControl.cc:57`, `TcpCubic.cc:165` |
 | R16 | BD-3 | TCP does not record the initial cwnd and ssthresh | older | yes: 3 to 6 lines; it adds rows to many baselines | `TcpAlgorithmBase.cc:223`, `TcpClassicAlgorithmBase.cc:50` |
 | R17 | BD-10 | the `unacked` vector keeps an old value during SACK recovery | new (`d6da042a42`) | yes: 2 to 6 lines | `Rfc6675Recovery.cc:140`, `:369` |
@@ -2709,6 +2709,11 @@ R15 needs the same answer. (4) The simultaneous open keeps the plain ACK (recomm
 stays out of the model, with no new entry (recommended). (6) Two commits, the parameter with `default(true)` and then
 the change of the default with the re-record (recommended). (7) Ask for the exact values of the re-record after the
 image of the CI measures the second commit (recommended). (8) BD-17 and §2.2 get the place `:202-239`.
+
+**Gate A (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the design with
+the eight recommended answers ("I approve R14"). So `LegacyTcp` keeps the old value of each changed default, and R15
+gets the same answer for its question 4. §2.2 has the place `:202-239`. The commits are C29 (the parameter, with the
+old behavior as its default) and C30 (the change of the default).
 
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
