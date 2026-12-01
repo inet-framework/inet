@@ -1243,11 +1243,14 @@ uint32_t TcpAlgorithmBase::calculateSsthreshForFastRecovery()
 {
     // RFC 5681 equation (4), also RFC 6675 section 5 step (4.2):
     // ssthresh = max(FlightSize / 2, 2*SMSS)
-    return std::max(conn->getFlightSize() / 2, 2 * state->snd_mss);
+    return calculateSsthresh(conn->getFlightSize());
 }
 
 uint32_t TcpAlgorithmBase::calculateSsthresh(uint32_t bytesInFlight)
 {
+    // RFC 5681 equation (4): ssthresh = max(FlightSize / 2, 2*SMSS). SMSS is the largest segment that the
+    // sender can transmit, without the TCP/IP headers and options (RFC 5681 section 2), so it is snd_effmss,
+    // snd_mss less the timestamp option that each segment carries.
     return std::max(bytesInFlight / 2, 2 * state->snd_effmss);
 }
 
