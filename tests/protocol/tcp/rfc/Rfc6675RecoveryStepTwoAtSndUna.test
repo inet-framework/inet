@@ -1,0 +1,88 @@
+%description:
+
+RFC 6675 section 5, step (2) -- the sender asks IsLost(HighACK + 1), the byte at SND.UNA, and not the byte after it.
+
+RFC 6675 section 2 defines HighACK as the highest byte that is cumulatively acknowledged, so
+HighACK + 1 is SND.UNA. Step (2) of section 5 says: "If DupAcks < DupThresh but IsLost (HighACK + 1)
+returns true ... go to step (4)", and step (4) starts the loss recovery and retransmits the first
+segment. The code asked IsLost(SND.UNA + 1) (BD-9 of the defect list). When the segment at SND.UNA is
+1 byte long, SND.UNA + 1 is the first byte of the next segment, and the answer is the answer for
+that segment. With the default loss detection, RACK, IsLost() of a byte is the lost mark of its
+segment. The next segment is SACKed here, so it carries no mark, and the test did not see the
+mark of the segment at SND.UNA. Step (3), the Limited Transmit, ran, and the recovery started
+one event later, from the reordering timer of RACK, after the Limited Transmit had sent new data.
+
+Host A sends 1 byte at 0.2 s, a full-sized segment at 0.216 s, and 500 bytes at 0.218 s. Nagle's
+algorithm holds the 500 bytes while data is not acknowledged. The relay removes the segment of 1 byte
+once. The full-sized segment arrives at host B out of order, and host B sends a duplicate ACK with
+a SACK block for it. At that ACK RACK marks the segment of 1 byte lost, because host A sent it
+more than the reordering window before the SACKed segment.
+
+Observation: the first segment with data that host A sends after the duplicate ACK is the
+retransmission of the byte at SND.UNA. Sending the held bytes first is the fault. The last
+step requires that all 1501 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675RecoveryStepTwoAtSndUna")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 && ipv4.totalLengthField > 40B").nth(1).drop()
+                       .describe("the segment of 1 byte of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1")
+                  .first()
+                  .describe("the first duplicate ACK, with the SACK block of the full-sized segment")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1")
+                  .describe("the first segment with data after the duplicate ACK: the retransmission of the byte at SND.UNA, before any held data")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 1501")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc6675RecoveryStepTwoAtSndUna compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 10ms
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1;0.216 1000;0.218 500"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675RecoveryStepTwoAtSndUna: PASS
