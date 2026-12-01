@@ -34,7 +34,8 @@ the maintainer added it as BD-58 ("I approve this change"), so the list has 59 e
 preparation of change R17 found the fault of BD-10 at the tail loss probe, and the maintainer added it as BD-59 ("I
 approve R17"), so the list has 60 entries. On 2026-12-01 the preparation of change R20 found three more faults, and
 the maintainer added them as BD-60, BD-61 and BD-62 ("I approve this with your recommendations"), so the list has 63
-entries. The list itself is a file of
+entries. On 2026-12-01 the preparation of change R21 found a fault of the reordering timer of RACK, and the maintainer
+added it as BD-63 ("I approve R21"), so the list has 64 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -411,12 +412,17 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-9: `Rfc6675Recovery` tests `isLost(snd_una + 1)`
 
 - **Place:** [Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc),
-  `receivedDuplicateAck()`, line 332. From `d6da042a42` (step 12).
+  `receivedDuplicateAck()`, line 332 (337 after R17). From `d6da042a42` (step 12).
 - **Fault:** RFC 6675 section 5, step (2), tests IsLost(HighACK + 1), that is the sequence number `snd_una`. The code
-  tests `snd_una + 1`. The results are the same, because the segment at `snd_una` is never SACKed.
-- **Baselines:** none.
+  tests `snd_una + 1`. Corrected at gate A of R21 (2026-12-01): the first text said that the results are the same,
+  because the segment at `snd_una` is never SACKed. That holds only for the loss detection by DupThresh. With RACK,
+  the default, `isLost(x)` is the lost mark of the segment that holds `x`; when the segment at `snd_una` is 1 byte
+  long, `snd_una + 1` is a byte of the next segment, so step (2) misses the RACK mark of the segment at `snd_una`, the
+  Limited Transmit sends new data first, and the recovery starts one event later.
+- **Baselines:** none since R18; before R18, `examples/inet/shutdownrestart` `TCP` run 0.
 - **Repair:** test `isLost(snd_una)`.
-- **Check:** the fingerprints do not change.
+- **Check:** `Rfc6675RecoveryStepTwoAtSndUna.test`: after the duplicate ACK, the first data segment is the
+  retransmission of the byte at `snd_una`.
 
 #### BD-10: the `unacked` vector keeps an old value during SACK recovery
 
@@ -1365,6 +1371,24 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** none is expected: no stored run reaches the case.
 - **Repair:** delete the discard of `stepA()`.
 - **Check:** `Rfc6675FinAckedInRecovery.test` fails in a debug build before the repair and passes after it.
+
+#### BD-63: the reordering timer of RACK presumes lost the retransmission that the same ACK sent
+
+- **State (2026-12-01):** left out; found by the preparation of change R21 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and added by the maintainer at its gate
+  A. It waits for a revision of that plan.
+- **Place:** the reordering timer of RACK in
+  [Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc), `rackDetectAndMarkLost()` with
+  `fromReoTimer = true`.
+- **Fault:** an ACK marks a segment lost and arms the reordering timer with no delay; when step (4) retransmits the
+  segment in the same ACK, the timer then finds `RACK.rtt = 0`, presumes the retransmission lost and sends it a second
+  time at the same instant. With the repair of R21 it occurs in the case of the old `shutdownrestart` `TCP` run 0 (the
+  ini file of before R18, at 6.094179 s, `runs/r21/` of the folder of the repairs).
+- **Baselines:** none: no stored run reaches the case.
+- **Repair:** to be designed: where RACK may stamp a retransmission, and when the timer may fire after the ACK that
+  armed it.
+- **Check:** a protocol test with a segment of 1 byte at SND.UNA and a SACKed segment above it that the recovery
+  retransmits as one region: the retransmission leaves once.
 
 ## 5. What this plan does not establish
 

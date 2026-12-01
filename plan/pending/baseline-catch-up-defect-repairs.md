@@ -399,10 +399,11 @@ No sealed file changes. No consumer outside INET changes.
   ssthresh after a timeout with the TS option on each segment, and re-records the fingerprints and the statistics.
   - `tcp: change: the ssthresh after a timeout takes the lower limit 2*SMSS with the effective MSS (RFC 5681)`.
 - [ ] **Step 21. R21: step (2) of RFC 6675 at SND.UNA (BD-9).** The first attempt, the commit `38958b1fb8`, is the
-  patch `patches/0021-*.patch` of the folder of D10. It moves the run 0 of
-  `examples/inet/shutdownrestart` `TCP`, whose Telnet segments are 1 byte long. The cycle of §6.1 explains the move,
-  writes a protocol test with a segment of 1 byte at SND.UNA, and re-records.
-  - `tcp: change: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`.
+  patch `patches/0021-*.patch` of the folder of D10. It moved the run 0 of
+  `examples/inet/shutdownrestart` `TCP`, whose Telnet segments are 1 byte long, until R18 gave each client its own
+  random stream; since R18 it moves no stored result (§6.3, R21, corrected at gate A on 2026-12-01). The cycle of
+  §6.1 explains the move and writes a protocol test with a segment of 1 byte at SND.UNA.
+  - `tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`.
 - [x] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Repaired as C25 `df42037931`;
   gate B approved on 2026-12-01 (§6.3, "A finding of R20"), with the landing together with R20. It moves no stored
   result. Added at gate A of R20 on
@@ -2564,6 +2565,18 @@ same instant. No stored run reaches it, and the test of R21 does not reach it ei
 
 **Commit** (with the recommended answers): `tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`
 (BD-9), with the obligations `test whatsnew`.
+
+**What the preview moves: nothing (2026-12-01).** In the image of the CI, the preview on C24 with the values of the
+update of R20 in place (`runs/r21-preview*` of the folder of D10, `evidence/runs/91e57b1250/`): 1846 fingerprint runs
+pass and the one expected error; 387 TCP module tests pass; 398 TCP protocol tests pass, the new test among them, with
+the one expected failure; 934 statistical tests pass and 11 skip. After the landing of R17 the preview is
+`46099eadc7`.
+
+**Gate A (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the design with
+the five recommended answers ("I approve R21"): the class `fix`; the second retransmission is the new entry BD-63 of
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md), repaired later; one test, with RACK; BD-9 and step 21
+get the corrections above; and the commit has no `Statistical-Baseline:` trailer, because no stored result moves.
+The commit is C26.
 
 ## 7. Verification
 
