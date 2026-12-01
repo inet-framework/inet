@@ -208,7 +208,7 @@ The assistant proposed these decisions. The maintainer approved them with the pl
 
 | Component | Changes | Compatibility |
 | --- | --- | --- |
-| TCP (`src/inet/transportlayer/tcp`) | R1, R2, R5 to R11, R14 to R17, R19 | R9, R14 and R15 change the defaults of `~Tcp` to the RFC behavior; `~LinuxTcp` keeps its behavior. R19 removes `increasedIWEnabled` and `ecnWillingness`: an ini file that sets them gets an error. Each gets a whatsnew entry in `doc/whatsnew/incompatible/`. |
+| TCP (`src/inet/transportlayer/tcp`) | R1, R2, R5 to R11, R14 to R17, R19 | R9, R14 and R15 change the defaults of `~Tcp` to the RFC behavior; `~LinuxTcp` keeps its behavior. R19 removes `increasedIWEnabled` and `ecnWillingness`: an ini file that sets them gets the warning "configuration entry had no effect" at the end of the run, not an error (corrected at gate A of R19). Each gets a whatsnew entry in `doc/whatsnew/incompatible/`. |
 | VLAN (`src/inet/linklayer/vlan`) | R3 | A bridge with default settings sends the frames of an untagged VLAN with no tag. |
 | Environment (`src/inet/environment/common`) | R4 | Copper and aluminium get real values; no example uses them with `DielectricObstacleLoss`. |
 | Queueing (`src/inet/queueing/queue`) and `examples/inet/netperfmeter` | R12 | Recorded statistics of a compound queue change; the behavior does not change. |
@@ -2663,6 +2663,13 @@ longer requests ECN. The release note names `unused-entry-check = error`.
 **Commits** (with the recommended answers): `tests: change: the tests and examples use initialWindow and tcpEcnMode`
 (no result moves) and `tcp: remove: the parameters increasedIWEnabled and ecnWillingness` (BD-34), with the
 obligations `test whatsnew migration`.
+
+**Gate A (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the design with
+the seven recommended answers ("I approve R19"). The table of §5 has the correction. The assistant read each changed
+line of the first commit: 37 lines set `initialWindow = "rfc3390"` for `increasedIWEnabled = true`, 12 lines set
+`tcpEcnMode = "rfc3168"` for `ecnWillingness = true`, 19 lines that set `false` go, and the texts of the guides and the
+tests name the new parameters. After the landing of R20, R21 and R22 the preview moved onto `e4caf0870b` with the same
+content; its commits are C27 (the uses) and C28 (the removal).
 
 ## 7. Verification
 
