@@ -1,0 +1,91 @@
+%description:
+
+Tcp.cwndLimitedSlowStart:off-cubic -- TcpCubic keeps the limit with the parameter false.
+
+The claim (Tcp.ned): "the slow start of TcpReno, TcpNewReno and DcTcp grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) [true]; false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value".
+
+A facet of the class off: TcpCubic.slowStart() has the limit with either value (RFC 9438 section 5.8: "CUBIC does not increase its congestion window if a flow is application limited").
+
+Host A sends 1000 bytes at 0.2 s and 1000 bytes at 0.7 s. Host B answers each segment with one ACK, 40 ms
+after the segment leaves at the latest, and long before the next segment. The sender is limited by the
+application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
+(`initialCwnd = 2`, no TCP options). The connection is in slow start (the threshold is high). The link has a
+one-way delay of 10 ms.
+
+Observation: cwnd stays at 2000 bytes until the ACK of the second segment arrives. The window is not below twice the
+peak of the segments in flight (one), so the limit of Linux holds the growth back.
+
+Host under test: host1.
+
+%# parameter: Tcp.cwndLimitedSlowStart
+%# class: off-cubic
+%# value: false
+%# key: **.tcp.cwndLimitedSlowStart
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 2 segments of 1000 bytes.
+const double INITIAL_WINDOW = 2000;
+
+static bool notInitialWindow(const MatchContext& context)
+{
+    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpCwndLimitedSlowStartOffCubic")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .describe("the first single segment of host A")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(notInitialWindow)
+                             .describe("a value of cwnd other than the initial window")
+                             .within(1.0)))
+        .act(action().at(0.7).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 2000")
+                  .describe("the ACK of the second single segment arrives at host A")
+                  .within(0.6));
+}
+
+%activity:
+EV << "TcpCwndLimitedSlowStartOffCubic compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.cwndLimitedSlowStart = false    # the parameter under test
+**.tcp.tcpAlgorithmClass = "TcpCubic"
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+*.linkDelay = 10ms
+*.host1.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpCwndLimitedSlowStartOffCubic: PASS

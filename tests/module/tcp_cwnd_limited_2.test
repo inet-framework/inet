@@ -19,6 +19,9 @@ cmdenv-express-mode=false
 
 *.testing=true
 
+# the limit of Linux tcp_is_cwnd_limited(), which this test checks
+*.*_tcp.cwndLimitedSlowStart = true
+
 *.tcptester.cmdenv-log-level=DEBUG
 **.cmdenv-log-level=OFF
 

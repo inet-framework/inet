@@ -51,10 +51,12 @@ void Rfc5681CongestionControl::slowStart(uint32_t numBytesAcked)
     // TCP that increments cwnd by SMSS for each such ACK will
     // inappropriately inflate the amount of data injected into the network.
     //"
-    // Linux tcp_is_cwnd_limited(): in slow start, cwnd grows only while it is
-    // below twice the peak segments in flight of the current window of data. An
-    // application-limited flow that does not fill cwnd does not grow it.
-    if (state->snd_effmss > 0 && state->snd_cwnd / state->snd_effmss >= 2 * state->maxPacketsOut) {
+    // cwndLimitedSlowStart, as Linux tcp_is_cwnd_limited(): in slow start, cwnd grows
+    // only while it is below twice the peak segments in flight of the current window
+    // of data. An application-limited flow that does not fill cwnd does not grow it.
+    // RFC 5681 has no such limit. RFC 7661 (Experimental) forbids the growth only in its
+    // non-validated phase, when less than half of cwnd is in use (section 4.4).
+    if (state->cwndLimitedSlowStart && state->snd_effmss > 0 && state->snd_cwnd / state->snd_effmss >= 2 * state->maxPacketsOut) {
         EV_DETAIL << "Not growing cwnd in slow start: not cwnd-limited\n";
         return;
     }

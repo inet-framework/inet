@@ -161,7 +161,9 @@ void TcpCubic::slowStart(uint32_t segmentsAcked)
     // does not halve the slow-start rate. The cwnd-limited gate (Linux
     // tcp_is_cwnd_limited) holds the window back while the sender is not
     // actually filling it -- an application-limited flow must not inflate cwnd
-    // it has never used.
+    // it has never used (RFC 9438 section 5.8: CUBIC does not increase its window
+    // for a flow that is application limited). So the gate does not depend on
+    // cwndLimitedSlowStart.
     if (state->snd_effmss == 0 || (state->snd_cwnd / state->snd_effmss) < 2 * state->maxPacketsOut) {
         state->snd_cwnd += segmentsAcked * state->snd_effmss;
         conn->emit(cwndSignal, state->snd_cwnd);
