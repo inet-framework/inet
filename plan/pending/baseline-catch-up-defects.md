@@ -415,7 +415,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-10: the `unacked` vector keeps an old value during SACK recovery
 
-- **State (2026-11-30):** repaired by `f0a591dd66` on the branch `topic/baseline-catch-up-defect-repairs` (change R17
+- **State (2026-12-01):** repaired by `3e44feca76`, on master on 2026-12-01 through the pull request #1541 (change R17
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
   `Rfc6675RecoveryUnackedFollowsSends.test` and `Rfc6675RecoveryUnackedFollowsSendsDupthresh.test`. The recovery
   publishes `unacked` after each segment of new data of step (C) and of the Limited Transmit. It moves 23 statistical
