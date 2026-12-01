@@ -35,7 +35,8 @@ preparation of change R17 found the fault of BD-10 at the tail loss probe, and t
 approve R17"), so the list has 60 entries. On 2026-12-01 the preparation of change R20 found three more faults, and
 the maintainer added them as BD-60, BD-61 and BD-62 ("I approve this with your recommendations"), so the list has 63
 entries. On 2026-12-01 the preparation of change R21 found a fault of the reordering timer of RACK, and the maintainer
-added it as BD-63 ("I approve R21"), so the list has 64 entries. The list itself is a file of
+added it as BD-63 ("I approve R21"), so the list has 64 entries. On 2026-12-01 the review of the direction of the repairs found six more, and the
+maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list has 70 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1407,6 +1408,74 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   armed it.
 - **Check:** a protocol test with a segment of 1 byte at SND.UNA and a SACKed segment above it that the recovery
   retransmits as one region: the retransmission leaves once.
+
+#### BD-64: `TcpCubic` grows cwnd in congestion avoidance for a flow that the application limits
+
+- **State (2026-12-01):** in scope as change R23; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** `TcpCubic::congestionAvoidance()` ([TcpCubic.cc](../../src/inet/transportlayer/tcp/flavours/TcpCubic.cc)
+  line 175). `TcpCubic::slowStart()` has the gate of `f7ff78102b` (line 167); congestion avoidance has none.
+- **Fault:** RFC 9438 section 5.8: "CUBIC does not increase the congestion window if a flow is application limited".
+  Linux gates both phases (`tcp_is_cwnd_limited()`, `bictcp_cong_avoid()`; from memory).
+- **Baselines:** the runs of `TcpCubic` and of `LinuxTcp` with such a flow.
+- **Repair:** the gate of slow start in congestion avoidance.
+- **Check:** a sender that the application limits, in congestion avoidance, keeps cwnd.
+
+#### BD-65: the congestion avoidance of the Reno family grows a window that the sender does not use
+
+- **State (2026-12-01):** in scope as change R24; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** `Rfc5681CongestionControl::congestionAvoidance()`
+  ([Rfc5681CongestionControl.cc](../../src/inet/transportlayer/tcp/flavours/Rfc5681CongestionControl.cc)).
+- **Fault:** the decision of R15 keeps the limit of an unused window in slow start, but congestion avoidance still
+  grows cwnd for a sender that the application or the receive window limits, so after a loss the window can grow
+  without a bound that the path carried. RFC 5681 has no limit; RFC 7661 (experimental) covers both phases.
+- **Baselines:** the runs of `Tcp` with such a sender in congestion avoidance.
+- **Repair:** the gate in congestion avoidance, with the default and the parameter that the decision of R15 gives.
+- **Check:** a sender that the receive window limits, in congestion avoidance, for each value.
+
+#### BD-66: `cwndLimitedSlowStart` does not reach `TcpTahoe`, `TcpWestwood` and `TcpVegas`
+
+- **State (2026-12-01):** in scope as change R25; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** the slow start of `TcpTahoe`, `TcpWestwood` and `TcpVegas`.
+- **Fault:** their slow start grows cwnd with no gate with either value of the parameter, and `Tcp.ned` names only
+  `TcpReno`, `TcpNewReno` and `DcTcp` for it.
+- **Baselines:** the runs of these algorithms with a sender that does not use its window.
+- **Repair:** the same gate, or a sentence in the parameter text that excludes them.
+- **Check:** the slow start of each with a sender that the application limits.
+
+#### BD-67: `LegacyTcp` does not hold the defaults of INET 4.7 that its header names
+
+- **State (2026-12-01):** in scope as change R26; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** [LegacyTcp.ned](../../src/inet/transportlayer/tcp/LegacyTcp.ned).
+- **Fault:** its header says that it holds "the defaults that ~Tcp had before it took the defaults of the RFCs", and
+  that each change of a default of `~Tcp` adds the old value. It inherits the SYN-ACK of R14 and the slow-start limit
+  of R15, and INET 4.7 had neither.
+- **Baselines:** the module tests, which select it, and `visualizer/canvas/instrumentfigures`.
+- **Repair:** the maintainer chooses its role; the header says it.
+- **Check:** the header and the values agree.
+
+#### BD-68: R5 and R9 cite RFC 6582 section 6 for the guard of section 4
+
+- **State (2026-12-01):** in scope as change R27; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** `TcpTahoe.cc:117`, `TcpWestwood.cc:229`, `Rfc5681Recovery.h:25,40`, `Rfc5681Recovery.cc:23,31,98`, the
+  three `Rfc6582*.test` files, `tests/protocol/tcp/reno-no-fast-retransmit-after-timeout.md`,
+  `tests/protocol/tcp/one-fast-retransmit-per-window.md` and the two release notes.
+- **Fault:** RFC 6582 section 6 is "Implementation Issues for the Data Sender". The guard after a timeout is in section
+  4, "Handling Duplicate Acknowledgments after a Timeout", and in step 4 of section 3.2. "Section 6" is probably the
+  numbering of RFC 3782.
+- **Baselines:** none.
+- **Repair:** cite section 4 and step 4 of section 3.2.
+- **Check:** no citation of RFC 6582 section 6 for the guard remains.
+
+#### BD-69: the first `ssthresh` sample is the "infinite" 4294967295
+
+- **State (2026-12-01):** in scope as change R28; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **Place:** the record of the initial values of R16 (`TcpAlgorithmBase.cc`, `TcpClassicAlgorithmBase.cc`).
+- **Fault:** a connection records the initial ssthresh, 4294967295, at the establishment. In 2534 of 2663 connections
+  of the stored runs it is the only `ssthresh` sample, so the max, mean, sum and stddev of `ssthresh` mean nothing;
+  in `ARPTest`, the mean of `client.tcp.conn-2` goes from 11765 to 477229046.
+- **Baselines:** the 85 statistical tests of R16.
+- **Repair:** to choose: record no `ssthresh` sample while it is the initial value, or keep it.
+- **Check:** the statistics of `ssthresh` of a connection with no loss.
 
 ## 5. What this plan does not establish
 
