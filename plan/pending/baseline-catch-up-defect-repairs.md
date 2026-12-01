@@ -2766,6 +2766,14 @@ of the worktree). C30 got the 8 fingerprint values, the obligations `fingerprint
 trailer `Statistical-Baseline: 44a949280d…` and the list `Baseline changes:`; C30 is now `e1ae60cfe2`, and after it C31
 is `050266afde` and C32 `3b218ce463`. `check-baselines.sh` passes.
 
+**The gates (2026-12-01)**, in the image of the CI at C30 `e1ae60cfe2`:
+
+- The attribution run (`runs/r14-attribution/`): the parent `f981f32026` and C30 each pass their own expectations, 6
+  statistical tests and 4 fingerprint tests.
+- All release fingerprints (`runs/r14-gate-after-record/`): 1846 PASS and 1 expected ERROR.
+- All statistical tests (`evidence/runs/e1ae60cfe2/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+- The TCP module and protocol tests passed at the same tree before the re-record (386 and 396 PASS).
+
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
 A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
@@ -2799,6 +2807,18 @@ the recommended answers ("Yes, I approve R15"). After gate A of R14 the preview 
 `cwndLimitedSlowStart = default(true)`, the old behavior, and `tcp_undo_1` and `tcp_rack_3` lose their line; the three
 module tests of the limit itself keep their explicit line. The commits are C31 (the parameter, with the old behavior as
 its default) and C32 (the change of the default).
+
+**What C31 and C32 move (2026-12-01)**, in the image of the CI, on top of the values of R14: C31 `050266afde` moves
+nothing (1846 fingerprint runs pass with the one expected error; 934 statistical tests pass). C32 `3b218ce463`: no
+fingerprint moves; 386 TCP module tests and 400 TCP protocol tests pass, with the one expected failure; 56
+statistical tests move, one less than the preview: `visualizer/canvas/instrumentfigures` selects `LegacyTcp`, which
+keeps the limit now. The update, run as a measurement (`runs/r15-update-measure/`), writes the 56 files and the 3
+files of `quic/dplpmtud` with no changed value, which go back. The 56 files change 17129 rows and add none: 16927 are
+`cwnd` rows; the other rows change only in the last digits (at most 1.8e-8 relative), except the `srtt` stddev of one
+connection of `tcpwindowscale` `WS_disabled`, which is rounding noise around a constant (2.7e-8 to 3.5e-8 s). So the
+packets stay the same, and only cwnd differs. A sender that the application limits now grows cwnd at each ACK of new
+data with no bound: `client` conn-4 of `tcpwindowscale` `WS_disabled` reaches 34265748 bytes (before 130680), and
+`nclients2.ini` changes the cwnd of 1931 connections.
 
 ## 7. Verification
 
