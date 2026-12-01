@@ -234,10 +234,10 @@ class RequiredContextsTest(unittest.TestCase):
         self.assert_violation(self.check(), "a path filter in its pull request trigger")
 
     def test_a_context_that_nothing_reports_is_a_note(self):
-        self.required(REQUIRED + ["Master green"])
+        self.required(REQUIRED + ["An external status"])
         result = self.check()
         self.assert_pass(result)
-        self.assertIn("no workflow at the base or at the head reports the required context 'Master green'", result.stdout)
+        self.assertIn("no workflow at the base or at the head reports the required context 'An external status'", result.stdout)
 
     def test_a_matrix_with_include_gives_a_note_and_no_violation(self):
         self.change(".github/workflows/fingerprint-tests.yml", "        split: [0, 1]\n",
@@ -332,9 +332,9 @@ class RequiredContextsTest(unittest.TestCase):
         result = self.check()
         self.assert_pass(result)
         self.assertIn("== TR-REQ-GREEN: the list of the required contexts in doc/project/enforcement/README.md ==\n  ok", result.stdout)
-        self.required(REQUIRED[1:] + ["Master green"])
+        self.required(REQUIRED[1:] + ["An external status"])
         result = self.check()
-        self.assertIn("not listed ['Master green']; listed but not required ['fingerprint-tests (debug, 0)']", result.stdout)
+        self.assertIn("not listed ['An external status']; listed but not required ['fingerprint-tests (debug, 0)']", result.stdout)
 
     def behind_master(self, master_change):
         """Make master_change on the master after the fixture, and check out a branch at the fixture."""

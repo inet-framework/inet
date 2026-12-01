@@ -8,8 +8,8 @@ name: "Test map: chart"
 # group that passed, so its map is the map of the new master. A run without a map with build tables, a run by hand,
 # and a scheduled run when master, omnetpp or opp_repl changed since the last full map run all chart tests with the
 # newest omnetpp and opp_repl, and write a full map. The verdicts of these runs do not count: chart-tests.yml gives
-# the verdict of master in release mode, the queue does not wait for this workflow, and `Master green` does not wait
-# for it. The pull request job of chart-tests.yml takes the map from the artifact test-map-chart.
+# the verdict of each group in release mode, and the queue does not wait for this workflow. The pull request job of
+# chart-tests.yml takes the map from the artifact test-map-chart.
 
 on:
   workflow_run:
