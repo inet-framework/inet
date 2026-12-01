@@ -3,7 +3,8 @@ name: "Test: statistical"
 # A pull request that changes a path that can change a statistical result runs only the statistical tests that its
 # change can affect: the change-based test selection of opp_repl (its doc/test_map.md, and its plan
 # plan/pending/test-selection.md, section 15.7), with the map that statistical-test-map.yml writes on master. A run of
-# master after the landing job, and a run by hand, run all tests in release mode with the newest omnetpp and opp_repl.
+# master after the landing job of a push that changes such a path, and a run by hand, run all tests in release mode with
+# the newest omnetpp and opp_repl.
 
 on:
   # master: after the landing job, so that the baseline repositories hold the baseline of the pushed commit
@@ -45,10 +46,12 @@ jobs:
       conflict: ${{ steps.paths.outputs.conflict }}
     steps:
       - uses: actions/checkout@v6
-        # master_green.py, from master
+        # master_green.py and get-push-files.sh, from master
         if: github.event_name == 'workflow_run'
         with:
-          sparse-checkout: doc/project/enforcement
+          sparse-checkout: |
+            doc/project/enforcement
+            _scripts/github
           persist-credentials: false
       - name: Select the paths of the pull request
         id: paths
@@ -69,17 +72,25 @@ jobs:
               > "$RUNNER_TEMP/files.txt"
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.commits[].commit.message' > "$RUNNER_TEMP/messages.txt"
             limit=300
+          elif [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            # master after the landing job: a trivial landing starts no test (M9), and the job Landing of "Check: master
+            # green" decides it; another push runs the tests only when it changes a path that can change a statistical
+            # result, as a group does
+            if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$LANDED")" = trivial ]; then
+              echo "relevant=false" >> "$GITHUB_OUTPUT"
+              echo "The landing of ${LANDED:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if ! _scripts/github/get-push-files.sh "$LANDED" "$RUNNER_TEMP/files.txt" "$RUNNER_TEMP/messages.txt"; then
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              echo "The files of the push of ${LANDED:0:10} are not known; the tests run." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            limit=300
           else
-            # master after the landing job, and a run by hand with no pull request, test the branch; a pull request runs the
-            # tests only when it changes a path that can change a statistical result, and else the check passes
+            # a run by hand with no pull request tests the branch; a pull request runs the tests only when it changes a path
+            # that can change a statistical result, and else the check passes
             if [ -z "$NUMBER" ]; then
-              # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
-              if [ "$GITHUB_EVENT_NAME" = workflow_run ] \
-                  && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$LANDED")" = trivial ]; then
-                echo "relevant=false" >> "$GITHUB_OUTPUT"
-                echo "The landing of ${LANDED:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
               echo "relevant=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -124,7 +135,7 @@ jobs:
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No path of the pull request can change a statistical result; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
+            echo "No path of the change can change a statistical result; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   environment:

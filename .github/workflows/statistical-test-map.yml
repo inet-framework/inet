@@ -47,8 +47,8 @@ jobs:
       commit: ${{ steps.commit.outputs.commit }}
       map: ${{ steps.map.outputs.found }}
       map_commit: ${{ steps.map.outputs.commit }}
-      # update (a run of master with a map), full, or skip (a trivial landing, or a scheduled run after which
-      # nothing changed)
+      # update (a run of master with a map), full, or skip (a push that cannot change the map, or a scheduled run
+      # after which nothing changed)
       run: ${{ steps.commits.outputs.run }}
       omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
       opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
@@ -62,7 +62,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Decide if the landing is trivial
+      - name: Decide if the run records
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,15 +70,30 @@ jobs:
           cd $GITHUB_WORKSPACE/inet
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> $GITHUB_OUTPUT
+          if [ "$GITHUB_EVENT_NAME" != workflow_run ]; then
+            exit 0
+          fi
           # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ] \
-              && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$commit")" = trivial ]; then
-            echo "trivial=true" >> $GITHUB_OUTPUT
+          if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$commit")" = trivial ]; then
+            echo "skip=true" >> $GITHUB_OUTPUT
             echo "The landing of ${commit:0:10} is trivial; the run records nothing." >> $GITHUB_STEP_SUMMARY
+            exit 0
+          fi
+          # A push that changes no path that can change what a statistical test uses, and no file of rule H6 of the
+          # statistical tests (the two statistical workflows and _scripts/github), keeps the map of the commit before it
+          # valid: a selection with that map selects nothing for the push. When the files of the push are not known,
+          # the run records.
+          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
+          paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
+          paths+='|^\.github/workflows/statistical-(tests|test-map)\.yml$'
+          if _scripts/github/get-push-files.sh "$commit" $RUNNER_TEMP/files.txt $RUNNER_TEMP/messages.txt \
+              && [ "$(wc -l < $RUNNER_TEMP/files.txt)" -lt 300 ] && ! grep -qE "$paths" $RUNNER_TEMP/files.txt; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "No path of the push of ${commit:0:10} can change the map; the run records nothing." >> $GITHUB_STEP_SUMMARY
           fi
       - name: Find the test map
         id: map
-        if: github.event_name != 'schedule' && steps.commit.outputs.trivial != 'true'
+        if: github.event_name != 'schedule' && steps.commit.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -111,7 +126,7 @@ jobs:
         id: commits
         env:
           COMMIT: ${{ steps.commit.outputs.commit }}
-          TRIVIAL: ${{ steps.commit.outputs.trivial }}
+          SKIP: ${{ steps.commit.outputs.skip }}
           MAP: ${{ steps.map.outputs.found }}
           MAP_OMNETPP_COMMIT: ${{ steps.map.outputs.omnetpp_commit }}
           MAP_OPP_REPL_COMMIT: ${{ steps.map.outputs.opp_repl_commit }}
@@ -125,7 +140,7 @@ jobs:
           # full run.
           omnetpp_head=$(git ls-remote https://github.com/omnetpp/omnetpp.git refs/heads/omnetpp-6.x | cut -f1)
           opp_repl_head=$(git ls-remote https://github.com/omnetpp/opp_repl.git refs/heads/github_ci | cut -f1)
-          if [ "$TRIVIAL" = true ]; then
+          if [ "$SKIP" = true ]; then
             run=skip
           elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             if [ "$FULL" = true ] && [ "$FULL_COMMIT" = "$COMMIT" ] && [ "$FULL_OMNETPP_COMMIT" = "$omnetpp_head" ] \
