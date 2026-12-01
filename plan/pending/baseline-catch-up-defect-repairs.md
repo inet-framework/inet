@@ -2908,6 +2908,38 @@ found by reading. The titles of the two reviewer documents quote the subjects of
 Both commits change no code line and no result. They join the pull request #1551 of R14 and R15, whose checks had just
 started.
 
+#### R28: a connection records no `ssthresh` sample while the threshold is infinite (BD-69), prepared 2026-12-01
+
+A background agent prepared R28 in the worktree `inet-cpp-r28` (report `runs/r28/prepare-report.md` of the folder of
+D10), and the assistant checked its work. The preview is the commit `f831d7f156` on the branch `preview/r28`.
+
+**Re-check.** The sample 4294967295 comes only from the four calls of `established()` that R16 added
+(`TcpClassicAlgorithmBase.cc:64`, `TcpTahoe.cc:36`, `TcpWestwood.cc:78`, `TcpVegas.cc:61`); each emit at a loss, a
+timeout or an ECN-Echo is finite. Two other places: the undo of `Rfc6675Recovery.cc:947` can restore 4294967295
+(only with `lossUndoEnabled`, which `LinuxTcp` sets), and the exit of HyStart (`TcpCubic.cc:367`) sets ssthresh and
+emits no sample.
+
+**The design (preview `f831d7f156`).** The helper `TcpAlgorithmBase::recordInitialSsthresh()` emits the initial
+threshold only when it is not 0xFFFFFFFF, the default of `initialSsthresh` that stands for "arbitrarily high"; the four
+algorithms call it. The record of `ssthresh` starts with the first finite threshold; `cwnd` keeps its initial sample of
+R16. Five protocol tests (`Rfc5681InfiniteSsthreshNotRecorded` for each of the four algorithms, and
+`Rfc5681InfiniteSsthreshFirstLoss`) fail before and pass after; `Rfc5681SlowStartGrowth.test` changes its expectation;
+a reviewer document and a release note.
+
+- In the image of the CI (`runs/r28-preview*`, `evidence/runs/f831d7f156/`): no fingerprint moves (1846 pass and the
+  one expected error); 386 TCP module tests and 403 TCP protocol tests pass, with the one expected failure; the same 85
+  statistical tests as R16 move, in the rows `ssthresh:vector:count`, `starttime`, `max`, `mean`, `sum` and `stddev`.
+
+**Design questions for gate A.** (1) No sample while the threshold is 4294967295 (recommended); or keep it with a note;
+or a parameter. (2) "Infinite" is exactly 0xFFFFFFFF (recommended); a user who sets a finite value gets its sample.
+(3) One helper that the four algorithms call (recommended). (4) The undo that restores 4294967295 keeps its sample,
+because the variable does change (recommended). (5) The exit of HyStart, which sets ssthresh with no sample, is a new
+entry, BD-70, repaired later (recommended). (6) The five tests (recommended). (7) The reviewer document, the release
+note and the correction of the note of R16 (recommended). (8) The re-record of the 85 files, after the approval of the
+exact values (recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: no ssthresh sample while the threshold is infinite` (BD-69).
+
 ### 6.4 The review of the direction (2026-12-01)
 
 The maintainer asked whether each change of this plan goes in the right direction: the strict text of the RFC, its
