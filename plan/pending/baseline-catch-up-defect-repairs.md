@@ -362,7 +362,9 @@ No sealed file changes. No consumer outside INET changes.
   `examples/quic/dplpmtud` `DecreasingPmtuWithoutPtb` has one vector of each name. Check also whether the comparison of
   opp_repl has the problem of duplicate rows, and record the answer.
   - `quic: fix: a statistic entry adds its result recorders once for each signal name`.
-- [ ] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Test: a repeated SYN in SYN_RCVD gets an ACK
+- [x] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Repaired as C29 `f981f32026` and C30
+  `e1ae60cfe2`, with the `statistics` commit `44a949280d`; gate B approved on 2026-12-01 (§6.3, R14), with the landing
+  together with R15. It moves 4 fingerprint runs and 6 statistical tests. Test: a repeated SYN in SYN_RCVD gets an ACK
   from `~Tcp` and a SYN-ACK from `~LinuxTcp`. Baselines: `examples/bgpv4/BgpAndOspfv3`,
   `examples/manetrouting/multiradio` `MultiRadio`.
   - `tcp: add: a parameter for the SYN-ACK of Linux for a repeated SYN, set by LinuxTcp` (no result moves).
@@ -2773,6 +2775,9 @@ is `050266afde` and C32 `3b218ce463`. `check-baselines.sh` passes.
 - All release fingerprints (`runs/r14-gate-after-record/`): 1846 PASS and 1 expected ERROR.
 - All statistical tests (`evidence/runs/e1ae60cfe2/`): 934 PASS and 11 expected SKIP; nothing unexpected.
 - The TCP module and protocol tests passed at the same tree before the re-record (386 and 396 PASS).
+
+**Gate B** approved by the maintainer on 2026-12-01 ("yes"). R14 lands together with R15, in one pull request. The
+repair commit of BD-17 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 

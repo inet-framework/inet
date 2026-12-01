@@ -540,6 +540,12 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-17: `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK
 
+- **State (2026-12-01):** repaired by `f981f32026` and `e1ae60cfe2` on the branch
+  `topic/baseline-catch-up-defect-repairs` (change R14 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol tests
+  `Rfc9293RepeatedSynInSynReceived.test` and `TcpResendSynAckForRepeatedSyn{Off,On}.test`. The parameter
+  `resendSynAckForRepeatedSyn` selects the SYN-ACK of Linux; `LinuxTcp` and `LegacyTcp` set it. It moves 4
+  fingerprint runs and 6 statistical tests (`statistics` `44a949280d`).
 - **Place:** the processing of a SYN in SYN_RCVD of a passive open
   ([TcpConnectionRcvSegment.cc](../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc), lines 202 to 239 on
   2026-12-01). From `e8c4285dcd` (step 24).
