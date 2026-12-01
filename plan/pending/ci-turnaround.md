@@ -292,6 +292,75 @@ pull request; the test showed that it is not necessary.
   clone (3.6): the first two are slower than the full clone, and the cache is full.
 - The longest tests first in each job, and `-j $(nproc)` for the packetdrill runner (3.6): with
   the split ids of 4D, the tail of a job is 3 to 14 s, and the runner links in 0.2 s.
+- Rule H6 only for the change of the pull request, not for the changes of `master` since the map
+  (3.10): a change of a workflow can change what a test uses, so the map of an older commit does
+  not show it. With the maps of the groups, these changes are few at the landing.
+
+### 3.10 The maps at the landing, and no run for a push that cannot change a result (step 11)
+
+Facts (2026-12-01, from the jobs of the 922 runs of INET from 00:00 to 14:30 UTC):
+
+- From 09:00 to 14:00 UTC, the jobs waited 8 to 37 min for a runner (the median of each hour), and
+  at most 133 min. For most of the day, 20 to 22 jobs ran at the same time: the limit of the
+  organization. Pull requests used 60 % of the runner time, and their fingerprint jobs 53 % of
+  that.
+- A pull request selects with the changes from the map commit to its head, so the changes of
+  `master` since the map also count (3.3). Only the push run after a landing writes the
+  fingerprint map, and the statistical and chart maps come from their map workflows after the
+  landing job. For the landing of bf32ef5f54 at 11:17, the fingerprint map was ready after 52 min,
+  the statistical map after 72 min and the chart map after 160 min.
+- In that time, the 8 pull requests `topic/gy/*` that selected from 11:53 to 12:09 got the
+  fingerprint map of ee4b0f2b0a. Its range held the change of `fingerprint-tests.yml` by #1543
+  (8D), so rule H6 selected all 4726 fingerprint tests in each of them: 805 runner minutes in
+  about one hour. In their runs before, the same pull requests selected 170 to 276 tests (one of
+  them 3880), and with the new map a similar pull request selected 164 tests. The statistical
+  tests show the same: from 12:06 to 13:09, 10 pull requests selected all 944 tests because of
+  the change of `statistical-test-map.yml`, and 21 to 105 tests before.
+- A group of the merge queue already runs all fingerprint tests, in debug and release mode. The
+  coverage splits of the full push run of bf32ef5f54 took 14.8 to 21.0 min, and the debug splits
+  of the groups 16.3 min (median) and 26.0 min at most. A coverage job of a group restores the
+  coverage ccache of `master` (2065 of 2071 hits in the module tests of a group of #1502).
+- A run of a group continues after the queue deletes the branch of the group: the queue deleted
+  the branch of the first group of #1543 at 10:02:09, and the jobs of that group still started up
+  to 10:45:46 and passed, also its jobs `Test map`, which check out INET and download the
+  artifacts of the run.
+- The runs after a push (the question of the user on 2026-12-01: does a change that cannot break a
+  test still start the whole test suite?). The 5 updates of `master` on 2026-12-01 took 168 to 446
+  runner minutes after the push. Two of them changed only the workflows of Claude: 186f72e229
+  (through the queue) and 6c640b178c (a merge of a pull request outside the queue). The
+  fingerprint and opp workflows skipped them (8A), but the statistical and chart runs after the
+  landing job and their two map workflows ran in full (168 and 179 runner minutes), because they
+  skip only a trivial landing and do not read the files of the push. TR-CI-FULL-RUN already says
+  that such a push passes each kind at once. The three landings with a relevant path took 285 to
+  446 runner minutes after the push, the second full run after the run of their group, and
+  `Check: master green` held a runner for 97 min while it waited (f8c809358f). The queue does not
+  wait for these runs, but they use the same 20 runners: the first group of #1502, made at 12:01,
+  still waited for runners at 14:00.
+- The event `workflow_run` does not give the commit before the push. The activity of the branch
+  (`GET /repos/{owner}/{repo}/activity?ref=refs/heads/master`) has an entry for each update of
+  `master` (`push`, `pr_merge` or `merge_queue_merge`) with the commits before and after it.
+
+Design:
+
+- The statistical and chart runs after the landing job read the files and the commit messages of
+  the push with the new script `_scripts/github/get-push-files.sh`, and they skip a push without a
+  path that can change their result, as a group does. The two map workflows skip a push without
+  such a path and without a file of rule H6 of their kind (their two workflows and
+  `_scripts/github`): the map of the commit before stays valid for such a push, because a
+  selection with it selects nothing for the push. When the files are not known, the jobs run as
+  before.
+- The full run of a group runs the fingerprint debug tests in coverage mode with records, and the
+  job `Test map` writes the full map of the group commit after its tests passed, as 8B does for
+  the opp kinds. The group also does check V4. The queue pushes the group commit, so each landing
+  through the queue has its fingerprint map soon after the landing.
+- The statistical and chart map workflows also start for each group and update the map of the
+  group commit. After the landing job, they record nothing for a landing through the queue,
+  because the run of its group writes the map; they still record for a landing outside the queue.
+  The ref of a group names the pull request and the base commit, so a new group of a pull request
+  that came back on the same base stops the map run of the old group, as 6C does for the
+  fingerprint tests.
+- Then 6B can also stop the fingerprint push run, because its last task, the map, moves into the
+  group.
 
 ## 4. Steps
 
@@ -360,7 +429,9 @@ the merge queue, then the merge queue in INET.
 - [ ] 6B. When the runs after a push agree with the queue for some days: the full runs on a push
   stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files). The
   badges of the README then need a new source: a badge of a workflow shows its last run on
-  `master`, which would stay the last full run after a push.
+  `master`, which would stay the last full run after a push. After step 11, the fingerprint push
+  run has no task that the group does not do (3.10). The user chose on 2026-12-01 to start 6B
+  directly after the landing of step 11, without the days of agreement.
 - [x] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
   merge queue when the group is gone. The Actions event `merge_group` has only `checks_requested`;
   the event `destroyed` exists only as a webhook. On 2026-12-01 at 15:11 UTC, the new group of #1502
@@ -448,7 +519,8 @@ the merge queue, then the merge queue in INET.
   coverage mode, module 14.1 min). In its group, the job `Test map` wrote the maps of the module
   tests (848 runs) and of the protocol tests (1005 runs, see 4D), and it failed for the unit,
   queueing and packet tests (see 8D). Each job `Test map` ended before the landing, so the group
-  did not show whether such a job continues after the queue removes the branch of the group.
+  did not show whether such a job continues after the queue removes the branch of the group. Step
+  11 found it: the jobs of a group continue after the queue deletes its branch (3.10).
 - [x] 8D. The record folders of the map jobs, a repair of 8B and of the updates of 15.6 of the
   opp_repl plan. `download-artifact` with a pattern extracts each matched artifact into a folder
   of its name, but a single matched artifact into the path itself. So the job `Test map` of the
@@ -499,11 +571,24 @@ the merge queue, then the merge queue in INET.
   selections (tests not known, some tests, all tests with an environment reason). The apt calls
   of the selection steps of 8C get the retry option of 7A.
   Landed through the merge queue on 2026-12-02 as #1552 (d2551ba1cf, 42c56b44ad and 3fa3fd950f).
-- [ ] 10. The clone of the statistics baseline during the setup, and the phases of each run in
+- [x] 10. The clone of the statistics baseline during the setup, and the phases of each run in
   the log (3.6). Also the NED folder files in the paths of the fingerprint, statistical and chart
   workflows (3.3). Checked locally in the CI image: the step "Select the tests" took 57 s instead
   of 81 s on 4 cores and gave the same selection; the test step of a group cloned during the build
   of INET and did not wait; the INFO level gives 6 to 11 more lines.
+  Landed through the merge queue on 2026-12-02 as #1553 (814318a3fc, 3abc6fd461, 2db0b61f3b and af518cbc97).
+- [ ] 11. The maps at the landing, and no run for a push that cannot change a result (3.10): the
+  statistical and chart runs after the landing job and their map workflows read the files of the
+  push, the full run of a group writes the fingerprint map, and the statistical and chart map
+  workflows also start for each group. Checked locally, each step with the `run` text of the
+  branch in a fresh workspace and the API of GitHub: the path steps of the four workflows after
+  the landing job for 5 commits of `master` (the two landings of the Claude workflows skip all
+  four, the landing of #1543 runs only the statistical map, the TCP landing f8c809358f runs all
+  four; a commit that the activity does not hold runs all four, and a trivial landing skips all
+  four); the steps of the job `Environment and test map` of a fingerprint group (a full run of 4
+  splits, check V4 with the previous full run 46635060797); the new conditions of the fingerprint
+  job `Test map` and of the matrix for each event; and the step "Decide if the run records" of the
+  map workflows for the three groups of 2026-12-01 and 4 landings.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -778,3 +863,25 @@ None of these commits changes a protocol, a model or a test.
   tests`. Purpose: a change of `.nedfolders` or `.nedexclusions.default` can change the result of
   these tests, as of the opp kinds. Files: `fingerprint-tests.yml`, `statistical-tests.yml`,
   `chart-tests.yml`. Check: the patterns of the step with these files, the old and the new text.
+
+### Step 11
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-11-1** `plan: change: the facts and the design of step 11`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-11-2** `build: fix: the statistical and chart runs after a landing skip a push that cannot
+  change a result`. Purpose: a push such as a change of the Claude workflows takes no runner for
+  the statistical and chart tests and their maps (TR-CI-FULL-RUN). Files: the new
+  `_scripts/github/get-push-files.sh`, `statistical-tests.yml`, `chart-tests.yml`,
+  `statistical-test-map.yml`, `chart-test-map.yml`. Check: the path steps of the four workflows
+  for 5 commits of `master`.
+- **CT-11-3** `build: change: the full run of a group writes the fingerprint map`. Purpose: a
+  pull request selects with the map of the new `master` soon after each landing. Files:
+  `fingerprint-tests.yml`, TR-CI-SELECTION and TR-CI-FULL-RUN. Check: the steps of the job
+  `Environment and test map` of a group, and the conditions for each event.
+- **CT-11-4** `build: change: the statistical and chart maps come from the merge queue`. Purpose:
+  the statistical and chart maps start with the group, not after the landing. Files:
+  `statistical-test-map.yml`, `chart-test-map.yml`, `get-push-files.sh` (the type of the
+  update), TR-CI-FULL-RUN. Check: the step "Decide if the run records" for three groups and 4
+  landings.
