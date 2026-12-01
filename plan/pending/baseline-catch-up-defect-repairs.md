@@ -376,7 +376,7 @@ No sealed file changes. No consumer outside INET changes.
   moves 85 statistical tests and no fingerprint. Test: the first samples of the two vectors
   have the time of the establishment. Baselines: many statistical tests get new rows; the record lists them.
   - `tcp: fix: a connection records its initial cwnd and ssthresh`.
-- [x] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Repaired as C23 `f0a591dd66`, with the
+- [x] **Step 17. R17: the `unacked` vector during SACK recovery (BD-10).** Landed on master on 2026-12-01 as C23 `3e44feca76` through the pull request #1541, with the
   `statistics` commit `e07b15e02d`; gate B approved on 2026-11-30 (§6.3, R17), with the landing after #1524. It moves
   23 statistical tests and no fingerprint. Test: the vector changes at each send of
   the recovery. Baselines: `examples/inet/bulktransfer` `inet_inet_2b`.
@@ -2337,6 +2337,24 @@ from the workflows):
 **Gate B** approved by the maintainer on 2026-11-30, with the landing after the pull request #1524 ("yes, I
 approve"). The repair commit of BD-10 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R17 lands
 through a pull request of its own, through the merge queue.
+
+**Landing of R17 (2026-12-01).**
+
+- The branch of `statistics` went to GitHub by a fast-forward (`e4bd529b..e07b15e0`), and the INET branch became the
+  pull request [#1541](https://github.com/inet-framework/inet/pull/1541), with the plan commit of the landing of R13
+  and R16.
+- The required checks of #1541 passed on 2026-11-30, but the pull request did not enter the merge queue: `gh pr merge`
+  asks for auto-merge, which the repository does not allow, and the script of the wait hid the error. On 2026-12-01
+  the assistant put it into the queue with the GraphQL mutation `enqueuePullRequest` at 08:28 UTC; the script uses it
+  now. In the merge group the workflows "Test: unit", "Test: packet" and "Test: queueing" ended as failures in their
+  job "Test map" ("error: no records of split 0"), but each required check passed.
+- The queue merged #1541 at 09:24 UTC: C23 `3e44feca76`, on master `70b2a3a7b1`.
+- The workflow `check-baseline-masters.yml` (run 46616100740) moved master of `statistics` by a fast-forward over
+  `e07b15e02d`, and added the mark `7c44ee5e`.
+- This plan commit goes to master with the pull request of R20.
+- Master had moved before the merge by workflows, scripts and documents only (`186f72e229`, `a516ebeaa9`,
+  `ee4b0f2b0a`), so the measurements of C24 and of the previews of R21 and R22 stay valid. After the rebase onto
+  `70b2a3a7b1`, C24 is `42962af605`.
 
 #### R20: the floor 2*SMSS of the ssthresh after a loss counts SMSS without the timestamp option (BD-6), prepared 2026-11-30
 
