@@ -1,0 +1,53 @@
+name: "Check: merge queue runs"
+
+# GitHub does not stop the runs of a group of the merge queue when the group is gone: when its pull
+# request leaves the queue (a failed check, a timeout, a removal by hand), or when the queue makes a
+# new group for the same pull request (after a landing past the queue, or after a removal and a new
+# entry). These runs hold runners of the limit of the organization (20 jobs at the same time), and
+# the runs of the current group wait for them. This workflow cancels them when a group starts and
+# when a pull request leaves the queue (step 6C of plan/pending/ci-turnaround.md).
+#
+# _scripts/github/cancel-old-group-runs.py cancels only a run of a group whose branch is gone or
+# points to another commit, and which GitHub made before this run. It keeps the runs of a group that
+# landed, because they can still run their job `Test map`. A landing also removes its pull request
+# from the queue (the reason `merged`), so that event starts no job.
+#
+# On pull_request_target, the job runs the file of master and reads no content of the pull request.
+
+on:
+  merge_group:
+  pull_request_target:
+    branches:
+      - master
+    types:
+      - dequeued
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only list the runs that the script would cancel"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  old-groups:
+    name: Cancel the runs of old groups
+    if: github.event_name != 'pull_request_target' || github.event.reason != 'merged'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: _scripts/github
+      - name: Cancel the runs of the groups that are gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          python3 _scripts/github/cancel-old-group-runs.py --repository "${{ github.repository }}" \
+            --branch master --run-id "${{ github.run_id }}" --keep "${{ github.sha }}" $DRY_RUN
