@@ -392,7 +392,9 @@ No sealed file changes. No consumer outside INET changes.
   names remains, and the fingerprints do not change.
   - `tests: change: the tests and examples use initialWindow and tcpEcnMode` (no result moves).
   - `tcp: remove: the parameters increasedIWEnabled and ecnWillingness` (D-120 of 2026-10-15).
-- [ ] **Step 20. R20: the lower limit of the ssthresh after a timeout (BD-6).** The first attempt, the commit
+- [x] **Step 20. R20: the lower limit of the ssthresh after a timeout (BD-6).** Repaired as C24 `e7ef08505d`, with the
+  `statistics` commit `8160a3491c`; gate B approved on 2026-12-01 (§6.3, R20), with the landing together with R22. It
+  moves 8 fingerprint runs and 7 statistical tests. The first attempt, the commit
   `74882daa4e`, is the patch `patches/0020-*.patch` of the folder of D10. It moves 6 fingerprint runs (§6.3, R1). The cycle of §6.1 explains each moved value, writes a protocol test of the
   ssthresh after a timeout with the TS option on each segment, and re-records the fingerprints and the statistics.
   - `tcp: change: the ssthresh after a timeout takes the lower limit 2*SMSS with the effective MSS (RFC 5681)`.
@@ -401,7 +403,9 @@ No sealed file changes. No consumer outside INET changes.
   `examples/inet/shutdownrestart` `TCP`, whose Telnet segments are 1 byte long. The cycle of §6.1 explains the move,
   writes a protocol test with a segment of 1 byte at SND.UNA, and re-records.
   - `tcp: change: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA`.
-- [ ] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Added at gate A of R20 on
+- [x] **Step 22. R22: the ACK of a FIN that went alone ends a SACK recovery (BD-62).** Repaired as C25 `df42037931`;
+  gate B approved on 2026-12-01 (§6.3, "A finding of R20"), with the landing together with R20. It moves no stored
+  result. Added at gate A of R20 on
   2026-12-01 (§6.3, "A finding of R20"). The repair deletes the discard of `Rfc6675Recovery::stepA()`. Test:
   `Rfc6675FinAckedInRecovery.test`, which fails in a debug build before the repair. Baselines: none is expected to move;
   the image of the CI checks it.
@@ -2461,6 +2465,12 @@ and the clone of the worktree). C24 got the 22 fingerprint values of the update,
   statistical tests and 18 fingerprint tests.
 - All release fingerprints (`runs/r20-gate-after-record/`): 1846 PASS and 1 expected ERROR.
 - All statistical tests (`evidence/runs/df42037931/`): 934 PASS and 11 expected SKIP; nothing unexpected.
+
+**Gate B** of R20 and R22 approved by the maintainer on 2026-12-01, with their landing together in one pull request
+through the merge queue ("yes"). The repair commits of BD-6 and BD-62 are in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+Master moved to `6c640b178c` after the gates (two workflows of the Claude agent only), so the series was rebased and
+the gates stay valid: C24 is now `4106d3102a` and C25 is `10dd915268`.
 
 #### A finding of R20: an assertion at the ACK of a FIN that went alone (older than R20), 2026-11-30
 
