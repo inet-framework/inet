@@ -433,9 +433,10 @@ No sealed file changes. No consumer outside INET changes.
   congestion avoidance, for each value. Baselines: the runs of `Tcp` with such senders.
 - [ ] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Test: the slow start
   of each with a sender that the application limits. Baselines: the runs of these algorithms.
-- [ ] **Step 26. R26: the role of `LegacyTcp` (BD-67).** The maintainer chooses: the defaults of INET 4.7, or the old
+- [x] **Step 26. R26: the role of `LegacyTcp` (BD-67).** Repaired as `7021a050c3` (§6.3, R26 and R27): the maintainer
+  chose the old values of the changed defaults; the header says it. It moves no result. The maintainer chooses: the defaults of INET 4.7, or the old
   value of each changed default; the header of `LegacyTcp.ned` says it. Baselines: the module tests, which select it.
-- [ ] **Step 27. R27: the citation of RFC 6582 (BD-68).** Section 4 and step 4 of section 3.2 in place of section 6, in
+- [x] **Step 27. R27: the citation of RFC 6582 (BD-68).** Repaired as `d3e35c769f` (§6.3, R26 and R27). Section 4 and step 4 of section 3.2 in place of section 6, in
   the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
 - [ ] **Step 28. R28: the first `ssthresh` sample (BD-69).** What a connection records while ssthresh is the
   "infinite" initial value. Baselines: the 85 statistical tests of R16.
@@ -2884,6 +2885,28 @@ reworded, so C30 is now `01a65ca84a`, with the same tree.
 The maintainer also asked for a review of the direction of every change of this plan: strict RFC text, the intent of
 the RFC, Linux and the old INET, with a parameter for each behavior and a default that makes sense for a user who
 changes nothing. A background review writes `runs/direction-review/report.md` of the folder of D10.
+
+#### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
+
+**R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
+the defaults of the RFCs", which a reader takes for INET 4.7, and the old value of each changed default. After the
+decisions of R14 and R15, `LegacyTcp` inherits the SYN-ACK for a repeated SYN and the slow-start limit, which 4.7 did
+not have. The assistant offered (a) the behavior of 4.7 where a parameter allows it (about 9 module tests would set the
+two parameters, and `instrumentfigures` would move) and (b) the old values of the changed defaults, with an honest
+header, and recommended (b), because `LegacyTcp` cannot give the results of 4.7 after the repairs anyway. The
+maintainer agreed ("agreed"). The commit `7021a050c3` changes only the header: `LegacyTcp` keeps the old value of each
+default that `Tcp` changed, has each behavior that `Tcp` has by default and that no changed default selects, and is no
+copy of an older release. No value and no result changes.
+
+**R27.** A background agent corrected the citation in the commit `d3e35c769f`: 15 citations of "RFC 6582 section 6" in
+11 files (comments, test descriptions, reviewer documents, release notes) now cite section 4, or section 4 and step 4 of
+section 3.2 where they quote the rule. It checked the text of RFC 6582: section 6 is "Implementation Issues for the
+Data Sender". Two places that say "(section 6)" without the RFC number, `TcpTahoe.cc:52` and `TcpWestwood.cc:94`, were
+found by reading. The titles of the two reviewer documents quote the subjects of the landed commits `8a687bf056` and
+`bcf0735586`, which end in "(RFC 6582 section 6)"; these quotes stay as the subjects are. No result moves.
+
+Both commits change no code line and no result. They join the pull request #1551 of R14 and R15, whose checks had just
+started.
 
 ### 6.4 The review of the direction (2026-12-01)
 
