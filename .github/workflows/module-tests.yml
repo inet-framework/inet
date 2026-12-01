@@ -165,15 +165,15 @@ jobs:
           SPLIT: ${{ matrix.split }}
         run: |
           echo "::group::Installing packages"
-          sudo apt update
-          sudo apt install -y --no-install-recommends git wget curl ca-certificates \
+          sudo apt -o Acquire::Retries=10 update
+          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
             make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
             python3 python3-venv
           if [ "$MODE" = coverage ]; then
             # the profile runtime of the compiler and the LLVM tools of its version
             llvm_version=$(clang -dumpversion | cut -d. -f1)
-            sudo apt install -y --no-install-recommends libclang-rt-$llvm_version-dev llvm-$llvm_version
+            sudo apt -o Acquire::Retries=10 install -y --no-install-recommends libclang-rt-$llvm_version-dev llvm-$llvm_version
           fi
           echo "::endgroup::"
 
@@ -263,8 +263,8 @@ jobs:
       - name: Write the test map
         run: |
           echo "::group::Installing packages"
-          sudo apt update
-          sudo apt install -y --no-install-recommends git wget curl ca-certificates \
+          sudo apt -o Acquire::Retries=10 update
+          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
             make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
             python3 python3-venv jq
