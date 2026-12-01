@@ -16,7 +16,7 @@
 namespace inet {
 namespace ieee80211 {
 
-class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginatorQoSAckPolicy, public IBasicBlockAckDataPreview, public IBasicBlockAckReqForecast
+class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginatorQoSAckPolicy, public IBasicBlockAckDataPreview, public IBasicBlockAckReqForecast, public IBasicBlockAckReqDeadlinePolicy
 {
   protected:
     IQosRateSelection *rateSelection = nullptr;
@@ -33,7 +33,7 @@ class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginat
     virtual bool checkAgreementPolicy(const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const;
     std::tuple<MacAddress, SequenceNumberCyclic, Tid> selectBlockAckRequest(InProgressFrames *frames,
             IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
-            const std::vector<Packet *>& precedingData = {}, bool honorBufferSize = false) const;
+            const std::vector<Packet *>& precedingData = {}, bool honorBufferSize = false, simtime_t *nextDeadline = nullptr) const;
 
   public:
     virtual bool isAckNeeded(const Ptr<const Ieee80211MgmtHeader>& header) const override;
@@ -43,6 +43,7 @@ class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginat
     virtual bool isBlockAckPolicyEligibleFrame(b length, const Ptr<const Ieee80211DataHeader>& header) const override;
     virtual bool isBlockAckReqNeeded(InProgressFrames *inProgressFrames, TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements) const override;
     virtual int getBlockAckReqThreshold() const override { return blockAckReqThreshold; }
+    virtual simtime_t getNextBlockAckReqDeadline(InProgressFrames *frames, IOriginatorBlockAckAgreementHandler *agreements) const override;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParameters(InProgressFrames *inProgressFrames, TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements) const override;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterData(InProgressFrames *frames,
             const TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const override;

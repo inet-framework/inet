@@ -62,6 +62,16 @@ class INET_API IBasicBlockAckReqForecast
             const std::vector<Packet *>& precedingData) const = 0;
 };
 
+// Optional wake-up policy for a positive Basic Block Ack batching delay.
+class INET_API IBasicBlockAckReqDeadlinePolicy
+{
+  public:
+    virtual ~IBasicBlockAckReqDeadlinePolicy() = default;
+
+    // Return a future absolute simulation time, or SIMTIME_MAX if no wake-up is needed.
+    virtual simtime_t getNextBlockAckReqDeadline(InProgressFrames *frames, IOriginatorBlockAckAgreementHandler *agreements) const = 0;
+};
+
 } // namespace ieee80211
 } // namespace inet
 
