@@ -2715,6 +2715,33 @@ the eight recommended answers ("I approve R14"). So `LegacyTcp` keeps the old va
 gets the same answer for its question 4. §2.2 has the place `:202-239`. The commits are C29 (the parameter, with the
 old behavior as its default) and C30 (the change of the default).
 
+**What C29 and C30 move (2026-12-01).** In the image of the CI: C29 `f981f32026` moves nothing (1846 fingerprint runs
+pass with the one expected error; 934 statistical tests pass). C30 `8ee1ab8117`: 386 TCP module tests and 396 TCP
+protocol tests pass, with the one expected failure; 4 fingerprint runs move, not 3 as the preview entry says (the run
+of `styling` `Annotation` moves too); the same 6 statistical tests as the preview move. The update, run as a measurement
+(`runs/r14-update-measure/`; the job copy holds the new values, nothing is committed), writes these 8 fingerprint
+values and exactly the 6 `.sca` files, with no added and no removed row:
+
+| Run | Old | New |
+| --- | --- | --- |
+| `bgpv4/BgpAndOspfv3` | `d736-5241/tplx` | `ac9c-f0ee/tplx` |
+| `ipsec` `ipv6.ini` `TCPTraffic6` | `53e8-3de2/tplx` `667c-7b22/~tNl` | `ee66-e63e/tplx` `7924-30c5/~tNl` |
+| `manetrouting/multiradio` `MultiRadio` | `2c84-6f6f/tplx` `92b9-416a/~tNl` | `1eb5-0f0c/tplx` `0411-caf7/~tNl` |
+| `visualizer/canvas/styling` `Annotation` | `c92b-a1f5/tplx` `d029-ac40/~tNl` `f491-bef8/~tND` | `2cc2-af1d/tplx` `8353-76e7/~tNl` `471f-066e/~tND` |
+
+| Statistical test | Changed rows | What moves |
+| --- | --- | --- |
+| `bgpv4/BgpAndOspfv3` | 10 of 14309 | the bytes that one router passes up and gets from the upper layer: the handshake of a BGP session ends later |
+| `ipsec` `ipv6.ini` `TCPTraffic6` | 643 of 3452 | the delays and the packets of 16 connections |
+| `tcpwindowscale` `WS_disabled`, `WS_enabled` | 171 and 180 of 1865 | the packets, the queues and the windows of 6 connections |
+| `manetrouting/multiradio` `MultiRadio` | 648 of 28443 | the drops and the receptions of the radios |
+| `visualizer/canvas/styling` `Annotation` | 3406 of 10845 | the delays, the RTT and the windows of 73 connections |
+
+In each run the server answers a SYN that arrives again with an ACK and sends its SYN-ACK again only when its timer
+expires, so the handshake ends later and the later events move. `baseline_summary.py`: "statistical tests changed,
+large (5; examples/inet 3, examples/manetrouting 1, showcases/visualizer 1)" and "statistical tests changed, large (1;
+examples/bgpv4 1)". The re-record waits for the approval of the maintainer.
+
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
 A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
