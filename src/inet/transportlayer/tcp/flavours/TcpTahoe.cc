@@ -49,7 +49,7 @@ void TcpTahoe::processRexmitTimer(TcpEventCode& event)
 
     // RFC 6582 section 3.2, "Retransmit timeouts": "record the highest sequence number
     // transmitted in the variable recover", so that the duplicates of the go-back start no
-    // fast retransmit (section 6)
+    // fast retransmit (section 4)
     state->recover = state->snd_max - 1;
     // RFC 5681 equation (4), with the outstanding data as FlightSize
     resetToSlowStart(state->snd_max - state->snd_una);
@@ -114,7 +114,7 @@ void TcpTahoe::receivedDuplicateAck()
     // Tahoe has no fast recovery: the third duplicate ACK starts the same
     // slow start from the first unacknowledged segment as a timeout does
     if (state->dupacks == state->dupthresh) {
-        // RFC 6582 section 6: the go-back sends again segments that the receiver can
+        // RFC 6582 section 4: the go-back sends again segments that the receiver can
         // have, and their duplicates must start no second fast retransmit. As in
         // Rfc6582Recovery, the third duplicate ACK starts a fast retransmit only when the
         // cumulative ACK "covers more than recover" (section 3.2, step 2).

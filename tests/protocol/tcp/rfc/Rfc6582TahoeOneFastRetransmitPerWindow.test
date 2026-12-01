@@ -3,7 +3,7 @@
 RFC 6582 -- after a fast retransmit and its go-back, TcpTahoe starts no second fast retransmit
 in the same window.
 
-RFC 6582 section 6 names the problem: without SACK, a sender can not tell the duplicate
+RFC 6582 section 4 names the problem: without SACK, a sender can not tell the duplicate
 acknowledgment of a lost segment from the duplicate acknowledgment of a segment that it sent
 again and the receiver already had. So the losses of one window can start several fast
 retransmits, and Tahoe, which goes back after a fast retransmit, is the worst case. Its guard is

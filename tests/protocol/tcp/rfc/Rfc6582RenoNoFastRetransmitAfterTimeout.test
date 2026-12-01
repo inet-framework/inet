@@ -3,7 +3,7 @@
 RFC 6582 -- after a retransmission timeout, TcpReno starts no fast retransmit in the go-back, before the
 cumulative acknowledgment covers more than the highest octet that it had sent at the timeout.
 
-RFC 6582 section 6 names the problem: after a timeout, the sender goes back and sends again segments
+RFC 6582 section 4 names the problem: after a timeout, the sender goes back and sends again segments
 that the receiver can already have, and their duplicate acknowledgments must not start a fast
 retransmit. Its guard is the variable recover: at a timeout, recover is the highest sequence number
 sent, and the third duplicate acknowledgment starts a fast retransmit only when the cumulative
