@@ -46,10 +46,9 @@ jobs:
     name: Environment and test map
     runs-on: ubuntu-latest
     permissions:
-      actions: read # the test maps of the earlier runs, and the landing job of a trivial landing
+      actions: read # the test maps of the earlier runs
       contents: read
       pull-requests: read
-      statuses: read
     outputs:
       # the commit of the run: the commit of the group, the landed commit, or the head of master
       commit: ${{ steps.commit.outputs.commit }}
@@ -87,12 +86,6 @@ jobs:
               exit 0
             fi
           elif [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
-            # a trivial landing on master starts no test (M9): the job Landing of "Check: master green" decides
-            if [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$commit")" = trivial ]; then
-              echo "skip=true" >> $GITHUB_OUTPUT
-              echo "The landing of ${commit:0:10} is trivial; the run records nothing." >> $GITHUB_STEP_SUMMARY
-              exit 0
-            fi
             # the files and the type of the push; when they are not known, the run records
             if ! _scripts/github/get-push-files.sh "$commit" $RUNNER_TEMP/files.txt $RUNNER_TEMP/messages.txt \
                 $RUNNER_TEMP/type.txt; then

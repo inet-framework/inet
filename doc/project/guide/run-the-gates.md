@@ -30,10 +30,10 @@ For protocol cases, follow the suite and test-file selection and build instructi
 
 Keep the working directory, exact build and test commands, configuration, run and seed where applicable, filter, exit status and artifact paths. An unfiltered category or repository-wide suite may add integration coverage, but it cannot replace a directly related case. If no such case exists, report the coverage gap instead of broadening the command until something green appears ([TR-FOCUSED-EVIDENCE](../rule/testing.md#tr-focused-evidence)).
 
-The change-based test selection of opp_repl ([doc/test_map.md](https://github.com/omnetpp/opp_repl/blob/main/doc/test_map.md)) helps with the mapping. It reads a test map, which records what each test used. Get the map of the newest push or scheduled run of `master` first, and then ask which tests the change can affect:
+The change-based test selection of opp_repl ([doc/test_map.md](https://github.com/omnetpp/opp_repl/blob/main/doc/test_map.md)) helps with the mapping. It reads a test map, which records what each test used. Get the newest map of a group of the merge queue or of a scheduled run first, and then ask which tests the change can affect:
 
 ```bash
-# the map of the newest CI run of master whose commit is an ancestor of origin/master, into coverage/test-map/map
+# the newest map of a group or of a run of master whose commit is an ancestor of origin/master, into coverage/test-map/map
 GITHUB_REPOSITORY=inet-framework/inet _scripts/github/get-test-map.sh fingerprint-tests.yml fingerprint origin/master coverage/test-map/map
 opp_select_tests --changes origin/master...worktree --explain --ignore-environment
 opp_show_test_map src/inet/<path>.cc --line <line>   # the tests that ran the function at this line

@@ -1,9 +1,6 @@
 name: "Test: validation"
 
 on:
-  push:
-    branches:
-      - master
   # a pull request and the commit of a group of the merge queue run all tests (TR-CI-SELECTION, TR-CI-FULL-RUN) when
   # they change a path that can change a result of these tests, and else the check passes at once; the validation tests
   # have no records in the test map, so they have no selection
@@ -15,7 +12,7 @@ on:
     # nothing
 
 # A new commit of a pull request stops the old run of the pull request, whose result does not count any more. The other
-# runs each have a group of their own, so that no run of master or of the merge queue waits for another or stops it.
+# runs each have a group of their own, so that no run of the merge queue or by hand waits for another or stops it.
 concurrency:
   group: validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,19 +22,11 @@ jobs:
     name: Paths that can change a result
     runs-on: ubuntu-latest
     permissions:
-      actions: read # the job Landing of a push
       contents: read
       pull-requests: read
-      statuses: read # the status Trivial landing of a push
     outputs:
       relevant: ${{ steps.paths.outputs.relevant }}
     steps:
-      - uses: actions/checkout@v6
-        # master_green.py, which decides if a push is a trivial landing
-        if: github.event_name == 'push'
-        with:
-          sparse-checkout: doc/project/enforcement
-          persist-credentials: false
       - name: Select the paths of the change
         id: paths
         env:
@@ -45,7 +34,6 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           # the build, the NED folders (a test can load a NED type of each of them), the tests of this kind, the scripts
           # and the configuration of the build and of the run, and this workflow
@@ -56,11 +44,6 @@ jobs:
             # the commit of a group of the merge queue: the files of the group since master. The compare API lists at most
             # 300 files, and a longer list can hide a path.
             gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq '.files[] | .filename, (.previous_filename // empty)' \
-              > "$RUNNER_TEMP/files.txt"
-            limit=300
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
-            # a push to master: the files of the push
-            gh api "repos/$GITHUB_REPOSITORY/compare/$PUSH_BEFORE...$GITHUB_SHA" --jq '.files[] | .filename, (.previous_filename // empty)' \
               > "$RUNNER_TEMP/files.txt"
             limit=300
           else
@@ -76,15 +59,7 @@ jobs:
           fi
           # GitHub lists at most 3000 files of a pull request and 300 of a comparison; a longer list can hide a path
           if [ "$(wc -l < "$RUNNER_TEMP/files.txt")" -ge "$limit" ] || grep -qE "$paths" "$RUNNER_TEMP/files.txt"; then
-            if [ "$GITHUB_EVENT_NAME" = push ] \
-                && [ "$(python3 doc/project/enforcement/master_green.py is-trivial --commit "$GITHUB_SHA")" = trivial ]; then
-              # a trivial landing starts no test (TR-CI-FULL-RUN): the job Landing of "Check: master green" decides it, and
-              # Master green follows the commit before the push
-              echo "relevant=false" >> "$GITHUB_OUTPUT"
-              echo "The landing of ${GITHUB_SHA:0:10} is trivial; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "relevant=true" >> "$GITHUB_OUTPUT"
-            fi
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "No path of the change can change a result of the validation tests; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
@@ -92,8 +67,7 @@ jobs:
 
   validation-tests:
     needs: changes
-    # No `if:` for the job (TR-REQ-REPORTS): its steps skip for a change without a path that can change a result, and
-    # for a trivial landing.
+    # No `if:` for the job (TR-REQ-REPORTS): its steps skip for a change without a path that can change a result.
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
@@ -101,7 +75,7 @@ jobs:
         mode: ["release"]
       fail-fast: false
     env:
-      # the tests run for a change with a path that can change a result, but not for a trivial landing
+      # the tests run for a change with a path that can change a result
       RUN_TESTS: ${{ needs.changes.outputs.relevant == 'true' }}
     steps:
       - name: No test is necessary
