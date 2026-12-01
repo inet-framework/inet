@@ -362,6 +362,70 @@ Design:
 - Then 6B can also stop the fingerprint push run, because its last task, the map, moves into the
   group.
 
+### 3.11 The end of the runs after a push (step 6B)
+
+Facts (2026-12-01):
+
+- After a push to `master`, nine test workflows run: the six opp kinds and the fingerprint tests on
+  `push`, and the statistical and chart tests after the landing job (`workflow_run`). `Check:
+  master green` follows them, and it holds a runner while it waits (97 min for f8c809358f). For
+  the three landings with a relevant path on 2026-12-01, these runs took 285 to 446 runner minutes
+  each: a second full run of a tree that its group had passed. The queue does not wait for them,
+  but they use the same 20 runners (3.10).
+- From the start of the queue (2026-11-30 16:58) to 2026-12-01 16:00, `master` got 9 landings
+  through the queue, 1 merge of a pull request outside the queue (6c640b178c) and no direct push.
+- The queue pushes the commit that its group tested, so the head of `master` carries the check
+  runs of its group: the 11 workflows of the group of #1502 are on 48c7d465d9, next to its push
+  runs.
+- The 9 test badges of the README are badges of GitHub workflows, which show the last completed
+  run of the workflow on `master`. Without the push runs, they would stay at the last push run.
+  With `?event=merge_group`, a badge shows the last run of any group, also of a group that failed
+  or that 6C cancelled, so it can be red while `master` has no defect. The collapsed table of the
+  README has shields.io `github/check-runs` badges of the head of `master`, filtered by the name of
+  a job: they show the runs of the group of the head ("checks passing" for `Module tests` on
+  48c7d465d9), and "no check runs" on a commit without a run of that name.
+- The ccache: only `Build: Linux` saves the debug and release ccache, on a push to `master` that
+  changes `src` (#1518). The weekly coverage run and split 0 of the fingerprint coverage run on
+  `master` (a push or the nightly run) save the coverage ccache. The coverage jobs of a group
+  restore it (2065 of 2071 hits in a module job of a group of #1502).
+- The statistical and chart runs after the landing job tested `master` against the baselines that
+  `Check: baseline masters` had put on `master` of the baseline repositories. A group tests against
+  the baseline that its landing will make, because opp_repl rebases the pins of the group locally
+  onto the baseline of the newest mark, and `Baseline merge` blocks an overlap, so the landing job
+  makes the same result files (TR-BASELINE-PIN). A failed landing job is red on its own, and INET
+  `master` then has no baseline for that commit until a maintainer repairs it, also before 6B.
+- `master_green.py is-trivial` waits for the job `Landing` of `check-master-green.yml`. After step
+  11, the opp and fingerprint workflows call it on a push, and the two map workflows after the
+  landing job.
+- `Master green` and `master_green.py` appear in 111 places in 20 files outside `plan/`: 13
+  workflows, `check-push.yml` among them, the enforcement README, `master_green.py`, its test,
+  `test_required_contexts.py`, `run-the-gates.md`, `pull-request.md` and `testing.md`.
+
+Design:
+
+- The test workflows stop after a push: the six opp kinds and the fingerprint tests lose `push`,
+  and the statistical and chart tests lose `workflow_run`. Their code for a push goes away: the
+  files of a push, `is-trivial`, and the update of the fingerprint map with check V5. The groups
+  of the merge queue are the full runs, and the nightly and weekly runs stay.
+- `Build: Linux` also builds in coverage mode on a push to `master` that changes `src`, and it
+  saves the coverage ccache, so the coverage jobs of the groups keep their hits. The save of split
+  0 of the fingerprint push run goes away with that run.
+- `Check: master green`, `master_green.py` and its test retire, and `check-push.yml` posts no
+  `Master green`. PR-LAND-WAIT and TR-CI-FULL-RUN get the new text: the queue lands only a group
+  that passed, so `master` is green at each landing, and a trivial landing does not wait.
+- The two map workflows keep their run after the landing job only for a landing outside the
+  queue, and they decide only by the paths of the push, without `is-trivial`.
+- `Check: baseline masters` stays on each push. Without the runs after it, a difference between
+  the baseline that a group tested and the baseline that the landing job made shows in the next
+  group that runs the statistical or chart tests.
+- The 9 test badges become shields.io `github/check-runs` badges of the aggregate check of each
+  kind on `master`: they show the runs of the group that landed the head. After a merge outside
+  the queue, they show "no check runs" until the next landing (1 of 10 updates since the start of
+  the queue).
+- Not chosen: the badge of a workflow with `?event=merge_group` (a failed or cancelled group of a
+  pull request makes it red), and push runs that only copy the result of the group (they keep a
+  runner and the logic of `Master green`).
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -426,12 +490,16 @@ the merge queue, then the merge queue in INET.
   the old landing back. The first queued pull request is this record of the plan, by the choice of
   the user: it runs the opp kinds in full, the enforcement tests and `Check: merge group`, and the
   fingerprint, statistical and chart workflows pass it at once (no relevant path).
-- [ ] 6B. When the runs after a push agree with the queue for some days: the full runs on a push
-  stop, and `Master green`, `master_green.py` and their text retire (85 places in 16 files). The
-  badges of the README then need a new source: a badge of a workflow shows its last run on
-  `master`, which would stay the last full run after a push. After step 11, the fingerprint push
-  run has no task that the group does not do (3.10). The user chose on 2026-12-01 to start 6B
-  directly after the landing of step 11, without the days of agreement.
+- [ ] 6B. The runs after a push stop, and `Master green` retires (3.11). The user chose on
+  2026-12-01 to start 6B directly after the landing of step 11, without the days of agreement.
+  After step 11, the fingerprint push run has no task that the group does not do (3.10). Checked
+  locally, each step with the `run` text of the branch in a fresh workspace: the coverage build of
+  `Build: Linux` in the CI image (14 s with the coverage ccache of the local run of 8B, 2070 of
+  2071 hits); the path steps of the 9 test workflows for two groups, a pull request and a run by
+  hand (36 cases, with the API of GitHub); the steps of the fingerprint job `Environment and test
+  map` for a group and a pull request; the step of the push check that marks the required contexts,
+  with a stub of `gh`; the 623 enforcement tests; `check-required-contexts.sh`; and each shields.io
+  badge of the new README on the head of `master`.
 - [x] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
   merge queue when the group is gone. The Actions event `merge_group` has only `checks_requested`;
   the event `destroyed` exists only as a webhook. On 2026-12-01 at 15:11 UTC, the new group of #1502
@@ -577,7 +645,7 @@ the merge queue, then the merge queue in INET.
   of 81 s on 4 cores and gave the same selection; the test step of a group cloned during the build
   of INET and did not wait; the INFO level gives 6 to 11 more lines.
   Landed through the merge queue on 2026-12-02 as #1553 (814318a3fc, 3abc6fd461, 2db0b61f3b and af518cbc97).
-- [ ] 11. The maps at the landing, and no run for a push that cannot change a result (3.10): the
+- [x] 11. The maps at the landing, and no run for a push that cannot change a result (3.10): the
   statistical and chart runs after the landing job and their map workflows read the files of the
   push, the full run of a group writes the fingerprint map, and the statistical and chart map
   workflows also start for each group. Checked locally, each step with the `run` text of the
@@ -589,6 +657,7 @@ the merge queue, then the merge queue in INET.
   splits, check V4 with the previous full run 46635060797); the new conditions of the fingerprint
   job `Test map` and of the matrix for each event; and the step "Decide if the run records" of the
   map workflows for the three groups of 2026-12-01 and 4 landings.
+  Landed through the merge queue on 2026-12-02 as #1554 (d46d35f2ff, ecc37d14e7, fb8956ccc8 and 7732f3e1a0).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -885,3 +954,24 @@ None of these commits changes a protocol, a model or a test.
   `statistical-test-map.yml`, `chart-test-map.yml`, `get-push-files.sh` (the type of the
   update), TR-CI-FULL-RUN. Check: the step "Decide if the run records" for three groups and 4
   landings.
+
+### Step 6B
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-6B-1** `plan: change: the facts and the design of step 6B`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-6B-2** `build: change: the Linux build saves the coverage ccache`. Purpose: the coverage
+  jobs of the groups keep a warm ccache when the fingerprint push run stops. Files:
+  `build-linux.yml`.
+- **CT-6B-3** `build: change: the test workflows no longer run after a push to master`. Purpose:
+  no second full run after each landing (285 to 446 runner minutes). Files: the six opp
+  workflows, `fingerprint-tests.yml`, `statistical-tests.yml`, `chart-tests.yml`, the two map
+  workflows (no `is-trivial`), TR-CI-SELECTION and `run-the-gates.md`.
+- **CT-6B-4** `build: change: Master green retires`. Purpose: `master` is green at each landing
+  through the queue, so no status waits for a full run after the push. Files:
+  `check-master-green.yml`, `master_green.py`, `test_master_green.py`, `check-push.yml`,
+  `test_required_contexts.py`, the enforcement README, `run-the-gates.md`, PR-LAND-WAIT and
+  TR-CI-FULL-RUN.
+- **CT-6B-5** `doc: change: the test badges show the group of the head of master`. Purpose: a
+  badge that changes after each landing without a push run. Files: `README.md`.
