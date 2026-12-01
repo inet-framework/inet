@@ -558,7 +558,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-18: slow start of `~Tcp` has the limit of Linux `tcp_is_cwnd_limited()`
 
-- **State (2026-11-24):** open on master `d8a58564ee`. The limit is also in `TcpCubic.cc:165`. Change R15 of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) repairs it.
+- **State (2026-12-01):** repaired by `575cf29e36` on the branch `topic/baseline-catch-up-defect-repairs` (change R15
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)): the parameter `cwndLimitedSlowStart`
+  selects the limit, and `Tcp.ned` lists it as a deliberate deviation. The default keeps the limit by the decision of
+  the maintainer (RFC 7661 section 4.4, Linux), against the repair that this entry proposed: the text of RFC 5681 lets
+  a sender that the application or the receive window limits grow cwnd without a bound. No result moves.
 - **Place:** the slow start of the classic flavours. From `f7ff78102b` (step 18).
 - **Fault:** the slow start of `~Tcp` grows cwnd only while cwnd is below twice the peak of the segments in flight of
   the current window, as Linux `tcp_is_cwnd_limited()` does, always. `Tcp.ned` says that the defaults of `~Tcp` have

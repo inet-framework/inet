@@ -369,7 +369,8 @@ No sealed file changes. No consumer outside INET changes.
   `examples/manetrouting/multiradio` `MultiRadio`.
   - `tcp: add: a parameter for the SYN-ACK of Linux for a repeated SYN, set by LinuxTcp` (no result moves).
   - `tcp: change: ~Tcp answers a repeated SYN in SYN_RCVD with an ACK (RFC 9293)` (results move).
-- [ ] **Step 15. R15: the slow-start limit of Linux (BD-18).** Test: a sender that the application limits, in slow
+- [x] **Step 15. R15: the slow-start limit of Linux (BD-18).** Repaired as C31 `575cf29e36`: a parameter, with the limit kept
+  as the default by the decision of the maintainer on 2026-12-01 (§6.3, R15); it moves no result. Test: a sender that the application limits, in slow
   start, for each value of the parameter. Baselines: the 42 tests of step 18 of the catch-up and `DcTcpIncast`.
   - `tcp: add: a parameter for the slow-start limit of Linux tcp_is_cwnd_limited(), set by LinuxTcp` (no result moves).
   - `tcp: change: the slow start of ~Tcp grows cwnd with no limit of Linux (RFC 5681)` (results move).
@@ -2821,9 +2822,28 @@ keeps the limit now. The update, run as a measurement (`runs/r15-update-measure/
 files of `quic/dplpmtud` with no changed value, which go back. The 56 files change 17129 rows and add none: 16927 are
 `cwnd` rows; the other rows change only in the last digits (at most 1.8e-8 relative), except the `srtt` stddev of one
 connection of `tcpwindowscale` `WS_disabled`, which is rounding noise around a constant (2.7e-8 to 3.5e-8 s). So the
-packets stay the same, and only cwnd differs. A sender that the application limits now grows cwnd at each ACK of new
-data with no bound: `client` conn-4 of `tcpwindowscale` `WS_disabled` reaches 34265748 bytes (before 130680), and
+packets stay the same, and only cwnd differs. A sender that the application or the receive window limits now grows
+cwnd at each ACK of new data with no bound: `client` conn-4 of `tcpwindowscale` `WS_disabled` reaches 34265748 bytes (before 130680), and
 `nclients2.ini` changes the cwnd of 1931 connections.
+
+**The decision: the limit stays the default (2026-12-01).** The maintainer asked whether the unbounded growth is the
+default, whether the RFC intends it, and how INET worked before. The answers: INET 4.7 and older grew cwnd with no
+limit (`if (snd_cwnd < ssthresh) snd_cwnd += snd_mss`); `f7ff78102b` (2026-10-08) added the limit of Linux to stop
+the burst of a window that the path never carried. RFC 5681 section 3.1 grows cwnd "for each ACK received that
+cumulatively acknowledges new data", with no condition of use, and does not mention a sender that the application
+limits; its section 4.1 resets an idle window, which INET does. RFC 7661 (experimental) says that "Standard TCP does
+not impose additional restrictions on the growth of the congestion window", calls such a window "invalid
+(inappropriately large)", and says that "a sender that is not cwnd-limited MUST NOT increase the cwnd" (section 4.4).
+So the text allows the growth, and the IETF calls it a weakness. The maintainer chose to keep the limit as the default
+("I agree with you, keep the limit as the default (C31 only)"). C32 and its re-record are dropped. C31 is now
+`575cf29e36`: `cwndLimitedSlowStart = default(true)` in `Tcp`, outside the group "Linux behaviors"; `Tcp.ned` lists
+the limit as a deliberate deviation from the text of RFC 5681; `false` gives the text of RFC 5681, as INET 4.7 had
+it. Its code and its tests are those of the measured C31, so it moves no result. The messages of C30 and C31 were
+reworded, so C30 is now `01a65ca84a`, with the same tree.
+
+The maintainer also asked for a review of the direction of every change of this plan: strict RFC text, the intent of
+the RFC, Linux and the old INET, with a parameter for each behavior and a default that makes sense for a user who
+changes nothing. A background review writes `runs/direction-review/report.md` of the folder of D10.
 
 ## 7. Verification
 
