@@ -638,6 +638,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-34: two deprecated alias parameters of `Tcp.ned` still act
 
+- **State (2026-12-01):** repaired by `beebb19025` and `1129be0089` on the branch
+  `topic/baseline-catch-up-defect-repairs` (change R19 of
+  [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)). The uses name `initialWindow` and
+  `tcpEcnMode`, and the two parameters are gone. An ini file that still sets one gets the warning "configuration
+  entry had no effect" of OMNeT++. No stored result moves.
 - **Place:** [Tcp.ned](../../src/inet/transportlayer/tcp/Tcp.ned): `increasedIWEnabled` and `ecnWillingness`. Found at
   step 48 (`588034dc8a`).
 - **Fault:** `increasedIWEnabled` is the same as `initialWindow = "rfc3390"` (since `ed18cbd7ce`), and
