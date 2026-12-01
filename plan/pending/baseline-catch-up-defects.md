@@ -411,6 +411,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-9: `Rfc6675Recovery` tests `isLost(snd_una + 1)`
 
+- **State (2026-12-01):** repaired by `808070c7f8` on the branch `topic/baseline-catch-up-defect-repairs` (change R21
+  of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)), with the protocol test
+  `Rfc6675RecoveryStepTwoAtSndUna.test`. It moves no stored result. BD-63 takes the reordering timer of RACK.
 - **Place:** [Rfc6675Recovery.cc](../../src/inet/transportlayer/tcp/flavours/Rfc6675Recovery.cc),
   `receivedDuplicateAck()`, line 332 (337 after R17). From `d6da042a42` (step 12).
 - **Fault:** RFC 6675 section 5, step (2), tests IsLost(HighACK + 1), that is the sequence number `snd_una`. The code
