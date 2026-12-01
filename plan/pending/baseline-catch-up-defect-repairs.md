@@ -2760,6 +2760,12 @@ So each moved value has this one cause. The strength of the rule is another matt
 that an unacceptable segment "should" get an ACK (lowercase), RFC 793 drew a SYN-ACK in its figures, and Linux
 re-sends the SYN-ACK on purpose; `~Tcp` takes the ACK because `Tcp.ned` puts the behavior of Linux behind a parameter.
 
+**The re-record (2026-12-01).** The maintainer approved the re-record of exactly these values ("I approve R14"). The
+`statistics` commit `44a949280d` holds the 6 files, on the master of `statistics` `832f8d68` (job copy and the clone
+of the worktree). C30 got the 8 fingerprint values, the obligations `fingerprint statistical test whatsnew`, the
+trailer `Statistical-Baseline: 44a949280d…` and the list `Baseline changes:`; C30 is now `e1ae60cfe2`, and after it C31
+is `050266afde` and C32 `3b218ce463`. `check-baselines.sh` passes.
+
 #### R15: the slow-start limit of Linux (BD-18), prepared 2026-12-01
 
 A background agent prepared R15 in the worktree `inet-cpp-r15` (report `runs/r15/prepare-report.md` of the folder of
