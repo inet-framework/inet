@@ -390,7 +390,7 @@ No sealed file changes. No consumer outside INET changes.
   Check: the experiment of step 52
   of the catch-up again. Baselines: the tests of `examples/inet/shutdownrestart`, re-recorded once.
   - `examples: fix: each TelnetApp of shutdownrestart draws from its own random stream`.
-- [x] **Step 19. R19: the deprecated alias parameters go (BD-34).** Repaired as C27 `beebb19025` and C28 `1129be0089`;
+- [x] **Step 19. R19: the deprecated alias parameters go (BD-34).** Landed on master on 2026-12-01 as C27 `0249caa2e1` and C28 `0f486ad30e` through the pull request #1548;
   gate B approved on 2026-12-01 (§6.3, R19), with the landing in a pull request of its own. It moves no stored result.
   A Sonnet subagent changes each use to
   `initialWindow = "rfc3390"` and `tcpEcnMode = "rfc3168"`; the assistant checks each file. Check: no use of the old
@@ -2680,6 +2680,13 @@ content; its commits are C27 (the uses) and C28 (the removal).
 queue ("I approve it"). C27 and C28 have the content of the measured preview, so its measurement is the gate: no
 fingerprint and no statistical result moves, and the TCP module and protocol tests pass but the seven tests of the
 aliases, which go. The repair commit of BD-34 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+
+**Landing of R19 (2026-12-01).** The pull request [#1548](https://github.com/inet-framework/inet/pull/1548) failed its
+check "Fingerprint tests" twice, only because two jobs could not fetch the packages of Ubuntu from
+`security.ubuntu.com` in their step "Install the tools" (exit code 100; the merge group of #1502 failed the same way).
+Two runs of the failed jobs again passed, the script put #1548 into the merge queue, and the queue merged it at 16:42
+UTC: C27 `0249caa2e1` and C28 `0f486ad30e`, on master `0b1837109a`. R19 has no baseline commit. This plan commit goes
+to master with the next pull request.
 
 #### R14: `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK (BD-17), prepared 2026-12-01
 
