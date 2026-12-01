@@ -25,7 +25,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.advertisedWindow = 5000
 *.*_tcp.sackSupport = true
 *.*_tcp.mss = 500
-*.*_tcp.increasedIWEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
 *.tcptester.script="a3 delete; a7 delete; a8 delay 2.995"
 
 include ../../lib/defaults.ini

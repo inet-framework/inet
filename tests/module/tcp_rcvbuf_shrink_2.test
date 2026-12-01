@@ -2,7 +2,7 @@
 Tests a pure ACK that a peer sends from beyond a shrunk window
 (windowShrinkAllowed). The server has a receive buffer of 8000 bytes, so its
 first offer is 4000 bytes, and its application does not read. The client sends
-4000 bytes at once (increasedIWEnabled). The offer falls with each segment:
+4000 bytes at once (initialWindow = "rfc3390"). The offer falls with each segment:
 2502, 1505, then 0 at 3001, so the server refuses the segment 3001:4001. The
 server then sends 500 bytes, and the client ACK (A007) carries the sequence
 number 4001: beyond the window in force (3001), but within the highest edge
@@ -26,7 +26,7 @@ sim-time-limit = 5s
 *.srv_app.sendScript="1.1 500"
 *.*_tcp.mss = 1000
 *.*_tcp.delayedAcksEnabled = false
-*.cli_tcp.increasedIWEnabled = true
+*.cli_tcp.initialWindow = "rfc3390"
 *.srv_tcp.receiveBufferSize = 8000B
 *.srv_tcp.windowShrinkAllowed = true
 *.srv_app.autoRead=false

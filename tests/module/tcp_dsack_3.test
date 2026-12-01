@@ -25,7 +25,7 @@ cmdenv-express-mode=false
 *.*_tcp.sackSupport = true
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.nagleEnabled = false
-*.*_tcp.increasedIWEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
 
 include ../../lib/defaults.ini
 

@@ -119,8 +119,8 @@ The :ned:`Tcp` module has the following parameters:
   enabled/disabled (can be used for
   TCPReno/TCPTahoe/TCPNewReno/TCPNoCongestionControl)
 
-- :par:`increasedIWEnabled` Increased Initial Window (RFC 3390)
-  enabled/disabled
+- :par:`initialWindow` initial congestion window: "rfc2001" (one segment),
+  "rfc3390" (RFC 3390, RFC 5681 section 3.1) or "rfc6928" (ten segments)
 
 - :par:`sackSupport` Selective Acknowledgment (RFC 2018, 2883, 6675)
   support (header option) (SACK will be enabled for a connection if

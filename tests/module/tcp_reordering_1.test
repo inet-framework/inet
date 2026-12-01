@@ -54,7 +54,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.lossDetectionMode = "rack"
 *.*_tcp.adaptiveReorderingEnabled = true
-*.*_tcp.increasedIWEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
 
 # the TCP defaults that this test was written for
 include ../../lib/tcp-legacy.ini
