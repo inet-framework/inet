@@ -61,7 +61,7 @@ void TcpClassicAlgorithmBase::established(bool active)
     TcpAlgorithmBase::established(active);
 
     // the record of ssthresh starts with the initial threshold, at the time of the establishment
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
 
     recovery = createRecovery();
     congestionControl = createCongestionControl();
@@ -104,7 +104,7 @@ void TcpClassicAlgorithmBase::processRexmitTimer(TcpEventCode& event)
     // tcp_enter_loss() also sets ssthresh only at the first timeout).
     if (state->rexmit_count == 1) {
         state->ssthresh = calculateSsthreshForRto();
-        conn->emit(ssthreshSignal, state->ssthresh);
+        conn->emitSsthresh(state->ssthresh);
     }
 
     state->snd_cwnd = calculateCwndForRto();
@@ -126,7 +126,7 @@ void TcpClassicAlgorithmBase::tlpLossResponse()
     // tcp_end_cwnd_reduction() at once: the ssthresh of the flavour, and cwnd = ssthresh.
     state->ssthresh = calculateSsthreshForFastRecovery();
     state->snd_cwnd = state->ssthresh;
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
     conn->emit(cwndSignal, state->snd_cwnd);
     EV_INFO << "TLP: the probe repaired a lost tail, cwnd reduced to ssthresh=" << state->ssthresh << "\n";
 }
@@ -206,7 +206,7 @@ bool TcpClassicAlgorithmBase::processEce(uint32_t numBytesAcked)
             EV_INFO << "cwnd = cwnd / 2: received ECN-Echo ACK... new cwnd = " << state->snd_cwnd << "\n";
 
             state->ssthresh = state->snd_cwnd;
-            conn->emit(ssthreshSignal, state->ssthresh);
+            conn->emitSsthresh(state->ssthresh);
             EV_INFO << "ssthresh = cwnd: received ECN-Echo ACK... new ssthresh = " << state->ssthresh << "\n";
 
             state->sndCwr = true;

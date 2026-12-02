@@ -1,0 +1,118 @@
+%description:
+
+RFC 5681 section 3.1 -- a connection that has the "arbitrarily high" initial slow-start threshold
+records it as inf, at the establishment, and every sample of ssthresh is a double.
+
+Covers RFC5681-SSTH-1 of doc/project/evidence/standard/rfc5681/catalog.md: that rule is about the
+value (the initial threshold "SHOULD be set arbitrarily high"), and this test is about its record, the
+signal `ssthresh`. Rfc5681InitialWindowRecorded reads the record of a finite initial threshold.
+
+The default of initialSsthresh, 4294967295, is the largest value that the parameter takes, and it stands
+for "no threshold": slow start goes on until the first loss. Recorded as the integer 4294967295, it made
+the maximum, the mean and the sum of the vector ssthresh meaningless large numbers, and the scale of a plot
+of the vector useless (BD-69 of the defect list). The state variable keeps 4294967295; the record maps that
+value to +inf and every other value to itself.
+
+Host A opens the connection at 0.1 s and sends 10000 bytes at 0.2 s, and host B accepts it. The link has a
+delay of 10 ms and loses nothing. The segment size is 1000 bytes, without TCP options, and the initial
+window is 2 segments. The initial threshold is the default.
+This test runs TcpWestwood; the other tests of the family have the same program
+with their own algorithm.
+
+Observation: the first sample of ssthresh at host A and at host B is inf, at the time of the establishment
+of each. The first cwnd of host A is 2000, the initial window. A guard counts the samples of ssthresh
+at host A after the first: the run has no loss, so the threshold does not change and the count is 0 at the end. The ACK of the last byte arrives at
+host A, so the whole transfer, with its slow start, ran under the guard.
+
+Expected result: PASS.
+
+%includes:
+#include <limits>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 2 segments of 1000 bytes.
+const double INITIAL_WINDOW = 2000;
+const double INFINITE = std::numeric_limits<double>::infinity();
+
+static cValue timeOfEvent(const PacketEvent& event)
+{
+    return cValue(event.time.dbl());
+}
+
+static MatchPredicate atTheTimeOf(const char *capture)
+{
+    return [capture](const MatchContext& context) {
+        return context.event.time.dbl() == context.get(capture).doubleValue();
+    };
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681InfiniteSsthreshRecordedAsInfWestwood")
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isnA", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isn", "tcp.sequenceNo")
+                  .capture("activeOpenedAt", timeOfEvent)
+                  .describe("the SYN-ACK arrives at host A, which establishes the connection")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("cwnd")
+                  .first()
+                  .assertValue(INITIAL_WINDOW)
+                  .describe("the first value of cwnd of host A, the initial window")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .first()
+                  .assertValue(INFINITE)
+                  .assertEvent(atTheTimeOf("activeOpenedAt"))
+                  .describe("the first value of ssthresh of host A: inf, the default threshold, at the time of the establishment")
+                  .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("ssthresh")
+                                        .captureCount("samples")
+                                        .describe("each sample of ssthresh of host A after the first")
+                                        .within(2.0)))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1")
+                  .first()
+                  .capture("passiveOpenedAt", timeOfEvent)
+                  .describe("the ACK of the SYN-ACK arrives at host B, which establishes the connection")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("ssthresh")
+                  .first()
+                  .assertValue(INFINITE)
+                  .assertEvent(atTheTimeOf("passiveOpenedAt"))
+                  .describe("the first value of ssthresh of host B: inf, at the time of the establishment")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isnA} + 1 + 10000")
+                  .first()
+                  .assertPacket("{samples} == 0")
+                  .describe("the ACK of the last byte arrives at host A: the transfer is done, and no sample of ssthresh followed the first")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc5681InfiniteSsthreshRecordedAsInfWestwood compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+*.linkDelay = 10ms
+**.tcp.tcpAlgorithmClass = "TcpWestwood"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681InfiniteSsthreshRecordedAsInfWestwood: PASS
