@@ -1146,6 +1146,7 @@ void TcpConnection::configureStateVariables()
     state->dropSynData = tcpMain->par("dropSynData");
     state->resendSynAckForRepeatedSyn = tcpMain->par("resendSynAckForRepeatedSyn");
     state->cwndLimitedSlowStart = tcpMain->par("cwndLimitedSlowStart");
+    state->cwndLimitedCongestionAvoidance = tcpMain->par("cwndLimitedCongestionAvoidance");
     state->linuxZeroWindowProbe = !strcmp(tcpMain->par("zeroWindowProbe").stringValue(), "linux");
     state->linuxDuplicateAckWindowRule = !strcmp(tcpMain->par("duplicateAckWindowRule").stringValue(), "linux");
     state->nagle_enabled = tcpMain->par("nagleEnabled"); // Nagle's algorithm (RFC 896) enabled/disabled
