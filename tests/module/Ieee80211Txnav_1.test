@@ -49,6 +49,10 @@ class TxnavRx : public Rx {
         Enter_Method("receivedNav");
         setOrExtendNav(duration);
     }
+    void seedTxnav(simtime_t duration) {
+        Enter_Method("seedTxnav");
+        Rx::successfulFrameTransmitted(simTime(), duration);
+    }
 };
 Define_Module(TxnavRx);
 class TxnavHcf : public Hcf {
@@ -236,7 +240,13 @@ class TxnavTest : public cSimpleModule {
         wait(SimTime(200, SIMTIME_US));
         ASSERT(hcf->finishes == 1 && hcf->failures == 0);
         ASSERT(!hcf->hasOwner());
-        ASSERT(rx->successes == 1 && rx->getTxnavRemaining() > SimTime(100, SIMTIME_US));
+        ASSERT(rx->successes == 1);
+        if (multiple) {
+            // Group DATA reserves only its own airtime. Seed a holder interval for the CTS controls.
+            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+            rx->seedTxnav(SimTime(500, SIMTIME_US));
+        }
+        ASSERT(rx->getTxnavRemaining() > SimTime(100, SIMTIME_US));
         ASSERT(rx->isMediumFree());
         auto endpoint = simTime() + rx->getTxnavRemaining();
         hcf->inject(26, true, 0);

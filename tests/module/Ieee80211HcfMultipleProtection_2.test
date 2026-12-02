@@ -306,7 +306,19 @@ class RateProtectionTest : public cSimpleModule {
                 ASSERT(senderMac->durations[1] == 0); // Predicted Block Ack policy DATA needs no immediate ACK.
             }
             else {
-                ASSERT(firstRtsEndpoint - senderMac->starts[0] == SimTime(1024, SIMTIME_US));
+                // Reserve the current DATA exchange and the due BAR, through its reply.
+                ASSERT(firstRtsEndpoint - senderMac->starts[0] == SimTime(compressed ? 436 : 596, SIMTIME_US));
+                ASSERT(senderMac->types.size() >= 3 && receiverMac->types.size() >= 2);
+                ASSERT(senderMac->types[1] == ST_DATA_WITH_QOS && senderMac->types[2] == ST_BLOCKACK_REQ);
+                ASSERT(receiverMac->types[1] == ST_BLOCKACK);
+                auto sifs = SimTime(16, SIMTIME_US);
+                ASSERT(senderMac->starts[2] == senderMac->ends[1] + sifs);
+                ASSERT(receiverMac->starts[1] == senderMac->ends[2] + sifs);
+                ASSERT(senderMac->ends[1] + senderMac->durations[1] == firstRtsEndpoint);
+                // The BAR can extend the reservation for the next eligible exchange.
+                auto barEndpoint = senderMac->ends[2] + senderMac->durations[2];
+                ASSERT(barEndpoint >= firstRtsEndpoint && barEndpoint <= senderMac->starts[0] + SimTime(1024, SIMTIME_US));
+                ASSERT(receiverMac->ends[1] == firstRtsEndpoint);
                 for (size_t i = 0; i < receiverMac->types.size(); i++) {
                     if (receiverMac->types[i] == ST_BLOCKACK)
                         ASSERT(receiverMac->durations[i] >= 0);
