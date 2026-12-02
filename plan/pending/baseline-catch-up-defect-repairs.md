@@ -2929,6 +2929,13 @@ for t, repaired later. (4) The reviewer document and the release note (recommend
 **Commit** (with the recommended answers): `tcp: fix: TcpCubic grows cwnd in congestion avoidance only while the sender
 uses it, and its curve does not count the time of an application limit (RFC 9438 section 5.8)` (BD-64).
 
+**Gate A (2026-12-02).** The maintainer approved the design with the recommended answers ("yes, I agree with it"), so
+R23 also moves the start of the epoch: by the time of an idle period, as Linux does at `CA_EVENT_TX_START`, and by the
+time of each hold of the check, as section 4.2 requires. A background agent extends the R23 commit of the preview in the
+worktree `inet-cpp-r23`, with a test for each of the two periods that fails with `f558b6314e` (report
+`runs/r23-v2/prepare-report.md`); R24 and R25 move onto it. The image of the CI measures the new preview before the
+commit goes onto the branch.
+
 #### R24 and R25: the other algorithms (BD-65, BD-66), measured 2026-12-02
 
 **R24 (preview `7492e4761d`).** `Rfc5681CongestionControl::congestionAvoidance()` (`TcpReno`, `TcpNewReno`, `DcTcp`)
