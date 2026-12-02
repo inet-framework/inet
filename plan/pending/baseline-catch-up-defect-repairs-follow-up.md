@@ -107,8 +107,11 @@ The cycle of a change is the one of §6.1 of
 [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md): re-check, show the fault, prepare,
 gate A, repair, results, document, gates, gate B, landing through the merge queue.
 
-- [ ] **Step 0. Set up.** A worktree and a branch for this plan, on the master of that day; the entries BD-19, BD-20
-  and BD-55 checked again there; the view of the editor (§9).
+- [x] **Step 0. Set up.** A worktree and a branch for this plan, on the master of that day; the entries BD-19, BD-20
+  and BD-55 checked again there; the view of the editor (§9). Done on 2026-12-02: the plan reuses the worktree
+  `inet-cpp-defect-repairs` and its branch `topic/baseline-catch-up-defect-repairs`, which hold the paths of the
+  evidence and the scripts of the image of the CI; the code equals master `42c2433176`. The analysis of F2 checks BD-19
+  and BD-20 again; BD-55 is deferred. The view: the tabs "Workflow" and "Progress" of this plan.
 - [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
 - [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
