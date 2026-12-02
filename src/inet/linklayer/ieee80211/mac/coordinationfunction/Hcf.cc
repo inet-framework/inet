@@ -2907,11 +2907,14 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             (protectedData->getAMsduPresent() || qos->openingBasicData) &&
             protectedData->getAckPolicy() == BLOCK_ACK &&
             (rtsStep || dataAfterCts);
-        bool directPositiveContinuation = !singleProtection && !zeroLimit && dataOrMgmt && !dataAfterCts &&
-            context->getNumSteps() > 1;
+        bool positiveDataContinuation = !singleProtection && !zeroLimit && dataOrMgmt &&
+            context->getNumSteps() > (dataAfterCts ? 3 : 1);
+        auto encodedReservationFits = [&](simtime_t ppduEnd, simtime_t requiredEnd) {
+            return ppduEnd + encodeDuration(requiredEnd - ppduEnd, true) <= txop->getStart() + txop->getLimit();
+        };
         Packet *retainedPacket = packet;
         auto retainedModeTag = scopedSingle || scopedMultiple || basicContinuation || basicOpening ||
-            zeroLimitFragment || directPositiveContinuation ?
+            zeroLimitFragment || positiveDataContinuation ?
             retainedPacket->findTag<Ieee80211ModeReq>() : nullptr;
         auto retainedMode = retainedModeTag ? retainedModeTag->getMode() : nullptr;
         auto restoreFrameMode = [&] {
@@ -2964,6 +2967,8 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         simtime_t responseDuration = SIMTIME_ZERO;
         simtime_t nextFrameDuration = SIMTIME_ZERO;
         simtime_t cost = SIMTIME_ZERO;
+        simtime_t protectedStartOffset = SIMTIME_ZERO;
+        simtime_t protectedPpduDuration = SIMTIME_ZERO;
         if (scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitFragment) {
             cost = mode->getDuration(packet->getDataLength());
             auto sifs = modeSet->getSifsTime();
@@ -2983,13 +2988,16 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     rateSelection->computeResponseCtsFrameMode(packet, rts, ResponseQueryRole::PREDICT)->getDuration(LENGTH_CTS);
                 if (basicOpening && qos->openingBasicData)
                     responseDuration = std::max(responseDuration, channelOwner->getBasicOpeningCtsDuration(qos->openingBasicData->sourceIds.front()));
-                nextFrameDuration = dataMode->getDuration(retainedPacket->getDataLength());
+                protectedPpduDuration = dataMode->getDuration(retainedPacket->getDataLength());
+                protectedStartOffset = cost + 2 * sifs + responseDuration + responseRoundTripTime;
+                nextFrameDuration = protectedPpduDuration;
+                cost = protectedStartOffset;
                 if (recipientAckPolicy->isAckNeeded(protectedHeader)) {
                     nextFrameDuration += sifs + (scopedMultiple ? computeMultipleProtectionResponseAirtimeBound(modeSet, LENGTH_ACK, configuredResponseBound) :
                         computeImmediateResponseDuration(retainedPacket, protectedHeader));
                     cost += responseRoundTripTime;
                 }
-                cost += sifs + responseDuration + responseRoundTripTime + sifs + nextFrameDuration;
+                cost += nextFrameDuration;
             }
             else if (auto dataOrMgmt = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header)) {
                 if (recipientAckPolicy->isAckNeeded(dataOrMgmt)) {
@@ -3023,15 +3031,14 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 return false;
             }
         }
-        if (directPositiveContinuation) {
+        if (positiveDataContinuation) {
             auto ppduDuration = mode->getDuration(packet->getDataLength());
             if (cost == 0)
                 cost = preparedStep ? computePreparedDataCost(*prepared, false) : estimateCurrentExchange(packet, header, txop, ppduDuration);
-            auto reservation = txop->getReservationEnd() - (simTime() + ifs);
-            auto duration = encodeDuration(std::max(reservation, cost) - ppduDuration, true);
+            auto start = simTime() + ifs;
             // IEEE Std 802.11-2024, 9.2.5.1 and 9.2.5.2(b)(4): the earlier reservation
             // and current exchange must fit on this PPDU's grid before committing DATA.
-            if (ifs + ppduDuration + duration > txop->getRemaining()) {
+            if (!encodedReservationFits(start + ppduDuration, std::max(txop->getReservationEnd(), start + cost))) {
                 restoreFrameMode();
                 return false;
             }
@@ -3264,13 +3271,23 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         }
         else
             throw cRuntimeError("Undefined protection mechanism");
-        // A later RTS commits us to sending DATA after CTS. Defer that exchange
-        // if its actual encoded RTS field would leave DATA an empty interval.
-        if (rtsStep && !singleProtection && !zeroLimit && context->getNumSteps() > 1 &&
-            simTime() + ifs + mode->getDuration(packet->getDataLength()) + packet->peekAtFront<Ieee80211MacHeader>()->getDurationField() > txop->getStart() + txop->getLimit()) {
-            if (retainedPacket != packet)
-                restoreFrameMode();
-            return false;
+        if (rtsStep && !singleProtection && !zeroLimit && context->getNumSteps() > 1) {
+            auto start = simTime() + ifs;
+            auto rtsDuration = mode->getDuration(packet->getDataLength());
+            auto reservationEnd = start + rtsDuration + packet->peekAtFront<Ieee80211MacHeader>()->getDurationField();
+            if (preparedStep) {
+                protectedStartOffset = rtsDuration + 2 * modeSet->getSifsTime() + prepared->ctsMode->getDuration(LENGTH_CTS);
+                protectedPpduDuration = prepared->dataMode->getDuration(prepared->frame->getDataLength());
+            }
+            // CTS can shift DATA onto a different Duration/ID grid. Check the
+            // predicted grid here and use the actual grid at DATA submission.
+            if (reservationEnd > txop->getStart() + txop->getLimit() ||
+                (protectedPpduDuration != SIMTIME_ZERO &&
+                 !encodedReservationFits(start + protectedStartOffset + protectedPpduDuration, reservationEnd))) {
+                if (retainedPacket != packet)
+                    restoreFrameMode();
+                return false;
+            }
         }
         RateSelection::emitDatarateSelected(this, header, mode);
         EV_DEBUG << "Datarate for " << packet->getName() << " is set to " << mode->getDataMode()->getNetBitrate() << ".\n";

@@ -15,8 +15,9 @@ Check the receiver delivery count and every later frame's prior reservation and 
 Project the next queued MSDU's first fragment before continuing across an MSDU boundary.
 Split an RTS-protected burst safely when rounding a fractional limit leaves no legal Duration field.
 Retain the model's opening-exchange allowance at a mandatory-only fractional and integer limit.
+Check the protected DATA reservation before a later RTS and again after the actual CTS.
 
-%extraargs: -r 0..46
+%extraargs: -r 0..51
 
 %file: MultipleProtection.cc
 // Author: Miguel González-López
@@ -312,7 +313,7 @@ class ProtectionTest : public cSimpleModule {
         int scenario = sender->scenario();
         if (scenario == 8)
             receiverRx->injectReceivedReservation(SimTime(2, SIMTIME_MS));
-        int count = scenario == 36 ? 2 : scenario >= 32 ? 3 : scenario == 2 || scenario == 5 || (scenario >= 14 && scenario <= 19) || scenario >= 22 ? 2 :
+        int count = scenario == 36 || scenario >= 47 ? 2 : scenario >= 32 ? 3 : scenario == 2 || scenario == 5 || (scenario >= 14 && scenario <= 19) || scenario >= 22 ? 2 :
             scenario <= 4 || scenario == 11 || scenario == 12 ? 3 : 1;
         for (int i = 0; i < count; i++)
             sender->inject(scenario == 36 ? 300 : scenario == 5 ? 100 : ((scenario == 3 || scenario == 4) && i > 0 ? 66 : 26),
@@ -591,7 +592,7 @@ class ProtectionTest : public cSimpleModule {
                 ASSERT(ack.start + ack.airtime + propagation <= sender->burstStarts[grant] + SimTime(384, SIMTIME_US));
             }
         }
-        if (scenario >= 43) {
+        if (scenario >= 43 && scenario <= 46) {
             bool needsFreshGrant = scenario == 44 || scenario == 45;
             ASSERT(receiver->delivered == 3 && sender->failures == 0);
             ASSERT(senderMac->transmissions.size() == 3 && receiverMac->transmissions.size() == 3);
@@ -615,6 +616,49 @@ class ProtectionTest : public cSimpleModule {
                 previousEnd = endpoint;
             }
             ASSERT(sender->burstData == (needsFreshGrant ? std::vector<int>({1, 1, 1}) : std::vector<int>({2, 1})));
+        }
+        if (scenario >= 47) {
+            bool slack = scenario == 49;
+            bool actualCtsChangesGrid = scenario == 50;
+            bool openingAllowance = scenario == 51;
+            ASSERT(receiver->delivered == 2 && sender->failures == 0);
+            auto limit = sender->txop()->getLimit();
+            auto previousEnd = SIMTIME_ZERO;
+            auto previousGrant = SIMTIME_ZERO;
+            for (const auto& frame : senderMac->transmissions) {
+                auto grant = std::upper_bound(sender->burstStarts.begin(), sender->burstStarts.end(), frame.start);
+                ASSERT(grant != sender->burstStarts.begin());
+                auto start = *std::prev(grant);
+                auto endpoint = frame.start + frame.airtime + frame.duration;
+                ASSERT(!frame.retry);
+                if (start == previousGrant)
+                    ASSERT(endpoint >= previousEnd);
+                if (openingAllowance && frame.type == ST_DATA_WITH_QOS)
+                    ASSERT(endpoint == start + limit + SimTime(0.875e-6));
+                else
+                    ASSERT(endpoint <= start + limit);
+                previousGrant = start;
+                previousEnd = endpoint;
+            }
+            ASSERT(sender->burstData == (slack ? std::vector<int>({2}) : std::vector<int>({1, 1})));
+            ASSERT(sender->cts == (actualCtsChangesGrid ? 3 : 2));
+            ASSERT(senderMac->transmissions.size() == (actualCtsChangesGrid ? 5 : 4));
+            ASSERT(receiverMac->transmissions.size() == senderMac->transmissions.size());
+            if (actualCtsChangesGrid) {
+                ASSERT(senderMac->transmissions[2].type == ST_RTS && senderMac->transmissions[3].type == ST_RTS);
+                ASSERT(senderMac->transmissions[2].start < sender->burstStarts[1]);
+                ASSERT(senderMac->transmissions[3].start == sender->burstStarts[1]);
+            }
+            int ackIndex = 0;
+            for (const auto& response : receiverMac->transmissions) {
+                if (response.type == ST_ACK) {
+                    ASSERT(ackIndex < 2);
+                    auto start = sender->burstStarts[slack ? 0 : ackIndex];
+                    ASSERT(response.start + response.airtime + propagation <= start + limit);
+                    ackIndex++;
+                }
+            }
+            ASSERT(ackIndex == 2);
         }
         ASSERT(receiver->failures == 0);
         std::cout << "HCF multiple protection exchange assertions passed.\n";
@@ -672,13 +716,13 @@ cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = ${scenario} == 43 ? 4us : (${scenario} >= 44 ? 3.875us : (${scenario} >= 37 ? 0.500001us : (${scenario} >= 32 ? (${scenario} % 2 == 0 ? 0.5us : 0.500001us) : (${scenario} == 1 || ${scenario} == 3 || ${scenario} == 16 ? 0.2us : (${scenario} == 4 ? 0.48us : (${scenario} == 22 || ${scenario} >= 28 ? 1us : 0s))))))
+*.radioMedium.propagation.propagationTime = ${scenario} == 51 ? 7.9375us : ${scenario} == 50 ? 1.375us : ${scenario} >= 47 ? 1.6875us : ${scenario} == 43 ? 4us : ${scenario} >= 44 ? 3.875us : ${scenario} >= 37 ? 0.500001us : ${scenario} >= 32 ? (${scenario} % 2 == 0 ? 0.5us : 0.500001us) : ${scenario} == 1 || ${scenario} == 3 || ${scenario} == 16 ? 0.2us : ${scenario} == 4 ? 0.48us : ${scenario} == 22 || ${scenario} >= 28 ? 1us : 0s
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "a"
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.typename = "ProtectionMac"
-**.wlan[*].mac.scenario = ${scenario=0..46}
+**.wlan[*].mac.scenario = ${scenario=0..51}
 **.wlan[*].mac.qosStation = ${scenario} != 13
 **.wlan[*].mac.dcf.typename = "ProtectionDcf"
 **.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 0B
@@ -689,7 +733,7 @@ record-scalar-results = false
 **.wlan[*].mac.rx.typename = "ProtectionRx"
 **.wlan[*].mac.hcf.typename = "ProtectionHcf"
 **.wlan[*].mac.hcf.scenario = ${scenario}
-**.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} == 41 || ${scenario} == 45
+**.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} == 41 || ${scenario} == 45 || ${scenario} == 48
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${scenario} == 36 ? 250B : 2346B
@@ -703,15 +747,15 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
 *.sender.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = ${scenario} == 23 || ${scenario} == 26 ? 28us : 0s
-*.sender.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${scenario} == 43 ? 8us : (${scenario} >= 44 ? 7.75us : (${scenario} >= 32 ? 1.000002us : (${scenario} >= 28 ? 2us : 0s)))
-**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 2 || ${scenario} == 17 || (${scenario} >= 20 && ${scenario} <= 22) || ${scenario} == 26 || ${scenario} == 27 || (${scenario} >= 30 && ${scenario} <= 31) || (${scenario} >= 34 && ${scenario} <= 35) || (${scenario} >= 37 && ${scenario} <= 40) || ${scenario} >= 8 && ${scenario} <= 9 ? 0B : (${scenario} == 3 || ${scenario} == 4 ? 75B : 4096B)
+*.sender.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${scenario} == 51 ? 15.875us : ${scenario} >= 47 ? 3.375us : ${scenario} == 43 ? 8us : ${scenario} >= 44 ? 7.75us : ${scenario} >= 32 ? 1.000002us : ${scenario} >= 28 ? 2us : 0s
+**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 2 || ${scenario} == 17 || (${scenario} >= 20 && ${scenario} <= 22) || ${scenario} == 26 || ${scenario} == 27 || (${scenario} >= 30 && ${scenario} <= 31) || (${scenario} >= 34 && ${scenario} <= 35) || (${scenario} >= 37 && ${scenario} <= 40) || ${scenario} >= 47 || ${scenario} >= 8 && ${scenario} <= 9 ? 0B : (${scenario} == 3 || ${scenario} == 4 ? 75B : 4096B)
 *.observer.wlan[0].mac.hcf.edca.edcaf[*].cwMin = 31
 *.observer.wlan[0].mac.hcf.edca.edcaf[*].cwMax = 31
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
 *.observer.wlan[0].mac.hcf.edca.edcaf[0].aifsn = 10
 # Scenario 27 isolates CTS: the fast CTS estimate gives 392 us and the conservative bound gives 408 us.
-**.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${limit=1024,1024,1024,1024,1024,1024,0,0,1024,1024,1024,1024,1024,1024,164,176,176,384,336,335,1024,1024,596,190,210,190,365,400,338,340,598,600,1024,1024,1024,1024,1200,902.1,596.5,290.5,290,384,384,352,352,352,384 ! scenario}us
+**.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${limit=1024,1024,1024,1024,1024,1024,0,0,1024,1024,1024,1024,1024,1024,164,176,176,384,336,335,1024,1024,596,190,210,190,365,400,338,340,598,600,1024,1024,1024,1024,1200,902.1,596.5,290.5,290,384,384,352,352,352,384,607,607,608,608,320 ! scenario}us
 *.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${scenario} == 11 || ${scenario} == 12 ? "single" : "multiple"
 *.sender.wlan[0].address = "02:00:00:00:00:01"
 *.receiver.wlan[0].address = "02:00:00:00:00:02"
