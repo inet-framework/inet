@@ -184,11 +184,11 @@ jobs:
 
   chart-tests:
     needs: [changes, environment]
-    # No `if:` for the job: GitHub gives a job that its `if:` skips the name without the matrix value,
-    # and the required check `chart-tests (release)` then never reports. Thus the job always runs, and
-    # its steps do not run when no path of the pull request can change a chart result. A pull request with a map runs only
+    # The job runs only when the job `Paths that can change a result` finds such a path. Else it takes no runner,
+    # and the job `Chart tests` passes (step 12 of plan/pending/ci-turnaround.md). A pull request with a map runs only
     # the selected tests, and it skips the build when the selection gives none (rule T8 of
     # plan/pending/master-guards.md).
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
@@ -208,17 +208,12 @@ jobs:
       # a pull request tests in the environment of the map (decision D9); a group and a run by hand test with the heads
       OPP_REPL_COMMIT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.opp_repl_commit || 'github_ci' }}
     steps:
-      - name: No test is necessary
-        if: needs.changes.outputs.relevant != 'true'
-        run: echo "No test runs; the job 'Paths that can change a result' gives the reason. The check passes."
       - uses: actions/checkout@v6
-        if: needs.changes.outputs.relevant == 'true'
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
           ref: ${{ github.event_name == 'pull_request' && needs.environment.outputs.omnetpp_commit || 'omnetpp-6.x' }}
       - uses: actions/checkout@v6
-        if: needs.changes.outputs.relevant == 'true'
         with:
           path: inet
           # the merge ref of the pull request for a run by hand; empty for a pull request and a group, which test the
@@ -229,13 +224,12 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - uses: actions/download-artifact@v7
-        if: env.SELECT == 'true' && needs.changes.outputs.relevant == 'true'
+        if: env.SELECT == 'true'
         with:
           name: test-map-for-selection
           path: ${{ runner.temp }}/test-map
       - name: Select the tests
         id: select
-        if: needs.changes.outputs.relevant == 'true'
         run: |
           if [ "$SELECT" != true ]; then
             echo "build=true" >> $GITHUB_OUTPUT
@@ -390,8 +384,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           ENVIRONMENT: ${{ needs.environment.result }}
           TESTS: ${{ needs.chart-tests.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
         run: |
           echo "changes: $CHANGES, environment: $ENVIRONMENT, chart-tests: $TESTS"
+          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # passes when the job changes that it needs passed and says that no test runs
+          if [ "$TESTS" = skipped ] && [ "$RELEVANT" != true ]; then
+            TESTS=success
+          fi
           if [ "$CHANGES" != success ] || [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
             echo "A job of the chart tests did not pass: changes $CHANGES, environment $ENVIRONMENT, chart-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1

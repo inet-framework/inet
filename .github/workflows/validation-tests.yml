@@ -67,41 +67,32 @@ jobs:
 
   validation-tests:
     needs: changes
-    # No `if:` for the job (TR-REQ-REPORTS): its steps skip for a change without a path that can change a result.
+    # The job runs only when the job `Paths that can change a result` finds such a path. Else it takes no runner,
+    # and the job `Validation tests` passes (step 12 of plan/pending/ci-turnaround.md).
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
       matrix:
         mode: ["release"]
       fail-fast: false
-    env:
-      # the tests run for a change with a path that can change a result
-      RUN_TESTS: ${{ needs.changes.outputs.relevant == 'true' }}
     steps:
-      - name: No test is necessary
-        if: env.RUN_TESTS != 'true'
-        run: echo "No validation test runs; the summary of the job 'Paths that can change a result' gives the reason. The check passes."
       - uses: actions/checkout@v6
-        if: env.RUN_TESTS == 'true'
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
           ref: omnetpp-6.x
       - uses: actions/checkout@v6
-        if: env.RUN_TESTS == 'true'
         with:
           path: inet
       - run: mkdir -p /home/runner/work/ccache
-        if: env.RUN_TESTS == 'true'
       - uses: actions/cache/restore@v5
-        if: env.RUN_TESTS == 'true'
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
       - name: Build and test
-        if: env.RUN_TESTS == 'true'
         env:
           MODE: ${{ matrix.mode }}
         run: |
@@ -146,8 +137,14 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           TESTS: ${{ needs.validation-tests.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
         run: |
           echo "changes: $CHANGES, validation-tests: $TESTS"
+          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # passes when the job changes that it needs passed and says that no test runs
+          if [ "$TESTS" = skipped ] && [ "$RELEVANT" != true ]; then
+            TESTS=success
+          fi
           if [ "$CHANGES" != success ] || [ "$TESTS" != success ]; then
             echo "A job of the validation tests did not pass: changes $CHANGES, validation-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1
