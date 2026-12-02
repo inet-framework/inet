@@ -122,12 +122,9 @@ bool HcfFs::hasMoreTxOps(RepeatingFs *frameSequence, FrameSequenceContext *conte
             if (projectedStart >= deadline)
                 return false;
             // BAR precedes DATA in TxOpFs and does not use RTS.
-            if (!bar && context->getRtsPolicy()->isRtsNeeded(nextFrameToTransmit, nextFrameToTransmit->peekAtFront<Ieee80211MacHeader>()))
-            {
-                // Integer legacy RTS airtime requires its start on the deadline's microsecond grid.
-                if ((projectedStart - deadline).raw() % SimTime(1, SIMTIME_US).raw() != 0)
-                    return false;
-            }
+            if (!bar && context->getRtsPolicy()->isRtsNeeded(nextFrameToTransmit, nextFrameToTransmit->peekAtFront<Ieee80211MacHeader>()) &&
+                !txop->canEncodeRtsReservation(projectedStart))
+                return false;
         }
         return true;
     }

@@ -1,5 +1,5 @@
 %description:
-Verify the four multiple protection equations, field encoding, nominal continuation checks, and TXOP reset.
+Verify multiple protection reservation bounds, field encoding, continuation checks, and TXOP reset.
 
 %includes:
 // Author: Miguel González-López
@@ -88,14 +88,21 @@ ASSERT(field(0, 0, 0, 100, 160, false) == us(60));
 ASSERT(field(0, 0, 0, 100, 160, true) == us(60));
 ASSERT(field(0, 0, 80, 100, 0, true) == 0);
 ASSERT(field(0, 0, 847.6, 100, 0, true) == us(748));
-ASSERT(field(1024, 1024, 0, 200, 0, false) == us(824));
+ASSERT(field(1024, 1024, 0, 200, 0, false) == 0);
+// Forecasts include the current PPDU and the selected pending exchanges.
+ASSERT(field(1024, 1024, 0, 200, 400, false) == us(200));
+ASSERT(field(1024, 1024, 0, 200, 2000, false) == us(824));
+ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) == us(60));
+ASSERT(field(1024, 847.6, 300, 100, 300, true) == us(200));
+ASSERT(field(1024, 847.6, 300.2, 100, 160, true) == us(201));
+ASSERT(field(1024, 847.6, 300.2, 100, 400, true) == us(300));
 ASSERT(field(1024, 847.6, 847.6, 100, 0, true) == us(748));
 ASSERT(field(1024, 50, 50, 100, 0, true) == 0);
 ASSERT(field(1024, 0, 0, 100, 0, true) == 0);
 ASSERT(field(1024, 1024, 0, 1100, 0, false) == 0);
-ASSERT(field(32767, 32767, 0, 0, 0, false) == us(32767));
+ASSERT(field(32767, 32767, 0, 0, 32767, false) == us(32767));
 bool threw = false;
-try { field(32767.1, 32767.1, 0, 0, 0, false); }
+try { field(32767.1, 32767.1, 0, 0, 32767.1, false); }
 catch (const cRuntimeError&) { threw = true; }
 ASSERT(threw);
 threw = false;
@@ -143,7 +150,8 @@ FrameSequenceContext context(MacAddress("02:00:00:00:00:01"),
     &frames, nullptr, &rtsPolicy, nullptr, new QoSContext(&ackPolicy, nullptr, nullptr, txop));
 context.addStep(new TransmitStep(&selected, SIMTIME_ZERO));
 wait(us(100.2));
-ASSERT(field(1024, 1024, 0, 100.2, 0, false) == us(924));
+ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) == us(60));
+// A reservation from an earlier full-limit implementation must still be honored.
 txop->recordTransmittedDuration(us(924));
 ASSERT(txop->getReservationEnd() == txop->getStart() + us(1024.2));
 ASSERT(!sequence.hasMoreTxOps(&later, &context));
@@ -155,7 +163,8 @@ wait(us(176.96));
 ackPolicy.bar = true;
 ASSERT(sequence.hasMoreTxOps(&later, &context));
 ackPolicy.bar = false;
-ASSERT(!sequence.hasMoreTxOps(&later, &context));
+// A fractional start may proceed to the complete-exchange admission check.
+ASSERT(sequence.hasMoreTxOps(&later, &context));
 txop->endTxop();
 
 // The preceding DATA reserves the 164 us deadline. Test later DATA, RTS, and BAR starts.

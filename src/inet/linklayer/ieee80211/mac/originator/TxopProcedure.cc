@@ -131,6 +131,16 @@ void TxopProcedure::recordTransmittedDuration(simtime_t duration)
     reservationEnd = std::max(reservationEnd, simTime() + duration);
 }
 
+bool TxopProcedure::canEncodeRtsReservation(simtime_t projectedStart) const
+{
+    // Legacy RTS airtime is integral in microseconds. Its field can preserve the
+    // old endpoint on this grid without exceeding the remaining TXOP.
+    auto unit = SimTime(1, SIMTIME_US).raw();
+    auto lower = std::max(SIMTIME_ZERO, reservationEnd - projectedStart).raw();
+    auto upper = (start + limit - projectedStart).raw();
+    return upper >= 0 && lower / unit + (lower % unit != 0) <= upper / unit;
+}
+
 // FIXME implement!
 bool TxopProcedure::isFinalFragment(const Ptr<const Ieee80211MacHeader>& header) const
 {

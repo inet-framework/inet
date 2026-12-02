@@ -5,6 +5,8 @@ Compressed cases supply peer HT capabilities; the fixture does not test capabili
 Response events include SIFS and the selected response airtime.
 Cases cover short bursts, windows smaller than the threshold, two peers, BAR timeout,
 negative bitmap bits, Normal Ack window progress, and late BAR admission.
+The four-frame compressed burst checks that its due BAR stays in the same
+positive-limit multiple-protection TXOP.
 The zero-limit Basic cases check the reservation for same-grant feedback under
 both protection mechanisms. Zero-limit buffer pressure is also checked with
 Compressed Block Ack.
@@ -391,9 +393,16 @@ class SchedulingHcf : public Hcf {
             bars++;
             if (bars == 1) {
                 firstBarWasStandalone = dataInTxop == 0;
-                if (!compressed() && !par("multiple").boolValue() && (scenario() == 3 || scenario() == 8)) {
+                if (scenario() == 1 && compressed() && par("multiple").boolValue() &&
+                    (dataInTxop != 4 || ifs != modeSet->getSifsTime() || refusedBars != 0))
+                    throw cRuntimeError("Compressed DATA burst and BAR must share one TXOP with SIFS");
+                if (!compressed() && (scenario() == 8 || (scenario() == 3 && !par("multiple").boolValue()))) {
                     ASSERT(scenario() == 3 ? dataInTxop > 0 : dataInTxop == 1);
                     ASSERT(ifs == modeSet->getSifsTime());
+                }
+                if (scenario() == 8 && par("multiple").boolValue()) {
+                    ASSERT(dataInTxop == 1 && ifs == modeSet->getSifsTime());
+                    ASSERT(refusedBars == 0);
                 }
                 ASSERT(bar->getReceiverAddress() == peer);
                 ASSERT(barTid(bar) == 5);
@@ -414,11 +423,6 @@ class SchedulingHcf : public Hcf {
             auto end = simTime() + ifs + cost;
             if (dataInTxop > 0 && txop->getLimit() > 0)
                 ASSERT(end <= txop->getStart() + txop->getLimit());
-            std::cout << "BAR timing: scenario=" << scenario() << " multiple=" << par("multiple").boolValue()
-                << " start=" << simTime() << " ifs=" << ifs << " bytes=" << packet->getByteLength()
-                << " rate=" << mode->getDataMode()->getNetBitrate() << " responseRate=" << responseMode->getDataMode()->getNetBitrate()
-                << " response=" << responseMode->getDuration(responseLength()) << " end=" << end
-                << " deadline=" << txop->getStart() + txop->getLimit() << " data=" << dataInTxop << "\n";
         }
         if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header)) {
             ASSERT(delba->getInitiator());
@@ -560,7 +564,7 @@ class SchedulingHcf : public Hcf {
             }
             if (compressed() && scenario() >= 15 && scenario() <= 17)
                 ASSERT(retries == (scenario() == 15 ? 0 : scenario() == 16 ? 1 : 4) && bars == (scenario() == 15 ? 1 : 2));
-            if ((scenario() == 8 && !compressed() && !par("multiple").boolValue()) || expectsZeroLimitBasicFeedback())
+            if ((scenario() == 8 && (!compressed() || par("multiple").boolValue())) || expectsZeroLimitBasicFeedback())
                 ASSERT(!firstBarWasStandalone);
             else if (scenario() == 8 || scenario() == 10 || scenario() == 19 || (scenario() == 13 && !normalFallback))
                 ASSERT(firstBarWasStandalone);
