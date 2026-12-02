@@ -164,7 +164,7 @@ void TcpCubic::slowStart(uint32_t segmentsAcked)
     // actually filling it -- an application-limited flow must not inflate cwnd
     // it has never used (RFC 9438 section 5.8: CUBIC does not increase its window
     // for a flow that is application limited). So the gate does not depend on
-    // cwndLimitedSlowStart.
+    // cwndLimitedSlowStart or cwndLimitedCongestionAvoidance.
     if (conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
         state->snd_cwnd += segmentsAcked * state->snd_effmss;
         conn->emit(cwndSignal, state->snd_cwnd);

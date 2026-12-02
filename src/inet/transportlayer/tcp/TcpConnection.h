@@ -613,9 +613,10 @@ class INET_API TcpConnection : public SimpleModule
 
     /**
      * Linux tcp_is_cwnd_limited(): the sender uses the congestion window, so the window may
-     * grow (RFC 7661 section 4.4; RFC 9438 section 5.8). In slow start (cwnd < ssthresh),
-     * cwnd counts as used while it is below twice the peak segments in flight of the current
-     * window of data; in congestion avoidance, while that peak reaches cwnd.
+     * grow (RFC 9438 section 5.8). In slow start (cwnd < ssthresh), cwnd counts as used while
+     * it is below twice the peak segments in flight of the current window of data, which is
+     * the limit of RFC 7661 section 4.4 (more than half of cwnd in use); in congestion
+     * avoidance, while that peak reaches cwnd, which is stricter than RFC 7661.
      */
     virtual bool isCwndLimited(uint32_t cwnd, uint32_t ssthresh) const;
 

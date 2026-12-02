@@ -254,6 +254,18 @@ import inet.transportlayer.contract.ITcp;
 //    grow without a bound that the path ever carried, and the sender can later
 //    send a burst of that size. `cwndLimitedSlowStart = false` gives the text of
 //    RFC 5681, as INET 4.7 had it.
+//    Deviation: in congestion avoidance, `TcpReno`, `TcpNewReno` and `DcTcp`
+//    grow the window only while the peak segments in flight of the current
+//    window of data reaches the window, as Linux (tcp_is_cwnd_limited()) does,
+//    for the same reason. RFC 7661 (experimental) section 4.4 says "A sender
+//    that is not cwnd-limited MUST NOT increase the cwnd when ACK packets are
+//    received in this phase", where this phase is its non-validated phase, in
+//    which less than half of the window is in use (pipeACK < (1/2)*cwnd). So
+//    the check of slow start (cwnd below twice the peak, that is, more than
+//    half of the window in use) matches RFC 7661, and the check of congestion
+//    avoidance is stricter than RFC 7661 and follows Linux.
+//    `cwndLimitedCongestionAvoidance = false` gives the text of RFC 5681 in
+//    congestion avoidance, as INET 4.7 had it.
 //    Linux, by parameter: the window update of Linux, which keeps an ACK with a
 //    smaller window a duplicate ACK (`duplicateAckWindowRule`).
 //
@@ -274,8 +286,8 @@ import inet.transportlayer.contract.ITcp;
 //  - RFC 9438 - CUBIC for Fast and Long-Distance Networks (obsoletes RFC 8312)
 //    `TcpCubic`, the algorithm of Linux. It grows by the number of segments that an
 //    ACK acknowledges in slow start (RFC 3465, experimental). It grows cwnd, in slow start and in
-//    congestion avoidance, only while the sender uses it (section 5.8), as Linux does, with either
-//    value of `cwndLimitedSlowStart`. The elapsed time t of its curve does not include a period in
+//    congestion avoidance, only while the sender uses it (section 5.8), as Linux does, with any value
+//    of `cwndLimitedSlowStart` and `cwndLimitedCongestionAvoidance`. The elapsed time t of its curve does not include a period in
 //    which the sender does not use cwnd (sections 4.2 and 5.8): the start of the epoch moves forward by an idle period,
 //    as Linux does when it sends with nothing in flight, and by the time from the first ACK that the check
 //    stops to the first later ACK that passes it. The hybrid slow start
@@ -495,6 +507,7 @@ simple Tcp extends SimpleModule like ITcp
         int initialSsthresh = default(0xFFFFFFFF); // the first slow-start threshold of each algorithm with slow start, in bytes; RFC 5681 section 3.1: it "SHOULD be set arbitrarily high"; 1 to 4294967295. The default, 4294967295, is no threshold: the signal ssthresh records it as inf
         bool limitedTransmitEnabled = default(true); // Limited Transmit algorithm (RFC 3042) enabled/disabled, for each algorithm class but DumbTcp
         bool cwndLimitedSlowStart = default(true); // the slow start of TcpReno, TcpNewReno and DcTcp grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) and RFC 7661 (experimental) section 4.4, so a window that the sender does not use does not grow; a deliberate deviation from the text of RFC 5681 (see RFC 5681 in the documentation above). false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)
+        bool cwndLimitedCongestionAvoidance = default(true); // the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux (tcp_is_cwnd_limited()) does, so a window that the sender does not use does not grow; a deliberate deviation from the text of RFC 5681 (see RFC 5681 in the documentation above). RFC 7661 (experimental) section 4.4 says "A sender that is not cwnd-limited MUST NOT increase the cwnd when ACK packets are received in this phase", where this phase is its non-validated phase, in which less than half of cwnd is in use (pipeACK < (1/2)*cwnd), so this check is stricter than RFC 7661 and follows Linux. false: each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)
 
         // loss detection and recovery
         string lossDetectionMode @enum("dupthresh","rack") = default("rack"); // SACK loss detection: classic DupThresh (RFC 6675) or RACK time-based (RFC 8985). RACK requires sackSupport.

@@ -1,0 +1,77 @@
+%description:
+
+Tcp.cwndLimitedCongestionAvoidance:on-receive-window -- the congestion avoidance of TcpNewReno does not grow cwnd while the receive window limits the sender.
+
+The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux (tcp_is_cwnd_limited()) does [true]; false: each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value". This check is stricter than RFC 7661 section 4.4, which forbids the growth only while less than half of cwnd is in use.
+
+The classes: on (true, the default; LinuxTcp) and off (false; LegacyTcp), each with the facet of its phase and its
+algorithm. The code: Rfc5681CongestionControl. This test separates "on" from "off".
+
+Host A sends 10000 bytes at 0.2 s. Host B offers a window of 2000 bytes (`advertisedWindow`), so the receive window
+limits the sender: at most 2 segments are in flight, and cwnd is the initial window, 4 segments of 1000 bytes
+(`initialCwnd = 4`, no TCP options). The connection is in congestion avoidance (`initialSsthresh = 2000`, below the initial window, 4000 bytes). The link has a one-way delay of 10 ms.
+
+Observation: cwnd stays at 4000 bytes until host A has the ACK of all 10000 bytes. The peak of the segments in flight (2)
+is below cwnd (4 segments), so the limit holds the growth back. Without the limit, each ACK grows cwnd by
+about SMSS*SMSS/cwnd.
+
+Host under test: host1.
+
+%# parameter: Tcp.cwndLimitedCongestionAvoidance
+%# class: on-receive-window
+%# value: true
+%# key: **.tcp.cwndLimitedCongestionAvoidance
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 4 segments of 1000 bytes.
+const double INITIAL_WINDOW = 4000;
+
+static bool notInitialWindow(const MatchContext& context)
+{
+    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpCwndLimitedCongestionAvoidanceOnReceiveWindow")
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(notInitialWindow)
+                             .describe("a value of cwnd other than the initial window")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 10000")
+                  .describe("the ACK of all 10000 bytes arrives at host A")
+                  .within(1.0));
+}
+
+%activity:
+EV << "TcpCwndLimitedCongestionAvoidanceOnReceiveWindow compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.cwndLimitedCongestionAvoidance = true    # the parameter under test
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 4
+*.host2.tcp.advertisedWindow = 2000
+**.tcp.initialSsthresh = 2000    # cwnd equals ssthresh: congestion avoidance from the first ACK
+*.linkDelay = 10ms
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpCwndLimitedCongestionAvoidanceOnReceiveWindow: PASS

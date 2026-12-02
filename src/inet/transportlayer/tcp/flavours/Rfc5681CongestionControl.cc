@@ -99,6 +99,15 @@ void Rfc5681CongestionControl::congestionAvoidance(uint32_t numBytesAcked)
     // If the above formula yields 0, the result SHOULD be rounded up to 1
     // byte.
     //"
+    // cwndLimitedCongestionAvoidance, as Linux tcp_reno_cong_avoid(): in congestion avoidance,
+    // cwnd grows only while the peak segments in flight of the current window of data reaches it
+    // (TcpConnection::isCwndLimited()). RFC 5681 has no such limit. RFC 7661 (Experimental)
+    // section 4.4 forbids the growth only in its non-validated phase, when less than half of
+    // cwnd is in use (pipeACK < (1/2)*cwnd), so this check is stricter than RFC 7661.
+    if (state->cwndLimitedCongestionAvoidance && !conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
+        EV_DETAIL << "Not growing cwnd in congestion avoidance: not cwnd-limited\n";
+        return;
+    }
     // cwnd can be 1 SMSS here: a timeout sets it to 1 SMSS (RFC 5681 section 3.1), and
     // the reaction to an ECN-Echo can leave it at 1 SMSS. Guard the division anyway:
     // a zero cwnd here would be a hard crash rather than a misprediction.

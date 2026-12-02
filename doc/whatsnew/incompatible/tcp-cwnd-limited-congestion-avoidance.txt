@@ -1,0 +1,7 @@
+The congestion avoidance of Tcp grows cwnd only while the sender uses it
+
+TcpReno, TcpNewReno and DcTcp grow cwnd in congestion avoidance only while the peak number of segments in flight of the current window of data reaches cwnd, as Linux does (tcp_is_cwnd_limited()). INET 4.7 and RFC 5681 grow cwnd at each ACK that acknowledges new data, also when the application or the receive window limits the sender, so the window can grow without a bound that the path ever carried, and the sender can later send a burst of that size. RFC 7661 (experimental) section 4.4 asks that a sender that is not cwnd-limited does not grow cwnd in its non-validated phase, when less than half of cwnd is in use; the check of Linux in congestion avoidance is stricter than that. The new parameter cwndLimitedCongestionAvoidance selects the check, and its default is true; LegacyTcp sets it false. The check of slow start, selected by cwndLimitedSlowStart, does not change. Simulations in which the application or the receive window limits the sender change, for example an application that sends a request and waits for the response after a loss, or a transfer that the receive window limits. To keep the old behavior, set the parameter to false:
+
+  **.tcp.cwndLimitedCongestionAvoidance = false
+
+TcpCubic has the check with either value, as RFC 9438 section 5.8 says.
