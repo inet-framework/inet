@@ -1,6 +1,6 @@
 # The floor of the threshold after a loss: tests for "tcp: fix: the floor of ssthresh counts SMSS without the timestamp option (RFC 5681)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R20, commit C24, subject "tcp: fix: the floor of ssthresh counts SMSS without the timestamp option (RFC 5681)". The fault is BD-6 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R20, commit C24, subject "tcp: fix: the floor of ssthresh counts SMSS without the timestamp option (RFC 5681)". The fault is BD-6 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc5681TimeoutThresholdSmss.test](rfc/Rfc5681TimeoutThresholdSmss.test), program `rfc5681_timeout_threshold_smss`

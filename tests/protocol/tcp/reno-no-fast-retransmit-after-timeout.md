@@ -1,6 +1,6 @@
 # The fast retransmit of TcpReno after a timeout: tests for "tcp: fix: TcpReno starts no fast retransmit in the recovery of a timeout (RFC 6582 section 6)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R9, commit C16, subject "tcp: fix: TcpReno starts no fast retransmit in the recovery of a timeout (RFC 6582 section 6)". The fault is BD-14 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R9, commit C16, subject "tcp: fix: TcpReno starts no fast retransmit in the recovery of a timeout (RFC 6582 section 6)". The fault is BD-14 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc6582RenoNoFastRetransmitAfterTimeout.test](rfc/Rfc6582RenoNoFastRetransmitAfterTimeout.test), program `rfc6582_reno_no_fast_retransmit_after_timeout`

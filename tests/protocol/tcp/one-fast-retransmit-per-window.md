@@ -1,6 +1,6 @@
 # One fast retransmit in each window for TcpTahoe and TcpWestwood: tests for "tcp: fix: TcpTahoe and TcpWestwood start one fast retransmit in each window (RFC 6582 section 6)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R5, commit C13, subject "tcp: fix: TcpTahoe and TcpWestwood start one fast retransmit in each window (RFC 6582 section 6)". The fault is BD-39 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R5, commit C13, subject "tcp: fix: TcpTahoe and TcpWestwood start one fast retransmit in each window (RFC 6582 section 6)". The fault is BD-39 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc6582TahoeOneFastRetransmitPerWindow.test](rfc/Rfc6582TahoeOneFastRetransmitPerWindow.test), program `rfc6582_tahoe_one_fast_retransmit_per_window`

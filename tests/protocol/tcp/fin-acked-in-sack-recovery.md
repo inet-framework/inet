@@ -1,6 +1,6 @@
 # The ACK of a FIN that went alone ends a SACK recovery: a test for "tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R22, commit C25, subject "tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion". The fault is BD-62 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R22, commit C25, subject "tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion". The fault is BD-62 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6675FinAckedInRecovery.test](rfc/Rfc6675FinAckedInRecovery.test), program `rfc6675_fin_acked_in_recovery`

@@ -1,6 +1,6 @@
 # The initial cwnd and ssthresh are recorded: tests for "tcp: fix: a connection records its initial cwnd and ssthresh"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R16, commit C22, subject "tcp: fix: a connection records its initial cwnd and ssthresh". The fault is BD-3 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R16, commit C22, subject "tcp: fix: a connection records its initial cwnd and ssthresh". The fault is BD-3 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Change R28 (BD-69) records the default initial `ssthresh`, 4294967295, as `inf`; see [infinite-ssthresh-recorded-as-inf.md](infinite-ssthresh-recorded-as-inf.md).
 Included tests:
 

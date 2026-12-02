@@ -1,6 +1,6 @@
 # The congestion avoidance of a sender that does not use its window: tests for "tcp: add: a parameter for the check of Linux in the congestion avoidance of TcpReno, TcpNewReno and DcTcp, on by default"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R24, subject "tcp: add: a parameter for the check of Linux in the congestion avoidance of TcpReno, TcpNewReno and DcTcp, on by default". The fault is BD-65 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md). The change follows the decision of R15: the check of slow start (`cwndLimitedSlowStart`) is on by default, with a parameter that gives the text of RFC 5681; congestion avoidance gets a parameter of its own.
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R24, subject "tcp: add: a parameter for the check of Linux in the congestion avoidance of TcpReno, TcpNewReno and DcTcp, on by default". The fault is BD-65 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md). The change follows the decision of R15: the check of slow start (`cwndLimitedSlowStart`) is on by default, with a parameter that gives the text of RFC 5681; congestion avoidance gets a parameter of its own.
 Included tests:
 
 - [TcpCwndLimitedCongestionAvoidanceOn.test](parameter/congestion/TcpCwndLimitedCongestionAvoidanceOn.test), program `TcpCwndLimitedCongestionAvoidanceOn` (`true`, the default; an application limits the sender)
