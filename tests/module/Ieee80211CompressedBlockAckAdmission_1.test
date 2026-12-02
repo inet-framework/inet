@@ -79,11 +79,12 @@ class AdmissionRateControl : public ModeSetListener, public IRateControl {
   public:
     int queries = 0;
     int failedDataFeedback = 0;
+    bool slowAfterSecondData = false;
     const physicallayer::IIeee80211Mode *getRate(const MacAddress&) override {
         queries++;
         int scenario = getParentModule()->par("scenario");
         int rate = scenario == 22 ? 6 : scenario == 6 || scenario == 19 || scenario == 20 ? (queries % 2 ? 6 : 24) :
-            scenario == 17 ? (queries <= 2 ? 24 : 6) : queries % 2 ? 24 : 6;
+            scenario == 17 ? (slowAfterSecondData ? 6 : 24) : queries % 2 ? 24 : 6;
         return modeSet->getMode(Mbps(rate));
     }
     void frameTransmitted(Packet *packet, int, bool successful, bool) override {
@@ -393,6 +394,12 @@ class AdmissionHcf : public Hcf {
             scopedData += ordinary->getTid() == 5 && !ordinary->getReceiverAddress().isMulticast();
             aggregates += ordinary->getAMsduPresent();
             queriesAtData.push_back(control()->queries);
+            if (scenario() == 17 && data <= 2) {
+                ASSERT(mode->getDataMode()->getNetBitrate() == Mbps(24));
+                // Forecasts also ask for a rate. Change it after actual DATA submission.
+                if (data == 2)
+                    control()->slowAfterSecondData = true;
+            }
             if (scenario() == 15 && ordinary->getAMsduPresent())
                 throw cRuntimeError("The alternating-rate Basic fallback must send one MSDU");
             if (scenario() == 15 && data == 1 &&
@@ -596,8 +603,9 @@ class AdmissionTest : public cSimpleModule {
                     ASSERT(hcf->service()->preparations == 0);
                 if (scenario == 17) {
                     ASSERT(hcf->data == 2 && hcf->aggregates == 0);
-                    ASSERT(hcf->queriesAtData[0] == 1 && hcf->queriesAtData[1] == 2);
                     ASSERT(hcf->queue()->getNumPackets() == 1 && hcf->service()->allocations() == 2);
+                    ASSERT(hcf->queue()->getPacket(0) == hcf->sourcePackets[2]);
+                    ASSERT(hcf->lifetime()->getDeadline(hcf->sourcePackets[2]) == hcf->deadlines[2]);
                 }
                 if (scenario == 18) {
                     ASSERT(hcf->internalCollisions == 1 && hcf->scopedData == 1 && hcf->aggregates == 0);

@@ -60,6 +60,7 @@ class INET_API TxopProcedure : public ModeSetListener
 
     virtual ProtectionMechanism getProtectionMechanism() const { return protectionMechanism; }
     simtime_t getReservationEnd() const { return reservationEnd; }
+    bool canEncodeRtsReservation(simtime_t projectedStart) const;
     void recordTransmittedDuration(simtime_t duration);
 };
 
