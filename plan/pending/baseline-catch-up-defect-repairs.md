@@ -3072,6 +3072,37 @@ worktree `inet-cpp-r28`, with a test for each of the two places that fails with 
 pandas 3 on errors that are all `NaN`, and a `nan` value counted as a missing row) become a change of `opp_repl` after
 this plan.
 
+**What the re-record of R28 changes (2026-12-02).** The preview v3 `bb40b4ed60` (the exit of HyStart and the floor of
+`TcpWestwood` get their sample) moves the same 85 statistical tests and no fingerprint; 386 TCP module tests and 406 TCP
+protocol tests pass. R28 is on the branch as `2f935da19e`, with no pin trailer. The update at `2f935da19e`, run as a
+measurement (`runs/r28-update-measure/`; the job copy keeps the 85 files modified; the 3 files of `quic/dplpmtud` with
+no changed value went back), changes 10652 rows of 85 files, all of them rows of `ssthresh`:
+
+| Rows | Statistic | Before | After |
+| --- | --- | --- | --- |
+| 2663 | `ssthresh:vector:max` | 4294967295 | `inf` |
+| 2534 | `ssthresh:vector:min` (a connection whose only sample is the initial one) | 4294967295 | `inf` |
+| 2663 | `ssthresh:vector:sum` | 4294967295 or more | `nan` |
+| 2663 | `ssthresh:vector:mean` | 4294967295 or less | `nan` |
+| 129 | `ssthresh:vector:stddev` (a connection with more than one sample) | a number | `nan` |
+
+`count`, `starttime` and `endtime` do not change, and no other statistic changes. For example, `ARPTest`
+`client.tcp.conn-6` (7 samples): `sum` 4295033179 → `nan`, `mean` 613576168.4 → `nan`, `stddev` 1623340899.95 → `nan`,
+`max` 4294967295 → `inf`, `min` 2896.
+
+**A fault of OMNeT++.** The sum and the mean are `nan`, not `inf`, as the assistant had said at gate A. OMNeT++ sums the
+values of a vector with a compensated sum, `NeumaierSum` in `src/common/statsum_t.h`, which the vector writer and the
+index of `opp_scavetool` use through `Statistics`. For an infinite value, its compensation term computes `inf - inf`,
+so the sum, the sum of the squares, the mean and the standard deviation become `nan`. A vector file with the one sample
+`inf` gives `sum nan` and `max inf` in the image of the CI (`runs/r28-update-measure/inf-experiment/`). The stored
+baselines already hold this fault: 18 rows `vector:sum nan` in 17 files, for example `incomingDataRate` of
+`tutorials/wireless` `Wireless11` with `max inf`. A repair of `NeumaierSum` (keep a sum that is not finite, with no
+compensation) is a change of OMNeT++; it moves these rows of R28 and the 18 stored rows from `nan` to `inf`.
+
+**Question for the re-record.** Record the 85 files with these values (recommended), and make the repair of OMNeT++ a
+change of its own after this plan, which re-records the rows that it moves; or repair OMNeT++ first. The release note
+and the reviewer document of R28 say that the mean and the sum are `inf`; the amend of the re-record corrects them.
+
 ### 6.4 The review of the direction (2026-12-01)
 
 The maintainer asked whether each change of this plan goes in the right direction: the strict text of the RFC, its
