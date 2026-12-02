@@ -25,9 +25,9 @@ simple LinuxTcp extends Tcp
         @class(Tcp);
         // congestion control: tcp_congestion_control=cubic, TCP_INIT_CWND
         tcpAlgorithmClass = default("TcpCubic");
-        // tcp_is_cwnd_limited(): the slow start of TcpReno, TcpNewReno and DcTcp grows cwnd only while the sender uses it
+        // tcp_is_cwnd_limited(): the slow start of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it
         cwndLimitedSlowStart = default(true);
-        // tcp_is_cwnd_limited(): the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while the sender uses it
+        // tcp_is_cwnd_limited(): the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it
         cwndLimitedCongestionAvoidance = default(true);
         conn*.algorithm.hystartEnabled = default(true);
         initialWindow = default("rfc6928");

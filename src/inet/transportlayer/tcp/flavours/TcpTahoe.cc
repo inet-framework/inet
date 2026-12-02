@@ -62,7 +62,13 @@ void TcpTahoe::receivedAckForUnackedData(uint32_t firstSeqAcked)
     //
     // Perform slow start and congestion avoidance.
     //
-    if (state->snd_cwnd < state->ssthresh) {
+    // cwndLimitedSlowStart and cwndLimitedCongestionAvoidance, as Linux tcp_reno_cong_avoid():
+    // a window that the sender does not use does not grow, with the parameter of the phase.
+    if ((state->snd_cwnd < state->ssthresh ? state->cwndLimitedSlowStart : state->cwndLimitedCongestionAvoidance)
+        && !conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
+        EV_DETAIL << "Not growing cwnd: not cwnd-limited\n";
+    }
+    else if (state->snd_cwnd < state->ssthresh) {
         EV_DETAIL << "cwnd <= ssthresh: Slow Start: increasing cwnd by SMSS bytes to ";
 
         // perform Slow Start. RFC 2581: "During slow start, a TCP increments cwnd

@@ -219,8 +219,19 @@ void TcpVegas::receivedAckForUnackedData(uint32_t firstSeqAcked)
             EV_DETAIL << "Vegas: surpass ssthresh during slow-start: no cwnd incr. " << "\n";
         }
 
-        // incr/decr cwnd
-        if (state->v_incr > 0) {
+        // incr/decr cwnd. An increase is held back while the sender does not use cwnd, with
+        // the parameter of its phase: cwndLimitedSlowStart for the increase in slow start,
+        // cwndLimitedCongestionAvoidance for the increase in congestion avoidance. The
+        // decrease and the once-per-RTT decision stay. TcpVegas goes past Linux here: the
+        // path of tcp_vegas_cong_avoid() that runs the algorithm of Vegas has no such check,
+        // but its once-per-RTT increase would grow the window of a sender that the application
+        // limits by one segment per round trip with no bound.
+        if (state->v_incr > 0
+            && (state->v_incr_ss ? state->cwndLimitedSlowStart : state->cwndLimitedCongestionAvoidance)
+            && !conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
+            EV_DETAIL << "Vegas: not cwnd-limited: no cwnd incr. " << "\n";
+        }
+        else if (state->v_incr > 0) {
             state->snd_cwnd += state->v_incr;
 
             conn->emit(cwndSignal, state->snd_cwnd);

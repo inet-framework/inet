@@ -183,8 +183,8 @@ struct TcpStateVariables
     int synLinearTimeouts = 0;      // the retransmissions of a SYN after which its timeout does not double yet (synLinearTimeouts parameter)
     bool dropSynData = false;       // the data of a SYN that Fast Open does not accept is dropped (dropSynData parameter)
     bool resendSynAckForRepeatedSyn = false; // a SYN that arrives again in SYN_RCVD of a passive open gets the SYN-ACK again, as Linux, not a plain ACK (resendSynAckForRepeatedSyn parameter)
-    bool cwndLimitedSlowStart = false; // the slow start of Rfc5681CongestionControl grows cwnd only while the sender uses it (cwndLimitedSlowStart parameter)
-    bool cwndLimitedCongestionAvoidance = false; // the congestion avoidance of Rfc5681CongestionControl grows cwnd only while the sender uses it (cwndLimitedCongestionAvoidance parameter)
+    bool cwndLimitedSlowStart = false; // the slow start of Rfc5681CongestionControl, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it (cwndLimitedSlowStart parameter)
+    bool cwndLimitedCongestionAvoidance = false; // the congestion avoidance of Rfc5681CongestionControl, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the sender uses it (cwndLimitedCongestionAvoidance parameter)
     uint32_t rcvRttUs = 0;          // the receive RTT of Linux, in microseconds times 8 (rcv_rtt_est.rtt_us of tcp_rcv_rtt_update()); 0: no sample yet
     uint32_t rcvRttSeq = 0;         // the sequence number that ends the current measurement without timestamps (rcv_rtt_est.seq)
     simtime_t rcvRttTime = SIMTIME_ZERO; // the start of that measurement (rcv_rtt_est.time); 0: none started
@@ -333,7 +333,7 @@ struct TcpStateVariables
     uint32_t mtupProbeBytes = 0;            // the payload of the probe that sendSegment() makes now, beyond snd_mss
     uint32_t pathMtu = 0;                   // the MTU of the route, the ceiling of a success of the search (Linux icsk_pmtu_cookie)
     // declared here for the code above that already uses it:
-    uint32_t maxPacketsOut = 0;    // peak segments in flight in the current window of data (Linux max_packets_out); read by TcpConnection::isCwndLimited(), the cwnd-limited check of TcpCubic and, with cwndLimitedSlowStart and cwndLimitedCongestionAvoidance, of Rfc5681CongestionControl
+    uint32_t maxPacketsOut = 0;    // peak segments in flight in the current window of data (Linux max_packets_out); read by TcpConnection::isCwndLimited(), the cwnd-limited check of TcpCubic and, with cwndLimitedSlowStart and cwndLimitedCongestionAvoidance, of the other algorithms
     uint32_t cwndUsageSeq = 0;     // snd_nxt when the current window of data started (Linux cwnd_usage_seq)
     uint32_t snd_effmss = 0;        // effective sender maximum segment size without TCP/IP header options
     bool accEcnNegotiated = false; // set once 3WHS negotiation determines this connection uses AccECN, not classic ECN or no-ECN
