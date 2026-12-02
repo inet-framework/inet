@@ -3,7 +3,8 @@
 Checkout and revision: `/home/projectured/workspace/inet-cpp-defect-repairs`, branch
 `topic/baseline-catch-up-defect-repairs`, on master `ecac4a6649` (2026-12-02). The facts of §2 were read there.
 
-Plan revision: 2026-12-02, first text. Approval: not yet approved; the questions of §8 wait for the maintainer.
+Plan revision: 2026-12-02, second text: F1 and F3 are deferred (the maintainer: "I want F1 and F3 deferred now.").
+Approval: not yet approved; the questions of §8 wait for the maintainer.
 
 On 2026-12-02 the maintainer closed the plan
 [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
@@ -60,7 +61,8 @@ found two faults outside INET that move or hide INET results:
 ## 3. Scope
 
 In scope: the changes F1 (BD-55), F2 (BD-19 and BD-20), F3 (the re-record after the repair of OMNeT++) and F4 (the
-comparison of `opp_repl`, in the repository of `opp_repl`). Out of scope: the repair of `NeumaierSum`, which the OMNeT++
+comparison of `opp_repl`, in the repository of `opp_repl`). **F1 and F3 are deferred** (the maintainer, 2026-12-02): the
+work now is F2 and F4, and F1 and F3 start only when the maintainer says so. Out of scope: the repair of `NeumaierSum`, which the OMNeT++
 developers make; the entries that the closed plan left out (IEEE 802.11, and the entries that are neither new since
 v4.7.0 nor easy).
 
@@ -104,11 +106,12 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
 
 - [ ] **Step 0. Set up.** A worktree and a branch for this plan, on the master of that day; the entries BD-19, BD-20
   and BD-55 checked again there; the view of the editor (§9).
-- [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).**
+- [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
 - [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
 - [ ] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`).
-- [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** It waits for the OMNeT++ developers.
+- [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** Deferred (the maintainer, 2026-12-02); it
+  also waits for the OMNeT++ developers.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
@@ -119,9 +122,11 @@ runs with 12 workers, because the full probe stopped three times at about 20 GB 
 
 ## 8. Risks, assumptions and questions for the approval
 
-1. *The order.* F1 first (easy), then the analysis of F2, then F4; F3 when OMNeT++ is ready (recommended).
-2. *F3 and the close.* The plan stays open until F3 is done, or it closes after Step 4 and F3 becomes a step of a later
-   plan when the repair of OMNeT++ is ready (recommended: stay open, because the maintainer tied F3 to this follow-up).
+1. *The order.* F1 and F3 are deferred. The analysis of F2 first, then the repair of F2, then F4 (recommended: F2 is
+   the larger part and needs the decisions of the maintainer; F4 is small and can run beside it).
+2. *The deferred changes and the close.* The plan stays open with F1 and F3 as deferred steps, and the maintainer says
+   when each starts (recommended); or the plan closes after F2 and F4, and F1 and F3 go back to the list of the defects
+   and to a later plan.
 3. *F4 in this plan.* F4 changes another repository; this plan names it so that the work is not lost, and its gates are
    those of `opp_repl` (recommended); or F4 leaves this plan.
 4. *Risk.* BD-19 and BD-20 can move many stored results, because the count of the bytes in flight sets the room to
