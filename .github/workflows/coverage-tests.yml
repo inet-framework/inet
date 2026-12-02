@@ -63,17 +63,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           # the trailer form of the statistical and chart baselines needs the history of master
           fetch-depth: 0
           filter: blob:none
       # the packetdrill wrappers in tests/protocol/tcp/{linux,packetdrill} run the scripts of
       # inet-gpl, with its runner of the build mode (MODE); without inet-gpl they skip
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/checkout@v6
         if: matrix.job == 'suites'
         with:
@@ -236,12 +234,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         with:
           pattern: test-map-records-*

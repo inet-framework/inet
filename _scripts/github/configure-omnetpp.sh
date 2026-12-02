@@ -2,7 +2,8 @@
 
 # This script configures omnetpp for a job of GitHub Actions Workflows, without the compile, so that a
 # test job can select its tests before it builds (TR-CI-SELECTION of doc/project/rule/testing.md).
-# build-omnetpp.sh sources it, and then compiles.
+# build-omnetpp.sh sources it, and then compiles. A built tree from actions/cache (the marker file
+# .omnetpp-tree) needs only its environment. Source it: it ends with return for a built tree.
 #
 # The following environment variables must be set when invoked:
 #    MODE                   - must be "debug" or "release"
@@ -14,6 +15,17 @@ echo "::group::Configuring ccache"
 export PATH=/usr/lib/ccache:$PATH
 export CCACHE_DIR=/home/runner/work/ccache
 echo "::endgroup::"
+
+if [ -f $GITHUB_WORKSPACE/omnetpp/.omnetpp-tree ]; then
+  # the built tree from actions/cache (step 7 of plan/pending/ci-turnaround.md): configured and built with its object
+  # files, it needs only its environment, and each make of omnetpp then finds it up to date
+  echo "::group::Running omnetpp setenv"
+  cd $GITHUB_WORKSPACE/omnetpp
+  . setenv -f
+  echo "::endgroup::"
+  echo "The built omnetpp of commit $(sed -n 's/^commit=//p' .omnetpp-tree) comes from the cache."
+  return 0
+fi
 
 echo "::group::Running omnetpp setenv"
 cd $GITHUB_WORKSPACE/omnetpp

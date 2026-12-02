@@ -1,0 +1,34 @@
+name: omnetpp
+description: >-
+  Gives the job omnetpp in the folder omnetpp of the workspace (step 7 of plan/pending/ci-turnaround.md): the built
+  tree from actions/cache when the cache has it for the commit and the runner image, else a checkout of the commit,
+  which configure-omnetpp.sh and build-omnetpp.sh then configure and build. The job must check out INET in the folder
+  inet first, because this action and its script are there.
+inputs:
+  ref:
+    description: The commit (40 hex digits) or the branch of omnetpp
+    required: true
+outputs:
+  built:
+    description: true when the tree came from the cache
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Find the key of the built omnetpp
+      id: key
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: $GITHUB_WORKSPACE/inet/_scripts/github/omnetpp-tree-key.sh "$REF"
+    - uses: actions/cache/restore@v5
+      id: restore
+      with:
+        path: omnetpp
+        key: ${{ steps.key.outputs.key }}
+    - uses: actions/checkout@v6
+      if: steps.restore.outputs.cache-hit != 'true'
+      with:
+        repository: omnetpp/omnetpp
+        path: omnetpp
+        ref: ${{ steps.key.outputs.commit }}

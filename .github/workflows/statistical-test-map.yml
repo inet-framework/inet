@@ -219,11 +219,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           ref: ${{ needs.environment.outputs.commit }}
           # the selection of an update reads the changes from the map commit, and the trailer form of a baseline
@@ -231,6 +226,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         if: needs.environment.outputs.run == 'update'
         with:
@@ -325,17 +323,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           ref: ${{ needs.environment.outputs.commit }}
           # the update reads the changes from the commit of the old map
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         if: needs.environment.outputs.run == 'update'
         with:

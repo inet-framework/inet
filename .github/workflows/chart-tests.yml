@@ -201,11 +201,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ github.event_name == 'pull_request' && needs.environment.outputs.omnetpp_commit || 'omnetpp-6.x' }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           # the merge ref of the pull request for a run by hand; empty for a pull request and a group, which test the
           # commit of their event
@@ -214,6 +209,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ github.event_name == 'pull_request' && needs.environment.outputs.omnetpp_commit || 'omnetpp-6.x' }}
       - uses: actions/download-artifact@v7
         if: env.SELECT == 'true'
         with:
