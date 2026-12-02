@@ -9,7 +9,7 @@ name: "Test: fingerprint"
 # that passed, so each landing through the queue has its full map at once, and a pull request does not
 # select with an older map. A full run checks the selection against the results of the previous full
 # run (check V4). A push to master runs no test: the group of the merge queue tested the pushed commit
-# (TR-CI-FULL-RUN). Before the selection, the job `Paths that can change a result` reads the paths of
+# (TR-CI-FULL-RUN). Before the selection, the first step of the job `Environment and test map` reads the paths of
 # a pull request and of a group of the merge queue: when no path can change a fingerprint, the jobs run
 # no selection, no build and no test (TR-CI-SELECTION and TR-CI-FULL-RUN of
 # doc/project/rule/testing.md). The job `Environment and test map` selects once, and the matrix holds
@@ -42,14 +42,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
-  changes:
-    name: Paths that can change a result
+  environment:
+    name: Environment and test map
+    # Its first step reads the paths of the change; its other steps run only for a change with a path that can
+    # change a result (step 12 of plan/pending/ci-turnaround.md).
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      actions: read # the test maps of the groups and of the nightly runs
+      pull-requests: read # the labels of the pull request
     outputs:
+      # the paths of the change: relevant when a path can change a result
       relevant: ${{ steps.paths.outputs.relevant }}
+      map: ${{ steps.map.outputs.found }}
+      map_commit: ${{ steps.map.outputs.commit }}
+      # pull-request, full, or skip (a scheduled run after which nothing changed)
+      run: ${{ steps.commits.outputs.run }}
+      # the run of the newest full map, for check V4
+      previous_full_run: ${{ steps.full.outputs.run_id }}
+      omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
+      opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
+      # the splits of the matrix, a JSON list such as [0] or [0, 1, 2, 3]; whether they build and test; and the
+      # number of used splits for --split-used of the run command, empty for a split by count
+      splits: ${{ steps.select.outputs.splits }}
+      build: ${{ steps.select.outputs.build }}
+      split_used: ${{ steps.select.outputs.split_used }}
     steps:
       - name: Select the paths of the pull request
         id: paths
@@ -87,34 +104,8 @@ jobs:
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "No path of the change can change a fingerprint; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  environment:
-    name: Environment and test map
-    needs: changes
-    # No `if:` for the job: a skipped job skips the fingerprint jobs too. Its steps do not run for a pull request
-    # that changes no path that can change a fingerprint.
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read # the test maps of the groups and of the nightly runs
-      pull-requests: read # the labels of the pull request
-    outputs:
-      map: ${{ steps.map.outputs.found }}
-      map_commit: ${{ steps.map.outputs.commit }}
-      # pull-request, full, or skip (a scheduled run after which nothing changed)
-      run: ${{ steps.commits.outputs.run }}
-      # the run of the newest full map, for check V4
-      previous_full_run: ${{ steps.full.outputs.run_id }}
-      omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
-      opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
-      # the splits of the matrix, a JSON list such as [0] or [0, 1, 2, 3]; whether they build and test; and the
-      # number of used splits for --split-used of the run command, empty for a split by count
-      splits: ${{ steps.select.outputs.splits }}
-      build: ${{ steps.select.outputs.build }}
-      split_used: ${{ steps.select.outputs.split_used }}
-    steps:
       - uses: actions/checkout@v6
-        if: github.event_name != 'workflow_dispatch' && needs.changes.outputs.relevant == 'true'
+        if: github.event_name != 'workflow_dispatch' && steps.paths.outputs.relevant == 'true'
         with:
           path: inet
           # the map commit must be an ancestor of the base
@@ -123,7 +114,7 @@ jobs:
           persist-credentials: false
       - name: Find the test map
         id: map
-        if: github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true'
+        if: github.event_name == 'pull_request' && steps.paths.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
@@ -148,7 +139,7 @@ jobs:
       - name: Find the last full map
         id: full
         if: >-
-          (github.event_name == 'schedule' || github.event_name == 'merge_group') && needs.changes.outputs.relevant == 'true'
+          (github.event_name == 'schedule' || github.event_name == 'merge_group') && steps.paths.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -161,7 +152,7 @@ jobs:
           cat $RUNNER_TEMP/full-map.txt
       - name: Select the commits of omnetpp and opp_repl
         id: commits
-        if: needs.changes.outputs.relevant == 'true'
+        if: steps.paths.outputs.relevant == 'true'
         env:
           MAP: ${{ steps.map.outputs.found }}
           MAP_OMNETPP_COMMIT: ${{ steps.map.outputs.omnetpp_commit }}
@@ -220,7 +211,7 @@ jobs:
       - name: Select the tests
         id: select
         env:
-          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          RELEVANT: ${{ steps.paths.outputs.relevant }}
           RUN: ${{ steps.commits.outputs.run }}
           USE_MAP: ${{ steps.map.outputs.found }}
           OPP_REPL_COMMIT: ${{ steps.commits.outputs.opp_repl_commit }}
@@ -313,7 +304,7 @@ jobs:
           { echo "splits=$splits"; echo "build=$build"; } >> $GITHUB_OUTPUT
 
   fingerprint-tests:
-    needs: [changes, environment]
+    needs: environment
     # The job runs only when the job `Environment and test map` says that it tests: for a pull request with a
     # selected test, and for a group or a run by hand with a path that can change a result. Else it takes no
     # runner, and the job `Fingerprint tests` passes (step 12 of plan/pending/ci-turnaround.md). The matrix holds only
@@ -463,25 +454,24 @@ jobs:
     # is, so that their splits can change without a change of the ruleset, and the merge queue gets the same name as a
     # pull request. `always()` runs it also after a failed or a cancelled job, and then it fails; a skipped required
     # check would count as green.
-    needs: [changes, environment, fingerprint-tests]
+    needs: [environment, fingerprint-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of the jobs
         env:
-          CHANGES: ${{ needs.changes.result }}
           ENVIRONMENT: ${{ needs.environment.result }}
           TESTS: ${{ needs.fingerprint-tests.result }}
           BUILD: ${{ needs.environment.outputs.build }}
         run: |
-          echo "changes: $CHANGES, environment: $ENVIRONMENT, fingerprint-tests: $TESTS"
+          echo "environment: $ENVIRONMENT, fingerprint-tests: $TESTS"
           # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
           # passes when the job environment that it needs passed and says that no test runs
           if [ "$TESTS" = skipped ] && [ "$BUILD" != true ]; then
             TESTS=success
           fi
-          if [ "$CHANGES" != success ] || [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
-            echo "A job of the fingerprint tests did not pass: changes $CHANGES, environment $ENVIRONMENT, fingerprint-tests $TESTS." >> $GITHUB_STEP_SUMMARY
+          if [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
+            echo "A job of the fingerprint tests did not pass: environment $ENVIRONMENT, fingerprint-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
 

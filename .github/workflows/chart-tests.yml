@@ -23,17 +23,24 @@ permissions:
   contents: read
 
 jobs:
-  changes:
-    name: Paths that can change a result
+  environment:
+    name: Environment and test map
+    # Its first step reads the paths of the change; its other steps run only for a change with a path that can
+    # change a result (step 12 of plan/pending/ci-turnaround.md).
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      actions: read # the test maps of the groups and of the map workflow
+      pull-requests: read # the labels of the pull request
     outputs:
+      # the paths of the change: relevant when a path can change a result
       relevant: ${{ steps.paths.outputs.relevant }}
       ref: ${{ steps.paths.outputs.ref }}
       head: ${{ steps.paths.outputs.head }}
       conflict: ${{ steps.paths.outputs.conflict }}
+      map: ${{ steps.map.outputs.found }}
+      omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
+      opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
     steps:
       - name: Select the paths of the pull request
         id: paths
@@ -103,24 +110,8 @@ jobs:
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "No path of the change can change a chart result; the tests do not run." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  environment:
-    name: Environment and test map
-    needs: changes
-    # No `if:` for the job: a skipped job skips the chart job too. Its steps run only for a pull request that
-    # changes a path that can change a chart result.
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read # the test maps of the groups and of the map workflow
-      pull-requests: read # the labels of the pull request
-    outputs:
-      map: ${{ steps.map.outputs.found }}
-      omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
-      opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
-    steps:
       - uses: actions/checkout@v6
-        if: github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true'
+        if: github.event_name == 'pull_request' && steps.paths.outputs.relevant == 'true'
         with:
           path: inet
           # the map commit must be an ancestor of the base
@@ -129,7 +120,7 @@ jobs:
           persist-credentials: false
       - name: Find the test map
         id: map
-        if: github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true'
+        if: github.event_name == 'pull_request' && steps.paths.outputs.relevant == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
@@ -152,7 +143,7 @@ jobs:
           cat $RUNNER_TEMP/map.txt
       - name: Select the commits of omnetpp and opp_repl
         id: commits
-        if: github.event_name == 'pull_request' && needs.changes.outputs.relevant == 'true'
+        if: github.event_name == 'pull_request' && steps.paths.outputs.relevant == 'true'
         env:
           MAP: ${{ steps.map.outputs.found }}
           MAP_OMNETPP_COMMIT: ${{ steps.map.outputs.omnetpp_commit }}
@@ -183,12 +174,12 @@ jobs:
           retention-days: 1
 
   chart-tests:
-    needs: [changes, environment]
-    # The job runs only when the job `Paths that can change a result` finds such a path. Else it takes no runner,
+    needs: environment
+    # The job runs only when the job `Environment and test map` finds a path that can change a result. Else it takes no runner,
     # and the job `Chart tests` passes (step 12 of plan/pending/ci-turnaround.md). A pull request with a map runs only
     # the selected tests, and it skips the build when the selection gives none (rule T8 of
     # plan/pending/master-guards.md).
-    if: needs.changes.outputs.relevant == 'true'
+    if: needs.environment.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     # runs-on: [self-hosted, linux]
     strategy:
@@ -218,7 +209,7 @@ jobs:
           path: inet
           # the merge ref of the pull request for a run by hand; empty for a pull request and a group, which test the
           # commit of their event
-          ref: ${{ needs.changes.outputs.ref }}
+          ref: ${{ needs.environment.outputs.ref }}
           # the trailer form of a baseline needs the history of the commit and of master
           fetch-depth: 0
           filter: blob:none
@@ -375,31 +366,30 @@ jobs:
     # is, so that their splits can change without a change of the ruleset, and the merge queue gets the same name as a
     # pull request. `always()` runs it also after a failed or a cancelled job, and then it fails; a skipped required
     # check would count as green.
-    needs: [changes, environment, chart-tests]
+    needs: [environment, chart-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of the jobs
         env:
-          CHANGES: ${{ needs.changes.result }}
           ENVIRONMENT: ${{ needs.environment.result }}
           TESTS: ${{ needs.chart-tests.result }}
-          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          RELEVANT: ${{ needs.environment.outputs.relevant }}
         run: |
-          echo "changes: $CHANGES, environment: $ENVIRONMENT, chart-tests: $TESTS"
+          echo "environment: $ENVIRONMENT, chart-tests: $TESTS"
           # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
-          # passes when the job changes that it needs passed and says that no test runs
+          # passes when the job environment that it needs passed and says that no test runs
           if [ "$TESTS" = skipped ] && [ "$RELEVANT" != true ]; then
             TESTS=success
           fi
-          if [ "$CHANGES" != success ] || [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
-            echo "A job of the chart tests did not pass: changes $CHANGES, environment $ENVIRONMENT, chart-tests $TESTS." >> $GITHUB_STEP_SUMMARY
+          if [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
+            echo "A job of the chart tests did not pass: environment $ENVIRONMENT, chart-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1
           fi
 
   status:
     name: Commit status of the pull request
-    needs: [changes, chart-tests]
+    needs: [environment, chart-tests]
     if: always() && github.event_name == 'workflow_dispatch' && inputs.pull-request != ''
     runs-on: ubuntu-latest
     # this job runs no content of the pull request; it only posts the result of the jobs above
@@ -409,18 +399,18 @@ jobs:
       - name: Post the result on the head of the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD: ${{ needs.changes.outputs.head }}
-          CHANGES: ${{ needs.changes.result }}
+          HEAD: ${{ needs.environment.outputs.head }}
+          ENVIRONMENT: ${{ needs.environment.result }}
           TESTS: ${{ needs.chart-tests.result }}
-          RELEVANT: ${{ needs.changes.outputs.relevant }}
-          CONFLICT: ${{ needs.changes.outputs.conflict }}
+          RELEVANT: ${{ needs.environment.outputs.relevant }}
+          CONFLICT: ${{ needs.environment.outputs.conflict }}
         run: |
           if [ -z "$HEAD" ]; then
-            echo "error: no head commit, the job changes ended with: $CHANGES" >&2
+            echo "error: no head commit, the job Environment and test map ended with: $ENVIRONMENT" >&2
             exit 1
           fi
-          if [ "$CHANGES" != success ]; then
-            state=error; text="the selection of the pull request failed: see the job changes"
+          if [ "$ENVIRONMENT" != success ]; then
+            state=error; text="the selection of the pull request failed: see the job Environment and test map"
           elif [ "$CONFLICT" = true ]; then
             state=error; text="no merge with master: the pull request has a conflict"
           elif [ "$RELEVANT" != true ]; then
