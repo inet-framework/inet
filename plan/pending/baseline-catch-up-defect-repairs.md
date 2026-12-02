@@ -3010,6 +3010,40 @@ take both checks, `TcpVegas` beyond Linux; exact texts about RFC 7661; two commi
 previews stopped after the first steps, because the design changes. A background agent reworks both previews on the
 branch `preview/r24-r25` (report `runs/r24-r25-v2/prepare-report.md`).
 
+**What R24 and R25 move (2026-12-02).** The agent made R24 `1faffa4429` and R25 `daaeb3da20` with the approved design;
+each of the 9 new tests fails before and passes after, and no other TCP protocol or module test changes. In the image
+of the CI, against the statistics with the values of R28: R24 moves one fingerprint run and 17 statistical tests (the
+old design moved 18: `instrumentfigures` no longer moves, because `LegacyTcp` keeps the old congestion avoidance);
+386 TCP module tests and 412 TCP protocol tests pass, with the one expected failure. R25 moves no other fingerprint
+and 3 more statistical tests; 418 TCP protocol tests pass. No run of `LegacyTcp` with `TcpTahoe`, `TcpWestwood` or
+`TcpVegas` moves. After the landing of #1558, R24 is `f8a3a1079d` and R25 is `6b23e36f53` on the branch, with the
+content of the previews. The updates, run as a measurement on the statistics master `96c0447e`
+(`runs/r24-update-measure/`, `runs/r25-update-measure/`; the job copy keeps the 17 files of R24 staged and the 3 files
+of R25 modified; the 3 files of `quic/dplpmtud` with no changed value went back), change:
+
+| Change | Fingerprints | Statistical tests | Rows |
+| --- | --- | --- | --- |
+| R24 | `examples/inet/tcp_pmtud` `PmtudProbe`: `tplx` 6018-5404 → 1924-2df5, `~tNl` 52cf-2058 → 0a87-f9fb, `~tND` 98b7-a090 → 0da7-3629 | 17 | 330 rows of 47 modules |
+| R25 | none | 3 (`tcpclientserver` `inet-tahoe`, `inet-vegas`, `inet-westwood`) | 33 rows of 5 connections |
+
+- **The window of a sender that does not use it (both changes).** In 41 connections, the rows `cwnd:vector:count`,
+  `sum`, `sumweights`, `mean`, `stddev` and `endtime` change, and `max` in 10: cwnd stops growing when the sender stops
+  using it. For example, `tcpclientserver` `default_tcp` `client1.tcp.conn-4`: 532 → 527 samples, and its last sample
+  is at 1.26 s in place of 25.0 s; `inet-westwood` `server.tcp.conn-5`: the maximum goes from 5840 to 4380, its initial
+  window, so the vector has one sample and its stddev is `nan`.
+- **The packets move in `tcp_pmtud`.** In `PmtudProbe` (135 rows) and `PmtudEnabled` (36 rows), the window that
+  no longer grows while it is not used changes the packets. The vectors of `PmtudProbe` (`runs/r24-r25-charts/`) show
+  how: the server answers each request with 10000 bytes in segments of 748 bytes, 3 or 4 per round trip; an earlier
+  growth is held, so at 38.39 s cwnd is 2869 bytes in place of 3064, and the server sends 3 segments (2244 bytes) in
+  place of 4 (2992 bytes). The client acknowledged the 4 segments after 18 ms, and acknowledges the 3 segments after
+  0.216 s, its delayed-ACK time (probably because 2992 bytes is more than two segments of its MSS of 1460 bytes, and
+  2244 bytes is less). So 4 chunks arrive 0.214 s later, once in each of 5 sessions: 20 of 728 chunks, and the reply
+  still ends at the same time. The other rows: `srtt`, `rttvar`, `sndAck`, `rcvAck` and `rcvAdv` of 5 connections, and the
+  end-to-end delay of the client of `PmtudProbe`, whose mean goes from 0.0894 s to 0.0949 s. The fingerprint of
+  `PmtudProbe` moves with it.
+- **The last digit only.** In `tcpthroughput` `Delay-100ms` and `Delay-100ms-advWin64K`, `queueingTime` and the stddev
+  of `rtt` change in the last digit (about 1e-16 relative); their counts do not change.
+
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
 **R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
