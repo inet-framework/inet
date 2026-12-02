@@ -13,8 +13,10 @@ name: "Prototype: CI image"
 # actions/cache, and actions/cache computes the version of a cache from that path. So a container job does not find a
 # cache that a runner job saved with an absolute path under /home/runner/work (the first run of this prototype: "Cache
 # not found for version db059d55..." of /__w/ccache). actions/cache refuses a path with "..", so the cache must be in
-# the workspace: the relative path ccache gives the same version in both and the same entries in the archive. The job
-# reseed thus saves the debug ccache of master again in the workspace, with that path.
+# the workspace: the relative path ccache gives the same version in both and the same entries in the archive. Even then,
+# a cache of the runner gives no hit in the image (the third run): the runner image has its own clang-21 and headers,
+# and ccache hashes both. So the job writer builds INET in the image once and saves its ccache, as each job that saves
+# a cache would do when all jobs run in the image, and the container jobs restore that cache.
 
 on:
   push:
@@ -70,22 +72,46 @@ jobs:
           docker image inspect "$image" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
           docker manifest inspect "$image" | jq '[.layers[].size] | add' | xargs printf 'The pushed layers have %s bytes compressed.\n' >> $GITHUB_STEP_SUMMARY
 
-  reseed:
-    name: The debug ccache of master with a relative path
+  writer:
+    name: The debug ccache of the image
+    needs: image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      MODE: debug
     steps:
-      - run: mkdir -p /home/runner/work/ccache
-      - uses: actions/cache/restore@v5
+      - uses: actions/checkout@v6
         with:
-          path: /home/runner/work/ccache
-          key: native-debug-ccache-${{ github.run_id }}
-          restore-keys: native-debug-ccache
-      - run: mv /home/runner/work/ccache $GITHUB_WORKSPACE/ccache
+          path: inet
+      - name: Build INET in the image
+        run: |
+          start=$(date +%s)
+          cp -a $GITHUB_WORKSPACE/inet /home/runner/work/inet/inet/inet
+          mkdir -p $GITHUB_WORKSPACE/ccache
+          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=$GITHUB_WORKSPACE/ccache
+          cd /home/runner/work/inet/inet/omnetpp
+          . setenv -f
+          cd /home/runner/work/inet/inet/inet
+          . setenv -f
+          opp_featuretool enable all
+          make makefiles > /dev/null
+          make MODE=$MODE -j $(nproc) > /dev/null
+          echo "writer: INET without a cache $(( $(date +%s) - start )) s" | tee -a $GITHUB_STEP_SUMMARY
       - uses: actions/cache/save@v5
         with:
-          # relative to the workspace /home/runner/work/inet/inet
+          # relative to the workspace /__w/inet/inet
           path: ccache
-          key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: prototype2-image-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
 
   measure-runner:
     name: Setup (runner, ${{ matrix.attempt }})
@@ -134,10 +160,12 @@ jobs:
           inet_done=$(date +%s)
           hits=$(ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { h += $2 } $1 == "cache_miss" { m = $2 } END { print h " hits, " m " misses" }')
           echo "runner: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s, omnetpp $((omnetpp_done - pip_done)) s, INET $((inet_done - omnetpp_done)) s ($hits), total $((inet_done - start)) s" | tee -a $GITHUB_STEP_SUMMARY
+      - name: Show the compiler and the headers
+        run: dpkg-query -W -f='${Package} ${Version}\n' clang-21 libclang-common-21-dev libc6-dev 'libstdc++-*-dev' ccache | tee -a $GITHUB_STEP_SUMMARY || true
 
   measure-container:
     name: Setup (container, ${{ matrix.attempt }})
-    needs: [image, reseed]
+    needs: [image, writer]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -165,7 +193,7 @@ jobs:
         with:
           # relative to the workspace /__w/inet/inet
           path: ccache
-          key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: prototype2-image-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Set up the job in the image
         run: |
           start=$(date +%s)
@@ -190,6 +218,8 @@ jobs:
           inet_done=$(date +%s)
           hits=$(ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { h += $2 } $1 == "cache_miss" { m = $2 } END { print h " hits, " m " misses" }')
           echo "container: copy of INET $((copy_done - start)) s, opp_repl $((pip_done - copy_done)) s, INET $((inet_done - pip_done)) s ($hits), total $((inet_done - start)) s" | tee -a $GITHUB_STEP_SUMMARY
+      - name: Show the compiler and the headers
+        run: dpkg-query -W -f='${Package} ${Version}\n' clang-21 libclang-common-21-dev libc6-dev 'libstdc++-*-dev' ccache | tee -a $GITHUB_STEP_SUMMARY || true
       - name: Check the commands of the module tests
         run: |
           # gawk, ping and killall, which 4 module tests call
