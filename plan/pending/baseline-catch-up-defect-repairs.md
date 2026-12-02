@@ -3122,6 +3122,13 @@ because the pin is not pushed yet. The repair of `NeumaierSum` in OMNeT++, and t
 this plan. A statistical probe stopped three times at about test 210 of 947, when its container reached 19 to 20 GB
 while other jobs ran on the machine; the probes of the gates run with 12 workers.
 
+**The gates of R23 and R28 (2026-12-02)**, in the image of the CI, at the head `941d9c5159` (R28 `f2cd347022` and R23
+on it), with the statistics at the pin `a70dcd94`: the attribution run passes (`runs/r28-attribution/`: the 85
+statistical tests pass at the parent with the old pin and at `f2cd347022` with the new one); 1846 fingerprint runs pass
+with the one expected error (`runs/r28-r23-gate/`); the statistical probe passes all 934 tests, with 11 expected skips
+(`evidence/runs/941d9c5159/`, 12 workers). The TCP module and protocol tests ran at the same code (`runs/r23-commit*`,
+`runs/r28-v3-preview*`).
+
 ### 6.4 The review of the direction (2026-12-01)
 
 The maintainer asked whether each change of this plan goes in the right direction: the strict text of the RFC, its
