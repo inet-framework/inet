@@ -22,6 +22,11 @@ on:
   push:
     branches:
       - topic/ci-image-prototype
+    # only for a change of the image; a change of this file runs by hand
+    paths:
+      - _scripts/github/ci-image/**
+  workflow_dispatch:
+    # nothing
 
 permissions:
   contents: read
