@@ -17,6 +17,61 @@ On 2026-11-24 the maintainer asked for this plan: "I want to create a plan which
 that were added since inet version 4.7 or are easy to fix. [...] I want to be able to follow the implementation of the
 plan in the IDE."
 
+## Summary (closed on 2026-12-02)
+
+The plan ran from 2026-11-24 to 2026-12-02. Its 28 changes repaired or closed 33 of the 36 entries in scope; the
+maintainer approved the design (gate A) and the result (gate B) of each change, and the exact values of each re-record.
+The maintainer closed the plan on 2026-12-02 ("Close the plan and create the new one. The NeumaierSum will be done by
+omnet developers and inet will be fixed only after."). The three open entries in scope and the follow-ups go to
+[baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md).
+
+| Change | Entries | On master | Pull request | Baselines |
+| --- | --- | --- | --- | --- |
+| R1 | BD-5, BD-13, BD-16 | `519e772c16` | (push) | none |
+| R2 | BD-21, BD-23 | `54234c9502`, `8411e13607`, `4f05735a09` | (push) | yes |
+| R3 | BD-44 | `5ea3dcb616`, `2138b73fc5` | (push) | yes |
+| R4 | BD-49 | `b3757616e3` | (push) | yes |
+| R5 | BD-8, BD-39 | `9facdcab8b`, `8a687bf056` | (push) | statistics `0f47b1d8b9`, `bbd9999454` |
+| R6 | BD-35 | closed with no change (BD-53 and BD-54 take the narrower faults) | | |
+| R7 | BD-4 | `e5e54f2661` | (push) | yes |
+| R8 | BD-7 | `bf536e41bb` | (push) | statistics `593ba94baa` |
+| R9 | BD-14 | `bcf0735586` | #1508 | statistics `afc1807da3` |
+| R10 | BD-32 | `2a2c1cdc28` | #1508 | statistics `76f97c7fa4` |
+| R11 | BD-15 | `04ef5ba63b` | #1516 | |
+| R12 | BD-24 | `e9b409eb00` | #1516 | statistics `c8f363cc0f` |
+| R13 | BD-41 | `adfd99ce3b` | #1524 | statistics `0e445c8692` |
+| R14 | BD-17 | `2239744d72` | #1551 | none (the SYN-ACK stays the default) |
+| R15 | BD-18 | `6a44294ba4` | #1551 | none (the limit stays the default) |
+| R16 | BD-3 | `c1d5ede7d9` | #1524 | statistics `e4bd529b61` |
+| R17 | BD-10 | `3e44feca76` | #1541 | statistics `e07b15e02d` |
+| R18 | BD-36 | `dfc4f042f4` | #1516 | statistics `44d06bde86` |
+| R19 | BD-34 | `0249caa2e1`, `0f486ad30e` | #1548 | none |
+| R20 | BD-6 | `5be047aed2` | #1546 | statistics `8160a3491c` |
+| R21 | BD-9 | `1d91b3d965` | #1546 | none |
+| R22 | BD-62 | `67e0ec8fed` | #1546 | none |
+| R23 | BD-64 | `40bb5d810d` | #1558 | none |
+| R24 | BD-65 | `3fb3df775e` | #1562 | statistics `8d309a29`, one fingerprint run |
+| R25 | BD-66 | `582513d358` | #1562 | statistics `65f8800f` |
+| R26 | BD-67 | `23e2f2b622` | #1551 | none |
+| R27 | BD-68 | `40c9ac6c79` | #1551 | none |
+| R28 | BD-69, BD-70 | `603f390519` | #1558 | statistics `a70dcd94` |
+
+(push): before the merge queue of 2026-11-30, a change landed by a push of the maintainer; the steps of §6.2 give the
+details of each landing.
+
+**Open, moved to the follow-up plan:** BD-19 and BD-20 (the count of the bytes in flight of Linux, with no parameter;
+they left R9 at its gate A for an analysis of their own), and BD-55 (`nclients` maps no random stream; found by R10).
+
+**Follow-ups found by this plan, outside its scope:** OMNeT++ sums an infinite value as `nan` (`NeumaierSum`,
+`src/common/statsum_t.h`), so the sum, the mean and the stddev of a vector with an `inf` sample are `nan` (R28); the
+OMNeT++ developers repair it, and INET re-records after. The statistical comparison of `opp_repl` gives the error `NaN`
+to a row that goes to `inf`, raises in `idxmax()` of pandas 3 when all errors are `NaN`, and counts a `nan` value as a
+missing row (R28). The editor drew no y tick label in a low chart and no marker of a series with no line; a branch of
+projectured-julia repairs both.
+
+**Acceptance (§3).** Criteria 1 to 7 hold for the 33 entries that the plan repaired or closed; criterion 1 does not
+hold for BD-19, BD-20 and BD-55, which the follow-up plan takes over with the agreement of the maintainer.
+
 ## 1. Problem and intended behavior
 
 The baseline catch-up of 2026-11-12 to 2026-11-23 found 51 defects (BD-n) in the commits that moved a result. The plan
@@ -443,7 +498,7 @@ No sealed file changes. No consumer outside INET changes.
   the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
 - [x] **Step 28. R28: the first `ssthresh` sample, and each change of ssthresh (BD-69, BD-70).** Landed on master on 2026-12-02 as `603f390519` through the pull request #1558, with the statistics `a70dcd94`; gate B approved on 2026-12-02 (§6.3, R28). What a connection records while ssthresh is the
   "infinite" initial value. Baselines: the 85 statistical tests of R16.
-- [ ] **Step 29. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
+- [x] **Step 29. Close.** Done on 2026-12-02: the summary above, and the move to `plan/done/`. Write the summary of the changes and the closed entries at the top of this plan. Move it to
   `plan/done/`.
   - **C(last): `plan: location: move the plan of the defect repairs of the baseline catch-up to done`.**
 
