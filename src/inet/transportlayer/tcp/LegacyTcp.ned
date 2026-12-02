@@ -36,7 +36,7 @@ simple LegacyTcp extends Tcp
         mss = default(536);
         initialWindow = default("rfc2001");
         tcpAlgorithmClass = default("TcpReno");
-        // the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd at each ACK, as RFC 5681 says
+        // the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd at each ACK, as RFC 5681 says
         cwndLimitedCongestionAvoidance = default(false);
         conn*.algorithm.hystartEnabled = default(true);
         initialRto = default(3s);
