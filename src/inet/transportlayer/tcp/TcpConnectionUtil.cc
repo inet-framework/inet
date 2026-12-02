@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <algorithm> // min,max
+#include <limits>
 
 #include "inet/common/INETUtils.h"
 #include "inet/common/ProtocolTag_m.h"
@@ -3759,6 +3760,11 @@ uint32_t TcpConnection::getFlightSize() const
 {
     uint32_t outstanding = state->snd_max - state->snd_una;
     return outstanding > state->limitedTransmitBytes ? outstanding - state->limitedTransmitBytes : 0;
+}
+
+void TcpConnection::emitSsthresh(uint32_t ssthresh)
+{
+    emit(ssthreshSignal, ssthresh == 0xFFFFFFFF ? std::numeric_limits<double>::infinity() : (double)ssthresh);
 }
 
 bool TcpConnection::updateWndInfo(const Ptr<const TcpHeader>& tcpHeader, bool doAlways)

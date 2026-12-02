@@ -365,6 +365,7 @@ void TcpCubic::hystartUpdate(const simtime_t& delay)
         // Leave slow start at the current window instead of overshooting into loss.
         EV_INFO << "HyStart: exiting slow start, ssthresh=" << state->snd_cwnd << "\n";
         state->ssthresh = state->snd_cwnd;
+        conn->emitSsthresh(state->ssthresh);
     }
 }
 

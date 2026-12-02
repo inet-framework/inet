@@ -109,7 +109,7 @@ void Rfc5681Recovery::receivedDuplicateAck()
         // MUST NOT be included in this calculation.
         //"
         state->ssthresh = algorithm->calculateSsthresh(conn->getFlightSize());
-        conn->emit(ssthreshSignal, state->ssthresh);
+        conn->emitSsthresh(state->ssthresh);
 
         //"
         // 3. The lost segment starting at SND.UNA MUST be retransmitted and

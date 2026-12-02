@@ -81,7 +81,7 @@ bool DcTcp::processEce(uint32_t numBytesAcked)
         uint32_t flight_size = std::min(state->snd_cwnd, state->snd_wnd); // FIXME - Does this formula computes the amount of outstanding data?
         state->ssthresh = std::max(3 * flight_size / 4, 2 * state->snd_mss);
 
-        conn->emit(ssthreshSignal, state->ssthresh);
+        conn->emitSsthresh(state->ssthresh);
         return true;
     }
 

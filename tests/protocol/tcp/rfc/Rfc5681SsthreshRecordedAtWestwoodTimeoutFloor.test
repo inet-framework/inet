@@ -1,0 +1,82 @@
+%description:
+
+TcpWestwood -- after a timeout, the threshold has one sample, the value that the connection uses, which is at
+least 2*SMSS (BD-70 of the defect list, with BD-69).
+
+RFC 5681 section 3.1 equation (4) has the floor 2*SMSS, and TcpWestwood::processRexmitTimer() sets the
+threshold from its estimate of the bandwidth, divided by the reduction factor w_a, then raises it to 2*SMSS
+when it is lower. The code recorded the value of the estimate, and then raised the threshold with no sample, so
+the vector showed a value that the connection never used.
+
+Host A sends 3000 bytes in segments of 1000 bytes to host B; the initial window is 2 segments, so the third
+segment goes after the first ACK. The link has a delay of 10 ms, and the relay drops the third segment the
+first time, so only the timer can send it again. The estimate of the bandwidth times the smallest round trip is
+about one window, and w_a is 2 at the timeout (one more in slow start), so the computed threshold is below
+2*SMSS = 2000.
+
+Observation: the first finite sample of ssthresh of host A (the first sample is the initial threshold, inf)
+is 2000, and it is the only finite sample until the timer sends the segment again.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+const double FLOOR = 2000; // 2 * SMSS
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 2000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the third data segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 2000 && pk.dataLength > tcp.headerLength")
+                  .describe("the third data segment of host A")
+                  .within(2.0))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("ssthresh")
+                                        .filterValueAtMost(1e8)
+                                        .captureCount("samples")
+                                        .describe("each finite sample of ssthresh of host A")
+                                        .within(4.0)))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e8)
+                  .first()
+                  .assertValue(FLOOR)
+                  .describe("the sample at the timeout: 2*SMSS, the threshold that the connection uses")
+                  .within(3.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 2000 && pk.dataLength > tcp.headerLength")
+                  .assertPacket("{samples} == 1")
+                  .describe("the retransmission of the third segment by the timer: one finite sample so far")
+                  .within(0.5));
+}
+
+%activity:
+EV << "Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+**.tcp.sackSupport = false
+**.tcp.tlpEnabled = false
+**.tcp.tcpAlgorithmClass = "TcpWestwood"
+*.linkDelay = 10ms
+*.host1.app[0].sendBytes = 3000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor: PASS

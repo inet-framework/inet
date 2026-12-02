@@ -49,8 +49,6 @@ void TcpWestwood::recalculateSlowStartThreshold()
     double x = (state->w_bwe * SIMTIME_DBL(state->w_RTTmin)) / (state->w_a);
     state->ssthresh = x <= UINT32_MAX ? (uint32_t)(x) : UINT32_MAX;
 
-    conn->emit(ssthreshSignal, state->ssthresh);
-
     EV_DEBUG << "recalculateSlowStartThreshold(), ssthresh=" << state->ssthresh << "\n";
 }
 
@@ -75,7 +73,7 @@ void TcpWestwood::established(bool active)
     TcpAlgorithmBase::established(active);
 
     // the record of ssthresh starts with the initial threshold, at the time of the establishment
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
 
     // RFC 6582 section 3.2, step 1, starts recover at the ISS; it starts one below, as
     // in Rfc6582Recovery, so that a loss of the first data segment gets a fast retransmit
@@ -109,10 +107,14 @@ void TcpWestwood::processRexmitTimer(TcpEventCode& event)
         state->w_a = 1;
     }
 
+    // The record shows the threshold that the connection uses: one sample, after the floor.
+    uint32_t oldSsthresh = state->ssthresh;
     if (state->w_RTTmin != SIMTIME_MAX)
         recalculateSlowStartThreshold();
     if (state->ssthresh < 2 * state->snd_mss)
         state->ssthresh = 2 * state->snd_mss;
+    if (state->w_RTTmin != SIMTIME_MAX || state->ssthresh != oldSsthresh)
+        conn->emitSsthresh(state->ssthresh);
 
     state->snd_cwnd = state->snd_mss;
 
@@ -268,8 +270,10 @@ void TcpWestwood::receivedDuplicateAck()
             state->w_a = 1;
         }
 
-        if (state->w_RTTmin != SIMTIME_MAX)
+        if (state->w_RTTmin != SIMTIME_MAX) {
             recalculateSlowStartThreshold();
+            conn->emitSsthresh(state->ssthresh);
+        }
         // reset cwnd to ssthresh, if larger
         if (state->snd_cwnd > state->ssthresh)
             state->snd_cwnd = state->ssthresh;

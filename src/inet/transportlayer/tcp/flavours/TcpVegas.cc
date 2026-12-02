@@ -58,7 +58,7 @@ void TcpVegas::established(bool active)
     TcpAlgorithmBase::established(active);
 
     // the record of ssthresh starts with the initial threshold, at the time of the establishment
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
 }
 
 // Same as TcpReno
@@ -80,7 +80,7 @@ void TcpVegas::recalculateSlowStartThreshold()
     uint32_t flight_size = std::min(state->snd_cwnd, state->snd_wnd); // FIXME - Does this formula computes the amount of outstanding data?
 //    uint32_t flight_size = state->snd_max - state->snd_una;
     state->ssthresh = std::max(flight_size / 2, 2 * state->snd_mss);
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
 }
 
 // Process rexmit timer

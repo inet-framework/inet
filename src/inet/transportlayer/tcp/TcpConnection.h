@@ -603,6 +603,14 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t getFlightSize() const;
 
+    /**
+     * Records the slow-start threshold in the signal ssthresh, as a double. The threshold
+     * 0xFFFFFFFF stands for "no threshold" (RFC 5681 section 3.1: "arbitrarily high") and is
+     * recorded as inf; every other value is recorded unchanged. All changes of ssthresh are
+     * recorded through this function.
+     */
+    virtual void emitSsthresh(uint32_t ssthresh);
+
     /** Utility: update window information (snd_wnd, snd_wl1, snd_wl2); true if it is a window update (duplicateAckWindowRule) */
     virtual bool updateWndInfo(const Ptr<const TcpHeader>& tcpHeader, bool doAlways = false);
 

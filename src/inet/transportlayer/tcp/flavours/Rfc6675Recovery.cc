@@ -243,7 +243,7 @@ void Rfc6675Recovery::step4()
     uint32_t priorCwnd = state->snd_cwnd;
     state->ssthresh = state->snd_cwnd = conn->getTcpAlgorithmForUpdate()->calculateSsthreshForFastRecovery();
     conn->emit(cwndSignal, state->snd_cwnd);
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
 
     // RFC 6937: from here on the sending rate is paced by PRR rather than by the
     // reduced cwnd above; snapshot the pre-reduction cwnd and reset the counters.
@@ -944,7 +944,7 @@ void Rfc6675Recovery::undoCwndReduction()
         state->ssthresh = state->priorSsthresh;
     state->undoMarker = 0;
     conn->emit(cwndSignal, state->snd_cwnd);
-    conn->emit(ssthreshSignal, state->ssthresh);
+    conn->emitSsthresh(state->ssthresh);
     EV_INFO << "Undoing spurious cwnd reduction (D-SACK): cwnd=" << state->snd_cwnd
             << ", ssthresh=" << state->ssthresh << "\n";
 }

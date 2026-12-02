@@ -1,0 +1,92 @@
+%description:
+
+RFC 5681 section 3.2 -- with the "arbitrarily high" initial slow-start threshold, the record of ssthresh
+is inf at the establishment, and the first loss records the finite threshold that it sets.
+
+Covers RFC5681-SSTH-1 of doc/project/evidence/standard/rfc5681/catalog.md as Rfc5681InfiniteSsthreshRecordedAsInf
+does: the rule is about the value, and this test is about its record, the signal `ssthresh`.
+
+The default of initialSsthresh, 4294967295, stands for "no threshold", and the record shows it as inf
+(Rfc5681InfiniteSsthreshRecordedAsInf reads a connection with no loss). The first loss sets a finite
+threshold, from the data in flight (RFC 5681 equation (4)), and the record shows that value unchanged: a
+finite value, at least two segments, and at most the data that the receive window lets host A have in flight.
+
+Host A opens the connection at 0.1 s and sends 100000 bytes at 0.2 s, and host B accepts it. The link has
+a delay of 10 ms. The tap removes the 30th data segment of host A once, so the segments after it make host
+B repeat its acknowledgment. The algorithm is the default, TcpNewReno with SACK: it enters its recovery at
+the loss. The initial threshold is the default.
+
+Observation: a guard counts the samples of ssthresh at host A. The first step is the first sample: inf, and
+the count is 1. The second step is the 30th data segment of host A, the one that the tap removes: the count is
+still 1, so the threshold did not change until then. The third step is the next sample: a finite value
+between 2 segments and the largest window of the run, and the count is 2. On a connection that records the
+integer 4294967295, the first step fails on its value.
+
+Expected result: PASS.
+
+%includes:
+#include <limits>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// Two segments of 1448 bytes (the segment size of the run) is the lower bound of equation (4), and the
+// advertised window of the run, 65535 bytes, is the upper bound of the data in flight and so of half of it.
+const double LOWEST_SSTHRESH = 2 * 1448;
+const double LARGEST_WINDOW = 65535;
+const double INFINITE = std::numeric_limits<double>::infinity();
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 30th data segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("ssthresh")
+                                        .captureCount("samples")
+                                        .describe("each sample of ssthresh of host A")
+                                        .within(5.0)))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .first()
+                  .assertValue(INFINITE)
+                  .assertEvent([](const MatchContext& context) {
+                      return context.get("samples").intValue() == 1;
+                  })
+                  .describe("the first sample of ssthresh of host A: inf, the default threshold")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .assertPacket("{samples} == 1")
+                  .describe("the 30th data segment of host A, which the tap removes: ssthresh has not changed")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .first()
+                  .assertValueBetween(LOWEST_SSTHRESH, LARGEST_WINDOW)
+                  .assertEvent([](const MatchContext& context) {
+                      return context.get("samples").intValue() == 2;
+                  })
+                  .describe("the next sample of ssthresh of host A: the finite threshold that the loss sets, the second sample")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.linkDelay = 10ms
+*.host1.app[0].sendBytes = 100000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss: PASS

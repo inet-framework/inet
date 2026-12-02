@@ -1,6 +1,7 @@
 # The initial cwnd and ssthresh are recorded: tests for "tcp: fix: a connection records its initial cwnd and ssthresh"
 
 Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R16, commit C22, subject "tcp: fix: a connection records its initial cwnd and ssthresh". The fault is BD-3 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Change R28 (BD-69) records the default initial `ssthresh`, 4294967295, as `inf`; see [infinite-ssthresh-recorded-as-inf.md](infinite-ssthresh-recorded-as-inf.md).
 Included tests:
 
 - [Rfc5681InitialWindowRecorded.test](rfc/Rfc5681InitialWindowRecorded.test), program `Rfc5681InitialWindowRecorded` (the default algorithm, `TcpNewReno`)
@@ -54,7 +55,7 @@ sequenceDiagram
 ## Execution and evidence
 
 - In the editor, after a debug build: `run_protocol_tests!(project; file = "Rfc5681InitialWindowRecorded", mode = "debug")`, the protocol tests of `tcp/rfc/` and `tcp/parameter/`, and the module tests of TCP; the results are in the plan.
-- A run of `examples/inet/tcpclientserver` `inet__inet` with each algorithm (2 s, debug) shows the first samples of the vectors before and after: with the commit, each of `TcpNewReno`, `TcpReno`, `TcpTahoe`, `TcpWestwood`, `TcpVegas`, `TcpCubic`, `DcTcp` and `LinuxTcp` has a first sample of `cwnd` and of `ssthresh` at 0.2001 s, the time of the establishment (4380 bytes and 4294967295; 14480 bytes for `LinuxTcp`), and all other vectors and all scalars of the run are equal.
+- A run of `examples/inet/tcpclientserver` `inet__inet` with each algorithm (2 s, debug) shows the first samples of the vectors before and after: with the commit, each of `TcpNewReno`, `TcpReno`, `TcpTahoe`, `TcpWestwood`, `TcpVegas`, `TcpCubic`, `DcTcp` and `LinuxTcp` has a first sample of `cwnd` and of `ssthresh` at 0.2001 s, the time of the establishment (4380 bytes and 4294967295, which change R28 records as `inf`; 14480 bytes for `LinuxTcp`), and all other vectors and all scalars of the run are equal.
 
 ## Coverage limits
 

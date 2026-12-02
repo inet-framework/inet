@@ -49,7 +49,7 @@ simple TcpConnection extends SimpleModule {
 
         //TcpAlgorithm signals:
         @signal[cwnd];    // Will record changes to snd_cwnd
-        @signal[ssthresh];    // Will record changes to ssthresh
+        @signal[ssthresh];    // Will record changes to ssthresh, as a double; the infinite threshold 4294967295 (no threshold) is recorded as inf
         @signal[rtt];    // Will record measured RTT
         @signal[srtt];    // Will record smoothed RTT
         @signal[rttvar];    // Will record RTT variance (rttvar)
@@ -81,7 +81,7 @@ simple TcpConnection extends SimpleModule {
         @statistic[tcpRcvPayloadBytes](record=vector; interpolationmode=sample-hold);    // Current amount of payload bytes received (including duplicates, out of order etc) for TCP throughput
 
         @statistic[cwnd](record=vector; interpolationmode=sample-hold);    // Will record changes to snd_cwnd
-        @statistic[ssthresh](record=vector; interpolationmode=sample-hold);    // Will record changes to ssthresh
+        @statistic[ssthresh](record=vector; interpolationmode=sample-hold);    // Will record changes to ssthresh, as a double; the infinite threshold 4294967295 (no threshold) is recorded as inf
         @statistic[rtt](record=vector; interpolationmode=sample-hold);    // Will record measured RTT
         @statistic[srtt](record=vector; interpolationmode=sample-hold);    // Will record smoothed RTT
         @statistic[rttvar](record=vector; interpolationmode=sample-hold);    // Will record RTT variance (rttvar)
