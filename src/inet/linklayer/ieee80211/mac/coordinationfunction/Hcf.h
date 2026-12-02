@@ -164,12 +164,18 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     bool isInitialDataException(const FrameSequenceContext *context, const PreparedDataTransmission& prepared) const;
     simtime_t forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header,
             TxopProcedure *txop, InProgressFrames *frames, simtime_t completionTime);
-    std::pair<simtime_t, simtime_t> estimatePendingExchange(Packet *candidate, TxopProcedure *txop,
+    struct PendingExchangeTiming {
+        simtime_t firstPpduDuration;
+        simtime_t firstFrameExchangeDuration;
+        simtime_t completeDuration;
+        simtime_t protectedPpduEndOffset;
+    };
+    PendingExchangeTiming estimatePendingExchange(Packet *candidate, TxopProcedure *txop,
             OriginatorBlockAckAgreement *agreement);
     simtime_t forecastMultipleProtectionSuccessor(const FrameSequenceContext *context, Packet *current,
-            simtime_t completionTime, simtime_t budget);
+            simtime_t ppduEnd, simtime_t protectedPpduEnd, simtime_t completionTime);
     simtime_t computePositiveProtectionDuration(const FrameSequenceContext *context, Packet *current,
-            simtime_t start, simtime_t ppdu, simtime_t cost, bool completingOpeningRts);
+            simtime_t start, simtime_t ppdu, simtime_t cost, simtime_t protectedPpduEndOffset, bool completingOpeningRts);
     simtime_t reserveBasicDataContinuation(const FrameSequenceContext *context, Packet *candidate,
             const MacAddress& peer, Tid tid, simtime_t budget, simtime_t start, Packet *precedingData);
     void commitPostBarData(const FrameSequenceContext *context, const Ptr<const Ieee80211BasicBlockAck>& response);
@@ -184,7 +190,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     static simtime_t computeMultipleProtectionDuration(simtime_t limit, simtime_t remaining,
             simtime_t reservation, simtime_t ppduDuration, simtime_t exchangeDuration, bool reservationEstablished);
     simtime_t estimateCurrentExchange(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
-            TxopProcedure *txop, simtime_t ppduDuration);
+            TxopProcedure *txop, simtime_t ppduDuration, simtime_t *protectedPpduEndOffset = nullptr);
     simtime_t forecastZeroLimitFragments(const Packet *packet, simtime_t completionTime, simtime_t budget, bool wholeBurst);
     simtime_t forecastBasicFragments(const FrameSequenceContext *context, Packet *packet, simtime_t completionTime,
             simtime_t budget, std::vector<Packet *> *continuations = nullptr);
