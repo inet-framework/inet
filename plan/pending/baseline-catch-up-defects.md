@@ -1414,7 +1414,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-64: `TcpCubic` grows cwnd in congestion avoidance for a flow that the application limits
 
 - **State (2026-12-01):** in scope as change R23; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
-- **State (2026-12-02):** repaired by `41b9d79737` on the branch `topic/baseline-catch-up-defect-repairs` (change R23):
+- **State (2026-12-02):** repaired by `40bb5d810d`, on master on 2026-12-02 through the pull request #1558 (change R23):
   `TcpCubic` grows cwnd in congestion avoidance only while the sender uses it, and the time t of its curve skips each
   idle period and each hold (RFC 9438 section 4.2).
 - **Place:** `TcpCubic::congestionAvoidance()` ([TcpCubic.cc](../../src/inet/transportlayer/tcp/flavours/TcpCubic.cc)
@@ -1478,7 +1478,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-01):** in scope as change R28; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
 - **State (2026-12-02):** the design of R28 is approved: each sample of ssthresh is a `double`, and 4294967295 is
   recorded as `inf`, through one function `TcpConnection::emitSsthresh()`.
-- **State (2026-12-02):** repaired by `4cd860106b` on the branch `topic/baseline-catch-up-defect-repairs` (change R28),
+- **State (2026-12-02):** repaired by `603f390519`, on master on 2026-12-02 through the pull request #1558 (change R28),
   with the statistics `a70dcd94`: the maximum of the vector is `inf`; its sum and mean are `nan`, a fault of OMNeT++
   (`NeumaierSum`) that a later change repairs.
 - **Place:** the record of the initial values of R16 (`TcpAlgorithmBase.cc`, `TcpClassicAlgorithmBase.cc`).
@@ -1492,7 +1492,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-70: two changes of ssthresh have no sample
 
 - **State (2026-12-02):** in scope as a part of change R28; found by the preparation of R28 on 2026-12-02.
-- **State (2026-12-02):** repaired by `4cd860106b` on the branch `topic/baseline-catch-up-defect-repairs` (change R28):
+- **State (2026-12-02):** repaired by `603f390519`, on master on 2026-12-02 through the pull request #1558 (change R28):
   the exit of HyStart and the floor of `TcpWestwood` after a timeout record their sample. No stored value moves.
 - **Place:** the exit of HyStart, `TcpCubic.cc:367`; the floor after a timeout, `TcpWestwood::processRexmitTimer()`
   (`TcpWestwood.cc:113-115`).
