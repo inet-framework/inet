@@ -8,6 +8,12 @@ name: "Prototype: CI image"
 #     opp_repl and builds INET.
 # The last job reads the time of each step of the other jobs, also the pull of the image. The workflow runs only on a
 # push to its own branch; it runs no INET test.
+#
+# The runner gives a container job the path /__w for each path under /home/runner/work, also in the input `path` of
+# actions/cache, and actions/cache computes the version of a cache from that path. So a container job does not find a
+# cache that a runner job saved with an absolute path under /home/runner/work (the first run of this prototype: "Cache
+# not found for version db059d55..." of /__w/ccache). A path relative to the workspace, ../../ccache, gives the same
+# version in both, and the same host folder. The job reseed thus saves the debug ccache of master again with that path.
 
 on:
   push:
@@ -46,9 +52,15 @@ jobs:
           OMNETPP: ${{ steps.omnetpp.outputs.commit }}
         run: |
           image=ghcr.io/inet-framework/inet-ci:prototype2-omnetpp-${OMNETPP:0:12}
+          echo "image=$image" >> $GITHUB_OUTPUT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # an image of the same omnetpp commit needs no new build
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "The image $image exists; no build." >> $GITHUB_STEP_SUMMARY
+            exit 0
+          fi
           # the history of omnetpp is not part of the image
           rm -rf context/omnetpp/.git
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           start=$(date +%s)
           # docker reads a Dockerfile unless -f names the file
           docker build -f inet/_scripts/github/ci-image/Containerfile --build-arg OMNETPP_COMMIT=$OMNETPP -t "$image" context
@@ -56,7 +68,22 @@ jobs:
           docker push "$image"
           docker image inspect "$image" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
           docker manifest inspect "$image" | jq '[.layers[].size] | add' | xargs printf 'The pushed layers have %s bytes compressed.\n' >> $GITHUB_STEP_SUMMARY
-          echo "image=$image" >> $GITHUB_OUTPUT
+
+  reseed:
+    name: The debug ccache of master with a relative path
+    runs-on: ubuntu-latest
+    steps:
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/work/ccache
+          key: native-debug-ccache-${{ github.run_id }}
+          restore-keys: native-debug-ccache
+      - uses: actions/cache/save@v5
+        with:
+          # relative to the workspace /home/runner/work/inet/inet: the same folder
+          path: ../../ccache
+          key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
 
   measure-runner:
     name: Setup (runner, ${{ matrix.attempt }})
@@ -108,7 +135,7 @@ jobs:
 
   measure-container:
     name: Setup (container, ${{ matrix.attempt }})
-    needs: image
+    needs: [image, reseed]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -132,12 +159,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: inet
-      - run: mkdir -p /home/runner/work/ccache
       - uses: actions/cache/restore@v5
         with:
-          path: /home/runner/work/ccache
-          key: native-debug-ccache-${{ github.run_id }}
-          restore-keys: native-debug-ccache
+          # relative to the workspace /__w/inet/inet: /__w/ccache, the folder /home/runner/work/ccache of the runner
+          path: ../../ccache
+          key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Set up the job in the image
         run: |
           start=$(date +%s)
@@ -145,7 +171,9 @@ jobs:
           # the working directories are the same as there
           cp -a $GITHUB_WORKSPACE/inet /home/runner/work/inet/inet/inet
           copy_done=$(date +%s)
-          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=/home/runner/work/ccache
+          # the folder of the restored cache, empty when no cache was found
+          mkdir -p $GITHUB_WORKSPACE/../../ccache
+          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=$(cd $GITHUB_WORKSPACE/../../ccache && pwd)
           cd /home/runner/work/inet/inet/omnetpp
           . setenv -f
           # the venv of the image has the requirements of opp_repl
