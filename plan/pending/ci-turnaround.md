@@ -543,6 +543,42 @@ Design:
 - Expected: up to 17 jobs less for each update of a pull request (8 path jobs, and up to 9 test
   splits without a test), and as many for each group that does not change a kind.
 
+### 3.13 The splits of the statistical and chart tests of a pull request (step 13)
+
+Facts (2026-12-02, the pull request checks of #1564, step 7):
+
+- The checks took 47 min, and each job waited 1.2 min or less for a runner. The longest jobs were
+  the statistical job (45.9 min) and the chart job (35.2 min), which are single jobs in a pull
+  request, and the slowest fingerprint split (42.5 min).
+- #1564 changes files that the CI jobs run, so the selection selects all tests (H6): 236 of 236
+  chart tests. In the chart job, the step "Select the tests" took 2.6 min (apt 31 s, the
+  configuration of omnetpp 20 s, opp_nedtool 54 s, opp_repl and the packages of the charts 26 s,
+  the clone of the media repository 20 s, the selection 5 s), the build of INET 12 s with ccache,
+  and the tests 31.5 min.
+- A group runs these two kinds in 3 splits by time (4C). The fingerprint, module and protocol
+  workflows select once in the job `Environment and test map` and start only the used splits (4B,
+  8C). `opp_select_tests --split-count N` gives `splits.used` for each kind with run times in its
+  map, also for the statistical and chart kinds, and the run commands take `--split-used` (step 3).
+- The statistical and chart workflows kept the selection in the test job (4C), because it needs
+  the checkout of their baseline.
+
+Design:
+
+- The job `Environment and test map` of the statistical and chart workflows selects once, as the
+  module workflow does: the omnetpp action, the configuration, opp_repl (for the chart tests also
+  the packages that draw the charts), the checkout of the baseline, and `opp_select_tests
+  --split-count 3`. It gives the matrix of the used splits, `build`, and `split_used`.
+- The test job runs only the used splits, each with `--split-count 3 --split-index i`, and with
+  `--split-used U` of the selection. Without a selected test, no test job runs. When the selection
+  does not know the tests at the merge commit (an `.ini`, `.anf` or `.opp` file changed after the
+  map), all 3 splits build and each run selects; a split from the used number on runs no test. A
+  group, a run by hand, the label `full-tests` and a missing map run all 3 splits, as now.
+- The aggregate job and the job of the commit status read `build` instead of `relevant`.
+- Expected: a pull request that selects all tests ends its statistical and chart jobs in about 15
+  to 20 min instead of 35 to 46 min. A pull request without a selected test of the kind starts no
+  test job of the kind (now one job of about 3 min). A small selection gets about 1 to 1.5 min
+  longer: the test job runs apt, opp_repl and the clone of the baseline again on a new runner.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -648,12 +684,13 @@ the merge queue, then the merge queue in INET.
     group also starts after a landing, so it would cancel the job `Test map` of the group that
     landed, and it would be wrong with `max_entries_to_build` above 1.
   Landed through the merge queue on 2026-12-01 as #1549 (dae62a7a72, 7b233c6e66 and e91b136d71).
-- [ ] 7. The built omnetpp from the cache for all jobs (3.5). The prototypes are on the branch
+- [x] 7. The built omnetpp from the cache for all jobs (3.5). The prototypes are on the branch
   `topic/ci-image-prototype`: two images with their measurement, and the workflow
   `ci-omnetpp-cache-prototype.yml`, which measures the cache of a built omnetpp. With it, a debug
   test job needs about 70 to 81 s up to its first test instead of 147 to 173 s. It comes after step
   12, and the user chose the cache instead of the image on 2026-12-02. #1564 left the merge queue on
   2026-12-02 before its landing, because its tree had no `.git` (3.5).
+  Landed through the merge queue on 2026-12-03 as #1564 (33a9444c6c, 3ce13e4705 and 5a5ece5fff).
 - [x] 7A. More tries of apt for each package (3.5). On 2026-12-01, two groups of the merge queue
   failed in the installation of the packages and not in a test, and each failed group removed its
   pull request from the queue: the group of #1502 at 14:27 (a module split) and the group of #1547
@@ -787,6 +824,17 @@ the merge queue, then the merge queue in INET.
   also the step "Select the tests" (the group of the Claude workflows gives `build=false` in each
   kind); `check-required-contexts.sh` and the 623 enforcement tests.
   Landed through the merge queue on 2026-12-02 as #1561 (2b17a2fb1f, 0efda22c87 and 42c2433176).
+- [ ] 13. The splits of the statistical and chart tests of a pull request (3.13): the job
+  `Environment and test map` selects once, and the test job runs only the used splits. The user
+  chose it on 2026-12-02, after the checks of #1564. It comes after step 7. Checked locally, with
+  the `run` text of the branch: the step "Select the tests" of both environment jobs in fresh
+  workspaces of the CI image, with the maps of 42c2433176, the built tree of step 7 and opp_repl of
+  the maps, for three pull requests (all tests after a change of the CI files: 3 of 3 splits; a
+  change of one function: 1 statistical and 4 chart tests, 1 split; a change of a file that no run
+  uses: no test job) and for its early exits; the arguments of the test command for each split; the
+  rule of the aggregate job for 7 cases; the references of each job to the outputs of the
+  environment job; the 623 enforcement tests. This test found the missing `.git` of the tree of
+  step 7 (3.5).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1136,3 +1184,17 @@ None of these commits changes a protocol, a model or a test.
   and the runner image, the restore of the tree, the fallback to the configuration and the build), the
   composite action that does it, and the script that configures omnetpp. Check: each changed job in a fresh workspace, with and
   without a tree, and a run by hand on GitHub.
+
+### Step 13
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-13-1** `plan: change: the facts and the design of step 13`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-13-2** `build: change: the statistical jobs of a pull request run in the splits of the selection`.
+  Purpose: a pull request that selects many statistical tests runs them in up to 3 splits, and one
+  without a selected test starts no test job. Files: `statistical-tests.yml`. Check: the step "Select
+  the tests" of the environment job in a fresh workspace, for a selection of all tests, of some tests
+  and of no test; the conditions of the jobs.
+- **CT-13-3** `build: change: the chart jobs of a pull request run in the splits of the selection`.
+  Purpose: as CT-13-2, for the chart tests. Files: `chart-tests.yml`. Check: as CT-13-2.
