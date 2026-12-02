@@ -2886,6 +2886,74 @@ The maintainer also asked for a review of the direction of every change of this 
 the RFC, Linux and the old INET, with a parameter for each behavior and a default that makes sense for a user who
 changes nothing. A background review writes `runs/direction-review/report.md` of the folder of D10.
 
+#### R23: the congestion avoidance of `TcpCubic` for a flow that the application limits (BD-64), prepared 2026-12-02
+
+A background agent prepared R23, R24 and R25 in the worktree `inet-cpp-r23` (evidence `runs/r23-r25/` of the folder of
+D10; the shutdown of 2026-12-01 stopped the agent before its report, so the assistant read the commits and the logs).
+The previews are three commits on the branch `preview/r23-r25`, on the base `d960965c98`: `f558b6314e` (R23),
+`7492e4761d` (R24) and `0f406e3b94` (R25).
+
+**Re-check.** BD-64 holds: `TcpCubic::slowStart()` has the check of `f7ff78102b`, and `TcpCubic::congestionAvoidance()`
+has none, so a flow that never fills its window grows it by one segment for each `cnt` ACKs. Linux
+`cubictcp_cong_avoid()` returns at once when `tcp_is_cwnd_limited()` is false, in both phases.
+
+**The fault, shown.** `Rfc9438CongestionAvoidanceApplicationLimited.test`: a sender that the application limits, in
+congestion avoidance; cwnd grows to 3000 bytes at the second ACK with the code of before, and stays with the preview.
+
+**The design (preview `f558b6314e`).** `TcpConnection::isCwndLimited(cwnd, ssthresh)` holds the check of Linux in one
+place: in slow start, cwnd is below twice the peak segments in flight of the current window of data; in congestion
+avoidance, the peak reaches cwnd. `TcpCubic::slowStart()` and `Rfc5681CongestionControl::slowStart()` call it in place
+of their copies of the check, with the same result. `TcpCubic::congestionAvoidance()` returns first when the sender
+does not use cwnd, before the curve and its counters take the ACK. No parameter, as in the slow start of `TcpCubic`.
+A reviewer document and a release note.
+
+- In the image of the CI (`runs/r23-preview*`, `evidence/runs/f558b6314e/`): no fingerprint moves (1846 pass and the one
+  expected error); 386 TCP module tests and 399 TCP protocol tests pass, with the one expected failure; all 934
+  statistical tests pass. No stored run selects `TcpCubic` or `LinuxTcp`.
+
+**A finding: the time t of the curve.** RFC 9438 section 4.2: "The elapsed time _t_ in [Figure 1] MUST NOT include
+periods during which _cwnd_ has not been updated due to application-limited behavior (see Section 5.8)." Section 5.8
+repeats it: "it is required that _t_ in [Figure 1] not include application-limited periods, such as idle periods;
+otherwise, Wcubic(_t_) might be very high after restarting from these periods." `TcpCubic` never moves
+`cubic_epoch_start` for such a period: not after an idle period, which Linux excludes (`bictcp_cwnd_event()` at
+`CA_EVENT_TX_START` moves `epoch_start` by the idle time), and not during a hold of R23, which Linux also does not
+exclude. After a hold, the target of the curve can be far above cwnd, and cwnd grows at the largest rate that
+`cubicUpdate()` allows (a `cnt` of 2: one segment for each two ACKs).
+
+**Design questions for gate A.** (1) The check in the congestion avoidance of `TcpCubic`, as Linux, with no parameter
+(recommended). (2) One function `TcpConnection::isCwndLimited()`, which the two slow starts also call (recommended).
+(3) The time t: (a) R23 also moves the start of the epoch by the time of each idle period, as Linux, and of each hold,
+as section 4.2 requires, so that one change repairs section 5.8 (recommended); or (b) R23 as it is, and a new entry
+for t, repaired later. (4) The reviewer document and the release note (recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: TcpCubic grows cwnd in congestion avoidance only while the sender
+uses it, and its curve does not count the time of an application limit (RFC 9438 section 5.8)` (BD-64).
+
+#### R24 and R25: the other algorithms (BD-65, BD-66), measured 2026-12-02
+
+**R24 (preview `7492e4761d`).** `Rfc5681CongestionControl::congestionAvoidance()` (`TcpReno`, `TcpNewReno`, `DcTcp`)
+returns first, with the parameter true, when `isCwndLimited()` is false. The parameter reaches both phases, so the
+preview renames `cwndLimitedSlowStart` to `cwndLimitedGrowth`. Three new tests. In the image of the CI
+(`runs/r24-preview*`, `evidence/runs/7492e4761d/`): one fingerprint run moves (`examples/inet/tcp_pmtud` `PmtudProbe`,
+`~tND`); 386 TCP module tests and 402 TCP protocol tests pass, with the one expected failure; 18 statistical tests
+move, mostly in the `cwnd` rows (`arptest`, `pcaprecorder`, `tcp_eth_reconnect` (2), `tcp_pmtud` (2),
+`tcp_ppp_reconnect`, `tcpclientserver` `default_tcp`, `inet-newreno`, `inet-reno`, `inet__inet`, `inet__inet_msg`,
+`inet__inet_stream`, `tcpthroughput` (2), `instrumentfigures`, `styling` `Annotation` and `Icon`). Two facts for its
+gate: RFC 7661 section 4.4 forbids the growth only in the non-validated phase ("A sender that is not cwnd-limited MUST
+NOT increase the cwnd when ACK packets are received in this phase", with pipeACK < (1/2)*cwnd), so the check of Linux
+in congestion avoidance is stricter than RFC 7661; and #1551 lands `cwndLimitedSlowStart`, so the rename changes a name
+that master has, but that no release has.
+
+**R25 (preview `0f406e3b94`).** `TcpTahoe`, `TcpWestwood` and `TcpVegas` take the same check, in both phases;
+`TcpVegas` holds back only an increase. Six new tests. In the image of the CI (`runs/r25-preview*`,
+`evidence/runs/0f406e3b94/`): no other fingerprint moves; 386 TCP module tests and 408 TCP protocol tests pass, with
+the one expected failure; three more statistical tests move, `tcpclientserver` `inet-tahoe`, `inet-vegas` and
+`inet-westwood`. A fact for its gate: Linux Westwood uses `tcp_reno_cong_avoid()`, which has the check, as R25 does;
+Linux Vegas has no check on the path where its own algorithm runs, so the `TcpVegas` part goes past Linux.
+
+The probes of R23 and R24 stopped once after about 200 of 947 statistical tests (the container died at a peak of 20 GB,
+with no summary); the second runs are complete.
+
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
 **R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
@@ -2939,6 +3007,18 @@ note and the correction of the note of R16 (recommended). (8) The re-record of t
 exact values (recommended).
 
 **Commit** (with the recommended answers): `tcp: fix: no ssthresh sample while the threshold is infinite` (BD-69).
+
+**Gate A, a new design (2026-12-02).** The maintainer did not approve this design: it drops only the initial sample,
+but the undo of `Rfc6675Recovery.cc:943` can make the threshold infinite again later and keeps its sample, and a missing
+sample hides when the threshold was set ("not recording is weird because it looks like the threshold did not change
+during that time while it was infinite"). The assistant offered (1) the raw value always, with a note, and (2) a sample
+at each change, where one helper emits every sample of `ssthresh` as a `double` and writes 0xFFFFFFFF as `+inf`. The
+maintainer chose (2) ("I prefer option 2"). The record format does not change, because the result recorders store each
+value as a double; the signal carries a double in place of an unsigned integer, which the recorders and the
+`ProtocolTester` accept. A plot shows a gap while the threshold is infinite; max, mean and sum are `inf`; the
+statistical test compares with `DataFrame.equals`, which takes `inf` and `nan` as equal. A background agent makes the
+new preview in the worktree `inet-cpp-r28` (report `runs/r28-v2/prepare-report.md`); the exit of HyStart stays out
+of R28, as the proposed entry BD-70.
 
 ### 6.4 The review of the direction (2026-12-01)
 
