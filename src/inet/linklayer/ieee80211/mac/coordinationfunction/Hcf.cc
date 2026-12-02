@@ -2882,7 +2882,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         if (zeroLimit && rtsStep && !preparedStep && context->getNumSteps() > 1)
             return false;
         bool dataAfterCts = false;
-        if ((scopedSingle || scopedMultiple || basicDataExchange || preparedStep || zeroLimit) && context->getNumSteps() >= 3) {
+        if (dataOrMgmt && context->getNumSteps() >= 3) {
             auto precedingRts = dynamic_cast<RtsTransmitStep *>(context->getStep(context->getNumSteps() - 3));
             auto receiveStep = dynamic_cast<IReceiveStep *>(context->getStepBeforeLast());
             dataAfterCts = precedingRts && precedingRts->getProtectedFrame() == packet && receiveStep &&
@@ -2907,10 +2907,19 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             (protectedData->getAMsduPresent() || qos->openingBasicData) &&
             protectedData->getAckPolicy() == BLOCK_ACK &&
             (rtsStep || dataAfterCts);
+        bool directPositiveContinuation = !singleProtection && !zeroLimit && dataOrMgmt && !dataAfterCts &&
+            context->getNumSteps() > 1;
         Packet *retainedPacket = packet;
-        auto retainedModeTag = scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitFragment ?
+        auto retainedModeTag = scopedSingle || scopedMultiple || basicContinuation || basicOpening ||
+            zeroLimitFragment || directPositiveContinuation ?
             retainedPacket->findTag<Ieee80211ModeReq>() : nullptr;
         auto retainedMode = retainedModeTag ? retainedModeTag->getMode() : nullptr;
+        auto restoreFrameMode = [&] {
+            if (retainedModeTag)
+                retainedPacket->addTagIfAbsent<Ieee80211ModeReq>()->setMode(retainedMode);
+            else
+                retainedPacket->removeTagIfPresent<Ieee80211ModeReq>();
+        };
         auto compressedBar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(header);
         auto mode = preparedStep ? (rtsStep ? prepared->rtsMode : prepared->dataMode) :
             compressedBar ? rateSelection->computeCompressedBlockAckReqMode(packet, compressedBar, context->getNumSteps() == 1) :
@@ -3010,10 +3019,20 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             bool oversizedFreshOpening = basicOpening && ifs + cost > txop->getRemaining() &&
                 channelOwner->getAckHandler()->getQoSDataAckStatus(protectedData) == QosAckHandler::Status::FRAME_NOT_YET_TRANSMITTED;
             if (insufficientContinuationTime || insufficientTimeAfterCts || insufficientAckReservation || oversizedFreshOpening) {
-                if (retainedModeTag)
-                    retainedPacket->addTagIfAbsent<Ieee80211ModeReq>()->setMode(retainedMode);
-                else
-                    retainedPacket->removeTagIfPresent<Ieee80211ModeReq>();
+                restoreFrameMode();
+                return false;
+            }
+        }
+        if (directPositiveContinuation) {
+            auto ppduDuration = mode->getDuration(packet->getDataLength());
+            if (cost == 0)
+                cost = preparedStep ? computePreparedDataCost(*prepared, false) : estimateCurrentExchange(packet, header, txop, ppduDuration);
+            auto reservation = txop->getReservationEnd() - (simTime() + ifs);
+            auto duration = encodeDuration(std::max(reservation, cost) - ppduDuration, true);
+            // IEEE Std 802.11-2024, 9.2.5.1 and 9.2.5.2(b)(4): the earlier reservation
+            // and current exchange must fit on this PPDU's grid before committing DATA.
+            if (ifs + ppduDuration + duration > txop->getRemaining()) {
+                restoreFrameMode();
                 return false;
             }
         }
@@ -3249,12 +3268,8 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         // if its actual encoded RTS field would leave DATA an empty interval.
         if (rtsStep && !singleProtection && !zeroLimit && context->getNumSteps() > 1 &&
             simTime() + ifs + mode->getDuration(packet->getDataLength()) + packet->peekAtFront<Ieee80211MacHeader>()->getDurationField() > txop->getStart() + txop->getLimit()) {
-            if (retainedPacket != packet) {
-                if (retainedModeTag)
-                    retainedPacket->addTagIfAbsent<Ieee80211ModeReq>()->setMode(retainedMode);
-                else
-                    retainedPacket->removeTagIfPresent<Ieee80211ModeReq>();
-            }
+            if (retainedPacket != packet)
+                restoreFrameMode();
             return false;
         }
         RateSelection::emitDatarateSelected(this, header, mode);
