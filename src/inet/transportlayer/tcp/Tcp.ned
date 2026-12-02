@@ -273,8 +273,12 @@ import inet.transportlayer.contract.ITcp;
 //
 //  - RFC 9438 - CUBIC for Fast and Long-Distance Networks (obsoletes RFC 8312)
 //    `TcpCubic`, the algorithm of Linux. It grows by the number of segments that an
-//    ACK acknowledges in slow start (RFC 3465, experimental). It grows cwnd in slow start only while the
-//    sender uses it, as Linux does (see `cwndLimitedSlowStart`). The hybrid slow start
+//    ACK acknowledges in slow start (RFC 3465, experimental). It grows cwnd, in slow start and in
+//    congestion avoidance, only while the sender uses it (section 5.8), as Linux does, with either
+//    value of `cwndLimitedSlowStart`. The elapsed time t of its curve does not include a period in
+//    which the sender does not use cwnd (sections 4.2 and 5.8): the start of the epoch moves forward by an idle period,
+//    as Linux does when it sends with nothing in flight, and by the time from the first ACK that the check
+//    stops to the first later ACK that passes it. The hybrid slow start
 //    of Linux (`hystartEnabled` of ~TcpCubic) is off by default: RFC 9438 section 4.10 asks for
 //    HyStart++ (RFC 9406), which is not implemented, and calls the hybrid slow
 //    start experimental.

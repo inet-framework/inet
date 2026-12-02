@@ -1,0 +1,105 @@
+%description:
+
+RFC 9438 sections 4.2 and 5.8 -- the time t of the curve of TcpCubic does not include a period in which the check for
+an application-limited flow holds cwnd.
+
+RFC 9438 section 4.2: "The elapsed time t in [Figure 1] MUST NOT include periods during which cwnd has not been
+updated due to application-limited behavior (see Section 5.8)." Linux does not exclude such a period while packets
+stay in flight, because its `CA_EVENT_TX_START` comes only after an idle period. `TcpCubic::congestionAvoidance()` holds
+cwnd while `TcpConnection::isCwndLimited()` is false, and at the first later ACK that passes the check, it moves the
+start of the epoch forward by the length of the hold (`cubic_hold_start` of `TcpCubicStateVariables`).
+
+Host A writes 6000 bytes (the whole initial window of 6 segments) at 0.2 s, and sends them when the connection is
+established, at 0.5 s. The sender fills cwnd, the check passes, and the epoch of the curve starts at the first ACK, at
+0.9 s. Then the application writes 1000 bytes every 0.2 s, from 0.7 s to 3.9 s. The round trip time is 0.4 s or more, so
+there are always 2 to 4 segments in flight, fewer than cwnd, and the sender is never idle: the check holds cwnd from the
+first ACK after the burst, at 1.3 s. At 4.0 s the application writes 4000 bytes, which fills cwnd again, and the first
+ACK after that, at 4.1 s, passes the check. The count of ACKs for one segment of growth is bounded by `cntClamp = 100`
+while the curve is flat (`tcpFriendliness = false`: no Reno-friendly estimate), and the scale of the curve is `c = 0.1`.
+The curve is flat, so cwnd stays, for a time t below about 2.15 s. At the ACK that passes the check:
+ - with the start of the epoch where the first ACK put it, t is about 3.6 s, the target of the curve is 10 segments, the
+   count is 2, and cwnd grows to 7000 bytes;
+ - with the start of the epoch moved by the hold of about 2.8 s, t is about 0.8 s, the curve is flat, and cwnd stays
+   (t is below 1.5 s until the last ACK).
+The link has a one-way delay of 100 ms, and the path of the network has two links, so the round trip time is 0.4 s.
+
+Observation: host A publishes no value of cwnd other than the initial window, 6000 bytes, until the ACK of the last
+byte arrives.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 6 segments of 1000 bytes.
+const double INITIAL_WINDOW = 6000;
+
+static bool notInitialWindow(const MatchContext& context)
+{
+    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+}
+
+Define_ProtocolTestProgram()
+{
+    ProtocolTest test("Rfc9438CongestionAvoidanceHold");
+    test.act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(1.0))
+        .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 6000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .describe("the first segment of host A")
+                  .within(1.0))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(notInitialWindow)
+                             .describe("a value of cwnd other than the initial window")
+                             .within(6.0)));
+    // 17 single segments, from 0.7 s to 3.9 s, so that the sender is not idle
+    for (int i = 0; i < 17; i++)
+        test.act(action().at(0.7 + 0.2 * i).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 1000);
+        }));
+    test.act(action().at(4.0).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 4000);
+        }))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 27000")
+                  .describe("the ACK of the last byte arrives at host A")
+                  .within(6.0));
+    return test;
+}
+
+%activity:
+EV << "Rfc9438CongestionAvoidanceHold compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 6
+**.tcp.initialSsthresh = 6000
+**.tcp.tcpAlgorithmClass = "TcpCubic"
+*.host1.tcp.conn-*.algorithm.cntClamp = 100
+*.host1.tcp.conn-*.algorithm.c = 0.1
+*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
+*.linkDelay = 100ms
+*.host1.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9438CongestionAvoidanceHold: PASS

@@ -28,7 +28,9 @@ struct TcpCubicStateVariables extends TcpClassicAlgorithmBaseStateVariables
     uint32_t cubic_last_max_cwnd = 0; ///< W_max: window (segments) where the last loss occurred
     uint32_t cubic_origin_point = 0; ///< origin of the cubic curve (segments)
     double cubic_K = 0; ///< seconds from the epoch start to W_max
-    simtime_t cubic_epoch_start = -1; ///< start of the current congestion-avoidance epoch; -1 = no epoch running
+    simtime_t cubic_epoch_start = -1; ///< start of the current congestion-avoidance epoch; -1 = no epoch running. The time t of the curve is counted from it, and an application-limited period moves it forward (RFC 9438 sections 4.2 and 5.8)
+    simtime_t cubic_hold_start = -1; ///< the first ACK of the current hold, during which the check of cwnd-limited growth fails in an epoch, so cwnd does not grow; -1 = no hold. The hold is not part of t: the first ACK after it moves cubic_epoch_start by its length
+    uint32_t cubic_sent_max = 0; ///< the highest sequence number (snd_max) after the last dataSent() or segmentRetransmitted() call: an idle period ends at a send only when snd_una has reached it, so no earlier byte is in flight. A snd_max that moves without a call leaves it low, so no idle period is found, and the epoch start stays
     simtime_t cubic_delay_min = -1; ///< smallest RTT seen since the last reset; -1 = no sample yet
     //@}
 
