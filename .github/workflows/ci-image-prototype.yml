@@ -12,8 +12,9 @@ name: "Prototype: CI image"
 # The runner gives a container job the path /__w for each path under /home/runner/work, also in the input `path` of
 # actions/cache, and actions/cache computes the version of a cache from that path. So a container job does not find a
 # cache that a runner job saved with an absolute path under /home/runner/work (the first run of this prototype: "Cache
-# not found for version db059d55..." of /__w/ccache). A path relative to the workspace, ../../ccache, gives the same
-# version in both, and the same host folder. The job reseed thus saves the debug ccache of master again with that path.
+# not found for version db059d55..." of /__w/ccache). actions/cache refuses a path with "..", so the cache must be in
+# the workspace: the relative path ccache gives the same version in both and the same entries in the archive. The job
+# reseed thus saves the debug ccache of master again in the workspace, with that path.
 
 on:
   push:
@@ -79,10 +80,11 @@ jobs:
           path: /home/runner/work/ccache
           key: native-debug-ccache-${{ github.run_id }}
           restore-keys: native-debug-ccache
+      - run: mv /home/runner/work/ccache $GITHUB_WORKSPACE/ccache
       - uses: actions/cache/save@v5
         with:
-          # relative to the workspace /home/runner/work/inet/inet: the same folder
-          path: ../../ccache
+          # relative to the workspace /home/runner/work/inet/inet
+          path: ccache
           key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
 
   measure-runner:
@@ -161,8 +163,8 @@ jobs:
           path: inet
       - uses: actions/cache/restore@v5
         with:
-          # relative to the workspace /__w/inet/inet: /__w/ccache, the folder /home/runner/work/ccache of the runner
-          path: ../../ccache
+          # relative to the workspace /__w/inet/inet
+          path: ccache
           key: prototype2-debug-ccache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Set up the job in the image
         run: |
@@ -172,8 +174,8 @@ jobs:
           cp -a $GITHUB_WORKSPACE/inet /home/runner/work/inet/inet/inet
           copy_done=$(date +%s)
           # the folder of the restored cache, empty when no cache was found
-          mkdir -p $GITHUB_WORKSPACE/../../ccache
-          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=$(cd $GITHUB_WORKSPACE/../../ccache && pwd)
+          mkdir -p $GITHUB_WORKSPACE/ccache
+          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=$GITHUB_WORKSPACE/ccache
           cd /home/runner/work/inet/inet/omnetpp
           . setenv -f
           # the venv of the image has the requirements of opp_repl
