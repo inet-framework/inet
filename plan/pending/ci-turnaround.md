@@ -426,6 +426,39 @@ Design:
   pull request makes it red), and push runs that only copy the result of the group (they keep a
   runner and the logic of `Master green`).
 
+### 3.12 Fewer jobs for each update of a pull request (step 12)
+
+Facts (2026-12-02, the head commits of #1546 to #1551):
+
+- One update of a pull request starts 16 to 18 workflow runs with 48 to 55 jobs on a runner, and
+  at most 3 to 10 of them run at the same time (46 to 200 runner minutes). 38 to 40 of these jobs
+  take less than 1 min, but each of them waits for a runner in the same line as the long jobs,
+  and each has the setup of a runner.
+- Each of the 9 test kinds (the six opp kinds, and the fingerprint, statistical and chart tests)
+  starts at least 4 jobs, also when no test runs: `Paths that can change a result`, `Environment
+  and test map` (the validation tests have none), at least one test split, and the aggregate
+  check. In #1546, the 9 path jobs took a median of 4 s, the 8 environment jobs 3 s, the 9
+  aggregate jobs 3 s, and the 10 test splits 5 s; the other 12 jobs (the checks of the pull
+  request, the Linux build and the review) took a median of 27 s.
+- Since 4A, only the aggregate checks are required, so the names of the test splits do not matter
+  (TR-REQ-REPORTS). A job that a job-level `if:` skips loses its matrix name (F4 of
+  `plan/done/required-checks.md`), which matters only for a required name. Each aggregate job
+  fails when a job that it needs has a result other than `success`, and a skipped job has the
+  result `skipped`; that is why the test jobs have no job-level `if:` now.
+
+Design:
+
+- The test job of each kind gets a job-level `if:`: it runs only when the job `Environment and
+  test map` (for the validation tests, the path job) says that the job builds and tests. The
+  aggregate job passes when the test job passed, or when it was skipped and that output says that
+  no test runs; each other result of each job still fails it.
+- The job `Paths that can change a result` of each kind with an environment job becomes the first
+  step of that environment job: the job reads the files of the change, and its other steps run only
+  for a relevant change. The validation workflow keeps its path job, because it has no environment
+  job.
+- Expected: up to 17 jobs less for each update of a pull request (8 path jobs, and up to 9 test
+  splits without a test), and as many for each group that does not change a kind.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -490,7 +523,7 @@ the merge queue, then the merge queue in INET.
   the old landing back. The first queued pull request is this record of the plan, by the choice of
   the user: it runs the opp kinds in full, the enforcement tests and `Check: merge group`, and the
   fingerprint, statistical and chart workflows pass it at once (no relevant path).
-- [ ] 6B. The runs after a push stop, and `Master green` retires (3.11). The user chose on
+- [x] 6B. The runs after a push stop, and `Master green` retires (3.11). The user chose on
   2026-12-01 to start 6B directly after the landing of step 11, without the days of agreement.
   After step 11, the fingerprint push run has no task that the group does not do (3.10). Checked
   locally, each step with the `run` text of the branch in a fresh workspace: the coverage build of
@@ -500,6 +533,7 @@ the merge queue, then the merge queue in INET.
   map` for a group and a pull request; the step of the push check that marks the required contexts,
   with a stub of `gh`; the 623 enforcement tests; `check-required-contexts.sh`; and each shields.io
   badge of the new README on the head of `master`.
+  Landed through the merge queue on 2026-12-02 as #1559 (ddf0ff7c0d, df09f9bf69, 125e57f453, 2b2204778d and 52adbef18c).
 - [x] 6C. The runs of the groups that are gone stop. GitHub does not stop the runs of a group of the
   merge queue when the group is gone. The Actions event `merge_group` has only `checks_requested`;
   the event `destroyed` exists only as a webhook. On 2026-12-01 at 15:11 UTC, the new group of #1502
@@ -658,6 +692,15 @@ the merge queue, then the merge queue in INET.
   job `Test map` and of the matrix for each event; and the step "Decide if the run records" of the
   map workflows for the three groups of 2026-12-01 and 4 landings.
   Landed through the merge queue on 2026-12-02 as #1554 (d46d35f2ff, ecc37d14e7, fb8956ccc8 and 7732f3e1a0).
+- [ ] 12. Fewer jobs for each update of a pull request (3.12): the test job of each kind runs only
+  when it tests, and the path job of each kind with an environment job becomes a step of that job.
+  It comes after 6B, by the choice of the user on 2026-12-02. Checked locally, with the `run` text
+  of the branch: the rule of the aggregate job of the 9 workflows for 7 cases (a test job that
+  passed, failed or was cancelled, a skipped test job with and without a test, a failed earlier
+  job); the references of each job to the outputs and the results of other jobs; the paths step
+  of the 8 environment jobs for two groups, a pull request and a run by hand, and for the groups
+  also the step "Select the tests" (the group of the Claude workflows gives `build=false` in each
+  kind); `check-required-contexts.sh` and the 623 enforcement tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -975,3 +1018,19 @@ None of these commits changes a protocol, a model or a test.
   TR-CI-FULL-RUN.
 - **CT-6B-5** `doc: change: the test badges show the group of the head of master`. Purpose: a
   badge that changes after each landing without a push run. Files: `README.md`.
+
+### Step 12
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-12-1** `plan: change: the facts and the design of step 12`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-12-2** `build: change: a test job that has no test takes no runner`. Purpose: the test
+  split of a kind without a selected test or without a relevant path does not wait for a runner.
+  Files: the 9 test workflows (the job-level `if:` of the test job, the rule of the aggregate job).
+  Check: the conditions and the rule of the aggregate job for a test, no test, and a failed or
+  cancelled job.
+- **CT-12-3** `build: change: the environment job of each kind reads the paths of the change`.
+  Purpose: 8 jobs less for each update of a pull request and for each group. Files: the 8
+  workflows with an environment job, and the texts that name the path job. Check: the path steps
+  for the groups and the pull requests of 3.10 and 3.11, with the `run` text of the branch.
