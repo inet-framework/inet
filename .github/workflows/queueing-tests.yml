@@ -140,11 +140,9 @@ jobs:
           path: ${{ runner.temp }}/test-map
           if-no-files-found: error
           retention-days: 1
-      - uses: actions/checkout@v6
+      - uses: ./inet/.github/actions/omnetpp
         if: steps.map.outputs.found == 'true'
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
           ref: ${{ steps.commits.outputs.omnetpp_commit }}
       - name: Select the tests
         id: select
@@ -244,17 +242,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           # the selection of the run reads the changes from the map commit to the merge commit; a full run needs no
           # history
           fetch-depth: ${{ env.USE_MAP == 'true' && '0' || '1' }}
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         if: env.USE_MAP == 'true'
         with:
@@ -373,13 +369,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         with:
           pattern: test-map-records-*

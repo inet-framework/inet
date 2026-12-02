@@ -202,11 +202,9 @@ jobs:
           path: ${{ runner.temp }}/test-map
           if-no-files-found: error
           retention-days: 1
-      - uses: actions/checkout@v6
+      - uses: ./inet/.github/actions/omnetpp
         if: steps.map.outputs.found == 'true' && steps.commits.outputs.run != 'skip'
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
           ref: ${{ steps.commits.outputs.omnetpp_commit }}
       - name: Select the tests
         id: select
@@ -331,16 +329,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           # the selection of the run reads the changes from the map commit to the merge commit
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         if: needs.environment.outputs.map == 'true'
         with:
@@ -494,16 +490,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: ${{ needs.environment.outputs.omnetpp_commit }}
-      - uses: actions/checkout@v6
-        with:
           path: inet
           # the check V4 reads the changes from the commit of an earlier map
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/download-artifact@v7
         # the next step reports the records that it needs
         continue-on-error: true
