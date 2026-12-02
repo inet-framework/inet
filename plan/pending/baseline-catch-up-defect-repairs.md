@@ -425,7 +425,7 @@ No sealed file changes. No consumer outside INET changes.
   `Rfc6675FinAckedInRecovery.test`, which fails in a debug build before the repair. Baselines: none is expected to move;
   the image of the CI checks it.
   - `tcp: fix: the ACK of a lone FIN ends a SACK recovery without a failed assertion`.
-- [ ] **Step 23. R23: the congestion avoidance of `TcpCubic` for a flow that the application limits (BD-64).** RFC 9438
+- [x] **Step 23. R23: the congestion avoidance of `TcpCubic` for a flow that the application limits (BD-64).** Repaired as `41b9d79737`, with the shift of the epoch by each idle period and each hold; gate B approved on 2026-12-02 (§6.3, R23); it moves no result. RFC 9438
   section 5.8: "CUBIC does not increase the congestion window if a flow is application limited". Test: a sender that
   the application limits, in congestion avoidance, keeps cwnd. Baselines: the runs of `TcpCubic` and of `LinuxTcp`.
 - [ ] **Step 24. R24: the congestion avoidance of the Reno family and a window that the sender does not use (BD-65).**
@@ -438,7 +438,7 @@ No sealed file changes. No consumer outside INET changes.
   value of each changed default; the header of `LegacyTcp.ned` says it. Baselines: the module tests, which select it.
 - [x] **Step 27. R27: the citation of RFC 6582 (BD-68).** Landed on master on 2026-12-02 as `40c9ac6c79` through the pull request #1551 (§6.3, R26 and R27). Section 4 and step 4 of section 3.2 in place of section 6, in
   the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
-- [ ] **Step 28. R28: the first `ssthresh` sample, and each change of ssthresh (BD-69, BD-70).** What a connection records while ssthresh is the
+- [x] **Step 28. R28: the first `ssthresh` sample, and each change of ssthresh (BD-69, BD-70).** Repaired as `4cd860106b`, with the statistics `a70dcd94`; gate B approved on 2026-12-02 (§6.3, R28). What a connection records while ssthresh is the
   "infinite" initial value. Baselines: the 85 statistical tests of R16.
 - [ ] **Step 29. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
   `plan/done/`.
@@ -3128,6 +3128,11 @@ statistical tests pass at the parent with the old pin and at `f2cd347022` with t
 with the one expected error (`runs/r28-r23-gate/`); the statistical probe passes all 934 tests, with 11 expected skips
 (`evidence/runs/941d9c5159/`, 12 workers). The TCP module and protocol tests ran at the same code (`runs/r23-commit*`,
 `runs/r28-v3-preview*`).
+
+**Gate B of R23 and R28 (2026-12-02).** The maintainer approved the result of both changes and their landing in one pull
+request through the merge queue ("yes"). Master had moved to `7732f3e1a0` (workflows, scripts, a rule and a plan, no
+code and no baseline), so the measurements stay valid: R28 is `4cd860106b`, R23 is `41b9d79737`. The repair commits are
+in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 ### 6.4 The review of the direction (2026-12-01)
 
