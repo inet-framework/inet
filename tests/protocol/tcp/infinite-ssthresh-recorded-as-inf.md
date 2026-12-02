@@ -1,6 +1,6 @@
 # Each change of ssthresh is recorded, and an infinite threshold as inf: tests for "tcp: fix: each change of ssthresh is recorded, and an infinite threshold as inf"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R28, subject "tcp: fix: each change of ssthresh is recorded, and an infinite threshold as inf". The faults are BD-69 and BD-70 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md): BD-69 is the record of the infinite threshold as an integer, BD-70 is the two changes of the threshold that had no sample. It follows change R16 ([initial-window-recorded.md](initial-window-recorded.md)).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R28, subject "tcp: fix: each change of ssthresh is recorded, and an infinite threshold as inf". The faults are BD-69 and BD-70 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md): BD-69 is the record of the infinite threshold as an integer, BD-70 is the two changes of the threshold that had no sample. It follows change R16 ([initial-window-recorded.md](initial-window-recorded.md)).
 
 Included tests:
 

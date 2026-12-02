@@ -1,6 +1,6 @@
 # The threshold of TcpTahoe from FlightSize: tests for "tcp: fix: TcpTahoe takes ssthresh from FlightSize, as RFC 5681 equation (4) says"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R5, commit C12, subject "tcp: fix: TcpTahoe takes ssthresh from FlightSize, as RFC 5681 equation (4) says". The fault is BD-8 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R5, commit C12, subject "tcp: fix: TcpTahoe takes ssthresh from FlightSize, as RFC 5681 equation (4) says". The fault is BD-8 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc5681TahoeThresholdFlightSize.test](rfc/Rfc5681TahoeThresholdFlightSize.test), program `rfc5681_tahoe_threshold_flight_size`

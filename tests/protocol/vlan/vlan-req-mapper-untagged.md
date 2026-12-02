@@ -1,6 +1,6 @@
 # The untagged set with the default VLAN policy: tests for "linklayer.vlan: fix: VlanReqMapper sends a frame untagged, with no request for the tag, when its VLAN leaves untagged"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R3, commit C9, subject "linklayer.vlan: fix: VlanReqMapper sends a frame untagged, with no request for the tag, when its VLAN leaves untagged". The fault is BD-44 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R3, commit C9, subject "linklayer.vlan: fix: VlanReqMapper sends a frame untagged, with no request for the tag, when its VLAN leaves untagged". The fault is BD-44 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Ieee8021qVlanReqMapperUntaggedNoPriorityTag.test](Ieee8021qVlanReqMapperUntaggedNoPriorityTag.test), program `ieee8021q_vlan_req_mapper_untagged_no_priority_tag`

@@ -1,6 +1,6 @@
 # The ACK of a data segment of 1 byte: tests for "tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R10, commit C17, subject "tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)". The fault is BD-32 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R10, commit C17, subject "tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)". The fault is BD-32 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc9293OneByteSegmentDelayedAck.test](rfc/Rfc9293OneByteSegmentDelayedAck.test), program `rfc9293_one_byte_segment_delayed_ack`

@@ -1,6 +1,6 @@
 # The ECN-Echo at a congestion window of one segment: tests for "tcp: fix: an ECN-Echo at a window of one segment holds new data until the RTO (RFC 3168)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R8, commit C15, subject "tcp: fix: an ECN-Echo at a window of one segment holds new data until the RTO (RFC 3168)". The fault is BD-7 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R8, commit C15, subject "tcp: fix: an ECN-Echo at a window of one segment holds new data until the RTO (RFC 3168)". The fault is BD-7 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc3168EceAtOneSegmentWaitsForTimer.test](rfc/Rfc3168EceAtOneSegmentWaitsForTimer.test), program `rfc3168_ece_at_one_segment_waits_for_timer`

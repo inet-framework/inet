@@ -1,6 +1,6 @@
 # A window update is no duplicate ACK: tests for "tcp: fix: a window update is no duplicate ACK (RFC 5681 section 2)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R7, commit C14, subject "tcp: fix: a window update is no duplicate ACK (RFC 5681 section 2)". The fault is BD-4 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R7, commit C14, subject "tcp: fix: a window update is no duplicate ACK (RFC 5681 section 2)". The fault is BD-4 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc5681WindowUpdateNoDuplicateAck.test](rfc/Rfc5681WindowUpdateNoDuplicateAck.test), program `rfc5681_window_update_no_duplicate_ack`

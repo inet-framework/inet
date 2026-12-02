@@ -23,7 +23,7 @@ The plan ran from 2026-11-24 to 2026-12-02. Its 28 changes repaired or closed 33
 maintainer approved the design (gate A) and the result (gate B) of each change, and the exact values of each re-record.
 The maintainer closed the plan on 2026-12-02 ("Close the plan and create the new one. The NeumaierSum will be done by
 omnet developers and inet will be fixed only after."). The three open entries in scope and the follow-ups go to
-[baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md).
+[baseline-catch-up-defect-repairs-follow-up.md](../pending/baseline-catch-up-defect-repairs-follow-up.md).
 
 | Change | Entries | On master | Pull request | Baselines |
 | --- | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ hold for BD-19, BD-20 and BD-55, which the follow-up plan takes over with the ag
 ## 1. Problem and intended behavior
 
 The baseline catch-up of 2026-11-12 to 2026-11-23 found 51 defects (BD-n) in the commits that moved a result. The plan
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md) holds the 44 open entries, with the place, the fault, the
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) holds the 44 open entries, with the place, the fault, the
 baselines, a proposed repair and a proposed check of each. The baselines of master hold the values of the open
 defects.
 
@@ -92,7 +92,7 @@ These terms have one meaning in this plan:
   maintainer can answer, and the cause is known. A wide but mechanical edit, or a wide but mechanical re-record of
   baselines, still counts as easy.
 - **Change.** One repair of one entry, or of one group of entries that share a cause, with its own commits, its own
-  classification and its own approvals (rule 2 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2).
+  classification and its own approvals (rule 2 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §2).
   The changes have the names R1 to R19.
 
 The maintainer follows the work in the window of `omnet_ide`, while it runs (§9).
@@ -178,7 +178,7 @@ BD-28 is an 802.11 entry. It is repaired by `d69fc0eaff` (2026-11-24).
 ### 2.4 Corrections to the entries
 
 The code read of 2026-11-24 found these differences from the text of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). Step 0 writes them into that plan.
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). Step 0 writes them into that plan.
 
 - **BD-15.** A pure ACK of the SYN-ACK does not reach the algorithm: `TcpConnectionRcvSegment.cc:1858` skips
   `receivedAckForUnackedData()` in SYN_RCVD. The fault occurs only when the ACK of the SYN-ACK carries data
@@ -203,17 +203,17 @@ The code read of 2026-11-24 found these differences from the text of
 
 1. For each entry of §2.2, a test shows the fault before the repair and passes after it. If the test does not show
    the fault on the master of that day, the entry is closed with the result of the test (rule 3 of
-   [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2).
+   [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §2).
 2. Each change moves a recorded result only with a record of the reason for each group of moved values, in the
    commit that causes the move ([change-a-baseline.md](../../doc/project/guide/change-a-baseline.md)).
 3. Each commit of a protocol repair has its protocol tests and its reviewer document
    ([TR-PLAN-PROTOCOL](../../doc/project/rule/testing.md#tr-plan-protocol)).
 4. The defaults of `~Tcp` follow the RFCs. A behavior that only Linux has gets a parameter, and `~LinuxTcp` sets it
-   (rule 6 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2). After R9, R14 and R15, `~LinuxTcp`
+   (rule 6 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §2). After R9, R14 and R15, `~LinuxTcp`
    behaves as before.
 5. The gates of [run-the-gates.md](../../doc/project/guide/run-the-gates.md), "Before every push", pass for each
    change.
-6. [baseline-catch-up-defects.md](baseline-catch-up-defects.md) names the commit that repairs each entry, and it closes
+6. [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) names the commit that repairs each entry, and it closes
    BD-40.
 7. The window of `omnet_ide` shows the state of each stage and each entry, the builds and the tests that run, and the
    evidence of each approval (§9).
@@ -233,10 +233,10 @@ The assistant proposed these decisions. The maintainer approved them with the pl
 - **D3. One change at a time, with two approvals.** Each change goes through the cycle of §6.1. The maintainer
   approves its design before its code (gate A), and its result before it lands (gate B). The maintainer can approve
   the design of several prepared changes at once. Reason: rule 2 of
-  [baseline-catch-up-defects.md](baseline-catch-up-defects.md) asks for an approval of each repair, and the values of
+  [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) asks for an approval of each repair, and the values of
   a baseline need their own approval ([change-a-baseline.md](../../doc/project/guide/change-a-baseline.md) §2).
 - **D4. The order.** R1 first: it moves no result, so it checks the cycle, the tools and the view of the editor at a
-  low risk. Then the order of [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §3, from priority 1 to
+  low risk. Then the order of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §3, from priority 1 to
   priority 6, with the groups of that section. The maintainer can change the order at each gate A.
 - **D5. The detail of each commit comes at the preparation of its change.** This plan gives, for each change, the
   commit subjects, the place, the repair, the idea of the test and the expected baselines. The preparation of a change
@@ -277,7 +277,7 @@ The assistant proposed these decisions. The maintainer approved them with the pl
 | QUIC (`src/inet/transportlayer/quic`) | R13 | A result file has one vector of each name. |
 | `examples/inet/shutdownrestart` | R18 | The random values of the clients change once. |
 | Fingerprints (`tests/fingerprint/store.json`), `statistics`, `inet.opp` | each change that moves a result | Re-recorded in the commit that causes the move. |
-| [baseline-catch-up-defects.md](baseline-catch-up-defects.md) | step 0 and each gate B | The corrections of §2.4, the repair commit of each entry, BD-40 closed. |
+| [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) | step 0 and each gate B | The corrections of §2.4, the repair commit of each entry, BD-40 closed. |
 
 No sealed file changes. No consumer outside INET changes.
 
@@ -323,7 +323,7 @@ No sealed file changes. No consumer outside INET changes.
    `run_fingerprint_tests!(project; mode = "release")` in the editor.
 9. **Gate B.** Open the reviewer document, the moved values and the commits of the change in tabs. Ask the
    maintainer: "Do you approve the result of R<n>?" After the approval, mark the change done in this plan, write the
-   repair commit into [baseline-catch-up-defects.md](baseline-catch-up-defects.md), and commit both as
+   repair commit into [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), and commit both as
    `plan: change: R<n> is repaired`. The maintainer lands the change.
 
 ### 6.2 The steps
@@ -344,7 +344,7 @@ No sealed file changes. No consumer outside INET changes.
      passed in release mode, and in debug mode for the landing of R1. The statistical test of `bulktransfer` moves
      to R2, the first change that moves statistics (2026-11-24, after the maintainer asked whether the set-up was done).
   4. Write the corrections of §2.4 and the closure of BD-40 into
-     [baseline-catch-up-defects.md](baseline-catch-up-defects.md). **Done 2026-11-24** in C2, which also records BD-28
+     [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). **Done 2026-11-24** in C2, which also records BD-28
      as repaired by `d69fc0eaff`.
   5. Make the view of §9 and save its files. **Done 2026-11-24.**
   - **C1: `plan: add: repair the defects of the baseline catch-up that are new since v4.7.0 or easy, outside IEEE 802.11`.**
@@ -626,7 +626,7 @@ holds the data for ever, as in `examples/inet/bulktransfer` `inet_inet_2b` (BD-2
    is the RTO, at least 1 s in `~Tcp` and growing with the RTO. (i) The RTO, held in the range 0.1 s to 1.0 s, in
    both `~Tcp` and `~LinuxTcp`. (ii) The same in `~Tcp`, and a new parameter that keeps the RTO, set by `~LinuxTcp`,
    because Linux sends such a segment from its probe timer, whose interval is the RTO (`tcp_probe_timer()`), D7.
-   The assistant recommends (ii), by rule 6 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2.
+   The assistant recommends (ii), by rule 6 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §2.
 
 **Commits** (with the recommended answers).
 
@@ -788,7 +788,7 @@ fingerprint run.
 more things:
 
 - The two older faults of the review become the entries BD-51 (TCP_CORK) and BD-52 (a retransmission timer with
-  nothing in flight) of [baseline-catch-up-defects.md](baseline-catch-up-defects.md). Both are new since v4.7.0, so
+  nothing in flight) of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). Both are new since v4.7.0, so
   they meet the criterion of this plan, but they stay outside its scope until a revision
   ([PLR-REVISION](../../doc/project/rule/planning.md#plr-revision)) takes them.
 - The two faults of omnet-julia above are repaired in a separate change of omnet-julia: a start of a test verb opens
@@ -808,7 +808,7 @@ the folder of D10). R2 is ready to land.
 **Landing (2026-11-25).** The maintainer said: "land R2, master moved". Master had moved to `d88ae6c573` with 4
 commits of IEEE 802.11 work (BD-27 and BD-43), none in `src/inet/transportlayer/tcp`. They re-record 42 values of
 `tests/fingerprint/store.json`, move the pins of `statistics` and `media`, and change §3 and BD-27 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). The branch was rebased onto it with no conflict: C6 is
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). The branch was rebased onto it with no conflict: C6 is
 `54234c9502`, C7 `8411e13607` and C8 `4f05735a09`. `check-pull-request.sh --base origin/master` (0 violations) and
 `check-baseline-attribution.sh plan` pass on the rebased series. The debug fingerprints ran again on its head in the
 image of the CI, because the new values of IEEE 802.11 can reach TCP: 1847 runs, 1846 PASS and 1 expected ERROR, in
@@ -954,7 +954,7 @@ re-records nothing.
   fingerprints run when R3 lands.
 
 **Gate B** approved by the maintainer on 2026-11-26 ("yes"). The repair commits of BD-44 are in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). Next: the debug fingerprints of the landing in the image
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). Next: the debug fingerprints of the landing in the image
 of the CI, then the landing.
 
 **The debug fingerprints of the landing (2026-11-26).** Master had moved to `f0df1e5383` with 3 commits that change
@@ -1020,7 +1020,7 @@ landing. No recorded result moves, so R4 re-records nothing.
   not touch. `check-naming.sh` reports 24 violations and `check-interfaces.sh` 16 classes, the same as master.
 
 **Gate B** approved by the maintainer on 2026-11-26 ("the R4 commit C11 looks good to me"). The repair commit of BD-49
-is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R4 lands with R3, when the maintainer asks; the
+is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R4 lands with R3, when the maintainer asks; the
 debug fingerprints of the landing run in the image of the CI.
 
 **The debug fingerprints of the landing of R3 and R4 (2026-11-26).** In the image of the CI at `45291e4886`, whose
@@ -1203,7 +1203,7 @@ and the two release notes, as above.
     and 16 classes.
 
 **Gate B** approved by the maintainer on 2026-11-26, with the same answer. The repair commits of BD-8 and BD-39 are in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R3 to R5 (2026-11-26).** The maintainer asked for it in the same answer. R3 is C9 `5ea3dcb616` and C10
 `2138b73fc5`, and R4 is C11 `b3757616e3`, on the rebased series. The branch `topic/baseline-catch-up-defect-repairs`
@@ -1235,7 +1235,7 @@ ms, but there the ACKs with the SACK blocks waited in the interface queue of hos
 Two narrower faults remain, both already in v4.7.0: the receiver does not repeat the SACK blocks on all ACKs while it
 holds out-of-order data (RFC 2018 section 4, a SHOULD), and in a recovery an ACK with data and new SACK information runs
 neither PRR nor step C (RFC 6675 section 2, RFC 6937). The maintainer agreed on 2026-11-26 ("agreed") to close BD-35
-and to add the two faults as BD-53 and BD-54 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md), outside
+and to add the two faults as BD-53 and BD-54 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), outside
 the scope of this plan until a revision takes them. R6 makes no commit of code.
 
 #### R7: a window update is no duplicate ACK (BD-4), prepared 2026-11-26
@@ -1350,7 +1350,7 @@ release note `doc/whatsnew/fixes/tcp-window-update-no-duplicate-ack.txt`. The pr
   `check-baseline-attribution.sh plan` finds no commit that moves a result.
 
 **Gate B** approved by the maintainer on 2026-11-26 ("I approve"). The repair commit of BD-4 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R7 lands when the maintainer asks; the debug fingerprints
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R7 lands when the maintainer asks; the debug fingerprints
 of the landing run in the image of the CI.
 
 **Landing (2026-11-27).** The maintainer said: "R7 is completely accepted" and "R7 can be landed". R7 lands alone,
@@ -1486,7 +1486,7 @@ with that commit, the obligations `fingerprint statistical test whatsnew`, and t
   (`evidence/runs/4cd7c95000/` of the job copy).
 
 **Gate B** approved by the maintainer on 2026-11-27 ("yes"). The repair commit of BD-7 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R8 lands when the maintainer asks: first the branch of
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R8 lands when the maintainer asks: first the branch of
 `statistics` goes to GitHub, then the debug fingerprints of the landing run in the image of the CI.
 
 **Landing (2026-11-27).** The maintainer said: "land R8". Master had moved to `ca27c6797d` with four commits (CI
@@ -1634,7 +1634,7 @@ B asks for the approval of these exact values.
   `statistics` as `4882aeb9`, so the push replaces it with a lease.
 
 **Gate B** approved by the maintainer on 2026-11-28 ("yes, I approve R9 results"), with the re-record of the values
-above. The repair commit of BD-14 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R9 lands when the
+above. The repair commit of BD-14 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R9 lands when the
 maintainer asks: first the branch of `statistics` goes to GitHub, then the debug fingerprints of the landing run in the
 image of the CI.
 
@@ -1795,7 +1795,7 @@ sets, `runs/r10-record-a/` to `runs/r10-record-e/` of the folder of D10). The sc
   without `~tND`, have one cause. They have: the delayed ACK of a segment of 1 byte.
 
 **Gate B** approved by the maintainer on 2026-11-28 ("yes I do"). The repair commit of BD-32 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R10 lands when the maintainer asks, with R9: first the
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R10 lands when the maintainer asks, with R9: first the
 branch of `statistics` goes to GitHub, then the debug fingerprints of the landing run in the image of the CI.
 
 **Landing of R9 and R10 (2026-11-28).** The maintainer said: "wait with R11, land R9 and R10 instead". Since master
@@ -1908,7 +1908,7 @@ The statistical tests of `Ping` (215 of 4703 values), `TCP` (2546 of 4733; 432 o
 
 **Gate A (2026-11-29).** The maintainer accepted both recommendations ("I approve R18 gate A with your
 recommendations"): the mapping goes into `[General]`, and `nclients` is the new entry BD-55 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md), which a later change repairs.
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), which a later change repairs.
 
 **A later start in place of the streams?** The maintainer asked: "for R18, perhaps it would be more realistic to use a
 start time to desync?" Runs of `TCP` in the image of the CI (`runs/r18-variant.sh`, `runs/r18/compare.py` and
@@ -1952,7 +1952,7 @@ the branch `topic/baseline-catch-up-defect-repairs` of `statistics`. C18 is `632
 - `check-pull-request.sh` has the one expected violation: the `statistics` commit is not on GitHub yet.
 
 **Gate B** approved by the maintainer on 2026-11-29 ("yes"). The repair commit of BD-36 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R18 lands when the maintainer asks, through a pull
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R18 lands when the maintainer asks, through a pull
 request; its `statistics` branch goes to GitHub first.
 
 #### R13: one recorder for each QUIC signal name (BD-41), prepared 2026-11-29
@@ -2012,7 +2012,7 @@ first vector holds today; the second vector only repeated its tail.
 **Gate A (2026-11-30).** The maintainer asked for the diff ("show me the diff for R13, I always want to see the diff")
 and then approved the change with the four recommendations ("I approve this change"): `Statistics` adds the recorders
 once for each signal; the re-record takes the files that the update tool writes; the three `static` QUIC signals are
-the new entry BD-58 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md); and the duplicate rows of the
+the new entry BD-58 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md); and the duplicate rows of the
 comparison of `opp_repl` stay a note for its maintainers, here and in BD-58. From now on each gate A shows the diff of
 its preview. The commit is C21.
 
@@ -2052,7 +2052,7 @@ local clone, and the attribution plan names 1 statistical test.
 - All statistical tests (`evidence/runs/b1613b5a26/`): 934 PASS and 11 expected SKIP; nothing unexpected.
 
 **Gate B** approved by the maintainer on 2026-11-30, with the landing ("I approve R13 results and landing"). The
-repair commit of BD-41 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R13 lands through a pull
+repair commit of BD-41 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R13 lands through a pull
 request; its `statistics` branch goes to GitHub first.
 
 Lesson for a record: the update tool writes a file whose text differs, also when the statistical test passes. Restore
@@ -2105,7 +2105,7 @@ initial window; this is from the memory of the agent, as no Linux source is on t
 4. *The order and the entry.* R11 lands before R15, and the entry BD-15 gets the table above (recommended).
 
 **Gate A (2026-11-29).** The maintainer accepted the four recommendations ("all 4 is agreed"). The entry BD-15 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md) has the table. The commit is C19. A web agent read the
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) has the table. The commit is C19. A web agent read the
 Linux source (`net/ipv4/tcp_input.c` and `tcp_minisocks.c` of the master of Linux, 2026-11-29) and confirmed the
 statement of the reviewer document for a passive open without TCP Fast Open: `tcp_create_openreq_child()` sets
 `snd_una = snt_isn + 1`, so in `tcp_rcv_state_process()` for `TCP_SYN_RECV` the call `tcp_ack()` takes the path
@@ -2127,7 +2127,7 @@ marked failure), all release fingerprints give 1846 PASS and 1 expected ERROR, a
 and 11 expected SKIP. `check-pull-request.sh` finds nothing in C19.
 
 **Gate B** approved by the maintainer on 2026-11-29 ("yes"). The repair commit of BD-15 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R11 lands when the maintainer asks, before R15.
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R11 lands when the maintainer asks, before R15.
 
 #### R12: the compound queue counts the packets that enter (BD-24), prepared 2026-11-29
 
@@ -2187,7 +2187,7 @@ with a `nextGate` passes the message on. The gate `in` of each compound queue is
 `classifier`, never the one of the compound. To use `handleMessage()`, each compound NED would drop its inner
 connection from `in`, which is A2/A4 with its costs. Then the maintainer approved the three recommendations ("I approve,
 yes"): A1, the arrivals only, and the correction of §2.4 and BD-24. N1 and N2 are the new entries BD-56 and BD-57 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Commit** (with the recommended answers): **C20: `queueing: fix: a compound queue counts the packets that enter
 through its input gate`** (BD-24), `CompoundPacketQueueBase.h`, `CompoundPacketQueueBase.cc`, the two tests and the
@@ -2228,7 +2228,7 @@ went into the commit `c8f363cc0f` of the branch `topic/baseline-catch-up-defect-
   in that image too).
 
 **Gate B** approved by the maintainer on 2026-11-30 ("yes, I approve"). The repair commit of BD-24 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md). R12 lands when the maintainer asks, through a pull
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R12 lands when the maintainer asks, through a pull
 request; its `statistics` branch goes to GitHub first.
 
 **Landing of R11, R12 and R18 (2026-11-30).** The maintainer said: "land what is repaired".
@@ -2334,7 +2334,7 @@ local clone, and the attribution plan names 85 statistical tests.
 
 **Gate B** approved by the maintainer on 2026-11-30, with the landing together with R13 in the pull request #1524
 ("yes", to the question whether R16 joins that landing). The repair commit of BD-3 is in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R13 and R16 (2026-11-30).**
 
@@ -2385,7 +2385,7 @@ event moves.
 
 **Gate A (2026-11-30).** The maintainer saw the diff of the preview and approved the design with the four
 recommended answers ("I approve R17"): only the new data of step (C) and of the Limited Transmit publishes `unacked`;
-the tail loss probe is the new entry BD-59 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md), repaired
+the tail loss probe is the new entry BD-59 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), repaired
 later; both tests stay; and BD-10 gets the correction above. The commit is C23.
 
 **Commit** (with the recommended answers): `tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data`
@@ -2427,7 +2427,7 @@ from the workflows):
 - All statistical tests (`evidence/runs/40d0ead0c0/`): 934 PASS and 11 expected SKIP; nothing unexpected.
 
 **Gate B** approved by the maintainer on 2026-11-30, with the landing after the pull request #1524 ("yes, I
-approve"). The repair commit of BD-10 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md). R17 lands
+approve"). The repair commit of BD-10 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md). R17 lands
 through a pull request of its own, through the merge queue.
 
 **Landing of R17 (2026-12-01).**
@@ -2556,7 +2556,7 @@ and the clone of the worktree). C24 got the 22 fingerprint values of the update,
 
 **Gate B** of R20 and R22 approved by the maintainer on 2026-12-01, with their landing together in one pull request
 through the merge queue ("yes"). The repair commits of BD-6 and BD-62 are in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 Master moved to `6c640b178c` after the gates (two workflows of the Claude agent only), so the series was rebased and
 the gates stay valid: C24 is now `4106d3102a` and C25 is `10dd915268`.
 
@@ -2661,7 +2661,7 @@ the one expected failure; 934 statistical tests pass and 11 skip. After the land
 
 **Gate A (2026-12-01).** The maintainer saw the diff of the preview and its measurement, and approved the design with
 the five recommended answers ("I approve R21"): the class `fix`; the second retransmission is the new entry BD-63 of
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md), repaired later; one test, with RACK; BD-9 and step 21
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), repaired later; one test, with RACK; BD-9 and step 21
 get the corrections above; and the commit has no `Statistical-Baseline:` trailer, because no stored result moves.
 The commit is C26.
 
@@ -2674,7 +2674,7 @@ attribution run):
 - All statistical tests (`evidence/runs/808070c7f8/`): 934 PASS and 11 expected SKIP; nothing unexpected.
 
 **Gate B** approved by the maintainer on 2026-12-01, with the landing in the pull request #1546 together with R20 and
-R22 ("yes, I approve"). The repair commit of BD-9 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+R22 ("yes, I approve"). The repair commit of BD-9 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R20, R21 and R22 (2026-12-01).**
 
@@ -2759,7 +2759,7 @@ content; its commits are C27 (the uses) and C28 (the removal).
 **Gate B** approved by the maintainer on 2026-12-01, with the landing in a pull request of its own through the merge
 queue ("I approve it"). C27 and C28 have the content of the measured preview, so its measurement is the gate: no
 fingerprint and no statistical result moves, and the TCP module and protocol tests pass but the seven tests of the
-aliases, which go. The repair commit of BD-34 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+aliases, which go. The repair commit of BD-34 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R19 (2026-12-01).** The pull request [#1548](https://github.com/inet-framework/inet/pull/1548) failed its
 check "Fingerprint tests" twice, only because two jobs could not fetch the packages of Ubuntu from
@@ -2865,7 +2865,7 @@ is `050266afde` and C32 `3b218ce463`. `check-baselines.sh` passes.
 - The TCP module and protocol tests passed at the same tree before the re-record (386 and 396 PASS).
 
 **Gate B** approved by the maintainer on 2026-12-01 ("yes"). R14 lands together with R15, in one pull request. The
-repair commit of BD-17 is in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+repair commit of BD-17 is in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **The decision after the review: the SYN-ACK stays the default (2026-12-01).** The review of the direction (§6.4) rated
 the default of C30 "reconsider": INET 4.7 sent the plain ACK, and `e8c4285dcd` (2026-10-08) changed it to the SYN-ACK
@@ -3132,7 +3132,7 @@ the same code (`runs/r24-v2-preview*`, `runs/r25-v2-preview*`).
 **Gate B of R24 and R25 (2026-12-02).** The maintainer approved the result of both changes and their landing in one
 pull request through the merge queue ("I approve"). Master had moved to `52adbef18c` (workflows, enforcement scripts,
 rules and a plan; no code and no baseline), so the measurements stay valid: R24 is `78c7a9edee`, R25 is `7935c52bfe`.
-The repair commits are in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+The repair commits are in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R24 and R25 (2026-12-02).** The script put the pull request #1562 into the merge queue when its required
 checks passed, and the queue merged it at 19:53 UTC: R24 `3fb3df775e`, R25 `582513d358`, the plan commits, on master
@@ -3301,7 +3301,7 @@ with the one expected error (`runs/r28-r23-gate/`); the statistical probe passes
 **Gate B of R23 and R28 (2026-12-02).** The maintainer approved the result of both changes and their landing in one pull
 request through the merge queue ("yes"). Master had moved to `7732f3e1a0` (workflows, scripts, a rule and a plan, no
 code and no baseline), so the measurements stay valid: R28 is `4cd860106b`, R23 is `41b9d79737`. The repair commits are
-in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+in [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 
 **Landing of R23 and R28 (2026-12-02).** The script put the pull request #1558 into the merge queue when its required
 checks passed, and the queue merged it at 16:49 UTC: R28 `603f390519`, R23 `40bb5d810d`, the plan commits, on master
@@ -3405,7 +3405,7 @@ exist in the editor of 2026-11-24.
 | **Tasks**, in the explorer tab | Each build, test, update and attribution run as a group with a progress ring, counts and the log of each task, under "Tasks of the editor". A group gets no tab of its own (the maintainer, 2026-11-24: "you should not open each build in a new tab pane, that's too much"); only the runs of a gate open in its page | `build_simulation_project!`, `run_protocol_tests!`, `run_module_tests!`, `run_unit_tests!`, `run_fingerprint_tests!`, `update_fingerprint_test_results!`; `run_tasks!` with `ProgramTask` for `tools/prun.sh` |
 | **Moved values** | The scalars that a statistical test found different, and the differences of two result files | the page of a statistical test task (`LegacyStatisticalTaskDocument`, `LegacyScalarDifferences`), `LegacyResultComparison`, `LegacyTestLog` for the log of a run in the image |
 | **Commits** | The commits of the topic branch and of the statistics branch, each with its changed files and diffs | `GitCommitRange("…/inet-cpp-defect-repairs", "master..topic/baseline-catch-up-defect-repairs")`, `GitCommit` |
-| **Explorer "Defect repairs"**, a tab | The workflow, the table, the charts, this plan, [baseline-catch-up-defects.md](baseline-catch-up-defects.md), the two commits that repaired entries before the plan, the TCP commits since v4.7.0, the project of the worktree, the two commit ranges, and the tasks of the editor | `ExplorerSection`, `Explorer`, `open_file_document!`, `get_session_task_group_list()` |
+| **Explorer "Defect repairs"**, a tab | The workflow, the table, the charts, this plan, [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), the two commits that repaired entries before the plan, the TCP commits since v4.7.0, the project of the worktree, the two commit ranges, and the tasks of the editor | `ExplorerSection`, `Explorer`, `open_file_document!`, `get_session_task_group_list()` |
 | **The page of a gate** | At gate A the prepared entry of §6.3; at gate B the reviewer document, the moved values and the commits, each in a tab | `open_pane!`, `show_pane!` |
 
 A pivot table of the editor can draw the same charts, but it shows its field controls above each chart and no labels

@@ -1,6 +1,6 @@
 # The congestion avoidance of TcpCubic for a sender that the application limits: tests for "tcp: fix: TcpCubic grows cwnd in congestion avoidance only while the sender uses it, and its curve does not count the time of an application limit (RFC 9438 section 5.8)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R23, subject "tcp: fix: TcpCubic grows cwnd in congestion avoidance only while the sender uses it, and its curve does not count the time of an application limit (RFC 9438 section 5.8)". The fault is BD-64 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R23, subject "tcp: fix: TcpCubic grows cwnd in congestion avoidance only while the sender uses it, and its curve does not count the time of an application limit (RFC 9438 section 5.8)". The fault is BD-64 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc9438CongestionAvoidanceApplicationLimited.test](rfc/Rfc9438CongestionAvoidanceApplicationLimited.test), program `Rfc9438CongestionAvoidanceApplicationLimited`
@@ -51,7 +51,7 @@ sequenceDiagram
 
 ## Execution and evidence
 
-- Debug build, then the protocol tests of `tcp/rfc/` and `tcp/parameter/` and the module tests of TCP, before and after. The counts are in plan/pending/baseline-catch-up-defect-repairs.md, section 6.3, R23.
+- Debug build, then the protocol tests of `tcp/rfc/` and `tcp/parameter/` and the module tests of TCP, before and after. The counts are in plan/done/baseline-catch-up-defect-repairs.md, section 6.3, R23.
 - The fingerprints and the statistical tests that move, with their reasons, go into the message of the commit when the image of the CI has run them. No example of the repository selects `TcpCubic` or `LinuxTcp`, so none is expected to move.
 
 ## Coverage limits

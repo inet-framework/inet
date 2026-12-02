@@ -1,6 +1,6 @@
 # The ACK of the SYN-ACK with data: tests for "tcp: fix: the ACK of the SYN-ACK that carries data does not grow cwnd (RFC 5681)"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R11, commit C19, subject "tcp: fix: the ACK of the SYN-ACK that carries data does not grow cwnd (RFC 5681)". The fault is BD-15 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R11, commit C19, subject "tcp: fix: the ACK of the SYN-ACK that carries data does not grow cwnd (RFC 5681)". The fault is BD-15 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc5681HandshakeAckNoWindowGrowthTahoe.test](rfc/Rfc5681HandshakeAckNoWindowGrowthTahoe.test), program `Rfc5681HandshakeAckNoWindowGrowthTahoe`

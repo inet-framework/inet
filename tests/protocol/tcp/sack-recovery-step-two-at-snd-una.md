@@ -1,6 +1,6 @@
 # Step (2) of RFC 6675 at SND.UNA: tests for "tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R21, commit C26, subject "tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA". The fault is BD-9 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R21, commit C26, subject "tcp: fix: step (2) of RFC 6675 tests IsLost(HighACK + 1) at SND.UNA". The fault is BD-9 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6675RecoveryStepTwoAtSndUna.test](rfc/Rfc6675RecoveryStepTwoAtSndUna.test), program `Rfc6675RecoveryStepTwoAtSndUna` (the default loss detection, RACK)

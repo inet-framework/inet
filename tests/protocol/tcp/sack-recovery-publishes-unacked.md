@@ -1,6 +1,6 @@
 # The unacked signal in the SACK recovery: tests for "tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data"
 
-Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/pending/baseline-catch-up-defect-repairs.md), change R17, commit C23, subject "tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data". The fault is BD-10 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R17, commit C23, subject "tcp: fix: the RFC 6675 recovery publishes unacked when it sends new data". The fault is BD-10 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc6675RecoveryUnackedFollowsSends.test](rfc/Rfc6675RecoveryUnackedFollowsSends.test), program `Rfc6675RecoveryUnackedFollowsSends` (the default loss detection, RACK; reaches step (C))
