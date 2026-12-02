@@ -447,8 +447,23 @@ void Ipv6::datagramLocalOut(Packet *packet, const NetworkInterface *destIE, Ipv6
             // Otherwise the destination need not be the next hop -- it may not even be on this
             // link -- and the link layer cannot be addressed.
             MacAddress macAddress;
-            if (!requestedNextHopAddress.isUnspecified())
+            if (!requestedNextHopAddress.isUnspecified()) {
                 macAddress = nd->resolveNeighbour(requestedNextHopAddress, destIE->getInterfaceId());
+                if (macAddress.isUnspecified() && !destIE->isPointToPoint()) {
+                    // RFC 4861 Section 7.2.4: a node that has no link-layer address for its
+                    // neighbour "will first have to use Neighbor Discovery to determine" it.
+                    // Neighbour Discovery resolves the stated next hop, queues the datagram
+                    // meanwhile, and returns it through ndIn when the address is known.
+                    EV_INFO << "no link-layer address for next hop " << requestedNextHopAddress << " yet, passing datagram to Neighbour Discovery module\n";
+                    Ipv6NdControlInfo *ctrl = new Ipv6NdControlInfo();
+                    ctrl->setFromHL(true);
+                    ctrl->setNextHop(requestedNextHopAddress);
+                    ctrl->setInterfaceId(destIE->getInterfaceId());
+                    packet->cMessage::setControlInfo(ctrl);
+                    send(packet, "ndOut");
+                    return;
+                }
+            }
             if (macAddress.isUnspecified())
                 macAddress = MacAddress::BROADCAST_ADDRESS;
             fragmentPostRouting(packet, destIE, macAddress, true);

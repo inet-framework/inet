@@ -1,0 +1,3 @@
+A Neighbour Advertisement or Redirect to a neighbour without a cache entry is no longer broadcast
+
+A node that answered a unicast Neighbour Solicitation without a Source Link-Layer Address option, and had no Neighbour Cache entry for its sender, sent the solicited Neighbour Advertisement to the Ethernet broadcast address. Neighbour Unreachability Detection probes of INET leave that option out, so this happened when a node probed a neighbour from an address the neighbour had not seen. An ICMPv6 Redirect to a node without a cache entry went the same way. The node now resolves the neighbour's link-layer address first and unicasts the message, as RFC 4861 Section 7.2.4 describes. A simulation with such probes gives other results.
