@@ -428,10 +428,13 @@ No sealed file changes. No consumer outside INET changes.
 - [x] **Step 23. R23: the congestion avoidance of `TcpCubic` for a flow that the application limits (BD-64).** Landed on master on 2026-12-02 as `40bb5d810d` through the pull request #1558, with the shift of the epoch by each idle period and each hold; gate B approved on 2026-12-02 (§6.3, R23); it moves no result. RFC 9438
   section 5.8: "CUBIC does not increase the congestion window if a flow is application limited". Test: a sender that
   the application limits, in congestion avoidance, keeps cwnd. Baselines: the runs of `TcpCubic` and of `LinuxTcp`.
-- [ ] **Step 24. R24: the congestion avoidance of the Reno family and a window that the sender does not use (BD-65).**
+- [x] **Step 24. R24: the congestion avoidance of the Reno family and a window that the sender does not use (BD-65).**
+  Repaired as `5fc72713de`, with the parameter `cwndLimitedCongestionAvoidance` and the statistics `8d309a29`; gate B
+  approved on 2026-12-02 (§6.3, R24 and R25).
   The default and the parameter follow the decision of R15. Test: a sender that the receive window limits, in
   congestion avoidance, for each value. Baselines: the runs of `Tcp` with such senders.
-- [ ] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Test: the slow start
+- [x] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Repaired as
+  `064f1d2c1b`, with both parameters and the statistics `65f8800f`; gate B approved on 2026-12-02 (§6.3, R24 and R25). Test: the slow start
   of each with a sender that the application limits. Baselines: the runs of these algorithms.
 - [x] **Step 26. R26: the role of `LegacyTcp` (BD-67).** Landed on master on 2026-12-02 as `23e2f2b622` through the pull request #1551 (§6.3, R26 and R27): the maintainer
   chose the old values of the changed defaults; the header says it. It moves no result. The maintainer chooses: the defaults of INET 4.7, or the old
@@ -3070,6 +3073,11 @@ values of R24 and the 3 statistical tests of R25 pass at each parent with the ol
 one); 1846 fingerprint runs pass with the one expected error (`runs/r24-r25-gate/`); the statistical probe passes all
 934 tests, with 11 expected skips (`evidence/runs/9542567154/`, 12 workers). The TCP module and protocol tests ran at
 the same code (`runs/r24-v2-preview*`, `runs/r25-v2-preview*`).
+
+**Gate B of R24 and R25 (2026-12-02).** The maintainer approved the result of both changes and their landing in one
+pull request through the merge queue ("I approve"). Master had moved to `52adbef18c` (workflows, enforcement scripts,
+rules and a plan; no code and no baseline), so the measurements stay valid: R24 is `78c7a9edee`, R25 is `7935c52bfe`.
+The repair commits are in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
