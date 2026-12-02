@@ -84,7 +84,7 @@ The interface identifier of a node comes from its 48-bit link-layer address in t
 | [Host follows a Redirect](checks/redirect.md#host-follows-a-redirect) | `checks/redirect.md` | RFC4861-RDH-1, RDH-2, RDH-10 |
 | [Redirect to an on-link destination](checks/redirect.md#redirect-to-an-on-link-destination) | `checks/redirect.md` | RFC4861-RDM-12, RDR-5, RDH-6 |
 | [Link-local address and its Duplicate Address Detection](checks/autoconfiguration.md#link-local-address-and-its-duplicate-address-detection) | `checks/autoconfiguration.md` | RFC4862-DAD-2, DAD-6, DAD-12, DAD-13, LL-5, CONF-3, CONF-5, LL-2, CONF-4, DAD-9, RFC4861-NS-14; covers RFC4862-CONF-1 |
-| [Duplicate Address Detection of a router](checks/autoconfiguration.md#duplicate-address-detection-of-a-router) | `checks/autoconfiguration.md` | RFC4862-DAD-1, LL-1 |
+| [Duplicate Address Detection of a router](checks/autoconfiguration.md#duplicate-address-detection-of-a-router) | `checks/autoconfiguration.md` | RFC4862-DAD-1, DAD-12, LL-1 |
 | [Global address and its Duplicate Address Detection](checks/autoconfiguration.md#global-address-and-its-duplicate-address-detection) | `checks/autoconfiguration.md` | RFC4862-GLOB-1, GLOB-8, GLOB-11, RFC4861-OPT-21, RFC4862-DAD-5, GLOB-2 |
 | [Duplicate link-local address](checks/autoconfiguration.md#duplicate-link-local-address) | `checks/autoconfiguration.md` | RFC4862-DAD-25, DAD-27, DAD-29, RFC4861-AR-38, NA-14; covers RFC4862-DAD-7 |
 | [Prefix with the Autonomous flag clear](checks/autoconfiguration.md#prefix-with-the-autonomous-flag-clear) | `checks/autoconfiguration.md` | RFC4862-GLOB-5 |
