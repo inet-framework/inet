@@ -1,19 +1,43 @@
-# The environment of the INET test jobs on GitHub (step 7 of plan/pending/ci-turnaround.md): ubuntu-latest is
-# ubuntu-26.04 with clang 21, the apt packages of the workflows, the LLVM tools of the coverage mode, and a Python
-# venv with the requirements of omnetpp (omnetpp.scave) and of opp_repl. A job installs opp_repl itself, at the
-# commit of its test map (decision D9 of the opp_repl plan), which takes seconds with its requirements here.
+# The environment of the INET test jobs on GitHub, second prototype (step 7 of plan/pending/ci-turnaround.md):
+# ubuntu-26.04 with clang 21, the apt packages of the workflows, the LLVM tools of the coverage mode, the commands that
+# some module tests call (gawk, ping, killall), zstd for the caches of actions/cache, and a Python venv with the
+# requirements of omnetpp (omnetpp.scave) and of opp_repl. A job installs opp_repl itself, at the commit of its test
+# map (decision D9 of the opp_repl plan).
+#
+# The image also holds omnetpp at one commit (the build argument OMNETPP_COMMIT), configured as configure-omnetpp.sh
+# does and built in the release, debug and coverage modes, without its object files. omnetpp is at the path of the
+# runner jobs, /home/runner/work/inet/inet/omnetpp. A container job that builds INET at /home/runner/work/inet/inet/inet
+# thus gives the same compile commands as a runner job, and the ccache of master hits.
 FROM docker.io/library/ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends git wget curl ca-certificates python3 jq \
+SHELL ["/bin/bash", "-c"]
+RUN apt-get -o Acquire::Retries=10 update \
+ && apt-get -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates python3 jq \
       make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
       libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-      python3-dev python3-pip python3-venv pkg-config diffutils file \
+      python3-dev python3-pip python3-venv pkg-config diffutils file gawk iputils-ping psmisc zstd \
  && llvm=$(clang -dumpversion | cut -d. -f1) \
- && apt-get install -y --no-install-recommends libclang-rt-$llvm-dev llvm-$llvm \
+ && apt-get -o Acquire::Retries=10 install -y --no-install-recommends libclang-rt-$llvm-dev llvm-$llvm \
  && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt /tmp/omnetpp-requirements.txt
+COPY omnetpp/python/requirements.txt /tmp/omnetpp-requirements.txt
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install -q -r /tmp/omnetpp-requirements.txt \
  && /opt/venv/bin/pip install -q pyyaml \
  && rm -rf /root/.cache/pip
 ENV PATH=/opt/venv/bin:$PATH
+ARG OMNETPP_COMMIT
+LABEL org.inet-framework.omnetpp-commit=$OMNETPP_COMMIT
+COPY omnetpp /home/runner/work/inet/inet/omnetpp
+# the same steps as configure-omnetpp.sh and build-omnetpp.sh, also with ccache in the PATH, so that the configuration
+# names the same compiler; then the object files go away, because INET needs only the libraries, the headers and the
+# tools
+RUN cd /home/runner/work/inet/inet/omnetpp \
+ && echo "$OMNETPP_COMMIT" > .omnetpp-commit \
+ && export PATH=/usr/lib/ccache:$PATH CCACHE_DISABLE=1 \
+ && cp configure.user.dist configure.user \
+ && . setenv -f \
+ && ./configure WITH_LIBXML=yes WITH_QTENV=no WITH_OSG=yes WITH_OSGEARTH=no \
+ && make MODE=release -j$(nproc) utils nedxml base \
+ && make MODE=debug -j$(nproc) base \
+ && make MODE=coverage -j$(nproc) base \
+ && rm -rf out

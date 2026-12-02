@@ -1,9 +1,13 @@
 name: "Prototype: CI image"
 
-# Step 7 of plan/pending/ci-turnaround.md: measures the setup of a test job in three ways, three times each. The
-# runner as now (apt, the configuration of omnetpp, opp_nedtool, the venv and opp_repl), the runner with a shorter
-# apt list (without doxygen, graphviz and gdb), and the image of _scripts/github/ci-image, which the first job builds
-# and pushes. The workflow runs only on a push to its own branch; it builds and tests no INET code.
+# Step 7 of plan/pending/ci-turnaround.md, second prototype. It measures the setup of a debug test job up to its first
+# test, three times each, in two ways, both with the debug ccache of master:
+#   - on the runner as now: apt, the configuration of omnetpp and its tools, opp_repl, the build of omnetpp and of INET;
+#   - in the image of _scripts/github/ci-image, which the first job builds and pushes: omnetpp is already configured
+#     and built in the image at the path of the runner jobs, so the job only copies INET to that path, installs
+#     opp_repl and builds INET.
+# The last job reads the time of each step of the other jobs, also the pull of the image. The workflow runs only on a
+# push to its own branch; it runs no INET test.
 
 on:
   push:
@@ -13,9 +17,6 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE: ghcr.io/inet-framework/inet-ci:prototype
-
 jobs:
   image:
     name: Build the image
@@ -23,39 +24,50 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+      omnetpp: ${{ steps.omnetpp.outputs.commit }}
     steps:
       - uses: actions/checkout@v6
         with:
           path: inet
+      - name: Find the head of omnetpp
+        id: omnetpp
+        run: echo "commit=$(git ls-remote https://github.com/omnetpp/omnetpp.git refs/heads/omnetpp-6.x | cut -f1)" >> $GITHUB_OUTPUT
       - uses: actions/checkout@v6
         with:
           repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: omnetpp-6.x
+          path: context/omnetpp
+          ref: ${{ steps.omnetpp.outputs.commit }}
       - name: Build and push the image
+        id: build
         env:
           GH_TOKEN: ${{ github.token }}
+          OMNETPP: ${{ steps.omnetpp.outputs.commit }}
         run: |
-          cp omnetpp/python/requirements.txt inet/_scripts/github/ci-image/requirements.txt
+          image=ghcr.io/inet-framework/inet-ci:prototype2-omnetpp-${OMNETPP:0:12}
+          # the history of omnetpp is not part of the image
+          rm -rf context/omnetpp/.git
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           start=$(date +%s)
           # docker reads a Dockerfile unless -f names the file
-          docker build -f inet/_scripts/github/ci-image/Containerfile -t "$IMAGE" inet/_scripts/github/ci-image
-          echo "The build took $(( $(date +%s) - start )) s." >> $GITHUB_STEP_SUMMARY
-          docker push "$IMAGE"
-          docker image inspect "$IMAGE" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
-          docker manifest inspect "$IMAGE" | jq '[.layers[].size] | add' | xargs printf 'The pushed layers have %s bytes compressed.\n' >> $GITHUB_STEP_SUMMARY
+          docker build -f inet/_scripts/github/ci-image/Containerfile --build-arg OMNETPP_COMMIT=$OMNETPP -t "$image" context
+          echo "The build of $image took $(( $(date +%s) - start )) s." >> $GITHUB_STEP_SUMMARY
+          docker push "$image"
+          docker image inspect "$image" --format 'The image has {{.Size}} bytes uncompressed.' >> $GITHUB_STEP_SUMMARY
+          docker manifest inspect "$image" | jq '[.layers[].size] | add' | xargs printf 'The pushed layers have %s bytes compressed.\n' >> $GITHUB_STEP_SUMMARY
+          echo "image=$image" >> $GITHUB_OUTPUT
 
   measure-runner:
-    name: Setup (${{ matrix.variant }}, ${{ matrix.attempt }})
+    name: Setup (runner, ${{ matrix.attempt }})
+    needs: image
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        variant: [runner, runner-short]
         attempt: [1, 2, 3]
     env:
-      VARIANT: ${{ matrix.variant }}
+      MODE: debug
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,14 +76,21 @@ jobs:
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
-          ref: omnetpp-6.x
-      - name: Install the tools
+          ref: ${{ needs.image.outputs.omnetpp }}
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/work/ccache
+          key: native-debug-ccache-${{ github.run_id }}
+          restore-keys: native-debug-ccache
+      - name: Set up the job as now
         run: |
           start=$(date +%s)
-          packages="git wget curl ca-certificates make ccache clang lld bison flex perl libxml2-dev zlib1g-dev
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev python3 python3-venv jq"
-          [ "$VARIANT" = runner ] && packages="$packages gdb doxygen graphviz"
-          sudo apt update && sudo apt install -y --no-install-recommends $packages
+          sudo apt -o Acquire::Retries=10 update
+          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
+            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
+            python3 python3-venv jq
           apt_done=$(date +%s)
           source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
           make -C $GITHUB_WORKSPACE/omnetpp MODE=release -j $(nproc) nedxml > /dev/null
@@ -80,7 +99,12 @@ jobs:
           source $GITHUB_WORKSPACE/venv/bin/activate
           python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
           pip_done=$(date +%s)
-          echo "$VARIANT: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s" | tee -a $GITHUB_STEP_SUMMARY
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
+          omnetpp_done=$(date +%s)
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
+          inet_done=$(date +%s)
+          hits=$(ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { h += $2 } $1 == "cache_miss" { m = $2 } END { print h " hits, " m " misses" }')
+          echo "runner: apt $((apt_done - start)) s, configure and opp_nedtool $((tools_done - apt_done)) s, opp_repl $((pip_done - tools_done)) s, omnetpp $((omnetpp_done - pip_done)) s, INET $((inet_done - omnetpp_done)) s ($hits), total $((inet_done - start)) s" | tee -a $GITHUB_STEP_SUMMARY
 
   measure-container:
     name: Setup (container, ${{ matrix.attempt }})
@@ -98,26 +122,64 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/inet-framework/inet-ci:prototype
+      image: ${{ needs.image.outputs.image }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      MODE: debug
     steps:
       - uses: actions/checkout@v6
         with:
           path: inet
-      - uses: actions/checkout@v6
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: actions/cache/restore@v5
         with:
-          repository: omnetpp/omnetpp
-          path: omnetpp
-          ref: omnetpp-6.x
-      - name: Install the tools
+          path: /home/runner/work/ccache
+          key: native-debug-ccache-${{ github.run_id }}
+          restore-keys: native-debug-ccache
+      - name: Set up the job in the image
         run: |
           start=$(date +%s)
-          source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
-          make -C $GITHUB_WORKSPACE/omnetpp MODE=release -j $(nproc) nedxml > /dev/null
-          tools_done=$(date +%s)
+          # INET at the path of the runner jobs, next to the omnetpp of the image, so that the compile commands and
+          # the working directories are the same as there
+          cp -a $GITHUB_WORKSPACE/inet /home/runner/work/inet/inet/inet
+          copy_done=$(date +%s)
+          export PATH=/usr/lib/ccache:$PATH CCACHE_DIR=/home/runner/work/ccache
+          cd /home/runner/work/inet/inet/omnetpp
+          . setenv -f
           # the venv of the image has the requirements of opp_repl
           python3 -m pip install -q "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
           pip_done=$(date +%s)
-          echo "container: apt 0 s, configure and opp_nedtool $((tools_done - start)) s, opp_repl $((pip_done - tools_done)) s" | tee -a $GITHUB_STEP_SUMMARY
+          ccache --zero-stats > /dev/null
+          cd /home/runner/work/inet/inet/inet
+          . setenv -f
+          opp_featuretool enable all
+          make makefiles > /dev/null
+          make MODE=$MODE -j $(nproc)
+          inet_done=$(date +%s)
+          hits=$(ccache --print-stats | awk '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { h += $2 } $1 == "cache_miss" { m = $2 } END { print h " hits, " m " misses" }')
+          echo "container: copy of INET $((copy_done - start)) s, opp_repl $((pip_done - copy_done)) s, INET $((inet_done - pip_done)) s ($hits), total $((inet_done - start)) s" | tee -a $GITHUB_STEP_SUMMARY
+      - name: Check the commands of the module tests
+        run: |
+          # gawk, ping and killall, which 4 module tests call
+          for command in gawk ping killall; do command -v $command; done
+
+  report:
+    name: Time of each step
+    needs: [measure-runner, measure-container]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Read the steps of the jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "| Job | Step | Time |"; echo "| --- | --- | --- |"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+              .jobs[] | select(.name | startswith("Setup")) | .name as $job | .steps[]
+              | select(.started_at and .completed_at)
+              | "| \($job) | \(.name) | \((.completed_at | fromdate) - (.started_at | fromdate)) s |"'
+          } >> $GITHUB_STEP_SUMMARY
