@@ -231,8 +231,10 @@ jobs:
 
   unit-tests:
     needs: [changes, environment]
-    # No `if:` for the job (TR-REQ-REPORTS): its steps skip when the job Environment and test map selects no test, and
-    # for a group of the merge queue that changes no path that can change a result.
+    # The job runs only when the job `Environment and test map` says that it tests: for a pull request with a
+    # selected test, and for a group or a run by hand with a path that can change a result. Else it takes no
+    # runner, and the job `Unit tests` passes (step 12 of plan/pending/ci-turnaround.md).
+    if: needs.environment.outputs.build == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -244,25 +246,17 @@ jobs:
         mode: ${{ fromJSON(github.event_name == 'merge_group' && '["coverage"]' || '["debug"]') }}
       fail-fast: false
     env:
-      # the job Environment and test map decides if the tests run: on a pull request, when it selects a test; for a group
-      # of the merge queue, when it changes a path that can change a result
-      RUN_TESTS: ${{ needs.environment.outputs.build == 'true' }}
       # a pull request with a map runs the selected tests (TR-CI-SELECTION)
       USE_MAP: ${{ github.event_name == 'pull_request' && needs.environment.outputs.map == 'true' }}
       # the records of the test map: the full run of a group of the merge queue
       RECORDS: ${{ github.event_name == 'merge_group' }}
     steps:
-      - name: No test is necessary
-        if: env.RUN_TESTS != 'true'
-        run: echo "No unit test runs; the summary of the job 'Environment and test map' or 'Paths that can change a result' gives the reason. The check passes."
       - uses: actions/checkout@v6
-        if: env.RUN_TESTS == 'true'
         with:
           repository: omnetpp/omnetpp
           path: omnetpp
           ref: ${{ needs.environment.outputs.omnetpp_commit }}
       - uses: actions/checkout@v6
-        if: env.RUN_TESTS == 'true'
         with:
           path: inet
           # the selection of the run reads the changes from the map commit to the merge commit; a full run needs no
@@ -271,21 +265,18 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - uses: actions/download-artifact@v7
-        if: env.RUN_TESTS == 'true' && env.USE_MAP == 'true'
+        if: env.USE_MAP == 'true'
         with:
           name: test-map-for-selection
           path: ${{ runner.temp }}/test-map
       - run: mkdir -p /home/runner/work/ccache
-        if: env.RUN_TESTS == 'true'
       - uses: actions/cache/restore@v5
-        if: env.RUN_TESTS == 'true'
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
       - name: Run unit tests
-        if: env.RUN_TESTS == 'true'
         env:
           MODE: ${{ matrix.mode }}
           OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
@@ -345,7 +336,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v7
         # a group whose tests did not pass never lands, so its records are of no use
-        if: env.RECORDS == 'true' && env.RUN_TESTS == 'true'
+        if: env.RECORDS == 'true'
         with:
           name: test-map-records-0
           path: ${{ runner.temp }}/records
@@ -366,8 +357,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           ENVIRONMENT: ${{ needs.environment.result }}
           TESTS: ${{ needs.unit-tests.result }}
+          BUILD: ${{ needs.environment.outputs.build }}
         run: |
           echo "changes: $CHANGES, environment: $ENVIRONMENT, unit-tests: $TESTS"
+          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # passes when the job environment that it needs passed and says that no test runs
+          if [ "$TESTS" = skipped ] && [ "$BUILD" != true ]; then
+            TESTS=success
+          fi
           if [ "$CHANGES" != success ] || [ "$ENVIRONMENT" != success ] || [ "$TESTS" != success ]; then
             echo "A job of the unit tests did not pass: changes $CHANGES, environment $ENVIRONMENT, unit-tests $TESTS." >> $GITHUB_STEP_SUMMARY
             exit 1
