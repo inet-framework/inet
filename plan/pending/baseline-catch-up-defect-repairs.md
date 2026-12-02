@@ -3027,6 +3027,37 @@ statistical test compares with `DataFrame.equals`, which takes `inf` and `nan` a
 new preview in the worktree `inet-cpp-r28` (report `runs/r28-v2/prepare-report.md`); the exit of HyStart stays out
 of R28, as the proposed entry BD-70.
 
+**The new design (preview `9fb23f26a4`, 2026-12-02).** `TcpConnection::emitSsthresh(uint32_t)` makes every sample of
+`ssthresh`: it emits a `double`, and 0xFFFFFFFF becomes `+inf`. The establishment of the four algorithms, the timeout,
+the TLP, the ECN-Echo, `Rfc5681Recovery`, `Rfc6675Recovery` (the entry and the undo), `TcpTahoe`, `TcpWestwood`,
+`TcpVegas` and `DcTcp` call it; no other emit of the signal is left. Six protocol tests,
+`Rfc5681InfiniteSsthreshRecordedAsInf` for the four algorithms, `...FirstLoss` and `...OnUndo` (with
+`lossUndoEnabled`), fail before ("the value is 4.29497e+09, and it must be equal to inf") and pass after. A reviewer
+document `infinite-ssthresh-recorded-as-inf.md`, a release note, and the correction of the note of R16.
+
+- In the image of the CI (`runs/r28-v2-preview*`, `evidence/runs/9fb23f26a4/`): no fingerprint moves (1846 pass and the
+  one expected error); 386 TCP module tests and 404 TCP protocol tests pass, with the one expected failure; the same
+  85 statistical tests as R16 move. They end as ERROR, not FAIL: the comparison of `opp_repl` gives the error `NaN`
+  to a row that goes to `inf` (`symmetric_relative_error()` computes inf/inf), and `idxmax()` of pandas 3 raises
+  "Encountered all NA values" when each changed row of a test has the error `NaN`. After the re-record, the stored and
+  the current files are equal (`DataFrame.equals` takes `inf` and `nan` as equal), so the tests pass, and the
+  attribution check, whose runs must all pass, does not meet the fault. The comparison also counts a value that is
+  `nan` (the stddev of a vector with an `inf` sample) as a missing row. Both are faults of `opp_repl`, not of INET.
+- Two changes of ssthresh have no sample: the exit of HyStart (`TcpCubic.cc:367`; `hystartEnabled` is off by default)
+  sets it to cwnd; and `TcpWestwood::processRexmitTimer()` raises it to 2*SMSS (`TcpWestwood.cc:115`) after
+  `recalculateSlowStartThreshold()` recorded the lower value, so the record shows a value that the connection never
+  used.
+
+**Design questions for gate A.** (1) One helper that records each sample as a `double` and 0xFFFFFFFF as `inf`
+(recommended). (2) The two changes with no sample: (a) R28 records both, so that each change of ssthresh has its
+sample and BD-70 joins R28 (recommended); or (b) the separate entry BD-70, repaired later. (3) The six tests
+(recommended). (4) The reviewer document, the release note and the correction of the note of R16 (recommended).
+(5) The re-record of the 85 files, after the approval of the exact values (recommended). (6) The faults of `opp_repl`
+become a separate change of `opp_repl`, after this plan (recommended).
+
+**Commit** (with the recommended answers): `tcp: fix: each change of ssthresh is recorded, and an infinite threshold as
+inf` (BD-69).
+
 ### 6.4 The review of the direction (2026-12-01)
 
 The maintainer asked whether each change of this plan goes in the right direction: the strict text of the RFC, its
