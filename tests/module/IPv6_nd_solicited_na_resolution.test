@@ -1,0 +1,108 @@
+%description:
+Tests that a node answering a unicast Neighbour Solicitation that carries no
+Source Link-Layer Address option first resolves the soliciting node's
+link-layer address, and then unicasts the solicited Neighbour Advertisement
+to it, instead of sending it to the Ethernet broadcast address
+(FF-FF-FF-FF-FF-FF).
+
+RFC 4861 Section 7.2.4: Because unicast Neighbor Solicitations are not
+required to include a Source Link-Layer Address, it is possible that a node
+sending a solicited Neighbor Advertisement does not have a corresponding
+link-layer address for its neighbor in its Neighbor Cache. In such
+situations, a node will first have to use Neighbor Discovery to determine
+the link-layer address of its neighbor (i.e., send out a multicast Neighbor
+Solicitation).
+
+Topology: a router and three hosts on one switched Ethernet link. H1 sends
+UDP to H2 from 5s on, before H2 has configured its global address, so
+H2(ipv6) is H2's link-local address and H1 sends its first datagram through
+R1. Neighbour Unreachability Detection later probes R1 with a unicast
+Neighbour Solicitation from H1's global address aaaa:1:65:0:8aa:ff:fe00:6.
+Neighbour Discovery leaves the Source Link-Layer Address option out of that
+probe, and R1 has no Neighbour Cache entry for that address.
+
+The test requires that R1 sends a Neighbour Solicitation for H1's global
+address to its solicited-node multicast address, that R1 addresses the
+Neighbour Advertisement to H1 to H1's Ethernet address (0A-AA-00-00-00-06),
+and that no frame goes to the broadcast address. R1 drops H1's first
+datagram, because a router does not forward a datagram to a link-local
+destination, so H2 receives 114 of the 115 datagrams.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.networklayer.configurator.ipv6.Ipv6FlatNetworkConfigurator;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.ipv6.Router6;
+import inet.node.ipv6.StandardHost6;
+import ned.DatarateChannel;
+
+network NdSolicitedNaResolutionTestNetwork
+{
+    types:
+        channel ethline extends DatarateChannel
+        {
+            delay = 0.1us;
+            datarate = 10Mbps;
+        }
+    submodules:
+        configurator: Ipv6FlatNetworkConfigurator;
+        switch1: EthernetSwitch;
+        R1: Router6;
+        H1: StandardHost6;
+        H2: StandardHost6;
+        H3: StandardHost6;
+    connections:
+        H1.ethg++ <--> ethline <--> switch1.ethg++;
+        H2.ethg++ <--> ethline <--> switch1.ethg++;
+        H3.ethg++ <--> ethline <--> switch1.ethg++;
+        R1.ethg++ <--> ethline <--> switch1.ethg++;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = ../../../../src
+network = NdSolicitedNaResolutionTestNetwork
+sim-time-limit = 120s
+cpu-time-limit = 60s
+cmdenv-express-mode = false
+cmdenv-log-prefix = "%C: "
+
+# Ethernet NIC configuration
+**.eth[*].queue.typename = "EthernetQosQueue"
+**.eth[*].queue.dataQueue.typename = "DropTailQueue"
+**.eth[*].queue.dataQueue.packetCapacity = 10
+
+# H1 sends UDP to H2 on the same link, so address resolution has to run
+*.H1.numApps = 1
+*.H1.app[0].typename = "UdpBasicApp"
+*.H1.app[0].destAddresses = "H2(ipv6)"
+*.H1.app[0].destPort = 5000
+*.H1.app[0].messageLength = 100B
+*.H1.app[0].sendInterval = 1s
+*.H1.app[0].startTime = 5s
+
+*.H2.numApps = 1
+*.H2.app[0].typename = "UdpSink"
+*.H2.app[0].localPort = 5000
+
+%#--------------------------------------------------------------------------------------------------------------
+%subst: /omnetpp:://
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+received 114 packets
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: stdout
+^\(EthernetFrameClassifier\)NdSolicitedNaResolutionTestNetwork\.R1\.eth\[0\]\.queue\.classifier: Classifying packet, packet = \(Packet\)NeighbourSolicitation \([0-9]+ B\) \[EthernetMacHeader, dest = 33-33-FF-00-00-06,[^\n]*targetAddress = aaaa:1:65:0:8aa:ff:fe00:6,
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: stdout
+^\(EthernetFrameClassifier\)NdSolicitedNaResolutionTestNetwork\.R1\.eth\[0\]\.queue\.classifier: Classifying packet, packet = \(Packet\)NeighbourAdvertisement \([0-9]+ B\) \[EthernetMacHeader, dest = 0A-AA-00-00-00-06,[^\n]*destinationAddress = aaaa:1:65:0:8aa:ff:fe00:6,
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+dest = FF-FF-FF-FF-FF-FF
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

@@ -4,12 +4,11 @@ Tests ICMPv6 Redirect sending and processing (RFC 4861 Section 8).
 Topology: H1 and two routers (R1, R2) on the same link (switch1).
 A server (srv) is on a separate link behind R2.
 
-The flat network configurator creates inter-router routes. Because both
-R1 and R2 are on the same switch, some of these routes result in a
-router forwarding a packet back out on the same interface it arrived on
-(e.g. R2 routes packets for R1's prefix via R1 on switch1, and R1 routes
-packets for R2's prefix via R2 on switch1). This triggers ICMPv6
-Redirect messages telling the other router to send directly.
+Only R1 sends Router Advertisements on switch1, so R1 is H1's only
+default router. H1 sends UDP to srv through R1, and R1 forwards it back
+out on switch1 to R2. Because the datagram leaves on the interface it
+arrived on, and its source H1 is a neighbour, R1 sends H1 an ICMPv6
+Redirect naming R2 as the better first hop for srv.
 
 We verify that: (1) a Redirect is sent, (2) a Redirect is received and
 processed, (3) UDP traffic from H1 reaches srv, and (4) no undisposed
@@ -64,6 +63,9 @@ cmdenv-log-prefix = "%C: "
 **.H1.app[0].startTime = 10s
 **.H1.app[0].stopTime = 15s
 **.H1.app[0].sendInterval = 2s
+
+# only R1 advertises on switch1, so it is H1's only default router
+**.R2.routes = xml("<routingTable><local node='R2'><interface name='eth0' AdvSendAdvertisements='off'/></local></routingTable>")
 
 **.srv.numApps = 1
 **.srv.app[0].typename = "UdpSink"

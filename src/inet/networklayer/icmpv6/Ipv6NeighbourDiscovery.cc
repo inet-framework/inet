@@ -2168,12 +2168,9 @@ void Ipv6NeighbourDiscovery::sendSolicitedNa(Packet *packet, const Ipv6Neighbour
        situations, a node will first have to use Neighbor Discovery to
        determine the link-layer address of its neighbor (i.e, send out a
        multicast Neighbor Solicitation).*/
-    // TODO if above mentioned happens, can addr resolution be performed for ND messages?
-    // if no link-layer addr exists for unicast addr when sending solicited NA, we should
-    // add the NA to the list of queued packets. What if we have a list of queued
-    // packets for different unicast solicitations? each time addr resolution is
-    // done we should check the destinations of the list of queued packets and send
-    // off the respective ones.
+    // sendPacketToIpv6Module() states the destination as the next hop, so the Ipv6
+    // module passes the advertisement back here for address resolution when the
+    // Neighbour Cache has no link-layer address for it (Ipv6::datagramLocalOut()).
     Ipv6Address myIPv6Addr = ie->getProtocolData<Ipv6InterfaceData>()->getPreferredAddress();
 
     auto naPacket = new Packet("NeighbourAdvertisement");
