@@ -1,0 +1,133 @@
+# Implementation plan: the follow-up of the defect repairs of the baseline catch-up
+
+Checkout and revision: `/home/projectured/workspace/inet-cpp-defect-repairs`, branch
+`topic/baseline-catch-up-defect-repairs`, on master `ecac4a6649` (2026-12-02). The facts of §2 were read there.
+
+Plan revision: 2026-12-02, first text. Approval: not yet approved; the questions of §8 wait for the maintainer.
+
+On 2026-12-02 the maintainer closed the plan
+[baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
+plan and create the new one. The NeumaierSum will be done by omnet developers and inet will be fixed only after."
+
+## 1. Problem and intended behavior
+
+The closed plan repaired or closed 33 of its 36 entries in scope. Three entries in scope had no change, and the plan
+found two faults outside INET that move or hide INET results:
+
+1. **BD-19 and BD-20.** `~Tcp` counts the bytes in flight as Linux does, with no parameter: without SACK always, and
+   with SACK also outside a recovery. They left change R9 of the closed plan at its gate A, because the guard of BD-14
+   did not remove them; each needs an analysis before a design. Intended: `~Tcp` counts the bytes in flight as the
+   RFCs do, and a parameter selects the count of Linux, which `~LinuxTcp` sets (rule 6 of
+   [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2).
+2. **BD-55.** The four `TelnetApp` clients of `examples/inet/nclients` and `examples/ipv6/nclients` draw from one random
+   stream, so a small change of timing moves the values of every client. Intended: one stream for each client
+   application, as R18 did for `shutdownrestart` (BD-36).
+3. **The sum of an infinite value in OMNeT++.** `NeumaierSum` (`src/common/statsum_t.h` of OMNeT++) computes `inf - inf`
+   in its compensation term, so the sum, the mean and the stddev of a vector with an `inf` sample are `nan`, where they
+   must be `inf` (sum, mean) and `nan` (stddev). The OMNeT++ developers repair it. Intended for INET: after the CI of
+   INET runs the repaired OMNeT++, the stored baselines hold the values that it gives.
+4. **The comparison of `opp_repl`.** Its statistical comparison gives the error `NaN` to a row that goes to `inf`
+   (`symmetric_relative_error()`), raises "Encountered all NA values" in `idxmax()` of pandas 3 when each changed row of
+   a test has the error `NaN`, so the test ends as ERROR and not FAIL, and counts a `nan` value as a missing row.
+   Intended: such a row is a FAIL with its values, and a `nan` that stays `nan` is equal.
+
+## 2. Current state and evidence
+
+- **BD-19.** `TcpClassicAlgorithmBase::getBytesInFlight()` (`TcpClassicAlgorithmBase.h:117`) counts an inferred SACK
+  for each duplicate ACK and the lost marks, always; the room to send is `cwnd - bytesInFlight`
+  (`TcpConnectionUtil.cc:2033-2034`). The room equals the room of RFC 5681 except after a timeout, where the lost marks
+  keep it smaller. From `5414ba0b34` (step 16 of the catch-up). Baselines named in
+  [baseline-catch-up-defects.md](baseline-catch-up-defects.md), BD-19: `arptest2`, `bulktransfer` `inet__inet` and
+  `inet_inet_2a`, `tcp_ppp_reconnect`, `tcpthroughput` `Delay-100ms-advWin64K`, `tcpwindowscale` `WS_enabled`.
+- **BD-20.** With SACK, the count is the outstanding bytes less the SACKed and lost bytes, plus the retransmitted
+  bytes, always. RFC 6675 defines its pipe for the recovery, and its step (3) of section 5, Limited Transmit before the
+  recovery, also sends by the pipe; so "only in the recovery" is not exact, and the analysis must say what the RFC asks
+  outside a recovery. From `958dee5cf3` (step 21). Baseline: `bulktransfer` `inet_inet_2b`.
+- **Changes since the entries were written.** R9 (the guard of BD-14), R14, R15, R23, R24 and R25 of the closed plan
+  changed the code around these counts; the entries must be checked again on the master of that day.
+- **BD-55.** `examples/inet/nclients/omnetpp.ini:46` and `examples/ipv6/nclients/omnetpp.ini:20` set the clients to
+  `TelnetApp`, with no mapping of random streams. R10 of the closed plan showed the fault: its change of the delayed ACK
+  moved the application data of 3 of the 8 clients of `inet__lwip` and `lwip__inet`. The repair of BD-36,
+  `dfc4f042f4`, is the pattern.
+- **The sum in OMNeT++.** In the image of the CI, a vector file with the one sample `inf` gives `sum nan` and `max inf`
+  (`runs/r28-update-measure/inf-experiment/` of the evidence folder of the closed plan). The stored baselines hold this
+  fault in the 2663 connections of R28 (`ssthresh:vector:sum` and `mean` are `nan`) and in 18 other rows `vector:sum nan`
+  of 17 files, such as `incomingDataRate` of `tutorials/wireless` `Wireless11`.
+- **The comparison of `opp_repl`.** `opp_repl/common/util.py` (`symmetric_relative_error()`,
+  `unbounded_relative_error()`) and `opp_repl/test/statistical.py:120` (`idxmax()`), with pandas 3.1.1 in the image of
+  the CI. A re-record is not affected: the update compares with `DataFrame.equals`, which takes `inf` and `nan` as equal.
+
+## 3. Scope
+
+In scope: the changes F1 (BD-55), F2 (BD-19 and BD-20), F3 (the re-record after the repair of OMNeT++) and F4 (the
+comparison of `opp_repl`, in the repository of `opp_repl`). Out of scope: the repair of `NeumaierSum`, which the OMNeT++
+developers make; the entries that the closed plan left out (IEEE 802.11, and the entries that are neither new since
+v4.7.0 nor easy).
+
+## 4. Acceptance criteria
+
+1. For BD-19, BD-20 and BD-55, a test shows the fault before the repair and passes after it, or the entry is closed with
+   the result of the test.
+2. Each change moves a recorded result only with a record of the reason for each group of moved values, in the commit
+   that causes the move, and the maintainer approves the exact values before each re-record.
+3. The defaults of `~Tcp` follow the RFCs; a behavior that only Linux has gets a parameter, and `~LinuxTcp` sets it.
+   `~LegacyTcp` keeps the old value of each changed default (its role, decided at R26 of the closed plan).
+4. F3 starts only after the CI of INET runs an OMNeT++ with the repaired `NeumaierSum`, and it re-records only the rows
+   that the repair moves.
+5. The gates of the closed plan (§6.1 of [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md))
+   pass for each change, and each change lands through the merge queue.
+6. [baseline-catch-up-defects.md](baseline-catch-up-defects.md) names the commit that repairs or closes each entry.
+7. The window of `omnet_ide` shows the state of each change and each entry, as for the closed plan.
+
+## 5. Proposed design
+
+- **F1 (BD-55).** A mapping of one random stream for each client application in `[General]` of both ini files, as
+  `dfc4f042f4` did; the image of the CI measures what moves, and the maintainer approves the re-record.
+- **F2 (BD-19, BD-20).** First an analysis, in a report to the maintainer: what each RFC asks for the bytes in flight
+  without SACK and with SACK outside a recovery, what Linux does, what `~Tcp` does on the master of that day, and which
+  stored runs move with each option. Then gate A with the design: the count of the RFC as the default of `~Tcp`, a
+  parameter for the count of Linux, `~LinuxTcp` sets it, and `~LegacyTcp` keeps the old value. One change or two is a
+  question of gate A.
+- **F3.** No work in INET until the OMNeT++ developers repair `NeumaierSum` and the CI of INET runs that OMNeT++. Then a
+  measurement in the image of the CI finds every row that moves (expected: `nan` to `inf` in the sum and the mean of
+  the vectors with an `inf` sample; the stddev stays `nan`), the maintainer approves the values, and one commit
+  re-records them.
+- **F4.** A change of `opp_repl` in its own repository, by its rules: a row that goes to or from `inf` is a FAIL with
+  its values and an infinite error, `idxmax()` has no row with an error `NaN` to choose from, and two `nan` values are
+  equal, not a missing row. Its tests: a stored and a current file with `inf` and `nan` rows.
+
+## 6. Steps
+
+The cycle of a change is the one of §6.1 of
+[baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md): re-check, show the fault, prepare,
+gate A, repair, results, document, gates, gate B, landing through the merge queue.
+
+- [ ] **Step 0. Set up.** A worktree and a branch for this plan, on the master of that day; the entries BD-19, BD-20
+  and BD-55 checked again there; the view of the editor (§9).
+- [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).**
+- [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A.
+- [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
+- [ ] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`).
+- [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** It waits for the OMNeT++ developers.
+- [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
+
+## 7. Verification
+
+The image of the CI (Ubuntu 26.04, clang 21) measures the fingerprints, the module and protocol tests of TCP, and the
+statistical tests of each change, as in the closed plan; the attribution run proves each re-record. A statistical probe
+runs with 12 workers, because the full probe stopped three times at about 20 GB on 2026-12-02.
+
+## 8. Risks, assumptions and questions for the approval
+
+1. *The order.* F1 first (easy), then the analysis of F2, then F4; F3 when OMNeT++ is ready (recommended).
+2. *F3 and the close.* The plan stays open until F3 is done, or it closes after Step 4 and F3 becomes a step of a later
+   plan when the repair of OMNeT++ is ready (recommended: stay open, because the maintainer tied F3 to this follow-up).
+3. *F4 in this plan.* F4 changes another repository; this plan names it so that the work is not lost, and its gates are
+   those of `opp_repl` (recommended); or F4 leaves this plan.
+4. *Risk.* BD-19 and BD-20 can move many stored results, because the count of the bytes in flight sets the room to
+   send of every connection; the analysis measures it before any design.
+
+## 9. The live view in the editor
+
+The tabs of the closed plan stay ("Workflow", "Defects", "Progress", "Defect repairs"); the workflow gets one step for
+each change F1 to F4 and one for the close, and the table of the defects keeps the states of BD-19, BD-20 and BD-55.
