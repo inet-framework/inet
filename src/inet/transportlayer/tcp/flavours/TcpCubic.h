@@ -63,6 +63,9 @@ class INET_API TcpCubic : public TcpClassicAlgorithmBase
     /** Grows cwnd by the segments this ACK acknowledged, while cwnd-limited. */
     virtual void slowStart(uint32_t segmentsAcked);
 
+    /** Moves the start of the epoch forward by a period that t must not include, to at most now. */
+    virtual void shiftEpochStart(const simtime_t& period);
+
     /** Grows cwnd along the cubic curve, one SMSS per cubic_cnt segments acked. */
     virtual void congestionAvoidance(uint32_t segmentsAcked);
 
@@ -98,6 +101,16 @@ class INET_API TcpCubic : public TcpClassicAlgorithmBase
 
     virtual void processRexmitTimer(TcpEventCode& event) override;
     virtual void receivedAckForUnackedData(uint32_t firstSeqAcked) override;
+
+    /**
+     * Linux bictcp_cwnd_event(CA_EVENT_TX_START): data that is sent with nothing in
+     * flight ends an idle period, which is not part of the time t of the curve (RFC 9438
+     * section 5.8), so the epoch start moves forward by that period.
+     */
+    virtual void dataSent(uint32_t fromseq) override;
+
+    /** Remembers snd_max for the test of dataSent(). */
+    virtual void segmentRetransmitted(uint32_t fromseq, uint32_t toseq) override;
 
     /** TcpCubic selects RFC 6675 SACK recovery when the connection negotiated SACK. */
     virtual bool supportsSackRecovery() const override { return true; }

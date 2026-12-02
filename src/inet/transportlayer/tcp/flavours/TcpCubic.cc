@@ -97,6 +97,7 @@ void TcpCubic::cubicReset()
     state->cubic_cnt = 0;
     state->cubic_last_cwnd = 0;
     state->cubic_last_time = -1;
+    state->cubic_hold_start = -1;
     state->cubic_ack_cnt = 0;
     state->cubic_tcp_cwnd = 0;
     state->hystart_found = false;
@@ -164,7 +165,7 @@ void TcpCubic::slowStart(uint32_t segmentsAcked)
     // it has never used (RFC 9438 section 5.8: CUBIC does not increase its window
     // for a flow that is application limited). So the gate does not depend on
     // cwndLimitedSlowStart.
-    if (state->snd_effmss == 0 || (state->snd_cwnd / state->snd_effmss) < 2 * state->maxPacketsOut) {
+    if (conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
         state->snd_cwnd += segmentsAcked * state->snd_effmss;
         conn->emit(cwndSignal, state->snd_cwnd);
     }
@@ -174,6 +175,23 @@ void TcpCubic::slowStart(uint32_t segmentsAcked)
 
 void TcpCubic::congestionAvoidance(uint32_t segmentsAcked)
 {
+    // The same gate in congestion avoidance (RFC 9438 section 5.8, Linux
+    // cubictcp_cong_avoid()), before the curve and its counters take the ACK.
+    // The time of the hold, from the first ACK that the gate stops to the first that
+    // it passes, is not part of t (section 4.2: "MUST NOT include periods during which
+    // cwnd has not been updated due to application-limited behavior"), so the epoch
+    // start moves forward by it when the hold ends.
+    if (!conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
+        if (state->cubic_epoch_start != -1 && state->cubic_hold_start == -1)
+            state->cubic_hold_start = simTime();
+        EV_INFO << "Congestion avoidance: not cwnd-limited, cwnd=" << state->snd_cwnd << "\n";
+        return;
+    }
+    if (state->cubic_hold_start != -1) {
+        shiftEpochStart(simTime() - state->cubic_hold_start);
+        state->cubic_hold_start = -1;
+    }
+
     uint32_t cnt = cubicUpdate(segmentsAcked);
 
     // Linux tcp_cong_avoid_ai. Credit accumulated while cnt was larger is spent
@@ -198,6 +216,41 @@ void TcpCubic::congestionAvoidance(uint32_t segmentsAcked)
     else
         EV_INFO << "Congestion avoidance: " << state->cubic_cwnd_cnt << " of " << cnt
                 << " segments acked towards the next increment\n";
+}
+
+void TcpCubic::shiftEpochStart(const simtime_t& period)
+{
+    // Not later than now: t never gets negative (Linux bictcp_cwnd_event()).
+    if (state->cubic_epoch_start != -1 && period > SIMTIME_ZERO)
+        state->cubic_epoch_start = std::min(state->cubic_epoch_start + period, simTime());
+}
+
+void TcpCubic::dataSent(uint32_t fromseq)
+{
+    // Linux calls bictcp_cwnd_event(CA_EVENT_TX_START) from tcp_event_data_sent() when no
+    // packet is in flight, before it sets lsndtime. This is called after the send and
+    // before TcpAlgorithmBase::dataSent() sets time_last_data_sent. Nothing was in flight
+    // when snd_una has reached the highest sequence number of the earlier sends: the test
+    // is not fromseq == snd_una, because the go-back-N send after a timeout starts at
+    // snd_una while older data is still in flight. cubic_sent_max is never above the true
+    // snd_max, so if snd_max moves without a call, the test fails and no shift happens.
+    if (state->cubic_epoch_start != -1 && state->snd_una == state->cubic_sent_max) {
+        simtime_t start = state->time_last_data_sent;
+        if (state->cubic_hold_start != -1) {
+            // A hold that runs into the idle period counts once: the hold goes on from now.
+            start = std::min(start, state->cubic_hold_start);
+            state->cubic_hold_start = simTime();
+        }
+        shiftEpochStart(simTime() - start);
+    }
+    state->cubic_sent_max = state->snd_max;
+    TcpClassicAlgorithmBase::dataSent(fromseq);
+}
+
+void TcpCubic::segmentRetransmitted(uint32_t fromseq, uint32_t toseq)
+{
+    state->cubic_sent_max = state->snd_max;
+    TcpClassicAlgorithmBase::segmentRetransmitted(fromseq, toseq);
 }
 
 uint32_t TcpCubic::cubicUpdate(uint32_t segmentsAcked)
@@ -393,7 +446,8 @@ uint32_t TcpCubic::calculateSsthresh(uint32_t bytesInFlight)
     else
         state->cubic_last_max_cwnd = segCwnd;
 
-    state->cubic_epoch_start = -1; // the epoch ends with the reduction
+    state->cubic_epoch_start = -1; // the epoch ends with the reduction, and a hold in it
+    state->cubic_hold_start = -1;
     state->cubic_last_time = -1; // every window reduction forces a cnt recomputation
 
     return std::max(static_cast<uint32_t>(segCwnd * state->cubic_beta), 2u) * state->snd_effmss;

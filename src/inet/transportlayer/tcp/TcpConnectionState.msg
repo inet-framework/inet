@@ -332,7 +332,7 @@ struct TcpStateVariables
     uint32_t mtupProbeBytes = 0;            // the payload of the probe that sendSegment() makes now, beyond snd_mss
     uint32_t pathMtu = 0;                   // the MTU of the route, the ceiling of a success of the search (Linux icsk_pmtu_cookie)
     // declared here for the code above that already uses it:
-    uint32_t maxPacketsOut = 0;    // peak segments in flight in the current window of data (Linux max_packets_out); drives the cwnd-limited slow-start gate of TcpCubic and, with cwndLimitedSlowStart, of Rfc5681CongestionControl
+    uint32_t maxPacketsOut = 0;    // peak segments in flight in the current window of data (Linux max_packets_out); read by TcpConnection::isCwndLimited(), the cwnd-limited check of TcpCubic and, with cwndLimitedSlowStart, of Rfc5681CongestionControl
     uint32_t cwndUsageSeq = 0;     // snd_nxt when the current window of data started (Linux cwnd_usage_seq)
     uint32_t snd_effmss = 0;        // effective sender maximum segment size without TCP/IP header options
     bool accEcnNegotiated = false; // set once 3WHS negotiation determines this connection uses AccECN, not classic ECN or no-ECN

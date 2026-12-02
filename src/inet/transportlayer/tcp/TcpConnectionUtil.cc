@@ -3767,6 +3767,18 @@ void TcpConnection::emitSsthresh(uint32_t ssthresh)
     emit(ssthreshSignal, ssthresh == 0xFFFFFFFF ? std::numeric_limits<double>::infinity() : (double)ssthresh);
 }
 
+bool TcpConnection::isCwndLimited(uint32_t cwnd, uint32_t ssthresh) const
+{
+    if (state->snd_effmss == 0)
+        return true;
+    uint32_t cwndSegments = cwnd / state->snd_effmss;
+    // Slow start: the window may be up to twice the peak in flight, so it can double
+    // each round trip. Congestion avoidance: the peak in flight must reach the window.
+    if (cwnd < ssthresh)
+        return cwndSegments < 2 * state->maxPacketsOut;
+    return cwndSegments <= state->maxPacketsOut;
+}
+
 bool TcpConnection::updateWndInfo(const Ptr<const TcpHeader>& tcpHeader, bool doAlways)
 {
     uint32_t true_window = tcpHeader->getWindow();

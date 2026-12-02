@@ -611,6 +611,14 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual void emitSsthresh(uint32_t ssthresh);
 
+    /**
+     * Linux tcp_is_cwnd_limited(): the sender uses the congestion window, so the window may
+     * grow (RFC 7661 section 4.4; RFC 9438 section 5.8). In slow start (cwnd < ssthresh),
+     * cwnd counts as used while it is below twice the peak segments in flight of the current
+     * window of data; in congestion avoidance, while that peak reaches cwnd.
+     */
+    virtual bool isCwndLimited(uint32_t cwnd, uint32_t ssthresh) const;
+
     /** Utility: update window information (snd_wnd, snd_wl1, snd_wl2); true if it is a window update (duplicateAckWindowRule) */
     virtual bool updateWndInfo(const Ptr<const TcpHeader>& tcpHeader, bool doAlways = false);
 

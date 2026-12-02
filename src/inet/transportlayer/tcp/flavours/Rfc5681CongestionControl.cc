@@ -56,7 +56,7 @@ void Rfc5681CongestionControl::slowStart(uint32_t numBytesAcked)
     // of data. An application-limited flow that does not fill cwnd does not grow it.
     // RFC 5681 has no such limit. RFC 7661 (Experimental) forbids the growth only in its
     // non-validated phase, when less than half of cwnd is in use (section 4.4).
-    if (state->cwndLimitedSlowStart && state->snd_effmss > 0 && state->snd_cwnd / state->snd_effmss >= 2 * state->maxPacketsOut) {
+    if (state->cwndLimitedSlowStart && !conn->isCwndLimited(state->snd_cwnd, state->ssthresh)) {
         EV_DETAIL << "Not growing cwnd in slow start: not cwnd-limited\n";
         return;
     }

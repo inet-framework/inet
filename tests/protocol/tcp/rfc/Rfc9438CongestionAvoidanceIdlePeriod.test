@@ -1,0 +1,96 @@
+%description:
+
+RFC 9438 sections 4.2 and 5.8 -- the time t of the curve of TcpCubic does not include an idle period of the sender.
+
+RFC 9438 section 4.2: "The elapsed time t in [Figure 1] MUST NOT include periods during which cwnd has not been
+updated due to application-limited behavior (see Section 5.8)." Section 5.8: "it is required that t in [Figure 1] not
+include application-limited periods, such as idle periods; otherwise, Wcubic(t) might be very high after restarting
+from these periods." Linux does it in `bictcp_cwnd_event()` at `CA_EVENT_TX_START`: when the sender sends with no
+packet in flight, the start of the epoch moves forward by the time since the last send. `TcpCubic::dataSent()` does
+the same.
+
+Host A sends 2000 bytes (2 segments, the whole initial window) at 0.2 s, and 2000 bytes again at 5.2 s, after
+5 s with nothing in flight. The connection is in congestion avoidance from the start (`initialSsthresh = 2000`,
+equal to the initial window), and the sender fills cwnd, so the check for an application-limited flow passes. The
+epoch of the curve starts at the first ACK, near 0.24 s. The curve starts at cwnd, and `cntClamp = 20` bounds the
+count of ACKs for one segment of growth while the curve is flat (`tcpFriendliness = false`: no Reno-friendly estimate).
+The curve is flat, so cwnd stays, for a time t below about 1.36 s. At the first ACK after the idle period:
+ - with the start of the epoch where the first ACK put it, t is about 5 s, the target of the curve is 52 segments, the
+   count is 2, and cwnd grows to 3000 bytes;
+ - with the start of the epoch moved by the idle period, t is about the round trip time, the curve is flat, and cwnd
+   stays.
+The link has a one-way delay of 10 ms.
+
+Observation: host A publishes no value of cwnd other than the initial window, 2000 bytes, until the ACK of the
+fourth segment arrives.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The initial window of the ini: 2 segments of 1000 bytes.
+const double INITIAL_WINDOW = 2000;
+
+static bool notInitialWindow(const MatchContext& context)
+{
+    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9438CongestionAvoidanceIdlePeriod")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 2000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .describe("the first segment of host A")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(notInitialWindow)
+                             .describe("a value of cwnd other than the initial window")
+                             .within(6.0)))
+        .act(action().at(5.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 2000);
+        }))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 4000")
+                  .describe("the ACK of the fourth segment arrives at host A")
+                  .within(6.0));
+}
+
+%activity:
+EV << "Rfc9438CongestionAvoidanceIdlePeriod compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialCwnd = 2
+**.tcp.initialSsthresh = 2000
+**.tcp.tcpAlgorithmClass = "TcpCubic"
+*.host1.tcp.conn-*.algorithm.cntClamp = 20
+*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
+*.linkDelay = 10ms
+*.host1.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9438CongestionAvoidanceIdlePeriod: PASS
