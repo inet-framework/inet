@@ -3064,6 +3064,13 @@ The subject of R24 is `tcp: change: the congestion avoidance of TcpReno, TcpNewR
 the sender uses it`, not the `add:` of gate A: `check-classification.sh` asks `change:` of a commit that changes a
 default behavior, as R24 does.
 
+**The gates of R24 and R25 (2026-12-02)**, in the image of the CI, at the head `9542567154` with the statistics at the pin
+`65f8800f`: the attribution run passes (`runs/r24-r25-attribution/`: the 17 statistical tests and the 3 fingerprint
+values of R24 and the 3 statistical tests of R25 pass at each parent with the old pin and at each commit with the new
+one); 1846 fingerprint runs pass with the one expected error (`runs/r24-r25-gate/`); the statistical probe passes all
+934 tests, with 11 expected skips (`evidence/runs/9542567154/`, 12 workers). The TCP module and protocol tests ran at
+the same code (`runs/r24-v2-preview*`, `runs/r25-v2-preview*`).
+
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
 **R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
