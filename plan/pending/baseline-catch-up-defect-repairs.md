@@ -3031,8 +3031,8 @@ of R25 modified; the 3 files of `quic/dplpmtud` with no changed value went back)
   using it. For example, `tcpclientserver` `default_tcp` `client1.tcp.conn-4`: 532 → 527 samples, and its last sample
   is at 1.26 s in place of 25.0 s; `inet-westwood` `server.tcp.conn-5`: the maximum goes from 5840 to 4380, its initial
   window, so the vector has one sample and its stddev is `nan`.
-- **The packets move in `tcp_pmtud`.** In `PmtudProbe` (135 rows) and `PmtudEnabled` (36 rows), the window that
-  no longer grows while it is not used changes the packets. The vectors of `PmtudProbe` (`runs/r24-r25-charts/`) show
+- **The packets move in `tcp_pmtud`.** In `PmtudProbe` (135 rows) the window that no longer grows while it is
+  not used changes the packets; `PmtudEnabled` (36 rows) changes only in the rows of `cwnd`. The vectors of `PmtudProbe` (`runs/r24-r25-charts/`) show
   how: the server answers each request with 10000 bytes in segments of 748 bytes, 3 or 4 per round trip; an earlier
   growth is held, so at 38.39 s cwnd is 2869 bytes in place of 3064, and the server sends 3 segments (2244 bytes) in
   place of 4 (2992 bytes). The client acknowledged the 4 segments after 18 ms, and acknowledges the 3 segments after
@@ -3042,7 +3042,27 @@ of R25 modified; the 3 files of `quic/dplpmtud` with no changed value went back)
   end-to-end delay of the client of `PmtudProbe`, whose mean goes from 0.0894 s to 0.0949 s. The fingerprint of
   `PmtudProbe` moves with it.
 - **The last digit only.** In `tcpthroughput` `Delay-100ms` and `Delay-100ms-advWin64K`, `queueingTime` and the stddev
-  of `rtt` change in the last digit (about 1e-16 relative); their counts do not change.
+  of `rtt` change in the last digit (about 1e-16 relative); their counts do not change. A recording of `Delay-100ms`
+  before and after, with all vectors as the test records them (`runs/r24-r25-charts/throughput-all-*`), shows why:
+  every value and time of `queueingTime` and `rtt` stays, but `cwnd` has 1082 samples in place of 10219. The vector
+  writer of OMNeT++ ends its blocks by the memory of all vectors, so the first block of `queueingTime` ends at its
+  sample 13313 in place of 13165, and the sum of the two block sums rounds otherwise: 13.608639199999999 →
+  13.6086392.
+
+**The re-record of R24 and R25 (2026-12-02).** The maintainer asked for charts of the changes (`runs/r24-r25-charts/`,
+the tab "R24 and R25 charts"), and then approved the re-record on the condition that the assistant finds every change
+acceptable and explained by the rules ("if you think that all of these changes are acceptable and can be explained by
+the rules then I approve them"). The assistant checked each moved file: 15 of 17 files of R24 and all 3 of R25 change
+only in the rows of `cwnd`, which the check selects (Linux `tcp_is_cwnd_limited()`, the intent of RFC 7661);
+`PmtudProbe` moves its packets because 3 segments in place of 4 meet the delayed ACK of the receiver, which RFC 9293
+allows; `tcpthroughput` changes in the last digit of two rows by the block statistics of OMNeT++, with no changed
+value. The statistics commits are `8d309a29` (R24, 17 files, on the master `96c0447e`) and `65f8800f` (R25, 3 files),
+in the job copy and in the clone of the worktree (messages `runs/r24-record/` and `runs/r25-record/`). R24 is amended to
+`5fc72713de` (the 3 fingerprint values of `PmtudProbe` in `store.json`, `fingerprint` in its obligations, its
+"Baseline changes" and `Statistical-Baseline: 8d309a29…`); R25 to `064f1d2c1b` (`Statistical-Baseline: 65f8800f…`).
+The subject of R24 is `tcp: change: the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while
+the sender uses it`, not the `add:` of gate A: `check-classification.sh` asks `change:` of a commit that changes a
+default behavior, as R24 does.
 
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
