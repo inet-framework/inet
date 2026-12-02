@@ -1428,6 +1428,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-65: the congestion avoidance of the Reno family grows a window that the sender does not use
 
 - **State (2026-12-01):** in scope as change R24; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **State (2026-12-02):** repaired by `5fc72713de` on the branch `topic/baseline-catch-up-defect-repairs` (change R24):
+  a new parameter `cwndLimitedCongestionAvoidance`, true by default, gives the congestion avoidance of `TcpReno`,
+  `TcpNewReno` and `DcTcp` the check of Linux; `LegacyTcp` sets it false.
 - **Place:** `Rfc5681CongestionControl::congestionAvoidance()`
   ([Rfc5681CongestionControl.cc](../../src/inet/transportlayer/tcp/flavours/Rfc5681CongestionControl.cc)).
 - **Fault:** the decision of R15 keeps the limit of an unused window in slow start, but congestion avoidance still
@@ -1440,6 +1443,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-66: `cwndLimitedSlowStart` does not reach `TcpTahoe`, `TcpWestwood` and `TcpVegas`
 
 - **State (2026-12-01):** in scope as change R25; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **State (2026-12-02):** repaired by `064f1d2c1b` on the branch `topic/baseline-catch-up-defect-repairs` (change R25):
+  `TcpTahoe`, `TcpWestwood` and `TcpVegas` take the check of `cwndLimitedSlowStart` and of
+  `cwndLimitedCongestionAvoidance`, each in its phase.
 - **Place:** the slow start of `TcpTahoe`, `TcpWestwood` and `TcpVegas`.
 - **Fault:** their slow start grows cwnd with no gate with either value of the parameter, and `Tcp.ned` names only
   `TcpReno`, `TcpNewReno` and `DcTcp` for it.
