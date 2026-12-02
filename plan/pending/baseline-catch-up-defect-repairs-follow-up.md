@@ -115,7 +115,14 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
 - [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
 - [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
-- [ ] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`).
+- [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
+  with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
+  installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
+  fast-forward from `a42b288`; and `1266b33` on `opp_ci`, a cherry-pick with one line added by hand to the list of the
+  self tests in `opp_repl/main.py`. A row that goes to or from `inf` is a difference with an infinite error; the
+  largest difference never raises; the side of a row comes from the merge, so a `nan` value is a value; a row with a
+  `NaN` error is never below the threshold. 21 new self tests (16 fail before); the self test passes on `main` (272)
+  and on `opp_ci` (133). Report: `runs/f4/report.md` of `evidence/defect-repairs-follow-up/`.
 - [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** Deferred (the maintainer, 2026-12-02); it
   also waits for the OMNeT++ developers.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
