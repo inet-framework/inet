@@ -2970,6 +2970,39 @@ Linux Vegas has no check on the path where its own algorithm runs, so the `TcpVe
 The probes of R23 and R24 stopped once after about 200 of 947 statistical tests (the container died at a peak of 20 GB,
 with no summary); the second runs are complete.
 
+**Rebased (2026-12-02).** After the landing of #1551 and the gate B of R23 and R28, the previews of R24 and R25 are on
+the head `ef4bef37e7`: R24 `91092cbc63` and R25 `dd5c285ea0` on the branch `preview/r24-r25` (worktree
+`inet-cpp-r23`); only one line of context differs. The image of the CI measures them again against the statistics
+with the values of R28.
+
+**Three facts for the design.** (1) `cwndLimitedSlowStart` is on master since #1551, so the rename of the preview
+changes a name that master has; no release has it. (2) `LegacyTcp` sets no value, so it inherits the new check in
+congestion avoidance, and `visualizer/canvas/instrumentfigures`, which selects it, moves. Its role, which the
+maintainer chose at R26, is the old value of each changed default; with one parameter it can keep the old behavior of
+congestion avoidance only if it also drops the check of slow start, which it has now. (3) The parameter text of the
+preview says that RFC 7661 section 4.4 "asks the same"; RFC 7661 forbids the growth only in its non-validated phase,
+when less than half of cwnd is in use, so the check of Linux in congestion avoidance (the peak reaches cwnd) is
+stricter.
+
+**Design questions for gate A of R24 and R25.** (1) The parameters: (a) two parameters: `cwndLimitedSlowStart` stays,
+and a new `bool cwndLimitedCongestionAvoidance` selects the check in congestion avoidance (recommended: one parameter
+for each behavior, as the review of the direction asks; no rename of a name of master; `LegacyTcp` can keep its role);
+or (b) one parameter, renamed `cwndLimitedGrowth`, as the preview. (2) The default of the check in congestion
+avoidance is `true`, as Linux and as the check of slow start (recommended); or `false`, the text of RFC 5681. (3) The
+condition in congestion avoidance is that of Linux, the peak segments in flight of the current window reach cwnd
+(recommended); or that of RFC 7661, at least half of cwnd in use. (4) `LegacyTcp` sets
+`cwndLimitedCongestionAvoidance = false`, the old behavior, by its role (recommended with (1a)). (5) R25: `TcpTahoe`
+and `TcpWestwood` take both checks, as Linux Westwood through `tcp_reno_cong_avoid()` (recommended); `TcpVegas` takes
+them too, beyond Linux Vegas, because its once-per-RTT increase otherwise grows the window of a sender that the
+application limits by one segment per round trip with no bound (recommended); or `TcpVegas` keeps its own rule, as
+Linux. (6) The parameter texts say what RFC 7661 forbids (recommended). (7) The new tests, the reviewer documents and
+the release notes (recommended). (8) The re-record after the approval of the exact values (recommended). (9) R24 and
+R25 as two commits in one pull request (recommended).
+
+**Commits** (with the recommended answers): `tcp: add: a parameter for the check of Linux in the congestion avoidance
+of TcpReno, TcpNewReno and DcTcp, on by default` (BD-65) and `tcp: fix: TcpTahoe, TcpWestwood and TcpVegas grow cwnd
+only while the sender uses it` (BD-66).
+
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
 **R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
