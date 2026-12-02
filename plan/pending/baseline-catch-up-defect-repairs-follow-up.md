@@ -4,7 +4,10 @@ Checkout and revision: `/home/projectured/workspace/inet-cpp-defect-repairs`, br
 `topic/baseline-catch-up-defect-repairs`, on master `ecac4a6649` (2026-12-02). The facts of §2 were read there.
 
 Plan revision: 2026-12-02, second text: F1 and F3 are deferred (the maintainer: "I want F1 and F3 deferred now.").
-Approval: not yet approved; the questions of §8 wait for the maintainer.
+Approval: approved by the maintainer on 2026-12-02 with the recommended answers of §8 ("yes, I also want a progress
+tab"): F2 first (its analysis, then its repair), F4 beside it; the plan stays open with F1 and F3 deferred; F4 in this
+plan with the gates of `opp_repl`; the analysis of F2 measures the moves before any design. The view of §9 gets a tab
+"Progress" of this plan.
 
 On 2026-12-02 the maintainer closed the plan
 [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
@@ -134,5 +137,9 @@ runs with 12 workers, because the full probe stopped three times at about 20 GB 
 
 ## 9. The live view in the editor
 
-The tabs of the closed plan stay ("Workflow", "Defects", "Progress", "Defect repairs"); the workflow gets one step for
-each change F1 to F4 and one for the close, and the table of the defects keeps the states of BD-19, BD-20 and BD-55.
+A workflow of this plan, with one step for each step of §6 (F1 and F3 marked deferred), in the tab "Workflow", and a
+tab "Progress" with the state of each change and of each entry, which the assistant draws again at each change of
+state. The table of the defects ("Defects") keeps the states of BD-19, BD-20 and BD-55, and the explorer "Defect
+repairs" names both plans. The files of the view are outside git, in `evidence/defect-repairs-follow-up/` of the job
+copy of the catch-up. The tabs "Workflow" and "Progress" of the closed plan are closed; its workflow stays in
+`evidence/defect-repairs/workflow.pred`.
