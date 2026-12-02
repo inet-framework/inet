@@ -2936,6 +2936,15 @@ worktree `inet-cpp-r23`, with a test for each of the two periods that fails with
 `runs/r23-v2/prepare-report.md`); R24 and R25 move onto it. The image of the CI measures the new preview before the
 commit goes onto the branch.
 
+**On the branch (2026-12-02).** The agent added both shifts (`TcpCubic::dataSent()` for an idle period, and
+`cubic_hold_start` for a hold) and two tests, `Rfc9438CongestionAvoidanceIdlePeriod` and `Rfc9438CongestionAvoidanceHold`,
+which fail with the check alone and pass with the shifts. The assistant found that its first test of an idle period,
+"the data starts at `snd_una`", is also true for the go-back-N send after a timeout, with older data in flight; the
+agent changed it to the test of Linux: every byte sent so far is acknowledged (`cubic_sent_max`). R23 is on the branch
+after R28 (the subject is shortened to 124 characters, the limit is 140); after the amend of R28 it is `941d9c5159`. In
+the image of the CI at the same code (`fb7b89210a`, `runs/r23-commit*`): no fingerprint moves; 386 TCP module tests
+and 409 TCP protocol tests pass, with the one expected failure.
+
 #### R24 and R25: the other algorithms (BD-65, BD-66), measured 2026-12-02
 
 **R24 (preview `7492e4761d`).** `Rfc5681CongestionControl::congestionAvoidance()` (`TcpReno`, `TcpNewReno`, `DcTcp`)
@@ -3102,6 +3111,16 @@ compensation) is a change of OMNeT++; it moves these rows of R28 and the 18 stor
 **Question for the re-record.** Record the 85 files with these values (recommended), and make the repair of OMNeT++ a
 change of its own after this plan, which re-records the rows that it moves; or repair OMNeT++ first. The release note
 and the reviewer document of R28 say that the mean and the sum are `inf`; the amend of the re-record corrects them.
+
+**The re-record (2026-12-02).** The maintainer approved the re-record with these values ("Yes, approved. Thanks for
+finding the omnet++ bug, we will fix that later and re-record later with the fix"). The statistics commit is `a70dcd94`
+(85 files, on the master `832f8d68` of `statistics`; message `runs/r28-record/statistics-message.txt`, with three lines
+"Baseline changes" from `baseline_summary.py`), in the job copy and in the clone of the worktree. R28 is amended to
+`f2cd347022`: the trailer `Statistical-Baseline: a70dcd94…`, and the release note, the note of R16 and the reviewer
+document say that the sum, the mean and the standard deviation are `nan` and why. `check-pull-request.sh` fails only
+because the pin is not pushed yet. The repair of `NeumaierSum` in OMNeT++, and the re-record that it needs, come after
+this plan. A statistical probe stopped three times at about test 210 of 947, when its container reached 19 to 20 GB
+while other jobs ran on the machine; the probes of the gates run with 12 workers.
 
 ### 6.4 The review of the direction (2026-12-01)
 
