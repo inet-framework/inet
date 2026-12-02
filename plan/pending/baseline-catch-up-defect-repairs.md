@@ -369,14 +369,14 @@ No sealed file changes. No consumer outside INET changes.
   `examples/quic/dplpmtud` `DecreasingPmtuWithoutPtb` has one vector of each name. Check also whether the comparison of
   opp_repl has the problem of duplicate rows, and record the answer.
   - `quic: fix: a statistic entry adds its result recorders once for each signal name`.
-- [x] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Repaired as C29 `194c8bc9c4`: a parameter, with
+- [x] **Step 14. R14: the SYN-ACK of Linux for a repeated SYN (BD-17).** Landed on master on 2026-12-02 as C29 `2239744d72` through the pull request #1551: a parameter, with
   the SYN-ACK kept as the default by the decision of the maintainer on 2026-12-01 after the review of the direction
   (§6.3, R14; §6.4); it moves no result. Test: a repeated SYN in SYN_RCVD gets an ACK
   from `~Tcp` and a SYN-ACK from `~LinuxTcp`. Baselines: `examples/bgpv4/BgpAndOspfv3`,
   `examples/manetrouting/multiradio` `MultiRadio`.
   - `tcp: add: a parameter for the SYN-ACK of Linux for a repeated SYN, set by LinuxTcp` (no result moves).
   - `tcp: change: ~Tcp answers a repeated SYN in SYN_RCVD with an ACK (RFC 9293)` (results move).
-- [x] **Step 15. R15: the slow-start limit of Linux (BD-18).** Repaired as C31 `575cf29e36`: a parameter, with the limit kept
+- [x] **Step 15. R15: the slow-start limit of Linux (BD-18).** Landed on master on 2026-12-02 as C31 `6a44294ba4` through the pull request #1551: a parameter, with the limit kept
   as the default by the decision of the maintainer on 2026-12-01 (§6.3, R15); it moves no result. Test: a sender that the application limits, in slow
   start, for each value of the parameter. Baselines: the 42 tests of step 18 of the catch-up and `DcTcpIncast`.
   - `tcp: add: a parameter for the slow-start limit of Linux tcp_is_cwnd_limited(), set by LinuxTcp` (no result moves).
@@ -433,10 +433,10 @@ No sealed file changes. No consumer outside INET changes.
   congestion avoidance, for each value. Baselines: the runs of `Tcp` with such senders.
 - [ ] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Test: the slow start
   of each with a sender that the application limits. Baselines: the runs of these algorithms.
-- [x] **Step 26. R26: the role of `LegacyTcp` (BD-67).** Repaired as `7021a050c3` (§6.3, R26 and R27): the maintainer
+- [x] **Step 26. R26: the role of `LegacyTcp` (BD-67).** Landed on master on 2026-12-02 as `23e2f2b622` through the pull request #1551 (§6.3, R26 and R27): the maintainer
   chose the old values of the changed defaults; the header says it. It moves no result. The maintainer chooses: the defaults of INET 4.7, or the old
   value of each changed default; the header of `LegacyTcp.ned` says it. Baselines: the module tests, which select it.
-- [x] **Step 27. R27: the citation of RFC 6582 (BD-68).** Repaired as `d3e35c769f` (§6.3, R26 and R27). Section 4 and step 4 of section 3.2 in place of section 6, in
+- [x] **Step 27. R27: the citation of RFC 6582 (BD-68).** Landed on master on 2026-12-02 as `40c9ac6c79` through the pull request #1551 (§6.3, R26 and R27). Section 4 and step 4 of section 3.2 in place of section 6, in
   the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
 - [ ] **Step 28. R28: the first `ssthresh` sample, and each change of ssthresh (BD-69, BD-70).** What a connection records while ssthresh is the
   "infinite" initial value. Baselines: the 85 statistical tests of R16.
@@ -2982,6 +2982,12 @@ found by reading. The titles of the two reviewer documents quote the subjects of
 
 Both commits change no code line and no result. They join the pull request #1551 of R14 and R15, whose checks had just
 started.
+
+**Landing of R14, R15, R26 and R27 (2026-12-02).** The editor of the assistant stopped with the computer on the evening
+of 2026-12-01, before #1551 went into the merge queue. On 2026-12-02 its required checks were green; the script put it
+into the queue at 08:37 UTC, and the queue merged it at 10:16 UTC: R14 `2239744d72`, R15 `6a44294ba4`, R26
+`23e2f2b622`, R27 `40c9ac6c79`, the plan commits, on master `2d92e94dc9`. No baseline commit belongs to them. This
+plan commit goes to master with the next pull request.
 
 #### R28: a connection records no `ssthresh` sample while the threshold is infinite (BD-69), prepared 2026-12-01
 
