@@ -3003,6 +3003,13 @@ R25 as two commits in one pull request (recommended).
 of TcpReno, TcpNewReno and DcTcp, on by default` (BD-65) and `tcp: fix: TcpTahoe, TcpWestwood and TcpVegas grow cwnd
 only while the sender uses it` (BD-66).
 
+**Gate A of R24 and R25 (2026-12-02).** The maintainer approved the design with the recommended answers ("I approve
+them"): two parameters, `cwndLimitedSlowStart` as master has it and a new `cwndLimitedCongestionAvoidance`,
+`default(true)`, with the condition of Linux; `LegacyTcp` sets it `false`; `TcpTahoe`, `TcpWestwood` and `TcpVegas`
+take both checks, `TcpVegas` beyond Linux; exact texts about RFC 7661; two commits. The measurement of the rebased
+previews stopped after the first steps, because the design changes. A background agent reworks both previews on the
+branch `preview/r24-r25` (report `runs/r24-r25-v2/prepare-report.md`).
+
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
 **R26.** The header of `LegacyTcp.ned` named two roles that no longer agree: "the defaults that ~Tcp had before it took
