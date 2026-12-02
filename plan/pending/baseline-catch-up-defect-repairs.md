@@ -96,11 +96,11 @@ found on master.
 | R25 | BD-66 | TCP: `cwndLimitedSlowStart` does not reach `TcpTahoe`, `TcpWestwood` and `TcpVegas` | older | yes: the same gate | `TcpTahoe.cc`, `TcpWestwood.cc`, `TcpVegas.cc` |
 | R26 | BD-67 | TCP: `LegacyTcp` does not hold the defaults of INET 4.7 that its header names | new | no: its role | `LegacyTcp.ned` |
 | R27 | BD-68 | TCP: R5 and R9 cite RFC 6582 section 6 for the guard of section 4 | new | yes: text only | comments, tests, documents |
-| R28 | BD-69 | TCP: the first `ssthresh` sample is the "infinite" 4294967295 | new (R16) | no: what to record | `TcpAlgorithmBase.cc`, `TcpClassicAlgorithmBase.cc` |
+| R28 | BD-69, BD-70 | TCP: the first `ssthresh` sample is the "infinite" 4294967295; two changes of ssthresh have no sample | new (R16); older | no: what to record | `TcpConnectionUtil.cc`, the algorithms, `TcpCubic.cc`, `TcpWestwood.cc` |
 
 R20 and R21 were part of R1 until the revision of 2026-11-24 (§6.3, R1). R22 came at gate A of R20 on 2026-12-01
 (§6.3, R20). R23 to R28 came from the review of the direction on 2026-12-01 (§6.4): the maintainer said "yes, we
-should do them".
+should do them". BD-70 came at gate A of R28 on 2026-12-02 (§6.3, R28).
 
 The entries of R2, R6, R8, R9, R14 and R15 are not easy. They are in scope because they are new since v4.7.0.
 
@@ -438,7 +438,7 @@ No sealed file changes. No consumer outside INET changes.
   value of each changed default; the header of `LegacyTcp.ned` says it. Baselines: the module tests, which select it.
 - [x] **Step 27. R27: the citation of RFC 6582 (BD-68).** Repaired as `d3e35c769f` (§6.3, R26 and R27). Section 4 and step 4 of section 3.2 in place of section 6, in
   the code comments, the tests, the reviewer documents and the release notes of R5 and R9. No result moves.
-- [ ] **Step 28. R28: the first `ssthresh` sample (BD-69).** What a connection records while ssthresh is the
+- [ ] **Step 28. R28: the first `ssthresh` sample, and each change of ssthresh (BD-69, BD-70).** What a connection records while ssthresh is the
   "infinite" initial value. Baselines: the 85 statistical tests of R16.
 - [ ] **Step 29. Close.** Write the summary of the changes and the closed entries at the top of this plan. Move it to
   `plan/done/`.
@@ -3057,6 +3057,14 @@ become a separate change of `opp_repl`, after this plan (recommended).
 
 **Commit** (with the recommended answers): `tcp: fix: each change of ssthresh is recorded, and an infinite threshold as
 inf` (BD-69).
+
+**Gate A (2026-12-02).** The maintainer saw the diff of the preview and approved the design with the recommended answers
+("yes, I approve"). So the exit of HyStart and the floor of `TcpWestwood` after a timeout get their sample in R28, and
+the proposed entry joins the list as BD-70, in scope as a part of R28. A background agent amends the preview in the
+worktree `inet-cpp-r28`, with a test for each of the two places that fails with `9fb23f26a4` (report
+`runs/r28-v3/prepare-report.md`). The faults of `opp_repl` (the error `NaN` of a row that goes to `inf`, `idxmax()` of
+pandas 3 on errors that are all `NaN`, and a `nan` value counted as a missing row) become a change of `opp_repl` after
+this plan.
 
 ### 6.4 The review of the direction (2026-12-01)
 

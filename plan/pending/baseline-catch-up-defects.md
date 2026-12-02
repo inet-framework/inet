@@ -36,7 +36,9 @@ approve R17"), so the list has 60 entries. On 2026-12-01 the preparation of chan
 the maintainer added them as BD-60, BD-61 and BD-62 ("I approve this with your recommendations"), so the list has 63
 entries. On 2026-12-01 the preparation of change R21 found a fault of the reordering timer of RACK, and the maintainer
 added it as BD-63 ("I approve R21"), so the list has 64 entries. On 2026-12-01 the review of the direction of the repairs found six more, and the
-maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list has 70 entries. The list itself is a file of
+maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list has 70 entries. On 2026-12-02 the
+preparation of change R28 found two changes of ssthresh with no sample, and the maintainer added them as BD-70 ("yes,
+I approve"), so the list has 71 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1471,6 +1473,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-69: the first `ssthresh` sample is the "infinite" 4294967295
 
 - **State (2026-12-01):** in scope as change R28; found by the review of the direction of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) §6.4 on 2026-12-01.
+- **State (2026-12-02):** the design of R28 is approved: each sample of ssthresh is a `double`, and 4294967295 is
+  recorded as `inf`, through one function `TcpConnection::emitSsthresh()`.
 - **Place:** the record of the initial values of R16 (`TcpAlgorithmBase.cc`, `TcpClassicAlgorithmBase.cc`).
 - **Fault:** a connection records the initial ssthresh, 4294967295, at the establishment. In 2534 of 2663 connections
   of the stored runs it is the only `ssthresh` sample, so the max, mean, sum and stddev of `ssthresh` mean nothing;
@@ -1478,6 +1482,19 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** the 85 statistical tests of R16.
 - **Repair:** to choose: record no `ssthresh` sample while it is the initial value, or keep it.
 - **Check:** the statistics of `ssthresh` of a connection with no loss.
+
+#### BD-70: two changes of ssthresh have no sample
+
+- **State (2026-12-02):** in scope as a part of change R28; found by the preparation of R28 on 2026-12-02.
+- **Place:** the exit of HyStart, `TcpCubic.cc:367`; the floor after a timeout, `TcpWestwood::processRexmitTimer()`
+  (`TcpWestwood.cc:113-115`).
+- **Fault:** the exit of HyStart sets ssthresh to cwnd and records no sample. `TcpWestwood` records the threshold of
+  `recalculateSlowStartThreshold()` and then raises it to 2*SMSS with no sample, so the record shows a value that the
+  connection never used.
+- **Baselines:** no stored run enables HyStart (`hystartEnabled` is off by default); the runs of `TcpWestwood` with a
+  timeout where the computed threshold is below 2*SMSS.
+- **Repair:** each change of ssthresh records its sample, with the value that the connection uses.
+- **Check:** a test for each place.
 
 ## 5. What this plan does not establish
 
