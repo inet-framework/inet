@@ -154,6 +154,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     FrameSequenceContext *buildContext(AccessCategory ac);
     static simtime_t encodeDuration(simtime_t duration, bool holder);
     simtime_t computeImmediateResponseDuration(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header);
+    bool usesMultipleProtectionResponseBounds(const TxopProcedure *txop, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const;
     simtime_t computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration);
     DataPreparationResult prepareDataTransmission(FrameSequenceContext *context);
     bool validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const;
