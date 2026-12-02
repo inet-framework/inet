@@ -85,7 +85,8 @@ class RetrySuccessorHcf : public BlockAckLifecycleHcf
     {
         auto header = packet->peekAtFront<Ieee80211DataHeader>();
         auto agreement = originatorBlockAckAgreementHandler->getAgreement(header->getReceiverAddress(), header->getTid());
-        return estimatePendingExchange(packet, voiceAccessFunction()->getTxopProcedure(), agreement);
+        auto timing = estimatePendingExchange(std::unique_ptr<Packet>(packet->dup()), voiceAccessFunction()->getTxopProcedure(), agreement);
+        return {timing.firstFrameExchangeDuration, timing.completeDuration};
     }
 
     simtime_t controlAirtime(const char *bitrateParameter, b length)
