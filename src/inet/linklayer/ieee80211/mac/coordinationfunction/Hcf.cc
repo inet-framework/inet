@@ -2164,6 +2164,13 @@ simtime_t Hcf::computeImmediateResponseDuration(Packet *packet, const Ptr<const 
         rateSelection->computeResponseAckFrameMode(packet, header, ResponseQueryRole::PREDICT)->getDuration(LENGTH_ACK) : SIMTIME_ZERO;
 }
 
+bool Hcf::usesMultipleProtectionResponseBounds(const TxopProcedure *txop, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const
+{
+    return txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION && txop->getLimit() > 0 &&
+        header && (!par("isBlockAckSupported").boolValue() ||
+                   (blockAckVariant == BlockAckVariant::COMPRESSED && recipientAckPolicy->isAckNeeded(header)));
+}
+
 static simtime_t computeMultipleProtectionResponseAirtimeBound(const Ieee80211ModeSet *modeSet, b responseLength, simtime_t configuredBound)
 {
     if (configuredBound < SIMTIME_ZERO)
@@ -2527,7 +2534,11 @@ std::pair<simtime_t, simtime_t> Hcf::estimatePendingExchange(Packet *candidate, 
     auto dataMode = rateSelection->computeMode(forecast.get(), nextHeader, txop);
     setFrameMode(forecast.get(), nextHeader, dataMode);
     auto sifs = modeSet->getSifsTime();
-    bool boundResponses = txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION && !par("isBlockAckSupported").boolValue();
+    auto nextData = dynamicPtrCast<const Ieee80211DataHeader>(nextHeader);
+    // Prepared Compressed DATA is sized and admitted with its own response mode.
+    bool usesPreparedData = blockAckVariant == BlockAckVariant::COMPRESSED &&
+        agreement && agreement->getIsAddbaResponseReceived() && nextData && nextData->getType() == ST_DATA_WITH_QOS;
+    bool boundResponses = !usesPreparedData && usesMultipleProtectionResponseBounds(txop, nextHeader);
     simtime_t bound = boundResponses ? par("multipleProtectionResponseAirtimeBound").doubleValue() : 0;
     simtime_t roundTrip = boundResponses ? par("multipleProtectionResponseRoundTripTimeBound").doubleValue() : 0;
     auto completeCost = dataMode->getDuration(forecast->getDataLength());
@@ -2873,7 +2884,10 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         bool zeroLimit = txop->getLimit() == 0;
         bool blockAckDisabled = !par("isBlockAckSupported").boolValue();
         bool scopedSingle = singleProtection && blockAckDisabled;
-        bool scopedMultiple = !singleProtection && !zeroLimit && blockAckDisabled;
+        // The Basic path and prepared Compressed DATA have their own admission.
+        // Also check Normal Ack fallback under the Compressed profile, including DATA behind RTS.
+        auto exchangeHeader = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(data->peekAtFront<Ieee80211MacHeader>());
+        bool scopedMultiple = !preparedStep && usesMultipleProtectionResponseBounds(txop, exchangeHeader);
         bool basicDataExchange = originatorBlockAckAgreementHandler && blockAckVariant == BlockAckVariant::BASIC &&
             !header->getReceiverAddress().isMulticast() && (rtsStep || dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header));
         auto dataOrMgmt = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header);

@@ -1,0 +1,75 @@
+%description:
+Observe Normal Ack fallback under a positive multiple-protection TXOP when
+Block Ack support is enabled without an HT agreement.
+
+%extraargs: -r 0..1
+
+%file: NormalFallback.cc
+#include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
+
+namespace inet::protocoltest {
+
+using namespace ieee80211;
+
+Define_ProtocolTest(wifi_multiple_protection_normal_fallback)
+{
+    auto deadline = std::make_shared<simtime_t>();
+    auto sequence = std::make_shared<int>(-1);
+    auto test = ProtocolTest("wifi_multiple_protection_normal_fallback");
+    for (int i = 0; i < 3; i++) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("ieee80211mac.type == 40")
+            .assertEvent([deadline, sequence](const MatchContext& c) {
+                auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                auto txop = check_and_cast<TxopProcedure *>(c.event.node->getModuleByPath(
+                    ".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure"));
+                *sequence = header->getSequenceNumber().get();
+                *deadline = txop->getStart() + txop->getLimit();
+                return header->getAckPolicy() == NORMAL_ACK && !header->getRetry() &&
+                    txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION;
+            }).describe("Normal Ack DATA is transmitted in a multiple-protection grant").within(i == 0 ? 2 : 0.01));
+        test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("ieee80211mac.type == 40")
+            .assertEvent([sequence](const MatchContext& c) {
+                return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == *sequence;
+            }).describe("the AP receives that DATA").within(0.01));
+        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("ieee80211mac.type == 29")
+            .assertEvent([deadline](const MatchContext& c) { return c.event.time <= *deadline; })
+            .describe("the ACK arrives within the DATA grant").within(0.01));
+    }
+    return test;
+}
+
+} // namespace inet::protocoltest
+
+%inifile: test.ini
+[General]
+*.tester.testName = "wifi_multiple_protection_normal_fallback"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 0.500001us
+*.sta1.app[0].messageLength = 1B
+*.sta1.app[0].sendInterval = 1us
+*.sta1.app[0].stopTime = 1.000003s
+*.sta1.wlan[0].classifier.udpPortUpMap = "5000 BE"
+**.wlan[*].mac.qosStation = true
+*.sta*.wlan[*].classifier.typename = "QosClassifier"
+**.hcf.isBlockAckSupported = ${enabled=true,false}
+**.hcf.rateSelection.dataFrameBitrate = 6Mbps
+**.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
+*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 384us
+*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.protectionMechanism = "multiple"
+*.sta1.wlan[0].mac.hcf.multipleProtectionResponseRoundTripTimeBound = 1.000002us
+*.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = 3000B
+*.sta1.wlan[0].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 2346B
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
+include ../../ini/_a.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_multiple_protection_normal_fallback: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_multiple_protection_normal_fallback: FAIL
