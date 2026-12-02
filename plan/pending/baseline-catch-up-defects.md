@@ -543,7 +543,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-17: `~Tcp` answers a repeated SYN in SYN_RCVD with a SYN-ACK
 
-- **State (2026-12-01):** repaired by `194c8bc9c4` on the branch `topic/baseline-catch-up-defect-repairs` (change R14
+- **State (2026-12-02):** repaired by `2239744d72`, on master on 2026-12-02 through the pull request #1551 (change R14
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)): the parameter
   `resendSynAckForRepeatedSyn` selects the answer, and `Tcp.ned` lists the SYN-ACK as a deliberate deviation from the
   text of RFC 9293 3.10.7.4. The default keeps the SYN-ACK by the decision of the maintainer, against the repair that
@@ -561,7 +561,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-18: slow start of `~Tcp` has the limit of Linux `tcp_is_cwnd_limited()`
 
-- **State (2026-12-01):** repaired by `575cf29e36` on the branch `topic/baseline-catch-up-defect-repairs` (change R15
+- **State (2026-12-02):** repaired by `6a44294ba4`, on master on 2026-12-02 through the pull request #1551 (change R15
   of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md)): the parameter `cwndLimitedSlowStart`
   selects the limit, and `Tcp.ned` lists it as a deliberate deviation. The default keeps the limit by the decision of
   the maintainer (RFC 7661 section 4.4, Linux), against the repair that this entry proposed: the text of RFC 5681 lets
@@ -1446,7 +1446,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-67: `LegacyTcp` does not hold the defaults of INET 4.7 that its header names
 
-- **State (2026-12-01):** repaired by `7021a050c3` on the branch `topic/baseline-catch-up-defect-repairs` (change R26):
+- **State (2026-12-02):** repaired by `23e2f2b622`, on master on 2026-12-02 through the pull request #1551 (change R26):
   the maintainer chose the old values of the changed defaults as the role of `LegacyTcp`, and its header says it.
 - **Place:** [LegacyTcp.ned](../../src/inet/transportlayer/tcp/LegacyTcp.ned).
 - **Fault:** its header says that it holds "the defaults that ~Tcp had before it took the defaults of the RFCs", and
@@ -1458,7 +1458,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 #### BD-68: R5 and R9 cite RFC 6582 section 6 for the guard of section 4
 
-- **State (2026-12-01):** repaired by `d3e35c769f` on the branch `topic/baseline-catch-up-defect-repairs` (change R27):
+- **State (2026-12-02):** repaired by `40c9ac6c79`, on master on 2026-12-02 through the pull request #1551 (change R27):
   15 citations in 11 files cite section 4.
 - **Place:** `TcpTahoe.cc:117`, `TcpWestwood.cc:229`, `Rfc5681Recovery.h:25,40`, `Rfc5681Recovery.cc:23,31,98`, the
   three `Rfc6582*.test` files, `tests/protocol/tcp/reno-no-fast-retransmit-after-timeout.md`,
