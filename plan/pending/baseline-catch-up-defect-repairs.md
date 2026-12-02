@@ -429,12 +429,12 @@ No sealed file changes. No consumer outside INET changes.
   section 5.8: "CUBIC does not increase the congestion window if a flow is application limited". Test: a sender that
   the application limits, in congestion avoidance, keeps cwnd. Baselines: the runs of `TcpCubic` and of `LinuxTcp`.
 - [x] **Step 24. R24: the congestion avoidance of the Reno family and a window that the sender does not use (BD-65).**
-  Repaired as `5fc72713de`, with the parameter `cwndLimitedCongestionAvoidance` and the statistics `8d309a29`; gate B
-  approved on 2026-12-02 (§6.3, R24 and R25).
+  Landed on master on 2026-12-02 as `3fb3df775e` through the pull request #1562, with the parameter
+  `cwndLimitedCongestionAvoidance` and the statistics `8d309a29`; gate B approved on 2026-12-02 (§6.3, R24 and R25).
   The default and the parameter follow the decision of R15. Test: a sender that the receive window limits, in
   congestion avoidance, for each value. Baselines: the runs of `Tcp` with such senders.
-- [x] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Repaired as
-  `064f1d2c1b`, with both parameters and the statistics `65f8800f`; gate B approved on 2026-12-02 (§6.3, R24 and R25). Test: the slow start
+- [x] **Step 25. R25: `cwndLimitedSlowStart` in `TcpTahoe`, `TcpWestwood` and `TcpVegas` (BD-66).** Landed on
+  master on 2026-12-02 as `582513d358` through the pull request #1562, with both parameters and the statistics `65f8800f`; gate B approved on 2026-12-02 (§6.3, R24 and R25). Test: the slow start
   of each with a sender that the application limits. Baselines: the runs of these algorithms.
 - [x] **Step 26. R26: the role of `LegacyTcp` (BD-67).** Landed on master on 2026-12-02 as `23e2f2b622` through the pull request #1551 (§6.3, R26 and R27): the maintainer
   chose the old values of the changed defaults; the header says it. It moves no result. The maintainer chooses: the defaults of INET 4.7, or the old
@@ -3078,6 +3078,11 @@ the same code (`runs/r24-v2-preview*`, `runs/r25-v2-preview*`).
 pull request through the merge queue ("I approve"). Master had moved to `52adbef18c` (workflows, enforcement scripts,
 rules and a plan; no code and no baseline), so the measurements stay valid: R24 is `78c7a9edee`, R25 is `7935c52bfe`.
 The repair commits are in [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+
+**Landing of R24 and R25 (2026-12-02).** The script put the pull request #1562 into the merge queue when its required
+checks passed, and the queue merged it at 19:53 UTC: R24 `3fb3df775e`, R25 `582513d358`, the plan commits, on master
+`ecac4a6649`. The landing job moved the master of `statistics` to the mark `5817e19f` over `8d309a29` and `65f8800f`.
+This plan commit goes to master with the next pull request.
 
 #### R26 and R27: the role of `LegacyTcp` and the citation of RFC 6582 (BD-67, BD-68), 2026-12-01
 
