@@ -1,0 +1,113 @@
+%description:
+Check a multicast HCF sequence when Basic Block Ack feedback is due but no
+DATA candidate remains. Pending BAR work must leave the multicast sequence,
+while eligible group and unicast DATA retain their normal selection.
+
+%includes:
+#include "inet/linklayer/ieee80211/mac/framesequence/HcfFs.h"
+#include "inet/linklayer/ieee80211/mac/framesequence/PrimitiveFrameSequences.h"
+#include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
+#include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
+
+using namespace omnetpp;
+using namespace inet;
+using namespace inet::ieee80211;
+
+namespace Ieee80211HcfMulticastPendingBar_1 {
+class TestFrames : public InProgressFrames {
+  public:
+    Packet *selected = nullptr;
+    Packet *getFrameToTransmit() override { return selected; }
+    Packet *peekFrameToTransmit() override { return selected; }
+};
+
+class TestAckPolicy : public OriginatorQosAckPolicy {
+  public:
+    bool bar = false;
+    bool isBlockAckReqNeeded(InProgressFrames *, TxopProcedure *, IOriginatorBlockAckAgreementHandler *) const override { return bar; }
+};
+
+class TestTxop : public TxopProcedure {
+  public:
+    void start() {
+        modeSet = const_cast<physicallayer::Ieee80211ModeSet *>(physicallayer::Ieee80211ModeSet::getModeSet("a"));
+        limit = SimTime(1504, SIMTIME_US);
+        configuredProtectionMechanism = MULTIPLE_PROTECTION;
+        startTxop(AC_VO);
+    }
+  protected:
+    void initialize(int stage) override {
+        if (stage == INITSTAGE_LOCAL)
+            limit = par("txopLimit");
+    }
+};
+Define_Module(TestTxop);
+
+class LaterExchange : public RepeatingFs {
+  public:
+    LaterExchange() : RepeatingFs(new DataFs()) { count = 1; }
+    void setCount(int value) { count = value; }
+};
+}
+
+%file: TestNetwork.ned
+import inet.linklayer.ieee80211.mac.originator.TxopProcedure;
+simple TestTxop extends TxopProcedure {
+    parameters:
+        @class(TestTxop);
+}
+network TestNetwork {
+    submodules:
+        test: Test;
+        txop: TestTxop;
+}
+
+%inifile: omnetpp.ini
+[General]
+ned-path = .;../../../../src;../../lib
+network = TestNetwork
+seed-set = 0
+
+%activity:
+auto txop = check_and_cast<TestTxop *>(getModuleByPath("^.txop"));
+txop->start();
+TestFrames frames;
+TestAckPolicy ackPolicy;
+OriginatorBlockAckAgreementHandler agreementHandler;
+LaterExchange later;
+HcfFs sequence;
+FrameSequenceContext context(MacAddress("02:00:00:00:00:01"),
+    const_cast<physicallayer::Ieee80211ModeSet *>(physicallayer::Ieee80211ModeSet::getModeSet("a")),
+    &frames, nullptr, nullptr, nullptr, new QoSContext(&ackPolicy, nullptr, &agreementHandler, txop));
+
+// Work remains because the BAR is due, but no eligible DATA packet exists.
+ackPolicy.bar = true;
+if (!sequence.hasMoreTxOps(&later, &context))
+    throw cRuntimeError("Pending BAR must keep TXOP work available");
+if (sequence.hasMoreTxOpsAndMulticast(&later, &context))
+    throw cRuntimeError("BAR-only work must end the multicast sequence");
+
+auto header = makeShared<Ieee80211DataHeader>();
+header->setReceiverAddress(MacAddress("FF:FF:FF:FF:FF:FF"));
+Packet group("group", header);
+frames.selected = &group;
+ackPolicy.bar = false;
+later.setCount(0);
+if (!sequence.hasMoreTxOpsAndMulticast(&later, &context))
+    throw cRuntimeError("Eligible group frame must continue the multicast sequence");
+
+auto unicastHeader = makeShared<Ieee80211DataHeader>();
+unicastHeader->setReceiverAddress(MacAddress("02:00:00:00:00:02"));
+Packet unicast("unicast", unicastHeader);
+frames.selected = &unicast;
+if (sequence.hasMoreTxOpsAndMulticast(&later, &context))
+    throw cRuntimeError("Unicast frame must leave the multicast sequence");
+frames.selected = nullptr;
+if (sequence.hasMoreTxOpsAndMulticast(&later, &context))
+    throw cRuntimeError("Empty work must end the multicast sequence");
+
+txop->endTxop();
+EV << "Pending BAR and multicast continuation checks passed.\n";
+
+%contains: stdout
+Pending BAR and multicast continuation checks passed.
