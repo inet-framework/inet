@@ -155,16 +155,96 @@ The design:
 - The step "Selecting the tests" of the statistical and chart jobs says, in place of "Selected 0
   of null", that the tests are known only after the build, and why.
 
-### 3.5 A container image for the jobs (removes about 2 of the 3.9 min of setup)
+### 3.5 The built omnetpp from the cache (removes about 75 to 90 s of setup in each job)
 
-An image `ghcr.io/inet-framework/inet-ci:<tag>` holds the apt packages of the jobs, a Python venv
-with the requirements of omnetpp and of opp_repl, and omnetpp built at the commit that the test
-map names, in the modes release, debug and coverage, with `opp_nedtool` and the scave bindings.
-The tag is a hash of the Containerfile and of the omnetpp commit. A workflow of INET builds and
-pushes the image when the tag is new. The jobs run in this image with `container:`, and they
-still install opp_repl at the commit of the map (D9), which takes seconds when its requirements
-are in the image. The same image runs locally with podman, so a local check uses the CI
-environment. First a prototype on one job measures the pull time against the time that it saves.
+Facts of the first prototype (2026-11-30, runs 46456855180, 46458921504 and 46463016758): an image with the
+apt packages of the jobs and a venv with the requirements of omnetpp and opp_repl saves only 10 to 15 s in a
+normal job. It removes apt (16 to 32 s, but sometimes 211 to 463 s, and sometimes a failure of a mirror) and
+most of the installation of opp_repl (15 s), but the pull takes 23 to 31 s (once 84 s), and the configuration
+of omnetpp and `opp_nedtool` (38 to 72 s) stay in each job. The runner of GitHub also has `gawk`, `ping` and
+`killall`, and 4 module tests call them (`IPv4_dont_fragment_drop_reason`, `AarfRateControlPerReceiver_1`,
+`ExternalProcess_2` and `ExternalProcess_3`); the packages `gawk`, `iputils-ping` and `psmisc` repair all
+four in an image.
+
+Facts of the second prototype (2026-12-02, runs 46863368234, 46875026692, 46879132344 and 46885989082 of
+`topic/ci-image-prototype`):
+
+- The image also holds `gawk`, `iputils-ping`, `psmisc` and `zstd`, and omnetpp at one commit, configured
+  as `configure-omnetpp.sh` does and built in the release, debug and coverage modes without its object
+  files, at the path of the runner jobs (`/home/runner/work/inet/inet/omnetpp`). A container job copies
+  INET to `/home/runner/work/inet/inet/inet`, so its compile commands are the same as on the runner. The
+  image has 2.31 GB, GitHub builds it in 533 s, and a container job pulls it in 23 to 38 s, because each
+  job gets a fresh VM.
+- A debug test job up to its first test, on the runner: apt 22 to 48 s, the configuration of omnetpp and
+  `opp_nedtool` 45 to 78 s, opp_repl 12 to 17 s, the build of omnetpp 5 to 11 s, and the build of INET
+  14 to 29 s with the ccache of master (2070 or 2071 hits of 2071), with the restore of the cache about
+  130 to 175 s. In the image: the pull, the restore of the cache (5 to 7 s), the copy of INET (0 to 2 s),
+  opp_repl (3 to 4 s), and the build of INET in 25 to 48 s with a ccache that a job in the image saved
+  (1751 to 1754 hits of 1773): about 56 to 94 s.
+- The runner gives a container job the path `/__w` for each path under `/home/runner/work`, also in the
+  input `path` of actions/cache, and actions/cache computes the version of a cache from that path: the
+  container did not find the cache of master ("Cache not found for version db059d55..." of `/__w/ccache`).
+  actions/cache refuses a path with `..`. The relative path `ccache` in the workspace gives the same version
+  and the same entries in both kinds of jobs.
+- A cache of a runner job gives no hit in the image, also when the container restores it (0 of 1773),
+  although both have the same `ccache` (4.12.3-1), `clang-21` (1:21.1.8-6ubuntu1) and `libc6-dev`
+  (2.43-2ubuntu2.7) and the same compile commands. The cause is not known; ccache also hashes the time of
+  the compiler binary and each included header.
+- Without a cache, a container job builds INET in debug mode in 909 to 1870 s on the 4 cores of a runner.
+
+Facts of the cache of a built omnetpp (option 2, 2026-12-02, run 46902878300 of the same branch): the jobs stay
+on the runner, and actions/cache holds the omnetpp tree, configured as `configure-omnetpp.sh` does and built
+in the release, debug and coverage modes without its object files, in the workspace folder `omnetpp` of the
+jobs; its key names the omnetpp commit and the version of the runner image (`ImageOS`, `ImageVersion`).
+
+- The tree has 402 MB; its build took 887 s on the 4 cores of a runner, and its restore takes 3 to 4 s.
+- A debug test job up to its first test: the restore of the ccache and of the tree (10 to 11 s), apt (21 to
+  24 s, once 591 s), the `setenv` of omnetpp (0 s), opp_repl (12 to 18 s), and the build of INET in 22 to 28 s
+  with the ccache of master (1773 of 1773 hits): about 70 to 81 s, against about 147 to 173 s on the runner
+  as now in the same run, and 56 to 94 s in the image.
+- The measurement stopped after the build of INET. Before the tests, opp_repl runs `make MODE=<mode>` in
+  omnetpp when `make -q` fails. In a tree without object files, that make compiled all objects of the mode
+  again (from the ccache) and linked the libraries again; a local test job in the CI image showed it. The
+  object files of the three modes add 38 MB with zstd: the tree has 1.2 GB, 148 MB with zstd, against
+  402 MB, 110 MB with zstd.
+- The modes share the tools in `bin`: in the tree of the measurement, the coverage mode was the last, and
+  its `opp_nedtool` stayed, because the later make of `nedxml` in release mode found it newer than the
+  release libraries.
+- opp_repl reads the commit of omnetpp with `git rev-parse HEAD` in the folder `omnetpp`. The header of
+  a test map records it, and the selection compares it with the map (rule H5). Each difference of the
+  environment selects all tests. The first version of step 7 removed the `.git` of the tree. With that
+  tree, each selection selected all tests, and each map of a group had no omnetpp commit, so the job
+  `Environment and test map` of each pull request with that map failed. The local test of step 13
+  found it on 2026-12-02, while #1564 was in the merge queue, and #1564 left the queue before its
+  landing. The local tests of step 7 did not find it: they made the folder with `git archive`, and
+  their test job had no map. The `.git` of a checkout with depth 1 has 61 MB, 62 MB with zstd.
+
+Design:
+
+- One tree holds omnetpp built in the coverage, debug and release modes, with the object files, so that
+  each make of omnetpp in a job (`build-omnetpp.sh`, the make of `opp_nedtool`, opp_repl) finds it up to
+  date. The release mode is the last, so that the tools in `bin` are the release tools: a debug or coverage
+  test job with a map uses `opp_nedtool` in release mode for its selection, and each job `Environment and
+  test map` needs the release tools. The tree keeps the `.git` of the checkout (depth 1), because opp_repl
+  reads the omnetpp commit from it, and the checkout of the job that saves the tree keeps no token in it
+  (`persist-credentials: false`).
+- Each job that configures and builds omnetpp restores the tree instead, when the cache has it for its
+  omnetpp commit and its runner image; else it configures and builds omnetpp as now. The ccache of master
+  stays valid, because the jobs stay on the runner. A composite action in the INET checkout restores the
+  tree or checks out omnetpp, and `configure-omnetpp.sh` only sources `setenv` for a tree (the marker file
+  `.omnetpp-tree`).
+- Two jobs keep the checkout of omnetpp. `check-baseline-attribution.yml` runs only for a pull request
+  that moves a baseline pin, and it builds INET again for each of its commits, so the restore saves little.
+  The job `main` of `Build: Linux` builds omnetpp from its source, so that the ccache of master keeps the
+  objects of omnetpp for a job that does not find a tree.
+- Only a run on `master` saves a cache (3.1). A new job of `Build: Linux` builds and saves the tree when the
+  cache does not have it for the head of `omnetpp-6.x` and the current runner image; else it ends after a
+  lookup. `Build: Linux` also runs each night, so that a new head of omnetpp or a new runner image gets its
+  tree without a change of INET; the commits of the maps (D9) are earlier heads.
+- The cache of the repository is full: the eviction of the entries that no job used for the longest time
+  keeps the trees of the current commits (206 MB each with zstd, with the `.git`).
+- Open: a cache of the downloads of pip for opp_repl (12 to 18 s on the runner, 3 to 4 s in the image), and
+  apt, which stays (7A retries it). If apt still fails, the image of the second prototype stays an option.
 
 ### 3.6 The rest of the setup
 
@@ -292,6 +372,10 @@ pull request; the test showed that it is not necessary.
   clone (3.6): the first two are slower than the full clone, and the cache is full.
 - The longest tests first in each job, and `-j $(nproc)` for the packetdrill runner (3.6): with
   the split ids of 4D, the tail of a job is 3 to 14 s, and the runner links in 0.2 s.
+- A container image for all jobs (3.5): it saves about the same time as the cache of a built omnetpp,
+  and it removes apt, but each job pulls the image (23 to 38 s), each job that saves a ccache must run in
+  the image (a cache of a runner job gives no hit there), and the change starts with caches that do not
+  exist.
 - Rule H6 only for the change of the pull request, not for the changes of `master` since the map
   (3.10): a change of a workflow can change what a test uses, so the map of an older commit does
   not show it. With the maps of the groups, these changes are few at the landing.
@@ -564,17 +648,12 @@ the merge queue, then the merge queue in INET.
     group also starts after a landing, so it would cancel the job `Test map` of the group that
     landed, and it would be wrong with `max_entries_to_build` above 1.
   Landed through the merge queue on 2026-12-01 as #1549 (dae62a7a72, 7b233c6e66 and e91b136d71).
-- [ ] 7. The container image: the prototype and its measurement, then all jobs (3.5). The
-  prototype is on the branch `topic/ci-image-prototype` (pushed on 2026-11-30): the Containerfile
-  `_scripts/github/ci-image/Containerfile` and a workflow that builds the image as
-  `ghcr.io/inet-framework/inet-ci:prototype` and measures the setup three times each on the runner,
-  on the runner with a shorter apt list, and in the image. Locally with podman, the image has 1.91
-  GB, and the setup in it takes 29 s on 32 cores. The local run of 8B found that the image needs
-  more than the apt list of the jobs: the runner of GitHub has `gawk`, `ping` and `killall`, and 4
-  module tests call them (`IPv4_dont_fragment_drop_reason`, `AarfRateControlPerReceiver_1`,
-  `ExternalProcess_2` and `ExternalProcess_3`). In the image, the first three fail, and
-  `ExternalProcess_3` does not end, because its `ping` never stops; the packages `gawk`,
-  `iputils-ping` and `psmisc` repair all four. No other command of the opp tests is missing.
+- [ ] 7. The built omnetpp from the cache for all jobs (3.5). The prototypes are on the branch
+  `topic/ci-image-prototype`: two images with their measurement, and the workflow
+  `ci-omnetpp-cache-prototype.yml`, which measures the cache of a built omnetpp. With it, a debug
+  test job needs about 70 to 81 s up to its first test instead of 147 to 173 s. It comes after step
+  12, and the user chose the cache instead of the image on 2026-12-02. #1564 left the merge queue on
+  2026-12-02 before its landing, because its tree had no `.git` (3.5).
 - [x] 7A. More tries of apt for each package (3.5). On 2026-12-01, two groups of the merge queue
   failed in the installation of the packages and not in a test, and each failed group removed its
   pull request from the queue: the group of #1502 at 14:27 (a module split) and the group of #1547
@@ -692,7 +771,13 @@ the merge queue, then the merge queue in INET.
   job `Test map` and of the matrix for each event; and the step "Decide if the run records" of the
   map workflows for the three groups of 2026-12-01 and 4 landings.
   Landed through the merge queue on 2026-12-02 as #1554 (d46d35f2ff, ecc37d14e7, fb8956ccc8 and 7732f3e1a0).
-- [ ] 12. Fewer jobs for each update of a pull request (3.12): the test job of each kind runs only
+  The group of #1554 (af518cbc97) ran the new workflows: its fingerprint job `Test map` wrote
+  `test-map-fingerprint` (11 MB), and the statistical and chart map workflows ran an update for the
+  group (runs 46890506176 and 46890505985). The group changed the CI files of the chart kind, so the
+  chart update ran all 236 chart tests in coverage mode, in its one job `Records` (2 h 49 min); the
+  chart map runs after the landings of 2026-12-02 took 0.5 to 2.5 h each, and the full run each
+  night 3 h. These runs are not on the critical path, but each keeps one of the 20 runners.
+- [x] 12. Fewer jobs for each update of a pull request (3.12): the test job of each kind runs only
   when it tests, and the path job of each kind with an environment job becomes a step of that job.
   It comes after 6B, by the choice of the user on 2026-12-02. Checked locally, with the `run` text
   of the branch: the rule of the aggregate job of the 9 workflows for 7 cases (a test job that
@@ -701,6 +786,7 @@ the merge queue, then the merge queue in INET.
   of the 8 environment jobs for two groups, a pull request and a run by hand, and for the groups
   also the step "Select the tests" (the group of the Claude workflows gives `build=false` in each
   kind); `check-required-contexts.sh` and the 623 enforcement tests.
+  Landed through the merge queue on 2026-12-02 as #1561 (2b17a2fb1f, 0efda22c87 and 42c2433176).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1034,3 +1120,19 @@ None of these commits changes a protocol, a model or a test.
   Purpose: 8 jobs less for each update of a pull request and for each group. Files: the 8
   workflows with an environment job, and the texts that name the path job. Check: the path steps
   for the groups and the pull requests of 3.10 and 3.11, with the `run` text of the branch.
+
+### Step 7
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-7-1** `plan: change: the facts and the design of step 7`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-7-2** `build: change: the Linux build saves the built omnetpp`. Purpose: the cache has the tree for
+  the head of omnetpp and the current runner image. Files: `build-linux.yml` (a job that builds and saves
+  the tree when the cache does not have it, a run each night). Check: the `run` text of the steps in a
+  fresh workspace, and a run by hand on GitHub.
+- **CT-7-3** `build: change: the jobs restore the built omnetpp`. Purpose: about 75 to 90 s less in each
+  job that builds INET. Files: the jobs that configure and build omnetpp (the key from the omnetpp commit
+  and the runner image, the restore of the tree, the fallback to the configuration and the build), the
+  composite action that does it, and the script that configures omnetpp. Check: each changed job in a fresh workspace, with and
+  without a tree, and a run by hand on GitHub.
