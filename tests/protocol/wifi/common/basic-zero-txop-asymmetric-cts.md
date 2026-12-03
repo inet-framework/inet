@@ -1,33 +1,46 @@
 # Basic DATA after a slower CTS
 
-`WifiBasicZeroTxopAsymmetricCts` associates two stations with an AP and sends
-two unfragmented DATA frames back to back under an accepted Basic agreement.
-The first DATA opens a zero-limit TXOP. Its following DATA keeps the group
-below the feedback threshold. Both runs use 6 Mbps CTS at the AP.
+[WifiBasicZeroTxopAsymmetricCts.test](WifiBasicZeroTxopAsymmetricCts.test) checks the first protected DATA exchange under a zero TXOP limit. It runs both a matched CTS prediction and a slower-than-predicted CTS, with **single and multiple protection**. The four configurations use seed 0.
 
-The matched 6 Mbps prediction sends DATA after the first CTS. With a 24 Mbps
-prediction, the 6 Mbps CTS uses 16 µs more airtime than HCF budgets, so DATA
-cannot fit. The parent protects fragments and sends this unfragmented DATA
-below its RTS threshold, so the opening RTS is missing. Enabling protection
-alone exposes a second failure. With the predicted CTS cost in every grant,
-the next RTS repeats the short reservation and fails the next-grant assertion.
-HCF remembers the received CTS cost for
-that MPDU. The next RTS reserves enough time, DATA fits after SIFS, and the
-bitmap acknowledges it.
+The sender associates through an AP, negotiates a Basic agreement, and queues two unfragmented DATA frames. Its TXOP limit is zero. The AP sends CTS at 6 Mbps. The test observes the sender's RTS, the accepted CTS, DATA and Basic Block Ack bitmap. It requires DATA to start after SIFS and finish inside the accepted CTS reservation.
+
+IEEE Std 802.11-2024 clause 10.23.2.9 permits a zero-limit TXOP to carry one MSDU, its protection exchange and feedback. Clause 9.2.5.2 defines the single- and multiple-protection Duration/ID settings.
+
+## Matched CTS rate
+
+The sender predicts a 6 Mbps CTS. That reservation covers the response and DATA. The first RTS and CTS lead directly to DATA, followed by feedback that acknowledges it.
 
 ```mermaid
-flowchart TD
-    Start["Queue Basic DATA at zero TXOP limit"]
-    Start --> Matched["Predict and receive 6 Mbps CTS"]
-    Start --> Asymmetric["Predict 24 Mbps and receive 6 Mbps CTS"]
-    Matched --> First["First reservation fits DATA"]
-    Asymmetric --> Refuse["Refuse DATA in the short grant"]
-    Refuse --> Predicted["Reusing the prediction repeats the short RTS Duration"]
-    Refuse --> Fixed["Next RTS covers the received CTS cost"]
-    First --> Check["DATA fits at SIFS and the bitmap acknowledges it"]
-    Fixed --> Check
+sequenceDiagram
+    participant S as Sender
+    participant A as AP
+    S->>A: RTS reserving a 6 Mbps CTS and DATA
+    A-->>S: 6 Mbps CTS
+    S->>A: Basic DATA at SIFS, within CTS reservation
+    S->>A: Basic BAR
+    A-->>S: Basic Block Ack, bit 0
 ```
 
-The test observes the live RTS, accepted CTS, DATA and bitmap at the
-station MAC. It covers the slower-than-predicted CTS and a matched-rate
-control, with immediate feedback at an empty queue.
+## Slower CTS than predicted
+
+The sender initially predicts a 24 Mbps CTS, but the AP sends at 6 Mbps. The received CTS consumes 16 µs more than the sender estimated. The first reservation cannot fit DATA, so HCF declines the transmission and retains the observed CTS cost for that numbered MPDU. A fresh RTS reserves the longer response, allowing DATA and its feedback.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant A as AP
+    S->>A: RTS sized for a 24 Mbps CTS
+    A-->>S: Slower 6 Mbps CTS
+    Note over S: DATA does not fit the accepted reservation
+    S->>A: Fresh RTS sized for the observed CTS
+    A-->>S: 6 Mbps CTS
+    S->>A: Basic DATA at SIFS, within CTS reservation
+    S->>A: Basic BAR
+    A-->>S: Basic Block Ack, bit 0
+```
+
+The earlier single-protection repair added the observed-CTS retry. Before the multiple-protection extension, a zero-limit multiple-protection Basic DATA frame bypassed that protected opening. The expanded fixture requires the opening RTS and accepted-reservation checks for both settings. It covers the live first-hop exchange and retry boundary.
+
+Run `opp_run_protocol_tests --load . -p inet --no-build -m release -w '^tests/protocol/wifi$' -f 'WifiBasicZeroTxopAsymmetricCts[.]test$'` with a current release model and matching protocol support library.
+
+The expanded test was replayed on the exact parent and on the repaired library. The parent passed both single-protection cases and failed both multiple-protection cases while waiting for the opening RTS. The fixture rejects any failure marker in the combined output so a passing control cannot hide a failed run. The repaired library passed all four configurations in debug and release.

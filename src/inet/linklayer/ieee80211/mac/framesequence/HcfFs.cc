@@ -71,7 +71,8 @@ bool HcfFs::hasMoreTxOps(RepeatingFs *frameSequence, FrameSequenceContext *conte
     bool bar = qos->ackPolicy->isBlockAckReqNeeded(frames, qos->txopProcedure, qos->blockAckAgreementHandler);
     qos->preparedData.reset();
     if (bar && qos->blockAckVariant == BlockAckVariant::BASIC &&
-        qos->txopProcedure->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION)
+        (qos->txopProcedure->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION ||
+         (qos->txopProcedure->getLimit() == 0 && qos->zeroLimitBasicReservationEnd > simTime())))
         // BAR has its own admission check, independent of the reserved DATA identity.
         // IEEE Std 802.11-2012, 9.19.2.2(f) and 9.19.2.4: a Basic BAR can follow protected DATA at zero limit.
         return frameSequence->getCount() == 0 || qos->txopProcedure->getRemaining() > 0 ||

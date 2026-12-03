@@ -1,0 +1,42 @@
+%description:
+Check the explicit Basic Block Ack airtime bound at initialization. For both
+10 us and 16 us SIFS, accept a bound that exactly fills BAR Duration/ID after
+adding SIFS and reject a bound one microsecond larger.
+
+%file: test.ned
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+network BasicBlockAckAirtimeBoundNetwork
+{
+    submodules:
+        radioMedium: Ieee80211ScalarRadioMedium;
+        host: WirelessHost;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = BasicBlockAckAirtimeBoundNetwork
+ned-path = .;../../../../src;../../lib
+sim-time-limit = 1us
+cmdenv-stop-batch-on-error = false
+*.host.mobility.initFromDisplayString = false
+*.host.mobility.initialX = 0m
+*.host.mobility.initialY = 0m
+*.host.mobility.initialZ = 0m
+*.host.wlan[0].opMode = ${mode="g(mixed)","g(mixed)","a","a"}
+*.host.wlan[0].radio.bandName = ${"2.4 GHz","2.4 GHz","5 GHz (20 MHz)","5 GHz (20 MHz)" ! mode}
+*.host.wlan[0].mac.qosStation = true
+*.host.wlan[0].mac.hcf.isBlockAckSupported = true
+*.host.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = 0s
+*.host.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
+*.host.wlan[0].mac.hcf.zeroLimitBasicBlockAckAirtimeBound = ${32757us,32758us,32751us,32752us ! mode}
+
+%extraargs: -r 0..3
+%exitcode: 1
+%contains: stdout
+Run statistics: total 4, successful 2, errors 2
+%contains-regex: stderr
+zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032757 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization
+%contains-regex: stderr
+zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032751 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization

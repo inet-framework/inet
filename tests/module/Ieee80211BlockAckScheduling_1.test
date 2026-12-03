@@ -5,9 +5,11 @@ Compressed cases supply peer HT capabilities; the fixture does not test capabili
 Response events include SIFS and the selected response airtime.
 Cases cover short bursts, windows smaller than the threshold, two peers, BAR timeout,
 negative bitmap bits, Normal Ack window progress, and late BAR admission.
-The zero-limit Basic case checks the reservation for same-grant feedback under single protection.
+The zero-limit Basic cases check the reservation for same-grant feedback under
+both protection mechanisms. Zero-limit buffer pressure is also checked with
+Compressed Block Ack.
 
-%extraargs: -r 0..75
+%extraargs: -r 0..79
 
 %file: Scheduling.cc
 // Author: Miguel González-López
@@ -198,7 +200,7 @@ class SchedulingHcf : public Hcf {
     simtime_t zeroLimitDataDuration;
     int scenario() const { return par("scenario"); }
     bool compressed() const { return std::string(par("blockAckVariant").stringValue()) == "compressed"; }
-    bool expectsZeroLimitBasicFeedback() const { return scenario() == 10 && !compressed() && !par("multiple").boolValue(); }
+    bool expectsZeroLimitBasicFeedback() const { return (scenario() == 10 || scenario() == 19) && !compressed(); }
     b responseLength() const { return compressed() ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_BASIC_BLOCKACK; }
     Tid barTid(const Ptr<const Ieee80211BlockAckReq>& bar) const {
         return compressed() ? check_and_cast<const Ieee80211CompressedBlockAckReq *>(bar.get())->getTidInfo() :
@@ -224,10 +226,11 @@ class SchedulingHcf : public Hcf {
             case 12: return 1;
             case 13: return 1;
             case 14: return 1;
+            case 19: return 6;
             default: return 4;
         }
     }
-    int window() const { return scenario() == 2 || scenario() == 7 ? 1 : scenario() == 3 ? 4 : 64; }
+    int window() const { return scenario() == 2 || scenario() == 7 || scenario() == 19 ? 1 : scenario() == 3 ? 4 : 64; }
   public:
     void begin() {
         Enter_Method("begin");
@@ -395,14 +398,17 @@ class SchedulingHcf : public Hcf {
                 ASSERT(bar->getReceiverAddress() == peer);
                 ASSERT(barTid(bar) == 5);
                 if (scenario() != 9)
-                    ASSERT(dataCount == (scenario() == 2 ? 1 : scenario() == 3 ? 4 : scenario() == 7 || scenario() == 12 || scenario() == 14 ? 2 : scenario() == 11 ? 5 : burst()));
+                    ASSERT(dataCount == (scenario() == 2 || scenario() == 19 ? 1 : scenario() == 3 ? 4 : scenario() == 7 || scenario() == 12 || scenario() == 14 ? 2 : scenario() == 11 ? 5 : burst()));
             }
             auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             auto responseMode = rateSelection->computeResponseBlockAckFrameMode(packet, bar, ResponseQueryRole::PREDICT);
             auto cost = mode->getDuration(packet->getDataLength()) + modeSet->getSifsTime() + responseMode->getDuration(responseLength());
             if (expectsZeroLimitBasicFeedback()) {
                 ASSERT(dataInTxop == 1 && ifs == modeSet->getSifsTime());
-                ASSERT(zeroLimitDataDuration == ifs + cost);
+                if (par("multiple").boolValue())
+                    ASSERT(zeroLimitDataDuration >= ifs + cost);
+                else
+                    ASSERT(zeroLimitDataDuration == ifs + cost);
             }
             auto txop = edca->getChannelOwner()->getTxopProcedure();
             auto end = simTime() + ifs + cost;
@@ -556,7 +562,7 @@ class SchedulingHcf : public Hcf {
                 ASSERT(retries == (scenario() == 15 ? 0 : scenario() == 16 ? 1 : 4) && bars == (scenario() == 15 ? 1 : 2));
             if ((scenario() == 8 && !compressed() && !par("multiple").boolValue()) || expectsZeroLimitBasicFeedback())
                 ASSERT(!firstBarWasStandalone);
-            else if (scenario() == 8 || scenario() == 10 || (scenario() == 13 && !normalFallback))
+            else if (scenario() == 8 || scenario() == 10 || scenario() == 19 || (scenario() == 13 && !normalFallback))
                 ASSERT(firstBarWasStandalone);
             if (scenario() == 12 || scenario() == 14)
                 ASSERT(collisions == 1 && retries == 0);
@@ -613,7 +619,7 @@ record-scalar-results = false
 **.wlan[*].mac.qosStation = true
 *.recipient.wlan[*].mac.hcf.typename = "SchedulingRecipient"
 *.host.wlan[*].mac.hcf.typename = "SchedulingHcf"
-**.wlan[*].mac.hcf.scenario = ${scenario=0..18}
+**.wlan[*].mac.hcf.scenario = ${scenario=0..19}
 **.wlan[*].mac.hcf.multiple = ${multiple=false,true}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = ${variant="basic","compressed"}
@@ -630,7 +636,7 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.edca.edcaf[2].recoveryProcedure.shortRetryLimit = ${scenario} == 14 ? 1 : 7
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 12 || ${scenario} == 14 ? 0 : -1
 **.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${multiple} ? "multiple" : "single"
-**.wlan[*].mac.hcf.edca.edcaf[2].txopProcedure.txopLimit = ${scenario} == 8 ? 900us : ${scenario} == 10 ? 0s : ${scenario} == 11 ? 1160us : ${scenario} == 13 ? 50us : 10ms
+**.wlan[*].mac.hcf.edca.edcaf[2].txopProcedure.txopLimit = ${scenario} == 8 ? 900us : (${scenario} == 10 || ${scenario} == 19) ? 0s : ${scenario} == 11 ? 1160us : ${scenario} == 13 ? 50us : 10ms
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m
