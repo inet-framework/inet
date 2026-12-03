@@ -365,8 +365,9 @@ pull request; the test showed that it is not necessary.
 
 - A selection on `master` instead of the full run, with the full run only at night: an
   accidental error would reach `master` and stay there until the night (the user, 2026-11-30).
-- Self-hosted runners: a pull request from a fork runs code that nobody reviewed, so it must not
-  run on our machines. They stay an option only for the nightly and weekly runs.
+- Self-hosted runners for the jobs of a pull request: a pull request from a fork runs code that
+  nobody reviewed, so it must not run on our machines. They stay an option for the nightly and
+  weekly runs, and the groups of the merge queue use them since step 19 (3.19).
 - One build job for each mode and an artifact for the test jobs: with a warm ccache, the build
   takes 8 to 25 s, so an artifact of several hundred MB saves nothing.
 - A clone of the statistics baseline without blobs, a fetch of only its commit, or a cache of the
@@ -893,6 +894,38 @@ Design:
 - Not in this step: more splits, because the 110 min of `fragmentation` set the limit. A split of the
   `fragmentation` charts needs their runs in more than one split.
 
+### 3.19 The groups on the self-hosted runners of fw (step 19)
+
+Facts (2026-12-03):
+
+- The jobs of the pull requests and of the groups wait for the same 20 runners of the
+  organization (section 2). On 2026-12-01, from 12:00 to 15:30 UTC, 8 pull requests that selected
+  all fingerprint and statistical tests kept the required checks of a pull request at 114 to 149
+  min. On the same day, 9 pull requests landed 5 to 111 min after they entered the queue (median
+  44 min, section 4). These numbers do not separate the wait of a group for a runner from its run.
+- fw has self-hosted Linux runners for the project, given by the user: the label `fw` for each of
+  them, and `fw-large` for the runners that build INET and run tests. Its runners share one ccache,
+  mounted at `/home/runner/work/ccache`, the path that the jobs use for their ccache.
+- The repository variable `MERGE_QUEUE_RUNNER` is `github` since 2026-12-03.
+
+Design:
+
+- In a run for `merge_group`, each job of the 14 workflows that a group starts takes
+  `[self-hosted, linux, fw-large]` when it builds INET or runs tests, and `[self-hosted, linux,
+  fw]` otherwise. Each other event keeps `ubuntu-latest`: a pull request, a push, a schedule, a
+  run by hand and `pull_request_target`. So no job of a pull request runs on fw (3.9). A group
+  holds only pull requests that a person with the role write or more put into the queue after
+  their required checks passed on GitHub runners (PR-LAND-WAYS), and the workflows of a pull
+  request of a first-time contributor start only after a collaborator approves them.
+- `MERGE_QUEUE_RUNNER=github` sends the groups back to `ubuntu-latest`, for example while fw is
+  down. Without a runner with the labels, a job of a group waits for one until the timeout of the
+  checks of the queue (3.8), and then the group fails and its pull request leaves the queue.
+- On fw, the jobs neither restore the ccache from the cache of GitHub nor clear it, because the
+  runners of fw share it. No group saves a ccache: only a run on `master` saves one.
+- Not verified before the landing: a group on fw, also the package snapshots of 3.14 on the runner
+  image of fw. The variable stays `github` at the landing; an admin removes it when the runners of
+  fw with these labels are ready, and the first group on fw is the check.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1254,6 +1287,9 @@ the merge queue, then the merge queue in INET.
   queue, and maintainers and admins can always bypass it; `master: required checks` (28155693) keeps the
   14 required checks, the protection against a deletion and the linear history, with its bypass only
   through a pull request. The plan commit 26bbb76de9 then landed on the trivial path.
+- [ ] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
+  Checked locally: actionlint on all workflows, no job of the 14 workflows keeps a fixed runner,
+  `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1723,3 +1759,13 @@ None of these commits changes a protocol, a model or a test.
   `chart-test-map.yml`. Check: the number of splits for each opp_repl commit; the map for the run
   times of a full run; the records of all splits in the job `Test map`; after the landing, the first
   full map in 3 splits and the first update in 3 splits.
+
+### Step 19
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-19-1** `plan: change: the facts and the design of step 19`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-19-2** `build: change: the jobs of a group run on the self-hosted runners of fw`. Purpose: the
+  jobs of the pull requests cannot hold back a landing (3.19). Files: the 14 workflows that a group
+  starts. Check: actionlint, and the first group on fw after `MERGE_QUEUE_RUNNER` is removed.
