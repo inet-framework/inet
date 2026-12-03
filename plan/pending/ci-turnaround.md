@@ -763,6 +763,58 @@ Design:
   group. The queue then removes the pull request, as for a wrong selection. The author of such a change
   (for example of the compiler flags or of the packages) adds the label `full-tests`.
 
+### 3.17 Shorter jobs in the full run of a group (step 17)
+
+Facts (2026-12-03, from the jobs of the 22 groups that landed from 2026-12-01 to 2026-12-03, in
+`/var/tmp/claude-coverage-build/p5/anatomy/`):
+
+- From its first job to its last required check, a group took 33 to 84 min, mostly 35 to 55 min, and
+  the landing came 0.4 min after that check. The last check was `Fingerprint tests` in 15 groups,
+  `Chart tests` in 5, `Protocol tests` in 1 (the slow apt of #1563), and the enforcement tests in the
+  group of #1544, which changed no path of a test.
+- The job that ended last ran 22 to 40 min: a split of the fingerprint tests in debug or coverage
+  mode, or a split of the chart tests. In 8 of the 22 groups, that job or the environment job before it
+  first waited 18 to 43 min for a runner, because the checks of other pull requests held the runners (in the group of #1569, the checks of
+  #1570 and #1571 held 17 to 18 of the 20 runners). Waiting jobs get a runner only in part in the order
+  of their creation (70 % of 2398 pairs of waiting jobs from 13:00 to 14:05 UTC), so a workflow cannot
+  give the jobs of a group a priority.
+- In the five full groups of #1559, #1561, #1562, #1564 and #1569: the 4 coverage splits of the
+  fingerprint tests took 95 to 109 runner minutes (the longest 29 to 40 min), the 3 chart splits 63 to
+  97 (24 to 39 min), the 4 coverage splits of the protocol tests 41 to 74 (14 to 30 min; the high
+  values with the slow apt of 2026-12-02), the 3 statistical splits 25 to 51, and the 4 release splits
+  of the fingerprint tests only 19 to 32 (6 to 10 min). The test jobs of a group used 300 to 400 runner
+  minutes, so 20 runners need at least 15 to 20 min for them.
+- In a coverage split of the fingerprint tests, the tests take the time: in the group of #1569, 14.5
+  to 26.3 min of 464 tests each; the build of INET took 30 s with the ccache, and the upload of the
+  records some seconds. The map gives the 4 splits the same weight, but their tests took 2529 to 3546 s
+  in total, with 2.2 to 2.9 tests at a time on the 4 vCPUs.
+- The split plan of opp_repl with the maps of a296804807: 8 fingerprint splits of 41 min of run time
+  each (4 of 82); 6 chart splits of 273 min each (3 of 547); the longest chart test has 110 min, so it
+  fits in a split of 6.
+- The queue builds one group at a time (`max_entries_to_build` 1): half of the pull requests waited 12
+  to 81 min for the group before them (#1561 52 min, #1549 81 min). Two groups at a time would share
+  the 20 runners.
+- GitHub allows 20 concurrent jobs on the free plan, 40 on Pro, 60 on Team and 500 on Enterprise
+  (docs.github.com, Actions limits). On 2026-12-03 the user said that a dedicated server for GitHub
+  runners is in progress.
+
+Design:
+
+- The full run of a group and of a scheduled run gives the fingerprint tests in coverage mode 8 splits
+  and in release mode 2, and the full run of a group gives the chart tests 6 splits. The environment
+  job of the fingerprint tests writes the matrix of the test jobs (the mode, the split and the number
+  of splits of each job), the test job has the name `fingerprint-tests (mode, split)` as before, and
+  the map job takes the records of the coverage splits of the matrix. The environment job of the chart
+  tests writes the number of splits. A pull request and a run by hand keep their splits (4 and 3).
+- Expected: the longest coverage split of the fingerprint tests needs about 10 to 16 min instead of
+  15 to 30 min (7 to 13 min of tests and about 3 min of setup), and the longest chart split about 12 to
+  20 min instead of 20 to 38 min. A group has 5 more test jobs and about 15 more runner minutes. With
+  free runners, a group needs about 20 to 30 min instead of 35 to 55 min; while the checks of other
+  pull requests hold the runners, a part of the gain becomes wait, until the server for the runners.
+- Not in this step: the protocol, statistical and module tests keep their splits (their longest jobs
+  took 8 to 14 min with a normal apt). Two groups at a time (`max_entries_to_build` 2) waits for the
+  server for the runners.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1037,7 +1089,7 @@ the merge queue, then the merge queue in INET.
   and its map comes from their records. The user chose it on 2026-12-03, after the checks and the
   group of #1569. It comes after step 16. Before the work: count the pull requests of the last two
   weeks whose checks ran all tests of a kind with the environment of their group.
-- [ ] 16. A probe for a change of the CI files (3.16): rule H6 by use, the probe in the checks of a
+- [x] 16. A probe for a change of the CI files (3.16): rule H6 by use, the probe in the checks of a
   pull request, the fields of the selection, the actions in the path lists, and the key of the omnetpp
   tree with the hash of its scripts. opp_repl 83c9db9, daece0e and 5185d46 (branch
   `topic/ci-file-selection`) and an INET pull request. The user asked for a better selection of CI
@@ -1055,6 +1107,13 @@ the merge queue, then the merge queue in INET.
   statistical and chart tests at C are not known, because `inet.opp` changed, so their splits select
   again after the build, as before. Also checked: the new key from two folders; the summary line for a
   probe, for null and without the key; the 623 enforcement tests.
+  Landed through the merge queue on 2026-12-03 as #1572 (ab498fb73a, a33125ef66, 5be011d6b7 and f0aa4f2fec).
+- [ ] 17. Shorter jobs in the full run of a group (3.17): 8 coverage splits and 2 release splits of the
+  fingerprint tests, and 6 splits of the chart tests. The user chose it on 2026-12-03, after the
+  analysis of 22 groups. It comes after step 16. Checked locally: the matrix of the environment job of
+  the fingerprint tests for 4 events and 3 selections (8 and 2 splits only for the full run of a group
+  and of a scheduled run, else 4 for both modes), the coverage splits of the map job, the YAML of both
+  workflows, the 623 enforcement tests and the gate of the required contexts.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1476,3 +1535,17 @@ opp_repl 83c9db9, daece0e and 5185d46 to `main` and `github_ci`.
   the checks of a CI change run a probe of the kinds that use the changed file. Files: `inet.opp`, the 8
   test workflows (the summary line), `doc/project/rule/testing.md` (TR-CI-SELECTION). Check: the local
   selection of step 16.
+
+### Step 17
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-17-1** `plan: change: the facts and the design of step 17`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-17-2** `build: change: the full fingerprint run of a group has 8 coverage splits and 2 release
+  splits`. Purpose: the longest fingerprint job of a group is about half as long. Files:
+  `fingerprint-tests.yml`. Check: the matrix for each event and selection; the coverage splits of the
+  map job; the first group after the landing writes a map from 8 records.
+- **CT-17-3** `build: change: the full chart run of a group has 6 splits`. Purpose: the longest chart job
+  of a group is about half as long. Files: `chart-tests.yml`. Check: the split count for each event;
+  the first group after the landing.
