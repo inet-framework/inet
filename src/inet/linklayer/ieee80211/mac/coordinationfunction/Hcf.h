@@ -179,7 +179,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
         simtime_t completeDuration;
         simtime_t protectedPpduEndOffset;
     };
-    PendingExchangeTiming estimatePendingExchange(Packet *candidate, TxopProcedure *txop,
+    PendingExchangeTiming estimatePendingExchange(std::unique_ptr<Packet> forecast, TxopProcedure *txop,
             OriginatorBlockAckAgreement *agreement);
     simtime_t forecastMultipleProtectionSuccessor(const FrameSequenceContext *context, Packet *current,
             simtime_t ppduEnd, simtime_t protectedPpduEnd, simtime_t completionTime);

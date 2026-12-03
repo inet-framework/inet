@@ -2533,15 +2533,14 @@ simtime_t Hcf::forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const
     auto candidate = frames->getPendingFrameFor(packet);
     if (!candidate || candidate->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress().isMulticast())
         return SIMTIME_ZERO;
-    auto timing = estimatePendingExchange(candidate, txop, nullptr);
+    auto timing = estimatePendingExchange(std::unique_ptr<Packet>(candidate->dup()), txop, nullptr);
     return completionTime + modeSet->getSifsTime() + timing.completeDuration <= txop->getStart() + txop->getLimit() ?
         timing.firstFrameExchangeDuration : SIMTIME_ZERO;
 }
 
-Hcf::PendingExchangeTiming Hcf::estimatePendingExchange(Packet *candidate, TxopProcedure *txop,
+Hcf::PendingExchangeTiming Hcf::estimatePendingExchange(std::unique_ptr<Packet> forecast, TxopProcedure *txop,
         OriginatorBlockAckAgreement *agreement)
 {
-    std::unique_ptr<Packet> forecast(candidate->dup());
     auto nextHeader = forecast->peekAtFront<Ieee80211DataOrMgmtHeader>();
     if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(nextHeader)) {
         auto policy = originatorAckPolicy->computeAckPolicy(forecast.get(), data, agreement);
@@ -2650,14 +2649,26 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
     auto nextData = dynamicPtrCast<const Ieee80211DataHeader>(nextHeader);
     auto agreement = nextData && qos->blockAckAgreementHandler ?
         qos->blockAckAgreementHandler->getAgreement(nextHeader->getReceiverAddress(), nextData->getTid()) : nullptr;
-    // Queued MSDUs have not been fragmented. Only their first MPDU needs to
-    // fit this continuation. Leave the source in place until live selection.
-    std::unique_ptr<Packet> fragment;
+    std::unique_ptr<Packet> forecast(next->dup());
     if (!frames->containsFrame(next)) {
-        if (auto service = dynamic_cast<IBasicBlockAckDataPreparation *>(originatorDataService))
-            fragment = service->previewBasicFirstMpdu(next);
+        // Supply a missing sequence number before checking the agreement window.
+        // An uncommitted prepared DATA consumes the first number in the same sequence space.
+        if (nextData && nextData->getType() == ST_DATA_WITH_QOS && !nextData->getSequenceNumber().isSpecified()) {
+            auto sequence = frames->getCandidateSequenceNumber(next);
+            if (prepared && prepared->preparation && prepared->frame == current && data &&
+                data->getReceiverAddress() == nextData->getReceiverAddress() && data->getTid() == nextData->getTid())
+                sequence = sequence + 1;
+            auto updated = forecast->removeAtFront<Ieee80211DataHeader>();
+            updated->setSequenceNumber(sequence);
+            forecast->insertAtFront(updated);
+        }
+        // Only the first MPDU of a queued MSDU needs to fit this continuation.
+        if (auto service = dynamic_cast<IBasicBlockAckDataPreparation *>(originatorDataService)) {
+            if (auto fragment = service->previewBasicFirstMpdu(forecast.get()))
+                forecast = std::move(fragment);
+        }
     }
-    return reserveIfEncodable(estimatePendingExchange(fragment ? fragment.get() : next, txop, agreement));
+    return reserveIfEncodable(estimatePendingExchange(std::move(forecast), txop, agreement));
 }
 
 simtime_t Hcf::computePositiveProtectionDuration(const FrameSequenceContext *context, Packet *current,
@@ -3255,7 +3266,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                         auto nextData = dynamicPtrCast<const Ieee80211DataHeader>(pendingHeader);
                         auto agreement = nextData ?
                             originatorBlockAckAgreementHandler->getAgreement(nextData->getReceiverAddress(), nextData->getTid()) : nullptr;
-                        auto timing = estimatePendingExchange(pendingPacket, txop, agreement);
+                        auto timing = estimatePendingExchange(std::unique_ptr<Packet>(pendingPacket->dup()), txop, agreement);
                         auto sifs = modeSet->getSifsTime();
                         auto reservation = encodeDuration(sifs + timing.firstFrameExchangeDuration, false);
                         // The complete exchange must fit the TXOP and satisfy strict TXNAV admission.
