@@ -273,6 +273,7 @@ jobs:
             if [ -n "$everything" ]; then
               echo "All tests are selected: $everything"
             fi
+            jq -r "$selection.probe // empty | \"The probe of the CI jobs: \(.)\"" $RUNNER_TEMP/selection.json
             jq -r '.environment[] | "Environment: \(.)"' $RUNNER_TEMP/selection.json
             if [ -n "$used" ]; then
               echo "The splits by time: $used of 3, with $(jq -c "$selection.splits.weights" $RUNNER_TEMP/selection.json) s of run time."
