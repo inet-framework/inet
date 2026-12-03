@@ -207,6 +207,7 @@ jobs:
             if [ -n "$everything" ]; then
               echo "All tests are selected: $everything"
             fi
+            jq -r "$selection.probe // empty | \"The probe of the CI jobs: \(.)\"" $RUNNER_TEMP/selection.json
             jq -r '.environment[] | "Environment: \(.)"' $RUNNER_TEMP/selection.json
           } > $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt
