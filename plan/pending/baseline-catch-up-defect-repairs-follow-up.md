@@ -167,6 +167,12 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   **Gate A (2026-12-03, "I approve all"):** as previewed, with the narrow hook; the two faults join the list as BD-76
   and BD-77, decided later. The changes F5, F6 and F7 go on this branch in this order, and each re-records what it
   moves, as one statistics commit of its own in the chain; the values go to the maintainer before the re-record.
+  **The chain on this branch (2026-12-03).** F5 `22eecc31b9`, F6 `41d1cc1585` and F7 `2f6fde1eee`, each measured in
+  the image of the CI against the values of the commit before it: F5 moves 1 fingerprint run and 1 statistical test
+  (`arptest2`, timeouts 5 to 0); F6 moves 36 fingerprint runs of 24 configurations and 24 statistical tests (timeouts
+  21 to 27); F7 moves 2 fingerprint runs and 2 statistical tests, `arptest` (1 to 0) and `nclients` `filetransfer` (9
+  to 8). In the chain F7 no longer moves `flatnet`, whose timeouts F6 removes first. Together: 25 statistical tests,
+  and their timeouts go from 27 to 26.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
