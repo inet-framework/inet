@@ -113,7 +113,18 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   evidence and the scripts of the image of the CI; the code equals master `42c2433176`. The analysis of F2 checks BD-19
   and BD-20 again; BD-55 is deferred. The view: the tabs "Workflow" and "Progress" of this plan.
 - [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
-- [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A.
+- [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A. Analysis done on
+  2026-12-02 (`runs/f2/analysis-report.md` of `evidence/defect-repairs-follow-up/`): the code of BD-19 holds, but its
+  claim about the timeout does not hold on master (the guard of R9; 0 of 384 243 sends without SACK differ in the 97
+  stored TCP runs); BD-20 holds; RFC 6675 counts an ACK that moves SND.UNA and carries new SACK information as a
+  duplicate ACK, and INET does not; and a third fault: with RACK, an ACK that marks a loss sends new data by the count
+  before the recovery starts (a zero-delay timer, `Rfc6675Recovery.cc:729-743`), the first difference in 23 of the 25
+  stored runs that the count of the RFC moves. Preview `preview/f2` (worktree `inet-cpp-f2`): `255ed0dbf4` (part 1, the
+  parameter `bytesInFlightRule`, default `"linux"`) and `2e4ec74951` (part 2, `~Tcp` takes `"rfc"`; `~LinuxTcp` and
+  `~LegacyTcp` keep `"linux"`). In the image of the CI: part 1 moves nothing (1846 fingerprints pass with the one expected
+  error; 934 statistical tests pass); part 2 moves 37 fingerprint values of 13 runs and 25 statistical tests (the 25 of
+  the analysis), and 386 TCP module and 422 TCP protocol tests pass, with the one expected failure (`runs/f2-part1*`,
+  `runs/f2-part2*` of the folder of the closed plan, `evidence/runs/255ed0dbf4/`, `evidence/runs/2e4ec74951/`).
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
