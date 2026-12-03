@@ -54,12 +54,21 @@ class Ieee80211Mib;
 class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler::ICallback, public IChannelAccess::ICallback, public ITx::ICallback, public IProcedureCallback, public IBlockAckAgreementHandlerCallback, public ModeSetListener
 {
   private:
+    struct DataExchangeTiming {
+        simtime_t ackAirtime;
+        simtime_t completeDuration;
+    };
+
     BlockAckVariant blockAckVariant = BlockAckVariant::BASIC;
     simtime_t zeroLimitBasicBlockAckAirtimeBound;
     simtime_t zeroLimitFragmentRoundTripTime;
     simtime_t computeReservedBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header,
             simtime_t ppduDuration, const TxopProcedure *txop);
     bool validateBlockAckRequest(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& bar) const;
+    DataExchangeTiming estimateDataExchange(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header,
+            simtime_t ppduDuration, std::optional<simtime_t> responseAirtimeBound, simtime_t responseRoundTripTime);
+    simtime_t estimateCtsAirtime(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+            std::optional<simtime_t> responseAirtimeBound);
 
   public:
     static simsignal_t edcaCollisionDetectedSignal;
