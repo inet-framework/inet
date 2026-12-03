@@ -2464,11 +2464,19 @@ bool TcpConnection::sendTlpProbe()
         }
     }
 
-    // A FIN that the connection sent is the highest segment: send the FIN again
-    // (Linux retransmits the last skb, which holds only the FIN then).
-    if (state->send_fin && state->snd_fin_seq == sendQueue->getBufferEndSeq()
-            && state->snd_max == state->snd_fin_seq + 1)
-    {
+    // A FIN that the connection sent is the highest segment. A FIN that went alone is
+    // sent again (Linux retransmits the last skb, which holds only the FIN then). A FIN
+    // that went on the last data segment, as tcp_send_fin() merges it into the tail skb
+    // when that is unsent, is part of the last segment: the last region of the
+    // retransmission queue holds its octet behind data that is not acknowledged, and the
+    // probe sends that segment again with its data and the FIN, as Linux sends the skb.
+    bool finSent = state->send_fin && state->snd_fin_seq == sendQueue->getBufferEndSeq()
+            && state->snd_max == state->snd_fin_seq + 1;
+    const auto& regions = rexmitQueue->rexmitQueue;
+    bool finWithData = finSent && !regions.empty()
+            && seqLess(regions.back().beginSeqNum, state->snd_fin_seq)
+            && seqGreater(regions.back().endSeqNum, state->snd_fin_seq);
+    if (finSent && !finWithData) {
         state->snd_nxt = state->snd_fin_seq;
         sendFin();
         tcpAlgorithm->segmentRetransmitted(state->snd_fin_seq, state->snd_fin_seq + 1);
@@ -2478,14 +2486,25 @@ bool TcpConnection::sendTlpProbe()
         return true;
     }
 
-    // Else retransmit the last segment that the connection sent (the highest
-    // sequence numbers, at most one MSS). The send queue holds data only, so its
-    // start, not snd_una, limits the segment: an unacknowledged SYN is not in it.
-    uint32_t bufStart = sendQueue->getBufferStartSeq();
-    if (seqGE(bufStart, state->snd_max))
-        return false; // no data to retransmit
-    uint32_t len = std::min(state->snd_mss, state->snd_max - bufStart);
-    uint32_t start = state->snd_max - len;
+    uint32_t start;
+    uint32_t len;
+    if (finWithData) {
+        // the data of the last segment up to the FIN: sendSegment() sets the FIN on a
+        // segment that ends there
+        start = regions.back().beginSeqNum;
+        len = state->snd_fin_seq - start;
+        tcpAlgorithm->cancelRttMeasurement(start, state->snd_fin_seq + 1);
+    }
+    else {
+        // Else retransmit the last segment that the connection sent (the highest
+        // sequence numbers, at most one MSS). The send queue holds data only, so its
+        // start, not snd_una, limits the segment: an unacknowledged SYN is not in it.
+        uint32_t bufStart = sendQueue->getBufferStartSeq();
+        if (seqGE(bufStart, state->snd_max))
+            return false; // no data to retransmit
+        len = std::min(state->snd_mss, state->snd_max - bufStart);
+        start = state->snd_max - len;
+    }
 
     // RFC 3168: no ECT on retransmissions (see retransmitOneSegment())
     if (state->ect)
@@ -2494,7 +2513,7 @@ bool TcpConnection::sendTlpProbe()
     state->snd_nxt = start;
     uint32_t sent = sendSegment(len);
     if (sent > 0)
-        tcpAlgorithm->segmentRetransmitted(start, start + sent);
+        tcpAlgorithm->segmentRetransmitted(start, state->snd_nxt); // with the FIN octet, if the segment holds it
     if (seqGreater(old_snd_nxt, state->snd_nxt))
         state->snd_nxt = old_snd_nxt;
     if (state->ect)
@@ -2502,7 +2521,7 @@ bool TcpConnection::sendTlpProbe()
     if (sent == 0)
         return false;
     state->tlpRetrans = true;
-    EV_INFO << "TLP: probing by retransmitting the last " << sent << " bytes\n";
+    EV_INFO << "TLP: probing by retransmitting the last " << sent << " bytes" << (finWithData ? " with the FIN" : "") << "\n";
     return true;
 }
 
