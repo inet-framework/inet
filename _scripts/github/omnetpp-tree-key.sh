@@ -2,7 +2,9 @@
 
 # This script gives the omnetpp commit of a ref and the key of its built tree in actions/cache (step 7 of
 # plan/pending/ci-turnaround.md). The tree holds omnetpp configured and built for the jobs, so its key names the
-# omnetpp commit and the version of the runner image, whose packages the build uses.
+# omnetpp commit, the version of the runner image, whose packages the build uses, and the hash of the scripts that
+# build the tree and of the package list (step 16). A change of them gives a new tree: until Build: Linux saves it on
+# master, the omnetpp action of a job does not find a tree, and the job builds omnetpp with its own scripts.
 #
 # Usage: omnetpp-tree-key.sh REF
 #    REF                    - a commit of omnetpp (40 hex digits) or a branch of omnetpp, for example omnetpp-6.x
@@ -28,7 +30,9 @@ if [ -z "$commit" ] || [ -z "$ImageOS" ] || [ -z "$ImageVersion" ]; then
   echo "error: no commit for $ref, or no ImageOS and ImageVersion" >&2
   exit 1
 fi
+folder=$(dirname "${BASH_SOURCE[0]}")
+hash=$(cat "$folder/build-omnetpp-tree.sh" "$folder/configure-omnetpp.sh" "$folder/install-packages.sh" | sha256sum | cut -c1-12)
 {
   echo "commit=$commit"
-  echo "key=omnetpp-tree-${commit:0:12}-$ImageOS-$ImageVersion"
+  echo "key=omnetpp-tree-${commit:0:12}-$ImageOS-$ImageVersion-$hash"
 } | tee -a "${GITHUB_OUTPUT:-/dev/null}"
