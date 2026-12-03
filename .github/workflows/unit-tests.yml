@@ -48,8 +48,8 @@ jobs:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           # the build, the NED folders (a test can load a NED type of each of them), the tests of this kind, the scripts
-          # and the configuration of the build and of the run, and this workflow
-          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/unit|python|_scripts|bin)/'
+          # and the actions of the jobs, the configuration of the build and of the run, and this workflow
+          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|tests/unit|python|_scripts|\.github/actions|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/unit-tests\.yml$'
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
