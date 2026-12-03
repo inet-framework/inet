@@ -144,6 +144,8 @@ jobs:
         if: steps.map.outputs.found == 'true'
         with:
           ref: ${{ steps.commits.outputs.omnetpp_commit }}
+      - uses: ./inet/.github/actions/packages
+        if: steps.map.outputs.found == 'true'
       - name: Select the tests
         id: select
         env:
@@ -165,13 +167,6 @@ jobs:
             { echo "splits=$all"; echo "build=true"; } >> $GITHUB_OUTPUT
             exit 0
           fi
-          echo "::group::Installing packages"
-          sudo apt -o Acquire::Retries=10 update
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
-            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-            python3 python3-venv jq
-          echo "::endgroup::"
 
           # the selection compares the compiler and the features with the map, so it needs the configuration
           source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
@@ -263,24 +258,14 @@ jobs:
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-${{ matrix.mode }}-ccache
+      - uses: ./inet/.github/actions/packages
+        with:
+          coverage: ${{ matrix.mode == 'coverage' }}
       - name: Run unit tests
         env:
           MODE: ${{ matrix.mode }}
           OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
         run: |
-          echo "::group::Installing packages"
-          sudo apt -o Acquire::Retries=10 update
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
-            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-            python3 python3-venv
-          if [ "$MODE" = coverage ]; then
-            # the profile runtime of the compiler and the LLVM tools of its version
-            llvm_version=$(clang -dumpversion | cut -d. -f1)
-            sudo apt -o Acquire::Retries=10 install -y --no-install-recommends libclang-rt-$llvm_version-dev llvm-$llvm_version
-          fi
-          echo "::endgroup::"
-
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
 
           if [ "$USE_MAP" = true ]; then
@@ -381,16 +366,9 @@ jobs:
           # each artifact holds the folder test-map-records-<split>: with merge-multiple, one artifact and more artifacts
           # give the same folders (without it, download-artifact extracts a single artifact into the path itself)
           merge-multiple: true
+      - uses: ./inet/.github/actions/packages
       - name: Write the test map
         run: |
-          echo "::group::Installing packages"
-          sudo apt -o Acquire::Retries=10 update
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
-            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-            python3 python3-venv jq
-          echo "::endgroup::"
-
           # the header of the map gives the environment of the test jobs: the commits, the compiler and the features
           source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
 
