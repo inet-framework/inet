@@ -3,11 +3,14 @@
 # This script installs the Ubuntu packages of the CI jobs (step 14 of plan/pending/ci-turnaround.md). The download from
 # the mirror of the runner was slow at times (up to 34 min for 122 MB), so a job installs from a snapshot of the lists
 # and the downloaded files of apt in actions/cache. The job packages of Build: Linux saves the snapshot on master for
-# each runner image. Without a snapshot, or when the installation from it fails, the job installs from the mirror.
+# each runner image. A job on a runner image without a snapshot takes the newest snapshot of another image of the same
+# Ubuntu release with the same package list, and apt downloads only the files that it does not have (step 14A). Without
+# a snapshot, or when the installation from it fails, the job installs from the mirror.
 #
 # Usage: install-packages.sh key | list | install | snapshot
-#    key                    - writes the line key=<key> of the snapshot to standard output, and also to $GITHUB_OUTPUT
-#                             when it is set
+#    key                    - writes the lines key=<key> of the snapshot of the runner image and prefix=<prefix> of the
+#                             snapshots of the other images to standard output, and also to $GITHUB_OUTPUT when it is
+#                             set
 #    list                   - writes the package list to standard output; the key of the omnetpp tree holds its hash
 #    install                - installs the packages: from the snapshot when HIT is true, else from the mirror
 #    snapshot               - installs the packages from the mirror with the lists and the downloaded files of apt in
@@ -17,7 +20,8 @@
 #    ImageOS, ImageVersion  - these are provided by the runner image of GitHub (key)
 #    SNAPSHOT               - the folder of the snapshot (install, snapshot)
 #    COVERAGE               - true to also install the profile runtime of the compiler and the LLVM tools of its version
-#    HIT                    - true when actions/cache restored the snapshot (install)
+#    HIT                    - true when actions/cache restored a snapshot, of this runner image or of another one
+#                             (install)
 
 set -e
 
@@ -44,7 +48,11 @@ case $1 in
       exit 1
     fi
     hash=$(echo $PACKAGES | sha256sum | cut -c1-12)
-    echo "key=apt-$ImageOS-$ImageVersion-$hash" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+    # the version of the image comes last, so that the prefix finds the snapshots of the other images of the release
+    {
+      echo "key=apt-$ImageOS-$hash-$ImageVersion"
+      echo "prefix=apt-$ImageOS-$hash-"
+    } | tee -a "${GITHUB_OUTPUT:-/dev/null}"
     ;;
   list)
     echo $PACKAGES
