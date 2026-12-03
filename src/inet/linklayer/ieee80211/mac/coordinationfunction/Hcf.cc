@@ -2204,6 +2204,15 @@ simtime_t Hcf::estimateCtsAirtime(Packet *packet, const Ptr<const Ieee80211RtsFr
         rateSelection->computeResponseCtsFrameMode(packet, header, ResponseQueryRole::PREDICT)->getDuration(LENGTH_CTS);
 }
 
+simtime_t Hcf::getMultipleProtectionResponseRoundTripTimeBound() const
+{
+    // INET modeling simplification: use a configured bound on propagation to and from any peer.
+    simtime_t roundTrip = par("multipleProtectionResponseRoundTripTimeBound");
+    if (roundTrip < SIMTIME_ZERO)
+        throw cRuntimeError("multipleProtectionResponseRoundTripTimeBound must be nonnegative");
+    return roundTrip;
+}
+
 simtime_t Hcf::computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration)
 {
     auto responseMode = rateSelection->computeResponseBlockAckFrameMode(packet, header, ResponseQueryRole::PREDICT);
@@ -2228,16 +2237,21 @@ bool Hcf::isInitialDataException(const FrameSequenceContext *context, const Prep
     return true;
 }
 
-simtime_t Hcf::computePreparedDataCost(const PreparedDataTransmission& prepared, bool protect) const
+simtime_t Hcf::computePreparedDataCost(const PreparedDataTransmission& prepared, const TxopProcedure *txop,
+        bool protect, simtime_t *protectedPpduEndOffset) const
 {
     auto sifs = modeSet->getSifsTime();
-    auto cost = prepared.dataMode->getDuration(prepared.frame->getDataLength());
-    if (prepared.ackMode)
-        cost += sifs + prepared.ackMode->getDuration(LENGTH_ACK);
-    if (protect)
-        cost += prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength()) +
-            sifs + prepared.ctsMode->getDuration(LENGTH_CTS) + sifs;
-    return cost;
+    auto roundTrip = txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION ?
+        getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
+    auto dataDuration = prepared.dataMode->getDuration(prepared.frame->getDataLength());
+    auto dataCost = dataDuration + (prepared.ackMode ? sifs + prepared.ackMode->getDuration(LENGTH_ACK) + roundTrip : SIMTIME_ZERO);
+    if (!protect)
+        return dataCost;
+    auto dataStartOffset = prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength()) +
+        2 * sifs + prepared.ctsMode->getDuration(LENGTH_CTS) + roundTrip;
+    if (protectedPpduEndOffset)
+        *protectedPpduEndOffset = dataStartOffset + dataDuration;
+    return dataStartOffset + dataCost;
 }
 
 simtime_t Hcf::forecastBasicFragments(const FrameSequenceContext *context, Packet *packet, simtime_t completionTime,
@@ -2377,10 +2391,10 @@ simtime_t Hcf::forecastZeroLimitFragments(const Packet *packet, simtime_t comple
 }
 
 bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const PreparedDataTransmission& prepared,
-        simtime_t ifs, bool protect) const
+        simtime_t ifs, bool protect, bool completingOpeningRts) const
 {
     auto txop = context->getQoSContext()->txopProcedure;
-    auto cost = computePreparedDataCost(prepared, protect);
+    auto cost = computePreparedDataCost(prepared, txop, protect);
     int previousData = 0;
     for (int i = 0; i < context->getNumSteps(); i++) {
         auto step = dynamic_cast<TransmitStep *>(context->getStep(i));
@@ -2401,8 +2415,9 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
         auto last = dynamic_cast<TransmitStep *>(context->getLastStep());
         later = !last || last->getPpduEnd() >= SIMTIME_ZERO || context->getNumSteps() > 1;
     }
-    // 10.23.2.8 samples TXNAV at exchange completion, before the leading IFS.
-    if (later && (txop->getLimit() > 0 || txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION) &&
+    // IEEE Std 802.11-2024, 10.23.2.8 checks TXNAV before starting an additional exchange.
+    // The DATA after the opening CTS completes the exchange already admitted under multiple protection.
+    if (later && ((txop->getLimit() > 0 && !completingOpeningRts) || txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION) &&
         cost >= rx->getTxnavRemaining())
         return false;
     if (later && protect && txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
@@ -2558,7 +2573,9 @@ Hcf::PendingExchangeTiming Hcf::estimatePendingExchange(std::unique_ptr<Packet> 
         agreement && agreement->getIsAddbaResponseReceived() && nextData && nextData->getType() == ST_DATA_WITH_QOS;
     bool boundResponses = !usesPreparedData && usesMultipleProtectionResponseBounds(txop, nextHeader);
     auto bound = boundResponses ? std::optional<simtime_t>(par("multipleProtectionResponseAirtimeBound").doubleValue()) : std::nullopt;
-    simtime_t roundTrip = boundResponses ? par("multipleProtectionResponseRoundTripTimeBound").doubleValue() : 0;
+    bool budgetPropagation = boundResponses || (usesPreparedData && txop->getLimit() > 0 &&
+        txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION);
+    auto roundTrip = budgetPropagation ? getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
     auto dataDuration = dataMode->getDuration(forecast->getDataLength());
     auto dataTiming = estimateDataExchange(forecast.get(), nextHeader, dataDuration, bound, roundTrip);
     if (rtsPolicy->isRtsNeeded(forecast.get(), nextHeader)) {
@@ -2883,10 +2900,19 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto context = frameSequenceHandler->getContext();
         auto prepared = context->getQoSContext()->preparedData.get();
         auto rtsStep = dynamic_cast<RtsTransmitStep *>(context->getLastStep());
+        bool dataAfterCts = false;
+        if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header) && context->getNumSteps() >= 3) {
+            auto precedingRts = dynamic_cast<RtsTransmitStep *>(context->getStep(context->getNumSteps() - 3));
+            auto receiveStep = dynamic_cast<IReceiveStep *>(context->getStepBeforeLast());
+            dataAfterCts = precedingRts && precedingRts->getProtectedFrame() == packet && receiveStep &&
+                receiveStep->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED &&
+                receiveStep->getReceivedFrame()->peekAtFront<Ieee80211MacHeader>()->getType() == ST_CTS;
+        }
+        bool completingOpeningRts = dataAfterCts && context->getNumSteps() == 3;
         bool preparedStep = prepared && (prepared->frame == packet ||
             (rtsStep && rtsStep->getProtectedFrame() == prepared->frame));
         if (preparedStep && (!validatePreparedData(*prepared, simTime() + ifs) ||
-            !canAdmitPreparedData(context, *prepared, ifs, rtsStep != nullptr)))
+            !canAdmitPreparedData(context, *prepared, ifs, rtsStep != nullptr, completingOpeningRts)))
             return false;
         if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header) &&
             !(preparedStep && prepared->preparation) &&
@@ -2925,14 +2951,6 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto dataOrMgmt = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header);
         if (zeroLimit && rtsStep && !preparedStep && context->getNumSteps() > 1)
             return false;
-        bool dataAfterCts = false;
-        if (dataOrMgmt && context->getNumSteps() >= 3) {
-            auto precedingRts = dynamic_cast<RtsTransmitStep *>(context->getStep(context->getNumSteps() - 3));
-            auto receiveStep = dynamic_cast<IReceiveStep *>(context->getStepBeforeLast());
-            dataAfterCts = precedingRts && precedingRts->getProtectedFrame() == packet && receiveStep &&
-                receiveStep->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED &&
-                receiveStep->getReceivedFrame()->peekAtFront<Ieee80211MacHeader>()->getType() == ST_CTS;
-        }
         auto protectedData = rtsStep ? dynamicPtrCast<const Ieee80211DataHeader>(rtsStep->getProtectedFrame()->peekAtFront<Ieee80211MacHeader>()) :
             dynamicPtrCast<const Ieee80211DataHeader>(header);
         bool zeroLimitBasicProtection = qos->zeroLimitBasicProtection && context->usesZeroLimitBasicProtection(protectedData);
@@ -3016,10 +3034,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             cost = mode->getDuration(packet->getDataLength());
             auto sifs = modeSet->getSifsTime();
             auto responseAirtimeBound = scopedMultiple ? std::optional<simtime_t>(par("multipleProtectionResponseAirtimeBound").doubleValue()) : std::nullopt;
-            // INET modeling simplification: use a configured bound on propagation to and from any peer.
-            simtime_t responseRoundTripTime = scopedMultiple ? par("multipleProtectionResponseRoundTripTimeBound").doubleValue() : 0;
-            if (responseRoundTripTime < SIMTIME_ZERO)
-                throw cRuntimeError("multipleProtectionResponseRoundTripTimeBound must be nonnegative");
+            auto responseRoundTripTime = scopedMultiple ? getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
             if (auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(header)) {
                 retainedPacket = const_cast<Packet *>(rtsStep->getProtectedFrame());
                 retainedModeTag = retainedPacket->findTag<Ieee80211ModeReq>();
@@ -3070,7 +3085,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         if (positiveDataContinuation) {
             auto ppduDuration = mode->getDuration(packet->getDataLength());
             if (cost == 0)
-                cost = preparedStep ? computePreparedDataCost(*prepared, false) : estimateCurrentExchange(packet, header, txop, ppduDuration);
+                cost = preparedStep ? computePreparedDataCost(*prepared, txop, false) : estimateCurrentExchange(packet, header, txop, ppduDuration);
             auto start = simTime() + ifs;
             // IEEE Std 802.11-2024, 9.2.5.1 and 9.2.5.2(b)(4): the earlier reservation
             // and current exchange must fit on this PPDU's grid before committing DATA.
@@ -3145,32 +3160,28 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 channelOwner->getInProgressFrames()->adoptPreparedFrame(committed);
                 header = committed->peekAtFront<Ieee80211MacHeader>();
             }
-            auto response = rtsStep ? prepared->ctsMode->getDuration(LENGTH_CTS) :
-                prepared->ackMode ? prepared->ackMode->getDuration(LENGTH_ACK) : SIMTIME_ZERO;
             simtime_t duration;
-            if (txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION) {
+            if (singleProtection) {
                 // Reserve this exchange only. A later BAR obtains contention through the existing arbitration path.
+                auto response = rtsStep ? prepared->ctsMode->getDuration(LENGTH_CTS) :
+                    prepared->ackMode ? prepared->ackMode->getDuration(LENGTH_ACK) : SIMTIME_ZERO;
                 duration = encodeDuration(singleProtectionMechanism->computeDurationField(header, response,
-                    rtsStep ? computePreparedDataCost(*prepared, false) : SIMTIME_ZERO, true), true);
+                    rtsStep ? computePreparedDataCost(*prepared, txop, false) : SIMTIME_ZERO, true), true);
             }
             else {
                 auto ppduDuration = mode->getDuration(packet->getDataLength());
                 auto projectedStart = simTime() + ifs;
                 auto reservation = std::max(SIMTIME_ZERO, txop->getReservationEnd() - projectedStart);
-                auto cost = computePreparedDataCost(*prepared, rtsStep != nullptr);
+                auto cost = computePreparedDataCost(*prepared, txop, rtsStep != nullptr, &protectedPpduEndOffset);
                 bool singleDataOverrun = txop->getLimit() > 0 && ifs + cost > txop->getRemaining() &&
                     isInitialDataException(context, *prepared);
                 // An allowed single-DATA overrun protects its actual exchange beyond the nominal limit.
                 if (singleDataOverrun || zeroLimit)
                     duration = computeMultipleProtectionDuration(0, 0, singleDataOverrun ? SIMTIME_ZERO : reservation,
                         ppduDuration, cost, txop->getReservationEnd() != 0);
-                else {
-                    if (rtsStep)
-                        protectedPpduEndOffset = ppduDuration + 2 * modeSet->getSifsTime() + response +
-                            prepared->dataMode->getDuration(prepared->frame->getDataLength());
+                else
                     duration = computePositiveProtectionDuration(context, prepared->frame, projectedStart, ppduDuration,
-                        cost, protectedPpduEndOffset, dataAfterCts && context->getNumSteps() == 3);
-                }
+                        cost, protectedPpduEndOffset, completingOpeningRts);
             }
             auto updated = packet->removeAtFront<Ieee80211MacHeader>();
             updated->setDurationField(duration);
@@ -3292,7 +3303,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 auto exchangeDuration = cost > 0 ? cost : estimateCurrentExchange(packet, header, txop, ppduDuration, &protectedPpduEndOffset);
                 auto current = rtsStep ? const_cast<Packet *>(rtsStep->getProtectedFrame()) : packet;
                 duration = computePositiveProtectionDuration(context, current, projectedStart, ppduDuration,
-                    exchangeDuration, protectedPpduEndOffset, dataAfterCts && context->getNumSteps() == 3);
+                    exchangeDuration, protectedPpduEndOffset, completingOpeningRts);
             }
             else {
                 auto reservation = std::max(SIMTIME_ZERO, txop->getReservationEnd() - projectedStart);

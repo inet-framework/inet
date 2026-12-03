@@ -69,6 +69,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
             simtime_t ppduDuration, std::optional<simtime_t> responseAirtimeBound, simtime_t responseRoundTripTime);
     simtime_t estimateCtsAirtime(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
             std::optional<simtime_t> responseAirtimeBound);
+    simtime_t getMultipleProtectionResponseRoundTripTimeBound() const;
 
   public:
     static simsignal_t edcaCollisionDetectedSignal;
@@ -167,9 +168,10 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     simtime_t computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration);
     DataPreparationResult prepareDataTransmission(FrameSequenceContext *context);
     bool validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const;
-    simtime_t computePreparedDataCost(const PreparedDataTransmission& prepared, bool protect) const;
+    simtime_t computePreparedDataCost(const PreparedDataTransmission& prepared, const TxopProcedure *txop,
+            bool protect, simtime_t *protectedPpduEndOffset = nullptr) const;
     bool canAdmitPreparedData(const FrameSequenceContext *context, const PreparedDataTransmission& prepared,
-            simtime_t ifs, bool protect) const;
+            simtime_t ifs, bool protect, bool completingOpeningRts = false) const;
     bool isInitialDataException(const FrameSequenceContext *context, const PreparedDataTransmission& prepared) const;
     simtime_t forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header,
             TxopProcedure *txop, InProgressFrames *frames, simtime_t completionTime);

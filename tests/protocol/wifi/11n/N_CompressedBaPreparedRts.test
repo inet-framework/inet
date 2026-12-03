@@ -1,6 +1,8 @@
 %description:
 Check successive RTS-protected QoS DATA transmissions and Compressed Block
-Ack feedback after ADDBA while more than one MSDU is queued.
+Ack feedback after ADDBA with queued MSDUs or a late opening CTS.
+
+%extraargs: -r 0..2
 
 %file: CompressedBaPreparedRts.cc
 #include "ProtocolTest.h"
@@ -12,18 +14,23 @@ namespace inet::protocoltest {
 using namespace ieee80211;
 using namespace physicallayer;
 
-Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
+static ProtocolTest preparedRts(const char *testName, bool checkSuccessor)
 {
     const char *sender = "sta1.wlan[0].mac";
     const char *receiver = "ap.wlan[0].mac";
     auto txop = [](const PacketEvent& event) {
         return check_and_cast<TxopProcedure *>(event.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
     };
-    auto test = ProtocolTest("wifi_11n_compressed_ba_prepared_rts")
+    auto test = ProtocolTest(testName)
         .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02));
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < (checkSuccessor ? 2 : 1); i++) {
         test.once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
             .capture("grant", [=](const PacketEvent& event) { return cValue(txop(event)->getStart().dbl()); })
+            .capture("rtsReservationEnd", [](const PacketEvent& event) {
+                auto mode = event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                auto rts = event.packet->peekAtFront<Ieee80211RtsFrame>();
+                return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + rts->getDurationField()).dbl());
+            })
             .describe("RTS starts a grant for Block Ack DATA").within(0.01));
         test.once(on(sender).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
             .capture("ctsArrival", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
@@ -37,6 +44,11 @@ Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
                 if (frame->getRetry() || txop(event)->getStart() != SimTime(c.get("grant").doubleValue()) ||
                     event.time != SimTime(c.get("ctsArrival").doubleValue()) + mode->getSifsTime())
                     return false;
+                simtime_t roundTrip = event.node->getModuleByPath(".wlan[0].mac.hcf")->par("multipleProtectionResponseRoundTripTimeBound");
+                auto dataEnd = event.time + mode->getDuration(event.packet->getDataLength());
+                if (dataEnd > txop(event)->getStart() + txop(event)->getLimit() ||
+                    (roundTrip > 0 && dataEnd > SimTime(c.get("rtsReservationEnd").doubleValue())))
+                    return false;
                 return i == 0 || frame->getSequenceNumber() == SequenceNumberCyclic(c.get("sequence").intValue()) + 1;
             })
             .capture("sequence", [](const PacketEvent& event) {
@@ -49,6 +61,8 @@ Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
             })
             .describe("the AP receives that DATA").within(0.003));
     }
+    if (!checkSuccessor)
+        return test;
     return test.once(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211CompressedBlockAckReq)")
                     .describe("the station sends a Compressed BAR").within(0.05))
         .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211CompressedBlockAck)")
@@ -61,14 +75,25 @@ Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
             .describe("the matching Compressed Block Ack confirms the second DATA").within(0.01));
 }
 
+Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
+{
+    return preparedRts("wifi_11n_compressed_ba_prepared_rts", true);
+}
+
+Define_ProtocolTest(wifi_11n_compressed_ba_opening_rts)
+{
+    return preparedRts("wifi_11n_compressed_ba_opening_rts", false);
+}
+
 } // namespace inet::protocoltest
 
 %inifile: test.ini
 [General]
-*.tester.testName = "wifi_11n_compressed_ba_prepared_rts"
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = 1us
-*.sta1.app[0].sendInterval = 500us
+*.radioMedium.propagation.propagationTime = ${delay=1us,10us,10us}
+*.tester.testName = ${test="wifi_11n_compressed_ba_prepared_rts","wifi_11n_compressed_ba_opening_rts","wifi_11n_compressed_ba_opening_rts" ! delay}
+*.sta1.app[0].sendInterval = ${interval=500us,3ms,3ms ! delay}
+*.sta1.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${roundTrip=0us,0us,20us ! delay}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 5
@@ -91,5 +116,11 @@ include ../../ini/_base.ini
 %contains: stdout
 PROTOCOLTEST wifi_11n_compressed_ba_prepared_rts: PASS
 
+%contains: stdout
+PROTOCOLTEST wifi_11n_compressed_ba_opening_rts: PASS
+
 %not-contains: stdout
 PROTOCOLTEST wifi_11n_compressed_ba_prepared_rts: FAIL
+
+%not-contains: stdout
+PROTOCOLTEST wifi_11n_compressed_ba_opening_rts: FAIL
