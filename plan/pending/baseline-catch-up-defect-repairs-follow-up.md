@@ -140,9 +140,30 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `"linux"`; in a SACK recovery the count of `"rfc"` is the pipe; BD-71, BD-72 and BD-73 join the list and are repaired
   first, each as its own change (F5, F6, F7 below), so that F2 moves only what the count changes; BD-74 waits for a later
   decision; the exact values come to the maintainer before any re-record.
-- [ ] **Step 2a. F5: the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (BD-72).**
-- [ ] **Step 2b. F6: the recovery starts before new data at an ACK that marks a loss (BD-71).**
-- [ ] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).**
+- [ ] **Step 2a. F5: the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (BD-72).** Preview `c4ebf5cd32`
+  (`preview/f5-f7`): `processSACKOption()` accepts the option in the seven states in which the ACK is processed (RFC 9293
+  section 3.10.7.4); three new tests `Rfc9293SackIn{CloseWait,LastAck,Closing}`. In the image of the CI: protocol tests
+  421 PASS and the 1 expected FAIL, module tests 386 PASS; the fingerprints and the statistical tests move one run,
+  `arptest2`, whose timeouts go from 5 to 0.
+- [ ] **Step 2b. F6: the recovery starts before new data at an ACK that marks a loss (BD-71).** Preview `13d099cf85`
+  (`preview/f6`): a hook `ITcpRecovery::startRecoveryOnLoss()` starts the recovery in the ACK, after SND.UNA advanced and
+  before the window grows, as Linux `tcp_ack()`; the zero-delay reordering timer stays for the ACKs that no handler
+  sees. In the image of the CI: protocol tests 419 PASS and the 1 expected FAIL (the new test
+  `Rfc6675RecoveryBeforeNewData` passes), module tests 386 PASS; 24 runs move in the fingerprints and in the statistical
+  tests. The timeouts of the moved runs go from 26 to 32: older gaps meet the new timing, chiefly RACK that takes no
+  reference from a segment that only the cumulative ACK acknowledges (RFC 8985 section 6.2 step 2), and a PRR budget
+  below one segment. **Gate A (2026-12-03, "yes I approve"):** F6 only for RACK; the start at an ACK of new data with
+  DupThresh is left to BD-74; the gap of RACK at the cumulative ACK joins the list as BD-75, analyzed separately. The
+  preview became `815d51d36d` (RACK only; no stored run uses DupThresh, so the same 24 runs move); its debug build and
+  its test pass.
+- [ ] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
+  sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
+  `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
+  424 PASS and the 1 expected FAIL, module tests 386 PASS; the fingerprints and the statistical tests move `arptest`
+  (timeouts 1 to 0) and `flatnet` (2 to 0); the fingerprints of `arptest2` are those of F5. Two older faults found:
+  INET cancels the RTT measurement only at the RTO (`TcpAlgorithmBase.cc:450`), so without timestamps the probe of a
+  tail without a FIN gives an RTT sample from the first copy (a scratch run: 800 ms), and a fast retransmit can too;
+  and the probe takes `snd_mss`, not `snd_effmss`, for the last segment (a scratch run: a probe of 12 bytes).
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
