@@ -99,10 +99,10 @@ jobs:
           else
             exit 0
           fi
-          # A change without a path that can change what a chart test uses and without a file of rule H6 of the
-          # chart tests (the two chart workflows and _scripts/github), keeps the map of the commit before it
+          # A change without a path that can change what a chart test uses and without a file of rule H6 of the chart
+          # tests (the two chart workflows, _scripts/github and .github/actions), keeps the map of the commit before it
           # valid: a selection with that map selects nothing for the change.
-          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
+          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|\.github/actions|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/chart-(tests|test-map)\.yml$'
           # the compare API lists at most 300 files, and a longer list can hide a path

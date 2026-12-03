@@ -56,7 +56,7 @@ jobs:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
-          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|bin)/'
+          paths='^(src|examples|showcases|tutorials|tests/networks|tests/validation|python|_scripts|\.github/actions|bin)/'
           paths+='|^(inet\.opp|\.oppbuildspec|\.oppfeatures|\.oppfeaturestate\.default|\.nedfolders|\.nedexclusions\.default|Makefile|setenv)$'
           paths+='|^\.github/workflows/chart-tests\.yml$|^doc/project/enforcement/baseline_'
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
