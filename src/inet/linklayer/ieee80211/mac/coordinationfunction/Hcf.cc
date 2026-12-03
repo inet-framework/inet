@@ -46,6 +46,9 @@ void Hcf::initialize(int stage)
 {
     ModeSetListener::initialize(stage);
     if (stage == INITSTAGE_LOCAL) {
+        zeroLimitBasicBlockAckAirtimeBound = par("zeroLimitBasicBlockAckAirtimeBound");
+        if (zeroLimitBasicBlockAckAirtimeBound < SIMTIME_ZERO)
+            throw cRuntimeError("zeroLimitBasicBlockAckAirtimeBound must be nonnegative");
         zeroLimitFragmentRoundTripTime = par("zeroLimitFragmentRoundTripTime");
         if (zeroLimitFragmentRoundTripTime < SIMTIME_ZERO)
             throw cRuntimeError("zeroLimitFragmentRoundTripTime must be nonnegative");
@@ -90,6 +93,12 @@ void Hcf::initialize(int stage)
         }
     }
     else if (stage == INITSTAGE_LAST) {
+        if (zeroLimitBasicBlockAckAirtimeBound > SIMTIME_ZERO) {
+            // A standalone BAR's Duration/ID includes the reply PPDU and its SIFS.
+            auto maximumReplyAirtime = SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US) - modeSet->getSifsTime();
+            if (zeroLimitBasicBlockAckAirtimeBound > maximumReplyAirtime)
+                throw cRuntimeError("zeroLimitBasicBlockAckAirtimeBound must be at most %s s (Duration/ID limit minus SIFS)", maximumReplyAirtime.str().c_str());
+        }
         basicBlockAckReqRetryLimit = par("basicBlockAckReqRetryLimit").intValue();
         if (basicBlockAckReqRetryLimit < 0)
             throw cRuntimeError("basicBlockAckReqRetryLimit must be nonnegative");
@@ -2135,7 +2144,7 @@ simtime_t Hcf::estimateZeroLimitExchange(Packet *packet, const Ptr<const Ieee802
             estimateZeroLimitExchange(predicted.get(), protectedHeader, txop, protectedDuration);
     }
     if (auto bar = dynamicPtrCast<const Ieee80211BlockAckReq>(header))
-        return computeBlockAckExchangeDuration(packet, bar, ppduDuration);
+        return computeReservedBlockAckExchangeDuration(packet, bar, ppduDuration, txop);
     if (auto dataOrMgmt = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header)) {
         if (recipientAckPolicy->isAckNeeded(dataOrMgmt)) {
             auto ackRoundTrip = dataOrMgmt->getMoreFragments() || dataOrMgmt->getFragmentNumber() != 0 ?
@@ -2237,6 +2246,22 @@ simtime_t Hcf::forecastBasicFragments(const FrameSequenceContext *context, Packe
     return duration;
 }
 
+simtime_t Hcf::computeReservedBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header,
+        simtime_t ppduDuration, const TxopProcedure *txop)
+{
+    auto predicted = computeBlockAckExchangeDuration(packet, header, ppduDuration);
+    if (txop->getLimit() != 0 || txop->getProtectionMechanism() != TxopProcedure::MULTIPLE_PROTECTION ||
+        !dynamicPtrCast<const Ieee80211BasicBlockAckReq>(header))
+        return predicted;
+    auto bound = zeroLimitBasicBlockAckAirtimeBound;
+    if (bound == SIMTIME_ZERO) {
+        // INET modeling simplification: the holder bounds a peer's independent rate choice by its local receive modes.
+        for (int i = 0; i < modeSet->getNumModes(); i++)
+            bound = std::max(bound, modeSet->getMode(i)->getDuration(LENGTH_BASIC_BLOCKACK));
+    }
+    return std::max(predicted, ppduDuration + modeSet->getSifsTime() + bound);
+}
+
 simtime_t Hcf::forecastZeroLimitBasicBar(const FrameSequenceContext *context, Packet *data, simtime_t dataEnd,
         simtime_t budget, const std::vector<Packet *>& precedingData)
 {
@@ -2255,7 +2280,7 @@ simtime_t Hcf::forecastZeroLimitBasicBar(const FrameSequenceContext *context, Pa
     auto mode = rateSelection->computeMode(&request, bar, qos->txopProcedure);
     setFrameMode(&request, bar, mode);
     auto duration = encodeDuration(modeSet->getSifsTime() +
-        computeBlockAckExchangeDuration(&request, bar, mode->getDuration(request.getDataLength())), false);
+        computeReservedBlockAckExchangeDuration(&request, bar, mode->getDuration(request.getDataLength()), qos->txopProcedure), false);
     return duration <= budget ? duration : SIMTIME_ZERO;
 }
 
@@ -2786,9 +2811,9 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 originatorBlockAckAgreementHandler->getAgreement(bar->getReceiverAddress(), tid) : nullptr;
             if (!agreement || !agreement->getIsAddbaResponseReceived())
                 return false;
-            auto cost = computeBlockAckExchangeDuration(packet, bar, mode->getDuration(packet->getDataLength()));
+            auto cost = computeReservedBlockAckExchangeDuration(packet, bar, mode->getDuration(packet->getDataLength()), txop);
             if (context->getNumSteps() > 1) {
-                if (basic && zeroLimit && singleProtection) {
+                if (basic && zeroLimit) {
                     // IEEE Std 802.11-2012, 9.19.2.2(f) and 9.19.2.4: use the live reservation from protected DATA.
                     auto preceding = dynamic_cast<ITransmitStep *>(context->getStepBeforeLast());
                     auto previousData = preceding && preceding->getCompletion() == IFrameSequenceStep::Completion::ACCEPTED ?
@@ -2796,11 +2821,14 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     if (!context->usesZeroLimitBasicProtection(previousData) || previousData->getReceiverAddress() != bar->getReceiverAddress() ||
                         previousData->getTid() != tid || simTime() + ifs + cost > qos->zeroLimitBasicReservationEnd)
                         return false;
+                    // IEEE Std 802.11-2024, 10.23.2.8: the BAR starts after SIFS and must still fit holder TXNAV.
+                    if (!singleProtection && ifs + cost > rx->getTxnavRemaining())
+                        return false;
                 }
-                // A continuation must fit the positive TXOP limit, if set, and the live TXNAV under single protection.
+                // Subclause 10.23.2.8 also requires a Basic BAR at zero limit to fit live holder TXNAV.
                 if (txop->getLimit() > 0 && ifs + cost > txop->getRemaining())
                     return false;
-                if (singleProtection && (cost >= rx->getTxnavRemaining() || (basic && ifs + cost > rx->getTxnavRemaining())))
+                if ((singleProtection || (zeroLimit && basic)) && (cost >= rx->getTxnavRemaining() || (singleProtection && basic && ifs + cost > rx->getTxnavRemaining())))
                     return false;
             }
         }
@@ -2892,10 +2920,16 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     return false;
                 setFrameMode(packet, header, mode);
                 auto completion = simTime() + ifs + airtime;
-                auto budget = (remaining - ifs - airtime).trunc(SIMTIME_US);
-                duration = forecastBasicFragments(context, packet, completion, budget);
-                if (duration == 0)
-                    duration = forecastZeroLimitBasicBar(context, packet, completion, budget);
+                if (singleProtection) {
+                    auto budget = (remaining - ifs - airtime).trunc(SIMTIME_US);
+                    duration = forecastBasicFragments(context, packet, completion, budget);
+                    if (duration == 0)
+                        duration = forecastZeroLimitBasicBar(context, packet, completion, budget);
+                }
+                else {
+                    // IEEE Std 802.11-2024, 9.2.5.2(b)(2): keep the established multiple-protection NAV.
+                    duration = std::max(SIMTIME_ZERO, txop->getReservationEnd() - completion);
+                }
             }
             auto updated = packet->removeAtFront<Ieee80211MacHeader>();
             updated->setDurationField(encodeDuration(duration, true));

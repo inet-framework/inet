@@ -41,8 +41,9 @@ bool OriginatorQosAckPolicy::isBlockAckReqNeeded(InProgressFrames *frames, TxopP
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParameters(InProgressFrames *frames, TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements) const
 {
-    bool honorBufferSize = txop && txop->getLimit() == 0 &&
-        txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION;
+    // At a zero limit, request feedback when the negotiated buffer is full
+    // under either protection mechanism.
+    bool honorBufferSize = txop && txop->getLimit() == 0;
     return selectBlockAckRequest(frames, agreements, nullptr, simTime(), {}, honorBufferSize);
 }
 
