@@ -2,7 +2,7 @@
 Confirm forward progress when the station predicts a faster CTS than the AP
 sends for unfragmented Basic DATA in a zero-limit TXOP.
 
-%extraargs: -r 0..1
+%extraargs: -r 0..3
 
 %file: BasicZeroTxopAsymmetricCts.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -68,6 +68,7 @@ Define_ProtocolTest(wifi_basic_zero_txop_asymmetric_cts) { return verifyCtsReser
 %inifile: test.ini
 [General]
 *.tester.testName = ${case="wifi_basic_zero_txop_matched_cts","wifi_basic_zero_txop_asymmetric_cts"}
+*.sta1.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${protection="single","multiple"}
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
 *.radioMedium.propagation.propagationTime = 1ns
@@ -102,4 +103,4 @@ PROTOCOLTEST wifi_basic_zero_txop_matched_cts: PASS
 PROTOCOLTEST wifi_basic_zero_txop_asymmetric_cts: PASS
 
 %not-contains: stdout
-PROTOCOLTEST wifi_basic_zero_txop_.*: FAIL
+: FAIL

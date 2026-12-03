@@ -288,7 +288,20 @@ class RateProtectionTest : public cSimpleModule {
                     }
             }
             auto firstRtsEndpoint = senderMac->ends[0] + senderMac->durations[0];
-            if (scenario == 1) {
+            if (scenario == 1 && !compressed) {
+                // The opening RTS covers DATA, the due BAR, and the Basic bitmap.
+                ASSERT(firstRtsEndpoint - senderMac->starts[0] == SimTime(596, SIMTIME_US));
+                ASSERT(senderMac->types.size() >= 3 && receiverMac->types.size() >= 2);
+                ASSERT(senderMac->types[1] == ST_DATA_WITH_QOS && senderMac->types[2] == ST_BLOCKACK_REQ);
+                ASSERT(receiverMac->types[1] == ST_BLOCKACK);
+                auto sifs = SimTime(16, SIMTIME_US);
+                ASSERT(senderMac->starts[2] == senderMac->ends[1] + sifs);
+                ASSERT(receiverMac->starts[1] == senderMac->ends[2] + sifs);
+                ASSERT(senderMac->ends[1] + senderMac->durations[1] == firstRtsEndpoint);
+                ASSERT(senderMac->ends[2] + senderMac->durations[2] == firstRtsEndpoint);
+                ASSERT(receiverMac->ends[1] == firstRtsEndpoint);
+            }
+            else if (scenario == 1) {
                 ASSERT(firstRtsEndpoint - senderMac->starts[0] == SimTime(280, SIMTIME_US));
                 ASSERT(senderMac->durations[1] == 0); // Predicted Block Ack policy DATA needs no immediate ACK.
             }

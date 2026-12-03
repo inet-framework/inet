@@ -55,7 +55,10 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
 {
   private:
     BlockAckVariant blockAckVariant = BlockAckVariant::BASIC;
+    simtime_t zeroLimitBasicBlockAckAirtimeBound;
     simtime_t zeroLimitFragmentRoundTripTime;
+    simtime_t computeReservedBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header,
+            simtime_t ppduDuration, const TxopProcedure *txop);
     bool validateBlockAckRequest(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& bar) const;
 
   public:
