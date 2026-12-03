@@ -5,7 +5,9 @@ name: "Build: Linux"
 # requests and of the groups of the merge queue restore; the coverage jobs of a group write the records of the test
 # maps (TR-CI-FULL-RUN of doc/project/rule/testing.md). On master, the job omnetpp also saves the built tree of
 # omnetpp, which the jobs restore instead of the configuration and the build of omnetpp (step 7 of
-# plan/pending/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp or a new runner image.
+# plan/pending/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp or a new runner image. Before
+# it, the job packages saves the snapshot of the Ubuntu packages of the jobs for the runner image, from which the jobs
+# install them instead of a download from the mirror (step 14).
 
 on:
   push:
@@ -19,15 +21,31 @@ on:
     paths:
       - 'src/**'
   schedule:
-    # each night; only the job omnetpp runs, and it builds only a tree that the cache does not have
+    # each night; only the jobs packages and omnetpp run, and they save only what the cache does not have
     - cron: "27 1 * * *"
   workflow_dispatch:
     # nothing
 
 jobs:
+  packages:
+    name: The packages of the jobs
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+      # when the cache does not have the snapshot for the runner image, it installs the packages and saves it
+      - uses: ./inet/.github/actions/packages
+        with:
+          coverage: true
+          save: true
+
   omnetpp:
     name: The built omnetpp
-    if: github.ref == 'refs/heads/master'
+    needs: packages
+    # the tree also without a snapshot of the packages
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -50,22 +68,16 @@ jobs:
           ref: ${{ steps.key.outputs.commit }}
           # the tree keeps the .git of the checkout, and the cache must not hold the token of the job
           persist-credentials: false
+      # the packages of the test jobs, whose configuration the tree gives, and the coverage tools
+      - uses: ./inet/.github/actions/packages
+        if: steps.found.outputs.cache-hit != 'true'
+        with:
+          coverage: true
       - name: Build the tree
         if: steps.found.outputs.cache-hit != 'true'
         env:
           OMNETPP_COMMIT: ${{ steps.key.outputs.commit }}
-        run: |
-          echo "::group::Installing packages"
-          # the packages of the test jobs, whose configuration the tree gives, and the coverage tools
-          sudo apt -o Acquire::Retries=10 update
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
-            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-            python3 python3-venv jq
-          llvm_version=$(clang -dumpversion | cut -d. -f1)
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends libclang-rt-$llvm_version-dev llvm-$llvm_version
-          echo "::endgroup::"
-          $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp-tree.sh
+        run: $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp-tree.sh
       - uses: actions/cache/save@v5
         if: steps.found.outputs.cache-hit != 'true'
         with:
@@ -73,7 +85,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
 
   main:
-    # each night only the job omnetpp runs
+    # each night only the jobs packages and omnetpp run
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
