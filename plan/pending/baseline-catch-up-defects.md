@@ -40,7 +40,9 @@ maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list 
 preparation of change R28 found two changes of ssthresh with no sample, and the maintainer added them as BD-70 ("yes,
 I approve"), so the list has 71 entries. On 2026-12-03 the analysis of change F2 of
 [baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md) found four more, and the
-maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. The list itself is a file of
+maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. On 2026-12-03 the preview of
+change F6 found a gap of RACK at the cumulative ACK, and the maintainer added it as BD-75 ("yes I approve"), so the list
+has 76 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1526,6 +1528,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   and RFC 5681 section 4.3 start the recovery at that ACK too.
 - **Baselines:** 23 of the 25 stored runs that F2 moves first differ at such an ACK; the repair moves them with either
   count.
+- **State (2026-12-03):** gate A of F6 approved the repair for RACK only ("yes I approve"); an ACK of new data with the
+  loss detection of DupThresh belongs to BD-74.
 - **Repair:** an ACK that marks a loss enters the recovery before it sends new data.
 - **Check:** an ACK of new data that marks a loss sends no new data before the retransmission of the lost segment.
 
@@ -1564,6 +1568,24 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** to measure.
 - **Repair:** to decide.
 - **Check:** to decide.
+
+#### BD-75: RACK takes no reference from a segment that only the cumulative ACK acknowledges
+
+- **State (2026-12-03):** open; found by the preview of F6 of the follow-up plan, and added by the maintainer at gate A
+  of F6 ("yes I approve"); analyzed separately, after F2.
+- **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` advances the reference of RACK only from SACKed regions
+  (`Rfc6675Recovery.cc:617-648`), and `processSACKOption()` calls it only for an ACK with new SACK information
+  (`Rfc6675Recovery.cc:567-570`).
+- **Fault:** RFC 8985 section 6.2 step 2 updates the reference "for each Segment newly acknowledged, cumulatively or
+  selectively", and Linux `tcp_clean_rtx_queue()` calls `tcp_rack_advance()` for the segments that the cumulative ACK
+  acknowledges. In INET, a partial ACK without SACK blocks in a recovery advances no reference and runs no detection,
+  so a lost tail behind it waits for the retransmission timeout.
+- **Baselines:** `examples/inet/bulktransfer` `inet__inet`, server `conn-19` at 9.55 s with F6 (a partial ACK at
+  9.65 s, then the timeout at 10.65 s). A scratch repair (step 2 for the cumulative ACK, and the detection on each ACK
+  in a recovery) removes 2 of the 3 timeouts that F6 adds there, but adds timeouts in `inet_inet_2a`, `inet_inet_2b`
+  and `arptest` (the preview report of F6, `runs/f6/scratch-seven-runs.txt`).
+- **Repair:** to decide: step 2 of RFC 8985 for the cumulatively acknowledged segments, as Linux.
+- **Check:** a lost tail behind a partial ACK without SACK blocks is repaired by RACK, with no timeout.
 
 ## 5. What this plan does not establish
 
