@@ -42,10 +42,12 @@ jobs:
       map: ${{ steps.map.outputs.found }}
       omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
       opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
-      # the splits of the matrix, a JSON list such as [0] or [0, 1, 2]; whether they build and test; and the number of
-      # used splits for --split-used of the run command, empty for a split by count
+      # the splits of the matrix, a JSON list such as [0] or [0, 1, 2]; whether they build and test; the number of
+      # splits of the run, for --split-count of the run command; and the number of used splits for --split-used of the
+      # run command, empty for a split by count
       splits: ${{ steps.select.outputs.splits }}
       build: ${{ steps.select.outputs.build }}
+      split_count: ${{ steps.select.outputs.split_count }}
       split_used: ${{ steps.select.outputs.split_used }}
     steps:
       - name: Select the paths of the pull request
@@ -195,16 +197,22 @@ jobs:
           # plan/pending/ci-turnaround.md): the matrix of the test job holds only the splits that hold a selected test, so
           # a small selection takes 1 runner and a large one up to 3. A group of the merge queue and a run by hand run all
           # tests.
-          all='[0, 1, 2]'
+          all='[0, 1, 2]' count=3
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the full run of a group runs in 6 splits, so that its longest job is shorter: the chart splits were the last
+            # job of 5 of 22 groups (step 17 of plan/pending/ci-turnaround.md)
+            all='[0, 1, 2, 3, 4, 5]' count=6
+          fi
           if [ "$RELEVANT" != true ]; then
             # no test job runs
-            { echo "splits=[0]"; echo "build=false"; } >> $GITHUB_OUTPUT
+            { echo "splits=[0]"; echo "build=false"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
             exit 0
           fi
           if [ "$USE_MAP" != true ]; then
             # a group of the merge queue, a run by hand, or a pull request without a map or with the label full-tests: all
             # tests
-            { echo "splits=$all"; echo "build=true"; } >> $GITHUB_OUTPUT
+            { echo "splits=$all"; echo "build=true"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
+            echo "The jobs run all chart tests in $count splits." >> $GITHUB_STEP_SUMMARY
             exit 0
           fi
 
@@ -286,7 +294,7 @@ jobs:
           } > $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt >> $GITHUB_STEP_SUMMARY
-          { echo "splits=$splits"; echo "build=$build"; } >> $GITHUB_OUTPUT
+          { echo "splits=$splits"; echo "build=$build"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
 
   chart-tests:
     needs: environment
@@ -299,16 +307,16 @@ jobs:
     strategy:
       matrix:
         mode: ["release"]
-        # the full run of a group and a run by hand run in 3 splits of about the same time (step 4C of
-        # plan/pending/ci-turnaround.md); a pull request starts only the splits that hold a selected test (step 13). The
+        # the full run of a group runs in 6 splits (step 17 of plan/pending/ci-turnaround.md) and a run by hand in 3, of
+        # about the same time (step 4C); a pull request starts only the splits that hold a selected test (step 13). The
         # required check is the job `Chart tests`, so the names of the splits do not matter.
         split: ${{ fromJSON(needs.environment.outputs.splits || '[0]') }}
       fail-fast: false
     env:
       # the selection of a pull request with a map: its merge commit against the map
       SELECT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.map == 'true' }}
-      # the number of splits of a full run; a pull request starts the used splits of its selection
-      SPLIT_COUNT: 3
+      # the number of splits of the run (6 for a group, else 3); a pull request starts the used splits of its selection
+      SPLIT_COUNT: ${{ needs.environment.outputs.split_count || 3 }}
       SPLIT: ${{ matrix.split }}
       # the number of used splits of the selection, for the splits by time; empty for the split by count
       SPLIT_USED: ${{ needs.environment.outputs.split_used }}
