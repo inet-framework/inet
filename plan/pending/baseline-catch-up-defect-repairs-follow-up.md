@@ -174,7 +174,10 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   to 8). In the chain F7 no longer moves `flatnet`, whose timeouts F6 removes first. Together: 25 statistical tests,
   and their timeouts go from 27 to 26. **The re-record (2026-12-03, "I approve").** Each change records what it moves:
   F5 `bcfbbb57d0` with the statistics `bfeba268`, F6 `9d22ee26c4` with `8837678d`, F7 `829e0fcb92` with `7813b3b1`,
-  one statistics commit for each change on the master of the statistics `5817e19f`.
+  one statistics commit for each change on the master of the statistics `5817e19f`. **The gates pass** at the code of
+  `7c540ff80d`, in the image of the CI: the attribution of the three commits (each run proves its attribution: 1 + 3, 24
+  + 36 and 2 + 2 statistical and fingerprint tests); fingerprints 1846 PASS and 1 expected ERROR; the statistical tests
+  934 PASS and 11 expected SKIP; the TCP module tests 386 PASS; the TCP protocol tests 425 PASS and the 1 expected FAIL.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
