@@ -1227,7 +1227,7 @@ the merge queue, then the merge queue in INET.
   time. The 6 chart splits ran 2265, 828, 1565, 44, 36 and 14 simulations, and the longest test
   phase took 10.5 min instead of about 30 min.
   Landed through the merge queue on 2026-12-03 as #1574 (ab3cd68914, 1e73f1c50f and 6ccb90b60f).
-- [ ] 18. The chart map in 3 splits (3.18): the `Records` job of `chart-test-map.yml` runs in 3
+- [x] 18. The chart map in 3 splits (3.18): the `Records` job of `chart-test-map.yml` runs in 3
   splits with opp_repl c1a3eac or newer, and a full run splits by the run times of a map. Proposed on
   2026-12-03 after the chart split of opp_repl 9cd0918; the user asked for it on 2026-12-03, after
   the first group of #1574. It comes after step 14A. Checked locally: the guard with the compare API
@@ -1236,6 +1236,14 @@ the merge queue, then the merge queue in INET.
   cases; the 3 splits of a full run on the INET tree with the map of 98e4aba6a6 (236 chart tests and
   4752 simulations, 110, 88 and 88 min, each chart test in one split); the YAML; the 623 enforcement
   tests.
+  Landed through the merge queue on 2026-12-03 as #1575 (a61108243e and b80b8a638b).
+  Found on 2026-12-03: a trivial change could not land since the merge queue came on 2026-11-30. The
+  ruleset of `master` held both the merge queue and the required checks, and its bypass worked only
+  through a pull request, so GitHub refused each direct push ("Changes must be made through the merge
+  queue"). With the OK of the user, the ruleset `master: merge queue` (28702012) now holds only the merge
+  queue, and maintainers and admins can always bypass it; `master: required checks` (28155693) keeps the
+  14 required checks, the protection against a deletion and the linear history, with its bypass only
+  through a pull request. The plan commit 26bbb76de9 then landed on the trivial path.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
