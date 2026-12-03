@@ -172,7 +172,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   (`arptest2`, timeouts 5 to 0); F6 moves 36 fingerprint runs of 24 configurations and 24 statistical tests (timeouts
   21 to 27); F7 moves 2 fingerprint runs and 2 statistical tests, `arptest` (1 to 0) and `nclients` `filetransfer` (9
   to 8). In the chain F7 no longer moves `flatnet`, whose timeouts F6 removes first. Together: 25 statistical tests,
-  and their timeouts go from 27 to 26.
+  and their timeouts go from 27 to 26. **The re-record (2026-12-03, "I approve").** Each change records what it moves:
+  F5 `bcfbbb57d0` with the statistics `bfeba268`, F6 `9d22ee26c4` with `8837678d`, F7 `829e0fcb92` with `7813b3b1`,
+  one statistics commit for each change on the master of the statistics `5817e19f`.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
