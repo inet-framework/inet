@@ -1,0 +1,108 @@
+%description:
+
+RFC 9293 section 3.10.7.4, fifth step -- a sender in CLOSING processes the SACK option of an ACK as in the ESTABLISHED
+state, so that it repairs a lost segment in a SACK recovery and not at its retransmission timeout.
+
+The step says for the ACK field: "CLOSING STATE: In addition to the processing for the ESTABLISHED state, if the ACK
+acknowledges our FIN, then enter the TIME-WAIT state; otherwise, ignore the segment." A TCP in CLOSING has sent its FIN
+and received the FIN of its peer, and the data before its FIN can still be in flight. Rfc6675Recovery::processSACKOption()
+refused the SACK option in CLOSING, CLOSE_WAIT and LAST_ACK (BD-72 of the defect list): RACK marked no loss, the recovery
+never started, and each loss waited for the retransmission timeout. See Rfc9293SackInCloseWait for the same fault in
+CLOSE_WAIT.
+
+Host B listens, and host A connects at 0.1 s. At 0.3 s the application of host B sends 30000 bytes and closes: the data
+is 20 full segments and a last segment of 1040 bytes, and the FIN goes on the last segment. The tap removes the 20th
+segment once. When host B sends the last segment it enters FIN_WAIT_1, and 5 ms later host A closes: the FIN of host A
+reaches host B before the acknowledgment of the FIN of host B can, because host A cannot acknowledge the FIN of host B
+behind the lost segment, so host B enters CLOSING. The only SACK block, which covers the last segment, reaches host B
+in CLOSING. The test requires that host B, in CLOSING, sends the 20th segment again in a SACK recovery long before its
+retransmission timer of 1 s, that it has no retransmission timeout, and that host A acknowledges all data and the FIN.
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+#include "inet/transportlayer/tcp/TcpConnection.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// True while the newest connection of the TCP of host B, the one that its listener forked, is in this state.
+static bool hostBInState(int fsmState)
+{
+    cModule *tcpModule = getSimulation()->getSystemModule()->getModuleByPath("host2.tcp");
+    tcp::TcpConnection *newest = nullptr;
+    for (cModule::SubmoduleIterator it(tcpModule); !it.end(); ++it)
+        if (auto connection = dynamic_cast<tcp::TcpConnection *>(*it))
+            newest = connection;
+    return newest != nullptr && newest->getFsmState() == fsmState;
+}
+
+static bool hostBInClosing(const MatchContext&)
+{
+    return hostBInState(tcp::TCP_S_CLOSING);
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9293SackInClosing")
+        .intercept(tap("tap").from("host2").filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the 20th data segment of host B, the first time"))
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.socket().bind(1000); app.socket().listen(); })
+                 .describe("host B listens"))
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000); })
+                 .describe("host A connects to host B"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isn2", "tcp.sequenceNo")
+                  .describe("the SYN of host B")
+                  .within(0.5))
+        .meanwhile(never(on("host2.tcp").signal("numRtos")
+                             .describe("a retransmission timeout of host B")
+                             .within(2.0)))
+        .act(action().at(0.3).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(), 30000); app.accepted().close(); })
+                 .describe("host B sends 30000 bytes and closes, so that the FIN goes on the last segment"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("the 20th data segment of host B, which the tap removes")
+                  .within(1.0))
+        .once(on("host2.tcp").signal("state")
+                  .filterValue(tcp::TCP_S_FIN_WAIT_1)
+                  .describe("host B sends the last segment with the FIN and enters FIN_WAIT_1")
+                  .within(1.0))
+        .act(action().after(0.005).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().close(); })
+                 .describe("host A closes its side, 5 ms later"))
+        .once(on("host2.tcp").signal("state")
+                  .filterValue(tcp::TCP_S_CLOSING)
+                  .describe("host B gets the FIN of host A before the acknowledgment of its own FIN and enters CLOSING")
+                  .within(0.2))
+        // A repair by the timer of 1 s would come later than this window.
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
+                  .assertEvent(hostBInClosing)
+                  .assertModule("host2.tcp.conn-*", "state.lossRecovery == true")
+                  .describe("the 20th data segment again, sent in the SACK recovery while host B is in CLOSING")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.ackNo == {isn2} + 1 + 30000 + 1")
+                  .describe("the acknowledgment of all data and the FIN of host B")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc9293SackInClosing compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.linkDelay = 10ms
+*.host1.numApps = 1
+*.host1.app[0].typename = "TcpTestApp"
+*.host2.numApps = 1
+*.host2.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9293SackInClosing: PASS

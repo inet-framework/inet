@@ -1,0 +1,102 @@
+%description:
+
+RFC 9293 section 3.10.7.4, fifth step -- a sender in CLOSE_WAIT processes the SACK option of an ACK as in the
+ESTABLISHED state, so that it repairs a lost segment in a SACK recovery and not at its retransmission timeout.
+
+The step says for the ACK field: "CLOSE-WAIT STATE: Do the same processing as for the ESTABLISHED state." A TCP in
+CLOSE_WAIT has received the FIN of its peer and may still send data, so segments can be in flight and be lost. The
+SACK option of RFC 2018 and the recovery of RFC 6675 belong to that processing. Rfc6675Recovery::processSACKOption()
+processed the option only in SYN_RCVD, ESTABLISHED, FIN_WAIT_1 and FIN_WAIT_2 and logged "Tcp Header Option SACK
+received, but in unexpected state" in each other state (BD-72 of the defect list). A sender in CLOSE_WAIT then got no
+SACK information, RACK marked no loss, the recovery never started, and each loss waited for the retransmission timeout.
+
+Host B listens, and host A connects at 0.1 s and closes at 0.2 s, so host B enters CLOSE_WAIT. Host B sends 30000 bytes
+at 0.3 s, still in CLOSE_WAIT, and its application never closes. The tap removes the third data segment of host B once.
+The segments behind it make host A repeat its acknowledgment with SACK blocks. The test requires that host B, still in
+CLOSE_WAIT, sends the lost segment again in a SACK recovery long before its retransmission timer of 1 s, that it has no
+retransmission timeout, and that host A gets all data.
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+#include "inet/transportlayer/tcp/TcpConnection.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// True while the newest connection of the TCP of host B, the one that its listener forked, is in this state.
+static bool hostBInState(int fsmState)
+{
+    cModule *tcpModule = getSimulation()->getSystemModule()->getModuleByPath("host2.tcp");
+    tcp::TcpConnection *newest = nullptr;
+    for (cModule::SubmoduleIterator it(tcpModule); !it.end(); ++it)
+        if (auto connection = dynamic_cast<tcp::TcpConnection *>(*it))
+            newest = connection;
+    return newest != nullptr && newest->getFsmState() == fsmState;
+}
+
+static bool hostBInCloseWait(const MatchContext&)
+{
+    return hostBInState(tcp::TCP_S_CLOSE_WAIT);
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9293SackInCloseWait")
+        .intercept(tap("tap").from("host2").filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the third data segment of host B, the first time"))
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.socket().bind(1000); app.socket().listen(); })
+                 .describe("host B listens"))
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000); })
+                 .describe("host A connects to host B"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isn2", "tcp.sequenceNo")
+                  .describe("the SYN of host B")
+                  .within(0.5))
+        .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().close(); })
+                 .describe("host A closes its side: host B gets the FIN"))
+        .once(on("host2.tcp").signal("state")
+                  .filterValue(tcp::TCP_S_CLOSE_WAIT)
+                  .describe("host B enters CLOSE_WAIT")
+                  .within(0.5))
+        .meanwhile(never(on("host2.tcp").signal("numRtos")
+                             .describe("a retransmission timeout of host B")
+                             .within(2.0)))
+        .act(action().at(0.3).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(), 30000); })
+                 .describe("host B sends 30000 bytes in CLOSE_WAIT"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("the third data segment of host B, which the tap removes")
+                  .within(0.5))
+        // A repair by the timer of 1 s would come later than this window.
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && pk.dataLength > tcp.headerLength")
+                  .assertEvent(hostBInCloseWait)
+                  .assertModule("host2.tcp.conn-*", "state.lossRecovery == true")
+                  .describe("the third data segment again, sent in the SACK recovery while host B is in CLOSE_WAIT")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.ackNo == {isn2} + 1 + 30000")
+                  .describe("the acknowledgment of all data of host B")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc9293SackInCloseWait compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.linkDelay = 10ms
+*.host1.numApps = 1
+*.host1.app[0].typename = "TcpTestApp"
+*.host2.numApps = 1
+*.host2.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9293SackInCloseWait: PASS
