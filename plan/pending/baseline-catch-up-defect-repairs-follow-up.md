@@ -125,6 +125,16 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   error; 934 statistical tests pass); part 2 moves 37 fingerprint values of 13 runs and 25 statistical tests (the 25 of
   the analysis), and 386 TCP module and 422 TCP protocol tests pass, with the one expected failure (`runs/f2-part1*`,
   `runs/f2-part2*` of the folder of the closed plan, `evidence/runs/255ed0dbf4/`, `evidence/runs/2e4ec74951/`).
+  Charts of six moved runs, each with both counts (`runs/f2-charts/`, the tab "F2 charts"): `flatnet` has 0 timeouts in
+  place of 2 with "rfc", but `arptest` has 5 in place of 1. The cause of `arptest` (`runs/f2-stall/stall-report.md`) is
+  not the count: INET refuses the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (`Rfc6675Recovery.cc:427-432`; RFC 9293
+  section 3.10.7.4 processes the ACK in CLOSE-WAIT as in ESTABLISHED), so a sender that drains its data in CLOSE_WAIT
+  marks no loss and waits for each timeout; with "linux" a second fault, the tail loss probe of a FIN that went with data
+  resends only the FIN (`TcpConnectionUtil.cc:2467-2480`), moves the timing so that `arptest` escapes the first fault,
+  while `arptest2` has it with "linux" too (5 timeouts in its stored baseline). With the SACK option accepted in those
+  states (a scratch fix), "rfc" has 0 timeouts in `arptest`, and no moved run has more timeouts with "rfc" than with
+  "linux". Gate A asks to add BD-71 (the order of the recovery entry), BD-72 (the SACK option in CLOSE_WAIT, CLOSING and
+  LAST_ACK) and BD-73 (the tail loss probe of a FIN with data), and to repair them before the change of the default.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
