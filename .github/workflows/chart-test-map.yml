@@ -40,10 +40,14 @@ concurrency:
   group: chart-test-map-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'merge_group' }}
 
+# A group of the merge queue runs each job on the self-hosted runners of fw, so that the jobs of pull requests,
+# which take the GitHub runners of the organization, cannot hold back a landing: the jobs that build and test on
+# the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
+# MERGE_QUEUE_RUNNER=github sends the groups to ubuntu-latest, for example while fw is down.
 jobs:
   environment:
     name: Environment and test map
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     permissions:
       actions: read # the test maps of the earlier runs
       contents: read
@@ -247,7 +251,7 @@ jobs:
     name: Records of split ${{ matrix.split }}
     needs: environment
     if: needs.environment.outputs.run == 'update' || needs.environment.outputs.run == 'full'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     # One job of all chart tests needed 95 to 173 minutes in coverage mode. A split takes the chart tests of whole
     # folders by time: with the map of 98e4aba6a6, 3 splits have 110, 88 and 88 of the 286 min of run time, and the
     # largest folder (fragmentation) has the 110 min. An opp_repl before c1a3eac gives one job (the environment job).
@@ -289,6 +293,8 @@ jobs:
           path: ${{ runner.temp }}/test-map
       - run: mkdir -p /home/runner/work/ccache
       - uses: actions/cache/restore@v5
+        # fw mounts its shared ccache there
+        if: runner.environment == 'github-hosted'
         with:
           path: /home/runner/work/ccache
           key: native-coverage-ccache-${{ github.run_id }}
@@ -365,7 +371,7 @@ jobs:
     if: >-
       always() && needs.environment.result == 'success'
       && (needs.environment.outputs.run == 'update' || needs.environment.outputs.run == 'full')
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     permissions:
       contents: read
       actions: read # the map of the earlier run

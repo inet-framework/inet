@@ -17,10 +17,14 @@ concurrency:
   group: validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A group of the merge queue runs each job on the self-hosted runners of fw, so that the jobs of pull requests,
+# which take the GitHub runners of the organization, cannot hold back a landing: the jobs that build and test on
+# the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
+# MERGE_QUEUE_RUNNER=github sends the groups to ubuntu-latest, for example while fw is down.
 jobs:
   changes:
     name: Paths that can change a result
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     permissions:
       contents: read
       pull-requests: read
@@ -70,8 +74,7 @@ jobs:
     # The job runs only when the job `Paths that can change a result` finds such a path. Else it takes no runner,
     # and the job `Validation tests` passes (step 12 of plan/pending/ci-turnaround.md).
     if: needs.changes.outputs.relevant == 'true'
-    runs-on: ubuntu-latest
-    # runs-on: [self-hosted, linux]
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     strategy:
       matrix:
         mode: ["release"]
@@ -85,6 +88,8 @@ jobs:
           ref: omnetpp-6.x
       - run: mkdir -p /home/runner/work/ccache
       - uses: actions/cache/restore@v5
+        # fw mounts its shared ccache there
+        if: runner.environment == 'github-hosted'
         with:
           path: /home/runner/work/ccache
           key: native-${{ matrix.mode }}-ccache-${{ github.run_id }}
@@ -122,7 +127,7 @@ jobs:
     # as green.
     needs: [changes, validation-tests]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     steps:
       - name: Check the results of the jobs
         env:
