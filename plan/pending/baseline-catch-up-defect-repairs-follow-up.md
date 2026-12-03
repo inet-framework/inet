@@ -144,7 +144,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   (`preview/f5-f7`): `processSACKOption()` accepts the option in the seven states in which the ACK is processed (RFC 9293
   section 3.10.7.4); three new tests `Rfc9293SackIn{CloseWait,LastAck,Closing}`. In the image of the CI: protocol tests
   421 PASS and the 1 expected FAIL, module tests 386 PASS; the fingerprints and the statistical tests move one run,
-  `arptest2`, whose timeouts go from 5 to 0.
+  `arptest2`, whose timeouts go from 5 to 0. **Gate A (2026-12-03, "I approve all"):** as previewed.
 - [ ] **Step 2b. F6: the recovery starts before new data at an ACK that marks a loss (BD-71).** Preview `13d099cf85`
   (`preview/f6`): a hook `ITcpRecovery::startRecoveryOnLoss()` starts the recovery in the ACK, after SND.UNA advanced and
   before the window grows, as Linux `tcp_ack()`; the zero-delay reordering timer stays for the ACKs that no handler
@@ -164,6 +164,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   INET cancels the RTT measurement only at the RTO (`TcpAlgorithmBase.cc:450`), so without timestamps the probe of a
   tail without a FIN gives an RTT sample from the first copy (a scratch run: 800 ms), and a fast retransmit can too;
   and the probe takes `snd_mss`, not `snd_effmss`, for the last segment (a scratch run: a probe of 12 bytes).
+  **Gate A (2026-12-03, "I approve all"):** as previewed, with the narrow hook; the two faults join the list as BD-76
+  and BD-77, decided later. The changes F5, F6 and F7 go on this branch in this order, and each re-records what it
+  moves, as one statistics commit of its own in the chain; the values go to the maintainer before the re-record.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
