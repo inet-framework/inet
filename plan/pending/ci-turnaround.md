@@ -640,6 +640,41 @@ Design:
 - A shorter list for the environment jobs can save only a part of the 17 s, so it is not in this step.
   If the restore from the cache becomes slow, the container image of 3.5 stays an option.
 
+Facts after the landing (2026-12-03, step 14A):
+
+- GitHub ran the jobs on two runner images during a rollout. The run of `Build: Linux` by hand after
+  the landing of step 14 ran on 20261129.15.1 and saved only its snapshot. In the group of #1572, 14 of
+  33 jobs ran on 20261122.9.1, which had no snapshot, and installed from the mirror; two of them needed
+  40.0 and 29.4 min, and the job of 40.0 min was the last job of the group (58.4 min). The 19 jobs on
+  20261129.15.1 installed from the snapshot in at most 1.0 min.
+- The run of `Build: Linux` by hand after the landing of #1572 ran on 20261122.9.1 and saved its
+  snapshot. Only a run on `master` that gets an image saves its snapshot, and a run cannot choose its
+  image, so after the next rollout the jobs on the new image again install from the mirror.
+- `actions/cache/restore@v5` takes `restore-keys` and restores the newest cache whose key starts with
+  such a prefix. Its output `cache-hit` is true only for the exact key, and `cache-matched-key` names
+  the restored key, also for a prefix.
+- A local test with the script and `HIT=true`: the snapshot of the CI image (5 files) installed in a
+  plain `ubuntu:26.04` with the lists of the snapshot, and apt downloaded the 379 files that the
+  snapshot did not have (263 s); the snapshot of the plain image installed in the CI image without a
+  download (4 s). Two versions of a runner image differ in far fewer packages.
+- The key of the omnetpp tree (step 16) holds the hash of the whole `install-packages.sh`, so a change
+  of the way of the installation gives a new tree, though the packages stay the same.
+
+Design (step 14A):
+
+- The key of the snapshot becomes `apt-<ImageOS>-<hash of the list>-<ImageVersion>`, and the restore
+  takes the prefix `apt-<ImageOS>-<hash of the list>-` as `restore-keys`. A job on an image without
+  its own snapshot restores the newest snapshot of another image of the same release and package list,
+  and apt downloads only the files that the snapshot does not have; when that fails, the job installs
+  from the mirror as before. The installation takes a snapshot when `cache-matched-key` is not empty.
+  The job `packages` of `Build: Linux` still saves a snapshot for each image whose exact key is
+  missing.
+- The key of the omnetpp tree holds the hash of the package list (`install-packages.sh list`), not of
+  the whole script.
+- After the landing, the old snapshots do not match the new key, and the tree has a new key. One run of
+  `Build: Linux` by hand saves a snapshot, which the jobs on all images of the release take, and the
+  tree of its image.
+
 ### 3.15 No second run of the same tree in the group (step 15)
 
 Facts (2026-12-03, from the jobs of #1569 and the ruleset of `master`):
@@ -737,7 +772,7 @@ Design:
 - The probe (opp_repl, `ci_probe` of each kind in `inet.opp`): a changed CI file that the jobs of a
   kind use selects a probe of the kind instead of all its tests. If the change selects no test of the
   kind at C, and C has no test that the map does not know, the probe is the test with the shortest
-  time in the map; else the selected tests already run the jobs. One test is enough: each test job of
+  time in the map, first among the tests whose runs ended with the exit code 0 (opp_repl 4e56cb9); else the selected tests already run the jobs. One test is enough: each test job of
   a kind runs the same steps (the setup, the build, the run, the comparison and the report), and a job
   with one test uses one split. A kind of all or nothing gets all its tests. The summary of each
   environment job prints the reason of the probe. The label `full-tests` still runs all tests, and a
@@ -1108,12 +1143,38 @@ the merge queue, then the merge queue in INET.
   again after the build, as before. Also checked: the new key from two folders; the summary line for a
   probe, for null and without the key; the 623 enforcement tests.
   Landed through the merge queue on 2026-12-03 as #1572 (ab498fb73a, a33125ef66, 5be011d6b7 and f0aa4f2fec).
-- [ ] 17. Shorter jobs in the full run of a group (3.17): 8 coverage splits and 2 release splits of the
+  On GitHub, the checks of the first CI pull request after the landing (#1573) failed: the fingerprint
+  probe was the half-duplex run of `ethernet-nonstandardspeed.ini` at 5 Gbps, which stops with the
+  ERROR that the store expects, so its time is the shortest. As the only selected ingredient of its
+  group, opp_repl gave it the expected result of the simulation (DONE), and it was an unexpected
+  ERROR; a full run checks it against the store. opp_repl 2a0ae28 (a single fingerprint test checks a
+  failed run against the store) and 4e56cb9 (the probe takes first a test whose runs ended with the
+  exit code 0) repair it, on `main` and `github_ci` since 2026-12-03. #1573 then ran all fingerprint
+  tests with the label `full-tests`.
+- [x] 17. Shorter jobs in the full run of a group (3.17): 8 coverage splits and 2 release splits of the
   fingerprint tests, and 6 splits of the chart tests. The user chose it on 2026-12-03, after the
   analysis of 22 groups. It comes after step 16. Checked locally: the matrix of the environment job of
   the fingerprint tests for 4 events and 3 selections (8 and 2 splits only for the full run of a group
   and of a scheduled run, else 4 for both modes), the coverage splits of the map job, the YAML of both
   workflows, the 623 enforcement tests and the gate of the required contexts.
+  Found on 2026-12-03 during the checks of #1573: each chart split ran all 4752 simulations of all
+  chart tests (about 30 min in the group of #1572) and then only its 79 charts (30 s), because the
+  split of opp_repl took single chart tests and not their simulations. So the 3 chart splits of the
+  groups and of the pull requests (steps 4C and 13) did not shorten the chart job. opp_repl 9cd0918
+  splits the chart tests by folder and runs only the simulations of the folders of a split. The INET
+  chart map has 236 chart tests in 45 folders; the largest folder (`fragmentation`) has 110 of the 286
+  min of run time, so the longest chart split has that part with 3 or with 6 splits, about 12 instead
+  of 30 min. The 6 splits stay: the 3 more jobs cost only their setup.
+  Landed through the merge queue on 2026-12-03 as #1573 (c645d88b9a, beafb3dc3c and 4264b27f66).
+- [ ] 14A. The snapshot of another runner image (3.14): a job on a runner image without its own
+  snapshot takes the newest snapshot of another image of the same release and package list, and the
+  key of the omnetpp tree holds only the hash of the package list. Proposed on 2026-12-03 after the
+  group of #1572, in which 40.0 of 58.4 min were apt on the image without a snapshot; the user asked to
+  continue the work while the queue ran. It comes after step 17. Checked locally: the snapshot of each
+  of two images installed in the other one with the script (0 downloads in 4 s; 379 downloads of the
+  missing files in 263 s, both from the lists of the snapshot); the key and the prefix; the outputs of
+  `actions/cache/restore@v5`; the tree key from two folders and after a change of the installation;
+  the YAML; the 623 enforcement tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1138,6 +1199,12 @@ Measured on 2026-12-03 for #1569 (step 14), which changed only CI files: its che
 to the landing at 14:02 (53 min, more than 320 runner minutes). The jobs of the group waited 7 to 22
 min for a runner, because the checks of #1570 and #1571 held 17 to 18 of the 20 runners. So the time
 from the push to the landing was 91 min (3.15, 3.16).
+
+Measured on 2026-12-03 for #1572 (step 16): its checks ran all tests (its map named opp_repl 1add703)
+from 14:55 to 15:32 (37 min, 312 runner minutes), and its group from 15:33 to the landing at 16:32
+(58.4 min). The last job of the group, a coverage split of the fingerprint tests, spent 40.0 min in
+apt on the runner image without a snapshot and 13.1 min in its tests (step 14A). So the time from the
+push to the landing was 96 min.
 
 ## 5. Commits
 
@@ -1549,3 +1616,19 @@ None of these commits changes a protocol, a model or a test.
 - **CT-17-3** `build: change: the full chart run of a group has 6 splits`. Purpose: the longest chart job
   of a group is about half as long. Files: `chart-tests.yml`. Check: the split count for each event;
   the first group after the landing.
+
+### Step 14A
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-14A-1** `plan: change: the facts and the design of step 14A`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-14A-2** `build: change: the key of the omnetpp tree holds only the hash of the package list`.
+  Purpose: a change of the way of the installation keeps the tree. Files: `install-packages.sh` (the
+  command `list`), `omnetpp-tree-key.sh`. Check: the key from two folders, and the same key after a
+  change of the installation.
+- **CT-14A-3** `build: fix: a job on a runner image without a snapshot takes the snapshot of another
+  image`. Purpose: no download from the mirror during a rollout of a runner image. Files:
+  `install-packages.sh` (the key and the prefix), `.github/actions/packages/action.yml`. Check: the
+  snapshot of each of two images in the other one; after the landing, a run of `Build: Linux` by hand
+  and a group whose jobs on both images install from the snapshot.
