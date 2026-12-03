@@ -188,6 +188,8 @@ class INET_API BgpRouter : public TcpSocket::BufferingCallback
     static bool samePrefix(const BgpRouteInfo *first, const BgpRouteInfo *second);
     static bool samePath(const BgpRouteInfo *first, const BgpRouteInfo *second);
     bool isBetterRoute(const BgpRouteInfo *candidate, const BgpRouteInfo *current) const;
+    /** The metric of the non-BGP route the routing table uses for \p nextHop (RFC 4271 9.1.2.2 e), 0 if that route is on-link, or -1 if there is none */
+    int getInteriorCost(const L3Address& nextHop) const;
     BgpRouteInfo *cloneRoute(const BgpRouteInfo *entry) const;
 
     /**
