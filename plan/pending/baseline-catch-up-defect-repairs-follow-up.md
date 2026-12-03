@@ -154,7 +154,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `NaN` error is never below the threshold. 21 new self tests (16 fail before); the self test passes on `main` (272)
   and on `opp_ci` (133). Report: `runs/f4/report.md` of `evidence/defect-repairs-follow-up/`.
 - [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** Deferred (the maintainer, 2026-12-02); it
-  also waits for the OMNeT++ developers.
+  also waits for the OMNeT++ developers. The fault is reported to them as omnetpp/omnetpp#1545 (2026-12-03, by `levy`, at
+  the request of the maintainer; the private `omnetpp-dev` has no issues), with a reproduction and a tested sketch of a
+  repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`).
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
