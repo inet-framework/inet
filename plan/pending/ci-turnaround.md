@@ -245,6 +245,7 @@ Design:
   keeps the trees of the current commits (206 MB each with zstd, with the `.git`).
 - Open: a cache of the downloads of pip for opp_repl (12 to 18 s on the runner, 3 to 4 s in the image), and
   apt, which stays (7A retries it). If apt still fails, the image of the second prototype stays an option.
+  Step 14 (3.14) installs the packages from the cache, because the downloads of apt became slow.
 
 ### 3.6 The rest of the setup
 
@@ -579,6 +580,66 @@ Design:
   test job of the kind (now one job of about 3 min). A small selection gets about 1 to 1.5 min
   longer: the test job runs apt, opp_repl and the clone of the baseline again on a new runner.
 
+### 3.14 The packages from the cache (step 14)
+
+Facts (2026-12-02 and 2026-12-03, from the logs of the jobs and a local test):
+
+- Each job that builds INET or selects tests installs one list of 25 packages with apt (33 calls in 15
+  workflows), and each coverage job installs 2 more (the profile runtime and the LLVM tools). On the
+  runner, apt downloads 122 MB for the list. `apt update` downloads 4 to 5 MB in 0 to 1 s.
+- The mirror `azure.archive.ubuntu.com` decides the time of the download: 4 s (27.7 MB/s) in a normal
+  job, but 14.0 min (145 kB/s), 20.6 min (98.5 kB/s) and 34.3 min (59.3 kB/s) in three jobs of
+  2026-12-02. apt did not try again in these jobs: the mirror sent the files slowly, so the retries of
+  7A do not help.
+- The share of apt in the time of the test jobs grew each day: 4 % on 2026-11-30 (47 jobs, at most
+  5.2 min), 8 % on 2026-12-01 (50 jobs, at most 8.6 min), 19 % on the morning of 2026-12-02 (50 jobs, at
+  most 21.5 min) and 23 % on its evening (70 jobs, at most 34.7 min). That evening, 12 of the 70 jobs
+  needed more than 3 min for apt.
+- A group has about 30 jobs, so one slow download often decides the time of the group, and also of the
+  checks of a pull request. The group of #1563 needed 37 min: its slowest job, `protocol-tests
+  (coverage, 0)`, needed 36.2 min, and 20.6 min of it was the download. #1563 changed only plans and
+  the descriptions of protocol tests, and its checks needed 22 min: 14.0 min of it was the download in
+  the job `Environment and test map` of the protocol tests. The chart job of #1564 needed 66.6 min, and
+  34.3 min of it was the download.
+- After the download, the installation takes 17 s (the job of #1563).
+- apt installs from a saved snapshot without the network. A local test in `ubuntu:26.04` saved the lists
+  and the downloaded files (`-o Dir::State::Lists=… -o Dir::Cache::Archives=…`, `apt-get update`,
+  `apt-get install --download-only`). A second container without a network installed the 25 packages
+  from the snapshot: 377 files, exit 0, 11 s. The snapshot of the plain image has 358 MB, and its lists
+  have 29.6 MB with zstd. The runner already has many of the packages, so its snapshot holds about 122
+  MB of files and the lists. The script of the design passed the same test in fresh containers: its
+  snapshot with the coverage packages (384 files, 385 MB, 30 s), the installation from it without a
+  network (13 s, no download), and the fallback to the mirror after a failed installation from a
+  broken snapshot.
+- The cache of the repository holds 12.4 GB in 19 entries (2026-12-03), above the limit of 10 GB.
+  GitHub removes the entries that no job used for the longest time. The largest entries are the
+  ccaches of `master` (782 to 965 MB each, one key for each run).
+
+Design:
+
+- The new composite action `.github/actions/packages` installs the packages of a job with the new
+  script `_scripts/github/install-packages.sh`, which holds the package list. The input `coverage` of
+  the action adds the 2 packages of the coverage jobs. All jobs install the same list: the job `main`
+  of `Build: Linux` and 11 other jobs did not install `jq` or `python3-venv`, which are small.
+- The key of the snapshot names the runner image (`ImageOS`, `ImageVersion`) and the hash of the
+  package list. When the cache has the snapshot, the action restores it and installs with the lists
+  and the files of the snapshot, without `apt-get update` and without a download. When the cache does
+  not have it, or the installation from the snapshot fails, the action installs from the mirror as now
+  (`apt-get update`, `apt-get install`, the retries of 7A).
+- Only `master` saves (3.1). The new job `packages` of `Build: Linux` runs the action with `save:
+  true`: it only looks for the snapshot, and when the cache does not have it, it installs the packages
+  and the coverage packages with the folder of the snapshot, and saves the folder. The job `omnetpp`
+  (step 7) waits for it, and it also runs when the job `packages` fails. The run each night gives a
+  new runner image its snapshot.
+- The steps of the jobs lose their apt lines, and the action runs as a step before them, with the
+  condition of the step. In the environment jobs, the step has the condition of the omnetpp action.
+  The installation of `lcov` in `coverage-tests.yml` (one job each week) stays.
+- Expected: apt needs about 0.5 min in each job (the restore of about 150 MB and the installation of 17
+  s), also when the mirror is slow. The slowest job of the group of #1563 then needs about 16 min
+  instead of 36 min, and the checks of #1563 about 9 min instead of 22 min.
+- A shorter list for the environment jobs can save only a part of the 17 s, so it is not in this step.
+  If the restore from the cache becomes slow, the container image of 3.5 stays an option.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -824,7 +885,7 @@ the merge queue, then the merge queue in INET.
   also the step "Select the tests" (the group of the Claude workflows gives `build=false` in each
   kind); `check-required-contexts.sh` and the 623 enforcement tests.
   Landed through the merge queue on 2026-12-02 as #1561 (2b17a2fb1f, 0efda22c87 and 42c2433176).
-- [ ] 13. The splits of the statistical and chart tests of a pull request (3.13): the job
+- [x] 13. The splits of the statistical and chart tests of a pull request (3.13): the job
   `Environment and test map` selects once, and the test job runs only the used splits. The user
   chose it on 2026-12-02, after the checks of #1564. It comes after step 7. Checked locally, with
   the `run` text of the branch: the step "Select the tests" of both environment jobs in fresh
@@ -835,6 +896,15 @@ the merge queue, then the merge queue in INET.
   rule of the aggregate job for 7 cases; the references of each job to the outputs of the
   environment job; the 623 enforcement tests. This test found the missing `.git` of the tree of
   step 7 (3.5).
+  Landed through the merge queue on 2026-12-03 as #1567 (f6d9bbfc58, d66e3b5430 and 98e4aba6a6).
+- [ ] 14. The packages from the cache (3.14): each job installs its packages from a snapshot in the
+  cache, which `Build: Linux` saves on `master` for each runner image. The user chose it on
+  2026-12-03, after the measurement of the apt downloads. It comes after step 13. Checked locally: the
+  script in fresh containers of `ubuntu:26.04` (the snapshot, the installation from it without a
+  network, the fallback to the mirror); the step "Run unit tests" of the new `unit-tests.yml` in a fresh
+  workspace of the CI image after the installation from a snapshot (3 s, no download, 160 of 160 tests
+  passed); the packages and the coverage condition of each removed apt block; the checkout of INET
+  before each action step; the 623 enforcement tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -845,6 +915,14 @@ requests: 9 pull requests landed with one entry each, 5 to 111 min after they en
 by hand). The required checks of a pull request took 12 to 57 min with free runners, and 114 to
 149 min from 12:00 to 15:30 UTC, when 8 pull requests selected all fingerprint and statistical
 tests with old maps (3.10). The fingerprint tests were the last check of 5 of 9 pull requests.
+
+Measured on 2026-12-03, from the 58 pull requests that landed from 2026-11-23 to 2026-12-02 (from
+the first run of the last head to the end of its last run, with the runs again): before the merge
+queue, the checks of 35 pull requests were green after 33 min (median), and a maintainer merged by
+hand. With the merge queue, the checks of 23 pull requests were green after 41.5 min (median), and
+each pull request needed 5 to 128 min from the queue to the landing (median 52 min). So the time from
+a push to the landing grew by the run of the group. The slow downloads of apt (3.14) and the single
+statistical and chart jobs of a pull request (3.13) are the largest causes.
 
 ## 5. Commits
 
@@ -1198,3 +1276,28 @@ None of these commits changes a protocol, a model or a test.
   and of no test; the conditions of the jobs.
 - **CT-13-3** `build: change: the chart jobs of a pull request run in the splits of the selection`.
   Purpose: as CT-13-2, for the chart tests. Files: `chart-tests.yml`. Check: as CT-13-2.
+
+### Step 14
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-14-1** `plan: change: the facts and the design of step 14`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-14-2** `build: change: the Linux build saves the packages of the jobs`. Purpose: the cache has
+  the snapshot of the packages for the current runner image. Files: the composite action
+  `.github/actions/packages`, the script `_scripts/github/install-packages.sh`, and `build-linux.yml`
+  (the new job `packages` saves the snapshot, and the job `omnetpp` installs from it). Check: the
+  script in fresh containers of the runner image, with and without a snapshot, and with a snapshot but
+  without a network; a run by hand on GitHub.
+- **CT-14-3** `build: change: the jobs of the opp kinds install the packages from the cache`. Purpose:
+  no download of packages in the jobs of the fingerprint, module, packet, protocol, queueing, unit and
+  validation tests. Files: these 7 workflows. Check: each changed job in a fresh workspace, with and
+  without a snapshot.
+- **CT-14-4** `build: change: the statistical and chart jobs install the packages from the cache`.
+  Purpose: as CT-14-3, for the statistical and chart tests and their maps. Files:
+  `statistical-tests.yml`, `chart-tests.yml`, `statistical-test-map.yml`, `chart-test-map.yml`. Check:
+  as CT-14-3.
+- **CT-14-5** `build: change: the other jobs install the packages from the cache`. Purpose: as
+  CT-14-3, for the job `main` of `Build: Linux`, the baseline attribution, the coverage tests and the
+  feature tests. Files: `build-linux.yml`, `check-baseline-attribution.yml`, `coverage-tests.yml`,
+  `feature-tests.yml`. Check: as CT-14-3; the feature tests run only on GitHub.
