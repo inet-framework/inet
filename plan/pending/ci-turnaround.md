@@ -640,6 +640,129 @@ Design:
 - A shorter list for the environment jobs can save only a part of the 17 s, so it is not in this step.
   If the restore from the cache becomes slow, the container image of 3.5 stays an option.
 
+### 3.15 No second run of the same tree in the group (step 15)
+
+Facts (2026-12-03, from the jobs of #1569 and the ruleset of `master`):
+
+- The ruleset of `master` requires the same 9 aggregate test checks on a pull request and on a group
+  (TR-CI-FULL-RUN). The queue rebases the pull request onto `master` (`merge_method` REBASE). When the
+  base of the pull request is the head of `master` and the group holds only this pull request, the
+  group commit has the same tree as the head of the pull request.
+- #1569 changed `_scripts/github/install-packages.sh`, so rule H6 selected all tests of each kind
+  (`Selected 4726 of 4726 fingerprint tests`). Its checks ran from 12:31 to 13:07 (36 min, 284 runner
+  minutes; the longest job, `chart-tests (release, 1)`, needed 32.8 min). Its group, on the same base
+  98e4aba6a6, ran all tests again from 13:09 to the landing at 14:02 (53 min, more than 320 runner
+  minutes). The second run of the same tree took 53 of the 91 min from the push to the landing.
+- A pull request with a map tests with the omnetpp and opp_repl commits of its map (D9), and a group
+  with the heads of the branches. The checks of #1569 used opp_repl 642ede321, and its group 1add703.
+  Then the two runs do not test the same environment.
+- The full run of a group also writes the map of the group commit from the records of its coverage
+  jobs (8B, 3.10). The debug jobs of a pull request run in debug mode, without records. The content of
+  a map depends on the tree and the environment of the run, not on the id of the commit.
+
+Design:
+
+- When the checks of a pull request select all tests of a kind, its debug jobs run in coverage mode
+  with records, as the jobs of a group do. Coverage mode has all flags of debug mode.
+- The environment job of a group compares the tree of the group commit with the tree of the head of
+  the pull request (the ref of the group names the pull request), the omnetpp and opp_repl commits of
+  the group with those of the last run of the kind on that head, and the selection of that run. When
+  the trees and the commits are the same, that run selected all tests and it passed, the group does
+  not test the kind: its aggregate check passes at once, and its job `Test map` writes the map of the
+  group commit from the records of the run of the pull request.
+- Else the group runs the kind in full, as now. A group with more than one pull request, or a pull
+  request on an older base, has a different tree.
+- The statistical and chart map workflows stay as they are: the queue does not wait for them.
+- TR-CI-FULL-RUN gets the text: a passed run of all tests of a kind on the same tree and with the same
+  environment in the checks of the pull request counts as the full run of the group.
+- Expected: the kinds whose checks ran all tests pass in the group at once, so such a pull request
+  lands a few minutes after it enters the queue instead of 35 to 53 min.
+- With step 16, a pull request that changes only CI files runs a probe, so step 15 does not apply to
+  it without the label `full-tests`. The author then chooses: the probe (about 7 min) and the full run
+  in the group, or with the label all tests in the checks (about 36 min) and no second run. Step 15
+  then helps mainly the pull requests whose own changes select all tests of a kind. Before the work,
+  count them in the checks of the last two weeks.
+
+### 3.16 A probe for a change of the CI files (step 16)
+
+Facts (2026-12-03):
+
+- Rule H6 of opp_repl (`opp_repl/test/test_map/select.py`): a change of a file that matches the
+  project field `ci_files` of `inet.opp` (`^_scripts/github/`) selects all tests of each kind. A change
+  of a workflow that a kind names in `test_parameters[kind]["test_selection"]["ci_files"]` selects all
+  tests of that kind. The other files in `.github/` have the input class `data`, and no run reads them,
+  so a change of `.github/actions/omnetpp` or `.github/actions/packages`, which all test jobs run,
+  selects no test.
+- 26 of the 48 pull requests that landed from 2026-11-26 to 2026-12-03 changed only CI, plan and
+  documentation files. 8 of them changed a script in `_scripts/github/` or an action.
+- Not each script runs in a test job: `cancel-old-group-runs.py` runs only in
+  `check-merge-queue-runs.yml`, `cross-build.sh` only in the macOS and Windows builds,
+  `build-omnetpp-tree.sh` only in `Build: Linux`, and `get-push-files.sh` only in the two map
+  workflows. #1549 changed `cancel-old-group-runs.py`, `check-merge-queue-runs.yml` and
+  `fingerprint-tests.yml`: rule H6 selected all tests of each kind for the script, but only the
+  fingerprint workflow runs tests.
+- A test job needs about 3 min before its first test: the setup, the packages, the omnetpp tree,
+  opp_repl, the build of INET with the ccache, and the selection (the jobs of #1569). The rest of the
+  job is the tests: up to 30 min in a chart split and 14 min in a debug fingerprint split.
+- A change of a CI file can change what a job does, so the checks of the pull request must run each
+  job that uses the file. Few CI changes change a result, and the full run of the group decides the
+  results in all cases (TR-CI-FULL-RUN).
+- Rule H6 also selects all tests for a pull request whose map is older than a CI change on `master`
+  (3.10): on 2026-12-01, 8 pull requests selected all 4726 fingerprint tests in this way (805 runner
+  minutes in one hour). During a run of a group, #1570 and #1571 held 17 to 18 of the 20 runners
+  (3.15).
+- The key of the omnetpp tree of step 7 has only the commit of omnetpp and the runner image
+  (`omnetpp-tree-key.sh`). A change of `build-omnetpp-tree.sh`, `configure-omnetpp.sh` or the package
+  list does not give a new tree: the jobs of the pull request and of the group restore the tree of
+  `master`, so they do not test the change, and the old tree stays until a new head of omnetpp or a new
+  runner image.
+- Found during the work: none of the 11 path lists (the 8 test workflows, the 2 map workflows and the
+  validation workflow) holds `.github/actions/`. So a pull request or a group that changes only an
+  action starts no test and no map: the checks skip each kind, and the group passes each kind at once.
+- Found during the work: a change of the field `ci_files` of `inet.opp` selects all tests (rule R11),
+  and a change of `test_selection` of a kind all tests of that kind (rule E5), but these fields change
+  no result.
+- The comments of the two map workflows name `fingerprint-tests.yml`, and opp_repl already has a
+  `--sample` (the random sample of check V5). So the design calls its selection the probe, and a
+  comment line names no file.
+
+Design:
+
+- Rule H6 by use (opp_repl): the CI files of a kind are its workflow files and the files that their
+  text names, and again the files that the text of each named file names: the actions
+  (`.github/actions/<name>`) and the scripts. A changed CI file selects the kinds that use it. A CI
+  file that no workflow of a test kind uses selects no test. A line that starts with `#` names no file.
+  The project field `ci_files` of `inet.opp` names the folders of the CI files: `_scripts/github/` and
+  `.github/actions/`.
+- The probe (opp_repl, `ci_probe` of each kind in `inet.opp`): a changed CI file that the jobs of a
+  kind use selects a probe of the kind instead of all its tests. If the change selects no test of the
+  kind at C, and C has no test that the map does not know, the probe is the test with the shortest
+  time in the map; else the selected tests already run the jobs. One test is enough: each test job of
+  a kind runs the same steps (the setup, the build, the run, the comparison and the report), and a job
+  with one test uses one split. A kind of all or nothing gets all its tests. The summary of each
+  environment job prints the reason of the probe. The label `full-tests` still runs all tests, and a
+  group runs all tests, as now.
+- The fields that only the selection reads select no test (opp_repl): `ci_files`,
+  `test_map_repository`, and `test_selection` of a kind.
+- The 11 path lists get `.github/actions/`.
+- The key of the omnetpp tree also gets the hash of the files that build the tree:
+  `build-omnetpp-tree.sh`, `configure-omnetpp.sh` and `install-packages.sh` (with the package list). A
+  pull request that changes one of them misses the tree, and the omnetpp action builds omnetpp with the
+  scripts of the pull request. This repairs step 7. After the landing, each job builds omnetpp (about
+  1.5 min more) until a run of `Build: Linux` on `master` saves the tree of the new key.
+- TR-CI-SELECTION and `doc/test_map.md` of opp_repl get the text of the probe.
+- A pull request uses the opp_repl of its map (D9), so the probe applies to a pull request after the
+  first group with the new opp_repl. Before the landing of the INET part, `.github/actions/` is not a
+  CI file of `inet.opp`, so a change of `omnetpp-tree-key.sh` or `install-packages.sh`, which only the
+  actions name, selects no test in a pull request with such a map; its group still runs all tests.
+- Expected: the checks of a pull request that changes only CI files need about 7 min instead of 36 min,
+  and about 100 runner minutes instead of 284 (#1569). A change of a script that no test job runs
+  starts no test job. A pull request with a map that is older than a CI change on `master` runs the
+  probe for that change, not all tests.
+- Risk: a CI change that changes a result passes the checks of the pull request and fails in the
+  group. The queue then removes the pull request, as for a wrong selection. The author of such a change
+  (for example of the compiler flags or of the packages) adds the label `full-tests`.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -897,7 +1020,7 @@ the merge queue, then the merge queue in INET.
   environment job; the 623 enforcement tests. This test found the missing `.git` of the tree of
   step 7 (3.5).
   Landed through the merge queue on 2026-12-03 as #1567 (f6d9bbfc58, d66e3b5430 and 98e4aba6a6).
-- [ ] 14. The packages from the cache (3.14): each job installs its packages from a snapshot in the
+- [x] 14. The packages from the cache (3.14): each job installs its packages from a snapshot in the
   cache, which `Build: Linux` saves on `master` for each runner image. The user chose it on
   2026-12-03, after the measurement of the apt downloads. It comes after step 13. Checked locally: the
   script in fresh containers of `ubuntu:26.04` (the snapshot, the installation from it without a
@@ -905,6 +1028,33 @@ the merge queue, then the merge queue in INET.
   workspace of the CI image after the installation from a snapshot (3 s, no download, 160 of 160 tests
   passed); the packages and the coverage condition of each removed apt block; the checkout of INET
   before each action step; the 623 enforcement tests.
+  Landed through the merge queue on 2026-12-03 as #1569 (97b6202451, 6669b4fc16, 03d87008bc,
+  f846407f3d and a296804807). The run of `Build: Linux` by hand after the landing (47122230840) saved
+  the snapshot `apt-ubuntu26-20261129.15.1-5e549c054d11` (152 MB) in 37 s. Its job `omnetpp` installed
+  from it without a download in 26 s, and saved the tree of the new runner image 20261129.15.1.
+- [ ] 15. No second run of the same tree in the group (3.15): a group passes a kind at once when the
+  checks of the pull request ran all tests of the kind on the same tree and with the same environment,
+  and its map comes from their records. The user chose it on 2026-12-03, after the checks and the
+  group of #1569. It comes after step 16. Before the work: count the pull requests of the last two
+  weeks whose checks ran all tests of a kind with the environment of their group.
+- [ ] 16. A probe for a change of the CI files (3.16): rule H6 by use, the probe in the checks of a
+  pull request, the fields of the selection, the actions in the path lists, and the key of the omnetpp
+  tree with the hash of its scripts. opp_repl 83c9db9, daece0e and 5185d46 (branch
+  `topic/ci-file-selection`) and an INET pull request. The user asked for a better selection of CI
+  changes on 2026-12-03 and chose the step after its plan. It comes after step 14. Checked locally: the
+  opp_repl self tests (80 selection tests; the failure of `FileTraceLibraryTestCase` is on `main` too);
+  `opp_select_tests` with the real maps of a296804807 and `--ignore-environment`, opp_repl 1add703 with
+  the `inet.opp` of `master` against the new opp_repl with the `inet.opp` of the branch, for 5 changes
+  on a296804807. A change of `.github/actions/packages/action.yml` selected no test before, and now the
+  probe: 1 test of the fingerprint, module, unit, packet, queueing, statistical and chart tests each,
+  and 3 protocol tests (the runs of rule 4.3, so no probe test). A change of `cancel-old-group-runs.py`
+  selected all tests before, and none now. A change of `fingerprint-tests.yml` selected 4726
+  fingerprint tests before, and 1 now. A change of a function of `DhcpClient.cc` and of
+  `install-packages.sh` selected all tests before, and now the 3 fingerprint tests and the module test
+  of the function. The branch selected all tests before, and now 1 fingerprint and 1 module test; the
+  statistical and chart tests at C are not known, because `inet.opp` changed, so their splits select
+  again after the build, as before. Also checked: the new key from two folders; the summary line for a
+  probe, for null and without the key; the 623 enforcement tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -923,6 +1073,12 @@ hand. With the merge queue, the checks of 23 pull requests were green after 41.5
 each pull request needed 5 to 128 min from the queue to the landing (median 52 min). So the time from
 a push to the landing grew by the run of the group. The slow downloads of apt (3.14) and the single
 statistical and chart jobs of a pull request (3.13) are the largest causes.
+
+Measured on 2026-12-03 for #1569 (step 14), which changed only CI files: its checks ran all tests
+(rule H6) from 12:31 to 13:07 (36 min, 284 runner minutes), and its group ran all tests again from 13:09
+to the landing at 14:02 (53 min, more than 320 runner minutes). The jobs of the group waited 7 to 22
+min for a runner, because the checks of #1570 and #1571 held 17 to 18 of the 20 runners. So the time
+from the push to the landing was 91 min (3.15, 3.16).
 
 ## 5. Commits
 
@@ -1301,3 +1457,22 @@ None of these commits changes a protocol, a model or a test.
   CT-14-3, for the job `main` of `Build: Linux`, the baseline attribution, the coverage tests and the
   feature tests. Files: `build-linux.yml`, `check-baseline-attribution.yml`, `coverage-tests.yml`,
   `feature-tests.yml`. Check: as CT-14-3; the feature tests run only on GitHub.
+
+### Step 16
+
+None of these commits changes a protocol, a model or a test. Before the pull request: the push of
+opp_repl 83c9db9, daece0e and 5185d46 to `main` and `github_ci`.
+
+- **CT-16-1** `plan: change: the facts and the design of steps 15 and 16`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-16-2** `build: fix: a change of an action of the jobs runs their tests`. Purpose: a pull request
+  or a group that changes only an action tests the kinds that use it. Files: the 8 test workflows, the
+  2 map workflows and `validation-tests.yml`. Check: the path lists; the enforcement tests.
+- **CT-16-3** `build: fix: the key of the omnetpp tree names the scripts that build the tree`. Purpose:
+  a change of these scripts gives a new tree. Files: `_scripts/github/omnetpp-tree-key.sh`. Check: the
+  key from two folders; after the landing, a run of `Build: Linux` on `master` by hand saves the tree of
+  the new key.
+- **CT-16-4** `build: change: a change of a CI file selects a probe of the jobs that use it`. Purpose:
+  the checks of a CI change run a probe of the kinds that use the changed file. Files: `inet.opp`, the 8
+  test workflows (the summary line), `doc/project/rule/testing.md` (TR-CI-SELECTION). Check: the local
+  selection of step 16.
