@@ -65,20 +65,14 @@ jobs:
           key: native-release-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-release-ccache
+      - uses: ./inet/.github/actions/packages
+        if: steps.plan.outputs.runs == 'true'
       - name: Build and run
         if: steps.plan.outputs.runs == 'true'
         env:
           MODE: release
           RANGE: ${{ steps.plan.outputs.range }}
         run: |
-          echo "::group::Installing packages"
-          sudo apt -o Acquire::Retries=10 update
-          sudo apt -o Acquire::Retries=10 install -y --no-install-recommends git wget curl ca-certificates \
-            make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev \
-            python3 python3-venv
-          echo "::endgroup::"
-
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
 
           echo "::group::Installing opp_repl"
