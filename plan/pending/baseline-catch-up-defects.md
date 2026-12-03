@@ -38,7 +38,9 @@ entries. On 2026-12-01 the preparation of change R21 found a fault of the reorde
 added it as BD-63 ("I approve R21"), so the list has 64 entries. On 2026-12-01 the review of the direction of the repairs found six more, and the
 maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list has 70 entries. On 2026-12-02 the
 preparation of change R28 found two changes of ssthresh with no sample, and the maintainer added them as BD-70 ("yes,
-I approve"), so the list has 71 entries. The list itself is a file of
+I approve"), so the list has 71 entries. On 2026-12-03 the analysis of change F2 of
+[baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md) found four more, and the
+maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1509,6 +1511,59 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   timeout where the computed threshold is below 2*SMSS.
 - **Repair:** each change of ssthresh records its sample, with the value that the connection uses.
 - **Check:** a test for each place.
+
+#### BD-71: an ACK that marks a loss sends new data before the recovery starts
+
+- **State (2026-12-03):** in scope as change F6 of
+  [baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md); found by the analysis
+  of F2 on 2026-12-02.
+- **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` arms the reordering timer of RACK with zero delay
+  (`Rfc6675Recovery.cc:729-743`); the timer enters the recovery (`TcpConnectionBase.cc:651-667`,
+  `Rfc6675Recovery.cc:973-984`); the ACK sends new data by `sendData()` first (`TcpClassicAlgorithmBase.cc:154`).
+- **Fault:** with RACK, the default, an ACK of new data that marks a segment lost first sends new data by the count of
+  the bytes in flight, and the recovery starts only at the zero-delay timer after it. Linux enters the recovery inside
+  the same ACK (`tcp_ack()` → `tcp_fastretrans_alert()` → `tcp_xmit_recovery()`), before it sends; RFC 6675 section 5
+  and RFC 5681 section 4.3 start the recovery at that ACK too.
+- **Baselines:** 23 of the 25 stored runs that F2 moves first differ at such an ACK; the repair moves them with either
+  count.
+- **Repair:** an ACK that marks a loss enters the recovery before it sends new data.
+- **Check:** an ACK of new data that marks a loss sends no new data before the retransmission of the lost segment.
+
+#### BD-72: the SACK option is refused in CLOSE_WAIT, CLOSING and LAST_ACK
+
+- **State (2026-12-03):** in scope as change F5 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
+- **Place:** `Rfc6675Recovery::processSACKOption()` (`Rfc6675Recovery.cc:427-432`); in INET 4.5 already
+  (`TcpConnectionSackUtil.cc:44-47` at v4.5.0).
+- **Fault:** the SACK option is processed only in SYN_RCVD, ESTABLISHED, FIN_WAIT_1 and FIN_WAIT_2. A connection that
+  still sends data in CLOSE_WAIT, CLOSING or LAST_ACK gets no SACK information, so RACK marks no loss, the recovery never
+  starts, and each loss waits for a retransmission timeout. RFC 9293 section 3.10.7.4 processes the ACK in CLOSE-WAIT
+  "as for the ESTABLISHED state", and Linux tags SACK in every synchronized state.
+- **Baselines:** `examples/ethernet/arptest2` (5 timeouts of the server in CLOSE_WAIT in its stored baseline); with the
+  count of Linux, no other stored TCP run moves.
+- **Repair:** process the SACK option in every state in which data can be in flight.
+- **Check:** a sender in CLOSE_WAIT that loses a segment repairs it in a SACK recovery, with no timeout.
+
+#### BD-73: the tail loss probe of a FIN that went with data resends only the FIN
+
+- **State (2026-12-03):** in scope as change F7 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
+- **Place:** `TcpConnection::sendTlpProbe()` (`TcpConnectionUtil.cc:2467-2480`).
+- **Fault:** when the last segment carried data and the FIN, the probe resends a bare FIN, so the missing data stays
+  missing and the sender waits for its timeout. Linux merges the FIN into the last segment (`tcp_send_fin()`) and its
+  probe resends that segment with its data.
+- **Baselines:** `examples/ethernet/arptest` (the client waits for its timeout at 2.40 s).
+- **Repair:** the probe of such a FIN resends the last segment with its data and the FIN.
+- **Check:** a lost last segment with data and FIN is repaired by the probe, with no timeout.
+
+#### BD-74: with SACK, an ACK that moves SND.UNA and carries new SACK information is no duplicate ACK
+
+- **State (2026-12-03):** open; the maintainer decides it later (gate A of F2 of the follow-up plan).
+- **Place:** `Rfc6675Recovery::isDuplicateAck()` (`Rfc6675Recovery.cc:37-40`).
+- **Fault:** RFC 6675 section 2 counts an ACK that carries new SACK information as a duplicate ACK "even if it carries new
+  data, changes the advertised window, or moves the cumulative acknowledgment point"; INET counts it only when it does
+  not move SND.UNA, so steps (1) to (3) of section 5 do not run for it.
+- **Baselines:** to measure.
+- **Repair:** to decide.
+- **Check:** to decide.
 
 ## 5. What this plan does not establish
 

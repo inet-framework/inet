@@ -113,7 +113,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   evidence and the scripts of the image of the CI; the code equals master `42c2433176`. The analysis of F2 checks BD-19
   and BD-20 again; BD-55 is deferred. The view: the tabs "Workflow" and "Progress" of this plan.
 - [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
-- [ ] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A. Analysis done on
+- [x] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A. Analysis done on
   2026-12-02 (`runs/f2/analysis-report.md` of `evidence/defect-repairs-follow-up/`): the code of BD-19 holds, but its
   claim about the timeout does not hold on master (the guard of R9; 0 of 384 243 sends without SACK differ in the 97
   stored TCP runs); BD-20 holds; RFC 6675 counts an ACK that moves SND.UNA and carries new SACK information as a
@@ -135,7 +135,16 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   states (a scratch fix), "rfc" has 0 timeouts in `arptest`, and no moved run has more timeouts with "rfc" than with
   "linux". Gate A asks to add BD-71 (the order of the recovery entry), BD-72 (the SACK option in CLOSE_WAIT, CLOSING and
   LAST_ACK) and BD-73 (the tail loss probe of a FIN with data), and to repair them before the change of the default.
-- [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decides.
+  **Gate A of F2 (2026-12-03).** The maintainer approved the design with the revised recommended answers ("I approve
+  F2"): the default of `~Tcp` is `"rfc"`; `bytesInFlightRule @enum("rfc","linux")`; `~LinuxTcp` and `~LegacyTcp` keep
+  `"linux"`; in a SACK recovery the count of `"rfc"` is the pipe; BD-71, BD-72 and BD-73 join the list and are repaired
+  first, each as its own change (F5, F6, F7 below), so that F2 moves only what the count changes; BD-74 waits for a later
+  decision; the exact values come to the maintainer before any re-record.
+- [ ] **Step 2a. F5: the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (BD-72).**
+- [ ] **Step 2b. F6: the recovery starts before new data at an ACK that marks a loss (BD-71).**
+- [ ] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).**
+- [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
+  part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
   installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
