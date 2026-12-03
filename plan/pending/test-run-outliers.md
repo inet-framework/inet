@@ -123,11 +123,23 @@ the largest gain, but it changes figures of the documentation.
 
 ## 4. Steps
 
-- [ ] 1. The tools (3.2) in opp_repl: the outlier list and the comparison of the functions. Check: the list of
+- [x] 1. The tools (3.2) in opp_repl: the outlier list and the comparison of the functions. Check: the list of
   2026-12-03 again from the same maps; the comparison of a run with itself gives no lost function.
+  Done on 2026-12-03 as opp_repl cd8a1c0: `opp_list_test_outliers MAP...` (markdown, csv or json, with
+  `--min-seconds`, `--factor` and `--top`) and `opp_compare_test_map_runs --map FOLDER --records FOLDER` (exit
+  code 1 if no other run of the map runs a lost function). An entry is `<ini file> [<config>]` or an opp test
+  file. The comparison takes the build tables of the map for the mangled names of the records, so the C++ code
+  of the new runs must be the code of the map commit, and it counts the names that the map does not have.
+  Checked: 6 self tests with a small map; the list of the 8 maps of 2026-12-03 gives the same 132 entries, 643
+  min (the scripts gave 642 with rounding), the first 10 with 302 min, and 13 entries with unique functions;
+  records made from the 16 map runs of `examples/mrp/omnetpp.ini` [LargeNetworkWithTraffic] lose no function,
+  and without its one unique function the command names it and exits with 1.
 - [ ] 2. The fingerprint entries (3.1, 3.3): first `examples/mrp/omnetpp.ini` (6 configs, 70.5 min), then the
   fingerprint runs of the other entries of the ledger. For each config: the scenario events and the new limit, the
   comparison of the functions, the old and the new time, the new fingerprints.
+  First fact (2026-12-03, from the fingerprint map of 4264b27f66): run 0 of `examples/mrp/omnetpp.ini`
+  [LargeNetworkWithTraffic] runs 3322 of the 3325 functions of its 16 runs, and other fingerprint runs run the
+  other 3. The 16 runs take 2548 s, and run 0 takes 135 s.
 - [ ] 3. The opp test files of the ledger: `tests/unit/ConvolutionalCoder_1.test` (209 s), the TCP CUBIC HyStart
   parameter tests, the IEEE 802.11 A-MPDU tests and the module tests.
 - [ ] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl and
