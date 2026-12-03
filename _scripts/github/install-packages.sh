@@ -5,9 +5,10 @@
 # and the downloaded files of apt in actions/cache. The job packages of Build: Linux saves the snapshot on master for
 # each runner image. Without a snapshot, or when the installation from it fails, the job installs from the mirror.
 #
-# Usage: install-packages.sh key | install | snapshot
+# Usage: install-packages.sh key | list | install | snapshot
 #    key                    - writes the line key=<key> of the snapshot to standard output, and also to $GITHUB_OUTPUT
 #                             when it is set
+#    list                   - writes the package list to standard output; the key of the omnetpp tree holds its hash
 #    install                - installs the packages: from the snapshot when HIT is true, else from the mirror
 #    snapshot               - installs the packages from the mirror with the lists and the downloaded files of apt in
 #                             the folder of the snapshot, and makes the folder ready for actions/cache
@@ -45,6 +46,9 @@ case $1 in
     hash=$(echo $PACKAGES | sha256sum | cut -c1-12)
     echo "key=apt-$ImageOS-$ImageVersion-$hash" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
     ;;
+  list)
+    echo $PACKAGES
+    ;;
   install)
     echo "::group::Installing packages"
     if [ "$HIT" = true ] && apt_install "${snapshot[@]}"; then
@@ -70,7 +74,7 @@ case $1 in
     echo "::endgroup::"
     ;;
   *)
-    echo "Usage: $0 key | install | snapshot" >&2
+    echo "Usage: $0 key | list | install | snapshot" >&2
     exit 2
     ;;
 esac
