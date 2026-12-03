@@ -1207,6 +1207,16 @@ void TcpAlgorithmBase::segmentRetransmitted(uint32_t fromseq, uint32_t toseq)
         state->sentInfo.set(fromseq, toseq, simTime());
 }
 
+void TcpAlgorithmBase::cancelRttMeasurement(uint32_t fromseq, uint32_t toseq)
+{
+    // Karn's algorithm (RFC 6298 section 3); a connection with the timestamp option
+    // starts no such measurement (dataSent())
+    if (state->rtseq_sendtime != 0 && seqGE(state->rtseq, fromseq) && seqLess(state->rtseq, toseq)) {
+        EV_DETAIL << "Cancelling RTT measurement on rtseq=" << state->rtseq << ": the tail loss probe sends it again\n";
+        state->rtseq_sendtime = 0;
+    }
+}
+
 void TcpAlgorithmBase::restartRexmitTimer()
 {
     if (rexmitTimer->isScheduled())

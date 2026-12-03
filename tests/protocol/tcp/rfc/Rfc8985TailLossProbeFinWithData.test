@@ -1,0 +1,72 @@
+%description:
+
+RFC 8985 section 7.3 -- the tail loss probe of a FIN that went together with data sends that last segment again with
+its data and the FIN, so that its acknowledgment repairs the loss before the retransmission timer.
+
+The probe of RFC 8985 section 7.3 sends new data when it can, and otherwise the segment with the highest sequence
+number again. When the application closes while data is still unsent, the FIN rides on the last data segment: the
+segment holds the data and the FIN, and Linux does the same (tcp_send_fin() sets the FIN on the tail skb, and the probe
+sends that skb again). TcpConnection::sendTlpProbe() assumed that a FIN is always alone in the last segment: it sent a
+bare FIN, so the data of the last segment stayed missing, the receiver could not acknowledge it, and the sender waited
+for its retransmission timeout (BD-73 of the defect list).
+
+Host A sends 5000 bytes at 0.2 s and closes at once, so that the FIN goes on the last data segment, which holds 656
+bytes. The tap removes that segment once. Nothing follows it, so no SACK shows the loss, and host A has no more data:
+the probe has to repair it. The delayed ACK of the third data segment is still missing when the probe timer expires,
+so the segment before the last one is unacknowledged too, and the probe must send the last segment alone: the bytes
+of the segment before it are not part of it, and a segment that does not end at the FIN carries no FIN. The test
+requires that the probe is the last segment again with its 656 bytes and the FIN, that host A has no retransmission
+timeout, and that host B acknowledges all data and the FIN.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc8985TailLossProbeFinWithData")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.destPort == 1000 && tcp.finBit == true").nth(1).drop()
+                       .describe("the segment of host A with the FIN, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a retransmission timeout of host A")
+                             .within(2.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == true")
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 4344 && pk.dataLength - tcp.headerLength == 656B")
+                  .describe("the last segment of host A: 656 bytes of data and the FIN, which the tap removes")
+                  .within(0.5))
+        // A repair by the timer of 1 s would come later than this window.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == true")
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 4344 && pk.dataLength - tcp.headerLength == 656B")
+                  .describe("the probe: the last segment again, with its 656 bytes of data and the FIN")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 5000 + 1")
+                  .describe("the acknowledgment of all data and the FIN")
+                  .within(0.2));
+}
+
+%activity:
+EV << "Rfc8985TailLossProbeFinWithData compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.linkDelay = 10ms
+*.host1.app[0].sendBytes = 5000B
+*.host1.app[0].tClose = -1s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8985TailLossProbeFinWithData: PASS

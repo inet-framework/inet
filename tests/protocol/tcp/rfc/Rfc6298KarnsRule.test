@@ -24,11 +24,11 @@ the exchange completed could not be observed inside it.
 **The model conforms.** The run takes exactly one round-trip sample, from the first
 segment; host B delays its acknowledgment, so the sample is about 200 ms. The Nagle
 algorithm holds the second segment until that acknowledgment arrives, and the relay discards
-it. The tail loss probe sends the FIN again at t=1; the timer then expires for the second
-segment, and the measurement is cancelled:
+it. The scenario turns the tail loss probe off, so that the retransmission timer expires for
+the second segment, and the measurement is cancelled (Rfc6298KarnsRuleTailLossProbe has the
+probe):
 
     Measured RTT=200.25588ms, updated SRTT=200.25588ms, new RTO=1000ms
-    TLP: probing by resending the FIN
     Performing retransmission #1; increasing RTO from 1s  to 2s, and cancelling RTT measurement
 
 No sample of host A follows the acknowledgment of the retransmission; the next sample in the
@@ -129,6 +129,9 @@ seed-set = 0
 
 # The timestamp option would remove the ambiguity Karn's rule is about.
 **.tcp.timestampSupport = false
+# The retransmission timer, and not the tail loss probe, sends the second segment again
+# (Rfc6298KarnsRuleTailLossProbe has the probe).
+**.tcp.tlpEnabled = false
 
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
