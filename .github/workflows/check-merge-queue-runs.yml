@@ -31,11 +31,15 @@ on:
 permissions:
   contents: read
 
+# A group of the merge queue runs each job on the self-hosted runners of fw, so that the jobs of pull requests,
+# which take the GitHub runners of the organization, cannot hold back a landing: the jobs that build and test on
+# the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
+# MERGE_QUEUE_RUNNER=github sends the groups to ubuntu-latest, for example while fw is down.
 jobs:
   old-groups:
     name: Cancel the runs of old groups
     if: github.event_name != 'pull_request_target' || github.event.reason != 'merged'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     permissions:
       actions: write
       contents: read
