@@ -492,7 +492,7 @@ The ruleset of `master` and the workflows enforce these rules. [contribute-a-cha
 
 A pull request enters the merge queue of `master` when each required check of `master` is green on its head ([TR-REQ-GREEN](testing.md#tr-req-green)); the maintainer presses "Merge when ready". The queue lands with the rebase method only: a merge commit and a squash can lose the `Change:` trailers and the pin trailers of the commits. The workflows of a pull request from a first-time contributor start only after a collaborator approves the run. A pull request does not have to be up to date with `master`: the queue tests it on top of `master` and of the pull requests before it ([PR-LAND-WAIT](#pr-land-wait)).
 
-A person with the role write or more pushes a trivial change ([PR-LAND-TRIVIAL](#pr-land-trivial)) to `master` directly. Each other change needs a pull request. No workflow pushes to `master`; the merge queue of GitHub pushes the commits that it tested.
+A maintainer or an admin pushes a trivial change ([PR-LAND-TRIVIAL](#pr-land-trivial)) to `master` directly; a person with the role write asks one of them. Each other change needs a pull request. No workflow pushes to `master`; the merge queue of GitHub pushes the commits that it tested.
 
 ### PR-LAND-TRIVIAL
 
@@ -507,7 +507,7 @@ A change is trivial when each changed file is trivial, when no commit has a pin 
 
 Push the branch to a branch other than `master`. The job `Push check` decides, and for a trivial change it marks the required checks on the head commit. Then push the same commit to `master`. If `master` moved, rebase the branch and push it again. A trivial landing starts no test run, as no push to `master` does ([TR-CI-FULL-RUN](testing.md#tr-ci-full-run)).
 
-*Enforced at T2+T3 — [check-trivial-change.sh](../enforcement/check-trivial-change.sh) in the push check (T3); GitHub refuses a push to `master` of a commit whose required checks are not green (T2).*
+*Enforced at T2+T3 — [check-trivial-change.sh](../enforcement/check-trivial-change.sh) in the push check (T3); GitHub refuses a push to `master` of a commit whose required checks are not green, and a push of a person who is not a maintainer or an admin (T2).*
 
 ### PR-LAND-WAIT
 
@@ -521,9 +521,9 @@ The merge queue of `master` tests a group of queued pull requests on top of `mas
 
 **A maintainer or an admin bypasses the required checks only through a pull request, to repair a red `master` or a broken check**
 
-The pull request shows each use of the bypass. Nobody pushes directly to `master`, except a trivial change. Only an admin changes the ruleset, the environments and the secrets.
+The pull request shows each use of the bypass. Nobody pushes directly to `master`, except a trivial change. Only an admin changes the rulesets, the environments and the secrets.
 
-*Enforced at T2 — the bypass mode "pull requests only" of the ruleset of `master`.*
+*Enforced at T2 — two rulesets of `master`. `master: required checks` holds the required checks, the protection against a deletion and the linear history, and its bypass mode is "pull requests only". `master: merge queue` holds only the merge queue, and maintainers and admins can always bypass it: so their direct push of a trivial change needs no pull request, but it still needs green required checks.*
 
 ### PR-LAND-REVIEW
 
@@ -647,9 +647,9 @@ The tiers are the ones defined in [architectural-requirements.md](architecture.m
 | PR-REQ-STORY | T3+T4 | notes from the description gate (T3) + agent review: can a reviewer restate the answers from the summary alone? (T4) |
 | PR-REQ-BASELINES | T3+T4 | the baseline gate: a section "Baseline changes" that names each commit that changes a baseline, with a summary (T3) + agent review of the summaries (T4) |
 | PR-REQ-* | T4→T5 | agent review for completeness; topic and size are human judgment |
-| PR-LAND-WAYS | T2 | the ruleset of `master`: the required checks, and the merge queue with the rebase method |
-| PR-LAND-TRIVIAL | T2+T3 | `check-trivial-change.sh` in the push check (T3); GitHub refuses a push of a commit whose required checks are not green (T2) |
+| PR-LAND-WAYS | T2 | the rulesets of `master`: the required checks, and the merge queue with the rebase method |
+| PR-LAND-TRIVIAL | T2+T3 | `check-trivial-change.sh` in the push check (T3); GitHub refuses a push of a commit whose required checks are not green, and a push of a person who is not a maintainer or an admin (T2) |
 | PR-LAND-WAIT | T2 | the merge queue of the ruleset of `master` |
-| PR-LAND-BYPASS | T2 | the bypass mode of the ruleset of `master` |
+| PR-LAND-BYPASS | T2 | the bypass modes of the two rulesets of `master` |
 | PR-LAND-REVIEW | T2 | the required check `Source seal policy` and the environment `sealed-source-change` |
 | PR-LAND-NO-NUDGE | T5 | human discipline |
