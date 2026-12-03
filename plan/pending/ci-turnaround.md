@@ -850,6 +850,49 @@ Design:
   took 8 to 14 min with a normal apt). Two groups at a time (`max_entries_to_build` 2) waits for the
   server for the runners.
 
+### 3.18 The chart map in 3 splits (step 18)
+
+Facts (2026-12-03, from the last 40 runs of `chart-test-map.yml` and the map of 98e4aba6a6, in
+`/var/tmp/claude-coverage-build/p5/step18/`):
+
+- The `Records` job of the chart map is one job. It took 93 to 173 min in the updates of the groups,
+  and 95 and 168 min in the last two scheduled full runs. A pull request selects with the newest map
+  that exists, so its chart selection often also covers the changes of some commits before its base.
+- In the run of the group of 15:33 UTC (all 4752 simulations), the setup took 2.5 min, the tests 2 h
+  38 min and the build tables 1.7 min. The tests need about 0.55 min of wall time for each minute of
+  run time in the map.
+- opp_repl 9cd0918 and c1a3eac split the chart tests by folder, and a split runs only the simulations
+  that its chart tests read, also the simulations of the folders of the inputs of their `.anf` files.
+  The map has 236 chart tests in 45 folders and 286 min of run time. The largest folder
+  (`fragmentation`, 210 runs of at most 1.5 min) has 110 min.
+- By time, 3 splits get 110, 88 and 88 min, 2 splits 143 and 143 min, and 4 splits 110 and 3 × 59
+  min. Round-robin by the names of the folders (a split without the run times of a map) gives 3
+  splits of 123, 154 and 8 min.
+- The writer of the map merges the records of more than one folder, and the id of a run is the SHA-1
+  of its key. So a run in two splits (the eager run of the SAT showcase) gives one record.
+- An update uses the opp_repl of its map (D9). The maps of 2026-12-03 have opp_repl 642ede321 or
+  older, which runs all simulations in each split.
+
+Design:
+
+- The `Records` job of the chart map runs in 3 splits, as the statistical map runs in 2. The
+  environment job compares the opp_repl commit of the run with c1a3eac through the compare API of
+  GitHub: c1a3eac or a newer commit gets 3 splits. An older commit gets one job, and so does a failure
+  of the API.
+- A full run takes the run times of a map for its split (`--test-map` without `--changes`): the newest
+  map in a run by hand, or the last full map in a scheduled run. Without a map, the split is
+  round-robin.
+- Split 0 makes the build tables. The heaviest folder goes into split 0, so split 0 has a test
+  whenever the selection has one. The job `Test map` takes the records of all splits, and a full run
+  needs all of them.
+- Expected: the longest split needs about 60 min of tests and 4 min of setup and build tables. So the
+  map of a group is ready about 65 min after its start, and not 95 to 175 min after it. A full run
+  needs about 8 more runner minutes, and in a small update, splits 1 and 2 do only their setup.
+- The first update in 3 splits comes after the first full map with opp_repl c1a3eac or newer. The
+  scheduled run at 03:07 UTC writes that map, because opp_repl changed.
+- Not in this step: more splits, because the 110 min of `fragmentation` set the limit. A split of the
+  `fragmentation` charts needs their runs in more than one split.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1166,7 +1209,7 @@ the merge queue, then the merge queue in INET.
   min of run time, so the longest chart split has that part with 3 or with 6 splits, about 12 instead
   of 30 min. The 6 splits stay: the 3 more jobs cost only their setup.
   Landed through the merge queue on 2026-12-03 as #1573 (c645d88b9a, beafb3dc3c and 4264b27f66).
-- [ ] 14A. The snapshot of another runner image (3.14): a job on a runner image without its own
+- [x] 14A. The snapshot of another runner image (3.14): a job on a runner image without its own
   snapshot takes the newest snapshot of another image of the same release and package list, and the
   key of the omnetpp tree holds only the hash of the package list. Proposed on 2026-12-03 after the
   group of #1572, in which 40.0 of 58.4 min were apt on the image without a snapshot; the user asked to
@@ -1175,6 +1218,24 @@ the merge queue, then the merge queue in INET.
   missing files in 263 s, both from the lists of the snapshot); the key and the prefix; the outputs of
   `actions/cache/restore@v5`; the tree key from two folders and after a change of the installation;
   the YAML; the 623 enforcement tests.
+  Found on 2026-12-03 in the first group of #1574: chart split 3 failed on the chart "Comparison of
+  Eager and SAT" of `showcases/tsn/gatescheduling/sat/SatShowcase.anf` ("The result filter returned
+  no data"). The file also reads `../eager/results/Eager-#0.vec`, and the split of opp_repl 9cd0918
+  ran only the simulations of the folder of the `.anf` file. opp_repl c1a3eac (pushed with the OK of
+  the user) also runs the simulations of the folders of the inputs, and #1574 went into the queue
+  again. Without the new snapshot key, the apt of 3 chart splits took 6 to 26 min in that group, one
+  time. The 6 chart splits ran 2265, 828, 1565, 44, 36 and 14 simulations, and the longest test
+  phase took 10.5 min instead of about 30 min.
+  Landed through the merge queue on 2026-12-03 as #1574 (ab3cd68914, 1e73f1c50f and 6ccb90b60f).
+- [ ] 18. The chart map in 3 splits (3.18): the `Records` job of `chart-test-map.yml` runs in 3
+  splits with opp_repl c1a3eac or newer, and a full run splits by the run times of a map. Proposed on
+  2026-12-03 after the chart split of opp_repl 9cd0918; the user asked for it on 2026-12-03, after
+  the first group of #1574. It comes after step 14A. Checked locally: the guard with the compare API
+  for 5 cases (c1a3eac: 3 splits; 9cd0918, 642ede321, an unknown commit and a skip run: 1); the
+  choice of the map for the run times in 4 cases; the loop over the records in the job `Test map` in 7
+  cases; the 3 splits of a full run on the INET tree with the map of 98e4aba6a6 (236 chart tests and
+  4752 simulations, 110, 88 and 88 min, each chart test in one split); the YAML; the 623 enforcement
+  tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1632,3 +1693,15 @@ None of these commits changes a protocol, a model or a test.
   `install-packages.sh` (the key and the prefix), `.github/actions/packages/action.yml`. Check: the
   snapshot of each of two images in the other one; after the landing, a run of `Build: Linux` by hand
   and a group whose jobs on both images install from the snapshot.
+
+### Step 18
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-18-1** `plan: change: the facts and the design of step 18`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-18-2** `build: change: the records job of the chart map runs in 3 splits`. Purpose: the map of
+  a group is ready about 65 min after its start instead of 95 to 175 min. Files:
+  `chart-test-map.yml`. Check: the number of splits for each opp_repl commit; the map for the run
+  times of a full run; the records of all splits in the job `Test map`; after the landing, the first
+  full map in 3 splits and the first update in 3 splits.
