@@ -14,8 +14,10 @@ name: "Test: fingerprint"
 # no selection, no build and no test (TR-CI-SELECTION and TR-CI-FULL-RUN of
 # doc/project/rule/testing.md). The job `Environment and test map` selects once, and the matrix holds
 # only the splits that hold a selected test: by run time when the map has the times of its runs
-# (opp_select_tests --split-count), else by count. The job `Fingerprint tests` is the required check,
-# so the names of the splits can change from run to run.
+# (opp_select_tests --split-count), else by count. The full run of a group and of a scheduled run has
+# 8 splits of the coverage tests and 2 of the release tests, because the coverage mode is slower (step
+# 17 of plan/pending/ci-turnaround.md). The job `Fingerprint tests` is the required check, so the
+# names of the splits can change from run to run.
 
 on:
   pull_request:
@@ -62,9 +64,10 @@ jobs:
       previous_full_run: ${{ steps.full.outputs.run_id }}
       omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
       opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
-      # the splits of the matrix, a JSON list such as [0] or [0, 1, 2, 3]; whether they build and test; and the
-      # number of used splits for --split-used of the run command, empty for a split by count
-      splits: ${{ steps.select.outputs.splits }}
+      # the matrix of the test jobs, {"include": [{"mode": ..., "split": ..., "count": ...}, ...]} with the number of
+      # splits of each mode; whether they build and test; and the number of used splits for --split-used of the run
+      # command, empty for a split by count
+      matrix: ${{ steps.select.outputs.matrix }}
       build: ${{ steps.select.outputs.build }}
       split_used: ${{ steps.select.outputs.split_used }}
     steps:
@@ -223,14 +226,32 @@ jobs:
           # each mode instead of 4. The required check is the job `Fingerprint tests`, so the names of the splits can
           # change from run to run.
           all='[0, 1, 2, 3]'
+          # The matrix of the job fingerprint-tests: the mode, the split and the number of splits of each job. A group
+          # of the merge queue and a scheduled run run the debug tests in coverage mode to write the map (decision D11),
+          # and their full run gives the coverage tests 8 splits and the release tests 2: a split of the debug or
+          # coverage tests was the last job of 15 of 22 groups, and the 4 release splits took 2 to 10 min (step 17 of
+          # plan/pending/ci-turnaround.md). The other runs give both modes the same splits of 4.
+          write_outputs() {  # SPLITS BUILD
+            local debug=debug matrix
+            if [ "$GITHUB_EVENT_NAME" = merge_group ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              debug=coverage
+            fi
+            if [ $debug = coverage ] && [ "$1" = "$all" ] && [ "$2" = true ]; then
+              matrix=$(jq -nc '{include: ([range(8) | {mode: "coverage", split: ., count: 8}] + [range(2) | {mode: "release", split: ., count: 2}])}')
+              echo "The jobs run all fingerprint tests: the coverage tests in 8 splits and the release tests in 2." >> $GITHUB_STEP_SUMMARY
+            else
+              matrix=$(jq -nc --arg debug $debug --argjson splits "$1" '{include: [($debug, "release") as $mode | $splits[] | {mode: $mode, split: ., count: 4}]}')
+            fi
+            { echo "matrix=$matrix"; echo "build=$2"; } >> $GITHUB_OUTPUT
+          }
           if [ "$RELEVANT" != true ] || [ "$RUN" = skip ]; then
             # the job of split 0 reports, and its steps do not run
-            { echo "splits=[0]"; echo "build=false"; } >> $GITHUB_OUTPUT
+            write_outputs '[0]' false
             exit 0
           fi
           if [ "$USE_MAP" != true ]; then
             # a full run, a run by hand, or a pull request without a map or with the label full-tests: all tests
-            { echo "splits=$all"; echo "build=true"; } >> $GITHUB_OUTPUT
+            write_outputs "$all" true
             exit 0
           fi
 
@@ -295,7 +316,7 @@ jobs:
           } > $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt >> $GITHUB_STEP_SUMMARY
-          { echo "splits=$splits"; echo "build=$build"; } >> $GITHUB_OUTPUT
+          write_outputs "$splits" $build
 
   fingerprint-tests:
     needs: environment
@@ -304,17 +325,17 @@ jobs:
     # runner, and the job `Fingerprint tests` passes (step 12 of plan/pending/ci-turnaround.md). The matrix holds only
     # the splits that hold a selected test (the job environment selects once).
     if: needs.environment.outputs.build == 'true'
+    name: fingerprint-tests (${{ matrix.mode }}, ${{ matrix.split }})
     runs-on: ubuntu-latest
     strategy:
-      matrix:
-        # a group of the merge queue and a scheduled run run the debug tests in coverage mode to write the map (decision
-        # D11)
-        mode: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'merge_group') && '["coverage", "release"]' || '["debug", "release"]') }}
-        split: ${{ fromJSON(needs.environment.outputs.splits || '[0]') }}
+      # the mode, the split and the number of splits of each job (the job environment); a group of the merge queue and a
+      # scheduled run run the debug tests in coverage mode to write the map (decision D11)
+      matrix: ${{ fromJSON(needs.environment.outputs.matrix || '{"include":[{"mode":"debug","split":0,"count":4}]}') }}
       fail-fast: false
     env:
       MODE: ${{ matrix.mode }}
       SPLIT: ${{ matrix.split }}
+      SPLIT_COUNT: ${{ matrix.count }}
       USE_MAP: ${{ needs.environment.outputs.map }}
       # the selection: a pull request tests its merge commit
       CHANGES: HEAD
@@ -376,7 +397,7 @@ jobs:
           cd $GITHUB_WORKSPACE/inet
           mkdir -p $RUNNER_TEMP/results
           # INET's inet.opp gives the store, the ingredients (tplx, ~tNl, ~tND) and the CPU time limit
-          args=(--load $INET_ROOT -p inet -m $MODE --no-build --split-count 4 --split-index $SPLIT
+          args=(--load $INET_ROOT -p inet -m $MODE --no-build --split-count $SPLIT_COUNT --split-index $SPLIT
                 --result-file $RUNNER_TEMP/results/fingerprint-$MODE-$SPLIT.json)
           if [ "$USE_MAP" = true ]; then
             args+=(--changes $CHANGES --test-map $RUNNER_TEMP/test-map)
@@ -473,6 +494,8 @@ jobs:
       actions: read # the map and the results of the previous full run
     env:
       OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
+      # the coverage splits of the matrix give the records
+      MATRIX: ${{ needs.environment.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -521,7 +544,12 @@ jobs:
           source $GITHUB_WORKSPACE/inet/_scripts/github/configure-inet.sh
 
           args=()
-          for split in 0 1 2 3; do
+          splits=$(jq -r '[.include[] | select(.mode == "coverage") | .split] | join(" ")' <<< "$MATRIX")
+          if [ -z "$splits" ]; then
+            echo "error: the matrix has no coverage split" >&2
+            exit 1
+          fi
+          for split in $splits; do
             if [ ! -d $RUNNER_TEMP/records/test-map-records-$split ]; then
               echo "error: no records of split $split; the full map needs the records of all splits" >&2
               exit 1
