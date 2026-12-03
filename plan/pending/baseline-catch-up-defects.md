@@ -42,7 +42,8 @@ I approve"), so the list has 71 entries. On 2026-12-03 the analysis of change F2
 [baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md) found four more, and the
 maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. On 2026-12-03 the preview of
 change F6 found a gap of RACK at the cumulative ACK, and the maintainer added it as BD-75 ("yes I approve"), so the list
-has 76 entries. The list itself is a file of
+has 76 entries. On 2026-12-03 the preview of change F7 found two faults of the tail loss probe and of Karn's rule, and
+the maintainer added them as BD-76 and BD-77 ("I approve all"), so the list has 78 entries. The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1536,6 +1537,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-72: the SACK option is refused in CLOSE_WAIT, CLOSING and LAST_ACK
 
 - **State (2026-12-03):** in scope as change F5 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
+- **State (2026-12-03):** gate A of F5 approved ("I approve all").
 - **Place:** `Rfc6675Recovery::processSACKOption()` (`Rfc6675Recovery.cc:427-432`); in INET 4.5 already
   (`TcpConnectionSackUtil.cc:44-47` at v4.5.0).
 - **Fault:** the SACK option is processed only in SYN_RCVD, ESTABLISHED, FIN_WAIT_1 and FIN_WAIT_2. A connection that
@@ -1550,6 +1552,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-73: the tail loss probe of a FIN that went with data resends only the FIN
 
 - **State (2026-12-03):** in scope as change F7 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
+- **State (2026-12-03):** gate A of F7 approved ("I approve all"), with a hook that keeps Karn's rule for this probe
+  only; the general rule is BD-76.
 - **Place:** `TcpConnection::sendTlpProbe()` (`TcpConnectionUtil.cc:2467-2480`).
 - **Fault:** when the last segment carried data and the FIN, the probe resends a bare FIN, so the missing data stays
   missing and the sender waits for its timeout. Linux merges the FIN into the last segment (`tcp_send_fin()`) and its
@@ -1586,6 +1590,36 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   and `arptest` (the preview report of F6, `runs/f6/scratch-seven-runs.txt`).
 - **Repair:** to decide: step 2 of RFC 8985 for the cumulatively acknowledged segments, as Linux.
 - **Check:** a lost tail behind a partial ACK without SACK blocks is repaired by RACK, with no timeout.
+
+#### BD-76: the RTT measurement ends only at the retransmission timeout, so Karn's rule breaks at other retransmissions
+
+- **State (2026-12-03):** open; found by the preview of F7 of the follow-up plan, and added by the maintainer at gate A
+  of F5 and F7 ("I approve all"); decided later.
+- **Place:** `TcpAlgorithmBase::rexmitTimerExpired()` ends the measurement (`TcpAlgorithmBase.cc:450`); no other
+  retransmission does, and `TcpAlgorithmBase::segmentRetransmitted()` does not (`TcpAlgorithmBase.cc:1204-1208`).
+- **Fault:** RFC 6298 section 3: "RTT samples MUST NOT be made using segments that were retransmitted". Without the
+  timestamp option, a fast retransmit or the tail loss probe of a tail without a FIN sends a timed segment again, and its
+  ACK gives a sample from the first copy. A scratch run of the probe gave a sample of 800 ms
+  (`runs/f5-f7/data/scratch-karn-no-fin-probe.log`); the fast retransmit follows from the code and has no run yet. F7 ends
+  the measurement for the probe of a FIN with data only, by the hook `TcpAlgorithm::cancelRttMeasurement()`.
+- **Baselines:** to measure; a general repair moves the runs without SACK and without timestamps that retransmit, such
+  as `examples/inet/ber`, `tcpwindowscale`, `redmarker`, `dctcp` and `extserver`.
+- **Repair:** to decide: end the measurement at each retransmission of a timed byte, as Linux takes no RTT sample from a
+  retransmitted segment (`FLAG_RETRANS_DATA_ACKED`).
+- **Check:** a fast retransmit and a probe without timestamps give no RTT sample.
+
+#### BD-77: the tail loss probe takes snd_mss, not snd_effmss
+
+- **State (2026-12-03):** open; found by the preview of F7 of the follow-up plan, and added by the maintainer at gate A
+  of F5 and F7 ("I approve all"); decided later.
+- **Place:** `TcpConnection::sendTlpProbe()`, the last segment (`TcpConnectionUtil.cc:2486-2507` after F7).
+- **Fault:** the probe sends the last `snd_mss` bytes, but with the timestamp option a segment holds only `snd_effmss`
+  bytes, so with a full-size tail and an earlier unacknowledged segment `sendSegment()` cuts it at the original boundary
+  and the probe sends only the last bytes of the segment before: a scratch run sent a probe of 12 bytes
+  (`runs/f5-f7/data/scratch-probe-full-sized-tail-no-fin.log`).
+- **Baselines:** to measure.
+- **Repair:** to decide: the probe takes the last segment that the connection sent, as Linux retransmits the last skb.
+- **Check:** the probe of a full-size tail with the timestamp option sends that whole segment.
 
 ## 5. What this plan does not establish
 
