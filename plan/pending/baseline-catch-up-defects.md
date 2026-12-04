@@ -1545,6 +1545,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-03):** in scope as change F5 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
 - **State (2026-12-03):** gate A of F5 approved ("I approve all").
+- **State (2026-12-04):** repaired by `b729f87240` on the branch `topic/baseline-catch-up-defect-repairs` (change
+  F5): the SACK option is processed in the seven states in which the ACK is processed.
 - **Place:** `Rfc6675Recovery::processSACKOption()` (`Rfc6675Recovery.cc:427-432`); in INET 4.5 already
   (`TcpConnectionSackUtil.cc:44-47` at v4.5.0).
 - **Fault:** the SACK option is processed only in SYN_RCVD, ESTABLISHED, FIN_WAIT_1 and FIN_WAIT_2. A connection that
@@ -1561,6 +1563,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-03):** in scope as change F7 of the follow-up plan; found by the analysis of F2 on 2026-12-03.
 - **State (2026-12-03):** gate A of F7 approved ("I approve all"), with a hook that keeps Karn's rule for this probe
   only; the general rule is BD-76.
+- **State (2026-12-04):** repaired by `57c4ab5ed9` on the branch `topic/baseline-catch-up-defect-repairs` (change
+  F7, on F5 without F6): the probe of a FIN with data sends the last segment again with its data and the FIN.
 - **Place:** `TcpConnection::sendTlpProbe()` (`TcpConnectionUtil.cc:2467-2480`).
 - **Fault:** when the last segment carried data and the FIN, the probe resends a bare FIN, so the missing data stays
   missing and the sender waits for its timeout. Linux merges the FIN into the last segment (`tcp_send_fin()`) and its
