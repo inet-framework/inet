@@ -1496,11 +1496,15 @@ the merge queue, then the merge queue in INET.
   time. The 6 chart splits ran 2265, 828, 1565, 44, 36 and 14 simulations, and the longest test
   phase took 10.5 min instead of about 30 min.
   Landed through the merge queue on 2026-12-03 as #1574 (ab3cd68914, 1e73f1c50f and 6ccb90b60f).
-- [ ] 14B. The actions of the merge in the attribution runs (3.14): the job `Attribution runs` takes
+- [x] 14B. The actions of the merge in the attribution runs (3.14): the job `Attribution runs` takes
   the action `packages` from the merge of the pull request, not from its head. Proposed on 2026-12-04
   after #1401 failed in this job; the user asked for it on 2026-12-04. Checked locally: in a workspace
   with the head of #1401 before its rebase (060c68f25a) in `inet` and this tree in `ci`, the step
   `key` of the action gives the same key as the action of `master`, also from `inet`; the YAML.
+  Landed through the merge queue on 2026-12-04 as #1591 (bf481eaf5f, 4c13790c1c and 4d21b5cb26). The
+  new checkout runs only for a pull request with a baseline change, and no such older pull request ran
+  the job yet. #1401 landed after a rebase onto `master` (8b271dbfbc), and #1473 after a reopen
+  (4bd1159048).
 - [x] 18. The chart map in 3 splits (3.18): the `Records` job of `chart-test-map.yml` runs in 3
   splits with opp_repl c1a3eac or newer, and a full run splits by the run times of a map. Proposed on
   2026-12-03 after the chart split of opp_repl 9cd0918; the user asked for it on 2026-12-03, after
