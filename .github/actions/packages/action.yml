@@ -4,8 +4,8 @@ description: >-
   and the downloaded files of apt in actions/cache when the cache has it for the runner image and the package list, or
   else from the newest snapshot of another image of the same Ubuntu release and package list (step 14A), else from the
   mirror. With save, it only looks for the snapshot, and when the cache does not have it, it installs
-  from the mirror and saves the snapshot. The job must check out INET in the folder inet first, because this action
-  and its script are there.
+  from the mirror and saves the snapshot. The action runs the script of its own tree, so a job can take the action
+  from another checkout than the tree that it tests.
 inputs:
   coverage:
     description: true to also install the profile runtime of the compiler and the LLVM tools of its version
@@ -19,7 +19,7 @@ runs:
     - name: Find the key of the packages
       id: key
       shell: bash
-      run: $GITHUB_WORKSPACE/inet/_scripts/github/install-packages.sh key
+      run: $GITHUB_ACTION_PATH/../../../_scripts/github/install-packages.sh key
     - uses: actions/cache/restore@v5
       id: restore
       with:
@@ -37,14 +37,14 @@ runs:
         COVERAGE: ${{ inputs.coverage }}
         # a snapshot of this image or of another one
         HIT: ${{ steps.restore.outputs.cache-matched-key != '' }}
-      run: $GITHUB_WORKSPACE/inet/_scripts/github/install-packages.sh install
+      run: $GITHUB_ACTION_PATH/../../../_scripts/github/install-packages.sh install
     - name: Install the packages and their snapshot
       if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
       env:
         SNAPSHOT: ${{ runner.temp }}/apt-snapshot
         COVERAGE: ${{ inputs.coverage }}
-      run: $GITHUB_WORKSPACE/inet/_scripts/github/install-packages.sh snapshot
+      run: $GITHUB_ACTION_PATH/../../../_scripts/github/install-packages.sh snapshot
     - uses: actions/cache/save@v5
       if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       with:
