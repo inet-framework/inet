@@ -76,6 +76,15 @@ A change of an entry is correct only if it passes the check of its kind. The com
   fingerprint map also runs that function. The new limit is after the last scenario event of the config (a scripted
   failure, a lifecycle operation, the end of a traffic phase) and after the reaction to it. With fewer run numbers,
   the run numbers that stay run together each function of the removed run numbers, with the same condition.
+- **Fingerprint test, fewer run numbers (the rule of step 2a, chosen by the user on 2026-12-04).** A fingerprint test
+  checks the trajectory of the code that its run reaches, so a run that reaches no other code than the runs that stay
+  checks the same behavior again. The own functions of a config are the functions that its runs run and no run of
+  another fingerprint config runs. A config whose own functions are none, or only the NED functions of its ini
+  expressions (`NedFunctions.cc`), adds no behavior: it keeps its cheapest runs that run its own functions, at least
+  one run. Another config keeps every function of its runs, every value of each iteration variable and every pair
+  of values of two variables. Runs that differ only in `$repetition` count as one scenario. Then each function that
+  the fingerprint runs run today must still run: for a lost function, the cheapest removed run that runs it comes
+  back. The kept entries do not change, so the map gives their functions exactly.
 - **Opp test.** The test keeps each check: the same expected output, the same assertions and the same verdict. A
   protocol test also keeps its claim and its reference to the standard, and an expected FAIL stays an expected FAIL.
   The new run keeps each function that no other opp test runs.
@@ -140,6 +149,19 @@ the largest gain, but it changes figures of the documentation.
   First fact (2026-12-03, from the fingerprint map of 4264b27f66): run 0 of `examples/mrp/omnetpp.ini`
   [LargeNetworkWithTraffic] runs 3322 of the 3325 functions of its 16 runs, and other fingerprint runs run the
   other 3. The 16 runs take 2548 s, and run 0 takes 135 s.
+  - [ ] 2a. Fewer run numbers (3.1, the rule of step 2a). Facts (2026-12-04, from the fingerprint map of
+    4264b27f66 and the store of master): 62 of the 926 configs of the store have more than one run number, and they
+    take 127.9 of the 256.5 min of the map. 57 of them name their runs with numbers (120.6 min, 846 runs); the 5
+    others name them with expressions of iteration variables and wait for later. Of the 57, 41 have no own
+    function. The traffic of `examples/mrp/omnetpp.ini` [LargeNetworkWithTraffic] (50 hosts, a request and a reply
+    of 75 B every 10 ms to the host 12 switches away) adds about 3.5 M events to each run (2548 s for the 16 runs,
+    529 s without traffic), and its only own function is `nedf_par` of its address expression. The rule keeps 136
+    of the 846 runs (13.4 min): 42 configs keep their cheapest runs, 15 configs that add behavior keep every pair
+    (the TCP algorithms of `tcpclientserver`, `shutdownrestart`, two QUIC examples, `mrp` [MediumNetworkRC] and two
+    configs of `wireless/combo`), and the check over the whole map brings back 2 runs for 2 MRP functions
+    (`LargeNetwork` #15, `SmallNetworkMRA` #1). The store loses 1599 of its 5784 entries, and no entry changes.
+    Expected: all fingerprint tests take about 149 instead of 256.5 min in coverage mode (−42 %); the longest
+    fingerprint split of a group about 6 to 10 instead of 10 to 17 min; a group uses about 45 runner minutes less.
 - [ ] 3. The opp test files of the ledger: `tests/unit/ConvolutionalCoder_1.test` (209 s), the TCP CUBIC HyStart
   parameter tests, the IEEE 802.11 A-MPDU tests and the module tests.
 - [ ] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl and
@@ -228,6 +250,49 @@ The other 92 configs (3.5 min or less each) wait for the measurement of step 7.
 Each step gets its commit entries before its pull request. The INET commits use the form of the test changes:
 
 - `plan: change: <summary>` with `Change: plan | behavior.change | - | test-run-outliers`.
-- `tests: change: <the entry> stops at <limit>` or `... has <n> runs`, with
-  `Change: tests | behavior.change | - | test-run-outliers`, the evidence of 3.1 in the body, and the pin trailer
-  when a statistical or chart baseline moves.
+- `tests: change: <the entry, in words> ...` with `Change: tests | behavior.change | fingerprint | test-run-outliers`
+  (`fingerprint` when the fingerprint store changes), the evidence of 3.1 and the list `Baseline changes:` in the body,
+  and the pin trailer when a statistical or chart baseline moves.
+
+### Step 2a
+
+None of these commits changes a protocol, a model or a baseline value: they only remove entries of the fingerprint
+store.
+
+- **TRO-2a-1** `plan: change: the facts and the rule of step 2a`. Files: `plan/pending/test-run-outliers.md`.
+- **TRO-2a-2** `tests: change: the fingerprint tests of the MRP example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/mrp/omnetpp.ini`.
+- **TRO-2a-3** `tests: change: the fingerprint tests of the coexistence showcase keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `showcases/wireless/coexistence/omnetpp.ini`.
+- **TRO-2a-4** `tests: change: the fingerprint tests of the wireless combo example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/wireless/combo/omnetpp.ini`.
+- **TRO-2a-5** `tests: change: the fingerprint tests of the 10BASE-T1S validation keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/ethernet/TenBaseT1S/validation.ini`.
+- **TRO-2a-6** `tests: change: the fingerprint tests of the VoIP stream test example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/voipstream/VoIPStreamTest/omnetpp.ini`.
+- **TRO-2a-7** `tests: change: the fingerprint tests of the ad hoc QoS example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/adhoc/qos/omnetpp.ini`.
+- **TRO-2a-8** `tests: change: the fingerprint tests of the Ethernet bus reconnect test keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `tests/fingerprint/ethernet-bus-reconnect.ini`.
+- **TRO-2a-9** `tests: change: the fingerprint tests of the Ethernet hub reconnect test keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `tests/fingerprint/ethernet-hub-reconnect.ini`.
+- **TRO-2a-10** `tests: change: the fingerprint tests of the QUIC shared link example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/quic/shared_link/omnetpp.ini`.
+- **TRO-2a-11** `tests: change: the fingerprint tests of the Ethernet switch test keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `tests/fingerprint/ethernet-switch.ini`.
+- **TRO-2a-12** `tests: change: the fingerprint tests of the TCP client and server example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/inet/tcpclientserver/omnetpp.ini`.
+- **TRO-2a-13** `tests: change: the fingerprint tests of the Ethernet hub test keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `tests/fingerprint/ethernet-hub.ini`.
+- **TRO-2a-14** `tests: change: the fingerprint tests of the second nclients example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/inet/nclients/nclients2.ini`.
+- **TRO-2a-15** `tests: change: the fingerprint tests of the TCP Ethernet reconnect example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/inet/tcp_eth_reconnect/omnetpp.ini`.
+- **TRO-2a-16** `tests: change: the fingerprint tests of the QUIC link utilization example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/quic/link_utilization/omnetpp.ini`.
+- **TRO-2a-17** `tests: change: the fingerprint tests of the sensor network showcase keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `showcases/wireless/sensornetwork/omnetpp.ini`.
+- **TRO-2a-18** `tests: change: the fingerprint tests of the shutdown and restart example keep fewer runs`.
+  Files: `tests/fingerprint/store.json`, the entries of `examples/inet/shutdownrestart/omnetpp.ini`.
+- Check of each commit: the kept runs and the runs of the other configs run each function of the fingerprint runs
+  of today (the map of 4264b27f66); no kept entry changes.
