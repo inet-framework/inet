@@ -149,7 +149,7 @@ the largest gain, but it changes figures of the documentation.
   First fact (2026-12-03, from the fingerprint map of 4264b27f66): run 0 of `examples/mrp/omnetpp.ini`
   [LargeNetworkWithTraffic] runs 3322 of the 3325 functions of its 16 runs, and other fingerprint runs run the
   other 3. The 16 runs take 2548 s, and run 0 takes 135 s.
-  - [ ] 2a. Fewer run numbers (3.1, the rule of step 2a). Facts (2026-12-04, from the fingerprint map of
+  - [x] 2a. Fewer run numbers (3.1, the rule of step 2a). Facts (2026-12-04, from the fingerprint map of
     4264b27f66 and the store of master): 62 of the 926 configs of the store have more than one run number, and they
     take 127.9 of the 256.5 min of the map. 57 of them name their runs with numbers (120.6 min, 846 runs); the 5
     others name them with expressions of iteration variables and wait for later. Of the 57, 41 have no own
@@ -162,6 +162,10 @@ the largest gain, but it changes figures of the documentation.
     (`LargeNetwork` #15, `SmallNetworkMRA` #1). The store loses 1599 of its 5784 entries, and no entry changes.
     Expected: all fingerprint tests take about 149 instead of 256.5 min in coverage mode (−42 %); the longest
     fingerprint split of a group about 6 to 10 instead of 10 to 17 min; a group uses about 45 runner minutes less.
+    Landed through the merge queue on 2026-12-04 as #1580 (18 commits, cc52625cce to 2d1e3079bf). Measured in its
+    group (run 47345190908): the 8 coverage splits took 5 to 10 min (10 to 17 before) and the 2 release splits 3 to
+    5 min (5 to 8 before); the group took 11 min, because only the fingerprint kind ran. In a full group, the chart
+    splits (up to 15 min) and the protocol splits (up to 13 min) now set the length.
 - [ ] 3. The opp test files of the ledger: `tests/unit/ConvolutionalCoder_1.test` (209 s), the TCP CUBIC HyStart
   parameter tests, the IEEE 802.11 A-MPDU tests and the module tests.
 - [ ] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl and
