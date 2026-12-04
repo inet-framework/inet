@@ -1287,6 +1287,12 @@ the merge queue, then the merge queue in INET.
   queue, and maintainers and admins can always bypass it; `master: required checks` (28155693) keeps the
   14 required checks, the protection against a deletion and the linear history, with its bypass only
   through a pull request. The plan commit 26bbb76de9 then landed on the trivial path.
+  Checked after the landing (2026-12-04): the scheduled full map (run 47264006474, opp_repl cd8a1c0)
+  ran 3 splits of 53, 27 and 65 min, and the map of 7cc0f0fb5c with its 4751 runs was ready 68 min
+  after the start, instead of 95 to 168 min with one job. The first update in 3 splits (run
+  47317148815, the group of #1571) ran all its work in split 0: 215 chart tests and 216 simulations in
+  52 min, while splits 1 and 2 had no test. The cause is open; the queue does not wait for this
+  workflow, so it delays no landing.
 - [ ] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
   Checked locally: actionlint on all workflows, no job of the 14 workflows keeps a fixed runner,
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
