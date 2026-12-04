@@ -177,6 +177,22 @@ the largest gain, but it changes figures of the documentation.
 - [ ] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
   chart entries of the ledger. For each config: the new limit or iteration values, the new figures, the text of the
   showcase, and the approval of the maintainer; new chart baselines with their pins.
+  - [ ] 6a. The charts of `fragmentation` in more than one split, with no change of a figure (chosen by the user on
+    2026-12-04). Facts: the chart tests of a group run in release mode. In the last full group (the second group of
+    #1574), the 6 chart splits took 12.3, 5.7, 4.7, 0.9, 0.3 and 0.3 min of tests, and the longest one held
+    `fragmentation` (210 runs, 2245 s on the CI runner, up to 27 s for one run) and `sensornetwork` (603 runs,
+    613 s). opp_repl put all chart tests of a folder into one split. `Fragmentation.anf` holds 6 charts: 2 of them
+    read the 4 base configs of `omnetpp.ini`, and the 4 others each read one study of `parameterstudy.ini`
+    (OnlyPacketSize, PacketSize, Threshold and TxPower). A profile in release mode found no large hot spot: the
+    Basic Block Ack loops of the HCF block-ack configs take about 5 % of their time (the repair is on the branch
+    `topic/ieee80211-basic-block-ack-window`). Design: opp_repl reads the inputs of an `.anf` file as a folder
+    and a file name pattern, and groups the chart tests by `.anf` file (opp_repl 18b989c); `Fragmentation.anf`
+    becomes one file for the base configs and one file for each study, with each chart block unchanged. With the
+    map of 4264b27f66, the 5 files read 4, 52, 30, 40 and 84 runs, and 6 splits get [110, 105, 81, 81, 81, 81]
+    instead of [190, 105, 65, 59, 59, 59] min. Checked locally: the 6 chart blocks of the 5 files are the same text
+    as before; in one environment, the charts of the 5 files and of the single file give images that are the same
+    byte for byte (the local matplotlib differs from the one of the CI, so both differ from the baseline by the
+    same metric); no input names the configs BMac, LMac and XMac of `sensornetwork`, so their 3 runs no longer run.
 - [ ] 7. The measurement: the outlier list again from the next full maps, the time before and after for each entry
   in the ledger, the runner minutes of a group, and the longest splits of the fingerprint and chart tests.
 
