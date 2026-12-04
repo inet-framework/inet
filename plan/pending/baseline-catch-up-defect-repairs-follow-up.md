@@ -155,7 +155,15 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   below one segment. **Gate A (2026-12-03, "yes I approve"):** F6 only for RACK; the start at an ACK of new data with
   DupThresh is left to BD-74; the gap of RACK at the cumulative ACK joins the list as BD-75, analyzed separately. The
   preview became `815d51d36d` (RACK only; no stored run uses DupThresh, so the same 24 runs move); its debug build and
-  its test pass.
+  its test pass. **Kept back at gate B (2026-12-04, "yes").** The maintainer asked why `sndNxt` of `bulktransfer`
+  `inet__inet` grows much slower with F6. The server `conn-19` stalls from 9.65 s to its timeout at 10.65 s: at 9.55 s
+  F6 starts the recovery and sends only the retransmission; the whole tail behind it is lost, so no SACK block comes back;
+  at the partial ACK, PRR in bytes gives less than one segment (BD-78) and RACK takes no reference from the
+  retransmission that the cumulative ACK acknowledges (BD-75). Master sent new data first, whose SACKs let RACK find the
+  tail. The order of F6 is correct, but with it alone four stored runs get more timeouts, and a scratch repair of BD-75
+  alone does not cure them. So F5 and F7 land first, and F6 lands later with the repair of BD-75 and BD-78 (BD-79 if the
+  maintainer decides so). The chain with F6 stays on the branch `keep/f5-f6-f7-chain` (`523224a999`; statistics
+  `keep/f5-f6-f7-chain` of the job copy, `7813b3b1`).
 - [ ] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
@@ -178,6 +186,8 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `7c540ff80d`, in the image of the CI: the attribution of the three commits (each run proves its attribution: 1 + 3, 24
   + 36 and 2 + 2 statistical and fingerprint tests); fingerprints 1846 PASS and 1 expected ERROR; the statistical tests
   934 PASS and 11 expected SKIP; the TCP module tests 386 PASS; the TCP protocol tests 425 PASS and the 1 expected FAIL.
+  **F7 on F5 (2026-12-04).** With F6 kept back, F7 goes on F5 directly (its code is the same) and records again
+  against the values of F5 (statistics `bfeba268`).
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
@@ -199,6 +209,12 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
 The image of the CI (Ubuntu 26.04, clang 21) measures the fingerprints, the module and protocol tests of TCP, and the
 statistical tests of each change, as in the closed plan; the attribution run proves each re-record. A statistical probe
 runs with 12 workers, because the full probe stopped three times at about 20 GB on 2026-12-02.
+
+The TCP protocol gate also runs the 306 packetdrill wrappers (`tests/protocol/tcp/packetdrill` and
+`tests/protocol/tcp/linux`) with inet-gpl, as the job "Test: protocol" of the CI does (from 2026-12-04; script
+`runs/packetdrill-in-ci-image.sh`). Before that day the local gates ran without inet-gpl, so the wrappers skipped there;
+the merge queue ran them at each landing of the closed plan (the run of #1562: 303 PASS and 3 expected FAIL). On
+2026-12-04 master `41a78d8be2` and the chain F5, F6, F7 (`523224a999`) both give 303 PASS and the same 3 expected FAIL.
 
 ## 8. Risks, assumptions and questions for the approval
 

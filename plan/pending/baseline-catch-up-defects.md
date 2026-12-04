@@ -43,7 +43,10 @@ I approve"), so the list has 71 entries. On 2026-12-03 the analysis of change F2
 maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. On 2026-12-03 the preview of
 change F6 found a gap of RACK at the cumulative ACK, and the maintainer added it as BD-75 ("yes I approve"), so the list
 has 76 entries. On 2026-12-03 the preview of change F7 found two faults of the tail loss probe and of Karn's rule, and
-the maintainer added them as BD-76 and BD-77 ("I approve all"), so the list has 78 entries. The list itself is a file of
+the maintainer added them as BD-76 and BD-77 ("I approve all"), so the list has 78 entries. On 2026-12-04, at gate B of
+F5, F6 and F7, the stall that F6 shows in `examples/inet/bulktransfer` gave two more faults, and the maintainer kept F6
+back until the faults that it shows are repaired with it ("yes"), so BD-78 and BD-79 join and the list has 80 entries.
+The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
 copy. The baseline commit of each step in `statistics` and `media` gives the explanation of the step.
@@ -1531,6 +1534,10 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   count.
 - **State (2026-12-03):** gate A of F6 approved the repair for RACK only ("yes I approve"); an ACK of new data with the
   loss detection of DupThresh belongs to BD-74.
+- **State (2026-12-04):** F6 is kept back at gate B ("yes"): with F6, the server `conn-19` of `bulktransfer`
+  `inet__inet` stalls from 9.65 s to its timeout at 10.65 s, and four stored runs get more timeouts. The order of F6 is
+  correct; the stall comes from BD-75 and BD-78, which the new data of the wrong order hid. F6 lands later, together with
+  their repair (and BD-79 if the maintainer decides so), so that no run gets worse.
 - **Repair:** an ACK that marks a loss enters the recovery before it sends new data.
 - **Check:** an ACK of new data that marks a loss sends no new data before the retransmission of the lost segment.
 
@@ -1588,6 +1595,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   9.65 s, then the timeout at 10.65 s). A scratch repair (step 2 for the cumulative ACK, and the detection on each ACK
   in a recovery) removes 2 of the 3 timeouts that F6 adds there, but adds timeouts in `inet_inet_2a`, `inet_inet_2b`
   and `arptest` (the preview report of F6, `runs/f6/scratch-seven-runs.txt`).
+- **State (2026-12-04):** joins F6, which is kept back until this entry and BD-78 are repaired with it ("yes").
 - **Repair:** to decide: step 2 of RFC 8985 for the cumulatively acknowledged segments, as Linux.
 - **Check:** a lost tail behind a partial ACK without SACK blocks is repaired by RACK, with no timeout.
 
@@ -1620,6 +1628,38 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** to measure.
 - **Repair:** to decide: the probe takes the last segment that the connection sent, as Linux retransmits the last skb.
 - **Check:** the probe of a full-size tail with the timestamp option sends that whole segment.
+
+#### BD-78: PRR counts in bytes, so a budget below one segment sends nothing
+
+- **State (2026-12-04):** open; found at gate B of F5, F6 and F7 of the follow-up plan, and added by the maintainer when
+  F6 was kept back ("yes"); joins F6.
+- **Place:** `Rfc6675Recovery::prrCwndReduction()` (`Rfc6675Recovery.cc:762-797`): "All quantities are in bytes (Linux
+  counts packets)".
+- **Fault:** in the proportional phase, `sndcnt` is rounded up to a byte, so it can be a part of a segment, and the
+  connection sends no segment for that ACK. Linux `tcp_cwnd_reduction()` does the same division in packets, so a part of
+  a packet rounds up to one whole packet. In `bulktransfer` `inet__inet` with F6 (server `conn-19`, partial ACK at
+  9.6516894 s: pipe 7240, ssthresh 5792, prrDelivered 5792, prrOut 1448, priorCwnd 13354), INET gives 1065 bytes and
+  sends nothing; Linux, with 5, 4, 4, 1 and 9 packets, gives 1 packet, whose new data would bring back the SACK that lets
+  RACK find the lost tail (`runs/f6/bulktransfer-inet__inet-server-conn19-stall.txt` of the follow-up evidence).
+- **Baselines:** to measure; every run with SACK recovery and PRR can move.
+- **Repair:** to decide: compute `sndcnt` in segments of `snd_mss`, as Linux.
+- **Check:** a partial ACK whose budget is a part of a segment sends one segment.
+
+#### BD-79: the restart after an idle period cuts cwnd while data is outstanding
+
+- **State (2026-12-04):** open; found at gate B of F5, F6 and F7 of the follow-up plan; the maintainer decides later
+  whether it joins F6.
+- **Place:** `TcpAlgorithmBase::sendData()` (`TcpAlgorithmBase.cc:712-721`); `time_last_data_sent` is set for new data
+  (`TcpAlgorithmBase.cc:1194`) and at the retransmission timeout (`:482`), not at a fast retransmit
+  (`segmentRetransmitted()`, `:1204-1208`).
+- **Fault:** the restart window of RFC 5681 section 4.1 applies when the connection "has not sent data in an interval
+  exceeding the retransmission timeout". INET applies it also while a recovery has data outstanding and only waits for
+  its timeout, and it does not count a fast retransmit as sent data. Linux restarts only with no packet out
+  (`tcp_slow_start_after_idle_check()`: `tp->packets_out` returns). In `bulktransfer` `inet__inet` with F6, cwnd falls
+  from 8305 to 4380 at 10.4878 s, during the stall.
+- **Baselines:** to measure.
+- **Repair:** to decide: restart only when no data is outstanding, as Linux.
+- **Check:** a recovery that waits for its timeout keeps cwnd until the timeout.
 
 ## 5. What this plan does not establish
 
