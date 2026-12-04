@@ -337,8 +337,10 @@ void Ipv6RoutingTable::configureInterfaceFromXml(NetworkInterface *ie, cXMLEleme
         d->setAdvOtherConfigFlag(toBool(s));
     if ((s = cfg->getAttribute("AdvLinkMTU")) != nullptr)
         d->setAdvLinkMtu(utils::atoul(s));
+    // AdvReachableTime is given in seconds; the variable holds the Reachable Time field
+    // of the Router Advertisement, in milliseconds
     if ((s = cfg->getAttribute("AdvReachableTime")) != nullptr)
-        d->setAdvReachableTime(utils::atoul(s));
+        d->setAdvReachableTime(utils::atoul(s) * 1000);
     if ((s = cfg->getAttribute("AdvRetransTimer")) != nullptr)
         d->setAdvRetransTimer(utils::atoul(s));
     if ((s = cfg->getAttribute("AdvCurHopLimit")) != nullptr)
@@ -350,7 +352,7 @@ void Ipv6RoutingTable::configureInterfaceFromXml(NetworkInterface *ie, cXMLEleme
     if ((s = cfg->getAttribute("HostCurHopLimit")) != nullptr)
         d->setCurHopLimit(utils::atoul(s));
     if ((s = cfg->getAttribute("HostBaseReachableTime")) != nullptr)
-        d->setBaseReachableTime(utils::atoul(s));
+        d->setBaseReachableTime(SimTime(utils::atoul(s), SIMTIME_S));
     if ((s = cfg->getAttribute("HostRetransTimer")) != nullptr)
         d->setRetransTimer(utils::atoul(s));
     if ((s = cfg->getAttribute("HostDupAddrDetectTransmits")) != nullptr)
