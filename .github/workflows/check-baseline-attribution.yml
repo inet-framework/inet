@@ -65,7 +65,17 @@ jobs:
           key: native-release-ccache-${{ github.run_id }}
           # See: https://github.com/actions/cache/blob/main/tips-and-workarounds.md#update-a-cache
           restore-keys: native-release-ccache
-      - uses: ./inet/.github/actions/packages
+      # the actions come from the tree of this workflow, the merge of the pull request into master: the head of a pull
+      # request does not have the actions that master got after its base
+      - uses: actions/checkout@v6
+        if: steps.plan.outputs.runs == 'true'
+        with:
+          path: ci
+          sparse-checkout: |
+            .github/actions
+            _scripts/github
+          persist-credentials: false
+      - uses: ./ci/.github/actions/packages
         if: steps.plan.outputs.runs == 'true'
       - name: Build and run
         if: steps.plan.outputs.runs == 'true'
