@@ -197,7 +197,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   the TCP module tests 386 PASS; the TCP protocol tests 424 PASS and the 1 expected FAIL; the 306 packetdrill wrappers
   303 PASS and the 3 expected FAIL. After the rebase onto master `545294c38a` (one change of IEEE 802.11 that moves no
   baseline) the fingerprints and the statistical tests give the same counts. **Gate B (2026-12-04, "yes"):** F5 and F7
-  land in one pull request; F6 lands later. On the branch: F5 `b729f87240`, F7 `57c4ab5ed9`.
+  land in one pull request; F6 lands later. On the branch: F5 `b729f87240`, F7 `57c4ab5ed9`. **Landed (2026-12-04)**
+  through #1577: F5 `8d13c60882` and F7 `0c838651b8` on master `d03b178c89`; the statistics `852a8731` and `97690fa6`
+  on the master of the statistics, with the mark `9cff6e9c`.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
