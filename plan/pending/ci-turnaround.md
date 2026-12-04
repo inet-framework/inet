@@ -676,6 +676,33 @@ Design (step 14A):
   `Build: Linux` by hand saves a snapshot, which the jobs on all images of the release take, and the
   tree of its image.
 
+Facts (2026-12-04, step 14B):
+
+- The job `Attribution runs` of `check-baseline-attribution.yml` checks out the head of the pull
+  request, because it runs the commits of the pull request. GitHub takes the workflow file of a
+  `pull_request` run from the merge of the pull request into `master`. Since step 14, the job uses
+  `./inet/.github/actions/packages`, that is the action of the head.
+- The base of #1401 was b610f9f94d (2026-11-30), and the action came to `master` on 2026-12-03. After a
+  reopen on 2026-12-04, the job failed with "Can't find 'action.yml'" (run 47377984084). Only a pull
+  request with a commit that changes a baseline gets to the action; the other ones need no run.
+- The other test workflows check out the merge ref, so their action and their tree are of one commit.
+- The action ran `$GITHUB_WORKSPACE/inet/_scripts/github/install-packages.sh`, so a second checkout of
+  only the action is not enough. The build scripts of the head (`build-omnetpp.sh`, `build-inet.sh`)
+  have no apt lines.
+- On 2026-12-04, 67 of the 100 open pull requests into `master` had no check for at least one required
+  context. Their last event came before the 6 opp kinds became required on 2026-12-02, and GitHub
+  starts the workflows of a pull request only for an event. This step does not change that: a rebase
+  of such a pull request when it is ready to land gives the event and the current actions.
+
+Design (step 14B):
+
+- The job checks out `.github/actions` and `_scripts/github` of the merge, the default ref of the
+  event, into the folder `ci` with `sparse-checkout`, only when it runs. It takes the action from
+  `./ci/.github/actions/packages`.
+- The action runs the script of its own tree through `$GITHUB_ACTION_PATH`. For the other jobs, the
+  action and the script are both in `inet`, so nothing changes for them.
+- The build scripts stay those of the head, because they build the tree of the head.
+
 ### 3.15 No second run of the same tree in the group (step 15)
 
 Facts (2026-12-03, from the jobs of #1569 and the ruleset of `master`):
@@ -1448,6 +1475,11 @@ the merge queue, then the merge queue in INET.
   time. The 6 chart splits ran 2265, 828, 1565, 44, 36 and 14 simulations, and the longest test
   phase took 10.5 min instead of about 30 min.
   Landed through the merge queue on 2026-12-03 as #1574 (ab3cd68914, 1e73f1c50f and 6ccb90b60f).
+- [ ] 14B. The actions of the merge in the attribution runs (3.14): the job `Attribution runs` takes
+  the action `packages` from the merge of the pull request, not from its head. Proposed on 2026-12-04
+  after #1401 failed in this job; the user asked for it on 2026-12-04. Checked locally: in a workspace
+  with the head of #1401 before its rebase (060c68f25a) in `inet` and this tree in `ci`, the step
+  `key` of the action gives the same key as the action of `master`, also from `inet`; the YAML.
 - [x] 18. The chart map in 3 splits (3.18): the `Records` job of `chart-test-map.yml` runs in 3
   splits with opp_repl c1a3eac or newer, and a full run splits by the run times of a map. Proposed on
   2026-12-03 after the chart split of opp_repl 9cd0918; the user asked for it on 2026-12-03, after
@@ -1958,6 +1990,17 @@ None of these commits changes a protocol, a model or a test.
   `install-packages.sh` (the key and the prefix), `.github/actions/packages/action.yml`. Check: the
   snapshot of each of two images in the other one; after the landing, a run of `Build: Linux` by hand
   and a group whose jobs on both images install from the snapshot.
+
+### Step 14B
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-14B-1** `plan: change: the facts and the design of step 14B`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-14B-2** `build: fix: the attribution runs take the action packages from the merge of the pull
+  request`. Purpose: a pull request whose base is older than the action passes the job. Files:
+  `.github/actions/packages/action.yml`, `check-baseline-attribution.yml`. Check: the step `key` in
+  both layouts; after the landing, the job on an older pull request with a baseline change.
 
 ### Step 18
 
