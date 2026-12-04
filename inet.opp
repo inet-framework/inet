@@ -75,8 +75,11 @@ SimulationProject(
                                      "lib_folder": "tests/protocol/lib", "lib_name": "protocoltest"},
                         "test_selection": {"ci_files": [r"^\.github/workflows/protocol-tests\.yml$"], "ci_probe": True}},
         # coverage reports leave out the generated message files and the third-party code: the lwIP
-        # stack (not INET's tcp_lwip glue) and src/3rdparty; each folder below src/inet is one area
-        "coverage":    {"report": {"exclude": ["_m\\.(cc|h)$", "/lwip/", "/3rdparty/"], "areas": "src/inet/*"}},
+        # stack (not INET's tcp_lwip glue) and src/3rdparty; each folder below src/inet is one area;
+        # the branches of ASSERT statements and of EV log statements do not count: they only show
+        # that an assertion held, or that logging was on
+        "coverage":    {"report": {"exclude": ["_m\\.(cc|h)$", "/lwip/", "/3rdparty/"], "areas": "src/inet/*",
+                                   "exclude_branches": ["\\bASSERT2?\\s*\\(", "\\bEV(_(FATAL|ERROR|WARN|INFO|DETAIL|DEBUG|TRACE))?(_C)?\\b"]}},
     },
     external_include_folders=["/usr/include/x86_64-linux-gnu"],
     feature_libraries={
