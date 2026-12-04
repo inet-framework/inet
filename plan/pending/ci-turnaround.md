@@ -1167,6 +1167,16 @@ the merge queue, then the merge queue in INET.
   and its map comes from their records. The user chose it on 2026-12-03, after the checks and the
   group of #1569. It comes after step 16. Before the work: count the pull requests of the last two
   weeks whose checks ran all tests of a kind with the environment of their group.
+  Deferred by the user on 2026-12-04, after the count. From 2026-11-30 to 2026-12-03, 42 pull requests
+  landed, and 31 of them through the queue. 32 pairs of a pull request and a kind met all conditions
+  (the checks ran all tests of the kind and passed, with the same omnetpp and opp_repl commits and the
+  same tree as the group), but only 2 groups would have landed sooner: #1558 (53.9 min to 0) and #1567
+  (33.0 min to 0.2), together 87 min. In the other groups, a slower kind still ran. The step would
+  have saved about 1100 runner minutes. The conditions failed because of a different tree (26 pairs),
+  a different opp_repl commit (23) or both (34); 142 results of older runs have no selection line in
+  their logs. Checked on #1558: the same tree (357a4ea59a) and opp_repl (a42b288c6) in its checks and
+  its group, and 4726 of 4726 fingerprint tests selected. The data is in
+  `/var/tmp/claude-coverage-build/p5/step15/` (outside git).
 - [x] 16. A probe for a change of the CI files (3.16): rule H6 by use, the probe in the checks of a
   pull request, the fields of the selection, the actions in the path lists, and the key of the omnetpp
   tree with the hash of its scripts. opp_repl 83c9db9, daece0e and 5185d46 (branch
