@@ -1079,6 +1079,31 @@ Design:
   runner minutes). A pull request that selects no test of any kind is green after its environment
   jobs, about 2.5 min sooner.
 
+### 3.24 More splits of the protocol and module tests in a group (step 24)
+
+Facts (2026-12-04, from the full groups of the day and the group of #1589):
+
+- Steps 2a and 6a of `plan/pending/test-run-outliers.md` shortened the fingerprint and chart jobs of a group
+  (#1580 and #1589). In the group of #1589, the longest job of each kind took: protocol 13 min (4 splits, 45
+  runner minutes), fingerprint 11 min (10 jobs), module 11 min (2 jobs), chart, statistical and unit 8 min. In the
+  8 full groups of the day, the 4 protocol splits took 7 to 13 min, and the longest one about 13 min each time.
+- In the longest protocol split of the group of #1589, the setup took 2 min, and 316 tests with 40.9 min of test
+  time ran in 10.5 min, about 4 at a time. No single test sets the length: the longest one took 81 s.
+- A full group has 29 test jobs and about 200 runner minutes, so on the 20 runners of the organization it needs
+  about 10 min or more, even with perfect packing.
+
+Design:
+
+- The full run of a group gives the protocol tests 6 splits and the module tests 3 splits; a pull request and a run
+  by hand keep 4 and 2. The environment job writes the number of splits (`split_count`), the test job gives it to
+  `--split-count`, and the job `Test map` takes the records of all splits, as step 17 does for the chart tests.
+- Expected: the longest protocol job about 9 instead of 13 min, the longest module job about 8 instead of 11 min,
+  for 3 more jobs and about 6 to 8 more runner minutes. Step 20 starts the map runs of a group after its required
+  checks, so the 3 more jobs do not wait for them. The fingerprint jobs (up to 11 min) and the 20 runners then set
+  the length of a group, about 10 to 11 min instead of 13.
+- Not in this step: the unit job (8 min), which one test sets (`tests/unit/ConvolutionalCoder_1.test`, step 3 of
+  `plan/pending/test-run-outliers.md`); more splits wait for the runners of fw (step 19).
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1462,6 +1487,12 @@ the merge queue, then the merge queue in INET.
   2026-12-04.
 - [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then `inet.opp` in the
   pull request of step 20. The user chose it on 2026-12-04.
+- [ ] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
+  the full run of a group. The user chose it on 2026-12-04, after the measurement of the group of #1589. Checked
+  locally: the step `Select the tests` of both workflows for 6 cases (a group: 6 and 3 splits; a pull request without
+  a relevant path, without a map, and with a map and a selection by count or by time, and a run by hand: 4 and 2
+  splits, and `--split-count` of the selection); the loop of the job `Test map` over the records of 6 and 3 splits,
+  and its error for a missing split; the YAML; the 623 enforcement tests.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1969,3 +2000,14 @@ None of these commits changes a protocol, a model or a test.
 - **CT-20-3** `plan: change: the plan of the time from a push to green is done`, only if step 19 is
   checked. Files: `plan/pending/ci-turnaround.md` to `plan/done/ci-turnaround.md`, and the references
   to it in `.github/` and `_scripts/github/`.
+
+### Step 24
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-24-1** `plan: change: the facts and the design of step 24`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-24-2** `build: change: the full protocol run of a group has 6 splits`. Purpose: the longest protocol job of a
+  group is about 9 instead of 13 min. Files: `protocol-tests.yml`. Check: the outputs of the selection for each
+  event; the records of 6 splits in the job `Test map`; the first group after the landing.
+- **CT-24-3** `build: change: the full module run of a group has 3 splits`. Purpose: the longest module job of a group
+  is about 8 instead of 11 min. Files: `module-tests.yml`. Check: as for CT-24-2.
