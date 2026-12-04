@@ -177,7 +177,7 @@ the largest gain, but it changes figures of the documentation.
 - [ ] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
   chart entries of the ledger. For each config: the new limit or iteration values, the new figures, the text of the
   showcase, and the approval of the maintainer; new chart baselines with their pins.
-  - [ ] 6a. The charts of `fragmentation` in more than one split, with no change of a figure (chosen by the user on
+  - [x] 6a. The charts of `fragmentation` in more than one split, with no change of a figure (chosen by the user on
     2026-12-04). Facts: the chart tests of a group run in release mode. In the last full group (the second group of
     #1574), the 6 chart splits took 12.3, 5.7, 4.7, 0.9, 0.3 and 0.3 min of tests, and the longest one held
     `fragmentation` (210 runs, 2245 s on the CI runner, up to 27 s for one run) and `sensornetwork` (603 runs,
@@ -193,6 +193,10 @@ the largest gain, but it changes figures of the documentation.
     as before; in one environment, the charts of the 5 files and of the single file give images that are the same
     byte for byte (the local matplotlib differs from the one of the CI, so both differ from the baseline by the
     same metric); no input names the configs BMac, LMac and XMac of `sensornetwork`, so their 3 runs no longer run.
+    Landed through the merge queue on 2026-12-04 as #1589 (0131bf10ca and a55df01166), with opp_repl 18b989c on
+    `main` and `github_ci`. Measured in its group (chart run 47364377663, release mode): the 6 test phases took
+    7.0, 6.2, 4.3, 2.1, 1.6 and 1.6 min (12.3, 5.7, 4.7, 0.9, 0.3 and 0.3 before), and the longest chart job 8 min
+    (about 15 before); all charts passed. The protocol splits (up to 13 min) are now the longest jobs of a group.
 - [ ] 7. The measurement: the outlier list again from the next full maps, the time before and after for each entry
   in the ledger, the runner minutes of a group, and the longest splits of the fingerprint and chart tests.
 
