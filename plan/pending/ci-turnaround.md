@@ -1519,12 +1519,16 @@ the merge queue, then the merge queue in INET.
   2026-12-04.
 - [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then `inet.opp` in the
   pull request of step 20. The user chose it on 2026-12-04.
-- [ ] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
+- [x] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
   the full run of a group. The user chose it on 2026-12-04, after the measurement of the group of #1589. Checked
   locally: the step `Select the tests` of both workflows for 6 cases (a group: 6 and 3 splits; a pull request without
   a relevant path, without a map, and with a map and a selection by count or by time, and a run by hand: 4 and 2
   splits, and `--split-count` of the selection); the loop of the job `Test map` over the records of 6 and 3 splits,
   and its error for a missing split; the YAML; the 623 enforcement tests.
+  Landed through the merge queue on 2026-12-04 as #1590 (227231091f, 135b19adc9 and f698208b4e). In its
+  group (16:42 to 16:52), the 6 protocol splits took 6.9 to 10.0 min and the 3 module splits 5.5 to 8.2
+  min, before the 13 and 11 min of the group of #1589. The fingerprint, chart and statistical tests
+  selected no test in this group, because #1590 changed no path of theirs.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
