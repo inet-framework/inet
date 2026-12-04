@@ -156,7 +156,7 @@ void SimpleVoipReceiver::socketDataArrived(UdpSocket *socket, Packet *packet)
 
 void SimpleVoipReceiver::socketErrorArrived(UdpSocket *socket, Indication *indication)
 {
-    EV_WARN << "Unknown message '" << indication->getName() << "', kind = " << indication->getKind() << ", discarding it." << endl;
+    EV_WARN << "Ignoring UDP error report " << indication->getName() << endl;
     delete indication;
 }
 

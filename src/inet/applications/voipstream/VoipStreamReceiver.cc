@@ -106,7 +106,7 @@ void VoipStreamReceiver::socketDataArrived(UdpSocket *socket, Packet *pk)
 
 void VoipStreamReceiver::socketErrorArrived(UdpSocket *socket, Indication *indication)
 {
-    EV_WARN << "Unknown message '" << indication->getName() << "', kind = " << indication->getKind() << ", discarding it." << endl;
+    EV_WARN << "Ignoring UDP error report " << indication->getName() << endl;
     delete indication;
 }
 
