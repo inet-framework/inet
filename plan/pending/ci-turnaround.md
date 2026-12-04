@@ -1548,6 +1548,13 @@ the merge queue, then the merge queue in INET.
   push with statuses only (2ed2b76024, exit 0), a commit without checks (the timeout, exit 2), an
   unknown commit and an unknown repository (no wait, exit 0); and the step of both workflows in a fresh
   workspace for the first two commits (no output, and `run=skip`).
+  Landed through the merge queue on 2026-12-04 as #1592 (7625a01c2d and 48207b7898). Its own group
+  already had the wait: in both map runs, the step waited from 21:16 to 21:34 ("Each required check of
+  48207b7898 passed after 18 min of wait"), and the `Records` jobs started at 21:34:47 and 21:34:55,
+  after the landing at 21:34:38. So the token of the job reads the check runs. The group took 18.5 min
+  (21:16:04 to 21:34:38), with 58 jobs on the runners of GitHub (`MERGE_QUEUE_RUNNER` is still set): the
+  jobs waited 116.5 min in total and 8.4 min at most, and the critical path was `chart-tests (release,
+  0)`, which waited 6.6 min and ran 11.2 min. The 2 waiting environment jobs held 2 small runners.
 - [x] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
   Pushed to `main` and `github_ci` of opp_repl on 2026-12-04 as 71c89d9. A run without a time counts as
   the median time of the runs. Checked: the opp_repl self tests (186), a new self test that fails with the
@@ -1567,8 +1574,12 @@ the merge queue, then the merge queue in INET.
   map keeps it, so the rebuilt record of an update also ends normally. Check V5 compares the reason.
   Checked: the self tests (189); `inet-one` and `opp_test` on the wrapper of
   `tcp/linux/tcp_user_timeout_user-timeout-probe` with the changed inet-gpl: FAIL with exit code 2 as
-  before, and opp_repl reads the reason from `test.out` and gives a normal end. It applies with the
-  first protocol map of a group after both pushes; that map is not checked yet.
+  before, and opp_repl reads the reason from `test.out` and gives a normal end. Checked in the first
+  protocol map of a group after both pushes, the group of #1592 (48207b7898, opp_repl 36c9cc4): no run of
+  the 1262 runs ended abnormally, and the 3 runs have the reason in `unsupported`, `normal_end` true and
+  exit code 2. The chart map of the same group was update 8 of the full map of 7cc0f0fb5c with opp_repl
+  cd8a1c0, so it still took the sample by runs (split 0 ran 52.5 min): steps 21 and 22 apply with the
+  next full map, which the scheduled run at 03:07 UTC writes because opp_repl changed.
 - [x] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
   the full run of a group. The user chose it on 2026-12-04, after the measurement of the group of #1589. Checked
   locally: the step `Select the tests` of both workflows for 6 cases (a group: 6 and 3 splits; a pull request without
