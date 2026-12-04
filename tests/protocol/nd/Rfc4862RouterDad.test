@@ -2,7 +2,7 @@
 
 Duplicate Address Detection of a router.
 
-Checks RFC4862-DAD-1 and LL-1 from
+Checks RFC4862-DAD-1, DAD-12 and LL-1 from
 doc/project/evidence/standard/rfc4862/catalog.md. The English procedure is in
 doc/project/evidence/protocol/nd/checks/autoconfiguration.md#duplicate-address-detection-of-a-router;
 the program steps below map onto its expected observations. The first guard is observation 3,
@@ -47,10 +47,10 @@ Define_ProtocolTestProgram()
                   .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return isRa(p) && (llNsAt < 0 || c.event.time < llNsAt + 1); })
                   .describe("a Router Advertisement of R before its solicitation for its link-local address, or less than 1 s after it (RFC4862-DAD-1)")
                   .within(20.0)))
-        // Expected observation 2: a solicitation of R from the unspecified address for its global address on L1.
-        .meanwhile(atLeastTimes(1, (on("router.eth[0].mac").signal("packetSentToLower")
+        // Expected observation 2: exactly one solicitation of R from the unspecified address for its global address on L1.
+        .meanwhile(exactlyTimes(1, (on("router.eth[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) { const Packet *p = c.event.packet; (void)p; return isNs(p) && srcOf(p).isUnspecified() && nsOf(p)->getTargetAddress() == R_GLOBAL; })
-                  .describe("a Neighbor Solicitation of R from the unspecified address for 2001:db8:1::1 (RFC4862-DAD-1)")
+                  .describe("a Neighbor Solicitation of R from the unspecified address for 2001:db8:1::1 (RFC4862-DAD-1, DAD-12)")
                   .within(20.0))))
         // Expected observation 1: a solicitation of R from the unspecified address for its link-local address.
         .once(on("router.eth[0].mac").signal("packetSentToLower")
@@ -103,7 +103,7 @@ network NdLink
 [General]
 network = NdLink
 sim-time-limit = 22s
-seed-set = 0
+seed-set = 1
 **.ipv6.configurator.networkConfiguratorModule = "configurator"
 *.router.eth[0].address = "0A-00-00-00-00-01"
 *.hostA.eth[0].address = "0A-00-00-00-00-0A"

@@ -287,6 +287,11 @@ class INET_API Ipv6NeighbourDiscovery : public OperationalBase, protected cListe
      */
     virtual void cancelDad(const Ipv6Address& addr, NetworkInterface *ie);
 
+    /**
+     * Returns the running DAD of the given address on the given interface, or nullptr.
+     */
+    DadEntry *findDadEntry(const Ipv6Address& addr, NetworkInterface *ie) const;
+
     /************Address Autoconfiguration Stuff***************************/
     /**
      *  as it is not possbile to explicitly define RFC 2462. ND is the next
