@@ -140,7 +140,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `"linux"`; in a SACK recovery the count of `"rfc"` is the pipe; BD-71, BD-72 and BD-73 join the list and are repaired
   first, each as its own change (F5, F6, F7 below), so that F2 moves only what the count changes; BD-74 waits for a later
   decision; the exact values come to the maintainer before any re-record.
-- [ ] **Step 2a. F5: the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (BD-72).** Preview `c4ebf5cd32`
+- [x] **Step 2a. F5: the SACK option in CLOSE_WAIT, CLOSING and LAST_ACK (BD-72).** Preview `c4ebf5cd32`
   (`preview/f5-f7`): `processSACKOption()` accepts the option in the seven states in which the ACK is processed (RFC 9293
   section 3.10.7.4); three new tests `Rfc9293SackIn{CloseWait,LastAck,Closing}`. In the image of the CI: protocol tests
   421 PASS and the 1 expected FAIL, module tests 386 PASS; the fingerprints and the statistical tests move one run,
@@ -164,7 +164,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   alone does not cure them. So F5 and F7 land first, and F6 lands later with the repair of BD-75 and BD-78 (BD-79 if the
   maintainer decides so). The chain with F6 stays on the branch `keep/f5-f6-f7-chain` (`523224a999`; statistics
   `keep/f5-f6-f7-chain` of the job copy, `7813b3b1`).
-- [ ] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
+- [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
   424 PASS and the 1 expected FAIL, module tests 386 PASS; the fingerprints and the statistical tests move `arptest`
@@ -187,7 +187,17 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   + 36 and 2 + 2 statistical and fingerprint tests); fingerprints 1846 PASS and 1 expected ERROR; the statistical tests
   934 PASS and 11 expected SKIP; the TCP module tests 386 PASS; the TCP protocol tests 425 PASS and the 1 expected FAIL.
   **F7 on F5 (2026-12-04).** With F6 kept back, F7 goes on F5 directly (its code is the same) and records again
-  against the values of F5 (statistics `bfeba268`).
+  against the values of F5 (statistics `bfeba268`). It moves 2 fingerprint runs and 2 statistical tests: `arptest`
+  (the same values as in the chain with F6; timeouts 1 to 0) and `flatnet` (timeouts 2 to 0: the clients `cli[0]` and
+  `cli[1]` lose their last segment with data and FIN, and the probe at 0.98 s and 0.99 s repairs it in place of the
+  timeouts at 2.15 s and 2.16 s; in the chain F6 had removed them first). `nclients` `filetransfer` no longer moves.
+  **The re-record (2026-12-04, "yes").** F7 records the statistics `a7bb2149` on `bfeba268`. **The gates pass** in
+  the image of the CI at the code of the branch: the attribution of F5 and F7 (1 + 3 and 2 + 2 statistical and
+  fingerprint tests); fingerprints 1846 PASS and 1 expected ERROR; the statistical tests 934 PASS and 11 expected SKIP;
+  the TCP module tests 386 PASS; the TCP protocol tests 424 PASS and the 1 expected FAIL; the 306 packetdrill wrappers
+  303 PASS and the 3 expected FAIL. After the rebase onto master `545294c38a` (one change of IEEE 802.11 that moves no
+  baseline) the fingerprints and the statistical tests give the same counts. **Gate B (2026-12-04, "yes"):** F5 and F7
+  land in one pull request; F6 lands later. On the branch: F5 `b729f87240`, F7 `57c4ab5ed9`.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
