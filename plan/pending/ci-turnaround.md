@@ -1538,12 +1538,27 @@ the merge queue, then the merge queue in INET.
   part of step 23, because step 21 makes the map runs short, and then their later start costs less.
   If step 19 is checked by then, its pull request also moves this plan to `plan/done` and changes the
   references to it in `.github/` and `_scripts/github/` (the decision of the user on 2026-12-04).
-- [ ] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
-- [ ] 22. opp_repl: the cheapest run for the static objects of rule R4 (3.22). The user chose it on
-  2026-12-04.
-- [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then inet-gpl. The user
+- [x] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
+  Pushed to `main` and `github_ci` of opp_repl on 2026-12-04 as 71c89d9. A run without a time counts as
+  the median time of the runs. Checked: the opp_repl self tests (186), a new self test that fails with the
+  old code, and 300 seeds on the chart map of 20bfe3ae26 without a selected test: each sample is 17.9 min
+  of run time (about 123 charts), before 99.9 min (median) and 161.5 min at most. It applies after the
+  next full map of each kind (D9).
+- [x] 22. opp_repl: the cheapest run for the static objects of rule R4 (3.22). The user chose it on
+  2026-12-04. Pushed to `main` and `github_ci` of opp_repl on 2026-12-04 as 7f1a14f. The name stays
+  "shortest run", which now means the least time of its tests; a run without a time counts as the median
+  time. Checked: the self tests (187), a new self test that fails with the old code, and the chart map of
+  20bfe3ae26: R4 gives the run of 2 charts of `AutomaticMultipathConfigurationShowcase.anf` with 1 run and
+  2.3 s, before the 4 charts of `Pathloss.anf` with 1555 runs. It applies after the next full map (D9).
+- [x] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then inet-gpl. The user
   chose it on 2026-12-04, and on the same day chose the generic word `#UNSUPPORTED` of the test program
-  in place of an output line in `inet.opp`.
+  in place of an output line in `inet.opp`. Pushed on 2026-12-04: opp_repl 36c9cc4 (`main` and
+  `github_ci`) and inet-gpl 1381fb0 (`master`). The record field is `unsupported` (the reason), and the
+  map keeps it, so the rebuilt record of an update also ends normally. Check V5 compares the reason.
+  Checked: the self tests (189); `inet-one` and `opp_test` on the wrapper of
+  `tcp/linux/tcp_user_timeout_user-timeout-probe` with the changed inet-gpl: FAIL with exit code 2 as
+  before, and opp_repl reads the reason from `test.out` and gives a normal end. It applies with the
+  first protocol map of a group after both pushes; that map is not checked yet.
 - [x] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
   the full run of a group. The user chose it on 2026-12-04, after the measurement of the group of #1589. Checked
   locally: the step `Select the tests` of both workflows for 6 cases (a group: 6 and 3 splits; a pull request without
