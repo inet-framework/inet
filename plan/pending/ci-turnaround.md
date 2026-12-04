@@ -1084,24 +1084,45 @@ Facts (2026-12-04, from the 8 maps of the group of #1579 and from inet-gpl 363e9
   test with its own program also the exit code 0, because a crash also writes no profile.
 - No code of INET runs in these tests, so no change of INET can change their result. Only a change of
   the script, of inet-gpl or of the wrapper can.
+- opp_test reads one word from the output of a test program (`python/omnetpp/test.py` of omnetpp): a
+  line `#SKIPPED` or `#SKIPPED: <reason>` makes the result SKIPPED. opp_test looks for no other word, so
+  other lines are only output. `inet_run_packetdrill` already prints `#SKIPPED` for the skips of
+  `scripts.yaml`.
+- The result words of opp_test are PASS, FAIL, ERROR, EXPECTEDFAIL and SKIPPED. Those of opp_repl are
+  PASS, FAIL, ERROR, SKIP and CANCEL, and its expected results are PASS, FAIL and ERROR. No word says
+  that a run started no simulation.
+- POSIX 1003.3 (the word list of DejaGnu) and LLVM lit have the result UNSUPPORTED: the test needs a
+  feature that the system under test does not have, so the test did not run.
+- The protocol job takes the head of the default branch of inet-gpl (`protocol-tests.yml`).
 
-Design:
+Design (2026-12-04, after the review of the user: a generic word of the test program, not an output
+line in `inet.opp`):
 
-- INET: the protocol kind in `inet.opp` names the output line of a test program that started no
-  simulation: `PACKETDRILL <id>: FAIL (INET_UNSUPPORTED_CONFIG: ...)`.
-- opp_repl: the record of a run with its own program whose output has that line says that the run
-  started no simulation. Such a run ends normally without a profile, so rule 4.3 does not select it.
-  Rule N6 does not select it for a changed NED file either, because the run reads no NED file. Its own
-  files still select it (a changed `.test` file, rule E6), and so do the CI files (H6) and a change of
-  the environment.
-- The 3 tests stay `expected-result: FAIL`, because their feature is not in INET. They do not become
-  SKIP.
-- If inet-gpl changes the verdict line, the line does not match, and rule 4.3 selects the 3 runs again,
-  as now.
-- Order: opp_repl first, because the INET part has no effect without it. The INET commit can go into
-  the pull request of step 20: each group runs all tests, so one pull request saves one group.
+- A test program that decides the result of its test without a simulation prints a line
+  `#UNSUPPORTED: <reason>`, in the form of `#SKIPPED`. The word is the same for all projects, so no
+  project file names an output line of a test program.
+- opp_test does not know the word, so the result does not change. The 3 tests stay
+  `expected-result: FAIL`, because their feature is not in INET. They do not become SKIP, as they
+  would with `#SKIPPED`.
+- opp_repl reads the word from the output of each opp test, not from a project file. The record of
+  such a run says that the run started no simulation. Such a run ends normally without a profile, so
+  rule 4.3 does not select it. Rule N6 does not select it for a changed NED file either, because the
+  run reads no NED file. Its own files still select it (a changed `.test` file, rule E6), and so do the
+  CI files (H6) and a change of the environment.
+- A run with the word and a profile started a simulation, so the word is wrong. Then opp_repl ignores
+  the word, and the usual rules apply.
+- inet-gpl: `inet_run_packetdrill` prints the line for the verdict `INET_UNSUPPORTED_CONFIG`, before its
+  line `PACKETDRILL <id>: FAIL (...)`.
+- INET: no change.
+- Not chosen: a pattern of the output line in `inet.opp` (the first design), because then INET must
+  know the output format of inet-gpl. Not chosen: a general word for a normal end, for example DONE.
+  A program can print it after its simulation crashed, and then the map has a run without records
+  that no change of code selects.
+- If inet-gpl no longer prints the word, rule 4.3 selects the 3 runs again, as now.
+- Order: each part alone changes nothing. opp_repl first, then inet-gpl. Neither part needs a pull
+  request of INET.
 - The change applies with the first protocol map of a group after both parts, because a group installs
-  the head of the opp_repl branch `github_ci`.
+  the head of the opp_repl branch `github_ci` and the head of inet-gpl.
 - Expected: a pull request whose change selects no other protocol test has no protocol test job (2.5
   runner minutes). A pull request that selects no test of any kind is green after its environment
   jobs, about 2.5 min sooner.
@@ -1511,14 +1532,14 @@ the merge queue, then the merge queue in INET.
 - [ ] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
   after the test of the merge queue with #1579. Proposed order: after steps 21, 22 and the opp_repl
   part of step 23, because step 21 makes the map runs short, and then their later start costs less.
-  The pull request also holds the INET commit of step 23 (3.23). If step 19 is checked
-  by then, its pull request also moves this plan to `plan/done` and changes the references to it in
-  `.github/` and `_scripts/github/` (the decision of the user on 2026-12-04).
+  If step 19 is checked by then, its pull request also moves this plan to `plan/done` and changes the
+  references to it in `.github/` and `_scripts/github/` (the decision of the user on 2026-12-04).
 - [ ] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
 - [ ] 22. opp_repl: the cheapest run for the static objects of rule R4 (3.22). The user chose it on
   2026-12-04.
-- [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then `inet.opp` in the
-  pull request of step 20. The user chose it on 2026-12-04.
+- [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then inet-gpl. The user
+  chose it on 2026-12-04, and on the same day chose the generic word `#UNSUPPORTED` of the test program
+  in place of an output line in `inet.opp`.
 - [x] 24. More splits of the protocol and module tests in a group (3.24): 6 protocol splits and 3 module splits in
   the full run of a group. The user chose it on 2026-12-04, after the measurement of the group of #1589. Checked
   locally: the step `Select the tests` of both workflows for 6 cases (a group: 6 and 3 splits; a pull request without
@@ -2039,11 +2060,6 @@ None of these commits changes a protocol, a model or a test.
   `statistical-test-map.yml`, `chart-test-map.yml`. Check: the wait in 4 cases (all required checks
   passed, one failed, the timeout, an event other than `merge_group`); the YAML; the enforcement tests;
   after the landing, the start of the `Records` jobs in the first group.
-- **CT-23-1** (step 23) `build: change: a packetdrill run that starts no simulation is a normal run of
-  the test map`. Purpose: rule 4.3 no longer selects the 3 packetdrill tests that INET cannot run
-  (3.23). Files: `inet.opp`. Check: with the opp_repl of step 23, the record of each of the 3 runs
-  ends normally, and a selection for a change of `src/` without a protocol test gives 0 protocol tests;
-  after the landing, the protocol map of the first group has no run that ended abnormally.
 - **CT-20-3** `plan: change: the plan of the time from a push to green is done`, only if step 19 is
   checked. Files: `plan/pending/ci-turnaround.md` to `plan/done/ci-turnaround.md`, and the references
   to it in `.github/` and `_scripts/github/`.
