@@ -163,7 +163,20 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   tail. The order of F6 is correct, but with it alone four stored runs get more timeouts, and a scratch repair of BD-75
   alone does not cure them. So F5 and F7 land first, and F6 lands later with the repair of BD-75 and BD-78 (BD-79 if the
   maintainer decides so). The chain with F6 stays on the branch `keep/f5-f6-f7-chain` (`523224a999`; statistics
-  `keep/f5-f6-f7-chain` of the job copy, `7813b3b1`).
+  `keep/f5-f6-f7-chain` of the job copy, `7813b3b1`). **F6 with BD-78 and BD-75 (2026-12-04, "yes" to the
+  analysis).** Preview `preview/f6-v2` from `e7ba12ae0d` (F5 and F7) in the worktree `inet-cpp-f6`: F6 `0f18bc916c`;
+  BD-78 `387e8fe9d0` (the proportional quota of PRR in whole segments, as Linux `tcp_cwnd_reduction()` counts packets);
+  BD-75 `c150f080a1` (RFC 8985 section 6.2 steps 2, 3 and 5 for the cumulatively acknowledged segments, and the walk
+  of NextSeg up to snd_max, as Linux `tcp_clean_rtx_queue()` and `tcp_xmit_retransmit_queue()`); two new findings: the
+  bound of the reordering window of RACK is SRTT, not SRTT/8 (`e506b946fb`; RFC 8985 step 4, Linux
+  `tcp_rack_reo_wnd()`), and F6 started a recovery for segments that the same ACK acknowledges (`9b85d4a3c4`; Linux
+  `tcp_time_to_recover()` checks `lost_out`). Each commit has a test that fails before it. Over the 105 stored TCP runs
+  (debug): timeouts base 408, F6 415, + BD-78 408, + BD-75 411, + the bound 412, + the repair of F6 406; bulktransfer
+  `inet__inet`, `_2a` and `_2b` go from 1 to 0, nclients stays 6; one run is above the base, `arptest` 0 to 1, from an
+  older gap (the minRtt of INET has the 1-ms step of the TS clock, so the ACK of a fast retransmission is ambiguous).
+  Protocol tests: the 5 new tests pass, no other change; packetdrill 303 PASS and the 3 expected FAIL, as the base;
+  5 module tests need new expectations. BD-79 changes no count and stays out. The report:
+  `runs/f6-v2/report.md` of `evidence/defect-repairs-follow-up/`; gate A asked with its 8 questions.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
