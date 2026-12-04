@@ -926,6 +926,159 @@ Design:
   image of fw. The variable stays `github` at the landing; an admin removes it when the runners of
   fw with these labels are ready, and the first group on fw is the check.
 
+### 3.20 The map runs of a group after its required checks (step 20)
+
+Facts (2026-12-04, from the groups of #1577 and #1579, both on the runners of GitHub, in
+`/var/tmp/claude-mq-test/`):
+
+- A group starts about 40 jobs at the same time on the 20 runners of the organization. The statistical
+  and chart map workflows (3.10) start with the group: an environment job, then 3 `Records` jobs each.
+  These jobs are not required checks, so the queue does not wait for them, but they hold runners that
+  the required jobs need.
+- In the group of #1579 (all kinds in full), the 6 `Records` jobs, made at 13:46:48, got runners
+  before 4 fingerprint splits that were made at 13:46:43. The fingerprint jobs waited 63 min in total
+  for a runner. The last required job, the coverage split 5 of the fingerprint tests, waited 9.1 min
+  and ran 11.5 min. The longest job of each other kind took 12.7 to 13.3 min. So without the waits,
+  the group needs about 14 min, and not 21.5 min.
+- In the group of #1577 (a change of TCP), the fingerprint jobs waited 52 min in total, and 8.3 min
+  at most. The chart map held 3 runners for 35 to 39 min.
+- The map of a group that failed has no use: `get-test-map.sh` takes the map of a group only when its
+  commit is an ancestor of the base.
+- On fw (step 19), the map jobs take the label `fw-large`, as the required jobs do. The number of
+  these runners is not known here, because the API of the runners needs an admin of the organization.
+
+Design:
+
+- In a run for `merge_group`, the environment job of `statistical-test-map.yml` and of
+  `chart-test-map.yml` waits in a last step until each required check of the group commit has
+  completed. The step reads the required contexts of `master` and the check runs of the commit once a
+  minute. When each required check passed, the `Records` jobs start. When one failed, the run records
+  nothing, because the group does not land.
+- The wait holds one small runner for each of the two workflows (the label `fw` on fw), and not 6
+  large ones. The other events do not wait: the run after the landing job, the scheduled run and a run
+  by hand.
+- The wait stops at the timeout of the checks of the queue (3.8), and the run then records nothing.
+- Expected: the required jobs of a group get the 6 runners, so they wait less. Without any wait, a
+  full group needs about 14 min. The statistical and chart maps start about 14 min later than now. With step 21, the chart map of a small group is ready about 30 min after the
+  start of the group, and not 40 to 60 min after it.
+- Not chosen: the event `workflow_run` after the required workflows of the group. That run gets the
+  context of `master`, so the choice of the runner, the key of the concurrency (3.10) and the checkout
+  of the group commit all change.
+- Not in this step: the jobs `Test map` of the fingerprint tests and of the opp kinds. They already run
+  after the tests of their own workflow.
+
+### 3.21 The random sample of a map update by time (step 21)
+
+Facts (2026-12-04, script `/var/tmp/claude-mq-test/analysis/r4_v5.py`):
+
+- An update of the statistical or chart map also runs a random sample of the tests that the selection
+  does not give (check V5 of opp_repl, `--sample 0.05` in both map workflows). `_add_sample` of
+  opp_repl (`test/test_map/select.py`) counts runs: it takes random tests until their runs reach 5 % of
+  the runs that no selected test has. A test with more runs than the rest of that part can go into the
+  sample as the first test.
+- A chart test runs all simulations that its chart reads. In the chart map of 20bfe3ae26, the 236 chart
+  tests have 4751 runs and 358 min of run time; one run takes 1 to 190 s, and the 4 charts of
+  `ErrorRate.anf` read 2168 runs (47 min).
+- In the group of #1579, the sample took the 6 charts of `fragmentation` (210 runs, 8368 s of run
+  time). Split 0 of the chart map ran 35 min, split 1 ran 5 min and split 2 ran nothing. The chart map
+  was ready at 14:36, 50 min after the start of the group and 28 min after the landing.
+- With the chart map of 20bfe3ae26 and no selected test, 300 random seeds give a sample of 99.9 min of
+  run time (median), 152.6 min (90th percentile) and 161.5 min at most. A sample of 5 % of the time
+  takes 17.9 min. The statistical map (944 runs, 292 min) gives 13.3, 23.2 and 36.1 min by runs, and
+  14.6 min by time.
+- Step 6a of `test-run-outliers.md` (#1589, opp_repl 18b989c) gives each study of `fragmentation` its
+  own `.anf` file, so a chart of `fragmentation` reads 4 to 84 runs. The maps above come from opp_repl
+  cd8a1c0, before that change. The charts of `ErrorRate.anf` and `Pathloss.anf` do not change.
+
+Design:
+
+- opp_repl: `_add_sample` counts the time of the runs (`elapsed` in the map), not their number. It
+  takes random tests until the time of their runs reaches the part *sample* of the time of the runs that
+  no selected test has. It takes no test whose runs need more than the rest of the part, also not as
+  the first test. So a heavy chart never goes into the sample of an update; the next full map runs it.
+- A map without times (older than opp_repl c480256) keeps the count of runs.
+- The text of V5 in `plan/pending/test-selection.md` of opp_repl changes with the code.
+- An update uses the opp_repl of its map (D9), so the change applies after the next full map. The
+  scheduled run writes one, because opp_repl changed.
+- Expected: the sample of a chart update needs about 18 min of run time and not 100 min (median). With
+  the speed of split 0 in the group of #1579 (8368 s of run time in 35 min), that is about 5 min of
+  tests and not about 25 min.
+- Not in this step: the cause of the first update in 3 splits that put all its work in split 0 (step
+  18). It stays open.
+
+### 3.22 The cheapest run for the static objects of rule R4 (step 22)
+
+Facts (2026-12-04, script `/var/tmp/claude-mq-test/analysis/r4_v5.py`):
+
+- When a changed header holds a constructor or a destructor that every run of the map uses (a static
+  object), rule R4 of opp_repl selects one run: `get_shortest_run` (`test/test_map/select.py`) gives
+  the run with the exit code 0, a normal end and the fewest events. The kind then runs each test that
+  holds that run.
+- A chart test holds all simulations that its chart reads. In the chart map of 20bfe3ae26, the run with
+  the fewest events (20) belongs to the 4 charts of `showcases/wireless/pathloss/Pathloss.anf`, which
+  hold 1555 runs and 1577 s of run time. The run with the least time of its tests belongs to 2 charts
+  of `AutomaticMultipathConfigurationShowcase.anf` (TSN), with 1 run and 2 s.
+- In the checks of #1579, the chart map was 17 commits older than the base, and these commits changed
+  TCP headers. So R4 selected the 4 charts of `Pathloss.anf`, which took 2:49 min of the 5 min chart
+  job.
+- In the statistical and fingerprint maps, the run with the fewest events costs 4 s and 2 s, and the
+  cheapest run 1 s. So only the chart kind gains.
+
+Design:
+
+- opp_repl: R4 takes the run whose tests need the least time: the sum of `elapsed` of all runs of all
+  tests that hold the run. Of the runs with the same time, it takes the run with the fewest events. The
+  other conditions of `get_shortest_run` stay: the exit code 0, a normal end, and no own program. A
+  map without times keeps the fewest events.
+- The text of R4 in `plan/pending/test-selection.md` of opp_repl changes with the code.
+- A pull request selects with the opp_repl of its map (D9), so the change applies after the next full
+  map.
+- Expected: a static object in a changed header selects about 2 s of chart run time and not 26 min. So
+  the chart job of such a pull request runs its tests in seconds and not in 2:49 min.
+
+### 3.23 The packetdrill runs that start no simulation (step 23)
+
+Facts (2026-12-04, from the 8 maps of the group of #1579 and from inet-gpl 363e9ea):
+
+- Rule 4.3 of opp_repl selects each run of the map that did not end normally. In the 8 maps, only 3
+  runs did not end normally, all in the protocol map: the wrappers of the packetdrill scripts
+  `tcp/linux/tcp_user_timeout_user-timeout-probe`, `tcp/packetdrill/user_timeout/user-timeout-probe`
+  and `tcp/packetdrill/cubic/cubic-rack-reo-timeout-retrans-failed-incoming-data`. So each pull
+  request with a relevant change runs a protocol job for them. In #1579 that job took 2.5 min: 1.8 min
+  of setup and 10 s for the 3 tests.
+- These 3 are the only packetdrill wrappers with `expected-result: FAIL`. Each of the scripts changes
+  a `tc qdisc` in the middle of the script. `adjust_inet_run` of inet-gpl
+  (`tests/packetdrill/tcp/tcp.py`) blocks such a script, and `run_inet`
+  (`tests/packetdrill/suite.py`) then gives the verdict `INET_UNSUPPORTED_CONFIG` and starts no
+  simulation. The README of inet-gpl says the same. After a simulation, `run_inet` never gives this
+  verdict.
+- So the 3 runs take 0.15 to 0.25 s and write no profile, and `opp_test` ends with the exit code 2 for
+  the failed test. `is_normal_end` of opp_repl (`test/test_map/writer.py`) needs a profile, and for a
+  test with its own program also the exit code 0, because a crash also writes no profile.
+- No code of INET runs in these tests, so no change of INET can change their result. Only a change of
+  the script, of inet-gpl or of the wrapper can.
+
+Design:
+
+- INET: the protocol kind in `inet.opp` names the output line of a test program that started no
+  simulation: `PACKETDRILL <id>: FAIL (INET_UNSUPPORTED_CONFIG: ...)`.
+- opp_repl: the record of a run with its own program whose output has that line says that the run
+  started no simulation. Such a run ends normally without a profile, so rule 4.3 does not select it.
+  Rule N6 does not select it for a changed NED file either, because the run reads no NED file. Its own
+  files still select it (a changed `.test` file, rule E6), and so do the CI files (H6) and a change of
+  the environment.
+- The 3 tests stay `expected-result: FAIL`, because their feature is not in INET. They do not become
+  SKIP.
+- If inet-gpl changes the verdict line, the line does not match, and rule 4.3 selects the 3 runs again,
+  as now.
+- Order: opp_repl first, because the INET part has no effect without it. The INET commit can go into
+  the pull request of step 20: each group runs all tests, so one pull request saves one group.
+- The change applies with the first protocol map of a group after both parts, because a group installs
+  the head of the opp_repl branch `github_ci`.
+- Expected: a pull request whose change selects no other protocol test has no protocol test job (2.5
+  runner minutes). A pull request that selects no test of any kind is green after its environment
+  jobs, about 2.5 min sooner.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1296,6 +1449,19 @@ the merge queue, then the merge queue in INET.
 - [ ] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
   Checked locally: actionlint on all workflows, no job of the 14 workflows keeps a fixed runner,
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
+  The user said on 2026-12-04 that a colleague removes `MERGE_QUEUE_RUNNER` and checks the first group
+  on fw at the weekend of 2026-12-05.
+- [ ] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
+  after the test of the merge queue with #1579. Proposed order: after steps 21, 22 and the opp_repl
+  part of step 23, because step 21 makes the map runs short, and then their later start costs less.
+  The pull request also holds the INET commit of step 23 (3.23). If step 19 is checked
+  by then, its pull request also moves this plan to `plan/done` and changes the references to it in
+  `.github/` and `_scripts/github/` (the decision of the user on 2026-12-04).
+- [ ] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
+- [ ] 22. opp_repl: the cheapest run for the static objects of rule R4 (3.22). The user chose it on
+  2026-12-04.
+- [ ] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then `inet.opp` in the
+  pull request of step 20. The user chose it on 2026-12-04.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -1326,6 +1492,14 @@ from 14:55 to 15:32 (37 min, 312 runner minutes), and its group from 15:33 to th
 (58.4 min). The last job of the group, a coverage split of the fingerprint tests, spent 40.0 min in
 apt on the runner image without a snapshot and 13.1 min in its tests (step 14A). So the time from the
 push to the landing was 96 min.
+
+Measured on 2026-12-04 for #1579 (a log text in 3 handlers that no test runs, the test of the merge
+queue): its checks took 13.2 min, from 12:59 to 13:12. Six kinds selected no test, the protocol kind
+selected 3 (rule 4.3: their map runs did not end normally) and the chart kind 4 (rule R4, 3.22). The
+aggregate jobs of the chart and protocol tests waited 6.5 and 8.4 min for a runner, so without the
+waits the checks were green after about 7 min. The group ran from 13:46 to the landing at 14:07:54
+(21.5 min, 3.20), and the chart map of the group was ready at 14:36 (3.21). The measurements and the
+list of the other savings are in `/var/tmp/claude-mq-test/enhancements.md`.
 
 ## 5. Commits
 
@@ -1775,3 +1949,23 @@ None of these commits changes a protocol, a model or a test.
 - **CT-19-2** `build: change: the jobs of a group run on the self-hosted runners of fw`. Purpose: the
   jobs of the pull requests cannot hold back a landing (3.19). Files: the 14 workflows that a group
   starts. Check: actionlint, and the first group on fw after `MERGE_QUEUE_RUNNER` is removed.
+
+### Step 20
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-20-1** `plan: change: the facts and the design of steps 20 to 23`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-20-2** `build: change: the map runs of a group wait for its required checks`. Purpose: the
+  required jobs of a group get the runners before the map runs (3.20). Files:
+  `statistical-test-map.yml`, `chart-test-map.yml`. Check: the wait in 4 cases (all required checks
+  passed, one failed, the timeout, an event other than `merge_group`); the YAML; the enforcement tests;
+  after the landing, the start of the `Records` jobs in the first group.
+- **CT-23-1** (step 23) `build: change: a packetdrill run that starts no simulation is a normal run of
+  the test map`. Purpose: rule 4.3 no longer selects the 3 packetdrill tests that INET cannot run
+  (3.23). Files: `inet.opp`. Check: with the opp_repl of step 23, the record of each of the 3 runs
+  ends normally, and a selection for a change of `src/` without a protocol test gives 0 protocol tests;
+  after the landing, the protocol map of the first group has no run that ended abnormally.
+- **CT-20-3** `plan: change: the plan of the time from a push to green is done`, only if step 19 is
+  checked. Files: `plan/pending/ci-turnaround.md` to `plan/done/ci-turnaround.md`, and the references
+  to it in `.github/` and `_scripts/github/`.
