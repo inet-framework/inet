@@ -42,6 +42,8 @@ jobs:
       splits: ${{ steps.select.outputs.splits }}
       build: ${{ steps.select.outputs.build }}
       split_used: ${{ steps.select.outputs.split_used }}
+      # the number of splits: 4, and 6 for the full run of a group of the merge queue
+      split_count: ${{ steps.select.outputs.split_count }}
     steps:
       - name: Select the paths of the change
         id: paths
@@ -160,16 +162,21 @@ jobs:
           # One selection for all splits (TR-CI-SELECTION of doc/project/rule/testing.md): the matrix of the test job
           # holds only the splits that hold a selected test, so a small selection takes 1 runner instead of 4. For a
           # group of the merge queue and a run by hand, the jobs run all tests.
-          all='[0, 1, 2, 3]'
+          all='[0, 1, 2, 3]' count=4
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the full run of a group runs in 6 splits, so that its longest job is shorter: the protocol splits took up to 13 min and were the longest jobs of a group
+            # (step 24 of plan/pending/ci-turnaround.md)
+            all='[0, 1, 2, 3, 4, 5]' count=6
+          fi
           if [ "$RELEVANT" != true ]; then
             # the job of split 0 reports, and its steps do not run
-            { echo "splits=[0]"; echo "build=false"; } >> $GITHUB_OUTPUT
+            { echo "splits=[0]"; echo "build=false"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
             exit 0
           fi
           if [ "$USE_MAP" != true ]; then
             # a group of the merge queue, a run by hand, or a pull request without a map or with the label full-tests: all
             # tests
-            { echo "splits=$all"; echo "build=true"; } >> $GITHUB_OUTPUT
+            { echo "splits=$all"; echo "build=true"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -194,7 +201,7 @@ jobs:
           args=(--load $INET_ROOT -p inet --kind protocol --changes HEAD --map $RUNNER_TEMP/test-map --json)
           # the splits by time need the opp_repl of the map to know --split-count, and the map to have run times
           if opp_select_tests --help | grep -q -- '--split-count'; then
-            args+=(--split-count 4)
+            args+=(--split-count $count)
           fi
           opp_select_tests "${args[@]}" > $RUNNER_TEMP/selection.json
           selection='.kinds.protocol'
@@ -217,7 +224,7 @@ jobs:
           else
             # the split by count gives every fourth group of the selected tests to a split, and a group holds at least
             # one test, so a split whose number is not below the number of the selected tests has no test
-            splits=$(jq -nc "[range([$selected, 4] | min)]") build=true
+            splits=$(jq -nc "[range([$selected, $count] | min)]") build=true
           fi
           {
             echo "Selected $selected of $total protocol tests; the map is $(jq -r .map_age $RUNNER_TEMP/selection.json) commits older than the base."
@@ -227,13 +234,13 @@ jobs:
             jq -r "$selection.probe // empty | \"The probe of the CI jobs: \(.)\"" $RUNNER_TEMP/selection.json
             jq -r '.environment[] | "Environment: \(.)"' $RUNNER_TEMP/selection.json
             if [ -n "$used" ]; then
-              echo "The splits by time: $used of 4, with $(jq -c "$selection.splits.weights" $RUNNER_TEMP/selection.json) s of run time in coverage mode."
+              echo "The splits by time: $used of $count, with $(jq -c "$selection.splits.weights" $RUNNER_TEMP/selection.json) s of run time in coverage mode."
             fi
             echo "The jobs run the splits $splits."
           } > $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt
           cat $RUNNER_TEMP/summary.txt >> $GITHUB_STEP_SUMMARY
-          { echo "splits=$splits"; echo "build=$build"; } >> $GITHUB_OUTPUT
+          { echo "splits=$splits"; echo "build=$build"; echo "split_count=$count"; } >> $GITHUB_OUTPUT
 
   protocol-tests:
     needs: environment
@@ -250,8 +257,8 @@ jobs:
         # records what each run uses, for the test map of the group commit (D12 of the opp_repl plan, step 8B of
         # plan/pending/ci-turnaround.md); a pull request and a run by hand run in debug mode
         mode: ${{ fromJSON(github.event_name == 'merge_group' && '["coverage"]' || '["debug"]') }}
-        # the full run in 4 splits, so that the run of a group takes the time of one split (step 4C of
-        # plan/pending/ci-turnaround.md); a pull request starts only the splits that hold a selected test
+        # the full run in 4 splits, 6 in a group (steps 4C and 24 of plan/pending/ci-turnaround.md), so that the run
+        # of a group takes the time of one split; a pull request starts only the splits that hold a selected test
         split: ${{ fromJSON(needs.environment.outputs.splits || '[0]') }}
       fail-fast: false
     env:
@@ -259,6 +266,7 @@ jobs:
       USE_MAP: ${{ github.event_name == 'pull_request' && needs.environment.outputs.map == 'true' }}
       # the number of used splits of the selection, for the splits by time; empty for the split by count
       SPLIT_USED: ${{ needs.environment.outputs.split_used }}
+      SPLIT_COUNT: ${{ needs.environment.outputs.split_count || 4 }}
       # the records of the test map: the full run of a group of the merge queue
       RECORDS: ${{ github.event_name == 'merge_group' }}
     steps:
@@ -339,7 +347,7 @@ jobs:
 
           echo "::group::Running protocol tests"
           # INET's inet.opp gives the suites of tests/protocol and the shared lib; the mode is debug, or coverage for a group
-          args=(--load $INET_ROOT -p inet -m $MODE --split-count 4 --split-index $SPLIT)
+          args=(--load $INET_ROOT -p inet -m $MODE --split-count $SPLIT_COUNT --split-index $SPLIT)
           if [ "$RECORDS" = true ]; then
             args+=(--test-map-records $RUNNER_TEMP/records/test-map-records-$SPLIT)
           fi
@@ -408,6 +416,7 @@ jobs:
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     env:
       OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
+      SPLIT_COUNT: ${{ needs.environment.outputs.split_count || 4 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -439,7 +448,7 @@ jobs:
 
           # a full map needs the records of all splits, and split 0 gives the build tables
           args=()
-          for split in 0 1 2 3; do
+          for split in $(seq 0 $((SPLIT_COUNT - 1))); do
             if [ ! -d $RUNNER_TEMP/records/test-map-records-$split ]; then
               echo "error: no records of split $split" >&2
               exit 1
