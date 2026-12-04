@@ -1533,11 +1533,21 @@ the merge queue, then the merge queue in INET.
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
   The user said on 2026-12-04 that a colleague removes `MERGE_QUEUE_RUNNER` and checks the first group
   on fw at the weekend of 2026-12-05.
-- [ ] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
+- [x] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
   after the test of the merge queue with #1579. Proposed order: after steps 21, 22 and the opp_repl
   part of step 23, because step 21 makes the map runs short, and then their later start costs less.
   If step 19 is checked by then, its pull request also moves this plan to `plan/done` and changes the
   references to it in `.github/` and `_scripts/github/` (the decision of the user on 2026-12-04).
+  Step 19 is not checked yet, so the plan stays in `plan/pending`. The wait is the script
+  `_scripts/github/wait-for-required-checks.sh`. Found during the work: a required context can also be
+  a commit status (the push check posts the contexts as statuses on master), so the script also reads
+  the statuses; the job then needs `checks: read` and `statuses: read`. When the rules or the check runs
+  cannot be read (5 times in a row), the run does not wait, so it records as before. Checked locally:
+  actionlint on all workflows; the 623 enforcement tests; the script against a group that passed (4d21b5cb26, exit 0), a group
+  that was cancelled (5d35cdbb7f, exit 1 with the 4 failed aggregate checks), a commit of a trivial
+  push with statuses only (2ed2b76024, exit 0), a commit without checks (the timeout, exit 2), an
+  unknown commit and an unknown repository (no wait, exit 0); and the step of both workflows in a fresh
+  workspace for the first two commits (no output, and `run=skip`).
 - [x] 21. opp_repl: the random sample of a map update by time (3.21). The user chose it on 2026-12-04.
   Pushed to `main` and `github_ci` of opp_repl on 2026-12-04 as 71c89d9. A run without a time counts as
   the median time of the runs. Checked: the opp_repl self tests (186), a new self test that fails with the
@@ -2076,7 +2086,7 @@ None of these commits changes a protocol, a model or a test.
   `plan/pending/ci-turnaround.md`.
 - **CT-20-2** `build: change: the map runs of a group wait for its required checks`. Purpose: the
   required jobs of a group get the runners before the map runs (3.20). Files:
-  `statistical-test-map.yml`, `chart-test-map.yml`. Check: the wait in 4 cases (all required checks
+  `statistical-test-map.yml`, `chart-test-map.yml`, `_scripts/github/wait-for-required-checks.sh`. Check: the wait in 4 cases (all required checks
   passed, one failed, the timeout, an event other than `merge_group`); the YAML; the enforcement tests;
   after the landing, the start of the `Records` jobs in the first group.
 - **CT-20-3** `plan: change: the plan of the time from a push to green is done`, only if step 19 is
