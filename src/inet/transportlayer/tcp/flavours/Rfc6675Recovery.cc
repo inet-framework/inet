@@ -180,6 +180,9 @@ void Rfc6675Recovery::stepC()
 void Rfc6675Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
 {
     ASSERT(state->lossRecovery);
+    // RACK marks the losses that the cumulative ACK shows before PRR and step (C) use
+    // the scoreboard (BD-75)
+    rackDetectAfterCumulativeAck();
     //"
     // Once a TCP is in the loss recovery phase, the following procedure
     // MUST be used for each arriving ACK:
@@ -755,6 +758,72 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
     return lostBytes;
 }
 
+void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSeq)
+{
+    // RFC 8985 section 6.2 step 2: "for each Segment newly acknowledged, cumulatively
+    // or selectively, in ascending order of Segment.xmit_ts" update RACK.rtt, and
+    // RACK.xmit_ts and RACK.end_seq for the most recently sent one.
+    // rackDetectAndMarkLost() takes the selectively acknowledged ones; these are the
+    // cumulatively acknowledged ones, as Linux tcp_clean_rtx_queue() calls
+    // tcp_rack_advance() for each fully acknowledged segment that no SACK tagged before
+    // (TCPCB_SACKED_ACKED, which the RTO keeps: everSacked). Without them a partial ACK
+    // without SACK blocks advanced nothing, and a lost tail behind it waited for the
+    // retransmission timeout (BD-75).
+    if (state->lossDetectionMode != 1 || !state->sack_enabled)
+        return;
+    auto rexmitQueue = conn->getRexmitQueue();
+    if (rexmitQueue == nullptr)
+        return;
+    for (const auto& region : rexmitQueue->rexmitQueue) {
+        if (!seqLE(region.endSeqNum, toSeq))
+            break; // a part of a segment is not acknowledged (Linux tcp_tso_acked())
+        if (seqLess(region.beginSeqNum, fromSeq) || region.everSacked)
+            continue;
+        bool retransmitted = region.transmitCount > 1;
+        // Linux tcp_skb_spurious_retrans(): the ACK echoes a timestamp older than the
+        // last transmission, so it acknowledges an earlier one (RFC 8985 step 2, first
+        // condition)
+        if (retransmitted && state->ts_enabled && state->lastRcvdTSecr != 0
+            && seqLess(state->lastRcvdTSecr, TcpConnection::convertSimtimeToTS(region.lastSentTime)))
+            continue;
+        // Linux tcp_rack_advance(): a retransmission acknowledged in less than the
+        // minimum RTT is ambiguous (RFC 8985 step 2, second condition)
+        simtime_t xmit = region.lastSentTime;
+        simtime_t rtt = simTime() - xmit;
+        if (retransmitted && state->minRtt > 0 && rtt < state->minRtt)
+            continue;
+        // RACK.rtt takes the RTT of the last segment processed, in the order of Linux
+        // 7.1.3: tcp_ack() tags the SACKed segments (tcp_sacktag_write_queue(), here
+        // rackDetectAndMarkLost() at the SACK option) before tcp_clean_rtx_queue() takes
+        // the cumulatively acknowledged ones in sequence order. RFC 8985 step 2 takes the
+        // segments in ascending order of Segment.xmit_ts, so its RACK.rtt is that of the
+        // most recently sent one. The two differ when the segment processed last was sent
+        // before another segment of this ACK, for example a segment whose ACK the receiver
+        // delayed: then RACK.rtt is longer here, and RACK waits longer before it marks.
+        state->rackRtt = rtt;
+        rackAdvancedByCumulativeAck = true;
+        if (xmit > state->rackXmitTime
+            || (xmit == state->rackXmitTime && seqGreater(region.endSeqNum, state->rackEndSeq)))
+        {
+            state->rackXmitTime = xmit;
+            state->rackEndSeq = region.endSeqNum;
+        }
+    }
+}
+
+void Rfc6675Recovery::rackDetectAfterCumulativeAck()
+{
+    // Linux runs tcp_rack_mark_lost() in tcp_fastretrans_alert(), after
+    // tcp_clean_rtx_queue() and before tcp_cong_control() and the sending, when the ACK
+    // advanced the reference (tp->rack.advanced): RFC 8985 section 6.2 step 5 after
+    // step 2 for the cumulatively acknowledged segments. The detection of the SACK
+    // option ran before SND.UNA moved, so a loss that it marked stays marked.
+    if (!rackAdvancedByCumulativeAck)
+        return;
+    rackAdvancedByCumulativeAck = false;
+    rackDetectAndMarkLost(false);
+}
+
 uint32_t Rfc6675Recovery::prrNewlyDelivered() const
 {
     // bytes newly cumulatively-acked + selectively-acked by the ACK being processed
@@ -1014,6 +1083,8 @@ bool Rfc6675Recovery::isRecoveryBlockedAfterRto()
 
 void Rfc6675Recovery::segmentsAcked(uint32_t fromSeq, uint32_t toSeq)
 {
+    rackAdvanceOnCumulativeAck(fromSeq, toSeq);
+
     // F-RTO (RFC 5682 sec 3.1 step 3.b, cumulative side): the scoreboard for
     // [fromSeq, toSeq) is still intact here. If any part of the newly
     // cumulatively-acked range was transmitted exactly once -- i.e. is NOT one of
@@ -1044,13 +1115,24 @@ void Rfc6675Recovery::segmentsAcked(uint32_t fromSeq, uint32_t toSeq)
     // retransmits. The SACK blocks of this ACK do not count: the receiver can SACK
     // later data and acknowledge this segment in one ACK (RFC 8985 step 3 takes the
     // newly acknowledged segments in ascending order, Linux compares with prior_fack).
+    // The segment is the lowest cumulatively acknowledged one that was neither
+    // retransmitted nor SACKed (Linux tcp_clean_rtx_queue(): reord), also when a
+    // retransmitted segment lies below it: a hole that the retransmission filled does not
+    // hide a never-retransmitted segment above it that arrived late. RACK reads this
+    // reordering in its window at this ACK (BD-75).
     if (state->sack_enabled && seqLess(fromSeq, state->priorFack)) {
         auto rq = conn->getRexmitQueue();
-        if (rq != nullptr && rq->getQueueLength() > 0
-            && seqLE(rq->getBufferStartSeq(), fromSeq) && seqLess(fromSeq, rq->getBufferEndSeq())
-            && rq->getRegion(fromSeq).transmitCount <= 1)
-        {
-            checkSackReordering(fromSeq);
+        if (rq != nullptr && rq->getQueueLength() > 0) {
+            for (const auto& region : rq->rexmitQueue) {
+                if (!seqLE(region.endSeqNum, toSeq) || !seqLess(region.beginSeqNum, state->priorFack))
+                    break;
+                if (seqLess(region.beginSeqNum, fromSeq))
+                    continue;
+                if (region.transmitCount <= 1 && !region.everSacked) {
+                    checkSackReordering(region.beginSeqNum);
+                    break;
+                }
+            }
         }
     }
 
@@ -1244,9 +1326,13 @@ bool Rfc6675Recovery::nextSeg(uint32_t& seqNum)
     // highest retransmission whose rexmitted flag RACK just cleared (its first
     // retransmit died).
     // Rule (1.a)'s "S2 greater than HighRxt" would hide it forever.
+    // Nor has the walk the bound of rule (1.b), the highest SACKed octet: RACK marks by
+    // the time of the most recently delivered segment, which can be a retransmission
+    // that a cumulative ACK acknowledged, so a lost tail can lie above every SACK block,
+    // and Linux retransmits it as any other LOST segment (BD-75).
     if (state->lossDetectionMode == 1) {
         for (const auto& region : conn->getRexmitQueue()->rexmitQueue) {
-            if (!seqLess(region.beginSeqNum, highestSackedSeqNum))
+            if (!seqLess(region.beginSeqNum, state->snd_max))
                 break;
             if (!region.sacked && region.lost && !region.rexmitted) {
                 seqNum = region.beginSeqNum;
