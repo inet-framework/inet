@@ -72,6 +72,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     cMessage *inactivityTimer = nullptr;
     cMessage *dataLifetimeTimer = nullptr;
     cMessage *addbaResponseTimer = nullptr;
+    int64_t basicBlockAckReqRetryLimit = 0;
     struct OwnedAction {
         MacAddress peer;
         Tid tid = -1;
@@ -157,6 +158,17 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
             TxopProcedure *txop, InProgressFrames *frames, simtime_t completionTime);
     std::pair<simtime_t, simtime_t> estimateSingleProtectionExchange(Packet *candidate, TxopProcedure *txop,
             OriginatorBlockAckAgreement *agreement);
+    simtime_t reserveBasicDataContinuation(const FrameSequenceContext *context, Packet *candidate,
+            const MacAddress& peer, Tid tid, simtime_t budget, simtime_t start, Packet *precedingData);
+    void commitPostBarData(const FrameSequenceContext *context, const Ptr<const Ieee80211BasicBlockAck>& response);
+    simtime_t computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data);
+    std::unique_ptr<PreparedQosData> prepareBasicSizedData(queueing::IPacketQueue *queue, bool allowAggregation,
+            const Ptr<const Ieee80211DataHeader>& header, const std::function<bool(b)>& fits,
+            const std::function<bool(Packet *)>& eligible);
+    void prepareBasicOpeningData(const FrameSequenceContext *context);
+    Packet *commitBasicOpeningData(const FrameSequenceContext *context, bool receivedCts);
+    simtime_t leaveBasicFeedbackAirtime(const FrameSequenceContext *context, Packet *candidate,
+            simtime_t budget, simtime_t minimumDataAirtime, simtime_t completion, Packet *precedingData);
     static simtime_t computeMultipleProtectionDuration(simtime_t limit, simtime_t remaining,
             simtime_t reservation, simtime_t ppduDuration, simtime_t exchangeDuration, bool reservationEstablished);
     simtime_t estimateZeroLimitExchange(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
@@ -176,6 +188,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     bool hasObsoleteActionInFlight(MacAddress peer, Tid tid, bool originator) const;
     void updateAgreementProcedures();
     void advanceOriginatorWindows();
+    void prunePendingBasicBarRetries();
     void completeTransfers();
     void updateContention();
     void scheduleAddbaResponseTimer();

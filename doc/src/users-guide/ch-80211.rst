@@ -772,6 +772,18 @@ Single protection reserves only the current Compressed exchange. A later BAR can
    **.wlan[*].mac.hcf.isBlockAckSupported = true
    **.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 10
 
+Custom MAC policies can opt into airtime-bounded Basic Block Ack exchanges.
+An aggregation policy can implement ``ISizedMsduAggregationPolicy`` to select
+an aggregate prefix using the fit predicate for the complete MPDU. An ACK
+policy can implement ``IBasicBlockAckDataPreview`` to check a candidate and
+forecast its feedback. A subclass of the built-in policy uses its original
+packet-based eligibility method on each prepared aggregate. It can opt into
+length-only checks by overriding ``supportsBlockAckPolicyLengthPreview()``
+when its length and packet checks always agree. A QoS data service can implement
+``IBasicBlockAckDataPreparation`` to prepare a sized MPDU, preview its first
+fragment, and commit its queued sources only after admission. HCF skips
+these optional optimizations when the corresponding capability is absent.
+
 .. _ug:sec:80211:rate:
 
 Bit rates and rate control

@@ -30,9 +30,22 @@ class INET_API IOriginatorQoSAckPolicy
     // Predict the request at DATA completion in the active TXOP, without changing state.
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterData(InProgressFrames *inProgressFrames,
             const TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const = 0;
-
     virtual simtime_t getAckTimeout(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader) const = 0;
     virtual simtime_t getBlockAckTimeout(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& blockAckReq) const = 0;
+};
+
+// Optional ACK policy for sizing Basic DATA and reserving feedback before extraction.
+class INET_API IBasicBlockAckDataPreview
+{
+  public:
+    virtual ~IBasicBlockAckDataPreview() = default;
+
+    // True when the length check on the first source header agrees with the
+    // packet eligibility method for every aggregate formed from that source.
+    virtual bool supportsBlockAckPolicyLengthPreview() const = 0;
+    virtual bool isBlockAckPolicyEligibleFrame(b length, const Ptr<const Ieee80211DataHeader>& header) const = 0;
+    virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersForPreview(InProgressFrames *frames,
+            IOriginatorBlockAckAgreementHandler *agreements, Packet *candidate, Packet *precedingData, simtime_t completion) const = 0;
 };
 
 } // namespace ieee80211
