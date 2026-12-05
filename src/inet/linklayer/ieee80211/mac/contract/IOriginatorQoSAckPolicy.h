@@ -48,6 +48,20 @@ class INET_API IBasicBlockAckDataPreview
             IOriginatorBlockAckAgreementHandler *agreements, Packet *candidate, Packet *precedingData, simtime_t completion) const = 0;
 };
 
+// Optional forecast for ACK policies that plan Basic feedback within a reserved burst.
+class INET_API IBasicBlockAckReqForecast
+{
+  public:
+    virtual ~IBasicBlockAckReqForecast() = default;
+
+    virtual int getBlockAckReqThreshold() const = 0;
+
+    // DATA earlier in the reservation is still pending when HCF forecasts an entire burst.
+    virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterBurst(InProgressFrames *frames,
+            IOriginatorBlockAckAgreementHandler *agreements, Packet *lastData, simtime_t dataEnd,
+            const std::vector<Packet *>& precedingData) const = 0;
+};
+
 } // namespace ieee80211
 } // namespace inet
 

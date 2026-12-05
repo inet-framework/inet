@@ -88,6 +88,28 @@ bool FrameSequenceContext::isFragmentContinuation(const Packet *candidate, int n
         data && isNextFragment(data->getFrameToTransmit(), candidate);
 }
 
+bool FrameSequenceContext::usesZeroLimitBasicProtection(const Ptr<const Ieee80211DataHeader>& data) const
+{
+    return qosContext->blockAckVariant == BlockAckVariant::BASIC &&
+        qosContext->txopProcedure->getLimit() == 0 &&
+        qosContext->txopProcedure->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION &&
+        data && data->getType() == ST_DATA_WITH_QOS && data->getAckPolicy() == BLOCK_ACK &&
+        !data->getReceiverAddress().isMulticast();
+}
+
+bool FrameSequenceContext::isProtectedBasicFragmentContinuation(const Packet *candidate, int numCompletedSteps) const
+{
+    if (qosContext->zeroLimitBasicReservationEnd <= simTime() || numCompletedSteps < 3 ||
+        !candidate || !inProgressFrames->containsFrame(candidate))
+        return false;
+    auto previous = dynamic_cast<ITransmitStep *>(getStep(numCompletedSteps - 1));
+    if (!previous || previous->getCompletion() != IFrameSequenceStep::Completion::ACCEPTED)
+        return false;
+    auto frame = previous->getFrameToTransmit();
+    auto data = dynamicPtrCast<const Ieee80211DataHeader>(frame->peekAtFront<Ieee80211MacHeader>());
+    return usesZeroLimitBasicProtection(data) && data->getDurationField() > 0 && isNextFragment(frame, candidate);
+}
+
 simtime_t FrameSequenceContext::getIfs() const
 {
     return getNumSteps() == 0 ? 0 : modeSet->getSifsTime(); // TODO pifs
