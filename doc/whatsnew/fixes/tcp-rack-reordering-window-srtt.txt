@@ -1,0 +1,3 @@
+The reordering window of RACK is bounded by SRTT, not by an eighth of it
+
+RACK waits a reordering window before it marks a segment lost when reordering was seen or fewer than DupThresh segments are SACKed outside a recovery. RFC 8985 sets the window to min(RACK.min_RTT / 4, SRTT), and Linux to min(min_rtt / 4, tp->srtt_us >> 3), where srtt_us holds eight times the smoothed RTT. INET bounded it by SRTT / 8, so on a path whose smoothed RTT is below twice its minimum RTT the window was smaller than it should be, down to half of it, and a segment that arrived a little late was retransmitted. Now the bound is SRTT. Simulations with SACK connections that see reordering or lose segments change.

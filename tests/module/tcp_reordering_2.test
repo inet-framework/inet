@@ -66,4 +66,4 @@ include ../../lib/tcp-legacy.ini
 %not-contains: stdout
 reordering degree updated
 %contains: stdout
-[1.008] tcpdump finished, A:10 B:5 segments
+[1.009] tcpdump finished, A:10 B:5 segments

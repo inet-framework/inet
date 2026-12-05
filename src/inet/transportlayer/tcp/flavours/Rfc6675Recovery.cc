@@ -653,7 +653,7 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
         return 0;
 
     // (2) reordering window (Linux tcp_rack_reo_wnd): the default is a min_rtt/4
-    // settling delay (capped at srtt/8) to tolerate mild reordering. Only when
+    // settling delay (capped at SRTT) to tolerate mild reordering. Only when
     // reordering has NEVER been observed on the connection may RACK be aggressive
     // (reo_wnd = 0) -- and then only during recovery, or once DupThresh-worth of
     // segments are already SACKed (the classic dupthresh entry point). The
@@ -677,8 +677,11 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
         // time SACKs arrive -- approximate that with this ACK's own RACK RTT.
         simtime_t minRtt = state->minRtt > 0 ? state->minRtt : state->rackRtt;
         reoWnd = minRtt / 4;
-        if (state->srtt > 0 && state->srtt / 8 < reoWnd)
-            reoWnd = state->srtt / 8;
+        // RFC 8985 section 6.2 step 4: min(RACK.reo_wnd_mult * RACK.min_RTT / 4, SRTT).
+        // Linux tcp_rack_reo_wnd() writes the bound as tp->srtt_us >> 3, because srtt_us
+        // holds 8 * SRTT (tcp_rtt_estimator()); the bound is SRTT, not SRTT / 8.
+        if (state->srtt > 0 && state->srtt < reoWnd)
+            reoWnd = state->srtt;
     }
 
     // (3) mark as lost any earlier-sent, still-unacked segment for which at least
