@@ -23,6 +23,10 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     TcpClassicAlgorithmBaseStateVariables *state = nullptr;
     TcpConnection *conn = nullptr;
 
+    // a segment that only the cumulative ACK in hand acknowledges advanced the reference
+    // of RACK (Linux tp->rack.advanced), so the detection runs again after SND.UNA moved
+    bool rackAdvancedByCumulativeAck = false;
+
     virtual void stepA();
     virtual void stepB();
     virtual void stepC();
@@ -61,6 +65,20 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
      * once RACK.rtt + reo_wnd has elapsed. Returns the number of newly lost bytes.
      */
     virtual uint32_t rackDetectAndMarkLost(bool fromReoTimer = false);
+
+    /**
+     * RFC 8985 section 6.2 step 2 for the segments in [fromSeq, toSeq) that the
+     * cumulative ACK acknowledges and that no SACK acknowledged before (Linux
+     * tcp_clean_rtx_queue() -> tcp_rack_advance()). Called while the scoreboard of the
+     * range is intact.
+     */
+    virtual void rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSeq);
+
+    /**
+     * RFC 8985 section 6.2 step 5 after SND.UNA moved, when the cumulative ACK advanced
+     * the reference of RACK (Linux tcp_fastretrans_alert() -> tcp_rack_mark_lost()).
+     */
+    virtual void rackDetectAfterCumulativeAck();
 
     /**
      * Linux tcp_check_sack_reordering(): reordering is proven when data at lowSeq

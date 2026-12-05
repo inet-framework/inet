@@ -2,16 +2,20 @@
 Tests that an ACK below SND.UNA takes part in the SACK recovery when its SACK
 blocks report new data. RFC 6675 section 2 counts such an ACK as a duplicate
 ACK, and Linux processes it (the old_ack path of tcp_ack()). A sends 10
-segments at t=1, and the tester drops segments 1 and 5. The five ACKs of B
-that SACK 5001:10001 arrive 5 ms late, after the ACK of the retransmission of
-segment 1 (ack 4001), whose SACK option the tester removes. Only the late ACKs
-report the SACKed data. At these ACKs, RACK marks 4001:5001 lost, and A
-retransmits it at once and sends new data, as PRR allows. Before the repair,
-A ignored the late ACKs and retransmitted 4001:5001 at the RTO, at t=2.009.
-Timestamps are off, as in the packetdrill script
-prr-ss-ack-below-snd_una-cubic: with timestamps, PAWS drops the late ACKs
-(RFC 7323 section 5.3). TLP is off, so that without the repair only the RTO
-sends the retransmission.
+segments at t=1, and the tester drops segments 1 and 5. The tester drops the
+four ACKs of B that SACK 5001:9001, and the ACK that SACKs 5001:10001 arrives
+5 ms late, after the ACK of the retransmission of segment 1 (ack 4001), whose
+SACK option the tester removes. Only the late ACK reports the SACKed data.
+At the ACK 4001, RACK takes the retransmission of segment 1 as its reference
+(RFC 8985 section 6.2 step 2 for a cumulatively acknowledged segment, as
+Linux tcp_clean_rtx_queue() calls tcp_rack_advance()) and marks 4001:10001
+lost, and PRR sends 4001:5001 and 5001:6001 again. At the late ACK, the
+SACKed 5001:10001 is delivered data, and A sends new data at once, as PRR
+allows, and none of the SACKed segments again. The packetdrill script
+prr-ss-ack-below-snd_una-cubic of inet-gpl checks the same on Linux. Without
+the processing of the late ACK, A sends the new data only after the ACK
+10001, at t=1.013. Timestamps are off, as in that script: with timestamps,
+PAWS drops the late ACK (RFC 7323 section 5.3). TLP is off.
 
 %inifile: omnetpp.ini
 [General]
@@ -26,7 +30,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="A3 delete; A7 delete; B5 delay 0.005; B6 delay 0.005; B7 delay 0.005; B8 delay 0.005; B9 delay 0.005; B10 strip 5; B11 strip 5; B12 strip 5"  # drop segments 1 and 5; the SACK of 5001:10001 comes late, and the ACKs after it lose their SACK option
+*.tcptester.script="A3 delete; A7 delete; B5 delete; B6 delete; B7 delete; B8 delete; B9 delay 0.005; B10 strip 5"  # drop segments 1 and 5; of the ACKs that SACK 5001:10001 only the last comes, late, and the ACK of the retransmission loses its SACK option
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -55,14 +59,24 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tlpEnabled = false
 *.*_tcp.timestampSupport = false
 
-%# the late ACKs: below SND.UNA (4001), with the first report of 5001:10001...
+%# the ACK of the retransmission of segment 1, without its SACK option...
 %contains: stdout
 [1.007 B010] A.1000 < B.2000: A ack 4001 win 61535   Option(s): NOP NOP# removing options
+
+%# ...at which RACK marks 4001:10001 lost from that retransmission, and PRR sends two segments again
+%contains: stdout
+RACK: marked 6000 bytes lost by time (RACK.rtt=0.004)
+%contains: stdout
+[1.009 A014] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 65535
+%contains: stdout
+[1.009 A015] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 65535
+
+%# the late ACK: below SND.UNA (4001), with the first report of 5001:10001...
 %contains: stdout
 [1.008 B010] A.1000 < B.2000: A ack 1 win 65535   Option(s): NOP NOP SACK[5001,10001)[1001,4001)# introducing copy
 
-%# ...start the retransmission of 4001:5001 and new data at once
+%# ...sends new data at once, and none of the SACKed segments again
 %contains: stdout
-[1.010 A014] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 65535
-%contains: stdout
-[1.010 A015] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 65535
+[1.010 A016] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 65535
+%not-contains-regex: stdout
+A0(1[3-9]|2[0-9])\] A\.1000 > B\.2000: A [6-9]001:
