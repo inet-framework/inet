@@ -23,6 +23,10 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     TcpClassicAlgorithmBaseStateVariables *state = nullptr;
     TcpConnection *conn = nullptr;
 
+    // RACK marked a loss while it processed the SACK option of the ACK in hand, so that
+    // startRecoveryOnLoss() or receivedDuplicateAck() starts the recovery in that ACK
+    bool rackLossMarkedByAck = false;
+
     // a segment that only the cumulative ACK in hand acknowledges advanced the reference
     // of RACK (Linux tp->rack.advanced), so the detection runs again after SND.UNA moved
     bool rackAdvancedByCumulativeAck = false;
@@ -119,6 +123,7 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
 
     virtual void onRexmitTimeout() override;
     virtual void reoTimeout() override;
+    virtual bool startRecoveryOnLoss() override;
     virtual void segmentsAcked(uint32_t fromSeq, uint32_t toSeq) override;
     virtual void dataSent(uint32_t fromSeq) override;
     virtual void segmentRetransmitted(uint32_t fromSeq, uint32_t toSeq) override;

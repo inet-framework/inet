@@ -1,0 +1,87 @@
+%description:
+
+RFC 8985 and Linux tcp_time_to_recover() -- a segment that RACK marks lost while TCP processes the
+SACK option of an ACK, and that the same ACK acknowledges cumulatively, starts no loss recovery.
+
+RACK marks segments lost while TCP processes the SACK option, before the cumulative ACK of the same
+ACK advances SND.UNA, so it can mark a segment that this ACK acknowledges. Linux runs its detection
+after tcp_clean_rtx_queue(), and tcp_time_to_recover() starts the recovery only when a segment stays
+marked lost (tp->lost_out != 0); the reordering timer of INET asks the same
+(processRackReoTimeout()). The start of the recovery at an ACK of new data (BD-71) must ask it too: a
+start by the mark alone started a recovery at such an ACK, reduced the window and retransmitted the
+next segment before the reordering window of RACK had passed (found by the preview of that start).
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps) sends 1000 bytes at
+0.2 s and 2000 bytes at 0.3 s over a link with a round trip of 20 ms; host B delays its ACKs. The
+relay removes the second segment once. Host B holds the ACK of the first segment; the third segment
+arrives out of order, and host B answers at once with an ACK that acknowledges the first segment and
+SACKs the third. At that ACK RACK marks the first segment lost, as it was sent 100 ms before the SACKed
+one, but the ACK acknowledges it. The second segment was sent with the third, so it is not marked
+lost there. The cumulatively acknowledged first segment then sets RACK.rtt to its own round trip,
+120 ms, as Linux tcp_clean_rtx_queue() -> tcp_rack_advance() does after the SACK processing (RFC
+8985 step 2 takes the segments in ascending order of their send times, and would keep the 20 ms of
+the third segment), so the reordering timer of RACK marks the second segment lost about 100 ms later.
+
+Observation: host A does not send the second segment again at that ACK, nor within 50 ms after it; it
+sends it again when the reordering timer marks it lost. The last step requires that all 3000 bytes
+are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675RecoveryNotForAcknowledgedSegment")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .assertPacket("tcp.headerLength > 20B")
+                  .describe("the ACK of the first segment with the SACK block of the third")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .describe("the second segment sent again at that ACK, or before RACK marks it lost")
+                  .within(0.05)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the retransmission of the second segment, when the reordering timer of RACK marks it lost")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 3000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc6675RecoveryNotForAcknowledgedSegment compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1000;0.3 2000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675RecoveryNotForAcknowledgedSegment: PASS

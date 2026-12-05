@@ -342,7 +342,12 @@ void Rfc6675Recovery::receivedDuplicateAck()
             // RFC 6675 section 5 step (2): HighACK is the highest byte that is cumulatively
             // acknowledged, so HighACK + 1 is SND.UNA. SND.UNA + 1 is a byte of the next segment
             // when the segment at SND.UNA is 1 byte long, and RACK marks a segment as a whole.
-            if (isLost(state->snd_una))
+            // With RACK, a segment that RACK marked lost at this ACK starts the recovery
+            // too, also when it is not at SND.UNA (Linux tcp_time_to_recover(): any
+            // lost_out), so that step (3) sends no new data before the recovery (BD-71).
+            bool rackMarked = state->lossDetectionMode == 1 && rackLossMarkedByAck;
+            rackLossMarkedByAck = false;
+            if (isLost(state->snd_una) || rackMarked)
                 step4();
             else {
                 //"
@@ -743,13 +748,19 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
     // yet (Linux ICSK_TIME_REO_TIMEOUT): dupacks stop arriving once the receiver has
     // ACKed everything it got, so without this timer a deadline maturing between ACKs
     // -- e.g. on a tail flight -- would only ever be noticed by the much later RTO.
-    // When the ACK path itself marks segments lost, arm at ZERO delay instead: the
-    // marking happens during SACK processing, BEFORE the cumulative ACK advances
-    // snd_una, so recovery entry must be deferred past the current event (Linux runs
-    // tcp_fastretrans_alert after tcp_clean_rtx_queue for the same reason). The
-    // timer handler re-runs detection and acts on the standing lost marks. From the
+    // The marking of the ACK path happens during SACK processing, BEFORE the
+    // cumulative ACK advances snd_una, so the recovery must not start here (Linux runs
+    // tcp_fastretrans_alert after tcp_clean_rtx_queue for the same reason). The ACK
+    // starts it later in its own processing, after snd_una advanced and before any new
+    // data goes out: an ACK of new data in startRecoveryOnLoss(), a duplicate ACK in
+    // receivedDuplicateAck() (BD-71). An ACK that neither of them sees, such as a data
+    // segment of the peer at SND.UNA, still needs the timer, so the ACK path arms it at
+    // ZERO delay: the timer handler re-runs detection and acts on the standing lost
+    // marks, and when the ACK has started the recovery already, it only re-arms the
+    // timer for the next deadline and runs step (C), which PRR has bounded. From the
     // timer handler itself the caller acts directly, so only the not-yet-matured
     // deadline (if any) is re-armed there.
+    rackLossMarkedByAck = lostBytes > 0 && !fromReoTimer;
     simtime_t armDelay = minRemaining != SIMTIME_MAX ? minRemaining : simtime_t(-1);
     if (lostBytes > 0 && !fromReoTimer)
         armDelay = SIMTIME_ZERO;
@@ -821,7 +832,9 @@ void Rfc6675Recovery::rackDetectAfterCumulativeAck()
     if (!rackAdvancedByCumulativeAck)
         return;
     rackAdvancedByCumulativeAck = false;
+    bool markedBySackOption = rackLossMarkedByAck;
     rackDetectAndMarkLost(false);
+    rackLossMarkedByAck = rackLossMarkedByAck || markedBySackOption;
 }
 
 uint32_t Rfc6675Recovery::prrNewlyDelivered() const
@@ -1063,6 +1076,7 @@ void Rfc6675Recovery::checkSackReordering(uint32_t lowSeq)
 
 void Rfc6675Recovery::reoTimeout()
 {
+    rackLossMarkedByAck = false;
     // RACK marked further bytes lost while no ACK was arriving. If we are not yet
     // recovering, this is the fast-retransmit trigger RACK exists to provide;
     // otherwise just push out whatever the scoreboard now says is missing.
@@ -1072,6 +1086,39 @@ void Rfc6675Recovery::reoTimeout()
     }
     else
         stepC();
+}
+
+bool Rfc6675Recovery::startRecoveryOnLoss()
+{
+    // BD-71: an ACK of new data that shows a loss starts the recovery in its own
+    // processing, after SND.UNA advanced and before the window grows and new data goes
+    // out, as Linux tcp_ack() calls tcp_fastretrans_alert() (tcp_time_to_recover():
+    // a segment is marked lost) before tcp_cong_control() and the sending. RFC 6675
+    // section 2 counts such an ACK as a duplicate ACK when it carries new SACK
+    // information, and step (2) of section 5 goes to step (4) when IsLost (HighACK + 1)
+    // returns true. The loss is a segment that RACK marked lost at this ACK, the
+    // condition by which the ACK path arms the reordering timer at zero delay. With
+    // DupThresh an ACK of new data starts no recovery here: whether it counts as a
+    // duplicate ACK is BD-74 of the defect list. A loss that the cumulative ACK shows
+    // counts too (BD-75).
+    rackDetectAfterCumulativeAck();
+    bool rackMarked = rackLossMarkedByAck;
+    rackLossMarkedByAck = false;
+    if (state->lossRecovery || state->lossDetectionMode != 1 || !rackMarked)
+        return false;
+    // The detection of the SACK option runs before SND.UNA moves, so it can mark a
+    // segment that this ACK acknowledges cumulatively. The loss is shown only if a
+    // marked segment stays after the ACK: Linux tcp_time_to_recover() asks for lost_out
+    // after tcp_clean_rtx_queue(), and the reordering timer asks the same
+    // (processRackReoTimeout()).
+    if (conn->getRexmitQueue()->getLost() == 0)
+        return false;
+    // RFC 6675 section 5.1: no new recovery before the RecoveryPoint of an RTO
+    if (isRecoveryBlockedAfterRto())
+        return false;
+    EV_INFO << "The ACK of new data shows a loss: the loss recovery starts before new data is sent\n";
+    step4();
+    return true;
 }
 
 bool Rfc6675Recovery::isRecoveryBlockedAfterRto()
