@@ -189,6 +189,22 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   1-ms step of the minimum RTT). (8) Two older differences from Linux are new entries, each decided later: BD-82 (no
   new recovery at the ACK that ends a recovery) and BD-83 (PRR never gets the newly lost data). The preview is made
   again in the approved order as `preview/f6-v3`, on master `85d4967382`, which this branch is now on.
+  **The preview in the approved order (2026-12-05).** `preview/f6-v3`: BD-78 `9bb54ad6e7`, BD-80 `c016a8705a`, BD-75
+  `ec0ae925c8`, F6 with its repair `37a6464a45`. The code of its last commit equals that of `preview/f6-v2`, except the
+  sentence in `Tcp.ned` and the comment about the order of RACK.rtt. Because BD-75 now comes before F6, the detection
+  of RACK after a cumulative ACK outside a recovery moves to the commit of F6, and with it the new expectations of
+  `tcp_reordering_1` and `tcp_reordering_3`. Each protocol test fails before its commit and passes after it; the guard
+  of the repair of F6 fails only without the repair. The module tests give the 10 known failures at each commit; at the
+  last commit the TCP protocol tests give 429 PASS and the 1 known FAIL, and the packetdrill wrappers 303 PASS and the
+  3 expected FAIL. Timeouts of the 105 stored TCP runs (debug) after each commit: 408 on master, BD-78 412, BD-80 412,
+  BD-75 412, F6 406. So the order does not keep each commit at least as good as the one before it: BD-78 makes four
+  runs worse (`bulktransfer` 1 to 3, 2 and 2, `nclients` 6 to 7: the peer then sends only data segments without SACK,
+  BD-53), and BD-75 makes four runs worse at an equal total (`arptest` by BD-81, `arptest2` and `nclients` by the order
+  of BD-71, which F6 repairs next). The order with F6 first is not better: its first step has 415 timeouts. The report:
+  `runs/f6-v3/report.md`. **The maintainer keeps the approved order and accepts the steps between (2026-12-05, "agree
+  with your recommendation").** The four commits land in one pull request; each records its own baselines, and its
+  message names the timeouts that it adds and their cause. On the branch: BD-78 `2f9d7230aa`, BD-80 `c55e156f50`,
+  BD-75 `3bd003b4c1`, F6 `f8bdc0d42f`.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
