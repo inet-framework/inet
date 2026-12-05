@@ -46,6 +46,8 @@ has 76 entries. On 2026-12-03 the preview of change F7 found two faults of the t
 the maintainer added them as BD-76 and BD-77 ("I approve all"), so the list has 78 entries. On 2026-12-04, at gate B of
 F5, F6 and F7, the stall that F6 shows in `examples/inet/bulktransfer` gave two more faults, and the maintainer kept F6
 back until the faults that it shows are repaired with it ("yes"), so BD-78 and BD-79 join and the list has 80 entries.
+On 2026-12-05, at gate A of F6 with BD-78 and BD-75, the maintainer added four faults that its preview found, BD-80 to
+BD-83 ("I approve with all recommended answers"), so the list has 84 entries.
 The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
@@ -1538,6 +1540,11 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   `inet__inet` stalls from 9.65 s to its timeout at 10.65 s, and four stored runs get more timeouts. The order of F6 is
   correct; the stall comes from BD-75 and BD-78, which the new data of the wrong order hid. F6 lands later, together with
   their repair (and BD-79 if the maintainer decides so), so that no run gets worse.
+- **State (2026-12-05):** gate A of F6 with BD-78, BD-80 and BD-75 approved ("I approve with all recommended
+  answers"). The recovery starts only if a lost segment stays after the cumulative ACK, as Linux
+  `tcp_time_to_recover()` checks `lost_out`: the first preview started a recovery for segments that the same ACK
+  acknowledges. F6 is the last commit of the set, after BD-78, BD-80 and BD-75, if the measurement in the image of
+  the CI confirms that no commit is worse than the one before it.
 - **Repair:** an ACK that marks a loss enters the recovery before it sends new data.
 - **Check:** an ACK of new data that marks a loss sends no new data before the retransmission of the lost segment.
 
@@ -1602,7 +1609,16 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   in a recovery) removes 2 of the 3 timeouts that F6 adds there, but adds timeouts in `inet_inet_2a`, `inet_inet_2b`
   and `arptest` (the preview report of F6, `runs/f6/scratch-seven-runs.txt`).
 - **State (2026-12-04):** joins F6, which is kept back until this entry and BD-78 are repaired with it ("yes").
-- **Repair:** to decide: step 2 of RFC 8985 for the cumulatively acknowledged segments, as Linux.
+- **State (2026-12-05):** gate A approved ("I approve with all recommended answers"), as a commit of its own in the
+  set of F6. The scratch repair made runs worse because it deviated from Linux elsewhere: NextSeg did not send a marked
+  tail above every SACK block, a retransmission had no rule for an ambiguous ACK, and the reordering check and the
+  detection did not run for a cumulative ACK outside a recovery.
+- **Repair:** RFC 8985 section 6.2 steps 2, 3 and 5 for the cumulatively acknowledged segments, as Linux
+  `tcp_clean_rtx_queue()`, `tcp_rack_advance()` and `tcp_rack_mark_lost()`: a retransmission is no reference when the
+  TSecr of the ACK is older than its last send or when its RTT is below the minimum RTT; the detection runs after
+  SND.UNA moves and before PRR; NextSeg walks up to snd_max, as `tcp_xmit_retransmit_queue()`. RACK.rtt takes the order
+  of Linux (the last segment processed: the SACKed ones first, then the cumulative ones in the order of the sequence),
+  not that of RFC 8985 (the segment sent last); a comment names the difference.
 - **Check:** a lost tail behind a partial ACK without SACK blocks is repaired by RACK, with no timeout.
 
 #### BD-76: the RTT measurement ends only at the retransmission timeout, so Karn's rule breaks at other retransmissions
@@ -1648,7 +1664,12 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   sends nothing; Linux, with 5, 4, 4, 1 and 9 packets, gives 1 packet, whose new data would bring back the SACK that lets
   RACK find the lost tail (`runs/f6/bulktransfer-inet__inet-server-conn19-stall.txt` of the follow-up evidence).
 - **Baselines:** to measure; every run with SACK recovery and PRR can move.
-- **Repair:** to decide: compute `sndcnt` in segments of `snd_mss`, as Linux.
+- **State (2026-12-05):** gate A approved ("I approve with all recommended answers"), as a commit of its own in the
+  set of F6, with no parameter: RFC 6937 section 8 allows an implementation that counts segments, and `Tcp.ned` says
+  so. With F6 and this repair, the 105 stored TCP runs have the timeouts of the base (408, debug).
+- **Repair:** the proportional quota `CEIL(ssthresh * prrDelivered / priorCwnd)` is rounded up to whole segments of
+  `snd_effmss` before `prrOut` is subtracted, as Linux does the division in packets; the slow-start reduction bound
+  stays as it is.
 - **Check:** a partial ACK whose budget is a part of a segment sends one segment.
 
 #### BD-79: the restart after an idle period cuts cwnd while data is outstanding
@@ -1664,8 +1685,69 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   (`tcp_slow_start_after_idle_check()`: `tp->packets_out` returns). In `bulktransfer` `inet__inet` with F6, cwnd falls
   from 8305 to 4380 at 10.4878 s, during the stall.
 - **Baselines:** to measure.
+- **State (2026-12-05):** open; it does not join F6 (gate A of F6, "I approve with all recommended answers"). On top
+  of F6, BD-78 and BD-75, a scratch repair moves one of the 105 stored TCP runs (`lan80211` `TwoHosts`, 8 timeouts
+  before and after) and changes no count of timeouts. Decided later.
 - **Repair:** to decide: restart only when no data is outstanding, as Linux.
 - **Check:** a recovery that waits for its timeout keeps cwnd until the timeout.
+
+#### BD-80: the bound of the reordering window of RACK is SRTT / 8, not SRTT
+
+- **State (2026-12-05):** in scope as a part of change F6 of the follow-up plan, as a commit of its own; found by the
+  preview of F6 with BD-78 and BD-75 on 2026-12-04; gate A approved it ("I approve with all recommended answers").
+- **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` (`Rfc6675Recovery.cc:680-681`).
+- **Fault:** RFC 8985 section 6.2 step 4 returns `min(RACK.reo_wnd_mult * RACK.min_RTT / 4, SRTT)`. Linux
+  `tcp_rack_reo_wnd()` writes the bound as `tp->srtt_us >> 3`, and `srtt_us` holds 8 * SRTT, so its bound is SRTT.
+  INET divides its SRTT, which has no such scale, by 8. The window is then too small, and RACK marks a segment lost
+  that only arrives late.
+- **Baselines:** to measure in the image of the CI, in the chain of F6. The repair of BD-75 without step 3 and without
+  this bound fails two more Linux packetdrill scripts (`fast_recovery`, `prr-ss-ack-below-snd_una-cubic`).
+- **Repair:** the bound is SRTT.
+- **Check:** a segment that arrives late, inside a window above SRTT / 8 and below SRTT, is not sent again.
+
+#### BD-81: the minimum RTT has the 1-ms step of the timestamp clock, so RACK refuses the ACK of a fast retransmission
+
+- **State (2026-12-05):** open; found by the preview of F6 with BD-78 and BD-75 on 2026-12-04; added by the maintainer
+  at gate A of F6 ("I approve with all recommended answers"), which accepts its effect on `arptest` in the set of F6;
+  decided later.
+- **Place:** `TcpAlgorithmBase::rttMeasurementCompleteUsingTS()` (`TcpAlgorithmBase.cc:680`) and the minimum RTT that
+  it feeds (`TcpAlgorithmBase.cc:630-631`); the rule of RACK for a retransmission whose RTT is below the minimum RTT.
+- **Fault:** with the timestamp option, INET takes each RTT sample from the timestamp clock, whose step is 1 ms, so
+  the minimum RTT is never below 1 ms. RACK takes a retransmission as a reference only when its RTT is not below the
+  minimum RTT (Linux `tcp_rack_advance()`). On a path with an RTT below 1 ms, the ACK of a fast retransmission is
+  then always ambiguous, and a segment that was sent before the retransmission and is lost is never marked. Linux
+  `tcp_ack_update_rtt()` prefers the RTT of the send stamps, in microseconds, so its minimum RTT is the true one.
+- **Baselines:** `examples/ethernet/arptest`, the client `conn-6`, with the set of F6: the ACK of the retransmission
+  comes after 0.79 ms, the FIN segment that was sent before it stays unmarked, and the timeout at 2.1962 s sends it
+  again (0 timeouts before the set, 1 with it).
+- **Repair:** to decide: the minimum RTT of RACK from the send times, as Linux.
+- **Check:** to decide.
+
+#### BD-82: an ACK that ends a recovery starts no new recovery for a loss that it finds
+
+- **State (2026-12-05):** open; found by the preview of F6 with BD-78 and BD-75 on 2026-12-04; added by the maintainer
+  at gate A of F6 ("I approve with all recommended answers"); decided later.
+- **Place:** the end of the recovery in `Rfc6675Recovery` (the ACK that covers the recovery point).
+- **Fault:** at the ACK that ends a recovery, Linux first leaves the recovery and then starts a new one for a loss
+  that this ACK marks (`tcp_fastretrans_alert()`, step D and then step E). INET ends the recovery and starts no new
+  one at that ACK.
+- **Baselines:** a scratch repair on the set of F6 gives a mixed result over the 105 stored TCP runs: the three
+  `bulktransfer` runs have 1 timeout each, and `arptest2` and `nclients` have one more
+  (`e1-recovery-ending-ack.patch` of the scratch of the preview).
+- **Repair:** to decide.
+- **Check:** to decide.
+
+#### BD-83: PRR never gets the count of the newly lost bytes
+
+- **State (2026-12-05):** open; found by the preview of F6 with BD-78 and BD-75 on 2026-12-04; added by the maintainer
+  at gate A of F6 ("I approve with all recommended answers"); decided later.
+- **Place:** `Rfc6675Recovery::prrCwndReduction()` and its callers.
+- **Fault:** the reduction of PRR always gets 0 for the newly lost data of the ACK. Linux `tcp_cwnd_reduction()` gets
+  `rs->losses`, the packets that the ACK marked lost, and the choice between the two bounds of the slow-start
+  reduction uses it.
+- **Baselines:** to measure.
+- **Repair:** to decide: pass the newly lost data of the ACK, as Linux.
+- **Check:** to decide.
 
 ## 5. What this plan does not establish
 

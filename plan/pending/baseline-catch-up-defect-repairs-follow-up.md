@@ -177,6 +177,18 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   Protocol tests: the 5 new tests pass, no other change; packetdrill 303 PASS and the 3 expected FAIL, as the base;
   5 module tests need new expectations. BD-79 changes no count and stays out. The report:
   `runs/f6-v2/report.md` of `evidence/defect-repairs-follow-up/`; gate A asked with its 8 questions.
+  **Gate A of F6 with BD-78, BD-80 and BD-75 (2026-12-05, "I approve with all recommended answers").** (1) PRR
+  counts its proportional quota in whole segments always, with no parameter (RFC 6937 section 8 allows it, and
+  `Tcp.ned` says so). (2) BD-79 does not join: it changes no count of timeouts. (3) The repair of F6 goes into the
+  commit of F6. (4) The bound of the reordering window is a new entry, BD-80, in this set. (5) One commit for each
+  entry, in the order BD-78, BD-80, BD-75, F6, so that the gaps are repaired before F6 shows them and no commit is worse
+  than the one before it; if the measurement in the image of the CI does not confirm this, F6 goes first, as in the
+  preview. Each commit has its test, its release note and the new expectations of its module tests, and
+  `tcp_sack_old_ack_1` gets a new scenario. (6) RACK.rtt takes the order of Linux, and a comment names the difference
+  from RFC 8985. (7) The one more timeout of `arptest` is accepted in this set; its cause is the new entry BD-81 (the
+  1-ms step of the minimum RTT). (8) Two older differences from Linux are new entries, each decided later: BD-82 (no
+  new recovery at the ACK that ends a recovery) and BD-83 (PRR never gets the newly lost data). The preview is made
+  again in the approved order as `preview/f6-v3`, on master `85d4967382`, which this branch is now on.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
