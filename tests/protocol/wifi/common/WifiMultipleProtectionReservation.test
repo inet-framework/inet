@@ -1,0 +1,106 @@
+%description:
+IEEE Std 802.11-2024, 9.2.5.2(b) and 10.23.2.8: a positive-limit multiple-protection
+grant carries three Normal Ack fragments at SIFS while preserving the previous
+advertised reservation and the TXOP deadline. A one-picosecond change in propagation
+must not turn the third fragment into a fresh contention grant.
+
+%extraargs: -r 0..1
+
+%file: MultipleProtectionReservation.cc
+#include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+namespace inet::protocoltest {
+
+using namespace ieee80211;
+using namespace physicallayer;
+
+struct ReservationEvidence
+{
+    int sequence = -1;
+    simtime_t grant;
+    simtime_t deadline;
+    simtime_t ackEnd;
+    simtime_t endpoint;
+};
+
+Define_ProtocolTest(wifi_multiple_protection_reservation)
+{
+    auto evidence = std::make_shared<ReservationEvidence>();
+    auto sifs = Ieee80211ModeSet::getModeSet("g(erp)")->getSifsTime();
+    auto test = ProtocolTest("wifi_multiple_protection_reservation");
+    for (int fragment = 0; fragment < 3; fragment++) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("ieee80211mac.type == 40")
+            .assertEvent([evidence, fragment, sifs](const MatchContext& c) {
+                auto packet = c.event.packet;
+                auto header = packet->peekAtFront<Ieee80211DataHeader>();
+                auto procedure = check_and_cast<TxopProcedure *>(c.event.node->getModuleByPath(
+                    ".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure"));
+                auto airtime = packet->getTag<Ieee80211ModeReq>()->getMode()->getDuration(packet->getDataLength());
+                auto endpoint = c.event.time + airtime + header->getDurationField();
+                if (fragment == 0) {
+                    evidence->sequence = header->getSequenceNumber().get();
+                    evidence->grant = procedure->getStart();
+                    evidence->deadline = evidence->grant + procedure->getLimit();
+                }
+                else if (procedure->getStart() != evidence->grant || c.event.time != evidence->ackEnd + sifs ||
+                    endpoint < evidence->endpoint)
+                    return false;
+                evidence->endpoint = endpoint;
+                return procedure->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
+                    header->getSequenceNumber().get() == evidence->sequence && header->getFragmentNumber() == fragment &&
+                    header->getMoreFragments() == (fragment < 2) && header->getAckPolicy() == NORMAL_ACK &&
+                    !header->getRetry() && header->getDurationField().raw() % SimTime(1, SIMTIME_US).raw() == 0 &&
+                    endpoint <= evidence->deadline;
+            }).describe("Normal Ack fragment stays inside the same reserved grant").within(fragment == 0 ? 2 : 0.003));
+        test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("ieee80211mac.type == 40")
+            .assertEvent([evidence, fragment](const MatchContext& c) {
+                auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return header->getSequenceNumber().get() == evidence->sequence &&
+                    header->getFragmentNumber() == fragment && !header->getRetry();
+            }).describe("the AP receives the matching fragment").within(0.003));
+        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("ieee80211mac.type == 29")
+            .assertEvent([evidence](const MatchContext& c) {
+                evidence->ackEnd = c.event.time;
+                return c.event.time <= evidence->deadline;
+            }).describe("the peer ACK arrives before the TXOP deadline").within(0.003));
+    }
+    return test;
+}
+
+} // namespace inet::protocoltest
+
+%inifile: test.ini
+[General]
+*.tester.testName = "wifi_multiple_protection_reservation"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = ${delay=0.500000us,0.500001us}
+*.sta1.app[0].messageLength = 700B
+*.sta1.app[0].sendInterval = 1us
+*.sta1.app[0].stopTime = 1.000002s
+*.sta1.wlan[0].classifier.udpPortUpMap = "5000 BE"
+**.wlan[*].mac.qosStation = true
+*.sta*.wlan[*].classifier.typename = "QosClassifier"
+**.hcf.isBlockAckSupported = false
+**.hcf.rateSelection.dataFrameBitrate = 6Mbps
+**.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
+*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 3ms
+*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.protectionMechanism = "multiple"
+*.sta1.wlan[0].mac.hcf.multipleProtectionResponseRoundTripTimeBound = 1.000002us
+*.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = 3000B
+*.sta1.wlan[0].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 300B
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
+include ../../ini/_g.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_multiple_protection_reservation: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_multiple_protection_reservation: FAIL

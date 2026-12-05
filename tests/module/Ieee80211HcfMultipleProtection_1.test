@@ -3,12 +3,25 @@ Exercise production HCF, Tx, Rx, channel access, and frame sequences with fixed 
 Check nominal bursts, repeated RTS, normal stops, group reservations,
 zero-limit DATA and management, received NAV refusal, failure cleanup, and single protection.
 Reject later DATA starts at or beyond the TXOP deadline.
-Require zero duration for protected DATA after the reservation expires inside an exchange.
+Reject a second RTS when its complete exchange exceeds the remaining time.
+Check an exact fit and a one-microsecond shortage for unprotected DATA and ACK.
+Retain the DATA rate selected before RTS when the rate selector changes on CTS.
+Recheck the remaining exchange after CTS when propagation consumes the margin.
+Bound ACK and CTS airtime without using the holder's own response bitrate.
+Count round-trip propagation for each CTS and ACK when admitting a continuation.
+Check exact fits and two-microsecond shortages with and without RTS.
+Keep three queued DATA exchanges in one grant across a one-picosecond propagation change.
+Check the receiver delivery count and every later frame's prior reservation and deadline bounds.
+Project the next queued MSDU's first fragment before continuing across an MSDU boundary.
+Split an RTS-protected burst safely when rounding a fractional limit leaves no legal Duration field.
+Retain the model's opening-exchange allowance at a mandatory-only fractional and integer limit.
+Check the protected DATA reservation before a later RTS and again after the actual CTS.
 
-%extraargs: -r 0..17
+%extraargs: -r 0..52
 
 %file: MultipleProtection.cc
 // Author: Miguel González-López
+#include <algorithm>
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
@@ -95,10 +108,11 @@ Define_Module(ProtectionRx);
 class ProtectionRateSelection : public IQosRateSelection {
   public:
     IQosRateSelection *delegate = nullptr;
-    int modeQueries = 0;
+    const physicallayer::IIeee80211Mode *dataMode = nullptr;
     const physicallayer::IIeee80211Mode *computeMode(Packet *packet,
             const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txop) override {
-        modeQueries++;
+        if (dataMode && header->getType() == ST_DATA_WITH_QOS)
+            return dataMode;
         return delegate->computeMode(packet, header, txop);
     }
     const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header, ResponseQueryRole role) override {
@@ -124,11 +138,13 @@ class ProtectionHcf : public Hcf {
     std::vector<int> burstData;
     std::vector<simtime_t> burstEnds;
     std::vector<simtime_t> burstFinishTimes;
+    std::vector<simtime_t> burstStarts;
     std::vector<simtime_t> completedEndpoints;
     int currentData = 0;
     bool injectedOtherAc = false;
     int starts = 0;
     int finishes = 0;
+    int delivered = 0;
     int scenario() const { return par("scenario"); }
     bool sender() const { return getFullPath().find("sender") != std::string::npos; }
     TxopProcedure *txop(AccessCategory ac = AC_VI) { return edca->getEdcaf(ac)->getTxopProcedure(); }
@@ -190,6 +206,7 @@ class ProtectionHcf : public Hcf {
         burstData.push_back(currentData);
         burstEnds.push_back(owner->getReservationEnd());
         burstFinishTimes.push_back(simTime());
+        burstStarts.push_back(owner->getStart());
         currentData = 0;
         Hcf::frameSequenceFinished();
         ASSERT(owner->getReservationEnd() == 0);
@@ -197,7 +214,11 @@ class ProtectionHcf : public Hcf {
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
         auto type = packet->peekAtFront<Ieee80211MacHeader>()->getType();
         if (type == ST_ACK) acknowledgments++;
-        if (type == ST_CTS) cts++;
+        if (type == ST_CTS) {
+            cts++;
+            if (scenario() == 20 || scenario() == 21)
+                tracedSelection.dataMode = modeSet->getMode(bps(scenario() == 20 ? 24000000 : 6000000));
+        }
         Hcf::originatorProcessReceivedFrame(packet, request);
     }
     void originatorProcessFailedFrame(Packet *packet) override {
@@ -223,9 +244,11 @@ class ProtectionHcf : public Hcf {
             tracedSelection.delegate = rateSelection;
             rateSelection = &tracedSelection;
         }
+        else if (stage == INITSTAGE_LAST && scenario() == 21)
+            tracedSelection.dataMode = modeSet->getMode(bps(24000000));
     }
     void sendUp(const std::vector<Packet *>& frames) override {
-        for (auto frame : frames) { take(frame); delete frame; }
+        for (auto frame : frames) { delivered++; take(frame); delete frame; }
     }
 };
 Define_Module(ProtectionHcf);
@@ -290,10 +313,10 @@ class ProtectionTest : public cSimpleModule {
         int scenario = sender->scenario();
         if (scenario == 8)
             receiverRx->injectReceivedReservation(SimTime(2, SIMTIME_MS));
-        int count = scenario == 2 || scenario == 5 || scenario >= 14 ? 2 :
+        int count = scenario == 36 || scenario >= 47 ? 2 : scenario >= 32 ? 3 : scenario == 2 || scenario == 5 || (scenario >= 14 && scenario <= 19) || scenario >= 22 ? 2 :
             scenario <= 4 || scenario == 11 || scenario == 12 ? 3 : 1;
         for (int i = 0; i < count; i++)
-            sender->inject(scenario == 5 ? 100 : ((scenario == 3 || scenario == 4) && i > 0 ? 66 : 26),
+            sender->inject(scenario == 36 ? 300 : scenario == 5 ? 100 : ((scenario == 3 || scenario == 4) && i > 0 ? 66 : 26),
                 scenario == 5, scenario == 7);
         if (scenario == 5) {
             wait(SimTime(100, SIMTIME_US));
@@ -301,39 +324,13 @@ class ProtectionTest : public cSimpleModule {
             observer->inject(26, false, false, 0);
         }
         wait(SimTime(350, SIMTIME_US));
-        if (scenario == 1) {
-            ASSERT(sender->burstData.size() == 1 && sender->burstData[0] == 2);
-            ASSERT(senderRx->txnavEndpoint() == sender->burstEnds[0]);
-            ASSERT(senderRx->txnavEndpoint() > simTime());
-            ASSERT(sender->txop()->getReservationEnd() == 0);
-        }
-        if (scenario == 3 || scenario == 4) {
-            ASSERT(sender->burstData.size() == 1 && sender->burstData[0] == 1);
-            ASSERT(senderMac->transmissions.size() == 1);
-            ASSERT(sender->failures == 0);
-        }
-        if (scenario == 5) {
-            ASSERT(senderMac->transmissions.size() == 1);
-            auto first = senderMac->transmissions[0];
-            ASSERT(first.airtime == SimTime(200, SIMTIME_US));
-            ASSERT(first.duration == SimTime(824, SIMTIME_US));
-            ASSERT(sender->burstData[0] == 1);
-            ASSERT(senderRx->txnavEndpoint() == first.start + SimTime(1024, SIMTIME_US));
-            ASSERT(observerRx->endpoint() == senderRx->txnavEndpoint());
-            ASSERT(senderRx->isMediumFree() && !observerRx->isMediumFree());
-            ASSERT(sender->txop()->getReservationEnd() == 0);
-        }
         wait(SimTime(6, SIMTIME_MS));
         ASSERT(!senderMac->transmissions.empty());
         ASSERT(receiverRx->localUpdates == 0);
         ASSERT(senderRx->localUpdates == 0);
         if (scenario != 8)
             ASSERT(!senderRx->successfulEndpoints.empty());
-        if (scenario != 6 && scenario != 7 && scenario != 11 && scenario != 12) {
-            ASSERT(sender->tracedSelection.modeQueries == (int)senderMac->transmissions.size());
-        }
-        auto propagation = scenario == 1 || scenario == 3 || scenario == 16 ? SimTime(0.2e-6) :
-            scenario == 4 ? SimTime(0.48e-6) : SIMTIME_ZERO;
+        simtime_t propagation = getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
         for (auto response : receiverMac->transmissions) {
             simtime_t requestEnd = -1;
             for (auto originator : {senderMac, observerMac}) {
@@ -364,36 +361,30 @@ class ProtectionTest : public cSimpleModule {
             ASSERT(senderMac->transmissions[1].start >= first.start + first.airtime + SimTime(34, SIMTIME_US));
             ASSERT(senderMac->transmissions[1].start >= sender->burstFinishTimes[0]);
             ASSERT(senderMac->transmissions[1].start >= sender->burstFinishTimes[0] + SimTime(34, SIMTIME_US));
-            ASSERT(senderMac->transmissions[1].start < sender->burstEnds[0]);
         }
         else {
             ASSERT(sender->failures == 0);
             if (scenario != 5)
-                ASSERT(sender->acknowledgments == count);
+                ASSERT(sender->acknowledgments == (scenario == 36 ? 4 : count));
         }
         if (scenario <= 4) {
             for (auto frame : senderMac->transmissions)
                 ASSERT(!frame.retry);
-            int expected = scenario == 1 || scenario == 2 ? 2 :
-                scenario == 3 || scenario == 4 ? 1 : 3;
+            int expected = count;
             ASSERT(sender->burstData[0] == expected);
             auto first = senderMac->transmissions[0];
-            ASSERT(first.duration == SimTime(1024, SIMTIME_US) - first.airtime);
-            for (int i = 1; i < expected; i++) {
-                if (scenario == 2 || scenario == 3) break;
-                auto frame = senderMac->transmissions[i];
-                ASSERT(frame.start - first.start == SimTime(i * (scenario == 0 ? 176 : 176.4) * 1e-6));
-                ASSERT(frame.start + frame.airtime + frame.duration == first.start +
-                    SimTime((scenario == 0 ? 1024 : 1024.4) * 1e-6));
-            }
+            ASSERT(first.duration < SimTime(1024, SIMTIME_US) - first.airtime);
+            ASSERT(receiver->delivered == count);
             if (scenario == 2) ASSERT(sender->cts == 2);
         }
         if (scenario == 5) {
-            auto endpoint = sender->burstEnds[0];
-            for (size_t i = 1; i < senderMac->transmissions.size(); i++)
-                ASSERT(senderMac->transmissions[i].start >= endpoint);
+            auto first = senderMac->transmissions[0];
+            ASSERT(first.airtime == SimTime(200, SIMTIME_US));
+            // A group frame has no eligible same-grant successor.
+            ASSERT(first.duration == SIMTIME_ZERO);
+            ASSERT(sender->burstData[0] == 1);
             ASSERT(observerMac->transmissions.size() == 1);
-            ASSERT(observerMac->transmissions[0].start >= endpoint);
+            ASSERT(observerMac->transmissions[0].start >= first.start + first.airtime);
             ASSERT(receiverMac->transmissions.size() == 2); // ACKs for the other AC and the observer.
         }
         if (scenario == 6 || scenario == 7) {
@@ -412,30 +403,272 @@ class ProtectionTest : public cSimpleModule {
             auto first = senderMac->transmissions[0];
             ASSERT(first.airtime == SimTime(100, SIMTIME_US));
             ASSERT(first.start + first.airtime + first.duration == sender->burstEnds[0]);
-            ASSERT(sender->burstEnds[0] == first.start + limit);
+            ASSERT(sender->burstEnds[0] <= first.start + limit);
             // The queued DATA must acquire another TXOP after AIFS, rather than continue after SIFS.
             auto ackEnd = receiverMac->transmissions[0].start + receiverMac->transmissions[0].airtime + propagation;
             ASSERT(senderMac->transmissions[1].start > ackEnd + SimTime(16, SIMTIME_US));
         }
         if (scenario == 17) {
-            ASSERT(sender->burstData.size() == 1 && sender->burstData[0] == 2);
+            ASSERT(sender->burstData == std::vector<int>({1, 1}));
             ASSERT(senderMac->transmissions.size() == 4);
             ASSERT(receiverMac->transmissions.size() == 4);
+            for (int i = 0; i < 2; i++) {
+                auto rts = senderMac->transmissions[2 * i];
+                auto ack = receiverMac->transmissions[2 * i + 1];
+                ASSERT(rts.type == ST_RTS && ack.type == ST_ACK);
+                ASSERT(ack.start + ack.airtime <= rts.start + SimTime(384, SIMTIME_US));
+            }
+            auto firstAck = receiverMac->transmissions[1];
+            ASSERT(senderMac->transmissions[2].start > firstAck.start + firstAck.airtime + SimTime(16, SIMTIME_US));
+        }
+        if (scenario == 18 || scenario == 19) {
+            auto expected = scenario == 18 ? std::vector<int>({2}) : std::vector<int>({1, 1});
+            ASSERT(sender->burstData == expected);
             auto first = senderMac->transmissions[0];
-            auto rts = senderMac->transmissions[2];
-            auto data = senderMac->transmissions[3];
-            auto deadline = first.start + SimTime(384, SIMTIME_US);
-            ASSERT(first.type == ST_RTS && rts.type == ST_RTS);
-            ASSERT(rts.start - first.start == SimTime(304, SIMTIME_US));
-            ASSERT(rts.start + rts.airtime + rts.duration == deadline);
-            ASSERT(receiverMac->transmissions[2].type == ST_CTS);
-            ASSERT(receiverMac->transmissions[2].duration == 0);
-            ASSERT(data.type == ST_DATA_WITH_QOS);
-            ASSERT(data.start - first.start == SimTime(432, SIMTIME_US));
-            ASSERT(data.start > deadline);
-            ASSERT(data.duration == 0);
-            ASSERT(sender->completedEndpoints.back() == data.start + data.airtime);
-            ASSERT(receiverMac->transmissions[3].duration == 0);
+            auto second = senderMac->transmissions[1];
+            auto finalAck = receiverMac->transmissions[1];
+            if (scenario == 18)
+                ASSERT(finalAck.start + finalAck.airtime - first.start == SimTime(336, SIMTIME_US));
+            else {
+                auto firstAck = receiverMac->transmissions[0];
+                ASSERT(second.start > firstAck.start + firstAck.airtime + SimTime(16, SIMTIME_US));
+            }
+            ASSERT(!second.retry);
+        }
+        if (scenario == 20 || scenario == 21) {
+            ASSERT(sender->cts == 1 && senderMac->transmissions.size() == 2);
+            auto data = senderMac->transmissions[1];
+            auto initialMode = physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(bps(scenario == 20 ? 6000000 : 24000000));
+            ASSERT(data.type == ST_DATA_WITH_QOS && data.airtime == initialMode->getDuration(B(56)));
+        }
+        if (scenario == 22) {
+            ASSERT(sender->burstData == std::vector<int>({1, 1}));
+            ASSERT(sender->cts == 3 && senderMac->transmissions.size() == 5);
+            auto firstRts = senderMac->transmissions[0];
+            auto continuationRts = senderMac->transmissions[2];
+            auto freshRts = senderMac->transmissions[3];
+            ASSERT(continuationRts.type == ST_RTS && freshRts.type == ST_RTS);
+            ASSERT(continuationRts.start - firstRts.start == SimTime(308, SIMTIME_US));
+            ASSERT(freshRts.start - firstRts.start > SimTime(596, SIMTIME_US));
+            ASSERT(!senderMac->transmissions[4].retry);
+        }
+        if (scenario >= 23 && scenario <= 27) {
+            bool protectedExchange = scenario >= 26;
+            bool oneGrant = scenario == 23 || scenario == 26;
+            int transmissionsPerExchange = protectedExchange ? 2 : 1;
+            ASSERT(sender->burstData == (oneGrant ? std::vector<int>({2}) : std::vector<int>({1, 1})));
+            ASSERT(senderMac->transmissions.size() == 2 * transmissionsPerExchange);
+            ASSERT(receiverMac->transmissions.size() == 2 * transmissionsPerExchange);
+            auto expectedAckDuration = SimTime(scenario == 24 ? 44 : 28, SIMTIME_US);
+            auto expectedCtsDuration = SimTime(scenario == 27 ? 44 : 28, SIMTIME_US);
+            for (int i = 0; i < 2; i++) {
+                int ackIndex = (i + 1) * transmissionsPerExchange - 1;
+                auto data = senderMac->transmissions[ackIndex];
+                auto ack = receiverMac->transmissions[ackIndex];
+                ASSERT(data.type == ST_DATA_WITH_QOS && !data.retry);
+                ASSERT(ack.type == ST_ACK && ack.airtime == expectedAckDuration);
+                if (protectedExchange) {
+                    auto cts = receiverMac->transmissions[ackIndex - 1];
+                    ASSERT(cts.type == ST_CTS && cts.airtime == expectedCtsDuration);
+                }
+                auto grantStart = senderMac->transmissions[oneGrant ? 0 : i * transmissionsPerExchange].start;
+                auto elapsed = ack.start + ack.airtime - grantStart;
+                ASSERT(elapsed <= SimTime(sender->txop()->par("txopLimit").doubleValue()));
+                if (i == 1 && oneGrant)
+                    ASSERT(elapsed == SimTime(protectedExchange ? 360 : 184, SIMTIME_US));
+            }
+        }
+        if (scenario >= 28 && scenario <= 31) {
+            bool protectedExchange = scenario >= 30;
+            bool oneGrant = scenario == 29 || scenario == 31;
+            int framesPerExchange = protectedExchange ? 2 : 1;
+            auto limit = SimTime(sender->txop()->par("txopLimit").doubleValue());
+            ASSERT(sender->burstData == (oneGrant ? std::vector<int>({2}) : std::vector<int>({1, 1})));
+            ASSERT(sender->burstFinishTimes.size() == sender->burstData.size());
+            ASSERT(senderMac->transmissions.size() == 2 * framesPerExchange);
+            ASSERT(receiverMac->transmissions.size() == 2 * framesPerExchange);
+            for (int i = 0; i < 2; i++) {
+                int firstIndex = i * framesPerExchange;
+                int dataIndex = firstIndex + framesPerExchange - 1;
+                if (protectedExchange) {
+                    ASSERT(senderMac->transmissions[firstIndex].type == ST_RTS);
+                    ASSERT(receiverMac->transmissions[firstIndex].type == ST_CTS);
+                }
+                auto data = senderMac->transmissions[dataIndex];
+                auto ack = receiverMac->transmissions[dataIndex];
+                ASSERT(data.type == ST_DATA_WITH_QOS && !data.retry && ack.type == ST_ACK);
+                auto ackArrival = ack.start + ack.airtime + propagation;
+                auto grantStart = senderMac->transmissions[oneGrant ? 0 : firstIndex].start;
+                ASSERT(ackArrival <= grantStart + limit);
+                if (!oneGrant || i == 1)
+                    ASSERT(sender->burstFinishTimes[oneGrant ? 0 : i] == ackArrival);
+                if (oneGrant && i == 1)
+                    ASSERT(ackArrival == grantStart + limit);
+            }
+        }
+        if (scenario >= 32 && scenario <= 35) {
+            bool protectedExchange = scenario >= 34;
+            ASSERT(sender->burstData == std::vector<int>({3}));
+            ASSERT(receiver->delivered == 3);
+            ASSERT(sender->failures == 0);
+            auto first = senderMac->transmissions.front();
+            auto deadline = first.start + SimTime(1024, SIMTIME_US);
+            auto previousEnd = SIMTIME_ZERO;
+            for (const auto& frame : senderMac->transmissions) {
+                auto endpoint = frame.start + frame.airtime + frame.duration;
+                ASSERT(!frame.retry);
+                ASSERT(frame.duration.raw() % SimTime(1, SIMTIME_US).raw() == 0);
+                ASSERT(endpoint >= previousEnd);
+                ASSERT(endpoint <= deadline);
+                previousEnd = endpoint;
+            }
+            ASSERT(first.duration < SimTime(1024, SIMTIME_US) - first.airtime);
+            ASSERT(sender->cts == (protectedExchange ? 3 : 0));
+            auto finalAck = receiverMac->transmissions.back();
+            ASSERT(finalAck.start + finalAck.airtime + propagation <= deadline);
+        }
+        if (scenario == 36) {
+            ASSERT(receiver->delivered == 2);
+            ASSERT(sender->burstData == std::vector<int>({3, 1}));
+            ASSERT(senderMac->transmissions.size() == 4);
+            auto first = senderMac->transmissions[0];
+            auto third = senderMac->transmissions[2];
+            auto secondAck = receiverMac->transmissions[1];
+            ASSERT(third.start == secondAck.start + secondAck.airtime + propagation + SimTime(16, SIMTIME_US));
+            auto thirdAck = receiverMac->transmissions[2];
+            ASSERT(thirdAck.start + thirdAck.airtime + propagation <= first.start + SimTime(1200, SIMTIME_US));
+            for (const auto& frame : senderMac->transmissions)
+                ASSERT(!frame.retry);
+        }
+        if (scenario >= 37 && scenario <= 38) {
+            ASSERT(receiver->delivered == 3);
+            ASSERT(sender->burstData.size() >= 2);
+            ASSERT(senderMac->transmissions.size() == 6);
+            ASSERT(receiverMac->transmissions.size() == 6);
+            ASSERT(sender->cts == 3);
+            auto limit = SimTime(sender->txop()->par("txopLimit").doubleValue());
+            for (const auto& frame : senderMac->transmissions) {
+                auto grant = std::find_if(sender->burstFinishTimes.begin(), sender->burstFinishTimes.end(),
+                    [&](simtime_t finish) { return finish >= frame.start; });
+                ASSERT(grant != sender->burstFinishTimes.end());
+                auto index = grant - sender->burstFinishTimes.begin();
+                ASSERT(frame.start + frame.airtime + frame.duration <= sender->burstStarts[index] + limit);
+                ASSERT(!frame.retry);
+            }
+        }
+        if (scenario >= 39 && scenario <= 40) {
+            ASSERT(receiver->delivered == 3);
+            ASSERT(sender->burstData == std::vector<int>({1, 1, 1}));
+            ASSERT(senderMac->transmissions.size() == 6);
+            ASSERT(receiverMac->transmissions.size() == 6);
+            ASSERT(sender->cts == 3);
+            for (int i = 0; i < 3; i++) {
+                auto rts = senderMac->transmissions[2 * i];
+                auto data = senderMac->transmissions[2 * i + 1];
+                auto ack = receiverMac->transmissions[2 * i + 1];
+                auto reservation = rts.start + rts.airtime + rts.duration;
+                auto dataReservation = data.start + data.airtime + data.duration;
+                ASSERT(rts.type == ST_RTS && data.type == ST_DATA_WITH_QOS && ack.type == ST_ACK);
+                ASSERT(rts.duration == SimTime(scenario == 39 ? 239 : 238, SIMTIME_US));
+                ASSERT(data.duration == SimTime(scenario == 39 ? 62 : 61, SIMTIME_US));
+                ASSERT(dataReservation >= reservation && dataReservation - reservation < SimTime(1, SIMTIME_US));
+                ASSERT(ack.start + ack.airtime + propagation <= reservation + SimTime(1, SIMTIME_US));
+                ASSERT(!rts.retry && !data.retry);
+                if (i < 2)
+                    ASSERT(sender->burstStarts[i + 1] > ack.start + ack.airtime + propagation + SimTime(16, SIMTIME_US));
+            }
+        }
+        if (scenario == 41 || scenario == 42) {
+            ASSERT(receiver->delivered == 3);
+            ASSERT(sender->failures == 0);
+            ASSERT(sender->burstData == std::vector<int>({2, 1}));
+            ASSERT(senderMac->transmissions.size() == 3);
+            ASSERT(receiverMac->transmissions.size() == 3);
+            for (int i = 0; i < 3; i++) {
+                auto data = senderMac->transmissions[i];
+                auto ack = receiverMac->transmissions[i];
+                auto grant = i < 2 ? 0 : 1;
+                ASSERT(data.type == ST_DATA_WITH_QOS && !data.retry && ack.type == ST_ACK);
+                ASSERT(ack.start + ack.airtime + propagation <= sender->burstStarts[grant] + SimTime(384, SIMTIME_US));
+            }
+        }
+        if (scenario >= 43 && scenario <= 46) {
+            bool needsFreshGrant = scenario == 44 || scenario == 45;
+            ASSERT(receiver->delivered == 3 && sender->failures == 0);
+            ASSERT(senderMac->transmissions.size() == 3 && receiverMac->transmissions.size() == 3);
+            auto limit = sender->txop()->getLimit();
+            auto previousGrant = SIMTIME_ZERO;
+            auto previousEnd = SIMTIME_ZERO;
+            for (int i = 0; i < 3; i++) {
+                const auto& data = senderMac->transmissions[i];
+                const auto& ack = receiverMac->transmissions[i];
+                auto grant = std::upper_bound(sender->burstStarts.begin(), sender->burstStarts.end(), data.start);
+                ASSERT(grant != sender->burstStarts.begin());
+                auto grantStart = *std::prev(grant);
+                auto deadline = grantStart + limit;
+                auto endpoint = data.start + data.airtime + data.duration;
+                ASSERT(data.type == ST_DATA_WITH_QOS && !data.retry && ack.type == ST_ACK);
+                ASSERT(endpoint <= deadline);
+                if (grantStart == previousGrant)
+                    ASSERT(endpoint >= previousEnd);
+                ASSERT(ack.start + ack.airtime + propagation <= deadline);
+                previousGrant = grantStart;
+                previousEnd = endpoint;
+            }
+            ASSERT(sender->burstData == (needsFreshGrant ? std::vector<int>({1, 1, 1}) : std::vector<int>({2, 1})));
+        }
+        if (scenario >= 47) {
+            bool slack = scenario == 49;
+            bool actualCtsChangesGrid = scenario == 50;
+            bool openingAllowance = scenario == 51;
+            bool unencodableSuccessor = scenario == 47 || scenario == 48 || scenario == 52;
+            ASSERT(receiver->delivered == 2 && sender->failures == 0);
+            auto limit = sender->txop()->getLimit();
+            auto previousEnd = SIMTIME_ZERO;
+            auto previousGrant = SIMTIME_ZERO;
+            for (const auto& frame : senderMac->transmissions) {
+                auto grant = std::upper_bound(sender->burstStarts.begin(), sender->burstStarts.end(), frame.start);
+                ASSERT(grant != sender->burstStarts.begin());
+                auto start = *std::prev(grant);
+                auto endpoint = frame.start + frame.airtime + frame.duration;
+                ASSERT(!frame.retry);
+                if (start == previousGrant)
+                    ASSERT(endpoint >= previousEnd);
+                if (openingAllowance && frame.type == ST_DATA_WITH_QOS)
+                    ASSERT(endpoint == start + limit + SimTime(0.875e-6));
+                else
+                    ASSERT(endpoint <= start + limit);
+                previousGrant = start;
+                previousEnd = endpoint;
+            }
+            ASSERT(sender->burstData == (slack ? std::vector<int>({2}) : std::vector<int>({1, 1})));
+            ASSERT(sender->cts == (actualCtsChangesGrid ? 3 : 2));
+            ASSERT(senderMac->transmissions.size() == (actualCtsChangesGrid ? 5 : 4));
+            ASSERT(receiverMac->transmissions.size() == senderMac->transmissions.size());
+            if (unencodableSuccessor) {
+                auto firstAck = receiverMac->transmissions[1];
+                ASSERT(firstAck.type == ST_ACK);
+                auto firstAckArrival = firstAck.start + firstAck.airtime + propagation;
+                // Only the two holder Duration/ID roundings can extend the first exchange's reservation.
+                ASSERT(sender->burstEnds[0] >= firstAckArrival);
+                ASSERT(sender->burstEnds[0] - firstAckArrival < SimTime(2, SIMTIME_US));
+                ASSERT(sender->burstStarts[1] == sender->burstEnds[0] + SimTime(34, SIMTIME_US));
+            }
+            if (actualCtsChangesGrid) {
+                ASSERT(senderMac->transmissions[2].type == ST_RTS && senderMac->transmissions[3].type == ST_RTS);
+                ASSERT(senderMac->transmissions[2].start < sender->burstStarts[1]);
+                ASSERT(senderMac->transmissions[3].start == sender->burstStarts[1]);
+            }
+            int ackIndex = 0;
+            for (const auto& response : receiverMac->transmissions) {
+                if (response.type == ST_ACK) {
+                    ASSERT(ackIndex < 2);
+                    auto start = sender->burstStarts[slack ? 0 : ackIndex];
+                    ASSERT(response.start + response.airtime + propagation <= start + limit);
+                    ackIndex++;
+                }
+            }
+            ASSERT(ackIndex == 2);
         }
         ASSERT(receiver->failures == 0);
         std::cout << "HCF multiple protection exchange assertions passed.\n";
@@ -493,13 +726,13 @@ cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = ${scenario} == 1 || ${scenario} == 3 || ${scenario} == 16 ? 0.2us : (${scenario} == 4 ? 0.48us : 0s)
+*.radioMedium.propagation.propagationTime = ${scenario} == 52 ? 1.9375us : ${scenario} == 51 ? 7.9375us : ${scenario} == 50 ? 1.375us : ${scenario} >= 47 ? 1.6875us : ${scenario} == 43 ? 4us : ${scenario} >= 44 ? 3.875us : ${scenario} >= 37 ? 0.500001us : ${scenario} >= 32 ? (${scenario} % 2 == 0 ? 0.5us : 0.500001us) : ${scenario} == 1 || ${scenario} == 3 || ${scenario} == 16 ? 0.2us : ${scenario} == 4 ? 0.48us : ${scenario} == 22 || ${scenario} >= 28 ? 1us : 0s
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "a"
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.typename = "ProtectionMac"
-**.wlan[*].mac.scenario = ${scenario=0..17}
+**.wlan[*].mac.scenario = ${scenario=0..52}
 **.wlan[*].mac.qosStation = ${scenario} != 13
 **.wlan[*].mac.dcf.typename = "ProtectionDcf"
 **.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 0B
@@ -510,21 +743,29 @@ record-scalar-results = false
 **.wlan[*].mac.rx.typename = "ProtectionRx"
 **.wlan[*].mac.hcf.typename = "ProtectionHcf"
 **.wlan[*].mac.hcf.scenario = ${scenario}
-**.wlan[*].mac.hcf.isBlockAckSupported = false
+**.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} == 41 || ${scenario} == 45 || ${scenario} == 48
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
-**.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${scenario} == 36 ? 250B : 2346B
+**.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${scenario} >= 23 && ${scenario} <= 27 ? 24Mbps : 6Mbps
 **.wlan[*].mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
-**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = ${scenario} == 26 || ${scenario} == 27 ? 24Mbps : 6Mbps
+*.sender.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 24 || ${scenario} == 27 ? 24Mbps : 6Mbps
+*.receiver.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} >= 23 && ${scenario} <= 27 && ${scenario} != 24 ? 24Mbps : 6Mbps
+*.sender.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 27 ? 24Mbps : 6Mbps
+*.receiver.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 26 ? 24Mbps : 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
-**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 2 || ${scenario} == 17 || ${scenario} >= 8 && ${scenario} <= 9 ? 0B : (${scenario} == 3 || ${scenario} == 4 ? 75B : 4096B)
+*.sender.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = ${scenario} == 23 || ${scenario} == 26 ? 28us : 0s
+*.sender.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${scenario} == 52 ? 3.875us : ${scenario} == 51 ? 15.875us : ${scenario} >= 47 ? 3.375us : ${scenario} == 43 ? 8us : ${scenario} >= 44 ? 7.75us : ${scenario} >= 32 ? 1.000002us : ${scenario} >= 28 ? 2us : 0s
+**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 2 || ${scenario} == 17 || (${scenario} >= 20 && ${scenario} <= 22) || ${scenario} == 26 || ${scenario} == 27 || (${scenario} >= 30 && ${scenario} <= 31) || (${scenario} >= 34 && ${scenario} <= 35) || (${scenario} >= 37 && ${scenario} <= 40) || ${scenario} >= 47 || ${scenario} >= 8 && ${scenario} <= 9 ? 0B : (${scenario} == 3 || ${scenario} == 4 ? 75B : 4096B)
 *.observer.wlan[0].mac.hcf.edca.edcaf[*].cwMin = 31
 *.observer.wlan[0].mac.hcf.edca.edcaf[*].cwMax = 31
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
 *.observer.wlan[0].mac.hcf.edca.edcaf[0].aifsn = 10
-**.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 6 || ${scenario} == 7 ? 0s : (${scenario} == 17 ? 384us : (${scenario} == 14 ? 164us : (${scenario} >= 15 ? 176us : 1024us)))
+# Scenario 27 isolates CTS: the fast CTS estimate gives 392 us and the conservative bound gives 408 us.
+**.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${limit=1024,1024,1024,1024,1024,1024,0,0,1024,1024,1024,1024,1024,1024,164,176,176,384,336,335,1024,1024,596,190,210,190,365,400,338,340,598,600,1024,1024,1024,1024,1200,902.1,596.5,290.5,290,384,384,352,352,352,384,607,607,608,608,320,608 ! scenario}us
 *.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${scenario} == 11 || ${scenario} == 12 ? "single" : "multiple"
 *.sender.wlan[0].address = "02:00:00:00:00:01"
 *.receiver.wlan[0].address = "02:00:00:00:00:02"
