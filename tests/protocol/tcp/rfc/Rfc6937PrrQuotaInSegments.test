@@ -1,0 +1,101 @@
+%description:
+
+RFC 6937 section 3 and Linux tcp_cwnd_reduction() -- in the proportional phase of PRR, a quota that
+is a part of a segment sends one whole segment.
+
+PRR sets the window of each ACK of a recovery to pipe + sndcnt; in its proportional phase (pipe >
+ssthresh) sndcnt = CEIL(prr_delivered * ssthresh / RecoverFS) - prr_out. RFC 6937 writes the formula
+in bytes, and its section 8 names the implementations that count it in segments. Linux counts it in
+packets (tcp_cwnd_reduction(): ssthresh, prr_delivered, prior_cwnd and prr_out are packets, and
+div_u64(dividend, prior_cwnd) with dividend = ssthresh * prr_delivered + prior_cwnd - 1 rounds up), so
+a quota of a part of a packet sends one whole packet. INET computed the quota in bytes: a quota of a
+part of a segment gave cwnd - pipe below one segment, step (C) of RFC 6675 sent nothing at that ACK,
+and when no ACK came after it the connection waited for its retransmission timeout (BD-78 of the
+defect list).
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window of
+ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20 ms. The relay removes the
+second segment of the first flight once. Host B answers each out-of-order segment at once with a SACK.
+At the third SACK, RACK marks the second segment lost and the recovery starts (priorCwnd 11000,
+ssthresh 6000); the entry retransmits the second segment. At the next SACK, pipe is 9000, above
+ssthresh, prr_delivered is 2000 and the quota is CEIL(2000 * 6000 / 11000) = 1091 bytes, of which 1000
+are sent: sndcnt is 91 bytes. In segments the quota is CEIL(2 * 6 / 11) = 2 segments, of which one is
+sent: sndcnt is one segment.
+
+Observation: host A sends a data segment at that ACK. Sending nothing is the fault. The last step
+requires that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6937PrrQuotaInSegments")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .nth(3)
+                  .describe("the third SACK of the second segment: RACK marks it lost, and the recovery starts")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .describe("the retransmission of the second segment, at the start of the recovery")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the next SACK: the quota of PRR is 1091 bytes, a part of a segment beyond the 1000 bytes sent")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("a data segment at that SACK: the quota rounds up to a whole segment")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6937PrrQuotaInSegments compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6937PrrQuotaInSegments: PASS

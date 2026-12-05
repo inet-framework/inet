@@ -774,9 +774,21 @@ void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool
 
     int sndcnt;
     if (delta < 0) {
-        // proportional phase: bound sending to the reduction slope
+        // proportional phase: bound sending to the reduction slope. The quota
+        // CEIL(prr_delivered * ssthresh / RecoverFS) of RFC 6937 section 3 is
+        // counted in whole segments, as Linux counts it in packets
+        // (tcp_cwnd_reduction(): div_u64(ssthresh * prr_delivered + prior_cwnd - 1,
+        // prior_cwnd) rounds a part of a packet up to one packet), and as section 8
+        // of RFC 6937 allows. In bytes the quota beyond prr_out can be a part of a
+        // segment, which step (C) cannot send: the ACK then sends nothing, and when it
+        // is the last ACK of the flight the connection waits for its retransmission
+        // timeout (BD-78). The segment is the one that step (C) sends.
+        uint32_t segmentSize = state->snd_effmss > 0 ? state->snd_effmss : state->snd_mss;
         uint64_t dividend = (uint64_t)state->ssthresh * state->prrDelivered + state->priorCwnd - 1;
-        sndcnt = (int)(dividend / state->priorCwnd) - (int)state->prrOut;
+        uint64_t quota = dividend / state->priorCwnd;
+        if (segmentSize > 0)
+            quota = (quota + segmentSize - 1) / segmentSize * segmentSize;
+        sndcnt = (int)quota - (int)state->prrOut;
     }
     else {
         // slow-start-reduction-bound phase
