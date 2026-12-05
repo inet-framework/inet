@@ -27,7 +27,7 @@ set -e
 
 # the packages of the jobs; a change of the list changes the key
 PACKAGES="git wget curl ca-certificates make ccache clang lld gdb bison flex perl doxygen graphviz libxml2-dev zlib1g-dev
-libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev python3 python3-venv jq gawk"
+libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libz3-dev libopenscenegraph-dev python3 python3-venv jq gawk iputils-ping psmisc"
 
 apt_install() {  # apt options: installs the packages, and the coverage packages when COVERAGE is true
   # shellcheck disable=SC2086
