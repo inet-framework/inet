@@ -1,0 +1,82 @@
+%description:
+
+RFC 8985 section 6.2, step 4, and Linux tcp_rack_reo_wnd() -- the reordering window of RACK is
+min(RACK.min_RTT / 4, SRTT), so a segment that arrives a little late is not retransmitted.
+
+RFC 8985 bounds the reordering window by SRTT: "Return min(RACK.reo_wnd_mult * RACK.min_RTT / 4,
+SRTT)". Linux writes the bound as tp->srtt_us >> 3, because srtt_us holds eight times the smoothed RTT
+(include/linux/tcp.h: "smoothed round trip time << 3 in usecs"). INET took SRTT / 8 as the bound, so
+on a path whose SRTT is below twice its minimum RTT the window was smaller than it should be, down to
+half of it when SRTT equals the minimum RTT, and a segment that arrived a little late was marked lost
+and retransmitted at the reordering timer (BD-80 of the defect list).
+
+Host A (TcpNewReno with SACK and RACK, the defaults; mss 1000, no timestamps) sends 2000 bytes at
+0.2 s, which give the RTT of the path, 20 ms, and 3000 bytes at 0.5 s. The relay holds the second
+segment of the second write for 3.5 ms, so the third segment arrives first. Host B answers it at once
+with an ACK that acknowledges the first segment and SACKs the third. One segment is SACKed, less than
+DupThresh, and no recovery runs, so RACK waits its reordering window: min(20 ms / 4, 20 ms) = 5 ms.
+The ACK of the late segment comes 3.5 ms after the SACK, within the window. With a window of
+min(5 ms, 20 ms / 8) = 2.5 ms, the reordering timer marks the late segment lost before that ACK.
+
+Observation: host A does not send the late segment a second time. A retransmission of it is the fault.
+The last step requires that all 5000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc8985RackReorderingWindowSrtt")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 3000 && ipv4.totalLengthField > 100B").nth(1).delay(0.0035)
+                       .describe("the second segment of the second write, 3.5 ms late, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 3000")
+                  .first()
+                  .describe("the second segment of the second write")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 3000")
+                  .first()
+                  .assertPacket("tcp.headerLength > 20B")
+                  .describe("the ACK of the first segment with the SACK block of the third: RACK waits its reordering window")
+                  .within(0.1))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 3000")
+                  .describe("the late segment sent a second time")
+                  .within(0.01)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 5000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc8985RackReorderingWindowSrtt compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 2000;0.5 3000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8985RackReorderingWindowSrtt: PASS
