@@ -72,6 +72,10 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     cMessage *inactivityTimer = nullptr;
     cMessage *dataLifetimeTimer = nullptr;
     cMessage *addbaResponseTimer = nullptr;
+    cMessage *blockAckReqTimer = nullptr;
+    cMessage *basicBlockAckIdleTimer = nullptr;
+    simtime_t basicBlockAckIdleGrace;
+    std::map<std::pair<MacAddress, Tid>, simtime_t> basicBlockAckIdleDeadlines;
     int64_t basicBlockAckReqRetryLimit = 0;
     struct OwnedAction {
         MacAddress peer;
@@ -194,8 +198,11 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     void advanceOriginatorWindows();
     void prunePendingBasicBarRetries();
     void completeTransfers();
+    void scheduleBasicBlockAckIdleTimer();
     void updateContention();
     void scheduleAddbaResponseTimer();
+    void scheduleBlockAckReqTimer();
+    bool canSendBasicFragmentBeforeFeedback(Edcaf *edcaf, Packet *candidate, simtime_t completion, simtime_t expiry);
     void actionTerminated(Packet *packet, bool acknowledged);
     void invalidateActions(MacAddress peer, Tid tid, bool originator);
     void retireAgreement(MacAddress peer, Tid tid, bool originator, bool associationReset = false);

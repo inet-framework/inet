@@ -784,6 +784,10 @@ when its length and packet checks always agree. A QoS data service can implement
 fragment, and commit its queued sources only after admission. HCF skips
 these optional optimizations when the corresponding capability is absent.
 
+A custom ACK policy that supports a positive Basic feedback batching delay
+also implements ``IBasicBlockAckReqDeadlinePolicy``. It supplies the next
+absolute simulation time at which HCF needs to reconsider contention.
+
 .. _ug:sec:80211:rate:
 
 Bit rates and rate control

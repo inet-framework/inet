@@ -104,6 +104,37 @@ void Hcf::initialize(int stage)
                     EV_WARN << "Compressed Block Ack has no usable local HT support; DATA uses Normal Ack. Set blockAckVariant = basic for Basic compatibility.\n";
             }
         }
+        simtime_t maxDelay = par("basicBlockAckReqMaxDelay");
+        if (maxDelay < SIMTIME_ZERO)
+            throw cRuntimeError("basicBlockAckReqMaxDelay must be nonnegative");
+        if (originatorBlockAckAgreementHandler && blockAckVariant == BlockAckVariant::BASIC && maxDelay > SIMTIME_ZERO) {
+            if (!dynamic_cast<const IBasicBlockAckReqDeadlinePolicy *>(originatorAckPolicy))
+                throw cRuntimeError("A positive basicBlockAckReqMaxDelay requires an ACK policy that provides Basic feedback deadlines");
+            blockAckReqTimer = new cMessage("blockAckReqDeadline");
+            bool airtimeUrgency = par("basicBlockAckAirtimeUrgency").boolValue();
+            for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
+                auto edcaf = edca->getEdcaf(static_cast<AccessCategory>(ac));
+                auto frames = edcaf->getInProgressFrames();
+                frames->setBlockAckReqMaxDelay(maxDelay);
+                frames->setBasicFeedbackAccessDuration([this, edcaf](const MacAddress& peer, Tid tid) {
+                    auto bar = originatorBlockAckProcedure->buildBasicBlockAckReqFrame(peer, tid, SequenceNumberCyclic(0));
+                    Packet request("forecast-BAR", bar);
+                    request.insertAtBack(makeShared<Ieee80211MacTrailer>());
+                    auto mode = rateSelection->computeMode(&request, bar, edcaf->getTxopProcedure());
+                    setFrameMode(&request, bar, mode);
+                    return edcaf->getAifs() + computeBlockAckExchangeDuration(&request, bar, mode->getDuration(request.getDataLength()));
+                });
+                if (airtimeUrgency)
+                    frames->setBasicFeedbackAirtimeCheck([this, edcaf](Packet *candidate, simtime_t completion, simtime_t expiry) {
+                        return canSendBasicFragmentBeforeFeedback(edcaf, candidate, completion, expiry);
+                    });
+            }
+        }
+        basicBlockAckIdleGrace = par("basicBlockAckIdleGrace");
+        if (basicBlockAckIdleGrace < SIMTIME_ZERO)
+            throw cRuntimeError("basicBlockAckIdleGrace must be nonnegative");
+        if (originatorBlockAckAgreementHandler && blockAckVariant == BlockAckVariant::BASIC && basicBlockAckIdleGrace > SIMTIME_ZERO)
+            basicBlockAckIdleTimer = new cMessage("basicBlockAckIdleGrace");
         // Edca resolves its Edcaf array at the link-layer stage. Install the
         // queue signal listeners after all child initialization has completed.
         auto lifetimeHandler = edca->getLifetimeHandler();
@@ -262,6 +293,16 @@ void Hcf::handleMessage(cMessage *msg)
         updateAgreementProcedures();
         updateContention();
     }
+    else if (msg == blockAckReqTimer) {
+        updateContention();
+        scheduleBlockAckReqTimer();
+    }
+    else if (msg == basicBlockAckIdleTimer) {
+        if (!frameSequenceHandler->isSequenceRunning()) {
+            completeTransfers();
+            updateContention();
+        }
+    }
     else if (msg == startRxTimer) {
         if (!isReceptionInProgress()) {
             frameSequenceHandler->handleStartRxTimeout();
@@ -326,6 +367,14 @@ void Hcf::processUpperFrame(Packet *packet, const Ptr<const Ieee80211DataOrMgmtH
     if (header->getType() == ST_DATA_WITH_QOS)
         edca->getLifetimeHandler()->registerFrame(packet, ac);
     pendingQueue->enqueuePacket(packet);
+    if (!basicBlockAckIdleDeadlines.empty() && header->getType() == ST_DATA_WITH_QOS) {
+        auto data = staticPtrCast<const Ieee80211DataHeader>(header);
+        auto idle = basicBlockAckIdleDeadlines.find({data->getReceiverAddress(), data->getTid()});
+        if (idle != basicBlockAckIdleDeadlines.end() && hasQueuedData(idle->first.first, idle->first.second)) {
+            basicBlockAckIdleDeadlines.erase(idle);
+            scheduleBasicBlockAckIdleTimer();
+        }
+    }
     updateAgreementProcedures();
     if (!pendingQueue->isEmpty() && !handlingAgreementAction && hasFrameToTransmit(ac)) {
         auto edcaf = edca->getChannelOwner();
@@ -387,6 +436,23 @@ void Hcf::scheduleAddbaResponseTimer()
     cancelEvent(addbaResponseTimer);
     if (deadline != SIMTIME_MAX)
         scheduleAt(std::max(simTime(), deadline), addbaResponseTimer);
+}
+
+void Hcf::scheduleBlockAckReqTimer()
+{
+    if (!blockAckReqTimer || (blockAckReqTimer->isScheduled() && blockAckReqTimer->getArrivalTime() <= simTime()))
+        return;
+    auto policy = check_and_cast<const IBasicBlockAckReqDeadlinePolicy *>(originatorAckPolicy);
+    simtime_t deadline = SIMTIME_MAX;
+    for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
+        auto frames = edca->getEdcaf(static_cast<AccessCategory>(ac))->getInProgressFrames();
+        deadline = std::min(deadline, policy->getNextBlockAckReqDeadline(frames, originatorBlockAckAgreementHandler));
+    }
+    if (blockAckReqTimer->isScheduled() && blockAckReqTimer->getArrivalTime() == deadline)
+        return;
+    cancelEvent(blockAckReqTimer);
+    if (deadline != SIMTIME_MAX)
+        scheduleAt(deadline, blockAckReqTimer);
 }
 
 bool Hcf::isProfileAllowed(MacAddress peer, bool originator) const
@@ -609,12 +675,34 @@ void Hcf::completeTransfers()
     for (const auto& entry : originatorBlockAckAgreementHandler->getAgreements()) {
         auto agreement = entry.second;
         if (agreement->getIsAddbaResponseReceived() && agreement->getFirstDataTransmitted() &&
-            !hasNumberedData(entry.first.first, entry.first.second) && !hasQueuedData(entry.first.first, entry.first.second))
-            completed.push_back(entry.first);
+            !hasNumberedData(entry.first.first, entry.first.second) && !hasQueuedData(entry.first.first, entry.first.second)) {
+            if (!basicBlockAckIdleTimer ||
+                basicBlockAckIdleDeadlines.try_emplace(entry.first, simTime() + basicBlockAckIdleGrace).first->second <= simTime())
+                completed.push_back(entry.first);
+        }
+        else
+            basicBlockAckIdleDeadlines.erase(entry.first);
     }
     // IEEE Std 802.11-2024, 10.25.4; INET uses the accepted queue predicate at an exchange boundary.
-    for (const auto& id : completed)
+    for (const auto& id : completed) {
+        basicBlockAckIdleDeadlines.erase(id);
         beginTeardown(id.first, id.second, true, 37);
+    }
+    scheduleBasicBlockAckIdleTimer();
+}
+
+void Hcf::scheduleBasicBlockAckIdleTimer()
+{
+    if (!basicBlockAckIdleTimer)
+        return;
+    simtime_t deadline = SIMTIME_MAX;
+    for (const auto& entry : basicBlockAckIdleDeadlines)
+        deadline = std::min(deadline, entry.second);
+    if (basicBlockAckIdleTimer->isScheduled() && basicBlockAckIdleTimer->getArrivalTime() == deadline)
+        return;
+    cancelEvent(basicBlockAckIdleTimer);
+    if (deadline != SIMTIME_MAX)
+        scheduleAt(std::max(simTime(), deadline), basicBlockAckIdleTimer);
 }
 
 void Hcf::discardAgreementData(MacAddress peer, Tid tid, bool all, int64_t highestTransmittedDataIndex)
@@ -755,6 +843,8 @@ void Hcf::retireAgreement(MacAddress peer, Tid tid, bool originator, bool associ
     if (!originator)
         rx->invalidateInterframeHistory();
     if (originator) {
+        if (basicBlockAckIdleDeadlines.erase({peer, tid}))
+            scheduleBasicBlockAckIdleTimer();
         auto agreement = originatorBlockAckAgreementHandler->detachAgreement(peer, tid);
         invalidateActions(peer, tid, originator);
         discardAgreementData(peer, tid, associationReset, agreement ? agreement->getHighestTransmittedDataIndex() : -1);
@@ -857,10 +947,12 @@ void Hcf::resetPeer(MacAddress peer)
     auto originators = originatorBlockAckAgreementHandler->detachPeer(peer);
     auto recipients = recipientBlockAckAgreementHandler->detachPeer(peer);
     for (int tid = 0; tid < 16; tid++) {
+        basicBlockAckIdleDeadlines.erase({peer, tid});
         invalidateActions(peer, tid, true);
         invalidateActions(peer, tid, false);
         discardAgreementData(peer, tid, true);
     }
+    scheduleBasicBlockAckIdleTimer();
     for (auto agreement : recipients)
         sendUp(recipientDataService->retireAgreement(agreement, true));
     recipientDataService->clearPeer(peer);
@@ -1367,6 +1459,7 @@ void Hcf::frameSequenceFinished()
     }
     else
         throw cRuntimeError("Frame sequence finished but channel owner not found!");
+    scheduleBlockAckReqTimer();
     obsoleteActions.clear();
     finishingSequence = false;
 }
@@ -1677,6 +1770,8 @@ void Hcf::originatorProcessTransmittedDataFrame(Packet *packet, const Ptr<const 
 {
     auto edcaf = edca->getEdcaf(ac);
     edcaf->getAckHandler()->processTransmittedDataOrMgmtFrame(dataHeader);
+    if (blockAckReqTimer && dataHeader->getType() == ST_DATA_WITH_QOS && dataHeader->getAckPolicy() == BLOCK_ACK)
+        edcaf->getInProgressFrames()->markBlockAckOutstanding(packet);
     if (originatorBlockAckAgreementHandler)
         originatorBlockAckAgreementHandler->processTransmittedDataFrame(packet, dataHeader, originatorBlockAckAgreementPolicy, this);
     if (originatorBlockAckAgreementHandler && dataHeader->getType() == ST_DATA_WITH_QOS &&
@@ -2484,6 +2579,41 @@ simtime_t Hcf::reserveBasicDataContinuation(const FrameSequenceContext *context,
     return duration;
 }
 
+bool Hcf::canSendBasicFragmentBeforeFeedback(Edcaf *edcaf, Packet *candidate, simtime_t completion, simtime_t expiry)
+{
+    auto frames = edcaf->getInProgressFrames();
+    if (edca->getChannelOwner() != edcaf || !frameSequenceHandler->isSequenceRunning() || !frames->containsFrame(candidate))
+        return false;
+    auto txop = edcaf->getTxopProcedure();
+    if (txop->getLimit() <= SIMTIME_ZERO || txop->getProtectionMechanism() != TxopProcedure::SINGLE_PROTECTION)
+        return false;
+    auto header = candidate->peekAtFront<Ieee80211DataHeader>();
+    if (header->getFragmentNumber() == 0 && !header->getMoreFragments())
+        return false;
+    auto qos = frameSequenceHandler->getContext()->getQoSContext();
+    if (qos->plannedBasicDataId != candidate->getId() && rtsPolicy->isRtsNeeded(candidate, header))
+        return false;
+    auto peer = header->getReceiverAddress();
+    auto tid = header->getTid();
+    auto agreement = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
+    if (originatorAckPolicy->computeAckPolicy(candidate, header, agreement) != BLOCK_ACK)
+        return false;
+    auto dataMode = rateSelection->computeMode(candidate, header, txop);
+    auto dataAirtime = dataMode->getDuration(candidate->getDataLength());
+    auto sifs = modeSet->getSifsTime();
+    if (completion == simTime() && (dataAirtime >= rx->getTxnavRemaining() || sifs + dataAirtime > rx->getTxnavRemaining()))
+        return false;
+    auto bar = originatorBlockAckProcedure->buildBasicBlockAckReqFrame(peer, tid, agreement->getStartingSequenceNumber());
+    Packet request("forecast-BAR", bar);
+    request.insertAtBack(makeShared<Ieee80211MacTrailer>());
+    auto mode = rateSelection->computeMode(&request, bar, txop);
+    setFrameMode(&request, bar, mode);
+    auto feedback = encodeDuration(sifs + computeBlockAckExchangeDuration(&request, bar, mode->getDuration(request.getDataLength())), false);
+    auto end = completion + sifs + dataAirtime + feedback;
+    return end < std::min(expiry, frames->getLifetimeDeadline(candidate)) &&
+        end <= txop->getStart() + txop->getLimit();
+}
+
 void Hcf::commitPostBarData(const FrameSequenceContext *context, const Ptr<const Ieee80211BasicBlockAck>& response)
 {
     auto qos = context->getQoSContext();
@@ -3072,6 +3202,8 @@ void Hcf::corruptedFrameReceived()
 
 Hcf::~Hcf()
 {
+    cancelAndDelete(blockAckReqTimer);
+    cancelAndDelete(basicBlockAckIdleTimer);
     cancelAndDelete(addbaResponseTimer);
     cancelAndDelete(dataLifetimeTimer);
     cancelAndDelete(startRxTimer);
