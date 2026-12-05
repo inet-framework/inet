@@ -1,0 +1,3 @@
+PRR rounds its proportional quota up to a whole segment
+
+In a SACK loss recovery with PRR (the default), the proportional phase gives each ACK a quota of CEIL(prr_delivered * ssthresh / RecoverFS) - prr_out. INET counted it in bytes, so the quota could be a part of a segment, which the recovery cannot send: that ACK sent nothing, and when it was the last ACK of the flight the connection waited for its retransmission timeout. Linux counts the quota in packets, so a part of a packet rounds up to one packet, and RFC 6937 allows the count in segments. Now the quota is counted in whole segments. Simulations with SACK connections that lose segments change.

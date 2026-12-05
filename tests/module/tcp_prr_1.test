@@ -5,9 +5,12 @@ segments, delays the fast retransmission by 20 ms, and spaces the 31 duplicate
 ACKs 1 ms apart, so that the recovery lasts long enough to show the pacing. At
 the third duplicate ACK, cwnd is 16000 and ssthresh 8000. PRR then sends about
 one new segment for every two delivered segments (ssthresh/priorCwnd): the
-first ones leave at t=0.027 and t=0.029, while the pipe is still above
-ssthresh. Without PRR, RFC 6675 sends nothing until the pipe falls below
-ssthresh, at t=0.038. When the recovery ends, cwnd is ssthresh.
+first ones leave at t=0.026 and t=0.028, while the pipe is still above
+ssthresh. The quota of PRR counts in whole segments, as Linux counts it in
+packets: at the third delivered segment it is 1.5 segments, rounded up to 2,
+of which the fast retransmission took one. Without PRR, RFC 6675 sends nothing
+until the pipe falls below ssthresh, at t=0.038. When the recovery ends, cwnd
+is ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -66,9 +69,9 @@ PRR fast recovery: entering, priorCwnd=16000 ssthresh=8000
 
 %# PRR sends new data while the pipe is still above ssthresh, one segment for two ACKs
 %contains-regex: stdout
-\[0\.027 A063\] A\.1000 > B\.2000: A 30001:30501\(500\)
+\[0\.026 A063\] A\.1000 > B\.2000: A 30001:30501\(500\)
 %contains-regex: stdout
-\[0\.029 A064\] A\.1000 > B\.2000: A 30501:31001\(500\)
+\[0\.028 A064\] A\.1000 > B\.2000: A 30501:31001\(500\)
 
 %# on leaving recovery cwnd is set to ssthresh (RFC 6937 tcp_end_cwnd_reduction)
 %contains: stdout
