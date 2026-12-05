@@ -166,7 +166,7 @@ the largest gain, but it changes figures of the documentation.
     group (run 47345190908): the 8 coverage splits took 5 to 10 min (10 to 17 before) and the 2 release splits 3 to
     5 min (5 to 8 before); the group took 11 min, because only the fingerprint kind ran. In a full group, the chart
     splits (up to 15 min) and the protocol splits (up to 13 min) now set the length.
-- [ ] 3. The opp test files of the ledger: `tests/unit/ConvolutionalCoder_1.test` (209 s), the TCP CUBIC HyStart
+- [x] 3. The opp test files of the ledger: `tests/unit/ConvolutionalCoder_1.test` (209 s), the TCP CUBIC HyStart
   parameter tests, the IEEE 802.11 A-MPDU tests and the module tests. Facts (2026-12-04, from the protocol, module
   and unit maps of the group of #1591, 4d21b5cb26, and from runs on a local machine):
   - The 383 tests that include `tests/protocol/tcp/parameter/ini/_base.ini` (350 parameter tests and 33 RFC tests)
@@ -195,6 +195,11 @@ the largest gain, but it changes figures of the documentation.
   Expected: in coverage mode on the local machine, the 424 TCP tests take 9.1 instead of 13.9 min of CPU time
   (−34 %), each HyStart test 6 to 8 instead of 24 to 34 s, and `DHCP_2` 0.7 instead of 31.5 s. In a group, about
   7.5 runner minutes less for the protocol kind (about 1 min for each of its 6 splits) and 1.4 for the module kind.
+  Landed through the merge queue on 2026-12-05 as #1593 (3868ddf9e2 to cb333d25e9); the group took 23 min. Measured
+  in its group against the group of #1590, with the same tests in each split: the 6 protocol test phases took 28.4
+  instead of 34.8 min together (−18 %), 3.8 to 6.8 instead of 4.1 to 7.4 min; the 3 module test phases took 4.1 to
+  6.1 instead of 3.5 to 6.1 min (the module splits of the two groups hold other tests). The longest protocol split
+  holds most of the IEEE 802.11 tests of step 5.
 - [ ] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl and
   `inet.opp`), then the entries with long statistical runs, for example `examples/ospfv2/fulltest` (1000 s, 391 s),
   `examples/mpls/net37` (500 s) and `examples/inet/tcpthroughput` (240 s). New statistical baselines with their pins.
@@ -296,19 +301,19 @@ The other 92 configs (3.5 min or less each) wait for the measurement of step 7.
 | [ ] | 41 | `tests/unit/ConvolutionalCoder_1.test` | 3.5 | unit:1 | 209 s (191×) | - | 0.0 | 2 | 5 |
 | [ ] | 42 | `tests/protocol/wifi/11ac/Ac_Ampdu.test` | 1.3 | protocol:1 | 76 s (57×) | - | 2.1 | 0 | 5 |
 | [ ] | 43 | `tests/module/Lan80211MobilityIndependence_1.test` | 1.1 | module:1 | 67 s (46×) | - | - | 0 | 5 |
-| [ ] | 44 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDelayMinLinux.test` | 1.0 | protocol:1 | 60 s (45×) | - | 2.2 | 0 | 3 |
-| [ ] | 45 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectNone.test` | 0.9 | protocol:1 | 51 s (39×) | - | 3.2 | 0 | 3 |
-| [ ] | 46 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectDelay.test` | 0.9 | protocol:1 | 52 s (39×) | - | 3.2 | 0 | 3 |
-| [ ] | 47 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectTrain.test` | 0.9 | protocol:1 | 52 s (39×) | - | 3.2 | 0 | 3 |
-| [ ] | 48 | `tests/module/DHCP_2.test` | 0.9 | module:1 | 54 s (38×) | - | 0.0 | 0 | 3 |
-| [ ] | 49 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectBoth.test` | 0.8 | protocol:1 | 50 s (38×) | - | 3.3 | 0 | 3 |
+| [x] | 44 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDelayMinLinux.test` | 1.0 | protocol:1 | 60 s (45×) | - | 2.2 | 0 | 3 |
+| [x] | 45 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectNone.test` | 0.9 | protocol:1 | 51 s (39×) | - | 3.2 | 0 | 3 |
+| [x] | 46 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectDelay.test` | 0.9 | protocol:1 | 52 s (39×) | - | 3.2 | 0 | 3 |
+| [x] | 47 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectTrain.test` | 0.9 | protocol:1 | 52 s (39×) | - | 3.2 | 0 | 3 |
+| [x] | 48 | `tests/module/DHCP_2.test` | 0.9 | module:1 | 54 s (38×) | - | 0.0 | 0 | 3 |
+| [x] | 49 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDetectBoth.test` | 0.8 | protocol:1 | 50 s (38×) | - | 3.3 | 0 | 3 |
 | [ ] | 50 | `tests/protocol/wifi/11n/N_Ampdu.test` | 0.8 | protocol:1 | 48 s (36×) | - | 3.1 | 0 | 5 |
-| [ ] | 51 | `tests/protocol/tcp/parameter/keepalive/TcpKeepAliveEnabledOnBusy.test` | 0.7 | protocol:1 | 45 s (34×) | - | 2.0 | 0 | 3 |
-| [ ] | 52 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDelayMinOther.test` | 0.6 | protocol:1 | 36 s (27×) | - | 3.2 | 0 | 3 |
+| [x] | 51 | `tests/protocol/tcp/parameter/keepalive/TcpKeepAliveEnabledOnBusy.test` | 0.7 | protocol:1 | 45 s (34×) | - | 2.0 | 0 | 3 |
+| [x] | 52 | `tests/protocol/tcp/parameter/congestion/TcpCubicHystartDelayMinOther.test` | 0.6 | protocol:1 | 36 s (27×) | - | 3.2 | 0 | 3 |
 | [ ] | 53 | `tests/module/Polyhedron_5.test` | 0.6 | module:1 | 33 s (23×) | - | - | 0 | 5 |
 | [ ] | 54 | `tests/module/ospf_backbone_and_2_stub.test` | 0.6 | module:1 | 36 s (25×) | - | 5.0 | 0 | 5 |
 | [ ] | 55 | `tests/module/ospf_backbone_and_2_areas.test` | 0.6 | module:1 | 35 s (24×) | - | 5.1 | 0 | 5 |
-| [ ] | 56 | `tests/protocol/tcp/rfc/Rfc5681SsthreshRecordedAtHystartExit.test` | 0.5 | protocol:1 | 31 s (24×) | - | 3.3 | 0 | 3 |
+| [x] | 56 | `tests/protocol/tcp/rfc/Rfc5681SsthreshRecordedAtHystartExit.test` | 0.5 | protocol:1 | 31 s (24×) | - | 3.3 | 0 | 3 |
 | [ ] | 57 | `tests/protocol/wifi/11ac/Ac_MultiTidBa.test` | 0.5 | protocol:1 | 31 s (24×) | - | 2.1 | 0 | 5 |
 
 ## 6. Commits
