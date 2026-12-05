@@ -34,6 +34,7 @@ module Hcf extends Module like IHcf
         double basicBlockAckReqMaxDelay @unit(s) = default(0s); // Set a positive value to wait for a Basic Block Ack batch across TXOPs.
         bool basicBlockAckAirtimeUrgency = default(false); // At an expiry boundary, admit a ready fragment if its feedback also fits.
         double basicBlockAckIdleGrace @unit(s) = default(0s); // Originator grace period before completed Basic transfer teardown.
+        double zeroLimitBasicBlockAckAirtimeBound @unit(s) = default(0s); // Basic Block Ack reply PPDU airtime bound for zero-limit multiple protection. Zero uses the longest reply in the local mode set.
         double zeroLimitFragmentRoundTripTime @unit(s) = default(0s); // Propagation allowance per response in a multiple-protection fragment burst.
 
         string rxModule;

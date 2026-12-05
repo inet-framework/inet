@@ -92,7 +92,6 @@ bool FrameSequenceContext::usesZeroLimitBasicProtection(const Ptr<const Ieee8021
 {
     return qosContext->blockAckVariant == BlockAckVariant::BASIC &&
         qosContext->txopProcedure->getLimit() == 0 &&
-        qosContext->txopProcedure->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION &&
         data && data->getType() == ST_DATA_WITH_QOS && data->getAckPolicy() == BLOCK_ACK &&
         !data->getReceiverAddress().isMulticast();
 }
