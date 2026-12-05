@@ -1533,6 +1533,20 @@ the merge queue, then the merge queue in INET.
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
   The user said on 2026-12-04 that a colleague removes `MERGE_QUEUE_RUNNER` and checks the first group
   on fw at the weekend of 2026-12-05.
+  Landed through the merge queue on 2026-12-04 as #1571 (097a194a5f and 50d7d3655e).
+  `MERGE_QUEUE_RUNNER` is `fw` since 2026-12-05 17:43 UTC. The first group on fw (#1585, 17:47 UTC)
+  failed: each job got a runner with its labels (`fw-1`, `fw-2`, `fw-4`, `fw-s1`), and the packet tests,
+  the enforcement tests and the checks of the group passed, but `CompoundQueue_2.test` and
+  `CompoundQueue_3.test` ended with exit code 127 of their post-run command `gawk`, which the image of
+  fw does not have (19A). Only 2 jobs with the label `fw-large` ran at a time, and the 10 fingerprint
+  and 6 protocol jobs got no runner in the 10 min before the group failed. The shared ccache was empty:
+  the queueing and the packet job each had 5 hits of 4903 calls.
+- [ ] 19A. The jobs install gawk (3.19). Five tests run `gawk` in their post-run command: the queueing
+  tests `CompoundQueue_2` and `CompoundQueue_3` and the module tests `AarfRateControlGroupAddressed_1`,
+  `AarfRateControlPerReceiver_1` and `IPv4_dont_fragment_drop_reason`. The image of GitHub has it, the
+  image of fw does not, and the package list of the jobs (3.14) does not name it. The user chose on
+  2026-12-05 to add it to the list. The new list changes the key of the snapshot, so the jobs install
+  from the mirror until the nightly run of `Build: Linux` saves the snapshot.
 - [x] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
   after the test of the merge queue with #1579. Proposed order: after steps 21, 22 and the opp_repl
   part of step 23, because step 21 makes the map runs short, and then their later start costs less.
@@ -2088,6 +2102,16 @@ None of these commits changes a protocol, a model or a test.
 - **CT-19-2** `build: change: the jobs of a group run on the self-hosted runners of fw`. Purpose: the
   jobs of the pull requests cannot hold back a landing (3.19). Files: the 14 workflows that a group
   starts. Check: actionlint, and the first group on fw after `MERGE_QUEUE_RUNNER` is removed.
+
+### Step 19A
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-19A-1** `plan: change: the first group on fw, and the facts of step 19A`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-19A-2** `build: fix: the jobs install gawk`. Purpose: the five tests that run `gawk` pass on a
+  runner image without it (19A). Files: `_scripts/github/install-packages.sh`. Check: the queueing and
+  module tests of the next group on fw.
 
 ### Step 20
 
