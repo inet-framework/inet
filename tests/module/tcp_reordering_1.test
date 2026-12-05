@@ -71,4 +71,4 @@ reordering degree updated to 5
 %not-contains: stdout
 RACK: marked
 %contains: stdout
-[3.005] tcpdump finished, A:11 B:10 segments
+[3.004] tcpdump finished, A:11 B:10 segments

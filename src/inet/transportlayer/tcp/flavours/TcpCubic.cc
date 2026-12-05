@@ -142,7 +142,11 @@ void TcpCubic::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     processAckRttSample(firstSeqAcked);
 
-    if (state->lossRecovery)
+    // an ACK that shows a loss starts the recovery before the window grows and before
+    // new data goes out (BD-71), and the start has processed this ACK
+    if (!state->lossRecovery && recovery->startRecoveryOnLoss())
+        ;
+    else if (state->lossRecovery)
         recovery->receivedAckForUnackedData(numBytesAcked);
     else if (processEce(numBytesAcked))
         ; // an ECN-Echo reaction replaces this ACK's window growth (RFC 3168)

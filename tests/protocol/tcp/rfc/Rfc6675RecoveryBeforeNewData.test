@@ -1,0 +1,94 @@
+%description:
+
+RFC 6675 section 5, step (4), and RFC 8985 -- an ACK of new data at which RACK marks a segment lost
+starts the loss recovery before the sender sends new data.
+
+RFC 6675 section 2 counts an ACK that carries new SACK information as a duplicate ACK, "even if it
+carries new data ... or moves the cumulative acknowledgment point", and step (2) of section 5 goes to
+step (4) when IsLost (HighACK + 1) returns true: step (4) reduces the window and retransmits the
+first segment. RFC 5681 section 4.3 asks the same of each loss recovery: "when the first loss in a
+window of data is detected, ssthresh MUST be set to no more than the value given by equation (4)".
+Linux enters the recovery inside the ACK: tcp_ack() calls tcp_fastretrans_alert(), whose
+tcp_time_to_recover() holds when a segment is marked lost, and the sending comes after it.
+
+INET started the recovery one event later, from the reordering timer of RACK, which the ACK path
+armed with no delay, and the ACK of new data sent new data first by the count of the bytes in
+flight, from which the lost segment had left (BD-71 of the defect list).
+
+Host A sends 2000 bytes at 0.2 s and 6000 bytes at 0.3 s, in segments of 1000 bytes, over a link with
+a round trip of 20 ms; host B delays its ACKs. The relay removes the second segment once. The first
+segment arrives, and host B delays its ACK. At 0.3 s host A sends two more segments; the first of them
+arrives out of order, and host B answers at once with an ACK that acknowledges the first segment (new
+data for host A) and SACKs the third. At that ACK RACK marks the second segment lost: host A sent it
+100 ms before the SACKed segment, which is more than the reordering window. The window of host A has
+room for new data then.
+
+Observation: the first segment with data that host A sends after that ACK is the retransmission of the
+second segment. Sending new data first is the fault. The last step requires that all 8000 bytes are
+acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675RecoveryBeforeNewData")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .assertPacket("tcp.headerLength > 20B")
+                  .describe("the ACK of the first segment, with the SACK block of the third: an ACK of new data at which RACK marks the second segment lost")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .describe("the first segment with data after that ACK: the retransmission of the second segment, before any new data")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 8000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc6675RecoveryBeforeNewData compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 2000;0.3 6000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675RecoveryBeforeNewData: PASS

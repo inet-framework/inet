@@ -136,8 +136,14 @@ void TcpClassicAlgorithmBase::receivedAckForUnackedData(uint32_t firstSeqAcked)
     TcpAlgorithmBase::receivedAckForUnackedData(firstSeqAcked);
 
     uint32_t numBytesAcked = state->snd_una - firstSeqAcked;
+    // An ACK that shows a loss starts the recovery before the window grows and before
+    // new data goes out (BD-71); the start (RFC 6675 step (4), PRR) has processed this
+    // ACK, so the recovery does not take it a second time.
+    bool recoveryStarted = !isInFastRecovery() && recovery->startRecoveryOnLoss();
     bool inFastRecovery = isInFastRecovery();
-    if (inFastRecovery) {
+    if (recoveryStarted)
+        ackedInFastRecovery(numBytesAcked);
+    else if (inFastRecovery) {
         recovery->receivedAckForUnackedData(numBytesAcked);
         ackedInFastRecovery(numBytesAcked);
     }
