@@ -14,7 +14,11 @@ and when no ACK came after it the connection waited for its retransmission timeo
 defect list).
 
 Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window of
-ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20 ms. The relay removes the
+ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20 ms. It counts the bytes in
+flight as Linux does (bytesInFlightRule = "linux"), so that each SACK before the recovery sends a new
+segment and the quota below is a part of a segment. With the count of the RFCs, the default, only Limited
+Transmit sends before the recovery: ssthresh is then 5500, and the quota at the next SACK is exactly the
+one segment sent, so that ACK shows nothing about the rounding. The relay removes the
 second segment of the first flight once. Host B answers each out-of-order segment at once with a SACK.
 At the third SACK, RACK marks the second segment lost and the recovery starts (priorCwnd 11000,
 ssthresh 6000); the entry retransmits the second segment. At the next SACK, pipe is 9000, above
@@ -92,6 +96,7 @@ EV << "Rfc6937PrrQuotaInSegments compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 **.tcp.initialWindow = "rfc6928"
+**.tcp.bytesInFlightRule = "linux"
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 30000B
 include ../../parameter/ini/_bulk.ini

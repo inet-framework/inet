@@ -38,6 +38,8 @@ simple LegacyTcp extends Tcp
         tcpAlgorithmClass = default("TcpReno");
         // the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd at each ACK, as RFC 5681 says
         cwndLimitedCongestionAvoidance = default(false);
+        // the count of the bytes in flight of Linux tcp_packets_in_flight(), which TcpReno, TcpNewReno, DcTcp and TcpCubic had before
+        bytesInFlightRule = default("linux");
         conn*.algorithm.hystartEnabled = default(true);
         initialRto = default(3s);
         lossDetectionMode = default("dupthresh");
