@@ -283,7 +283,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   236 of 944 tests for lack of memory; it ran again with 12 workers. **The re-record (2026-12-06, "I approve").** On the
   branch: part 1 `5336c633f8` (`tcp: add:`, moves nothing) and part 2 `c5325d4448` (`tcp: change:`, the 40 fingerprint
   entries of the 14 runs and the pin of the statistics `5fecda2a` on `44ee8000`). `check-commits.sh` and
-  `check-baselines.sh` pass. Next: the gates, then gate B.
+  `check-baselines.sh` pass. **The gates pass (2026-12-06)** at `7a75b89ce0`, in the image of the CI:
+  `baseline_attribution.py run` passes for part 2 (13 statistical and 14 fingerprint tests at its parent and at it);
+  the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the statistical probe gives 934 PASS and 8
+  expected SKIP, 0 unexpected; in debug, the 386 TCP module tests pass, the TCP protocol tests give 433 PASS and the 1
+  known FAIL, and the 306 packetdrill wrappers 303 PASS and the 3 expected FAIL, as master. Next: gate B.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
   installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
