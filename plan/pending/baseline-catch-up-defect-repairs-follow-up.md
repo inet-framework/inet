@@ -217,7 +217,13 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   its parent. Its statistics commit holds the same patch as `attribution/rack-reference-from-the-cumulative-ack.patch`.
   The branch is rebased onto master `7711e0784a` (tutorials, showcases, build files and two test changes, no
   baseline). On the branch: BD-78 `f8e9fde360`, BD-80 `3e400032a1`, BD-75 `457c99ba71`, F6 `4be5dba767`.
-  `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
+  `check-commits.sh` and `check-baselines.sh` pass. **The gates pass (2026-12-06)** at `d040d1864c`, in the image of
+  the CI: `baseline_attribution.py run` passes for the four commits and for the reverse reduction of BD-75 (with the
+  patch, the 22 fingerprint tests and the 22 statistical tests give the values of BD-80); the 1137 release fingerprint
+  runs of the store give 1136 PASS and the 1 expected ERROR (the store had 1847 runs at the gates of #1577: the plan
+  `test-run-outliers` removed runs on master before `85d4967382`); the statistical probe gives 934 PASS and 8 expected
+  SKIP, 0 unexpected; in debug, the 386 TCP module tests pass, the TCP protocol tests give 429 PASS and the 1 known
+  FAIL, and the 306 packetdrill wrappers 303 PASS and the 3 expected FAIL, as master. Next: gate B.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
