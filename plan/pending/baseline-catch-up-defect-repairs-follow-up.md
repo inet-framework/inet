@@ -289,6 +289,8 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   expected SKIP, 0 unexpected; in debug, the 386 TCP module tests pass, the TCP protocol tests give 433 PASS and the 1
   known FAIL, and the 306 packetdrill wrappers 303 PASS and the 3 expected FAIL, as master. **Gate B (2026-12-06, "I
   approve"):** the two parts of F2 land in one pull request. On the branch: part 1 `5336c633f8`, part 2 `c5325d4448`.
+  **Landed (2026-12-06)** through #1597: part 1 `996a64bc51` and part 2 `9a98581261` on master `f3fad51f97`; the
+  statistics `5fecda2a` on the master of the statistics, with the mark `77bf242f`.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
   installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
