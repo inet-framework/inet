@@ -227,7 +227,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   approve"):** BD-78, BD-80, BD-75 and F6 land in one pull request. The statistics branch of this topic still held the
   commits of #1577, which the master of statistics holds under other hashes, so it is replaced by a push with
   `--force-with-lease`, by the word of the maintainer. On the branch: BD-78 `f8e9fde360`, BD-80 `3e400032a1`, BD-75
-  `457c99ba71`, F6 `4be5dba767`.
+  `457c99ba71`, F6 `4be5dba767`. **Landed (2026-12-06)** through #1596: BD-78 `2570881ddf`, BD-80 `c065a10cc4`, BD-75
+  `57558d75c5` and F6 `0906ba118a` on master `670b6d3908`; the statistics `fbed0f1d`, `7914f080`, `8647f5aa` and
+  `ccfeae9e` on the master of the statistics, with the mark `44ee8000`.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests

@@ -1528,6 +1528,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-06):** repaired by `4be5dba767` on the branch `topic/baseline-catch-up-defect-repairs` (change F6,
   the last commit of the set with BD-78, BD-80 and BD-75): an ACK at which RACK marks a loss starts the recovery before
   it sends new data. The re-record is approved.
+- **State (2026-12-06):** repaired by `0906ba118a`, on master on 2026-12-06 through the pull request #1596 (change F6).
 - **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` arms the reordering timer of RACK with zero delay
   (`Rfc6675Recovery.cc:729-743`); the timer enters the recovery (`TcpConnectionBase.cc:651-667`,
   `Rfc6675Recovery.cc:973-984`); the ACK sends new data by `sendData()` first (`TcpClassicAlgorithmBase.cc:154`).
@@ -1604,6 +1605,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   the third commit of the set): RACK takes its reference from the cumulatively acknowledged segments too, and in a
   recovery it detects after the cumulative ACK. The re-record is approved; the commit gives a reverse reduction of 20
   lines.
+- **State (2026-12-06):** repaired by `57558d75c5`, on master on 2026-12-06 through the pull request #1596 (change F6,
+  the commit of BD-75).
 - **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` advances the reference of RACK only from SACKed regions
   (`Rfc6675Recovery.cc:617-648`), and `processSACKOption()` calls it only for an ACK with new SACK information
   (`Rfc6675Recovery.cc:567-570`).
@@ -1664,6 +1667,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   F6 was kept back ("yes"); joins F6.
 - **State (2026-12-06):** repaired by `f8e9fde360` on the branch `topic/baseline-catch-up-defect-repairs` (change F6,
   the first commit of the set): PRR counts its proportional quota in whole segments. The re-record is approved.
+- **State (2026-12-06):** repaired by `2570881ddf`, on master on 2026-12-06 through the pull request #1596 (change F6,
+  the commit of BD-78).
 - **Place:** `Rfc6675Recovery::prrCwndReduction()` (`Rfc6675Recovery.cc:762-797`): "All quantities are in bytes (Linux
   counts packets)".
 - **Fault:** in the proportional phase, `sndcnt` is rounded up to a byte, so it can be a part of a segment, and the
@@ -1706,6 +1711,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   preview of F6 with BD-78 and BD-75 on 2026-12-04; gate A approved it ("I approve with all recommended answers").
 - **State (2026-12-06):** repaired by `3e400032a1` on the branch `topic/baseline-catch-up-defect-repairs` (change F6,
   the second commit of the set): the reordering window of RACK is bounded by SRTT. The re-record is approved.
+- **State (2026-12-06):** repaired by `c065a10cc4`, on master on 2026-12-06 through the pull request #1596 (change F6,
+  the commit of BD-80).
 - **Place:** `Rfc6675Recovery::rackDetectAndMarkLost()` (`Rfc6675Recovery.cc:680-681`).
 - **Fault:** RFC 8985 section 6.2 step 4 returns `min(RACK.reo_wnd_mult * RACK.min_RTT / 4, SRTT)`. Linux
   `tcp_rack_reo_wnd()` writes the bound as `tp->srtt_us >> 3`, and `srtt_us` holds 8 * SRTT, so its bound is SRTT.
