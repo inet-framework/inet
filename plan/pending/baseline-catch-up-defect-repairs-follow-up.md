@@ -65,7 +65,10 @@ found two faults outside INET that move or hide INET results:
 
 In scope: the changes F1 (BD-55), F2 (BD-19 and BD-20), F3 (the re-record after the repair of OMNeT++) and F4 (the
 comparison of `opp_repl`, in the repository of `opp_repl`). **F1 and F3 are deferred** (the maintainer, 2026-12-02): the
-work now is F2 and F4, and F1 and F3 start only when the maintainer says so. Out of scope: the repair of `NeumaierSum`, which the OMNeT++
+work now is F2 and F4, and F1 and F3 start only when the maintainer says so. **F8 joins** (the maintainer,
+2026-12-06, "yes"): the open entries of TCP that the work of F2 and F6 found (BD-74, BD-76, BD-77, BD-79, BD-81, BD-82
+and BD-83) and two new ones (BD-84 and BD-85), first an analysis that ranks them by the timeouts that they cause in the
+stored runs, then their repairs. Out of scope: the repair of `NeumaierSum`, which the OMNeT++
 developers make; the entries that the closed plan left out (IEEE 802.11, and the entries that are neither new since
 v4.7.0 nor easy).
 
@@ -303,6 +306,17 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   also waits for the OMNeT++ developers. The fault is reported to them as omnetpp/omnetpp#1545 (2026-12-03, by `levy`, at
   the request of the maintainer; the private `omnetpp-dev` has no issues), with a reproduction and a tested sketch of a
   repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`).
+- [ ] **Step 5a. F8: the open entries of TCP.** The maintainer, 2026-12-06, after F2 landed ("yes" to: the open TCP
+  entries join this plan as new steps, first an analysis that ranks them by the timeouts that they cause in the stored
+  runs, and the two candidate entries of the preview of F6 join the list). The entries: BD-74 (an ACK that moves
+  SND.UNA with new SACK information is no duplicate ACK), BD-76 (Karn's rule at a fast retransmit and at a probe),
+  BD-77 (the probe takes snd_mss), BD-79 (the restart after an idle period with data outstanding), BD-81 (the 1-ms
+  step of the minimum RTT), BD-82 (no new recovery at the ACK that ends a recovery), BD-83 (PRR gets no count of the
+  newly lost data), and the new BD-84 (a go-back retransmission that RACK marks lost again waits for the next timeout)
+  and BD-85 (no tail loss probe after the ACK that ends a recovery). The analysis, on master `f3fad51f97`: the first
+  cause of each retransmission timeout of the stored TCP runs; for each entry, the timeouts that it causes; a scratch
+  repair where it is small, measured over the stored runs; a report that ranks the entries and proposes the changes
+  and their order. Then gate A of each change, in the order that the maintainer decides.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
