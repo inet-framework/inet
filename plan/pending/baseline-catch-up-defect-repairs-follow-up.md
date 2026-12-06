@@ -266,7 +266,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   land in one pull request; F6 lands later. On the branch: F5 `b729f87240`, F7 `57c4ab5ed9`. **Landed (2026-12-04)**
   through #1577: F5 `8d13c60882` and F7 `0c838651b8` on master `d03b178c89`; the statistics `852a8731` and `97690fa6`
   on the master of the statistics, with the mark `9cff6e9c`.
-- [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
+- [x] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
   part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again. **Measured on master `670b6d3908` (2026-12-06).**
   The preview is rebased with no conflict. Part 1 moves nothing: the 1137 release fingerprint runs give 1136 PASS and
   the 1 expected ERROR, and the statistical probe 934 PASS, 8 expected SKIP, 0 unexpected. Part 2 moves 14 fingerprint
@@ -287,7 +287,8 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `baseline_attribution.py run` passes for part 2 (13 statistical and 14 fingerprint tests at its parent and at it);
   the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the statistical probe gives 934 PASS and 8
   expected SKIP, 0 unexpected; in debug, the 386 TCP module tests pass, the TCP protocol tests give 433 PASS and the 1
-  known FAIL, and the 306 packetdrill wrappers 303 PASS and the 3 expected FAIL, as master. Next: gate B.
+  known FAIL, and the 306 packetdrill wrappers 303 PASS and the 3 expected FAIL, as master. **Gate B (2026-12-06, "I
+  approve"):** the two parts of F2 land in one pull request. On the branch: part 1 `5336c633f8`, part 2 `c5325d4448`.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
   installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
