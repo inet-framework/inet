@@ -204,7 +204,20 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `runs/f6-v3/report.md`. **The maintainer keeps the approved order and accepts the steps between (2026-12-05, "agree
   with your recommendation").** The four commits land in one pull request; each records its own baselines, and its
   message names the timeouts that it adds and their cause. On the branch: BD-78 `2f9d7230aa`, BD-80 `c55e156f50`,
-  BD-75 `3bd003b4c1`, F6 `f8bdc0d42f`.
+  BD-75 `3bd003b4c1`, F6 `f8bdc0d42f`. **The re-record (2026-12-06, "I approve it").** The chain measure in the image
+  of the CI recorded all fingerprints and all statistics at each commit, against the commit before it. Fingerprint
+  runs that move: BD-78 25, BD-80 5, BD-75 22, F6 24; statistics files that move: 25, 4, 22 and 24; the timeouts in
+  these files go from 19 on master to 23, 23, 23 and 17. F6 makes ssthresh after a loss smaller, so the applications of
+  `tcpthroughput` `Delay-100ms` receive 2.07 % fewer bytes than on master, those of `tcp_pmtud` 1.9 % fewer and those
+  of `bulktransfer` 0.75 % to 1.08 % fewer, as in the record of F6 of 2026-12-03. Each commit has the `store.json` of
+  its step and the pin of its statistics commit: BD-78 `fbed0f1d`, BD-80 `7914f080`, BD-75 `8647f5aa`, F6 `ccfeae9e`,
+  on `9cff6e9c`. The commit of BD-75 changes 116 source lines, above the limit of 100 of TR-BASELINE-ATTRIBUTION, so
+  its message gives a reverse reduction of 20 lines: without the call of `rackAdvanceOnCumulativeAck()`, with the old
+  reordering check of `segmentsAcked()` and with the old bound of the walk of NextSeg, the commit gives the results of
+  its parent. Its statistics commit holds the same patch as `attribution/rack-reference-from-the-cumulative-ack.patch`.
+  The branch is rebased onto master `7711e0784a` (tutorials, showcases, build files and two test changes, no
+  baseline). On the branch: BD-78 `f8e9fde360`, BD-80 `3e400032a1`, BD-75 `457c99ba71`, F6 `4be5dba767`.
+  `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
 - [x] **Step 2c. F7: the tail loss probe of a FIN that went with data (BD-73).** Preview `55a4f5c967` on F5: the probe
   sends the last region of data with the FIN again; a FIN alone keeps the bare FIN. A hook
   `TcpAlgorithm::cancelRttMeasurement()` keeps Karn's rule for this probe only. In the image of the CI: protocol tests
