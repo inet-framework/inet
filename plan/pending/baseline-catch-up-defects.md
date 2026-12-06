@@ -589,6 +589,10 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-11-27):** open. It left change R9 at its gate A: the guard of BD-14 does not remove it, because the
   difference showed at step 16 also in runs of `TcpNewReno`, which had the guard then. It needs an analysis of its own
   before a design.
+- **State (2026-12-06):** repaired by `c5325d4448` on the branch `topic/baseline-catch-up-defect-repairs` (change F2,
+  part 2; part 1 `5336c633f8` adds the parameter `bytesInFlightRule`): `~Tcp` counts the bytes in flight by the rules of
+  the RFCs, without SACK the sequence rule of RFC 5681 less the window inflation of a fast recovery, and `LinuxTcp` and
+  `LegacyTcp` keep the count of Linux. The re-record is approved.
 - **Place:** `TcpClassicAlgorithmBase::getBytesInFlight()`. From `5414ba0b34` (step 16).
 - **Fault:** the count has an inferred SACK for each duplicate ACK and lost marks, always. The room to send equals the
   room of RFC 5681, except after a timeout, where the lost marks keep the room smaller. That difference is a mechanism
@@ -603,6 +607,10 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-11-27):** open. It left change R9 at its gate A. The sentence below that RFC 6675 defines its pipe only
   for the recovery is not exact: step (3) of RFC 6675 section 5, Limited Transmit before the recovery, also sends by the
   pipe. It needs an analysis of its own before a design.
+- **State (2026-12-06):** repaired by `c5325d4448` on the branch `topic/baseline-catch-up-defect-repairs` (change F2,
+  part 2; part 1 `5336c633f8` adds the parameter `bytesInFlightRule`): `~Tcp` counts the bytes in flight by the rules of
+  the RFCs, with SACK the sequence rule outside a recovery and the pipe of RFC 6675 in it, and `LinuxTcp` and
+  `LegacyTcp` keep the count of Linux. The re-record is approved.
 - **Place:** the count of the bytes in flight with SACK. From `958dee5cf3` (step 21).
 - **Fault:** the count is the outstanding bytes less the SACKed and lost bytes, plus the retransmitted bytes, always.
   RFC 6675 defines its pipe only for the recovery, so this is a mechanism of Linux with no parameter. The maintainer
