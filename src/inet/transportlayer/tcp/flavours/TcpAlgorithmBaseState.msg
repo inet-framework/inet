@@ -70,6 +70,7 @@ struct TcpAlgorithmBaseStateVariables extends TcpStateVariables
     //@{
     uint32_t recover = iss; ///< recover (RFC 3782)
     bool firstPartialACK = false; ///< first partial acknowledgement (RFC 3782)
+    int32_t cwndInflation = 0; ///< the inflation of cwnd in a fast recovery without SACK (RFC 5681 section 3.2 steps 3 and 4, RFC 6582 section 3.2 step 3); cwnd itself is not inflated, and the count "rfc" of the bytes in flight subtracts it (bytesInFlightRule)
     //@}
 
     /// per-segment transmit times, shared by all flavours (RTT sampling)

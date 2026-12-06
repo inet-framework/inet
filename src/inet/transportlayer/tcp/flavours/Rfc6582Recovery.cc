@@ -62,6 +62,7 @@ void Rfc6582Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
         state->snd_cwnd = std::min(state->ssthresh, flight_size + state->snd_mss);
         EV_INFO << "Fast Recovery - Full ACK received: Exit Fast Recovery, setting cwnd to " << state->snd_cwnd << "\n";
         conn->emit(cwndSignal, state->snd_cwnd);
+        state->cwndInflation = 0;
         state->lossRecovery = false;
         state->firstPartialACK = false;
         EV_INFO << "Loss Recovery terminated.\n";
@@ -80,9 +81,16 @@ void Rfc6582Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
         //  the network.  Send a new segment if permitted by the new value of
         //  cwnd. ...  For the first partial ACK that arrives during fast
         //  recovery, also reset the retransmit timer."
-        // cwnd is not deflated: the newly acknowledged data has left the bytes
-        // in flight. The new head is lost (Linux tcp_newreno_mark_lost()), and
-        // its retransmission takes its place in the bytes in flight.
+        // cwnd is not inflated, so it is not deflated either. With bytesInFlightRule
+        // "rfc", the deflation and the SMSS that it adds back change the inflation
+        // that leaves the count of the bytes in flight (cwndInflation); it can go
+        // below zero, and the count is then larger than snd_nxt - snd_una. With
+        // "linux", the newly acknowledged data has left the count, the new head is
+        // lost (Linux tcp_newreno_mark_lost()), and its retransmission takes its
+        // place in the count.
+        state->cwndInflation -= (int32_t)numBytesAcked;
+        if (numBytesAcked >= state->snd_effmss)
+            state->cwndInflation += state->snd_effmss;
         EV_INFO << "Fast Recovery - Partial ACK received: retransmitting the first unacknowledged segment\n";
         conn->getRexmitQueueForUpdate()->markHeadLost();
         conn->retransmitOneSegment(false);
