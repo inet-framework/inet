@@ -180,6 +180,7 @@ struct TcpStateVariables
     int synRetries = 12;            // the retransmissions of a SYN or a SYN-ACK, after which the open fails (synRetries parameter)
     bool linuxZeroWindowProbe = false; // the zero-window probe of Linux, without data (zeroWindowProbe parameter)
     bool linuxDuplicateAckWindowRule = false; // only a larger or a zero window is a window update of an ACK at SND.UNA, as Linux (duplicateAckWindowRule parameter)
+    bool linuxBytesInFlight = false; // the bytes in flight that cwnd limits are counted as Linux tcp_packets_in_flight() does, not by the rules of RFC 5681 and RFC 6675 (bytesInFlightRule parameter)
     int synLinearTimeouts = 0;      // the retransmissions of a SYN after which its timeout does not double yet (synLinearTimeouts parameter)
     bool dropSynData = false;       // the data of a SYN that Fast Open does not accept is dropped (dropSynData parameter)
     bool resendSynAckForRepeatedSyn = false; // a SYN that arrives again in SYN_RCVD of a passive open gets the SYN-ACK again, as Linux, not a plain ACK (resendSynAckForRepeatedSyn parameter)

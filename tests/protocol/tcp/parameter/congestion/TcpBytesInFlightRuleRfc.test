@@ -1,0 +1,161 @@
+%description:
+
+Tcp.bytesInFlightRule:rfc -- a partial ACK of NewReno without SACK, after lost duplicate ACKs, sends no new data.
+
+The claim (Tcp.ned): "the count of the bytes in flight that cwnd limits, in TcpReno, TcpNewReno, DcTcp and
+TcpCubic: the room to send is cwnd less this count". "linux": as Linux tcp_packets_in_flight(), the outstanding
+bytes less the SACKed and the lost bytes, plus the retransmitted bytes; "rfc": snd_nxt - snd_una, the sequence
+rule of RFC 5681 section 2, less the window inflation of a fast recovery without SACK, and the pipe of RFC 6675
+in a SACK recovery.
+
+The classes: rfc and linux (LinuxTcp, LegacyTcp). The code: TcpClassicAlgorithmBase::getBytesInFlight(). This
+test separates "rfc" from "linux".
+
+Host A (TcpNewReno, no SACK) sends 1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which
+offers a window of 16 segments and acknowledges each segment at once; the link has a one-way delay of 5 ms. The
+tap removes two data segments of one window, at the offsets 40000 and 50000, and all but three of the duplicate
+ACKs of the first loss. The third duplicate ACK starts the fast retransmit (ssthresh and cwnd 8 segments). Its
+ACK is a partial ACK, which acknowledges the ten segments up to the second loss (RFC 6582 section 3.2, step 3).
+
+"rfc": the window that RFC 5681 inflated by three segments (11 segments), deflated by the ten acknowledged segments
+and inflated again by one (RFC 6582), is 2 segments, below the 6 segments still outstanding, so the partial ACK
+sends the retransmission and no new data. "linux": each duplicate ACK took one segment out of the count, and the ACK of ten
+segments takes all of them out (tcp_remove_reno_sacks()), so 6 segments are in flight, and cwnd 8 lets two new
+segments go with the retransmission.
+
+Host under test: host1.
+
+%# parameter: Tcp.bytesInFlightRule
+%# class: rfc
+%# value: "rfc"
+%# key: *.host1.tcp.bytesInFlightRule
+%# expected-result: PASS
+
+%includes:
+#include <algorithm>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// "rfc": no new data at the partial ACK; "linux": new data with the retransmission
+static const bool EXPECT_RFC = true;
+
+static long isn = -1;             // the ISS of host A
+static long highestSent = -1;     // one past the highest octet host A has sent
+static double partialAckTime = -1; // the arrival of the partial ACK, which acknowledges up to the second loss
+static long highestAtPartial = -1; // highestSent when the partial ACK arrives
+static int newAtPartial = 0;       // the new data segments that host A sends at the partial ACK
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool flagOf(const Packet *packet, const char *path)
+{
+    try {
+        return evalPacketField(packet, path).boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Observer: the SYN of host A, the partial ACK, and the data segments of host A. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
+    if (flagOf(packet, "tcp.synBit")) {
+        isn = sequenceNumber;
+        return false;
+    }
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length <= 0)
+        return false;
+    if (simTime().dbl() == partialAckTime && sequenceNumber >= highestAtPartial)
+        newAtPartial++;
+    highestSent = std::max(highestSent, sequenceNumber + length);
+    return false;
+}
+
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || isn < 0 || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    if (partialAckTime < 0 && fieldOf(packet, "tcp.ackNo") == isn + 1 + 50000) {
+        partialAckTime = simTime().dbl();
+        highestAtPartial = highestSent;
+        EV_INFO << "the partial ACK arrives, host A has sent up to " << highestSent << "\n";
+    }
+    return false;
+}
+
+static bool checkPartialAck(const MatchContext&)
+{
+    EV_INFO << "new data segments at the partial ACK: " << newAtPartial << "\n";
+    return partialAckTime >= 0 && (EXPECT_RFC ? newAtPartial == 0 : newAtPartial >= 1);
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpBytesInFlightRuleRfc")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every segment of host A")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host B")
+                             .within(5.0)))
+        // two losses in one window, and the duplicate ACKs of the first loss but three
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 40000 && ipv4.totalLengthField > 100B")
+                       .nth(1).drop().describe("the data segment at the offset 40000"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 50000 && ipv4.totalLengthField > 100B")
+                       .nth(1).drop().describe("the data segment at the offset 50000"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo == {isn} + 1 + 40000")
+                       .fromNth(5).drop().describe("the duplicate ACKs of the first loss after the third"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo >= {isn} + 1 + 100000")
+                  .first()
+                  .assertEvent(checkPartialAck)
+                  .describe("the ACK of 100000 bytes, after the partial ACK")
+                  .within(3.0));
+}
+
+%activity:
+EV << "TcpBytesInFlightRuleRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.bytesInFlightRule = "rfc"    # the parameter under test
+**.tcp.sackSupport = false
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.host2.tcp.advertisedWindow = 16000
+*.host2.tcp.delayedAcksEnabled = false
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 1000000B
+sim-time-limit = 5s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpBytesInFlightRuleRfc: PASS

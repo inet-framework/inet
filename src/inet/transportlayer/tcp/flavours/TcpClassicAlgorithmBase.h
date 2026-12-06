@@ -110,11 +110,26 @@ class INET_API TcpClassicAlgorithmBase : public TcpAlgorithmBase
     virtual void segmentsAcked(uint32_t fromSeq, uint32_t toSeq) override;
 
     /**
-     * The bytes in flight as Linux counts them: the outstanding data, minus the
-     * SACKed and the lost bytes, plus the retransmitted bytes. Without SACK, each
-     * duplicate ACK counts as the SACK of one segment.
+     * The bytes in flight that cwnd limits, by the rule of bytesInFlightRule:
+     * getLinuxBytesInFlight() or getRfcBytesInFlight().
      */
     virtual uint32_t getBytesInFlight() const override;
+
+    /**
+     * The bytes in flight as Linux tcp_packets_in_flight() counts them: the
+     * outstanding data, minus the SACKed and the lost bytes, plus the
+     * retransmitted bytes. Without SACK, each duplicate ACK counts as the SACK of
+     * one segment.
+     */
+    virtual uint32_t getLinuxBytesInFlight() const;
+
+    /**
+     * The bytes in flight by the rules of the RFCs: snd_nxt - snd_una, the
+     * sequence rule of RFC 5681 section 2; in a fast recovery without SACK, less
+     * the window inflation of RFC 5681 and RFC 6582 (cwndInflation); in a SACK
+     * recovery, the pipe of RFC 6675 section 4.
+     */
+    virtual uint32_t getRfcBytesInFlight() const;
 };
 
 

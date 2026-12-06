@@ -78,6 +78,7 @@ void Rfc5681Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
     EV_INFO << "Fast Recovery: setting cwnd to ssthresh=" << state->ssthresh << "\n";
     state->snd_cwnd = state->ssthresh;
     conn->emit(cwndSignal, state->snd_cwnd);
+    state->cwndInflation = 0;
     state->lossRecovery = false;
 }
 
@@ -85,11 +86,13 @@ void Rfc5681Recovery::receivedDuplicateAck()
 {
     TcpAlgorithmBase *algorithm = check_and_cast<TcpAlgorithmBase *>(conn->getTcpAlgorithmForUpdate());
 
-    // This recovery runs only without SACK. There, every duplicate ACK takes one
-    // segment out of the bytes in flight (TcpClassicAlgorithmBase::getBytesInFlight()),
-    // as Linux tcp_add_reno_sack() does. So cwnd stays at ssthresh and is not
-    // inflated: cwnd minus the bytes in flight gives the same room to send as the
-    // RFC's inflated cwnd minus FlightSize.
+    // This recovery runs only without SACK. cwnd stays at ssthresh and is not
+    // inflated. The count of the bytes in flight gives the room to send instead
+    // (TcpClassicAlgorithmBase::getBytesInFlight()): with bytesInFlightRule "rfc",
+    // the inflation of steps 3 and 4 (cwndInflation) leaves the count; with
+    // "linux", every duplicate ACK takes one segment out of the count, as Linux
+    // tcp_add_reno_sack() does. Both give the room of the RFC's inflated cwnd
+    // minus FlightSize while each segment is full-sized.
 
     //"
     // 2. When the third duplicate ACK is received, a TCP MUST set ssthresh
@@ -117,10 +120,12 @@ void Rfc5681Recovery::receivedDuplicateAck()
         //    the congestion window by the number of segments (three) that have
         //    left the network and which the receiver has buffered.
         //"
-        // No inflation: the three duplicate ACKs took three segments out of the
-        // bytes in flight.
+        // cwnd is not inflated: the inflation leaves the count of the bytes in
+        // flight instead ("rfc"), or the three duplicate ACKs took three segments
+        // out of it ("linux").
         state->snd_cwnd = state->ssthresh;
         conn->emit(cwndSignal, state->snd_cwnd);
+        state->cwndInflation = state->dupacks * state->snd_effmss;
 
         EV_DETAIL << " set cwnd=" << state->snd_cwnd << ", ssthresh=" << state->ssthresh << "\n";
 
@@ -141,9 +146,11 @@ void Rfc5681Recovery::receivedDuplicateAck()
     //    congestion window in order to reflect the additional segment that
     //    has left the network.
     //"
-    // Not done on cwnd: the duplicate ACK already took the segment out of the
-    // bytes in flight, and an increment would count it a second time.
+    // Not done on cwnd: the inflation leaves the count of the bytes in flight
+    // ("rfc"), or the duplicate ACK already took the segment out of the count
+    // ("linux"), and an increment of cwnd would count it a second time.
     else if (state->lossRecovery) {
+        state->cwndInflation += state->snd_effmss;
         //"
         // 5.  When previously unsent data is available and the new value of
         //     cwnd and the receiver's advertised window allow, a TCP SHOULD

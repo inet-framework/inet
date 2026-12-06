@@ -137,6 +137,13 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     virtual void setPipe();
 
     /**
+     * The value that setPipe() gives the "pipe" variable, without setting it and
+     * without its signal: the count of the bytes in flight of a SACK recovery for
+     * bytesInFlightRule "rfc".
+     */
+    virtual uint32_t computePipe();
+
+    /**
      * For SACK TCP. RFC 6675, page 6: "This routine uses the scoreboard data
      * structure maintained by the Update() function to determine what to transmit
      * based on the SACK information that has arrived from the data receiver

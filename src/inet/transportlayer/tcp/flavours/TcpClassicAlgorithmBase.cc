@@ -9,6 +9,7 @@
 
 #include "inet/transportlayer/tcp/Tcp.h"
 #include "inet/transportlayer/tcp/TcpSackRexmitQueue.h"
+#include "inet/transportlayer/tcp/flavours/Rfc6675Recovery.h"
 
 namespace inet {
 namespace tcp {
@@ -77,8 +78,9 @@ void TcpClassicAlgorithmBase::processRexmitTimer(TcpEventCode& event)
     if (recovery != nullptr)
         recovery->onRexmitTimeout();
 
-    // a timeout ends the fast recovery
+    // a timeout ends the fast recovery, and the inflation of its window
     state->lossRecovery = false;
+    state->cwndInflation = 0;
 
     // RFC 5681, page 8:
     // "Furthermore, upon a timeout cwnd MUST be set to no more than the loss
@@ -275,10 +277,38 @@ void TcpClassicAlgorithmBase::receivedDuplicateAck()
 
 uint32_t TcpClassicAlgorithmBase::getBytesInFlight() const
 {
+    return state->linuxBytesInFlight ? getLinuxBytesInFlight() : getRfcBytesInFlight();
+}
+
+uint32_t TcpClassicAlgorithmBase::getLinuxBytesInFlight() const
+{
     // Linux tcp_packets_in_flight(): packets_out - (sacked_out + lost_out) + retrans_out.
     // Without SACK, the duplicate ACKs set the SACKed marks (addInferredSack()).
     auto rexmitQueue = conn->getRexmitQueue();
     int64_t inFlight = (int64_t)(state->snd_max - conn->getDataSndUna()) - rexmitQueue->getSacked() - rexmitQueue->getLost() + rexmitQueue->getRetrans();
+    return inFlight < 0 ? 0 : inFlight;
+}
+
+uint32_t TcpClassicAlgorithmBase::getRfcBytesInFlight() const
+{
+    // RFC 6675 section 5: "Once a TCP is in the loss recovery phase, the following
+    // procedure MUST be used for each arriving ACK", and its step (C) sends while
+    // "cwnd - pipe >= 1 SMSS"; so a send in a SACK recovery counts the pipe.
+    if (state->sack_enabled && state->lossRecovery) {
+        if (auto sackRecovery = dynamic_cast<Rfc6675Recovery *>(recovery))
+            return sackRecovery->computePipe();
+    }
+    // RFC 5681 section 2: "At any given time, a TCP MUST NOT send data with a
+    // sequence number higher than the sum of the highest acknowledged sequence
+    // number and the minimum of cwnd and rwnd." The next byte is snd_nxt, also in
+    // the go-back after a timeout. In a fast recovery without SACK, RFC 5681 steps
+    // 3 and 4 and RFC 6582 step 3 inflate cwnd; cwnd stays at ssthresh here, and
+    // the inflation leaves the count instead, which gives the same room. A count
+    // below zero is zero: the room is then at most cwnd, so the inflation counts
+    // at most the outstanding data, as the note of step 4 allows ("A TCP MAY
+    // therefore limit the number of times cwnd is artificially inflated during
+    // loss recovery to the number of outstanding segments").
+    int64_t inFlight = (int64_t)(state->snd_nxt - conn->getDataSndUna()) - state->cwndInflation;
     return inFlight < 0 ? 0 : inFlight;
 }
 

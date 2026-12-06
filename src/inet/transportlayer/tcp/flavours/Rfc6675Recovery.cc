@@ -1255,7 +1255,14 @@ void Rfc6675Recovery::setPipe()
     // HighData = snd_max
 
     state->highRxt = conn->getRexmitQueue()->getHighestRexmittedSeqNum();
-    state->pipe = 0;
+    state->pipe = computePipe();
+    conn->emit(pipeSignal, state->pipe);
+}
+
+uint32_t Rfc6675Recovery::computePipe()
+{
+    uint32_t highRxt = conn->getRexmitQueue()->getHighestRexmittedSeqNum();
+    uint32_t pipe = 0;
     uint32_t length = 0;
 
     // RFC 6675, page 5:
@@ -1305,7 +1312,7 @@ void Rfc6675Recovery::setPipe()
             // in RACK mode, isLost() is the lost flag of the region of S1
             bool lost = state->lossDetectionMode == 1 ? region->lost : isLost(s1);
             if (lost == false)
-                state->pipe += length;
+                pipe += length;
 
             // RFC 6675, pages 5:
             //"
@@ -1319,12 +1326,12 @@ void Rfc6675Recovery::setPipe()
             //  Note that octets retransmitted without being considered lost are
             //  counted twice by the above mechanism.
             //"
-            if (seqLess(s1, state->highRxt))
-                state->pipe += length;
+            if (seqLess(s1, highRxt))
+                pipe += length;
         }
     }
 
-    conn->emit(pipeSignal, state->pipe);
+    return pipe;
 }
 
 bool Rfc6675Recovery::nextSeg(uint32_t& seqNum)

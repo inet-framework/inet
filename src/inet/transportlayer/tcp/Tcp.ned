@@ -274,6 +274,17 @@ import inet.transportlayer.contract.ITcp;
 //    avoidance, and keeps its decrease and its once-per-RTT decision.
 //    `cwndLimitedCongestionAvoidance = false` gives the text of RFC 5681 in
 //    congestion avoidance, as INET 4.7 had it.
+//    Deviation: `TcpReno`, `TcpNewReno`, `DcTcp` and `TcpCubic` count the
+//    bytes in flight that cwnd limits as Linux (tcp_packets_in_flight()) does
+//    (`bytesInFlightRule = "linux"`): the outstanding data less the SACKed and
+//    the lost data, plus the retransmitted data, at all times. Without SACK,
+//    each duplicate ACK counts as the SACK of one segment, and a fast recovery
+//    keeps cwnd at ssthresh instead of inflating it. RFC 5681 limits the
+//    highest sequence number sent to SND.UNA plus cwnd, with a cwnd that a fast
+//    recovery inflates, and RFC 6675 sends by its pipe only in a recovery and
+//    in Limited Transmit. Without SACK, the two give the same room in a fast
+//    recovery when each segment is full-sized and no duplicate ACK is lost.
+//    `bytesInFlightRule = "rfc"` gives the rules of the RFCs.
 //    Linux, by parameter: the window update of Linux, which keeps an ACK with a
 //    smaller window a duplicate ACK (`duplicateAckWindowRule`).
 //
@@ -519,6 +530,7 @@ simple Tcp extends SimpleModule like ITcp
         bool limitedTransmitEnabled = default(true); // Limited Transmit algorithm (RFC 3042) enabled/disabled, for each algorithm class but DumbTcp
         bool cwndLimitedSlowStart = default(true); // the slow start of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) and RFC 7661 (experimental) section 4.4, so a window that the sender does not use does not grow; a deliberate deviation from the text of RFC 5681 (see RFC 5681 in the documentation above). false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)
         bool cwndLimitedCongestionAvoidance = default(true); // the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux (tcp_is_cwnd_limited()) does, so a window that the sender does not use does not grow; a deliberate deviation from the text of RFC 5681 (see RFC 5681 in the documentation above). RFC 7661 (experimental) section 4.4 says "A sender that is not cwnd-limited MUST NOT increase the cwnd when ACK packets are received in this phase", where this phase is its non-validated phase, in which less than half of cwnd is in use (pipeACK < (1/2)*cwnd), so this check is stricter than RFC 7661 and follows Linux. false: each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)
+        string bytesInFlightRule @enum("rfc","linux") = default("linux"); // the count of the bytes in flight that cwnd limits, in TcpReno, TcpNewReno, DcTcp and TcpCubic: the room to send is cwnd less this count (TcpTahoe, TcpWestwood and TcpVegas always count snd_nxt - snd_una). "linux": as Linux tcp_packets_in_flight(), the outstanding bytes less the SACKed and the lost bytes, plus the retransmitted bytes, at all times; without SACK, each duplicate ACK counts as the SACK of one segment (tcp_add_reno_sack()), and a timeout marks all outstanding data lost; a fast recovery without SACK keeps cwnd at ssthresh and does not inflate it; a deliberate deviation from RFC 5681 and RFC 6675 (see RFC 5681 in the documentation above). "rfc": snd_nxt - snd_una, the sequence rule of RFC 5681 section 2; in a fast recovery without SACK less the window inflation of RFC 5681 section 3.2 steps 3 and 4 and RFC 6582 section 3.2 step 3, by which cwnd is not inflated but the room to send is the same; in a SACK recovery the pipe of RFC 6675 section 4 (SetPipe()). Limited Transmit keeps its own rules in both (RFC 3042; RFC 6675 section 5 step (3))
 
         // loss detection and recovery
         string lossDetectionMode @enum("dupthresh","rack") = default("rack"); // SACK loss detection: classic DupThresh (RFC 6675) or RACK time-based (RFC 8985). RACK requires sackSupport.
