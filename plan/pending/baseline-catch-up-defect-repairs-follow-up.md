@@ -267,7 +267,23 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   through #1577: F5 `8d13c60882` and F7 `0c838651b8` on master `d03b178c89`; the statistics `852a8731` and `97690fa6`
   on the master of the statistics, with the mark `9cff6e9c`.
 - [ ] **Step 3. F2, the repair of BD-19 and BD-20,** as gate A decided: the preview `preview/f2` (part 1, the parameter;
-  part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again.
+  part 2, the default `"rfc"`) on top of F5, F6 and F7, measured again. **Measured on master `670b6d3908` (2026-12-06).**
+  The preview is rebased with no conflict. Part 1 moves nothing: the 1137 release fingerprint runs give 1136 PASS and
+  the 1 expected ERROR, and the statistical probe 934 PASS, 8 expected SKIP, 0 unexpected. Part 2 moves 14 fingerprint
+  runs and 13 statistical tests (the first preview: 13 runs with 37 values and 25 tests; F5, F6 and F7 took away the
+  rest, chiefly the new data that went out before a recovery). The bytes that the applications of the moved runs
+  receive change by +0.08 % to +0.78 % or not at all; the timeouts in these runs go from 8 to 9, in `nclients` from 6 to
+  7: the timing shifts after the first timeouts, `cli[1]` `conn-24` resends a segment at a second recovery at 2.256 s
+  with nothing else in flight, waits for its timeout at 3.237 s (no probe runs in a recovery), and that retransmission
+  waits for the doubled timeout at 5.237 s. In debug, the 386 TCP module tests pass, the TCP protocol tests give 432
+  PASS and the 1 known FAIL, and the packetdrill wrappers 303 PASS and the 3 expected FAIL, after one test change:
+  `Rfc6937PrrQuotaInSegments` (BD-78) sets `bytesInFlightRule = "linux"`, because with the count of the RFCs only
+  Limited Transmit sends before its recovery, ssthresh is 5500, and the quota of PRR at its key ACK is exactly the one
+  segment sent (the trace shows that PRR acts correctly). The first update of the statistics of part 2 was killed after
+  236 of 944 tests for lack of memory; it ran again with 12 workers. **The re-record (2026-12-06, "I approve").** On the
+  branch: part 1 `5336c633f8` (`tcp: add:`, moves nothing) and part 2 `c5325d4448` (`tcp: change:`, the 40 fingerprint
+  entries of the 14 runs and the pin of the statistics `5fecda2a` on `44ee8000`). `check-commits.sh` and
+  `check-baselines.sh` pass. Next: the gates, then gate B.
 - [x] **Step 4. F4: the comparison of `opp_repl` with `inf` and `nan`** (repository `opp_repl`). Landed on 2026-12-02,
   with the approval of the maintainer ("yes"): `642ede3` on `main` and on `github_ci`, the branch that the CI of INET
   installs (each workflow reads its head with `git ls-remote`, for example `chart-test-map.yml:161`), as one
