@@ -13,12 +13,13 @@ quoted. Empty fields represent unavailable values.
 
 | Record | Subsequent fields |
 | --- | --- |
-| RUN | Schema version (1), run ID, simulation-time scale exponent, first tick, source pattern, receiver expression |
+| RUN | Schema version (1), run ID, simulation-time scale exponent, first tick, source pattern, receiver expression, arrival flag |
 | STATION | Module ID, module path, MMSI, configured profile, source flag, receiver flag |
 | ADMISSION | Source module ID, MMSI, message ID, frequency in Hz, tick |
 | TX | Transmission ID, source module ID, transmitter radio ID, frequency in Hz, start and modeled end ticks |
 | RX | Transmission ID, receiver module ID, receiver radio ID, arrival start and end ticks, PHY success flag, desired signal power in W |
 | DELIVERY | Receiver module ID, MMSI, message ID, indicated frequency in Hz, arrival start, arrival end, delivery tick, optional encoded latitude, longitude, speed, and course |
+| ARRIVAL | Transmission ID, receiver module ID, frequency in Hz, cached arrival start and end ticks |
 | COMPLETE | Last tick |
 
 Tick scale is an integer exponent of 10 seconds. Identities are scoped to

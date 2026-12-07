@@ -1,0 +1,59 @@
+%description:
+Use actual AIS bursts to check cached arrivals at an observing station,
+including arrivals at the station's sleeping receive chains.
+
+%postrun-command: python3 check.py
+
+%file: check.py
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path.cwd().parents[3] / "showcases/ais/analysis"))
+from measurements import arrival_occupancy, read_run
+
+run = read_run("events.csv")
+receivers = {station.station for station in run.records["STATION"] if station.receiver}
+transmissions = {tx.id: tx for tx in run.records["TX"]}
+arrivals = run.records["ARRIVAL"]
+assert receivers and len(arrivals) == len(transmissions) * len(receivers)
+assert all(row.start is not None and row.end > row.start for row in arrivals)
+assert all(row.frequency == transmissions[row.transmission].frequency for row in arrivals)
+assert all(row.start >= transmissions[row.transmission].start for row in arrivals)
+assert any(row.station == transmissions[row.transmission].station for row in arrivals)
+assert not any(row.station == transmissions[row.transmission].station for row in run.records["RX"])
+for receiver in receivers:
+    for frequency in {161975000, 162025000}:
+        assert 0 < arrival_occupancy(run, receiver, frequency, run.start, run.end) < 1
+
+%file: test.ned
+
+import inet.showcases.ais.trafficdensity.AisTrafficDensity;
+
+network ObserverFixture extends AisTrafficDensity {}
+
+%inifile: omnetpp.ini
+
+[General]
+network = ObserverFixture
+sim-time-limit = 150s
+seed-set = 0
+rngmanager-class = "inet::GroupedRngManager"
+rng-grouping = "node"
+*.fleetSize = 3
+*.detailed = true
+*.geographicCoordinateSystem.sceneLatitude = 52deg
+*.geographicCoordinateSystem.sceneLongitude = 4.5deg
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship[*].mobility.initialX = 100m * ancestorIndex(1)
+*.ship[*].mobility.initialY = 1000m
+*.ship[*].mobility.typename = "LinearMobility"
+*.ship[*].mobility.initialMovementHeading = 0deg
+*.ship[*].mobility.speed = 5mps
+*.ship[*].reporting.navigationStatus = 0
+*.measurement.receivers = "shore OR ship[0]"
+*.measurement.outputFile = "events.csv"
+*.measurement.recordArrivals = true

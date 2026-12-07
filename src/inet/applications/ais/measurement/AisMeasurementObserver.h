@@ -4,8 +4,14 @@
 #define __INET_AISMEASUREMENTOBSERVER_H
 
 #include <fstream>
+#include <set>
+#include <vector>
 
 #include "inet/common/SimpleModule.h"
+
+namespace inet::physicallayer {
+class IRadio;
+}
 
 namespace inet::ais {
 
@@ -14,6 +20,8 @@ class INET_API AisMeasurementObserver : public SimpleModule, public cListener
 {
   protected:
     std::ofstream output;
+    std::set<int> transmitterIds;
+    std::vector<const physicallayer::IRadio *> arrivalRadios;
 
     int numInitStages() const override { return NUM_INIT_STAGES; }
     void initialize(int stage) override;

@@ -69,10 +69,12 @@ void AisMeasurementObserver::initialize(int stage)
     output << std::setprecision(std::numeric_limits<double>::max_digits10);
     output << "RUN,1," << csv(getEnvir()->getConfigEx()->getVariable(CFGVAR_RUNID)) << ','
            << SimTime::getScaleExp() << ',' << simTime().raw() << ','
-           << csv(par("sources").stdstringValue()) << ',' << csv(par("receivers").stdstringValue()) << '\n';
+           << csv(par("sources").stdstringValue()) << ',' << csv(par("receivers").stdstringValue())
+           << ',' << par("recordArrivals").boolValue() << '\n';
 
     const cPatternMatcher sourcePattern(par("sources").stringValue(), false, true, true);
     const cMatchExpression receiverPattern(par("receivers").stringValue(), false, true, true);
+    std::set<cModule *> media;
     for (cModule::SubmoduleIterator iter(getParentModule()); !iter.end(); ++iter) {
         auto station = *iter;
         auto mac = dynamic_cast<AisMac *>(station->getSubmodule("mac"));
@@ -92,13 +94,22 @@ void AisMeasurementObserver::initialize(int stage)
             mac->subscribe("reportTransmitted", this);
             auto transmitter = port->getSubmodule("transmitter");
             transmitter->subscribe("transmissionStarted", this);
+            transmitterIds.insert(check_and_cast<IRadio *>(transmitter)->getId());
         }
         if (receiver) {
             reporting->subscribe("reportReceived", this);
             for (int channel = 0; channel < 2; ++channel)
                 port->getSubmodule("receiver", channel)->subscribe("receptionEnded", this);
+            if (par("recordArrivals").boolValue()) {
+                // Both receive chains share the same antenna mobility and medium.
+                const auto radio = check_and_cast<const IRadio *>(port->getSubmodule("receiver", 0));
+                arrivalRadios.push_back(radio);
+                media.insert(check_and_cast<cModule *>(const_cast<IRadioMedium *>(radio->getMedium())));
+            }
         }
     }
+    for (auto medium : media)
+        medium->subscribe(IRadioMedium::signalAddedSignal, this);
 
 }
 
@@ -154,7 +165,24 @@ void AisMeasurementObserver::receiveSignal(cComponent *source, simsignal_t signa
                << reception->getStartTime().raw() << ',' << reception->getEndTime().raw() << ','
                << !packet->hasBitError() << ',' << analog->getPower().get() << '\n';
     }
-
+    else if (signal == IRadioMedium::signalAddedSignal) {
+        const auto transmission = check_and_cast<const ITransmission *>(value);
+        if (!transmitterIds.count(transmission->getTransmitterRadioId()))
+            return;
+        const auto medium = transmission->getMedium();
+        for (auto radio : arrivalRadios) {
+            if (radio->getMedium() != medium)
+                continue;
+            const auto receiver = check_and_cast<const cModule *>(radio)->getParentModule()->getParentModule()->getId();
+            output << "ARRIVAL," << transmission->getId() << ',' << receiver << ',' << frequencyInHz(transmission) << ',';
+            const auto arrival = medium->getArrival(radio, transmission);
+            if (arrival)
+                output << arrival->getStartTime().raw() << ',' << arrival->getEndTime().raw();
+            else
+                output << ',';
+            output << '\n';
+        }
+    }
 }
 
 } // namespace inet::ais

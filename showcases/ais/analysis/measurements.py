@@ -2,6 +2,7 @@
 
 import csv
 from dataclasses import dataclass
+from fractions import Fraction
 import os
 from typing import NamedTuple
 
@@ -63,9 +64,17 @@ class Delivery(NamedTuple):
     course: int | None
 
 
+class Arrival(NamedTuple):
+    transmission: int
+    station: int
+    frequency: int
+    start: int | None
+    end: int | None
+
+
 RECORD_TYPES = {
     'STATION': Station, 'ADMISSION': Admission, 'TX': Transmission,
-    'RX': Reception, 'DELIVERY': Delivery,
+    'RX': Reception, 'DELIVERY': Delivery, 'ARRIVAL': Arrival,
 }
 OPTIONAL_CONVERTERS = {int | None: optional_int}
 
@@ -78,6 +87,7 @@ class Run:
     end: int
     sources: str
     receivers: str
+    record_arrivals: bool
     records: dict
 
 
@@ -91,9 +101,9 @@ def read_run(path):
     with open(path, newline='', encoding='utf-8') as stream:
         rows = csv.reader(stream, strict=True)
         header = next(rows, [])
-        if len(header) != 7 or header[:2] != ['RUN', '1']:
+        if len(header) != 8 or header[:2] != ['RUN', '1']:
             raise ValueError(f'{path}: expected a version 1 RUN record')
-        _, _, run_id, scale, start, sources, receivers = header
+        _, _, run_id, scale, start, sources, receivers, record_arrivals = header
         tables = {kind: [] for kind in RECORD_TYPES}
         end = None
         for kind, *fields in rows:
@@ -109,7 +119,8 @@ def read_run(path):
                                          for field_type, value in zip(record.__annotations__.values(), fields))))
         if end is None or end < int(start):
             raise ValueError(f'{path}: incomplete observation window')
-        return Run(run_id, int(scale), int(start), end, sources, receivers, tables)
+        return Run(run_id, int(scale), int(start), end, sources, receivers,
+                   bool(int(record_arrivals)), tables)
 
 
 def unique_index(records, key, label):
@@ -177,3 +188,33 @@ def position_delivery_ratio(run, receiver, start, end, drain, source_stations):
                 if tx.station in source_stations and admission.message in POSITION_MESSAGES
                 and start <= tx.start < end]
     return sum((*key, receiver) in matched for key in selected), len(selected)
+
+
+def occupancy(intervals, start, end):
+    """Return the exact occupied fraction for one receiver and frequency."""
+    if end <= start:
+        raise ValueError('occupancy window must be positive')
+    clipped = sorted((max(start, left), min(end, right)) for left, right in intervals
+                     if left < right and left < end and start < right)
+    occupied = 0
+    covered_until = start
+    for left, right in clipped:
+        occupied += max(0, right - max(left, covered_until))
+        covered_until = max(covered_until, right)
+    return Fraction(occupied, end - start)
+
+
+def arrival_occupancy(run, receiver, frequency, start, end):
+    if not run.record_arrivals or not run.start <= start < end <= run.end:
+        raise ValueError('arrival observations do not cover the requested window')
+    arrivals = unique_index(run.records['ARRIVAL'],
+                            lambda a: (a.transmission, a.station), 'arrival interval')
+    intervals = []
+    for tx in run.records['TX']:
+        if tx.frequency != frequency:
+            continue
+        arrival = arrivals.get((tx.id, receiver))
+        if arrival is None or arrival.frequency != frequency or arrival.start is None or arrival.end is None:
+            raise ValueError(f'missing cached arrival for TX {tx.id}, receiver {receiver}')
+        intervals.append((arrival.start, arrival.end))
+    return occupancy(intervals, start, end)

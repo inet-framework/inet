@@ -12,6 +12,7 @@ simple AisMeasurementObserver extends SimpleModule
         string outputFile;
         string sources = default("*");
         string receivers; // Match expression over sibling station names, e.g. "shore OR ship[100]".
+        bool recordArrivals = default(false);
         @class(ais::AisMeasurementObserver);
         @display("i=block/table");
 }

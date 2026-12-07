@@ -1,11 +1,12 @@
+from fractions import Fraction
 from pathlib import Path
 import tempfile
 import unittest
 
-from measurements import associate, position_delivery_ratio, read_run
+from measurements import associate, occupancy, position_delivery_ratio, read_run
 
 
-HEADER = 'RUN,1,"fixture",-3,0,"ship*","shore"\n'
+HEADER = 'RUN,1,"fixture",-3,0,"ship*","shore",0\n'
 MATCH = ('ADMISSION,1,123456789,1,161975000,10\nTX,5,1,2,161975000,10,35\n'
          'RX,5,3,4,11,36,1,1e-10\nDELIVERY,3,123456789,1,162025000,11,36,36,1,2,3,4\n')
 
@@ -43,6 +44,12 @@ class MeasurementsTest(unittest.TestCase):
             associate(self.read(HEADER + MATCH + 'RX,5,3,9,11,36,1,1e-10\nCOMPLETE,100\n'))
         with self.assertRaisesRegex(ValueError, 'duplicate'):
             associate(self.read(HEADER + MATCH + MATCH + 'COMPLETE,100\n'))
+
+    def test_clipped_interval_union(self):
+        self.assertEqual(occupancy([(10, 30), (50, 70)], 0, 100), Fraction(2, 5))
+        self.assertEqual(occupancy([(10, 40), (30, 60)], 0, 100), Fraction(1, 2))
+        self.assertEqual(occupancy([(-10, 20), (80, 120)], 0, 100), Fraction(2, 5))
+
 
 if __name__ == '__main__':
     unittest.main()
