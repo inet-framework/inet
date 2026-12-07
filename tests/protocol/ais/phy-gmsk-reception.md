@@ -156,7 +156,7 @@ transmission 8 on AIS 1 at 60.026666666667 s. Its RF arrival at shore was
 60.026671300688 s and the wanted power was 0.00395985 pW, about −114.0 dBm.
 The threshold run rejected it at eligibility. GMSK predicted 16.5727% PER
 and delivered the report at 60.051046300688 s. Weak-run traffic can diverge
-later as the modes observe different reports. [Harbor example plan](../../../plan/pending/ais-phy.md#c2--ais-demonstrate-calibrated-reception-in-the-harbor-example)
+later as the modes observe different reports. [Run commands](../../../examples/ais/README.md#calibrated-gmsk-reception)
 
 ## Verification run
 

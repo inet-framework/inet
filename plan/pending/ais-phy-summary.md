@@ -82,6 +82,6 @@ ITU-R M.1371-6 gives receiver performance limits under specified conditions. For
 
 ## How users will try it
 
-`MixedFleet` uses threshold reception. `GmskReception` enables calibrated reception for ships and shore in the same harbor. With 75.5 dB of added loss in both runs, a representative Class A report arrived around −114 dBm. The threshold receiver rejected the burst at eligibility and the calibrated receiver delivered it with about a 16.6% modeled packet-error probability. A report missed early in a run can change which slots a vessel sees as occupied, so later traffic can diverge even with matched inputs. [Harbor example plan](ais-phy.md#c2--ais-demonstrate-calibrated-reception-in-the-harbor-example)
+`MixedFleet` uses threshold reception. `GmskReception` enables calibrated reception for ships and shore in the same harbor. With 75.5 dB of added loss in both runs, a representative Class A report arrived around −114 dBm. The threshold receiver rejected the burst at eligibility and the calibrated receiver delivered it with about a 16.6% modeled packet-error probability. A report missed early in a run can change which slots a vessel sees as occupied, so later traffic can diverge even with matched inputs. [Harbor example](../../examples/ais/README.md#calibrated-gmsk-reception)
 
 The first implementation commit adds and tests the receiver. The second adds the runnable harbor comparison. Calibration and simulation results are pending.

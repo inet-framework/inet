@@ -15,6 +15,33 @@ Qtenv projects the simulated positions into the harbor rectangle and uses the
 shared maritime icons for vessels and the shore station. The congested harbor
 uses a wider view because its vessels are farther from shore.
 
+## Calibrated GMSK reception
+
+`MixedFleet` uses the deterministic AIS sensitivity and minimum-SNIR
+thresholds. `GmskReception` uses the same fleet with packet-level GMSK error
+probabilities, including the duration and timing of co-channel interference.
+Enable it on another scenario with `*.node.radio.receptionModel = "gmsk"`.
+
+For a weak-link comparison, run the two configurations from this directory.
+Both runs use seed set 1, 480 simulated seconds, the same extra path loss and
+separate random streams for the MAC and receiver modules.
+
+```sh
+for config in MixedFleet GmskReception; do
+    inet --debug -u Cmdenv -c "$config" --rng-grouping=module \
+        '--*.radioMedium.pathLoss.systemLoss=75.5dB' \
+        --cmdenv-express-mode=false --cmdenv-log-level=warn \
+        '--*.shore.radio.receiver[*].receiver.cmdenv-log-level=debug'
+done
+```
+
+In the calibrated run, a Class A position report arrived at shore on AIS 1
+at 60.026671300688 s and approximately −114 dBm. Its predicted packet-error
+probability was 16.6% and the report arrived successfully. In the threshold
+run the same received power is below the −107 dBm eligibility setting. The
+[reception evidence](../../tests/protocol/ais/phy-gmsk-reception.md#harbor-runs)
+gives the per-channel counts and reference limits.
+
 ## A Coruña chart
 
 `ChartedMixedFleet` places the three vessel profiles offshore from A Coruña
