@@ -21,6 +21,7 @@ simple AisReporting extends SimpleModule
         int manufacturerId = default(0); // Packed 42-bit manufacturer identifier from Annex 7 Table 78.
         double utcEpoch @unit(s) = default(0s); // Unix time at simulation time zero.
         @class(ais::AisReporting);
+        @display("i=block/source");
         @signal[reportReceived](type=inet::Packet);
         @signal[staticDataChanged](type=long);
         @statistic[reportsReceived](source=reportReceived; record=count);
