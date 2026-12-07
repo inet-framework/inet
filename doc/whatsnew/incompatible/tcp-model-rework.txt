@@ -16,18 +16,29 @@ The defaults of Tcp now follow the RFCs. This changes each simulation that uses 
   initial RTO              3 s               -> initialRto = 1s
   loss detection           three duplicates  -> RACK-TLP (lossDetectionMode, tlpEnabled)
   recovery window          halved at once    -> PRR (prrEnabled)
+  growth of cwnd           at each new ACK   -> only while the sender uses cwnd (cwndLimitedSlowStart,
+                                                cwndLimitedCongestionAvoidance)
   PSH                      never set         -> on the last buffered segment (pushLastBufferedSegment)
   ECN                      off               -> answers a request (tcpEcnMode = "passive")
   pmtudEnabled             false             -> true (DF on IPv4 segments)
 
-The results of TCP simulations differ from INET 4.7 in any case, also because many defects were repaired (see the TCP fixes). LegacyTcp extends Tcp and changes only the defaults, back to those of INET 4.7:
+The results of TCP simulations differ from INET 4.7 in any case, also because many defects were repaired (see the TCP fixes). LegacyTcp extends Tcp and keeps the old values of the changed defaults:
 
   **.tcp.typename = "LegacyTcp"
 
-LinuxTcp extends Tcp in the same way, with the defaults of Linux 7.1: CUBIC with the hybrid slow start, an initial window of ten segments, the timers and the delayed ACK of Linux, a receive buffer of 131072 bytes, and the behaviors of Linux that parameters select. These include Dynamic Right-Sizing of the receive buffer with windowAutoTuning up to receiveBufferMax (32 MiB), a window scale that covers receiveBufferMax, dropSynData (drop the data of a SYN without Fast Open) and urgentOutOfBand (take the last byte of urgent data out of the stream). Tcp has no receive buffer apart from the window, keeps the data of a SYN, and treats urgent bytes as ordinary data. A parameter that the ini file sets takes precedence over the defaults of the selected module.
+LegacyTcp is no copy of the TCP of INET 4.7. It has the repairs too, and it grows cwnd in slow start only while the sender uses it.
+
+LinuxTcp extends Tcp in the same way, with the defaults of Linux 7.1: CUBIC with the hybrid slow start, an initial window of ten segments, the timers and the delayed ACK of Linux, a receive buffer of 131072 bytes, and the behaviors of Linux that parameters select. These include Dynamic Right-Sizing of the receive buffer with windowAutoTuning up to receiveBufferMax (32 MiB), a window scale that covers receiveBufferMax, dropSynData (drop the data of a SYN without Fast Open), urgentOutOfBand (take the last byte of urgent data out of the stream), and the rules of Linux where they differ from the RFCs: bytesInFlightRule, duplicateAckWindowRule, eceAtOneSegment and swsOverrideAfterRto. Tcp has no receive buffer apart from the window, keeps the data of a SYN, and treats urgent bytes as ordinary data. A parameter that the ini file sets takes precedence over the defaults of the selected module.
 
 The first round-trip measurement now sets SRTT = R and RTTVAR = R/2, as RFC 6298 section 2.2 states, so the early retransmission timeout of each TCP connection changes.
 
 TcpSocket has new options and flags of the Linux socket API, for example setNoDelay(), setCork(), setMaxSeg(), setNotsentLowat(), sendZerocopy(), setTimestamping(), setReceiveBufferSize(), setSynRetries(), the eor flag of send() and connect() with Fast Open, and its STATUS reply fills the fields of TCP_INFO. The connection has the new signals sndMax, delivered and deliveredCe, and Tcp emits packetSentToLower.
 
-The parameters increasedIWEnabled (use initialWindow = "rfc3390") and ecnWillingness (use tcpEcnMode = "rfc3168") are deprecated, and they still work in this release. TcpBaseAlg is now TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old names stay as deprecated aliases in this release. A TCP algorithm outside INET needs more than the rename: it must be written against ITcpCongestionControl and ITcpRecovery, because the split moved much of the protected interface that a flavour overrides.
+Each connection now records its initial cwnd and ssthresh when it is established, and each later change of ssthresh. The signal ssthresh is a double, and the default initial threshold, which stands for no threshold, is recorded as inf; before, it was an unsigned integer. So the mean and the sum of the vector ssthresh are nan, and a listener of the signal must take a double.
+
+The parameters increasedIWEnabled and ecnWillingness are removed. An ini file that sets them still runs, but the line has no effect, and OMNeT++ gives a warning at the end of the run:
+
+  **.tcp.increasedIWEnabled = true   -> **.tcp.initialWindow = "rfc3390"   (false: delete the line)
+  **.tcp.ecnWillingness = true       -> **.tcp.tcpEcnMode = "rfc3168"      (false: delete the line)
+
+TcpBaseAlg is now TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old names stay as deprecated aliases in this release. A TCP algorithm outside INET needs more than the rename: it must be written against ITcpCongestionControl and ITcpRecovery, because the split moved much of the protected interface that a flavour overrides.
