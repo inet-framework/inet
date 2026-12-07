@@ -16,6 +16,7 @@
 | Synchronization source changes | [UTC priority, qualification, source loss and replacement](../../../../../tests/protocol/ais/synchronization-source-transitions.md) |
 | Intentional mobile reuse | [Five priorities, distance ordering and previously reused source](../../../../../tests/protocol/ais/intentional-mobile-slot-reuse.md) |
 | Terrestrial group selection | [Geographic, profile and ship-type selectors](../../../../../tests/protocol/ais/group-assignment-selectors.md) |
+| Assignment and quiet timers | [Assignment expiry and repeated quiet commands](../../../../../tests/protocol/ais/assignment-timer-interactions.md) |
 
 The cases establish the listed behavior in controlled scalar-radio scenarios.
 Mobile-semaphore selection and other Annex 2 transitions outside the source

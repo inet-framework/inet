@@ -10,3 +10,4 @@
 - **Synchronization sources.** Advertise UTC and base-derived timing with distinguishable arrival phases. Observe two-report qualification, source priority, loss of qualification, and acquisition of a replacement source.
 - **Intentional mobile reuse.** Advertise local allocations on both physical channels. Exercise free slots, all five reuse priorities, range ordering at equal priority, and exclusion of a source after reuse.
 - **Group selectors.** Send a group assignment to mixed terrestrial profiles and ship types straddling a geographic region. Observe assignment indications and channel use after successful command reception.
+- **Assignment and quiet timers.** Compare first assigned and first subsequent autonomous reports under a rate assignment. Send a second quiet command during an active quiet period and verify the deadline through resumed reporting.

@@ -1,0 +1,80 @@
+%description:
+Keep the original quiet deadline when a second Message 23 arrives during silence.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto commands = select("ship", false, 23, 23);
+        ASSERT(commands.size() == 2);
+        const auto reports = select("ship", true, 18, 18);
+        const auto quietEnd = commands.front().time + SimTime(120);
+        const auto extendedEnd = commands.back().time + SimTime(240);
+        ASSERT(commands.back().time < quietEnd);
+        ASSERT(std::none_of(reports.begin(), reports.end(), [&](const auto& event) {
+            return commands.front().time < event.time && event.time < quietEnd;
+        }));
+        ASSERT(std::any_of(reports.begin(), reports.end(), [&](const auto& event) {
+            return quietEnd <= event.time && event.time < extendedEnd;
+        }));
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 390s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.initialMovementHeading = 0deg
+*.ship.mobility.speed = 8mps
+
+*.shore.mac.shoreCommands = xml("<commands><command time='86s' channel='A' payload='5c004b591002aa8f3fc05371e709400000001c80'/><command time='116s' channel='A' payload='5c004b591002aa8f3fc05371e709400000001d00'/></commands>")
+
+%contains: stdout
+AIS protocol observations passed
