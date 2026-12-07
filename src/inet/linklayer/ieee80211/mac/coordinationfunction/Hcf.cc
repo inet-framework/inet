@@ -2629,7 +2629,7 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
     // Schedule one more exchange in this AC. A due BAR has priority over DATA.
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
     auto frames = context->getInProgressFrames();
-    if (data && data->getAckPolicy() == BLOCK_ACK && qos->blockAckAgreementHandler) {
+    if (data && qos->blockAckAgreementHandler) {
         auto [peer, sequence, tid] = qos->ackPolicy->computeBlockAckReqParametersAfterData(frames, txop,
             qos->blockAckAgreementHandler, current, completionTime);
         if (tid != -1) {
@@ -3008,7 +3008,8 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 originatorBlockAckAgreementHandler->getAgreement(bar->getReceiverAddress(), tid) : nullptr;
             if (!agreement || !agreement->getIsAddbaResponseReceived())
                 return false;
-            auto cost = computeReservedBlockAckExchangeDuration(packet, bar, mode->getDuration(packet->getDataLength()), txop);
+            auto ppduDuration = mode->getDuration(packet->getDataLength());
+            auto cost = computeReservedBlockAckExchangeDuration(packet, bar, ppduDuration, txop);
             if (context->getNumSteps() > 1) {
                 if (basic && zeroLimit) {
                     // IEEE Std 802.11-2012, 9.19.2.2(f) and 9.19.2.4: use the live reservation from protected DATA.
@@ -3027,6 +3028,12 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     return false;
                 if ((basic || singleProtection || !zeroLimit) && (cost >= rx->getTxnavRemaining() || (singleProtection && basic && ifs + cost > rx->getTxnavRemaining())))
                     return false;
+                if (!zeroLimit && !singleProtection) {
+                    // The preceding response can shift the BAR onto a different Duration/ID grid.
+                    auto start = simTime() + ifs;
+                    if (!encodedReservationFits(start + ppduDuration, std::max(txop->getReservationEnd(), start + cost)))
+                        return false;
+                }
             }
         }
         simtime_t responseDuration = SIMTIME_ZERO;

@@ -7,3 +7,7 @@ HCF budgets the longest ACK or CTS airtime supported by the local PHY mode set. 
 The round-trip bound also applies to prepared Compressed Block Ack exchanges. After an opening RTS receives CTS, the protected DATA completes that exchange under the opening admission rules. It preserves any reservation the opening RTS advertised beyond the nominal limit. Subsequent exchanges still use the nominal deadline.
 
 Positive-limit multiple protection reserves the longest Basic Block Ack reply airtime in the local mode set. The same bound applies when forecasting a BAR, admitting it, and encoding its Duration/ID.
+
+Successor forecasting reserves due Block Ack feedback after a Normal Ack DATA frame, including when that frame is the last one queued for the flow.
+
+A continuation BAR rechecks its encoded reservation using the actual transmission time. If an earlier ACK changes the timing so that rounding would extend the reservation past the TXOP deadline, the BAR waits for a new grant.

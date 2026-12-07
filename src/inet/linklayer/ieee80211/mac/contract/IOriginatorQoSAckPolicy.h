@@ -28,6 +28,7 @@ class INET_API IOriginatorQoSAckPolicy
     virtual bool isBlockAckPolicyEligibleFrame(Packet *packet, const Ptr<const Ieee80211DataHeader>& header) const = 0;
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParameters(InProgressFrames *inProgressFrames, TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements) const = 0;
     // Predict the request at DATA completion in the active TXOP, without changing state.
+    // At DATA completion, exclude that MPDU from candidates and count it as outstanding only under Block Ack.
     virtual std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterData(InProgressFrames *inProgressFrames,
             const TxopProcedure *txopProcedure, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const = 0;
     virtual simtime_t getAckTimeout(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader) const = 0;
