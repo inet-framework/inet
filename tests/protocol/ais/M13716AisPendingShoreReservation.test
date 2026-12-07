@@ -1,0 +1,183 @@
+%description:
+Avoid a shore reservation learned before transmission and preserve explicit slot assignments.
+
+%extraargs: -r 0..2
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    enum Stimulus { BASE_REPORT, RESERVATION, ASSIGNMENT };
+    static constexpr int baseMmsi = 1234500;
+    static constexpr int blockStart = 2254;
+    static constexpr int blockSize = 5;
+    static constexpr int assignedSlot = 2256;
+    static constexpr int assignmentCommandSlot = 2253;
+    int announcementSlot = 0;
+    bool late = false;
+    bool explicitAssignment = false;
+    cMessage *stimulus = nullptr;
+
+    virtual void initialize() override
+    {
+        ObservationProbe::initialize();
+        late = par("variant").stdstringValue() == "late";
+        explicitAssignment = par("variant").stdstringValue() == "assigned";
+        announcementSlot = late ? 2252 : 2248;
+        stimulus = new cMessage("scripted FATDMA command", BASE_REPORT);
+        scheduleAt(SimTime(59.9), stimulus);
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        Ptr<AisMessage> payload;
+        if (message->getKind() == BASE_REPORT) {
+            auto base = makeShared<AisBaseStationReport>();
+            base->setMmsi(baseMmsi);
+            base->setLatitude(31200000);
+            base->setLongitude(2700000);
+            payload = base;
+            message->setKind(RESERVATION);
+            scheduleAt(aisBitTime(announcementSlot * AIS_BITS_PER_SLOT), message);
+        }
+        else if (message->getKind() == RESERVATION) {
+            auto management = makeShared<AisDataLinkManagement>();
+            management->setMmsi(baseMmsi);
+            management->setChunkLength(b(72));
+            management->setReservationsArraySize(1);
+            auto reservation = management->getReservations(0);
+            reservation.offset = blockStart - announcementSlot;
+            reservation.slotCount = blockSize;
+            reservation.timeoutMinutes = 1;
+            management->setReservations(0, reservation);
+            payload = management;
+            if (explicitAssignment) {
+                message->setKind(ASSIGNMENT);
+                scheduleAt(aisBitTime(assignmentCommandSlot * AIS_BITS_PER_SLOT), message);
+            }
+        }
+        else {
+            auto command = makeShared<AisAssignment>();
+            command->setMmsi(baseMmsi);
+            command->setChunkLength(b(96));
+            command->setAssignmentsArraySize(1);
+            auto assignment = command->getAssignments(0);
+            assignment.destination = 244001001;
+            assignment.offset = assignedSlot - assignmentCommandSlot;
+            assignment.increment = 3;
+            command->setAssignments(0, assignment);
+            payload = command;
+        }
+        auto packet = new Packet("scripted shore message", payload);
+        packet->setKind(0);
+        sendDirect(packet, getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
+    }
+
+    virtual void verify() const override
+    {
+        const auto base = select("ship", false, 4, 4);
+        const auto received = select("ship", false, 20, 20);
+        const auto reports = select("ship", true, 1, 3);
+        ASSERT(base.size() == 1 && base.front().time < SimTime(60));
+        ASSERT(received.size() == 1 && received.front().report->getMmsi() == baseMmsi);
+        ASSERT(!reports.empty() && reports.front().frequency == 161975000);
+        ASSERT((received.front().time > SimTime(60)) == late && received.front().time < reports.front().time);
+        const auto firstSlot = std::llround(reports.front().time.dbl() * 37.5);
+        std::cout << par("variant").stringValue() << ": first slot " << firstSlot << std::endl;
+        ASSERT(firstSlot < blockStart || firstSlot >= blockStart + blockSize);
+        if (explicitAssignment) {
+            ASSERT(select("ship", false, 16, 16).size() == 1);
+            ASSERT(reports.size() == 2 && reports.back().report->getMessageId() == 2);
+            ASSERT(reports.back().frequency == 161975000);
+            ASSERT(std::llround(reports.back().time.dbl() * 37.5) == assignedSlot);
+        }
+    }
+
+  public:
+    virtual ~Observer() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+    parameters:
+        string variant @enum("early", "late", "assigned");
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisFatdmaReservationTiming
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation;
+        ship: AisVessel {
+            mmsi = 244001001;
+        }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisFatdmaReservationTiming
+sim-time-limit = 62s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.peer.mobility.initialX = 0m
+*.ship.mobility.initialX = 1200m
+*.ship.reporting.navigationStatus = 1
+*.observer.variant = ${variant="early","late","assigned"}
+
+%contains: stdout
+AIS protocol observations passed

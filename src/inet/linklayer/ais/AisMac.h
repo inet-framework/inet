@@ -131,6 +131,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool partBUpdatePending = false;
     bool pendingUpdate = false;
     bool pendingRetirement = false;
+    bool pendingAssignedSlot = false;
     bool sentFirstPosition = false;
     bool peerAdjustedClock = false;
     double accessProbability = 0;

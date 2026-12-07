@@ -322,6 +322,7 @@ void AisMac::scheduleReport()
     pendingPart = 0;
     pendingUpdate = false;
     pendingRetirement = false;
+    pendingAssignedSlot = false;
     pendingMessage = 0;
     pendingChannel = positionChannel;
     auto due = nominalPosition;
@@ -431,6 +432,7 @@ void AisMac::scheduleReport()
         return;
     }
     else if ((pendingMessage == 1 || pendingMessage == 18) && assignedSlotIncrement != 0 && firstAssignedSlot >= 0) {
+        pendingAssignedSlot = true;
         pendingSlot = firstAssignedSlot;
         while (pendingSlot < first)
             pendingSlot += assignedSlotIncrement;
@@ -578,12 +580,20 @@ bool AisMac::tryTransmit(const Ptr<const AisMessage>& payload, int channel, int 
 
 void AisMac::transmitReport()
 {
-    if (simTime() < quietUntil) {
+    const auto now = simTime();
+    if (now < quietUntil) {
         schedulePlan(quietUntil);
         return;
     }
+    if (isMobile() && !(pendingAssignedSlot && assignedSlotIncrement != 0) &&
+        slots.hasShoreReservation(frequencies[pendingChannel], pendingSlot, pendingSpan)) {
+        if (isCarrierSense())
+            scheduleCandidate();
+        else
+            schedulePlan(now);
+        return;
+    }
     Ptr<const AisMessage> payload;
-    const auto now = simTime();
     const auto id = pendingMessage;
     if (pendingCommand) {
         payload = pendingCommand;
