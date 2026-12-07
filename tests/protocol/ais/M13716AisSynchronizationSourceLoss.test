@@ -1,0 +1,193 @@
+%description:
+Verify that a base requires two observations within 40 seconds and that a
+Class A vessel acquires a replacement base after losing that qualification.
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    struct ClockReport {
+        int slot;
+        int phaseMilliseconds;
+        uint32_t mmsi;
+        int state;
+        int heardCount;
+        int channel = 0;
+    };
+
+    std::vector<ClockReport> stimuli;
+    size_t sent = 0;
+    cMessage *timer = nullptr;
+
+    simtime_t stimulusTime(size_t index) const
+    {
+        const auto& stimulus = stimuli[index];
+        return aisBitTime(stimulus.slot * AIS_BITS_PER_SLOT) + SimTime(stimulus.phaseMilliseconds, SIMTIME_MS);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto& stimulus = stimuli[sent];
+        auto report = makeShared<AisBaseStationReport>();
+        report->setMmsi(stimulus.mmsi);
+        report->setLatitude(31200000);
+        report->setLongitude(2700000);
+        // Annex 2 SOTDMA communication state: synchronization, timeout 3,
+        // followed by the 14-bit received-station count.
+        report->setCommunicationState((stimulus.state << 17) | (3 << 14) | stimulus.heardCount);
+        auto packet = new Packet("scripted clock", report);
+        packet->setKind(stimulus.channel);
+        sendDirect(packet, getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
+        if (++sent < stimuli.size())
+            scheduleAt(stimulusTime(sent), timer);
+    }
+
+    void verifyState(simtime_t start, simtime_t end, int state, uint32_t source = 0) const
+    {
+        const auto clocks = select("ship", false, 4, 4);
+        ASSERT(clocks.size() == stimuli.size());
+        const auto reports = select("ship", true, 1, 3);
+        unsigned checked = 0;
+        for (const auto& event : reports) {
+            if (event.time <= start || event.time >= end)
+                continue;
+            const auto payload = dynamicPtrCast<const AisClassAPositionReport>(event.report);
+            ASSERT((payload->getCommunicationState() >> 17) == unsigned(state));
+            if (source != 0) {
+                const auto clock = std::find_if(clocks.rbegin(), clocks.rend(), [&](const auto& observation) {
+                    return observation.time < event.time && observation.report->getMmsi() == source;
+                });
+                ASSERT(clock != clocks.rend());
+                const auto elapsedSlots = (event.time - clock->frameStart).dbl() * 37.5;
+                ASSERT(std::abs(elapsedSlots - std::round(elapsedSlots)) < 0.0001);
+            }
+            checked++;
+        }
+        ASSERT(checked > 0);
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(timer); }
+
+  protected:
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        stimuli = {{2625, 2, 1234500, 2, 10}, {3375, 2, 1234500, 2, 10},
+                   {4875, 11, 1234501, 2, 20}, {5250, 11, 1234501, 2, 20}};
+        timer = new cMessage("scripted clock");
+        scheduleAt(stimulusTime(0), timer);
+    }
+
+    void verify() const override
+    {
+        const auto clocks = select("ship", false, 4, 4);
+        ASSERT(clocks.size() == 4);
+        verifyState(clocks[0].time, clocks[1].time, 3);
+        verifyState(clocks[1].time, clocks[0].time + SimTime(40), 2, 1234500);
+        verifyState(clocks[0].time + SimTime(40), clocks[3].time, 3);
+        verifyState(clocks[3].time, clocks[2].time + SimTime(40), 2, 1234501);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+    parameters:
+        int variant = default(0);
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisFatdmaReservationTiming
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation;
+        ship: AisVessel {
+            mmsi = 244001001;
+        }
+        observer: Observer;
+}
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation;
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.peer.mobility.initialX = 0m
+*.peer.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+sim-time-limit = 171s
+*.ship.mac.directUtc = false
+*.ship.mac.initialPhase = 6ms
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.initialMovementHeading = 0deg
+*.ship.mobility.speed = 5mps
+
+%contains: stdout
+AIS protocol observations passed

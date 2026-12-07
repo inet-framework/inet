@@ -7,3 +7,4 @@
 - **Carrier sense.** Put decodable or undecodable energy into each of the candidate periods. Require a skip while every candidate is busy. Remove the energy and observe the RF start relative to the candidate period.
 - **Shore.** Observe a shore station's synchronization and reservation reports. Compare the reservations on each channel and the treatment of a base within and beyond 120 nautical miles.
 - **Control.** Send a valid assigned rate and then a regional tuning command. Compare the recipient's transmitted report type, cadence and VHF channel with the applicable command.
+- **Synchronization sources.** Advertise UTC and base-derived timing with distinguishable arrival phases. Observe two-report qualification, source priority, loss of qualification, and acquisition of a replacement source.

@@ -13,6 +13,7 @@
 | Class B CS | Fixed state and static pair, busy candidates, past bursts, per-band minimum and threshold clamp. [Class B CS](../../../../../tests/protocol/ais/class-b-cs.md) |
 | Shore synchronization and reservations | Two-channel advertisements and a switch to the faster synchronization cadence. [Fixed access](../../../../../tests/protocol/ais/shore-fixed-access.md) |
 | Shore control and lifecycle | Rate assignment and expiry, regional frequency change, Message 22 region precedence, replacement and expiry, and restart. [Shore control](../../../../../tests/protocol/ais/shore-control.md) |
+| Synchronization source changes | [UTC priority, qualification, source loss and replacement](../../../../../tests/protocol/ais/synchronization-source-transitions.md) |
 
 The cases establish the listed behavior in controlled scalar-radio scenarios.
 Mobile-semaphore selection and other Annex 2 transitions outside the source
