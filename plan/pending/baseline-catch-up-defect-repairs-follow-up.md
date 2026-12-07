@@ -395,7 +395,10 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   106.345 s. The commit of BD-76 (`2370b20e6b`) now carries their expectations and the reason, and the 386 TCP module
   tests pass. **Gate B of the set of six (2026-12-07, "I approve"):** the six land in one pull request. On the branch:
   BD-85 `84884f6171`, BD-81 `2b42494b35`, BD-83 `32b6331682`, BD-77 `5679d8e9c4`, BD-79 `ec1ade3fb1`, BD-76
-  `2370b20e6b`. The eight other changes of F8 follow. **The previews of the eight (2026-12-08,
+  `2370b20e6b`. The eight other changes of F8 follow. **Landed (2026-12-07)** through #1606: BD-85 `eb10bf6569`, BD-81
+  `0b65540090`, BD-83 `7d6135142b`, BD-77 `b4af8858ad`, BD-79 `fb1d4fb68c` and BD-76 `6c7bd465d7` on master
+  `ca870febb6`; the statistics `4621ca68`, `b1b5540f`, `0cf629aa`, `935e382b` and `15d294f6` on the master of the
+  statistics, with the mark `ba1da5d0`. **The previews of the eight (2026-12-08,
   `runs/f8/preview2-report.md`).** `preview/f8-v2` in the worktree `inet-cpp-f8` on the six: BD-87 `2ba9d2f063`, BD-86
   `48113a56d6`, BD-53 with BD-54 and N3 `471d9b4f38`, BD-74 `5f76d86b71`, BD-82 `c663edcc01`, BD-84 `59484e1079`, BD-88
   `96b7f5bcf4` (the parameter `rackMinRttWindow`, 300 s; `-1s` for no window in LegacyTcp), BD-89 `23e11c29ae`; each
