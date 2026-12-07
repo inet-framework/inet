@@ -34,7 +34,13 @@ cp configure.user.dist configure.user
 echo "::endgroup::"
 
 echo "::group::Configuring omnetpp"
-./configure WITH_LIBXML=yes WITH_QTENV=no WITH_OSG=yes WITH_OSGEARTH=no
+# The coverage mode adds its flags to those of the debug mode, so -O1 replaces the -O0 of the debug mode: the test maps
+# need the functions that a run enters, and the asserts, but not the slow code. With -O1, clang makes an empty destructor
+# an alias of the destructor of the base class, and the alias has no counter; -mno-constructor-aliases keeps it, and the
+# driver takes this flag only with -Xclang. The linker needs only the two flags of the profile.
+CFLAGS_COVERAGE="-O1 -Xclang -mno-constructor-aliases -fprofile-instr-generate -fcoverage-mapping" \
+LDFLAGS_COVERAGE="-fprofile-instr-generate -fcoverage-mapping" \
+  ./configure WITH_LIBXML=yes WITH_QTENV=no WITH_OSG=yes WITH_OSGEARTH=no
 echo "::endgroup::"
 
 echo "::group::Installing the omnetpp tools"

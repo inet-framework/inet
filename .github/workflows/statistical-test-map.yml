@@ -235,7 +235,7 @@ jobs:
     timeout-minutes: 240
     strategy:
       matrix:
-        # the statistical tests need 18 minutes in release mode, and coverage mode is about 3 times slower
+        # the statistical tests need 18 minutes in release mode, and coverage mode was about 3 times slower with -O0
         split: [0, 1]
       fail-fast: false
     env:

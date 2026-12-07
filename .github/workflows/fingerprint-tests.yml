@@ -4,7 +4,7 @@ name: "Test: fingerprint"
 # selection of opp_repl (its doc/test_map.md, and its plan plan/pending/test-selection.md, sections
 # 15 and 15.6). A group of the merge queue, and a scheduled run each night when master, omnetpp or
 # opp_repl changed since the last full map, run all tests with the newest omnetpp and opp_repl. These
-# runs run the debug tests in coverage mode, which has all flags of the debug mode, and save the full
+# runs run the debug tests in coverage mode, which is the debug mode with -O1, and save the full
 # map of their commit as the artifact test-map-fingerprint. The queue pushes the commit of a group
 # that passed, so each landing through the queue has its full map at once, and a pull request does not
 # select with an older map. A full run checks the selection against the results of the previous full
