@@ -1,7 +1,7 @@
 %description:
 Compare threshold eligibility and calibrated GMSK delivery of one- and two-slot AIS reports.
 
-%extraargs: -r 0..8
+%extraargs: -r 0..9
 
 %includes:
 #include "AisGmskTestSupport.h"
@@ -52,6 +52,15 @@ class Observer : public GmskObservationProbe
                 levels.push_back(*bits == '1');
             sendFrame("emitter", makeShared<BitsChunk>(levels), AIS1);
         }
+        else if (testCase == 9) {
+            const Packet payload("Voyage report", bytes(VOYAGE));
+            const auto report = ais::decodeAisPayload(payload);
+            ASSERT(report);
+            auto levels = ais::encodeAisFrame(report)->getBits();
+            for (int i = 0; i < 24; i += 2)
+                levels[i] = !levels[i];
+            sendFrame("emitter", makeShared<BitsChunk>(levels), AIS1);
+        }
         else
             sendReport("source", VOYAGE, 0);
     }
@@ -87,9 +96,9 @@ class Observer : public GmskObservationProbe
             return;
         }
         ASSERT(decisions.size() == 2 && bitErrors.size() == 2);
-        const double powers[] = {-106.9, -107.1, -114.5, -114.5, -135, -35.66764286415, -107};
+        const double powers[] = {-106.9, -107.1, -114.5, -114.5, -135, -35.66764286415, -107, -35.66764286415};
         const double per[][2] = {{0, 0}, {0.000012275877, 0.000027711667},
-            {0.271812764304, 0.511259246659}, {0.271812764304, 0.511259246659}, {1, 1}, {0, 0}, {0, 0}};
+            {0.271812764304, 0.511259246659}, {0.271812764304, 0.511259246659}, {1, 1}, {0, 0}, {0, 0}, {0, 0}};
         const bool phySuccess = testCase != 5 && testCase != 6;
         for (size_t i = 0; i < decisions.size(); ++i) {
             const auto& decision = decisions[i];
@@ -193,12 +202,12 @@ sim-time-limit = 0.4s
 cmdenv-event-banners = false
 num-rngs = 2
 seed-set = 0
-seed-1-mt = ${1,1,1,1,1,9,1,1,1 ! variant}
-*.observer.testCase = ${variant=0..8}
-*.sink.radio.receptionModel = ${"threshold","threshold","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk" ! variant}
+seed-1-mt = ${1,1,1,1,1,9,1,1,1,1 ! variant}
+*.observer.testCase = ${variant=0..9}
+*.sink.radio.receptionModel = ${"threshold","threshold","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk" ! variant}
 *.sink.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
 *.sink.radio.receiver[0].receiver.rng-0 = 1
-*.radioMedium.pathLoss.systemLoss = ${71.23235713584991dB,71.4323571358499dB,71.23235713584991dB,71.4323571358499dB,78.8323571358499dB,78.8323571358499dB,99.3323571358499dB,0dB,71.3323571358499dB ! variant}
+*.radioMedium.pathLoss.systemLoss = ${71.23235713584991dB,71.4323571358499dB,71.23235713584991dB,71.4323571358499dB,78.8323571358499dB,78.8323571358499dB,99.3323571358499dB,0dB,71.3323571358499dB,0dB ! variant}
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m

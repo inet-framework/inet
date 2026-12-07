@@ -104,16 +104,16 @@ Ptr<const AisMessage> decodeAisFrame(const Packet& frame)
         return nullptr;
 
     auto bits = frame.peekDataAsBits()->getBits();
-    // The preamble can be received with either initial NRZI polarity.
+    // The bit before the burst is unavailable. Decode only observed NRZI transitions.
     bool previousLevel = bits.front();
-    bits[0] = false;
     for (size_t i = 1; i < bits.size(); ++i) {
         const bool level = bits[i];
         bits[i] = level == previousLevel;
         previousLevel = level;
     }
-    for (int i = 0; i < 24; ++i)
-        if (bits[i] != bool(i % 2))
+    // M.1371-6 A2-2.5 permits either starting bit in the alternating training sequence.
+    for (int i = 2; i < 24; ++i)
+        if (bits[i] == bits[i - 1])
             return nullptr;
     if (!validFlag(bits, 24) || !validFlag(bits, bits.size() - 8))
         return nullptr;

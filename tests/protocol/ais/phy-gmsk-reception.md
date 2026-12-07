@@ -80,6 +80,8 @@ and two-slot frames below sensitivity at −114.5 dBm give approximately 27.2%
 and 51.1% PER. Seeded runs produce both outcomes with one draw per
 nontrivial decision. At −135 dBm both frames fail without a draw. A raw
 wrong-FCS frame at high power passes the PHY and is rejected by the MAC.
+A valid two-slot burst with the opposite training phase passes both the PHY
+and MAC.
 The fixture checks the transmitted bit lengths, ramp and RF duration,
 frequency and 12.5 W power in both modes. [Reception fixture](M13716AisGmskReception.test)
 

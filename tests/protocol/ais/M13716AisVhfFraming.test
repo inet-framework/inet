@@ -28,6 +28,20 @@ Packet input("Independent frame", levels(correct));
 const auto payload = decodeAisFrame(input);
 ASSERT(payload && payload->getMmsi() == 123456789);
 ASSERT(encodeAisFrame(payload)->getBits() == levels(correct)->getBits());
+// A2-2.5 permits the opposite training phase. Twelve NRZI transitions
+// leave the encoded flags and the rest of the frame at the original polarity.
+const std::string oppositeTraining = std::string("011001100110011001100110") + (correct + 24);
+auto oppositeLevels = levels(oppositeTraining.c_str())->getBits();
+Packet oppositePhase("Opposite training phase", makeShared<BitsChunk>(oppositeLevels));
+const auto oppositePayload = decodeAisFrame(oppositePhase);
+ASSERT(oppositePayload && oppositePayload->getMmsi() == payload->getMmsi());
+oppositeLevels.flip();
+Packet inverted("Inverted NRZI polarity", makeShared<BitsChunk>(oppositeLevels));
+const auto invertedPayload = decodeAisFrame(inverted);
+ASSERT(invertedPayload && invertedPayload->getMmsi() == payload->getMmsi());
+oppositeLevels[7] = !oppositeLevels[7];
+Packet badTraining("Nonalternating training", makeShared<BitsChunk>(oppositeLevels));
+ASSERT(!decodeAisFrame(badTraining));
 PacketPrinter printer;
 input.addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
 ASSERT(printer.printPacketToString(&input, "%t|%i") == "Message 1|MMSI 123456789");

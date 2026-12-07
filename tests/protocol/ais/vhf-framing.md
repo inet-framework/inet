@@ -4,7 +4,9 @@ C2 adds the framing codec and scalar radio port. C1 can decode logical
 payload bytes. The framing test supplies a literal NRZI sequence calculated
 with the MSB-form HDLC polynomial and a reference bit sequence. It checks
 the production decoder, the exact encoded levels, a framing-valid wrong
-FCS and a receive bit-error indication. It also checks a frame too large
+FCS and a receive bit-error indication. It checks both alternating
+training phases permitted by M.1371-6 § A2-2.5, inverted NRZI polarity,
+and rejection of nonalternating training. It also checks a frame too large
 for one slot. The packet printer reports the decoded message number and MMSI
 alongside the encoded frame length. The wrong-FCS and bit-error cases
 display an invalid frame in the Info column. The packet inspector exposes
