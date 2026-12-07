@@ -1,0 +1,113 @@
+%description:
+Check the MAC's observable selection purpose, priorities, and previous-frame
+occupancy for a Class B SO station without reading its private slot map.
+
+%file: test.cc
+
+#include "inet/linklayer/ais/AisMac.h"
+
+using namespace inet;
+using namespace inet::ais;
+
+class Probe : public cSimpleModule, public cListener
+{
+    unsigned candidateRequests = 0;
+    unsigned currentSelections = 0;
+    unsigned reservations = 0;
+    unsigned frames = 0;
+    int64_t frame = -1;
+    simtime_t evaluationTime;
+
+    void initialize() override
+    {
+        const auto mac = getParentModule()->getSubmodule("ship", 0)->getSubmodule("mac");
+        for (auto signal : {"candidateSetEvaluated", "evaluatedFrame", "knownOccupiedSlotCount"})
+            mac->subscribe(signal, this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override
+    {
+        const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+        ASSERT(observation->frequency == 161975000 || observation->frequency == 162025000);
+        for (const auto& [slot, priority] : observation->priorities) {
+            ASSERT(observation->first <= slot && slot <= observation->last);
+            ASSERT(0 <= priority && priority <= 5);
+        }
+        if (observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS) {
+            ASSERT(!observation->selectedSlot);
+            candidateRequests++;
+        }
+        else if (observation->selectedSlot) {
+            ASSERT(observation->priorities.count(*observation->selectedSlot));
+            currentSelections += observation->purpose == AisMac::SelectionPurpose::CURRENT_REPORT;
+            reservations += observation->purpose == AisMac::SelectionPurpose::FUTURE_RESERVATION;
+        }
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *) override
+    {
+        if (signal == registerSignal("evaluatedFrame")) {
+            ASSERT(value > frame && value == std::floor(simTime().dbl() / 60) - 1);
+            frame = value;
+            evaluationTime = simTime();
+        }
+        else {
+            ASSERT(frame >= 0 && evaluationTime == simTime());
+            ASSERT(value >= 0 && value <= 4500);
+            frames++;
+        }
+    }
+
+    using cListener::finish;
+
+    void finish() override
+    {
+        ASSERT(candidateRequests > 0 && currentSelections > 0 && reservations > 0 && frames >= 6);
+        EV << "MAC slot observations passed\n";
+    }
+
+  public:
+    ~Probe() override { unsubscribeAll(); }
+};
+
+Define_Module(Probe);
+
+%file: test.ned
+
+import inet.showcases.ais.trafficdensity.AisTrafficDensity;
+
+simple Probe
+{
+    parameters:
+        @class(::Probe);
+}
+
+network ModelFixture extends AisTrafficDensity
+{
+    submodules:
+        probe: Probe;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = ModelFixture
+sim-time-limit = 430s
+seed-set = 0
+*.fleetSize = 3
+*.ship[0].profile = "classBSo"
+*.geographicCoordinateSystem.sceneLatitude = 52deg
+*.geographicCoordinateSystem.sceneLongitude = 4.5deg
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship[*].mobility.initialX = 100m * ancestorIndex(1)
+*.ship[*].mobility.initialY = 1000m
+*.ship[*].mobility.typename = "LinearMobility"
+*.ship[*].mobility.initialMovementHeading = 0deg
+*.ship[*].mobility.speed = 8mps
+*.ship[*].reporting.navigationStatus = 0
+
+%contains: stdout
+MAC slot observations passed

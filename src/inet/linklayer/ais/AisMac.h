@@ -6,6 +6,7 @@
 #include <array>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -20,6 +21,26 @@ namespace inet::ais {
 
 class INET_API AisMac : public OperationalBase, public cListener
 {
+  public:
+    enum class SelectionPurpose { CURRENT_REPORT = 0, RANDOM_ACCESS = 1, STATIC_ANNOUNCEMENT = 2, FUTURE_RESERVATION = 3 };
+
+    // Borrowed by listeners for the duration of candidateSetEvaluated.
+    class INET_API CandidateSetObservation : public cObject {
+      public:
+        const SelectionPurpose purpose;
+        const int frequency;
+        const int64_t first;
+        const int64_t last;
+        const int span;
+        const std::map<int64_t, int> priorities;
+        const std::optional<int64_t> selectedSlot;
+
+        CandidateSetObservation(SelectionPurpose purpose, int frequency, int64_t first, int64_t last, int span,
+                                std::map<int64_t, int> priorities, std::optional<int64_t> selectedSlot) :
+            purpose(purpose), frequency(frequency), first(first), last(last), span(span),
+            priorities(std::move(priorities)), selectedSlot(selectedSlot) {}
+    };
+
   private:
     enum Profile { SCRIPTED, CLASS_A, CLASS_B_SO, CLASS_B_CS, SHORE };
     enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS };
@@ -161,7 +182,8 @@ class INET_API AisMac : public OperationalBase, public cListener
     int getReceivedStationCount() const;
     simtime_t getReportingInterval(bool assignmentExpired = false);
     void updateCongestion(int64_t slot);
-    int64_t selectSlot(int channel, int64_t first, int64_t last, int span, std::vector<int64_t> *candidateSlots = nullptr);
+    int64_t selectSlot(SelectionPurpose purpose, int channel, int64_t first, int64_t last, int span,
+                       std::vector<int64_t> *candidateSlots = nullptr);
     bool isFree(int channel, int64_t slot, int span) const;
     uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
     Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;

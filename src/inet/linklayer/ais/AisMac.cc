@@ -24,6 +24,18 @@ constexpr int NOMINAL_CHANNEL_B = 162025000;
 constexpr int FRAME_SECONDS = 60;
 constexpr int REGION_LIFETIME_SECONDS = 86400;
 
+const simsignal_t candidateSetEvaluatedSignal = cComponent::registerSignal("candidateSetEvaluated");
+const simsignal_t candidateCountSignal = cComponent::registerSignal("candidateCount");
+const simsignal_t evaluatedFrequencySignal = cComponent::registerSignal("evaluatedFrequency");
+const simsignal_t selectedFrequencySignal = cComponent::registerSignal("selectedFrequency");
+const simsignal_t selectedReusePrioritySignal = cComponent::registerSignal("selectedReusePriority");
+const simsignal_t selectedFrequencyOccupiedSignal = cComponent::registerSignal("selectedFrequencyOccupied");
+const simsignal_t evaluatedFrameSignal = cComponent::registerSignal("evaluatedFrame");
+const simsignal_t occupancyFrequencyASignal = cComponent::registerSignal("occupancyFrequencyA");
+const simsignal_t occupancyFrequencyBSignal = cComponent::registerSignal("occupancyFrequencyB");
+const simsignal_t knownOccupiedSlotCountSignal = cComponent::registerSignal("knownOccupiedSlotCount");
+const simsignal_t congestionStateChangedSignal = cComponent::registerSignal("congestionStateChanged");
+
 int frameSlot(int64_t slot)
 {
     const auto remainder = slot % AIS_SLOTS_PER_FRAME;
@@ -223,7 +235,8 @@ bool AisMac::isFree(int channel, int64_t slot, int span) const
     return true;
 }
 
-int64_t AisMac::selectSlot(int channel, int64_t first, int64_t last, int span, std::vector<int64_t> *candidateSlots)
+int64_t AisMac::selectSlot(SelectionPurpose purpose, int channel, int64_t first, int64_t last, int span,
+                           std::vector<int64_t> *candidateSlots)
 {
     enum Use { FREE, AVAILABLE, UNAVAILABLE };
     struct Candidate {
@@ -281,19 +294,32 @@ int64_t AisMac::selectSlot(int channel, int64_t first, int64_t last, int span, s
             free.push_back(std::move(candidate));
         }
     }
-    if (free.empty())
-        return -1;
-    if (candidateSlots) {
+    const Candidate *selected = nullptr;
+    if (!free.empty() && candidateSlots) {
         candidateSlots->reserve(free.size());
         for (const auto& candidate : free)
             candidateSlots->push_back(candidate.slot);
         std::sort(candidateSlots->begin(), candidateSlots->end());
-        return candidateSlots->front();
     }
-    const auto& selected = free[intuniform(0, free.size() - 1)];
-    for (const auto mmsi : selected.peers)
-        reusedUntil.insert_or_assign(mmsi, selected.slot + AIS_SLOTS_PER_FRAME);
-    return selected.slot;
+    else if (!free.empty()) {
+        selected = &free[intuniform(0, free.size() - 1)];
+        for (const auto mmsi : selected->peers)
+            reusedUntil.insert_or_assign(mmsi, selected->slot + AIS_SLOTS_PER_FRAME);
+        emit(selectedFrequencySignal, intval_t(frequencies[channel]));
+        emit(selectedReusePrioritySignal, intval_t(selected->priority));
+        emit(selectedFrequencyOccupiedSignal, !isFree(channel, selected->slot, span));
+    }
+    emit(evaluatedFrequencySignal, intval_t(frequencies[channel]));
+    emit(candidateCountSignal, intval_t(free.size()));
+    if (mayHaveListeners(candidateSetEvaluatedSignal)) {
+        std::map<int64_t, int> priorities;
+        for (const auto& candidate : free)
+            priorities.emplace(candidate.slot, candidate.priority);
+        CandidateSetObservation observation(purpose, frequencies[channel], first, last, span, std::move(priorities),
+                                            selected ? std::optional<int64_t>(selected->slot) : std::nullopt);
+        emit(candidateSetEvaluatedSignal, &observation);
+    }
+    return free.empty() ? -1 : candidateSlots ? candidateSlots->front() : selected->slot;
 }
 
 void AisMac::scheduleReport()
@@ -455,7 +481,7 @@ void AisMac::scheduleReport()
         if (pendingMessage == 24 && pendingPart == 1 && partBPending && !pendingUpdate)
             randomAccessEnd = std::min(randomAccessEnd, slotAt(partBDeadline));
         std::vector<int64_t> eligible;
-        pendingSlot = selectSlot(pendingChannel, first, randomAccessEnd, span, &eligible);
+        pendingSlot = selectSlot(SelectionPurpose::RANDOM_ACCESS, pendingChannel, first, randomAccessEnd, span, &eligible);
         if (pendingSlot >= 0) {
             accessProbability = 1.0 / eligible.size();
             scheduler->setKind(RANDOM_ACCESS);
@@ -473,7 +499,7 @@ void AisMac::scheduleReport()
             allocations.begin()->first <= first + window)
             pendingSlot = allocations.begin()->first;
         else
-            pendingSlot = selectSlot(pendingChannel, first, first + window, span);
+            pendingSlot = selectSlot(SelectionPurpose::CURRENT_REPORT, pendingChannel, first, first + window, span);
         if (pendingMessage == 24 && pendingPart == 1 && profile != CLASS_A && !pendingUpdate &&
             pendingSlot >= 0 && atSlot(pendingSlot) > partBDeadline) {
             partBPending = false;
@@ -513,7 +539,7 @@ void AisMac::attemptRandomAccess()
         return;
     }
     std::vector<int64_t> eligible;
-    const auto first = selectSlot(pendingChannel, pendingSlot, randomAccessEnd, pendingSpan, &eligible);
+    const auto first = selectSlot(SelectionPurpose::RANDOM_ACCESS, pendingChannel, pendingSlot, randomAccessEnd, pendingSpan, &eligible);
     if (first < 0) {
         deferReport(simTime());
         return;
@@ -615,7 +641,7 @@ void AisMac::transmitReport()
             nominalStatic >= now && nominalStatic < now + positionInterval && pendingChannel == staticChannel) {
             const auto first = std::max(pendingSlot + 2, slotAt(nominalStatic));
             const auto span = id == 1 ? 2 : 1;
-            announcedStaticSlot = selectSlot(pendingChannel, first, first + 149, span);
+            announcedStaticSlot = selectSlot(SelectionPurpose::STATIC_ANNOUNCEMENT, pendingChannel, first, first + 149, span);
             if (announcedStaticSlot != -1) {
                 announcedStaticChannel = pendingChannel;
                 communicationState = (uint32_t(synchronization) << 17) |
@@ -1147,8 +1173,14 @@ void AisMac::updateCongestion(int64_t slot)
             congested = true;
         if (quietFrames >= 4)
             congested = false;
-        if (previousCongested != congested)
+        emit(evaluatedFrameSignal, intval_t(frame - 1));
+        emit(occupancyFrequencyASignal, intval_t(frequencies[0]));
+        emit(occupancyFrequencyBSignal, intval_t(frequencies[1]));
+        emit(knownOccupiedSlotCountSignal, intval_t(2 * AIS_SLOTS_PER_FRAME - free));
+        if (previousCongested != congested) {
             congestionChangedAt = simTime();
+            emit(congestionStateChangedSignal, congested);
+        }
     }
     lastCongestionFrame = frame;
 }
@@ -1158,7 +1190,7 @@ uint32_t AisMac::makeCommunicationState(int64_t slot, int channel, bool itdma)
     const auto sync = uint32_t(synchronization) << 17;
     if (itdma) {
         const auto delay = std::llround(positionInterval.dbl() * 2 * AIS_SLOTS_PER_FRAME / FRAME_SECONDS);
-        const auto candidate = selectSlot(channel, slot + delay, slot + delay + 8, 1);
+        const auto candidate = selectSlot(SelectionPurpose::FUTURE_RESERVATION, channel, slot + delay, slot + delay + 8, 1);
         if (candidate < 0 || candidate - slot > 16383)
             return sync;
         announcedSlots[channel] = candidate;
@@ -1180,7 +1212,7 @@ uint32_t AisMac::makeCommunicationState(int64_t slot, int channel, bool itdma)
     if (allocation != allocations.end())
         allocations.erase(allocation);
     if (countdown == 0) {
-        const auto candidate = selectSlot(channel, slot + AIS_SLOTS_PER_FRAME, slot + AIS_SLOTS_PER_FRAME + 8, 1);
+        const auto candidate = selectSlot(SelectionPurpose::FUTURE_RESERVATION, channel, slot + AIS_SLOTS_PER_FRAME, slot + AIS_SLOTS_PER_FRAME + 8, 1);
         if (candidate >= 0)
             allocations.insert_or_assign(candidate, intuniform(3, 7));
         return sync | (candidate < 0 ? 0 : candidate - slot);
