@@ -349,7 +349,12 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   step (3) sends counts in FlightSize. In the reading (b) of the chain (only the data beyond cwnd is Limited Transmit)
   it adds 11 timeouts, most of them by BD-53 and by losses at the bottleneck; in the reading (a) (all of that data is
   Limited Transmit) the total stays 407, but ssthresh falls below master and below Linux, and two tests need new
-  scenarios. The question goes to the maintainer.
+  scenarios. The question goes to the maintainer. **The maintainer (2026-12-07): "I agree with your recommendation.
+  Correctness is more important than reducing number of TOs, so we should think about the remaining BDs."** BD-74 is
+  kept back; the six commits BD-85 to BD-76 go on as one set (their baselines, the re-record question, the gates and
+  gate B). The remaining entries (BD-74, BD-82, BD-84, BD-86, BD-87, BD-88, BD-53, and the possible defect of the MSS
+  after a PMTUD restore) are reviewed again by their correctness against the RFCs and Linux, not by the timeouts that
+  they remove; the timeouts are an effect to explain at the re-record.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
