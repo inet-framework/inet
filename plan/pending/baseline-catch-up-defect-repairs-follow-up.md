@@ -374,7 +374,15 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   when the timer marked a loss; BD-88: a windowed filter with a parameter for the window (Tcp 300 s, LegacyTcp
   infinite), without the skip of delayed ACKs for now; the MSS after a PMTUD restore is the new entry BD-89, of low
   priority, with no parameter. The order: BD-87, BD-86, BD-53 with BD-54 and N3, BD-74, BD-82, BD-84, BD-88, BD-89;
-  each one commit with a protocol test, after the set of six.
+  each one commit with a protocol test, after the set of six. **The re-record of the set of six (2026-12-07, "yes").**
+  INET master moved to `fd23bd1dc2` (IEEE 802.11 repairs), so the branch was rebased first. The chain measure in the
+  image of the CI (12 workers): fingerprint runs that move 3, 16, 8, 3, 1 and 0, statistics files 3, 15, 9, 3, 1 and 0
+  (BD-85, BD-81, BD-83, BD-77, BD-79, BD-76); the timeouts in these files: `nclients` 7 to 5 (BD-85), `arptest` 1 to 0
+  and `bulktransfer` 2a and 2b 0 to 1 (BD-81, a change of timing), `bulktransfer` `inet__inet` 0 to 1 (BD-77, by
+  BD-53); the moved runs receive -0.42 % to +0.63 % more bytes or the same. The five commits that move results record
+  them: BD-85 `0b72a26806`, BD-81 `0324509d99`, BD-83 `89b04fc092`, BD-77 `fe1852a781`, BD-79 `b1b53237b0`, with the
+  statistics `4621ca68`, `b1b5540f`, `0cf629aa`, `935e382b` and `15d294f6` on `9ee62191`; BD-76 `b17f949fb2` moves
+  nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
