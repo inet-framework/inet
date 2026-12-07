@@ -1,0 +1,107 @@
+%description:
+Observe Message 23 geographic, station-type and ship-type selectors for the
+supported terrestrial profiles, including continued reporting by nonmatches.
+
+%extraargs: -r 0..5
+
+%includes:
+#include <set>
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    void verify() const override
+    {
+        const std::set<std::string> matchingByVariant[] = {
+            {"bravo"}, {"alpha", "bravo", "charlie", "delta"}, {"alpha"},
+            {"bravo", "charlie", "delta"}, {"bravo", "charlie"}, {"delta"}
+        };
+        const auto& matching = matchingByVariant[par("variant").intValue()];
+        for (const auto name : {"alpha", "bravo", "charlie", "delta", "echo"}) {
+            const auto commands = select(name, false, 23, 23);
+            ASSERT(commands.size() == 1);
+            const auto clocks = select(name, false, 4, 4);
+            ASSERT(!clocks.empty() && clocks.front().time < commands.front().time);
+            const auto reports = select(name, true, name == std::string("alpha") ? 1 : 18,
+                                                          name == std::string("alpha") ? 3 : 18);
+            std::set<int> frequencies;
+            for (const auto& event : reports) {
+                if (event.time < SimTime(110) || event.time >= SimTime(230))
+                    continue;
+                frequencies.insert(event.frequency);
+                const auto classB = dynamicPtrCast<const AisClassBPositionReport>(event.report);
+                const bool assigned = classB ? classB->getAssigned() : event.report->getMessageId() == 2;
+                ASSERT(assigned == matching.count(name));
+            }
+            ASSERT(frequencies.count(161975000));
+            ASSERT(frequencies.count(162025000) == !matching.count(name));
+        }
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84EcefGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+    parameters:
+        int variant;
+}
+
+network GroupAssignmentNetwork
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84EcefGeographicCoordinateSystem;
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        alpha: AisVessel { mmsi = 244001001; profile = "classA"; }
+        bravo: AisVessel { mmsi = 244001002; profile = "classBSo"; }
+        charlie: AisVessel { mmsi = 244001003; profile = "classBSo"; }
+        delta: AisVessel { mmsi = 244001004; profile = "classBCs"; }
+        echo: AisVessel { mmsi = 244001005; profile = "classBSo"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = GroupAssignmentNetwork
+sim-time-limit = 235s
+seed-set = 0
+rngmanager-class = "inet::GroupedRngManager"
+rng-grouping = "node"
+**.mobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+**.mobility.initFromDisplayString = false
+*.shore.mobility.initialLatitude = 52deg
+*.shore.mobility.initialLongitude = 4.5deg
+*.shore.mobility.initialAltitude = 0m
+*.alpha.mobility.typename = "GnssTrackMobility"
+*.bravo.mobility.typename = "GnssTrackMobility"
+*.charlie.mobility.typename = "GnssTrackMobility"
+*.delta.mobility.typename = "GnssTrackMobility"
+*.echo.mobility.typename = "GnssTrackMobility"
+*.alpha.mobility.trackData = "52,4.49,0,0\n52.01124,4.49,0,250"
+*.bravo.mobility.trackData = "52,4.5,0,0\n52.01799,4.5,0,250"
+*.charlie.mobility.trackData = "52.01,4.5,0,0\n52.02799,4.5,0,250"
+*.delta.mobility.trackData = "51.99,4.5,0,0\n52.00799,4.5,0,250"
+*.echo.mobility.trackData = "52,4.6,0,0\n52.01799,4.6,0,250"
+*.charlie.reporting.shipType = 80
+**.reporting.shipType = 70
+*.observer.variant = ${variant=0..5}
+*.shore.mac.shoreCommands = xml("<commands><command time='100s' channel='A' payload='${command=5c004b591002aa8f3fc05371e709118000004000,5c004b591002aa8f3fc05371e708000000004000,5c004b591002aa8f3fc05371e708400000004000,5c004b591002aa8f3fc05371e708800000004000,5c004b591002aa8f3fc05371e709000000004000,5c004b591002aa8f3fc05371e709400000004000 ! variant}'/></commands>")
+
+%contains: stdout
+AIS protocol observations passed

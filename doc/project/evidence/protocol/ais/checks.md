@@ -9,3 +9,4 @@
 - **Control.** Send a valid assigned rate and then a regional tuning command. Compare the recipient's transmitted report type, cadence and VHF channel with the applicable command.
 - **Synchronization sources.** Advertise UTC and base-derived timing with distinguishable arrival phases. Observe two-report qualification, source priority, loss of qualification, and acquisition of a replacement source.
 - **Intentional mobile reuse.** Advertise local allocations on both physical channels. Exercise free slots, all five reuse priorities, range ordering at equal priority, and exclusion of a source after reuse.
+- **Group selectors.** Send a group assignment to mixed terrestrial profiles and ship types straddling a geographic region. Observe assignment indications and channel use after successful command reception.
