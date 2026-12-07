@@ -67,6 +67,9 @@ simple WifiDeauthAgent extends Ieee80211AgentSta
 
 %inifile: test.ini
 [General]
+# the full log: no other test prints the fields of some management frames of this one
+cmdenv-express-mode = false
+**.cmdenv-log-level = trace
 *.tester.testName = "wifi_deauth"
 *.sta1.wlan[*].address = "02:00:00:00:00:03"
 *.sta1.wlan[*].agent.typename = "WifiDeauthAgent"

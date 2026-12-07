@@ -36,6 +36,9 @@ Define_ProtocolTest(wifi_late_cts_qos)
 
 %inifile: test.ini
 [General]
+# the log, for the line of the receiver that the test compares
+cmdenv-express-mode = false
+*.sta2.app[0].cmdenv-log-level = info
 *.tester.testName = "wifi_late_cts_qos"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 # RTS/CTS for the DATA frames only: the management frames are shorter.
