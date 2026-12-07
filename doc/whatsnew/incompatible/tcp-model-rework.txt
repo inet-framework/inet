@@ -41,4 +41,4 @@ The parameters increasedIWEnabled and ecnWillingness are removed. An ini file th
   **.tcp.increasedIWEnabled = true   -> **.tcp.initialWindow = "rfc3390"   (false: delete the line)
   **.tcp.ecnWillingness = true       -> **.tcp.tcpEcnMode = "rfc3168"      (false: delete the line)
 
-TcpBaseAlg is now TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old names stay as deprecated aliases in this release. A TCP algorithm outside INET needs more than the rename: it must be written against ITcpCongestionControl and ITcpRecovery, because the split moved much of the protected interface that a flavour overrides.
+The C++ state variable increased_IW_enabled is removed too. TcpBaseAlg is now TcpAlgorithmBase, and TcpTahoeRenoFamily is now TcpClassicAlgorithmBase; the old names stay as deprecated aliases in this release. A TCP algorithm outside INET needs more than the rename: it must be written against ITcpCongestionControl and ITcpRecovery, because the split moved much of the protected interface that a flavour overrides.
