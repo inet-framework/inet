@@ -26,6 +26,8 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     // RACK marked a loss while it processed the SACK option of the ACK in hand, so that
     // startRecoveryOnLoss() or receivedDuplicateAck() starts the recovery in that ACK
     bool rackLossMarkedByAck = false;
+    // a loss was marked since the last step (C): the reordering timer sends for it (BD-86)
+    bool lossMarkedSinceStepC = false;
 
     // a segment that only the cumulative ACK in hand acknowledges advanced the reference
     // of RACK (Linux tp->rack.advanced), so the detection runs again after SND.UNA moved

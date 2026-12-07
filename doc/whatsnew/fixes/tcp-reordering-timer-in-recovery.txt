@@ -1,0 +1,3 @@
+The reordering timer of RACK sends the segment that it marks lost in a recovery
+
+In a SACK loss recovery, the reordering timer of RACK marked a segment lost but ran the sending with the estimate of the data in flight of the last acknowledgment, which still counted that segment, so the segment waited for the next acknowledgment. Now the timer computes the data in flight again and sends, when it marked a loss, as Linux does.
