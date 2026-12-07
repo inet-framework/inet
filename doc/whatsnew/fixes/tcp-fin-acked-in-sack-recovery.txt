@@ -1,3 +1,0 @@
-The ACK of a FIN that went alone ends the SACK recovery of TCP without a failed assertion
-
-When the cumulative ACK that ends a SACK recovery of RFC 6675 also acknowledged a FIN that the connection had sent alone, without data, the end of the recovery discarded the retransmission queue up to one octet past its end, because such a FIN is not in the queue. A debug build stopped the simulation with an assertion of TcpSackRexmitQueue::discardUpTo(), and a release build left the queue with its start after its end. The end of the recovery no longer discards the queue: the processing of the ACK already removes the acknowledged data. Simulations in release mode do not change; a debug simulation in which a connection closes during a SACK recovery now runs to its end.
