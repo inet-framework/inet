@@ -4,9 +4,8 @@ on:
   # a pull request runs the tests that its change can affect (TR-CI-SELECTION); the commit of a group of the merge queue
   # gets the full run (TR-CI-FULL-RUN) when it changes a path that can change a result of these tests, and else the
   # check passes at once
+  # no branch filter: a pull request on top of another one gets its tests before the other one lands (TR-CI-SELECTION)
   pull_request:
-    branches:
-      - master
   merge_group:
   workflow_dispatch:
     # nothing

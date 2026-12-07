@@ -357,6 +357,8 @@ A kind of test that the map does not hold gets no obligation from this rule. A c
 
 The selection compares the change with the test map of the newest finished run of a group of the merge queue or of `master` whose commit is an ancestor of the pull request, or else with the weekly map, and it uses the commits of omnetpp and opp_repl that the header of the map names. The job reports `Selected N of M`, also for N = 0. With the label `full-tests`, it runs all tests of its kind. A change of a CI file (a workflow, or a file in `_scripts/github/` or `.github/actions/`) selects a probe of each kind whose jobs use the file: each kind names its workflows in `inet.opp`, and it uses them, the scripts and actions that they name, and again the files that these name. The probe is the test of the kind with the shortest time in the map, unless the change selects other tests of the kind; each job of the kind then does all its steps. The full run of the group decides the results ([TR-CI-FULL-RUN](#tr-ci-full-run)), so the author of a CI change that can change a result, for example of the compiler flags or of the packages, adds the label `full-tests`. A CI file that no job of a test kind uses selects no test.
 
+A stacked pull request, whose base is the branch of another pull request, gets the same tests, so its author sees the results before the other one lands. The trigger of a test workflow therefore has no branch filter. The selection takes the changes of both pull requests, because the map commit is an ancestor of `master`. When the other pull request lands, the base becomes `master`, and the results count for the same head commit: no test runs again until the next push.
+
 The job selects before the build, and with `Selected 0 of M` it skips the build. That needs a list of all tests of the kind without a build, because the selection always selects a new test that the map does not know. The fingerprint tests have this list in `tests/fingerprint/store.json`. A kind with no such list, such as the statistical and chart tests, uses a list of the paths that can change a result before the build.
 
 *Enforced at T2 — the fingerprint jobs and the jobs of the unit, module, queueing, protocol and packet tests select their tests, and the statistical, chart and validation jobs read their list of paths.*
@@ -365,7 +367,7 @@ The job selects before the build, and with `Selected 0 of M` it skips the build.
 
 **A test job of a pull request tests the merge with `master`, against the baseline that its landing will make**
 
-That baseline is `master` of the baseline repository with the steps of the pin trailers of the pull request on it. A test of the head alone can pass on a pull request and fail after the landing, when `master` changed since the branch started.
+That baseline is `master` of the baseline repository with the steps of the pin trailers of the pull request on it. A test of the head alone can pass on a pull request and fail after the landing, when `master` changed since the branch started. A stacked pull request tests the merge with the branch that is its base; the full run of its group tests it with `master` ([TR-CI-FULL-RUN](#tr-ci-full-run)).
 
 *Enforced at T2 — the statistical and chart jobs check out the merge, and `opp_checkout_test_baselines` makes the baseline of the landing.*
 

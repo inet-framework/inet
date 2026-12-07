@@ -20,9 +20,8 @@ name: "Test: fingerprint"
 # names of the splits can change from run to run.
 
 on:
+  # no branch filter: a pull request on top of another one gets its tests before the other one lands (TR-CI-SELECTION)
   pull_request:
-    branches:
-      - master
   # the commit of a group of the merge queue: the full run of the tree that lands (TR-CI-FULL-RUN)
   merge_group:
   schedule:
