@@ -3,8 +3,8 @@ name: "Test: coverage"
 # Runs the fingerprint, statistical, chart, smoke and validation tests and the unit, module, packet,
 # queueing and protocol tests in coverage mode, and makes one line, function and branch coverage
 # report of src/. The test verdicts belong to the other workflows: a failed test does not fail this
-# workflow, a missing coverage export does. The speed tests do not run: omnetpp-6.x has no
-# --measure-cpu-usage option, so each speed run stops at startup. The workflow runs once a week on
+# workflow, a missing coverage export does. The speed tests do not run: the runners of GitHub have no
+# CPU instruction counters, so each speed run stops at startup. The workflow runs once a week on
 # master, not on each push or pull request. The scheduled run publishes the report to
 # https://inet-framework.github.io/coverage/ and adds one line to the history of
 # inet-framework/coverage. A manual start gives the report as an artifact only. The plan is
