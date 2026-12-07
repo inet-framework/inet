@@ -29,7 +29,7 @@ once. The tail loss probe sends that segment again at t=1, with its data and the
 Rfc8985TailLossProbeFinWithData), and the measurement of the second segment ends there:
 
     Measured RTT=200.25588ms, updated SRTT=200.25588ms, new RTO=1000ms
-    Cancelling RTT measurement on rtseq=26460: the tail loss probe sends it again
+    Cancelling RTT measurement on rtseq=26460: a retransmission sends it again
     TLP: probing by retransmitting the last 540 bytes with the FIN
 
 Without the cancellation the acknowledgment of the probe gives a sample of 600 ms, from the

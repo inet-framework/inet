@@ -1218,6 +1218,10 @@ void TcpAlgorithmBase::segmentRetransmitted(uint32_t fromseq, uint32_t toseq)
 {
     if (seqLess(fromseq, toseq) && state->sentInfo.isInRange(fromseq))
         state->sentInfo.set(fromseq, toseq, simTime());
+    // RFC 6298 section 3: no RTT sample from a retransmitted segment. Only the timeout
+    // ended the measurement before, so a fast retransmit or a probe of the timed segment
+    // gave a sample from its first copy (BD-76).
+    cancelRttMeasurement(fromseq, toseq);
 }
 
 void TcpAlgorithmBase::cancelRttMeasurement(uint32_t fromseq, uint32_t toseq)
@@ -1225,7 +1229,7 @@ void TcpAlgorithmBase::cancelRttMeasurement(uint32_t fromseq, uint32_t toseq)
     // Karn's algorithm (RFC 6298 section 3); a connection with the timestamp option
     // starts no such measurement (dataSent())
     if (state->rtseq_sendtime != 0 && seqGE(state->rtseq, fromseq) && seqLess(state->rtseq, toseq)) {
-        EV_DETAIL << "Cancelling RTT measurement on rtseq=" << state->rtseq << ": the tail loss probe sends it again\n";
+        EV_DETAIL << "Cancelling RTT measurement on rtseq=" << state->rtseq << ": a retransmission sends it again\n";
         state->rtseq_sendtime = 0;
     }
 }

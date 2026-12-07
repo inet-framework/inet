@@ -239,11 +239,12 @@ class INET_API TcpAlgorithm : public SimpleModule
     virtual void segmentRetransmitted(uint32_t fromseq, uint32_t toseq) = 0;
 
     /**
-     * Called before a tail loss probe sends the sequence numbers [fromseq, toseq)
-     * again. Karn's algorithm (RFC 6298 section 3): the ACK of the probe does not
-     * say which copy it answers, so a round-trip time measurement that times a
-     * byte of the range ends. Default-empty; a timestamp option tells the copies
-     * apart.
+     * Called when a retransmission sends the sequence numbers [fromseq, toseq) again:
+     * a retransmission of the timer, a fast retransmit, a send of step (C) of RFC
+     * 6675, or a tail loss probe. Karn's algorithm (RFC 6298 section 3): the ACK of
+     * the retransmission does not say which copy it answers, so a round-trip time
+     * measurement that times a byte of the range ends. Default-empty; a timestamp
+     * option tells the copies apart.
      */
     virtual void cancelRttMeasurement(uint32_t fromseq, uint32_t toseq) {}
 
