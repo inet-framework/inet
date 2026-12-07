@@ -1,0 +1,3 @@
+JANUS baseline packet inspection
+
+The Janus feature provides a 64-bit JANUS packet format with byte serialization, CRC, and packet filtering and printing.

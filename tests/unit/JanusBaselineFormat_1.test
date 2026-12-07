@@ -1,0 +1,55 @@
+%description:
+Check JANUS field widths, byte order, CRC and preservation of incorrect CRCs.
+
+%includes:
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/janus/JanusHeaderSerializer.h"
+
+%activity:
+using namespace inet;
+using namespace inet::janus;
+
+auto header = makeShared<JanusHeader>();
+header->setClassUserId(1);
+header->setApplicationData(0x200000000ULL);
+ASSERT(computeJanusCrc(*header) == 0x26);
+header->setCrc(0x26);
+const std::vector<uint8_t> expected = {0x32, 0x01, 0x02, 0, 0, 0, 0, 0x26};
+Packet typed("Typed", header);
+ASSERT(typed.peekDataAsBytes()->getBytes() == expected);
+
+auto damaged = expected;
+damaged.back() ^= 1;
+Packet raw("Incorrect CRC", makeShared<BytesChunk>(damaged));
+auto decoded = decodeJanusHeader(raw);
+ASSERT(decoded != nullptr && decoded->getCrc() == 0x27);
+ASSERT(computeJanusCrc(*decoded) == 0x26);
+Packet rebuilt("Decoded", decoded);
+ASSERT(rebuilt.peekDataAsBytes()->getBytes() == damaged);
+
+auto maximum = makeShared<JanusHeader>();
+maximum->setVersion(15);
+maximum->setMobilityFlag(true);
+maximum->setScheduleFlag(true);
+maximum->setForwardingFlag(true);
+maximum->setClassUserId(255);
+maximum->setApplicationType(63);
+maximum->setApplicationData((1ULL << 34) - 1);
+maximum->setCrc(255);
+Packet maxPacket("Maximum values", maximum);
+ASSERT(maxPacket.peekDataAsBytes()->getBytes() == std::vector<uint8_t>(8, 255));
+
+auto invalid = makeShared<JanusHeader>();
+invalid->setApplicationData(1ULL << 34);
+bool rejected = false;
+try {
+    computeJanusCrc(*invalid);
+}
+catch (const cRuntimeError&) {
+    rejected = true;
+}
+ASSERT(rejected);
+EV << "JANUS baseline format checks passed\n";
+
+%contains: stdout
+JANUS baseline format checks passed

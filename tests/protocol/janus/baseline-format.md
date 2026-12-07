@@ -1,0 +1,9 @@
+# JANUS baseline format and packet inspection
+
+Plan and commit: [JANUS plan C3](../../../plan/pending/janus.md#c3--baseline-packet-format-and-inspection). Tests: [JanusBaselineFormat.test](JanusBaselineFormat.test), [format unit test](../../unit/JanusBaselineFormat_1.test), and [interval test](../../unit/JanusIntervals_1.test).
+
+ANEP-87 Table I allocates 64 bits and §2.1.2 defines the CRC covering the first 56. This commit adds the logical packet representation. The protocol case gives the registered serializer and dissector an eight-byte vector independent of the model, checks the parsed fields and schedule flag, and verifies that the standard packet filter and printer can inspect it. The unit test covers a corrupt CRC and the field-width boundary.
+
+The pinned JANUS reference toolkit 3.0.5 produced the example at revision `f9f63a3831fe4feb5ac28fbbb2d2ff127f2b5415`. A standalone C driver called the version, flag, class, application-data and CRC setters, then read the eight bytes. The driver also set Table I schedule bits and called `janus_packet_get_tx_interval` for every index in both tables. All 256 results agreed with the values extracted using `pdftotext -layout` on Annex B and Annex C. The digest checked by the unit test comes from those outputs, using seconds scaled by 10⁸, rounded to integers and serialized as eight big-endian bytes per entry. [Reference source](https://github.com/janus-uw/reference/tree/f9f63a3831fe4feb5ac28fbbb2d2ff127f2b5415) · [ANEP-87 Table I and §2.1.2](https://jedi-sec.us/downloads/MISC_PDF/ANEP-87%20EDA%20V1%20E.pdf#page=17)
+
+The reference executable was built outside INET using the toolkit's GPL-3.0 C packet and CRC sources with minimal config macros and linker section garbage collection. INET uses the independently derived wire representation and has no reference code dependency. The test stops at logical packet inspection. Radio and medium behavior are verified by later commits.

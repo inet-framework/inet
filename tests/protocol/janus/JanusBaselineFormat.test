@@ -1,0 +1,43 @@
+%description:
+Verify the JANUS baseline format through the packet serializer, filter, and printer.
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/PacketFilter.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/packet/printer/PacketPrinter.h"
+#include "inet/linklayer/janus/JanusHeaderSerializer.h"
+#include "inet/linklayer/janus/JanusIntervals.h"
+
+%activity:
+using namespace inet;
+using namespace inet::janus;
+
+const std::vector<uint8_t> expected = {0x32, 0x01, 0x02, 0, 0, 0, 0, 0x26};
+Packet raw("Reference baseline", makeShared<BytesChunk>(expected));
+raw.addTag<PacketProtocolTag>()->setProtocol(&janusProtocol);
+auto header = decodeJanusHeader(raw);
+ASSERT(header && header->getVersion() == 3 && header->getClassUserId() == 1 &&
+       header->getApplicationType() == 0 && header->getApplicationData() == 0x200000000ULL);
+ASSERT(header->getTxRxFlag() && computeJanusCrc(*header) == header->getCrc());
+ASSERT(!decodeJanusSchedule(*header));
+
+PacketFilter filter;
+filter.setExpression("janus.classUserId == 1");
+ASSERT(filter.matches(&raw));
+cMessagePrinter::Options options;
+options.enabledTags.insert("Show all info");
+auto printed = PacketPrinter().printPacketToString(&raw, &options, "%i");
+if (printed.find("Version 3, class 1, application 0") == std::string::npos)
+    throw cRuntimeError("JANUS fields absent from printer output: %s", printed.c_str());
+
+auto announced = makeShared<JanusHeader>();
+announced->setScheduleFlag(true);
+announced->setApplicationData(84ULL << 26);
+ASSERT(decodeJanusSchedule(*announced)->interval == SimTime(10));
+announced->setApplicationData((128ULL + 35) << 26);
+ASSERT(decodeJanusSchedule(*announced)->interval == SimTime(10));
+EV << "JANUS baseline inspection passed\n";
+
+%contains: stdout
+JANUS baseline inspection passed

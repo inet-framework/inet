@@ -1,0 +1,21 @@
+{
+  "reference": "https://github.com/janus-uw/reference",
+  "revision": "f9f63a3831fe4feb5ac28fbbb2d2ff127f2b5415",
+  "version": "3.0.5",
+  "baseline": {
+    "version": 3,
+    "mobility": false,
+    "schedule": false,
+    "txRx": true,
+    "forwarding": false,
+    "classUserId": 1,
+    "applicationType": 0,
+    "applicationDataHex": "200000000",
+    "bytesHex": "3201020000000026"
+  },
+  "intervals": {
+    "order": "reservation 0 through 127, then repeat 0 through 127",
+    "encoding": "seconds times 100000000, rounded to integer, 8 bytes big-endian per index",
+    "crc32IsoHdlc": "ea698cb7"
+  }
+}

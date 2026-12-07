@@ -28,6 +28,32 @@
         linkerFlags = ""
         />
     <feature
+        id = "Janus"
+        name = "JANUS underwater communication"
+        description = "Baseline JANUS packets and underwater medium access."
+        initiallyEnabled = "true"
+        requires = ""
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.linklayer.janus"
+        extraSourceFolders = ""
+        compileFlags = "-DINET_WITH_JANUS"
+        linkerFlags = ""
+        />
+    <feature
+        id = "JanusTests"
+        name = "JANUS tests"
+        description = "Baseline JANUS format and communication tests."
+        initiallyEnabled = "true"
+        requires = "Janus"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = ""
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "Ais"
         name = "Maritime Automatic Identification System"
         description = "Terrestrial maritime AIS using ITU-R M.1371-6."

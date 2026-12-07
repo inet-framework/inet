@@ -1,0 +1,39 @@
+%description:
+Check the full order and values of the JANUS interval tables using the
+independently evaluated reference toolkit output at eight decimal places.
+
+%includes:
+#include "inet/common/MemoryOutputStream.h"
+#include "inet/common/checksum/Checksum.h"
+#include "inet/linklayer/janus/JanusIntervals.h"
+
+%activity:
+using namespace inet;
+using namespace inet::janus;
+
+JanusHeader header;
+ASSERT(!decodeJanusSchedule(header));
+header.setScheduleFlag(true);
+MemoryOutputStream entries;
+for (int repeat = 0; repeat < 2; repeat++) {
+    omnetpp::simtime_t previous = SIMTIME_ZERO;
+    for (int index = 0; index < 128; index++) {
+        header.setApplicationData((uint64_t(repeat * 128 + index) << 26) | 0x3FFFFFF);
+        auto schedule = decodeJanusSchedule(header);
+        ASSERT(schedule && schedule->repeat == bool(repeat) && schedule->index == index);
+        ASSERT(schedule->interval > previous);
+        entries.writeUint64Be((schedule->interval.raw() + 5) / 10);
+        previous = schedule->interval;
+    }
+}
+const auto& data = entries.getData();
+ASSERT(crc32_iso_hdlc_bitwise(data.data(), data.size()) == 0xea698cb7);
+EV << "JANUS interval tables match the reference digest\n";
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+simtime-resolution = ns
+
+%contains: stdout
+JANUS interval tables match the reference digest
