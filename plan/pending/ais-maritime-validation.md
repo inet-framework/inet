@@ -12,7 +12,7 @@
 
 **Commit group:** `ais-maritime-validation`
 
-**Status:** Implemented in the working tree. Verification and bounded workload outcomes are recorded.
+**Status:** Implementation series published. Follow-up verification and bounded workload outcomes are recorded in the evidence ledger.
 
 Sealed-source modifications and changes to existing recorded expectations require their applicable approvals.
 
@@ -237,12 +237,18 @@ C9 remains incorporated into C1. Its identifier is reserved for traceability; no
 | C17 | M9 | `wireless: add smooth spherical Earth diffraction path loss` | C1 |
 | C18 | M10 | `wireless: validate and demonstrate maritime propagation models` | C16, C17 |
 | C19 | M10 | `ais: demonstrate maritime coverage and vessel tracking` | C10, C13–C18 |
+| C20 | M10 | `examples: add: extend AIS traffic-density workloads` | C10, C19 |
+| C21 | M10 | `examples: add: measure AIS information freshness and awareness` | C13, C20 |
 
 C4 uses ordinary result recording for scalar observations and focused test listeners for detailed candidate membership. It does not need to modify the C2 observer.
 
 The shared AIS traffic-density topology first appears in C2 so the observation module tests can run before the traffic-density configurations arrive in C10. C15 adds independent antenna providers to that topology and C19 adds the paired geographic trajectory input.
 
 C5–C8 extend protocol verification without assuming that the parent implementation is defective.
+
+C20 owns the traffic-density INI, showcase guide and the first fingerprint records for the new `LowLoadFingerprint` configuration. Verify the 501-vessel control, the bounded 751-vessel run, the research preset, and all three fingerprint ingredients.
+
+C21 owns the offline reducers, analysis commands and tracker-observation module fixture. Verify exact age integration, sampled freshness, equal-time report ordering and measurement neutrality. Both follow-up commits exercise existing AIS behavior without changing protocol logic.
 
 If they establish a protocol defect, introduce a concrete correction entry before dependent work proceeds.
 
@@ -1506,7 +1512,7 @@ Do not introduce a separate measurement pipeline.
 | Configuration | Population | Duration |
 |---|---|---:|
 | `LowLoad` | 100 Class A + 1 Class B SO | 480 s |
-| `HighLoad` | 500 or 750 Class A + 1 Class B SO | 720 s |
+| `HighLoad` | 500 or 750 Class A + 1 Class B SO, runs 0 and 1 respectively | 720 s |
 | `MixedFleet` | 60 A, 20 B SO, 20 B CS | 720 s |
 | `RegionalScalability` | 100, 500 or 1,000 Class A | 480 s |
 
@@ -1635,6 +1641,10 @@ Provide configurations for longer warm-up and measurement intervals and independ
 
 Initially suggest 600 s warm-up and 1,800 s measurement, subject to convergence analysis.
 
+`LowLoadResearch` and `HighLoadResearch` use those intervals, with one
+additional second for outcome drain and five seed sets per population.
+They sample all vessels at the shore tracker for fleet awareness.
+
 The full statistical campaign is not mandatory for software completion.
 
 ### Verification
@@ -1656,6 +1666,8 @@ Confirm actual iteration-variable mappings before execution.
 Execute the existing congestion protocol test explicitly.
 
 Add representative new fingerprint coverage. Do not record fingerprints for every expensive research workload.
+
+`LowLoadFingerprint` covers 120 s at run 0 with the detailed observer enabled.
 
 ### Acceptance
 
@@ -3569,8 +3581,8 @@ the same shipped horizontal waypoints and times for navigation and antenna
 mobility. The paired inputs are runnable in a clean checkout and reproducible
 from their generator.
 
-HighLoad and the 1,000-vessel RegionalScalability run stopped at the
-15-minute wall limit. HighLoadFreshness was verified through a 120-second
+Both HighLoad populations and the 1,000-vessel RegionalScalability run stopped
+at the 15-minute wall limit. HighLoadFreshness was verified through a 120-second
 integration run. See the [traffic evidence](../../doc/project/evidence/model/ais/results.md#traffic-density-and-scalability)
 for the completed populations, actual cutoffs, and measured results.
 

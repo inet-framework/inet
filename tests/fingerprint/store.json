@@ -26244,6 +26244,42 @@
   "itervars": "$repetition==0"
  },
  {
+  "working_directory": "showcases/ais/trafficdensity",
+  "ini_file": "omnetpp.ini",
+  "config": "LowLoadFingerprint",
+  "run_number": 0,
+  "sim_time_limit": "120s",
+  "test_result": "PASS",
+  "ingredients": "tplx",
+  "fingerprint": "71d1-7617",
+  "timestamp": 1796680455.4837475,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "showcases/ais/trafficdensity",
+  "ini_file": "omnetpp.ini",
+  "config": "LowLoadFingerprint",
+  "run_number": 0,
+  "sim_time_limit": "120s",
+  "test_result": "PASS",
+  "ingredients": "~tND",
+  "fingerprint": "fcd7-f64b",
+  "timestamp": 1796680455.4846945,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "showcases/ais/trafficdensity",
+  "ini_file": "omnetpp.ini",
+  "config": "LowLoadFingerprint",
+  "run_number": 0,
+  "sim_time_limit": "120s",
+  "test_result": "PASS",
+  "ingredients": "~tNl",
+  "fingerprint": "40db-be08",
+  "timestamp": 1796680455.4842434,
+  "itervars": "$repetition==0"
+ },
+ {
   "working_directory": "showcases/ethernet/tenbaset1s",
   "ini_file": "omnetpp.ini",
   "config": "CsmaCdCycleAnatomy",
