@@ -1,0 +1,199 @@
+%description:
+
+Exercise the production display-string update on eight compass courses,
+then during stationary and vertical GNSS playback. Compare an enabled vessel with one
+that uses the default opt-out. Also run both vessels without a map to verify
+that the rotation option applies only to geographic canvases.
+
+%extraargs: -r 0..1
+
+%file: test.cc
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <iterator>
+
+#include "inet/mobility/contract/IMobility.h"
+
+using namespace inet;
+
+namespace maritime_icon_test {
+
+class IconRotationSampler : public cSimpleModule
+{
+  private:
+    enum Phase { INITIAL, HORIZONTAL, DWELL, VERTICAL };
+
+    struct Sample {
+        int time;
+        double angle;
+        Phase phase;
+    };
+
+    static constexpr Sample samples[] = {
+        {0, 0, INITIAL},
+        {100, -90, HORIZONTAL}, {500, -45, HORIZONTAL},
+        {900, 0, HORIZONTAL}, {1300, 45, HORIZONTAL},
+        {1700, 90, HORIZONTAL}, {2100, 135, HORIZONTAL},
+        {2500, 180, HORIZONTAL}, {2900, -135, HORIZONTAL},
+        {3150, 45, HORIZONTAL}, {3300, 45, DWELL}, {3450, 0, VERTICAL},
+    };
+
+    cMessage *sampleTimer = nullptr;
+    size_t nextSample = 0;
+    bool geographicMap = false;
+    double dwellAngle = 0;
+
+  protected:
+    virtual void initialize() override
+    {
+        geographicMap = getParentModule()->par("geographicMap").boolValue();
+        sampleTimer = new cMessage("sample");
+        scheduleAt(SIMTIME_ZERO, sampleTimer);
+    }
+
+    double readAngle(cModule *node)
+    {
+        auto& displayString = node->getDisplayString();
+        if (std::strcmp(displayString.getTagArg("it", 1), "h") != 0 ||
+            std::strcmp(displayString.getTagArg("it", 2), "1.25") != 0 ||
+            std::strcmp(displayString.getTagArg("it", 3), "1.50") != 0)
+            throw cRuntimeError("Icon rotation changed the other it arguments on %s", node->getFullPath().c_str());
+
+        const char *text = displayString.getTagArg("it", 0);
+        char *end = nullptr;
+        double angle = std::strtod(text, &end);
+        if (end == text || *end != '\0' || !std::isfinite(angle))
+            throw cRuntimeError("Invalid icon rotation '%s' on %s", text, node->getFullPath().c_str());
+        return angle;
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        const auto& sample = samples[nextSample];
+        auto network = getParentModule();
+        network->callRefreshDisplay();
+        auto enabled = network->getSubmodule("vessel", 0);
+        auto disabled = network->getSubmodule("vessel", 1);
+        const double actual = readAngle(enabled);
+        if (readAngle(disabled) != 37)
+            throw cRuntimeError("Default opt-out changed the preconfigured icon rotation at %s", simTime().str().c_str());
+
+        double expected = 0;
+        double tolerance = 0;
+        if (geographicMap) {
+            // Screen y points south. The outbound legs are sampled at their midpoints.
+            expected = sample.phase == VERTICAL ? dwellAngle : sample.angle;
+            if (sample.phase == HORIZONTAL || sample.phase == DWELL)
+                tolerance = 1;
+            if (sample.phase == DWELL)
+                dwellAngle = actual;
+        }
+
+        if (std::abs(std::remainder(actual - expected, 360)) > tolerance)
+            throw cRuntimeError("Icon rotation at %s was %g degrees, expected %g", simTime().str().c_str(), actual, expected);
+
+        auto mobility = check_and_cast<IMobility *>(enabled->getSubmodule("mobility"));
+        const double speed = mobility->getCurrentVelocity().length();
+        if ((sample.phase == DWELL && speed > 1e-6) || (sample.phase == VERTICAL && !(speed > 1)))
+            throw cRuntimeError("Fixture produced unexpected speed %g at %s", speed, simTime().str().c_str());
+
+        if (++nextSample < std::size(samples))
+            scheduleAt(SimTime(samples[nextSample].time), message);
+    }
+
+    virtual void finish() override
+    {
+        if (nextSample != std::size(samples))
+            throw cRuntimeError("Expected %zu icon rotation samples, observed %zu", std::size(samples), nextSample);
+        std::cout << (geographicMap ? "Geographic" : "Non-map") << " icon rotation assertions passed.\n";
+    }
+
+  public:
+    virtual ~IconRotationSampler() override { cancelAndDelete(sampleTimer); }
+};
+
+Define_Module(IconRotationSampler);
+
+} // namespace maritime_icon_test
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84EcefGeographicCoordinateSystem;
+import inet.node.base.NodeBase;
+import inet.visualizer.canvas.scene.GeoMapCanvasVisualizer;
+
+simple IconRotationSampler
+{
+    parameters:
+        @class(::maritime_icon_test::IconRotationSampler);
+}
+
+network MaritimeIconRotationTest
+{
+    parameters:
+        bool geographicMap;
+    submodules:
+        coordinateSystem: Wgs84EcefGeographicCoordinateSystem;
+        map: GeoMapCanvasVisualizer if geographicMap;
+        vessel[2]: NodeBase;
+        sampler: IconRotationSampler;
+}
+
+%file: track.csv
+
+43.46,-8.46,0,0
+43.477986407,-8.460000000,0,200
+43.46,-8.46,0,400
+43.472716973,-8.442474474,0,600
+43.46,-8.46,0,800
+43.459997325,-8.435220378,0,1000
+43.46,-8.46,0,1200
+43.447280352,-8.442481845,0,1400
+43.46,-8.46,0,1600
+43.442013593,-8.460000000,0,1800
+43.46,-8.46,0,2000
+43.447280352,-8.477518155,0,2200
+43.46,-8.46,0,2400
+43.459997325,-8.484779622,0,2600
+43.46,-8.46,0,2800
+43.472716973,-8.477525526,0,3000
+43.46,-8.46,0,3200
+43.46,-8.46,0,3400
+43.46,-8.46,1000,3500
+
+%inifile: omnetpp.ini
+
+[General]
+network = MaritimeIconRotationTest
+ned-path = .;../../../../src
+sim-time-limit = 3500s
+cmdenv-fake-gui = true
+record-vector-results = false
+record-scalar-results = false
+
+*.geographicMap = ${true,false}
+*.map.minLatitude = 43.28deg
+*.map.maxLatitude = 43.55deg
+*.map.minLongitude = -8.55deg
+*.map.maxLongitude = -8.25deg
+*.map.mapWidth = 1800
+*.map.mapHeight = 2230
+*.map.displayGraticule = false
+*.vessel[*].mobility.typename = "GnssTrackMobility"
+*.vessel[*].mobility.coordinateSystemModule = "^.^.coordinateSystem"
+*.vessel[*].mobility.trackData = readFile("track.csv")
+*.vessel[*].mobility.faceForward = true
+*.vessel[*].mobility.updateInterval = 10s
+*.vessel[*].mobility.updateDisplayString = true
+*.vessel[0].mobility.updateDisplayStringIconRotation = true
+*.vessel[0].display-string = "it=0,h,1.25,1.50"
+*.vessel[1].display-string = "it=37,h,1.25,1.50"
+
+%contains: stdout
+Geographic icon rotation assertions passed.
+
+%contains: stdout
+Non-map icon rotation assertions passed.

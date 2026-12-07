@@ -5,9 +5,11 @@
 
 #include "inet/mobility/base/MobilityBase.h"
 
+#include <cmath>
 #include <cstdio>
 
 #include "inet/common/INETMath.h"
+#include "inet/common/geometry/common/EquirectangularProjection.h"
 #include "inet/common/geometry/common/GeographicCoordinateSystem.h"
 #include "inet/common/geometry/common/Quaternion.h"
 
@@ -231,6 +233,20 @@ void MobilityBase::updateDisplayStringFromMobilityState() const
         }
         snprintf(buf, sizeof(buf), "%lf", angle);
         displayString.setTagArg("a", 0, buf);
+        if (par("updateDisplayStringIconRotation").boolValue() &&
+            dynamic_cast<const EquirectangularProjection *>(canvasProjection->getMapProjection()) != nullptr)
+        {
+            double speed = const_cast<MobilityBase *>(this)->getCurrentVelocity().length();
+            if (std::isfinite(speed) && speed > 0) {
+                auto forward = angularPosition.rotate(Coord(1, 0, 0));
+                auto direction = canvasProjection->computeCanvasDirection(position, forward, CanvasProjection::DIRECTION_PROJECTED);
+                double length = direction.getLength();
+                if (std::isfinite(length) && length > 1e-9) {
+                    snprintf(buf, sizeof(buf), "%lf", math::rad2deg(std::atan2(direction.y, direction.x)));
+                    displayString.setTagArg("it", 0, buf);
+                }
+            }
+        }
     }
 }
 

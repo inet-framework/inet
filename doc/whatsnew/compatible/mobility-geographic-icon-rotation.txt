@@ -1,0 +1,3 @@
+Opt-in geographic rotation for Qtenv module icons
+
+Set updateDisplayStringIconRotation on moving mobility modules to align their module icons with the projected body direction on an equirectangular map. The option defaults to false.

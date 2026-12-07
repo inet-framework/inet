@@ -36,6 +36,7 @@ simple MobilityBase extends SimpleModule like IMobility
         string coordinateSystemModule = default(""); // The module path of the geographic coordinate system module; optional, empty disables geographic conversion (and the {geo_position} directive)
         displayStringTextFormat = default("p: {position}\nv: {velocity}"); // The format string for the mobility module's display string text
         bool updateDisplayString = default(true); // Enables continuous update of the subject module's position by modifying its display string
+        bool updateDisplayStringIconRotation = default(false); // With updateDisplayString on an equirectangular map, rotate the Qtenv module icon to follow the projected body +X direction while moving
         double constraintAreaMinX @unit(m) = default(-inf m); // The minimum x position of the constraint area. It is unconstrained by default (negative infinity)
         double constraintAreaMinY @unit(m) = default(-inf m); // The minimum y position of the constraint area. It is unconstrained by default (negative infinity)
         double constraintAreaMinZ @unit(m) = default(-inf m); // The minimum z position of the constraint area. It is unconstrained by default (negative infinity)
