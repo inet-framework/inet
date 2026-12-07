@@ -354,8 +354,9 @@ jobs:
           # -m coverage replaces the release mode that inet.opp gives the chart tests
           args=(--load $INET_ROOT -p inet -m coverage --no-build --test-map-records $RUNNER_TEMP/records/test-map-records-$SPLIT)
           if [ "$SPLIT_COUNT" != 1 ]; then
-            # the 3 jobs make the same selection and the same split, so each chart test runs in one split
-            args+=(--split-count $SPLIT_COUNT --split-index $SPLIT)
+            # the 3 jobs make the same selection and the same split, so each chart test runs in one split; all 3 jobs start,
+            # so --split-used gives each of them a part of a small update, which else runs in split 0 alone
+            args+=(--split-count $SPLIT_COUNT --split-index $SPLIT --split-used $SPLIT_COUNT)
           fi
           if [ "$RUN" = update ]; then
             args+=(--changes $CHANGES --test-map $RUNNER_TEMP/test-map --sample 0.05)
