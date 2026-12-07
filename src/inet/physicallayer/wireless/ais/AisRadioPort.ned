@@ -21,6 +21,7 @@ module AisRadioPort
     submodules:
         transmitter: Radio {
             parameters:
+                @statistic[rfTransmissions](source=transmissionStarted; record=count?);
                 initialRadioMode = "transmitter";
                 transmitter.typename = "AisTransmitter";
                 transmitter.rampUpBits = parent.carrierSense ? 3 : 8;
