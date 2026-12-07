@@ -1,5 +1,18 @@
 <features cppSourceRoots = "src" definesFile = "src/inet/features.h">
     <feature
+        id = "Acoustic"
+        name = "Underwater acoustic propagation"
+        description = "Acoustic propagation and transmission loss models for underwater links."
+        initiallyEnabled = "true"
+        requires = "PhysicalLayerWirelessCommon"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.physicallayer.wireless.acoustic"
+        extraSourceFolders = ""
+        compileFlags = "-DINET_WITH_ACOUSTIC"
+        linkerFlags = ""
+        />
+    <feature
         id = "AckingMac"
         name = "Acking MAC"
         description = "Hypothetical wireless MAC protocol that provides ACK frames."

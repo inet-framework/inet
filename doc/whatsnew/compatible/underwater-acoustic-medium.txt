@@ -1,0 +1,3 @@
+Underwater acoustic medium
+
+The Acoustic feature adds a reusable dimensional underwater medium and a direct-path loss model with spreading and frequency-dependent absorption.

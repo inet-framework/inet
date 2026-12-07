@@ -1,0 +1,176 @@
+%description:
+Exercise the generic radio through the acoustic medium at different ranges,
+depths and frequencies. Check actual arrivals, path gain and background power.
+
+%file: probe.cc
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BitCountChunk.h"
+#include "inet/physicallayer/wireless/common/analogmodel/dimensional/DimensionalReceptionAnalogModel.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IMediumLimitCache.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+using namespace inet::units::values;
+
+class AcousticMediumProbe : public cSimpleModule, public cListener
+{
+    const IRadioMedium *medium = nullptr;
+    const IRadio *receiver = nullptr;
+    cMessage *stimulus = nullptr;
+    simtime_t expectedDelay;
+    int arrivals = 0;
+    int packets = 0;
+
+    virtual void initialize() override
+    {
+        auto network = getParentModule();
+        auto mediumModule = network->getSubmodule("radioMedium");
+        medium = check_and_cast<const IRadioMedium *>(mediumModule);
+        receiver = check_and_cast<const IRadio *>(network->getSubmodule("receiver"));
+        mediumModule->subscribe(IRadioMedium::signalArrivalEndedSignal, this);
+        expectedDelay = par("expectedDelay");
+        stimulus = new cMessage("Send an acoustic signal");
+        scheduleAt(1, stimulus);
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        if (message == stimulus) {
+            simtime_t start = simTime() - SimTime(0.1);
+            auto listening = std::unique_ptr<const IListening>(receiver->getReceiver()->createListening(receiver,
+                start, simTime(), Coord::ZERO, Coord::ZERO));
+            auto interference = std::unique_ptr<const IInterference>(medium->computeInterference(receiver, listening.get()));
+            auto noise = std::unique_ptr<const INoise>(medium->getAnalogModel()->computeNoise(listening.get(), interference.get()));
+            double expectedNoise = par("expectedNoise");
+            ASSERT(std::abs(noise->computeMaxPower(start, simTime()).get() / expectedNoise - 1) < 1e-8);
+
+            auto packet = new Packet("Acoustic payload");
+            packet->insertAtBack(makeShared<BitCountChunk>(b(14)));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::unknown);
+            send(packet, "out");
+        }
+        else {
+            auto packet = check_and_cast<Packet *>(message);
+            auto times = packet->getTag<SignalTimeInd>();
+            ASSERT(std::abs((times->getStartTime() - 1 - expectedDelay).dbl()) <= 1e-9);
+            ASSERT(times->getEndTime() == simTime());
+            ASSERT(times->getEndTime() - times->getStartTime() == SimTime(1.1));
+            ASSERT(!packet->hasBitError());
+            ASSERT(packet->getDataLength() == b(14));
+            packets++;
+            delete packet;
+        }
+    }
+
+    virtual void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override
+    {
+        auto reception = check_and_cast<const IReception *>(value);
+        if (reception->getReceiverRadio() != receiver)
+            return;
+        ASSERT(reception->getEndTime() == simTime());
+        ASSERT(std::isnan(medium->getMediumLimitCache()->getMaxInterferenceRange().get()));
+        auto analog = check_and_cast<const DimensionalReceptionAnalogModel *>(reception->getAnalogModel());
+        auto time = simsec(reception->getStartTime() + SimTime(0.5));
+        auto frequency = analog->getCenterFrequency();
+        auto bandwidth = analog->getBandwidth();
+        double expectedGain = par("expectedGain");
+        auto lowerPower = analog->getPower()->getValue(Point<simsec, Hz>(time, frequency - bandwidth / 4));
+        auto upperPower = analog->getPower()->getValue(Point<simsec, Hz>(time, frequency + bandwidth / 4));
+        auto expectedPower = W(1e-6 * expectedGain) / bandwidth;
+        ASSERT(std::abs((lowerPower / expectedPower).get() - 1) < 1e-6);
+        ASSERT(std::abs((upperPower / expectedPower).get() - 1) < 1e-6);
+
+        arrivals++;
+    }
+
+    using cListener::finish;
+
+    virtual void finish() override
+    {
+        ASSERT(packets == 1 && arrivals == 1);
+        EV << "Acoustic arrival, in-band power, and delivery verified\n";
+    }
+
+  public:
+    virtual ~AcousticMediumProbe()
+    {
+        unsubscribeAll();
+        cancelAndDelete(stimulus);
+    }
+};
+
+Define_Module(AcousticMediumProbe);
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.acoustic.AcousticRadioMedium;
+import inet.physicallayer.wireless.generic.GenericRadio;
+
+simple AcousticMediumProbe
+{
+    parameters:
+        @class(::AcousticMediumProbe);
+        double expectedDelay @unit(s);
+        double expectedGain;
+        double expectedNoise @unit(W) = default(1pW);
+    gates:
+        output out;
+        input in;
+}
+
+network AcousticMediumFixture
+{
+    submodules:
+        radioMedium: AcousticRadioMedium;
+        sourcePosition: StationaryMobility;
+        receiverPosition: StationaryMobility;
+        source: GenericRadio {
+            parameters:
+                antenna.mobilityModule = "^.^.sourcePosition";
+        }
+        receiver: GenericRadio {
+            parameters:
+                antenna.mobilityModule = "^.^.receiverPosition";
+        }
+        probe: AcousticMediumProbe;
+    connections allowunconnected:
+        probe.out --> source.upperLayerIn;
+        receiver.upperLayerOut --> probe.in;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AcousticMediumFixture
+simtime-resolution = ns
+sim-time-limit = 10s
+**.initFromDisplayString = false
+**.subjectModule = ""
+*.receiverPosition.initialX = ${x=1500,0,10000,1000,1000}m
+*.receiverPosition.initialZ = ${depth=0,-150,0,0,0 ! x}m
+**.initialX = 0m
+**.initialY = 0m
+**.initialZ = 0m
+*.source.initialRadioMode = "transmitter"
+*.receiver.initialRadioMode = "receiver"
+*.source.signalAnalogRepresentation = "dimensional"
+*.receiver.signalAnalogRepresentation = "dimensional"
+**.transmitter.bitrate = 100bps
+**.transmitter.analogModel.power = 1uW
+**.transmitter.analogModel.centerFrequency = ${frequency=11520,11520,11520,10000,13000 ! x}Hz
+**.transmitter.analogModel.bandwidth = ${bandwidth=4160,2080,4160,4160,4160 ! x}Hz
+**.receiver.analogModel.defaultCenterFrequency = ${center=11520,11520,11520,10000,13000 ! x}Hz
+**.receiver.analogModel.defaultBandwidth = ${listening=4160,2080,4160,4160,4160 ! x}Hz
+**.receiver.analogModel.defaultSensitivity = -140dBm
+*.radioMedium.backgroundNoise.powerSpectralDensity = -66.19093330626742dBmWpMHz
+*.radioMedium.mediumLimitCache.maxTransmissionDuration = 1.1s
+
+*.probe.expectedDelay = ${delay=1,0.1,6.666666667,0.666666667,0.666666667 ! x}s
+*.probe.expectedGain = ${gain=1.0157381227551166e-5,0.0005165263911518516,2.9643190588708668e-8,2.406665371456473e-5,2.0423082073456918e-5 ! x}
+*.probe.expectedNoise = ${noise=1,0.5,1,1,1 ! x}pW
+
+%extraargs: -r 0..4
+%contains: stdout
+Acoustic arrival, in-band power, and delivery verified
