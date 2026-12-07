@@ -3,6 +3,7 @@
 package inet.node.ais;
 
 import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisVesselTracker;
 import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.contract.IMobility;
@@ -13,6 +14,7 @@ module AisVessel
     parameters:
         string profile @enum("classA","classBSo","classBCs") = default("classA");
         int mmsi;
+        bool enableTracker = default(false);
         string radioMediumModule = default("^.^.^.radioMedium");
         string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
         double utcEpoch @unit(s) = default(0s);
@@ -28,6 +30,7 @@ module AisVessel
                 mmsi = parent.mmsi;
                 utcEpoch = parent.utcEpoch;
         }
+        tracker: AisVesselTracker if enableTracker;
         mac: AisMac {
             parameters:
                 profile = parent.profile;

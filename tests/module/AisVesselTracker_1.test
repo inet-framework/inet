@@ -1,0 +1,181 @@
+%description:
+Feed decoded dynamic and static observations to the reporting module and verify
+volatile tracker state, last-known fields, logical expiry and node lifecycle.
+
+%file: test.cc
+
+#include "inet/applications/ais/AisVesselTracker.h"
+#include "inet/linklayer/ais/AisMessage_m.h"
+#include "inet/common/packet/Packet.h"
+
+using namespace inet;
+using namespace inet::ais;
+
+class TrackerDriver : public cSimpleModule
+{
+    const uint32_t mmsi = 244001001;
+    cMessage *step = nullptr;
+
+    void submit(const Ptr<AisMessage>& report)
+    {
+        report->setMmsi(mmsi);
+        auto station = getParentModule()->getSubmodule("station");
+        sendDirect(new Packet("decoded AIS report", report), station->getSubmodule("reporting")->gate("receiveIn"));
+    }
+
+    void initialize() override
+    {
+        step = new cMessage("tracker test step");
+        scheduleAt(1, step);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto station = getParentModule()->getSubmodule("station");
+        const auto tracker = check_and_cast<const AisVesselTracker *>(station->getSubmodule("tracker"));
+        const auto vessel = tracker->getVessel(mmsi);
+        using Freshness = AisVesselTracker::Freshness;
+        switch (message->getKind()) {
+            case 0: {
+                auto report = makeShared<AisStaticDataReportB>();
+                report->setManufacturerId(22);
+                report->setCallSign("AMBIG");
+                submit(report);
+                break;
+            }
+            case 1: {
+                ASSERT(vessel && vessel->manufacturerId == 22 && vessel->callSign.empty());
+                auto report = makeShared<AisStaticDataReportA>();
+                report->setVesselName("LAST NAME");
+                submit(report);
+                break;
+            }
+            case 2: {
+                ASSERT(vessel && vessel->name == "LAST NAME");
+                auto report = makeShared<AisStaticVoyageReport>();
+                report->setCallSign("CLASS A");
+                report->setDimensions(42);
+                submit(report);
+                break;
+            }
+            case 3: {
+                auto report = makeShared<AisStaticDataReportB>();
+                report->setManufacturerId(55);
+                report->setCallSign("WRONG");
+                report->setDimensions(24);
+                submit(report);
+                break;
+            }
+            case 4: {
+                ASSERT(vessel && vessel->callSign == "CLASS A" && vessel->dimensions == 42 && vessel->manufacturerId == 55);
+                auto report = makeShared<AisClassAPositionReport>();
+                report->setLatitude(0);
+                report->setLongitude(0);
+                report->setSpeedOverGround(100);
+                submit(report);
+                break;
+            }
+            case 5: {
+                ASSERT(vessel && vessel->lastPosition && tracker->getFreshness(*vessel) == Freshness::FRESH);
+                auto report = makeShared<AisClassAPositionReport>();
+                report->setLatitude(54000001);
+                report->setLongitude(0);
+                report->setSpeedOverGround(1);
+                submit(report);
+                break;
+            }
+            case 6:
+                ASSERT(vessel && vessel->lastDynamic->received == SimTime(6) && vessel->lastPosition->received == SimTime(5));
+                ASSERT(vessel->lastPosition->speed == 100 && tracker->getFreshness(*vessel) == Freshness::STALE);
+                ASSERT(tracker->getVessel(mmsi)->lastPosition->received == SimTime(5));
+                break;
+            case 7:
+                ASSERT(vessel && tracker->getFreshness(*vessel) == Freshness::EXPIRED);
+                break;
+            case 8:
+                ASSERT(!vessel && !tracker->getVessel(mmsi));
+                submit(makeShared<AisStaticDataReportA>());
+                break;
+            case 9:
+                ASSERT(!vessel);
+                submit(makeShared<AisStaticDataReportA>());
+                break;
+            case 10:
+                ASSERT(!vessel);
+                submit(makeShared<AisStaticDataReportA>());
+                break;
+            case 11:
+                ASSERT(vessel && vessel->firstReceived == SimTime(16));
+                break;
+            case 12:
+                ASSERT(!vessel);
+                EV << "Tracker observations passed\n";
+                return;
+        }
+        static const int nextTime[] = {2, 3, 4, 5, 6, 7, 9, 12, 14, 16, 17, 19};
+        const int kind = message->getKind();
+        message->setKind(kind + 1);
+        scheduleAt(SimTime(nextTime[kind]), message);
+    }
+
+  public:
+    ~TrackerDriver() override { cancelAndDelete(step); }
+};
+
+Define_Module(TrackerDriver);
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisVesselTracker;
+import inet.common.lifecycle.NodeStatus;
+import inet.common.scenario.ScenarioManager;
+import inet.mobility.static.StationaryMobility;
+
+simple TrackerDriver
+{
+    parameters:
+        @class(::TrackerDriver);
+}
+
+module TrackerStation
+{
+    parameters:
+        @networkNode;
+    submodules:
+        status: NodeStatus;
+        mobility: StationaryMobility;
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+        tracker: AisVesselTracker;
+    connections allowunconnected:
+}
+
+network TrackerNetwork
+{
+    submodules:
+        station: TrackerStation;
+        driver: TrackerDriver;
+        scenarioManager: ScenarioManager;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TrackerNetwork
+sim-time-limit = 20s
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station.tracker.staleAfter = 2s
+*.station.tracker.expireAfter = 4s
+*.station.tracker.retentionTime = 6s
+*.scenarioManager.script = xml("<scenario><shutdown t='13s' module='station'/><startup t='15s' module='station'/><crash t='18s' module='station'/></scenario>")
+
+%contains: stdout
+Tracker observations passed

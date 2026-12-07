@@ -3,6 +3,7 @@
 package inet.node.ais;
 
 import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisVesselTracker;
 import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.static.StationaryMobility;
@@ -12,6 +13,7 @@ module AisBaseStation
 {
     parameters:
         int mmsi;
+        bool enableTracker = default(false);
         string radioMediumModule = default("^.^.^.radioMedium");
         string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
         double utcEpoch @unit(s) = default(0s);
@@ -27,6 +29,7 @@ module AisBaseStation
                 mmsi = parent.mmsi;
                 utcEpoch = parent.utcEpoch;
         }
+        tracker: AisVesselTracker if enableTracker;
         mac: AisMac {
             parameters:
                 profile = "shore";

@@ -1,0 +1,3 @@
+Observer-local AIS vessel tracking
+
+Enable the optional vessel tracker on an AIS vessel or base station to retain last-known position and static vessel information from reports decoded at that station. The tracker exposes configurable stale, expiry, and retention intervals.
