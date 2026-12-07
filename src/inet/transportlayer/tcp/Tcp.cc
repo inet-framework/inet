@@ -490,7 +490,8 @@ static void appendAddressBytes(std::vector<uint8_t>& bytes, const L3Address& add
             bytes.push_back((uint8_t)(a >> (8 * b))); // network byte order
     }
     else if (address.getType() == L3Address::IPv6) {
-        const uint32_t *words = address.toIpv6().words();
+        Ipv6Address ipv6Address = address.toIpv6();
+        const uint32_t *words = ipv6Address.words();
         for (int w = 0; w < 4; w++)
             for (int b = 3; b >= 0; b--)
                 bytes.push_back((uint8_t)(words[w] >> (8 * b)));
