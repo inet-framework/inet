@@ -1,7 +1,7 @@
 # The time from a push to green
 
-Status: approved by the user on 2026-11-30, with the merge queue (3.8) instead of a selection on
-`master`. Step 1 is pull request #1518.
+Status: **done** on 2026-12-07. The user approved the plan on 2026-11-30, with the merge queue (3.8) instead of a
+selection on `master`. All steps of section 4 landed, without step 15, which the user dropped.
 
 ## 1. The problem
 
@@ -704,6 +704,8 @@ Design (step 14B):
 - The build scripts stay those of the head, because they build the tree of the head.
 
 ### 3.15 No second run of the same tree in the group (step 15)
+
+The user dropped this step on 2026-12-07. The reason is in the entry of step 15 in section 4.
 
 Facts (2026-12-03, from the jobs of #1569 and the ruleset of `master`):
 
@@ -1564,7 +1566,8 @@ the merge queue, then the merge queue in INET.
   f846407f3d and a296804807). The run of `Build: Linux` by hand after the landing (47122230840) saved
   the snapshot `apt-ubuntu26-20261129.15.1-5e549c054d11` (152 MB) in 37 s. Its job `omnetpp` installed
   from it without a download in 26 s, and saved the tree of the new runner image 20261129.15.1.
-- [ ] 15. No second run of the same tree in the group (3.15): a group passes a kind at once when the
+- 15. Dropped by the user on 2026-12-07.
+  No second run of the same tree in the group (3.15): a group passes a kind at once when the
   checks of the pull request ran all tests of the kind on the same tree and with the same environment,
   and its map comes from their records. The user chose it on 2026-12-03, after the checks and the
   group of #1569. It comes after step 16. Before the work: count the pull requests of the last two
@@ -1578,7 +1581,8 @@ the merge queue, then the merge queue in INET.
   a different opp_repl commit (23) or both (34); 142 results of older runs have no selection line in
   their logs. Checked on #1558: the same tree (357a4ea59a) and opp_repl (a42b288c6) in its checks and
   its group, and 4726 of 4726 fingerprint tests selected. The data is in
-  `/var/tmp/claude-coverage-build/p5/step15/` (outside git).
+  `/var/tmp/claude-coverage-build/p5/step15/` (outside git). Since step 26, a full group takes 15 to 22 min, so the
+  step would save less than in this count.
 - [x] 16. A probe for a change of the CI files (3.16): rule H6 by use, the probe in the checks of a
   pull request, the fields of the selection, the actions in the path lists, and the key of the omnetpp
   tree with the hash of its scripts. opp_repl 83c9db9, daece0e and 5185d46 (branch
@@ -1669,8 +1673,14 @@ the merge queue, then the merge queue in INET.
   ran 3 splits of 53, 27 and 65 min, and the map of 7cc0f0fb5c with its 4751 runs was ready 68 min
   after the start, instead of 95 to 168 min with one job. The first update in 3 splits (run
   47317148815, the group of #1571) ran all its work in split 0: 215 chart tests and 216 simulations in
-  52 min, while splits 1 and 2 had no test. The cause is open; the queue does not wait for this
-  workflow, so it delays no landing.
+  52 min, while splits 1 and 2 had no test.
+  Found on 2026-12-07: with the run times of a map, opp_repl puts the tests into as many splits as their part of the
+  total time needs (`get_split_used`). A pull request starts only these splits. The map workflows start all splits and do
+  not pass `--split-used`, so split 0 runs a small update alone: up to a third of the total time of the chart tests, and up
+  to half for the statistical tests. In the group of #1600, split 0 of the statistical map ran 248 tests in 19.5 min and
+  split 1 ran none, and the larger chart update used its 3 splits (23, 28 and 33 min). This makes only the map later: the
+  queue does not wait for these workflows. The user chose the repair on 2026-12-07: `--split-used` with the number of all
+  splits, in a separate pull request after this plan.
 - [x] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
   Checked locally: actionlint on all workflows, no job of the 14 workflows keeps a fixed runner,
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
@@ -1723,12 +1733,16 @@ the merge queue, then the merge queue in INET.
   old code, and 300 seeds on the chart map of 20bfe3ae26 without a selected test: each sample is 17.9 min
   of run time (about 123 charts), before 99.9 min (median) and 161.5 min at most. It applies after the
   next full map of each kind (D9).
+  Checked after the full chart map of 2026-12-06: the chart update of #1599, which changed only CI files and this plan,
+  ran 144 chart tests and 50 simulations in 4.7 min on one runner (run 47808395198).
 - [x] 22. opp_repl: the cheapest run for the static objects of rule R4 (3.22). The user chose it on
   2026-12-04. Pushed to `main` and `github_ci` of opp_repl on 2026-12-04 as 7f1a14f. The name stays
   "shortest run", which now means the least time of its tests; a run without a time counts as the median
   time. Checked: the self tests (187), a new self test that fails with the old code, and the chart map of
   20bfe3ae26: R4 gives the run of 2 charts of `AutomaticMultipathConfigurationShowcase.anf` with 1 run and
   2.3 s, before the 4 charts of `Pathloss.anf` with 1555 runs. It applies after the next full map (D9).
+  Checked in the same update as step 21: it ran the 2 charts of `AutomaticMultipathConfigurationShowcase.anf` and no
+  chart of `Pathloss.anf`.
 - [x] 23. The packetdrill runs that start no simulation (3.23): first opp_repl, then inet-gpl. The user
   chose it on 2026-12-04, and on the same day chose the generic word `#UNSUPPORTED` of the test program
   in place of an output line in `inet.opp`. Pushed on 2026-12-04: opp_repl 36c9cc4 (`main` and
@@ -2310,7 +2324,7 @@ None of these commits changes a protocol, a model or a test.
   after the landing, the start of the `Records` jobs in the first group.
 - **CT-20-3** `plan: change: the plan of the time from a push to green is done`, only if step 19 is
   checked. Files: `plan/pending/ci-turnaround.md` to `plan/done/ci-turnaround.md`, and the references
-  to it in `.github/` and `_scripts/github/`.
+  to it in `.github/` and `_scripts/github/`. It did not land with step 20; CT-END-2 and CT-END-3 replace it.
 
 ### Step 24
 
@@ -2359,3 +2373,17 @@ None of these commits changes a protocol, a model or a test.
 - **CT-27-3** `build: change: the sealing and attribution checks start when the base becomes master`. Purpose: a stacked
   pull request can enter the queue after the first one landed, without a push. Files: `check-sealing.yml`,
   `check-baseline-attribution.yml`, and TR-REQ-REPORTS in `doc/project/rule/testing.md`. Check: as for CT-27-2.
+
+### The end of the plan
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-END-1** `plan: change: step 15 is dropped, and the open points of steps 18, 21 and 22`. Files:
+  `plan/pending/ci-turnaround.md`.
+- **CT-END-2** `plan: location: move the plan of the time from a push to green to done`. Files:
+  `plan/pending/ci-turnaround.md` to `plan/done/ci-turnaround.md`.
+- **CT-END-3** `build: comment: the references to the CI turnaround plan name its new place`. Purpose: the comments of the
+  workflows, actions and scripts name an existing file. Check: each changed line is a comment or the description
+  of an action, and only the path in it changes; actionlint; `bash -n` on the scripts. The hash of two scripts is a part of
+  the key of the omnetpp tree (3.16), so each job builds omnetpp (about 1.5 min more) until a run of `Build: Linux` on
+  `master` saves the new tree. After the landing, a run by hand saves it.
