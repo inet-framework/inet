@@ -11,7 +11,8 @@ For moving vessels, see the [AIS vessel mobility showcase](../../showcases/ais/v
 
 `CongestedHarbor` places ships on opposite sides of the base station and offers two fleet sizes. Inspect radio reception and AIS report signals to compare the two runs. Propagation and interference follow the scalar radio model.
 
-Qtenv projects the simulated positions into the harbor rectangle. The
-congested harbor uses a wider view because its vessels are farther from shore.
+Qtenv projects the simulated positions into the harbor rectangle and uses the
+shared maritime icons for vessels and the shore station. The congested harbor
+uses a wider view because its vessels are farther from shore.
 
 The [verification results](../../doc/project/evidence/model/ais/results.md#harbor-comparison) give the seed, measurement window and hidden-terminal control.

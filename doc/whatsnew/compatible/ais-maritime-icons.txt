@@ -1,0 +1,3 @@
+Maritime icons in the AIS examples and showcases
+
+The AIS examples and vessel mobility showcases use shared maritime icons to distinguish vessels from their shore station in Qtenv.

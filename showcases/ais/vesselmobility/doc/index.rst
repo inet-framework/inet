@@ -18,7 +18,8 @@ Load the INET environment, then launch either scenario from
    inet -u Qtenv -c OpposingTraffic
    inet -u Qtenv -c HarborManeuver
 
-Qtenv shows the vessels' trails, velocity arrows, and orientation indicators.
+Qtenv shows maritime vessel icons, trails, velocity arrows, and orientation
+indicators.
 Vessels listen for the first 60 seconds before they start reporting.
 Replace ``Qtenv`` with ``Cmdenv`` to run both scenarios headlessly. The
 ``reportsReceived:count`` scalar at ``shore.reporting`` counts decoded
