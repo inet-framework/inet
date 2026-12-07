@@ -38,7 +38,7 @@ module AisVessel
         }
         radio: AisRadioPort {
             parameters:
-                mobilityModule = "^.^.^.mobility";
+                mobilityModule = default("^.^.^.mobility");
                 radioMediumModule = parent.radioMediumModule;
                 carrierSense = parent.profile == "classBCs";
         }

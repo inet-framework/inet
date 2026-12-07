@@ -37,7 +37,7 @@ module AisBaseStation
         }
         radio: AisRadioPort {
             parameters:
-                mobilityModule = "^.^.^.mobility";
+                mobilityModule = default("^.^.^.mobility");
                 radioMediumModule = parent.radioMediumModule;
         }
     connections allowunconnected:

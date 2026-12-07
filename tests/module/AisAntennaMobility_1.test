@@ -1,0 +1,135 @@
+%description:
+Verify shared receive and transmit antenna geometry by default, with a
+Cartesian offset, and with an independent ECEF antenna altitude. Check
+actual transmitted geometry and the unchanged navigation report.
+
+%extraargs: -r 0..2
+
+%file: test.cc
+
+#include "inet/applications/ais/AisReporting.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::physicallayer;
+
+class Probe : public cSimpleModule, public cListener
+{
+    IMobility *navigation = nullptr;
+    AisReporting *reporting = nullptr;
+    const IMobility *sharedProvider = nullptr;
+    unsigned transmissions = 0;
+
+    void initialize() override
+    {
+        const auto ship = getParentModule()->getSubmodule("ship", 0);
+        navigation = check_and_cast<IMobility *>(ship->getSubmodule("mobility"));
+        reporting = check_and_cast<AisReporting *>(ship->getSubmodule("reporting"));
+        const auto port = ship->getSubmodule("radio");
+        port->getSubmodule("transmitter")->subscribe("transmissionStarted", this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override
+    {
+        const auto transmission = check_and_cast<const ITransmission *>(value);
+        const auto port = source->getParentModule();
+        const auto antenna = check_and_cast<const IRadio *>(source)->getAntenna();
+        sharedProvider = antenna->getMobility();
+        for (int channel = 0; channel < 2; ++channel)
+            ASSERT(check_and_cast<const IRadio *>(port->getSubmodule("receiver", channel))->getAntenna()->getMobility() == sharedProvider);
+
+        const auto mode = getParentModule()->par("variant").intValue();
+        const auto navigationPosition = navigation->getCurrentPosition();
+        const auto antennaPosition = transmission->getStartPosition();
+        const auto offset = antennaPosition - navigationPosition;
+        if (mode == 0) {
+            ASSERT(sharedProvider == navigation);
+            ASSERT(offset == Coord::ZERO);
+        }
+        else if (mode == 1)
+            ASSERT(offset == Coord(0, 0, 20));
+        else
+            ASSERT(std::abs(offset.length() - 20) < 1e-6);
+        const auto motion = reporting->getMotion();
+        const auto expectedLongitude = mode == 2 ? 5396 : 5390;
+        if (motion.latitude != 0 || std::abs(motion.longitude - expectedLongitude) > 1)
+            throw cRuntimeError("Navigation report is (%d, %d), expected latitude 0 and longitude %d",
+                                motion.latitude, motion.longitude, expectedLongitude);
+        ASSERT(motion.speedKnots == 0);
+        transmissions++;
+    }
+
+    using cListener::finish;
+
+    void finish() override
+    {
+        ASSERT(transmissions > 0);
+        EV << "AIS antenna geometry passed\n";
+    }
+
+  public:
+    ~Probe() override { unsubscribeAll(); }
+};
+
+Define_Module(Probe);
+
+%file: test.ned
+
+import inet.showcases.ais.trafficdensity.AisTrafficDensity;
+
+simple Probe
+{
+    parameters:
+        @class(::Probe);
+}
+network ModelFixture extends AisTrafficDensity
+{
+    parameters:
+        int variant;
+    submodules:
+        probe: Probe;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = ModelFixture
+sim-time-limit = 75s
+seed-set = 0
+*.fleetSize = 1
+*.geographicCoordinateSystem.sceneLatitude = 0deg
+*.geographicCoordinateSystem.sceneLongitude = 0deg
+**.mobility.initFromDisplayString = false
+**.antennaMobility.initFromDisplayString = false
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.shore.mobility.initialZ = 10m
+*.ship[0].mobility.initialX = 1000m
+*.ship[0].mobility.initialY = 0m
+*.ship[0].mobility.initialZ = 5m
+*.radioMedium.rangeFilter = ""
+*.radioMedium.neighborCache.typename = ""
+
+*.variant = ${variant=0..2}
+*.geographicCoordinateSystem.typename = "${coordinates=Wgs84AnchoredGeographicCoordinateSystem,Wgs84AnchoredGeographicCoordinateSystem,Wgs84EcefGeographicCoordinateSystem ! variant}"
+*.ship[0].independentAntenna = ${enabled=false,true,true ! variant}
+*.ship[0].radio.mobilityModule = "${provider=^.^.^.mobility,^.^.^.antennaMobility,^.^.^.antennaMobility ! variant}"
+*.ship[0].antennaMobility.typename = "${antenna=StationaryMobility,AttachedMobility,StationaryMobility ! variant}"
+*.ship[0].antennaMobility.mobilityModule = "^.mobility"
+*.ship[0].antennaMobility.offsetZ = 20m
+*.ship[0].antennaMobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+*.ship[0].antennaMobility.initialLatitude = 0deg
+*.ship[0].antennaMobility.initialLongitude = 0.0089932036deg
+*.ship[0].antennaMobility.initialAltitude = 25m
+**.mobility.coordinateSystemModule = ${variant} == 2 ? "^.^.geographicCoordinateSystem" : ""
+*.ship[0].mobility.initialLatitude = 0deg
+*.ship[0].mobility.initialLongitude = 0.0089932036deg
+*.ship[0].mobility.initialAltitude = 5m
+*.shore.mobility.initialLatitude = 0deg
+*.shore.mobility.initialLongitude = 0deg
+*.shore.mobility.initialAltitude = 10m
+
+%contains: stdout
+AIS antenna geometry passed

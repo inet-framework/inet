@@ -1,0 +1,3 @@
+Independent AIS antenna mobility
+
+An AIS vessel or base station can use a separate mobility provider for its antennas. By default the antennas continue to share the station's navigation mobility.
