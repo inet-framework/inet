@@ -1,0 +1,86 @@
+%description:
+
+RFC 5681 section 3.2 and RFC 6675 section 5 step (4.2) -- only the data that Limited Transmit sends
+beyond what the window itself allows stays out of FlightSize.
+
+RFC 5681 section 3.2: "When the third duplicate ACK is received, a TCP MUST set ssthresh to no more
+than the value given in equation (4). When [RFC3042] is in use, additional data sent in limited
+transmit MUST NOT be included in this calculation." Limited Transmit is the data that a duplicate
+ACK lets go beyond cwnd ("the total FlightSize would remain less than or equal to cwnd plus
+2*SMSS", step 1), and RFC 6675 step (4.2) refers to that rule. Step (3) of RFC 6675 section 5
+counted all the new data that it sent as Limited Transmit, also the data that the window itself
+allowed, so the threshold of the next recovery fell below half of the data in flight (BD-74 of the
+defect list, the reading (b) of its gate).
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window
+of ten segments) counts the bytes in flight as Linux does (bytesInFlightRule = "linux": the
+outstanding data less the SACKed data) and sends 30000 bytes at 0.2 s over a link with a round trip
+of 20 ms. The relay removes the second segment once. At the second duplicate ACK, at 0.22044176 s,
+12000 bytes are outstanding and 2000 of them SACKed, so the window of 11000 bytes allows one more
+segment, which step (3) sends (the segment at 13000). At the third duplicate ACK, at 0.220528 s, RACK
+starts the recovery with 13000 bytes outstanding.
+
+Observation: the threshold at the start of the recovery is 6500 bytes, half of the 13000 bytes in
+flight; the segment that the window allowed is no Limited Transmit. With the count of before it is
+6000. The last step requires that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681LimitedTransmitBeyondWindow")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterEvent([](const MatchContext& context) { return context.event.value < 1e9; })
+                  .first()
+                  .assertEvent([](const MatchContext& context) { EV_INFO << "ssthresh at the start of the recovery: " << context.event.value << "\n"; return (long)context.event.value == 6500; })
+                  .describe("the threshold at the start of the recovery: half of FlightSize, with the segment that the window allowed at the duplicate ACK")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc5681LimitedTransmitBeyondWindow compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+**.tcp.bytesInFlightRule = "linux"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681LimitedTransmitBeyondWindow: PASS
