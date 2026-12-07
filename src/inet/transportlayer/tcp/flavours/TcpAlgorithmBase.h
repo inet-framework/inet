@@ -90,7 +90,12 @@ class INET_API TcpAlgorithmBase : public TcpAlgorithm
     virtual void rttMeasurementComplete(simtime_t tSent, simtime_t tAcked) override;
 
     /**
-     * Converting uint32_t echoedTS to simtime_t and calling rttMeasurementComplete()
+     * Updates srtt, rttvar and the RTO with an RTT sample (RFC 6298), and records them.
+     */
+    virtual void updateRttEstimate(simtime_t newRTT);
+
+    /**
+     * Converting uint32_t echoedTS to simtime_t and calling updateRttEstimate()
      * to update state vars with new measured RTT value.
      */
     virtual void rttMeasurementCompleteUsingTS(uint32_t echoedTS) override;

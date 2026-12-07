@@ -604,6 +604,13 @@ class INET_API TcpConnection : public SimpleModule
     virtual uint32_t getFlightSize() const;
 
     /**
+     * Takes an RTT that was measured from a send time into the minimum RTT of the
+     * connection, RACK.min_RTT of RFC 8985 (Linux tcp_update_rtt_min()). The RTT of the
+     * timestamp option does not feed it: its clock has steps of 1 ms.
+     */
+    virtual void updateMinRtt(simtime_t rtt);
+
+    /**
      * Records the slow-start threshold in the signal ssthresh, as a double. The threshold
      * 0xFFFFFFFF stands for "no threshold" (RFC 5681 section 3.1: "arbitrarily high") and is
      * recorded as inf; every other value is recorded unchanged. All changes of ssthresh are

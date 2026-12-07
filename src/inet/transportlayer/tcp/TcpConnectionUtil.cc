@@ -3783,6 +3783,13 @@ uint32_t TcpConnection::getFlightSize() const
     return outstanding > state->limitedTransmitBytes ? outstanding - state->limitedTransmitBytes : 0;
 }
 
+void TcpConnection::updateMinRtt(simtime_t rtt)
+{
+    // a global minimum; Linux keeps a minimum over a window of time (BD-88)
+    if (rtt > SIMTIME_ZERO && (state->minRtt == SIMTIME_ZERO || rtt < state->minRtt))
+        state->minRtt = rtt;
+}
+
 void TcpConnection::emitSsthresh(uint32_t ssthresh)
 {
     emit(ssthreshSignal, ssthresh == 0xFFFFFFFF ? std::numeric_limits<double>::infinity() : (double)ssthresh);

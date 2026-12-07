@@ -157,6 +157,15 @@ class INET_API TcpSackRexmitQueue
     virtual uint32_t getHighestRexmittedSeqNum() const;
 
     /**
+     * Returns the time when the most recently sent region of [fromSeqNum, toSeqNum) was
+     * sent, among the regions that were sent once and were never SACKed, so that an ACK
+     * delivers them for the first time; -1 when there is none. With karnRule, also -1 when
+     * a region of the range was retransmitted: an RTT from the send times is then
+     * ambiguous for the whole ACK (Linux tcp_clean_rtx_queue(), FLAG_RETRANS_DATA_ACKED).
+     */
+    virtual simtime_t getLatestSendTimeOfOriginals(uint32_t fromSeqNum, uint32_t toSeqNum, bool karnRule) const;
+
+    /**
      * Checks rexmit queue for sacked of rexmitted segments and returns a certain offset
      * (contiguous sacked or rexmitted region) to forward snd->nxt.
      * It is called before retransmitting data.

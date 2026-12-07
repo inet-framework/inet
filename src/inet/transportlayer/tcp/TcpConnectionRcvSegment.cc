@@ -1771,11 +1771,23 @@ bool TcpConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const Tcp
             discardUpToSeq--; // the FIN sequence number is not real data
         }
 
+        // RFC 8985 section 6.2 step 1: the minimum RTT takes the RTT of the send time of the
+        // most recently sent segment that this ACK delivers for the first time, as Linux
+        // tcp_clean_rtx_queue() and tcp_ack_update_rtt(); none when the ACK acknowledges a
+        // retransmission, by Karn's rule (BD-81). It is read before the scoreboard of the
+        // range is discarded, and taken after the algorithm has processed the range, so that
+        // the rule of RACK for a retransmission in the range checks the minimum of before
+        // this ACK, as tcp_rack_advance() does.
+        simtime_t latestSendTime = rexmitQueue->getLatestSendTimeOfOriginals(old_snd_una, discardUpToSeq, true);
+
         // Notify the algorithm while the scoreboard for the acked range is still
         // valid (i.e. before it is discarded below): transmit counts and SACK state
         // for [old_snd_una, discardUpToSeq) are what lets a recovery algorithm tell
         // reordering apart from loss.
         tcpAlgorithm->segmentsAcked(old_snd_una, discardUpToSeq);
+
+        if (latestSendTime >= SIMTIME_ZERO)
+            updateMinRtt(simTime() - latestSendTime);
 
         // acked data no longer needed in send queue
         sendQueue->discardUpTo(discardUpToSeq);
