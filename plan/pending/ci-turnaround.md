@@ -1775,13 +1775,19 @@ the merge queue, then the merge queue in INET.
 
   Both times agree with the estimates of 3.26 (13 to 16 min, and about 22 min). Before, a full group took 21.9 min on
   GitHub (median of 14 groups), and 37 to 62 min on fw (4 groups).
-- [ ] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Checked locally: actionlint;
+- [x] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Checked locally: actionlint;
   the enforcement tests; the selection on the merge commit of the stacked #1532 (0 of 160 unit tests, 9 of 1261 protocol
   tests and 90 of 4726 fingerprint tests, with the new tests of the pull request below it); the baseline checkout on the
   merge commit of the stacked #1537 (the pins of the whole stack).
-  Landed through the merge queue on 2026-12-07 as #1600 (a18cc0c6eb and 95aebe9b7d), 22 min after the queue step. Not
-  checked yet, with a pair of small pull requests: PR2 gets tests, PR1 lands, the four other checks of PR2 start, and PR2
-  can enter the queue without a push.
+  Landed through the merge queue on 2026-12-07 as #1600 (a18cc0c6eb and 95aebe9b7d), 22 min after the queue step.
+  Checked on GitHub with a pair of small pull requests, #1601 (PR1) and #1602 (PR2):
+  - PR2 got the 9 test workflows and the enforcement tests 5 s after the push. They passed in 12 min. The change of a CI
+    script selected the probe of each kind; the chart tests selected 45 of 236, because their map was older than #1536.
+  - PR1 landed at 12:43:14 UTC, and the base of PR2 became `master` 2 s later. After 3 s more, the audit, sealing and
+    attribution checks of PR2 started, and no test started again. After 34 s, GitHub said that PR2 can merge, without a
+    push.
+  - At 12:44, `master` got a change next to the lines of PR1, and PR2 got a conflict, because it still had the old commit of
+    PR1. A rebase dropped this commit without a conflict (row 8 of the table).
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
