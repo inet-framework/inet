@@ -1,0 +1,3 @@
+AIS vessel tooltips in the mobility showcases
+
+Hover over a moving vessel in Qtenv to compare its current position and motion with the last AIS position report decoded by the shore station. The tooltip also shows when the station received the report and how old it is.

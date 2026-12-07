@@ -6,6 +6,7 @@ import inet.common.geometry.common.IGeographicCoordinateSystem;
 import inet.node.ais.AisBaseStation;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.visualizer.canvas.ais.AisVesselTooltipVisualizer;
 import inet.visualizer.canvas.mobility.MobilityCanvasVisualizer;
 import inet.visualizer.canvas.scene.SceneCanvasVisualizer;
 
@@ -42,5 +43,11 @@ network AisVesselMobilityShowcase
         mobilityVisualizer: MobilityCanvasVisualizer {
             parameters:
                 @display("p=720,30");
+        }
+        vesselTooltipVisualizer: AisVesselTooltipVisualizer {
+            parameters:
+                vesselModuleVector = "ship";
+                receiverReportingModule = "^.shore.reporting";
+                @display("p=800,100");
         }
 }

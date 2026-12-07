@@ -20,6 +20,9 @@ Load the INET environment, then launch either scenario from
 
 Qtenv shows maritime vessel icons, trails, velocity arrows, and orientation
 indicators.
+Hover over a vessel to compare its current position and motion with its most
+recent position report decoded by the shore station. The tooltip shows the
+report's age in simulation seconds, or indicates that no report has arrived.
 Vessels listen for the first 60 seconds before they start reporting.
 Replace ``Qtenv`` with ``Cmdenv`` to run both scenarios headlessly. The
 ``reportsReceived:count`` scalar at ``shore.reporting`` counts decoded

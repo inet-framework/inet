@@ -22,7 +22,7 @@
         requires = "GenericRadio Mobility PhysicalLayerWirelessCommon"
         recommended = ""
         labels = "wireless"
-        nedPackages = "inet.linklayer.ais inet.applications.ais inet.node.ais inet.physicallayer.wireless.ais"
+        nedPackages = "inet.linklayer.ais inet.applications.ais inet.node.ais inet.physicallayer.wireless.ais inet.visualizer.canvas.ais"
         extraSourceFolders = ""
         compileFlags = "-DINET_WITH_AIS"
         linkerFlags = ""
