@@ -162,7 +162,8 @@ void Ospfv3PacketSerializer::serializePrefixAddress(MemoryOutputStream& stream, 
         numWords = 4;
     uint32_t words[4] = { 0, 0, 0, 0 };
     if (addr.getType() == L3Address::IPv6) {
-        const uint32_t *w = addr.toIpv6().words();
+        Ipv6Address ipv6Address = addr.toIpv6();
+        const uint32_t *w = ipv6Address.words();
         for (int i = 0; i < 4; ++i)
             words[i] = w[i];
     }
