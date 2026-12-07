@@ -157,7 +157,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void observe(const Ptr<const AisMessage>& message, int channel, simtime_t arrival);
     void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
     void updateTiming();
-    simtime_t getReportingInterval();
+    simtime_t getReportingInterval(bool assignmentExpired = false);
     void updateCongestion(int64_t slot);
     int64_t selectSlot(int channel, int64_t first, int64_t last, int span, std::vector<int64_t> *candidateSlots = nullptr);
     bool isFree(int channel, int64_t slot, int span) const;

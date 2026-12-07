@@ -980,17 +980,28 @@ void AisMac::updateTiming()
         if (!peerAdjustedClock)
             clockAnchor = internalClockAnchor;
     }
-    if (assigned && assignmentExpiry != SIMTIME_ZERO && assignmentExpiry <= now) {
+    const bool assignmentExpired = assigned && assignmentExpiry != SIMTIME_ZERO && assignmentExpiry <= now;
+    if (assignmentExpired) {
         assigned = false;
         txMode = 0;
         assignedSlotIncrement = 0;
+        assignedSlotFrames = 0;
         assignedInterval = SIMTIME_ZERO;
         assignmentExpiry = SIMTIME_ZERO;
         entryUntil = now + SimTime(60);
     }
     updateCongestion(slotAt(now));
     const auto wasChanging = changingCourse;
-    const auto newInterval = getReportingInterval();
+    const auto newInterval = getReportingInterval(assignmentExpired);
+    if (profile == CLASS_A && assignedSlotIncrement != 0 && newInterval < assignedInterval) {
+        assignedSlotIncrement = 0;
+        assignedSlotFrames = 0;
+        nominalPosition = std::min(nominalPosition, now + newInterval);
+        if (scheduler->isScheduled() && scheduler->getKind() == TRANSMIT && pendingMessage == 1) {
+            cancelEvent(scheduler);
+            schedulePlan(now);
+        }
+    }
     if (profile == CLASS_A && !wasChanging && changingCourse && sentFirstPosition &&
         newInterval >= SimTime(6) && newInterval < SimTime(180)) {
         supplementalPosition = now;
@@ -1006,7 +1017,7 @@ void AisMac::updateTiming()
     }
 }
 
-simtime_t AisMac::getReportingInterval()
+simtime_t AisMac::getReportingInterval(bool assignmentExpired)
 {
     const auto now = simTime();
     if (profile == SHORE)
@@ -1099,7 +1110,7 @@ simtime_t AisMac::getReportingInterval()
     }
     if (assigned && assignedInterval > SIMTIME_ZERO)
         interval = profile == CLASS_A ? std::min(interval, assignedInterval) : assignedInterval;
-    if (!isCarrierSense() && !assigned && !changingCourse && congestionChangedAt != now &&
+    if (!isCarrierSense() && !assigned && !assignmentExpired && !changingCourse && congestionChangedAt != now &&
         std::isfinite(speed) && positionInterval > SIMTIME_ZERO && interval > positionInterval) {
         if (slowerSince == SIMTIME_ZERO)
             slowerSince = now;
@@ -1286,12 +1297,24 @@ void AisMac::applyAssignment(const AisAssignment& assignment, int channel, int64
         assigned = true;
         assignmentExpiry = SIMTIME_ZERO;
         assignedSlotIncrement = increments[group.increment];
-        positionChannel = channel;
+        assignedSlotFrames = 0;
         if (group.increment == 0) {
             const auto reports = std::clamp(((group.offset + 19) / 20) * 20, 20U, 600U);
             assignedInterval = SimTime(600.0 / reports);
+            positionChannel = channel;
         }
         else {
+            assignedInterval = aisBitTime(assignedSlotIncrement * AIS_BITS_PER_SLOT);
+            // Class A retains autonomous slot selection when it already reports faster (A7-3.14).
+            if (profile == CLASS_A) {
+                const auto effectiveInterval = getReportingInterval();
+                if (effectiveInterval < assignedInterval) {
+                    assignedSlotIncrement = 0;
+                    nominalPosition = std::min(nominalPosition, simTime() + effectiveInterval);
+                    continue;
+                }
+            }
+            positionChannel = channel;
             for (int band = 0; band < 2; ++band) {
                 auto& releases = retiringSlots[band];
                 for (const auto& entry : ownSlots[band])
@@ -1304,7 +1327,6 @@ void AisMac::applyAssignment(const AisAssignment& assignment, int channel, int64
             firstAssignedSlot = slot + group.offset;
             nominalPosition = atSlot(firstAssignedSlot) - aisBitTime(AIS_BITS_PER_SLOT);
             assignedSlotFrames = intuniform(3, 7);
-            assignedInterval = aisBitTime(assignedSlotIncrement * AIS_BITS_PER_SLOT);
         }
     }
     if (assigned && scheduler->isScheduled()) {
