@@ -1,0 +1,221 @@
+%description:
+Observe secondary-only energy during and after a 20 MHz transmission in an 80 MHz operating channel.
+
+%extraargs: -r 0..47
+
+%file: test.cc
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+class BondedCcaDriver : public cSimpleModule, public cListener
+{
+  protected:
+    bool sawBusy = false;
+    bool sent = false;
+    bool checkedExact = false;
+    int idleTransitions = 0;
+    const IIeee80211Mode *selected = nullptr;
+    void sendSignal() {
+        auto packet = new Packet("secondary", makeShared<BytesChunk>(std::vector<uint8_t>(100, 0)));
+        if (par("unclassified").boolValue()) {
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::apskPhy);
+            if (par("combine").boolValue())
+                send(packet->dup(), "energyOut2");
+            send(packet, "energyOut");
+        }
+        else {
+            packet->addTag<Ieee80211ModeReq>()->setMode(selected);
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+            send(packet, "out");
+        }
+    }
+    virtual void initialize() override {
+        getModuleByPath("^.receiver.radio")->subscribe(Ieee80211Radio::channelCcaChangedSignal, this);
+        scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("send"));
+        scheduleAt(SimTime(1010, SIMTIME_US), new cMessage("busy"));
+        scheduleAt(SimTime(2, SIMTIME_MS), new cMessage("idle"));
+    }
+    virtual void handleMessage(cMessage *msg) override {
+        auto action = std::string(msg->getName());
+        delete msg;
+        auto receiver = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.receiver.radio"));
+        if (action == "send") {
+            auto modes = Ieee80211ModeSet::getNegotiatedVhtModeSet();
+            auto sender = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.sender.radio"));
+            sender->setModeSet(modes);
+            receiver->setModeSet(modes);
+            for (int i = 0; i < modes->getNumModes(); i++) {
+                auto mode = modes->getMode(i);
+                if (mode->getVhtMcsIndex() == 0 && !mode->isVhtShortGuardInterval() &&
+                        mode->getDataMode()->getBandwidth() == MHz(20) && mode->getDataMode()->getNumberOfSpatialStreams() == 1) {
+                    selected = mode;
+                    break;
+                }
+            }
+            ASSERT(selected);
+            sent = true;
+            sendSignal();
+        }
+        else if (action == "pulse") {
+            sendSignal();
+        }
+        else if (action == "busy") {
+            ASSERT(receiver->hasGroupedCca());
+            ASSERT(!receiver->isPrimaryCcaBusy());
+            if (par("weak").boolValue()) {
+                ASSERT(receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SimTime(25, SIMTIME_US)));
+                checkedExact = true;
+                std::cout << "below secondary detection threshold\n";
+            }
+            else {
+                ASSERT(!receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SIMTIME_ZERO));
+                std::cout << "secondary busy, primary idle\n";
+            }
+        }
+        else if (action == "short") {
+            ASSERT(!receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SimTime(25, SIMTIME_US)));
+            std::cout << "one tick short of PIFS\n";
+        }
+        else if (action == "exact") {
+            bool idle = receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SimTime(25, SIMTIME_US));
+            if (par("pulse").boolValue() && idleTransitions == 1) {
+                ASSERT(!idle);
+                std::cout << "pulse interrupted PIFS\n";
+            }
+            else {
+                ASSERT(idle);
+                checkedExact = true;
+                std::cout << "exactly PIFS\n";
+            }
+        }
+        else {
+            ASSERT(checkedExact);
+            ASSERT(receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SimTime(25, SIMTIME_US)));
+            std::cout << "secondary idle for PIFS\n";
+        }
+    }
+    virtual void receiveSignal(cComponent *source, simsignal_t, intval_t, cObject *) override {
+        Enter_Method_Silent();
+        if (!sent)
+            return;
+        auto receiver = check_and_cast<Ieee80211Radio *>(source);
+        if (!receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SIMTIME_ZERO))
+            sawBusy = true;
+        else if (sawBusy) {
+            sawBusy = false;
+            idleTransitions++;
+            if (par("pulse").boolValue() && idleTransitions == 1)
+                scheduleAt(simTime() + SimTime(10, SIMTIME_US), new cMessage("pulse"));
+            scheduleAt(simTime() + SimTime(25, SIMTIME_US) - SimTime::fromRaw(1), new cMessage("short"));
+            scheduleAt(simTime() + SimTime(25, SIMTIME_US), new cMessage("exact"));
+        }
+    }
+};
+Define_Module(BondedCcaDriver);
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+import inet.physicallayer.wireless.apsk.packetlevel.ApskDimensionalRadio;
+simple BondedCcaDriver { parameters: @class(::BondedCcaDriver); int probeWidth; bool pulse; bool weak; bool unclassified; bool combine; gates: output out; output energyOut; output energyOut2; }
+module BondedCcaNode {
+    parameters: @networkNode;
+    gates: input upperIn; input radioIn @directIn;
+    submodules: mobility: StationaryMobility; radio: Ieee80211DimensionalRadio;
+    connections allowunconnected: upperIn --> radio.upperLayerIn; radioIn --> radio.radioIn;
+}
+module EnergyNode {
+    parameters: @networkNode;
+    gates: input upperIn; input radioIn @directIn;
+    submodules: mobility: StationaryMobility; radio: ApskDimensionalRadio;
+    connections allowunconnected: upperIn --> radio.upperLayerIn; radioIn --> radio.radioIn;
+}
+network Test {
+    submodules:
+        radioMedium: Ieee80211DimensionalRadioMedium;
+        driver: BondedCcaDriver;
+        sender: BondedCcaNode;
+        receiver: BondedCcaNode;
+        energy: EnergyNode;
+        energy2: EnergyNode;
+    connections allowunconnected: driver.out --> sender.upperIn; driver.energyOut --> energy.upperIn; driver.energyOut2 --> energy2.upperIn;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 3ms
+*.sender.radio.channelNumber = ${channel=1,2,3}
+*.driver.pulse = ${pulse=false,true}
+*.driver.unclassified = ${unclassified=false,true}
+*.driver.weak = ${level=0,1,2,3} == 2
+*.driver.combine = ${level} == 3 && ${unclassified}
+*.sender.radio.transmitter.power = ${level} == 0 || ${level} == 3 ? 20mW : ${level} == 1 ? 3.1uW : 2.9uW
+*.driver.probeWidth = ${channel} == 1 ? 40 : 80
+*.receiver.radio.channelNumber = 0
+*.sender.radio.channelWidth = "20MHz"
+*.receiver.radio.channelWidth = "80MHz"
+*.sender.radio.initialRadioMode = "transmitter"
+*.receiver.radio.initialRadioMode = "receiver"
+*.energy.radio.bandwidth = 20MHz
+*.energy.radio.transmitter.bitrate = 2Mbps
+*.energy2.radio.bandwidth = 20MHz
+*.energy2.radio.transmitter.bitrate = 2Mbps
+**.radio.bondedChannel = true
+**.radio.opMode = "ac"
+**.radio.bandName = "5 GHz (mapped 20 MHz)"
+**.radio.bandwidth = 80MHz
+**.radio.receiver.bandwidth = 80MHz
+**.radio.transmitter.bitrate = -1bps
+**.radio.antenna.mobilityModule = "^.^.mobility"
+*.receiver.mobility.initialX = 11m
+*.energy.mobility.initialX = 10m
+*.energy.radio.initialRadioMode = "transmitter"
+*.energy.radio.centerFrequency = (5180 + 20 * ${channel}) * 1MHz
+*.energy.radio.transmitter.preambleDuration = 10us
+*.energy.radio.transmitter.headerLength = 96b
+*.energy.radio.receiver.energyDetection = -90dBm
+*.energy.radio.receiver.sensitivity = -80dBm
+*.energy.radio.receiver.snirThreshold = 10dB
+*.energy.radio.transmitter.power = ${level} == 0 ? 20mW : ${channel} == 1 ? (${level} == 1 ? 31uW : ${level} == 2 ? 29uW : 18uW) : (${level} == 1 ? 62uW : ${level} == 2 ? 58uW : 36uW)
+*.energy2.mobility.initialX = 10m
+*.energy2.radio.initialRadioMode = "transmitter"
+*.energy2.radio.centerFrequency = (5180 + 20 * ${channel}) * 1MHz
+*.energy2.radio.transmitter.preambleDuration = 10us
+*.energy2.radio.transmitter.headerLength = 96b
+*.energy2.radio.receiver.energyDetection = -90dBm
+*.energy2.radio.receiver.sensitivity = -80dBm
+*.energy2.radio.receiver.snirThreshold = 10dB
+*.energy2.radio.transmitter.power = ${channel} == 1 ? 18uW : 36uW
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 10m
+**.mobility.initialY = 10m
+**.mobility.initialZ = 0m
+*.radioMedium.backgroundNoise.power = -110dBm
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+
+%contains: stdout
+secondary busy, primary idle
+
+%contains: stdout
+one tick short of PIFS
+
+%contains: stdout
+exactly PIFS
+
+%contains: stdout
+pulse interrupted PIFS
+
+%contains: stdout
+below secondary detection threshold
+
+%contains: stdout
+secondary idle for PIFS

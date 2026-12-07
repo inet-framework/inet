@@ -1289,6 +1289,23 @@ void Hcf::channelGranted(IChannelAccess *channelAccess)
             mac->sendDownPendingRadioConfigMsg();
             return;
         }
+        if (rx->requiresSecondaryChannelCheck()) {
+            auto frames = edcaf->getInProgressFrames();
+            auto txop = edcaf->getTxopProcedure();
+            bool barDue = edcaf->getPendingBasicBarRetry().request ||
+                    (originatorBlockAckAgreementHandler && originatorAckPolicy->isBlockAckReqNeeded(frames, txop, originatorBlockAckAgreementHandler));
+            auto candidate = barDue ? nullptr : frames->peekFrameToTransmit();
+            auto header = candidate ? dynamicPtrCast<const Ieee80211DataHeader>(candidate->peekAtFront<Ieee80211MacHeader>()) : nullptr;
+            if (header) {
+                auto mode = rateSelection->computeMode(candidate, header, txop);
+                if (!rx->secondaryChannelsIdle(mode->getDataMode()->getBandwidth(), modeSet->getSifsTime() + modeSet->getSlotTime())) {
+                    edcaf->releaseChannel(this);
+                    txop->endTxop();
+                    edcaf->requestChannel(this);
+                    return;
+                }
+            }
+        }
         // Preserve same-time collision accounting before the shared contention gate changes.
         rx->setContentionBlocked(true);
         startFrameSequence(ac);

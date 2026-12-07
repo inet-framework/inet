@@ -40,7 +40,8 @@ Rx::~Rx()
     if (radio) {
         auto radioModule = check_and_cast<cModule *>(radio.get());
         for (auto signal : {receptionStartedSignal, receptionEndedSignal, transmissionStartedSignal,
-                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal})
+                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal,
+                Ieee80211Radio::channelCcaChangedSignal})
             radioModule->unsubscribe(signal, this);
     }
     cancelAndDelete(endNavTimer);
@@ -57,7 +58,8 @@ void Rx::initialize(int stage)
         auto radioModule = getConnectedGate<IRadio>(mac->gate("lowerLayerOut"))->getOwnerModule();
         radio = check_and_cast<IRadio *>(radioModule);
         for (auto signal : {receptionStartedSignal, receptionEndedSignal, transmissionStartedSignal,
-                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal})
+                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal,
+                Ieee80211Radio::channelCcaChangedSignal})
             radioModule->subscribe(signal, this);
         endNavTimer = new cMessage("NAV");
         endTxnavTimer = new cMessage("endTxnavTimer");
@@ -273,7 +275,10 @@ void Rx::recomputeMediumFree()
     // Mode changes are published before the matching reception and transmission states.
     bool receptive = (radioMode == IRadio::RADIO_MODE_RECEIVER && transmissionState == IRadio::TRANSMISSION_STATE_UNDEFINED) ||
                      (radioMode == IRadio::RADIO_MODE_TRANSCEIVER && transmissionState == IRadio::TRANSMISSION_STATE_IDLE);
-    mediumFree = receptionState == IRadio::RECEPTION_STATE_IDLE && receptive && !endNavTimer->isScheduled();
+    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
+    bool physicalIdle = ieee80211Radio && ieee80211Radio->hasGroupedCca() ? !ieee80211Radio->isPrimaryCcaBusy() :
+            receptionState == IRadio::RECEPTION_STATE_IDLE;
+    mediumFree = physicalIdle && receptive && !endNavTimer->isScheduled();
     // IEEE Std 802.11-2024, 10.23.2.2: active TXNAV excludes local contention.
     contentionFree = mediumFree && getTxnavRemaining() == 0 && !contentionBlocked;
     if (contentionFree != oldContentionFree) {
@@ -282,6 +287,20 @@ void Rx::recomputeMediumFree()
     }
     if (mediumFree && !oldMediumFree)
         mac->sendDownPendingRadioConfigMsg();
+}
+
+bool Rx::requiresSecondaryChannelCheck() const
+{
+    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
+    return ieee80211Radio && ieee80211Radio->hasBondedChannel();
+}
+
+bool Rx::secondaryChannelsIdle(Hz width, simtime_t interval) const
+{
+    if (width <= MHz(20))
+        return true;
+    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
+    return !ieee80211Radio || !ieee80211Radio->hasBondedChannel() || ieee80211Radio->hasSecondaryChannelsBeenIdle(width, interval);
 }
 
 void Rx::receptionStateChanged(IRadio::ReceptionState state)
@@ -562,7 +581,9 @@ void Rx::receiveSignal(cComponent *source, simsignal_t signalID, intval_t value,
     discardExpiredReception();
     if (dynamic_cast<IRadio *>(source) != radio.getNullable())
         return;
-    if (signalID == FlatRadioBase::listeningChangedSignal)
+    if (signalID == Ieee80211Radio::channelCcaChangedSignal)
+        recomputeMediumFree();
+    else if (signalID == FlatRadioBase::listeningChangedSignal)
         invalidateFutureInterframeHistory();
     else if (signalID == IRadio::radioModeChangedSignal) {
         if (value == IRadio::RADIO_MODE_OFF)

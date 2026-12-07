@@ -106,6 +106,8 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
 
     virtual bool isReceptionInProgress() const override;
     virtual bool isMediumFree() const override { return mediumFree; }
+    virtual bool requiresSecondaryChannelCheck() const override;
+    virtual bool secondaryChannelsIdle(Hz width, simtime_t interval) const override;
     virtual void receptionStateChanged(physicallayer::IRadio::ReceptionState newReceptionState) override;
     virtual void transmissionStateChanged(physicallayer::IRadio::TransmissionState transmissionState) override;
     virtual void receivedSignalPartChanged(physicallayer::IRadioSignal::SignalPart part) override;

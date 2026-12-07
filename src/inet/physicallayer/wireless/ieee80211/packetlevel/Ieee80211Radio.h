@@ -28,14 +28,24 @@ class INET_API Ieee80211Radio : public FlatRadioBase
      * the immutable band reference.
      */
     static simsignal_t radioChannelChangedSignal;
+    static simsignal_t channelCcaChangedSignal;
     static const Ptr<const Ieee80211PhyHeader> popIeee80211PhyHeaderAtFront(Packet *packet, b length = b(-1), int flags = 0);
     static const Ptr<const Ieee80211PhyHeader> peekIeee80211PhyHeaderAtFront(const Packet *packet, b length = b(-1), int flags = 0);
 
   protected:
     FcsMode fcsMode = FCS_MODE_UNDEFINED;
+    const Ieee80211ModeSet *ccaModeSet = nullptr;
+    bool groupedCcaEnabled = false;
+    bool primaryCcaBusy = false;
+    bool secondary20CcaBusy = true;
+    bool secondary40CcaBusy = true;
+    simtime_t secondary20IdleSince = -1;
+    simtime_t secondary40IdleSince = -1;
 
   protected:
     virtual void initialize(int stage) override;
+    virtual void updateTransceiverState() override;
+    void updateGroupedCca(bool reset = false);
 
     virtual void handleUpperCommand(cMessage *message) override;
     virtual void startTransmission(Packet *macFrame, IRadioSignal::SignalPart part) override;
@@ -49,6 +59,10 @@ class INET_API Ieee80211Radio : public FlatRadioBase
 
   public:
     Ieee80211Radio();
+    bool hasGroupedCca() const { return groupedCcaEnabled; }
+    bool hasBondedChannel() const { return par("bondedChannel").boolValue(); }
+    bool isPrimaryCcaBusy() const { return primaryCcaBusy; }
+    bool hasSecondaryChannelsBeenIdle(Hz width, simtime_t interval) const;
 
     virtual void setModeSet(const Ieee80211ModeSet *modeSet);
     virtual void setMode(const IIeee80211Mode *mode);
