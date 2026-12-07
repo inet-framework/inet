@@ -18,6 +18,16 @@ system settings, the store, and the rules for repeatable measurements:
 
 https://github.com/omnetpp/opp_repl/blob/main/doc/speed_tests.md
 
+Update the stored numbers with the following command:
+
+$ opp_update_speed_test_results
+
+Record the stored numbers only in the environment of the CI jobs: an Ubuntu
+container of their release, with the packages of
+_scripts/github/install-packages.sh and the build scripts of _scripts/github.
+Another compiler version changes the number of instructions of some simulations
+by more than 10 %.
+
 INET needs some more rules:
 
 1. Configure OMNeT++ Features
