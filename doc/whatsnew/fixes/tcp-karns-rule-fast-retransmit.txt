@@ -1,0 +1,3 @@
+Karn's rule holds at each retransmission
+
+Without the timestamp option, TCP measures the RTT by timing one segment at a time. Only the retransmission timeout, and the tail loss probe of a FIN with data, ended the measurement, so a fast retransmit or a tail loss probe of the timed segment kept it, and the ACK of the retransmission gave a sample from the first copy, which is longer than the round trip. RFC 6298 forbids an RTT sample from a retransmitted segment (Karn's rule). Now each retransmission of the timed segment ends the measurement: the fast retransmit, the sends of the SACK recovery and the probe. Connections with the timestamp option do not change.

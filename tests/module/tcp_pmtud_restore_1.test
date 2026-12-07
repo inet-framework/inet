@@ -3,8 +3,14 @@ Tests that the path MTU discovery restores the MSS of the handshake after
 pmtudTimeout when the peer sent no MSS option. The client sends no MSS option,
 so the server, with an MSS of 500, keeps 500 (below the default of 536). The
 error for an MTU of 400 lowers the MSS of the server to 360 at its first data
-segment. With pmtudTimeout = 1s, the data at t=3 goes in segments of 500
-bytes.
+segment. With pmtudTimeout = 1s, the send of the data at t=3 restores the MSS
+of 500, and the retransmission of 861:1361 at t=3.005 carries 500 bytes. The
+ACK 861 at t=1.205 acknowledges the retransmission of 501:861, so Karn's rule
+(RFC 6298 section 3) takes no RTT sample from it and the RTO stays at its
+initial 3 s: the rest of the first segment, 861:1001, goes again by the fast
+retransmit at t=3.005, not by a timeout at t=2.207. The two segments of the
+send at t=3.001 still carry 360 bytes: sendData() sized them before
+sendSegment() restored the MSS.
 
 %inifile: omnetpp.ini
 [General]
@@ -41,8 +47,7 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[3.001 B007] A.1000 < B.2000: A 1501:2001(500) ack 1 win 16384 
-[3.001 B008] A.1000 < B.2000: A 2001:2501(500) ack 1 win 16384 
+[3.005 B007] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 PMTUD: probe timeout elapsed, restoring snd_mss from 360 to original 500

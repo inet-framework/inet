@@ -1,0 +1,92 @@
+%description:
+
+RFC 6298 -- no round-trip sample is taken from a segment that a fast retransmit sent again.
+
+Checks RFC6298-KARN-1 (must not), for the fast retransmit.
+
+RFC 6298 section 3, Karn's rule: "RTT samples MUST NOT be made using segments that were
+retransmitted". The timestamp option removes the ambiguity, so the scenario turns it off, and
+the RTT is measured by timing one segment at a time (rtseq). Only the retransmission timeout ended
+the measurement (and, since F7, the probe of a FIN with data), so a fast retransmit of the timed
+segment kept it, and the ACK of the retransmission gave a sample from the first copy (BD-76 of
+the defect list). Linux takes no RTT of the send stamps from an ACK of retransmitted data
+(FLAG_RETRANS_DATA_ACKED). Rfc6298KarnsRule covers the timeout, Rfc6298KarnsRuleTailLossProbe the
+probe.
+
+Host A (TcpNewReno with SACK and RACK; mss 1000, no timestamps) writes 1000 bytes at 0.2 s and
+3000 bytes at 0.3 s over a link with a round trip of 20 ms; host B acknowledges each segment at
+once. The first write gives the one permitted sample, 20.18 ms. The measurement then times the
+first segment of the second write, which the relay removes once. The SACKs of the other two
+segments arrive, and the reordering timer of RACK starts the recovery at 0.32540104 s, which sends
+the timed segment again. Its ACK arrives at 0.34558312 s; a sample from the first copy would be
+45.58 ms.
+
+Observation: from the fast retransmission until its ACK, host A takes no round-trip sample, and
+the ACK of the retransmitted segment arrives in that window.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6298KarnsRuleFastRetransmit")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the first segment of the second write, the timed one, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("srtt").first()
+                  .describe("the round-trip sample of the first write")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .nth(2)
+                  .describe("the fast retransmission of the timed segment")
+                  .within(1.0))
+        .meanwhile(never(on("host1.tcp").signal("srtt")
+                             .describe("a round-trip sample taken from the retransmitted segment")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo > {isn} + 1 + 1000")
+                  .first()
+                  .describe("the ACK of the retransmitted segment")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc6298KarnsRuleFastRetransmit compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1000;0.3 3000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6298KarnsRuleFastRetransmit: PASS

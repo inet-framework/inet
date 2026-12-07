@@ -29,7 +29,7 @@ TcpTestNet2.cli_app: received 0 bytes in 0 packets
 TcpTestNet2.cli_tcp: finishing with 1 connections open.
 TcpTestNet2.srv_tcp: finishing with 1 connections open.
 TcpTestNet2.srv_app: received 655360 bytes in 471 packets
-[225.315] tcpdump finished, A:734 B:532 segments
+[225.660] tcpdump finished, A:734 B:532 segments
 
 End.
 %#--------------------------------------------------------------------------------------------------------------
