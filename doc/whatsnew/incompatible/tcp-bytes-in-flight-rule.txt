@@ -1,9 +1,0 @@
-Tcp counts the bytes in flight by the rules of the RFCs
-
-TcpReno, TcpNewReno, DcTcp and TcpCubic send while cwnd is larger than the bytes in flight. They counted them as Linux does (tcp_packets_in_flight()), at all times: the outstanding data less the SACKed and the lost data, plus the retransmitted data, and without SACK each duplicate ACK counted as the SACK of one segment. Tcp now counts them by the rules of the RFCs: snd_nxt - snd_una, the sequence rule of RFC 5681 section 2; in a fast recovery without SACK, less the window inflation of RFC 5681 and RFC 6582, which no longer shows in cwnd; in a SACK recovery, the pipe of RFC 6675.
-
-Without SACK, the two counts give the same room except in rare cases, such as a partial ACK of NewReno after lost duplicate ACKs, which now sends no new data. With SACK, an ACK of new data outside a recovery no longer sends beyond SND.UNA plus cwnd when SACKed or lost data lie above a hole. Simulations with SACK connections that lose segments change. To keep the old behavior, set the new parameter:
-
-  **.tcp.bytesInFlightRule = "linux"
-
-LinuxTcp and LegacyTcp set it.
