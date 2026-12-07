@@ -1685,8 +1685,9 @@ the merge queue, then the merge queue in INET.
   group (16:42 to 16:52), the 6 protocol splits took 6.9 to 10.0 min and the 3 module splits 5.5 to 8.2
   min, before the 13 and 11 min of the group of #1589. The fingerprint, chart and statistical tests
   selected no test in this group, because #1590 changed no path of theirs.
-- [ ] 25. The map runs of a group on the runners of GitHub (3.25). The user chose it on 2026-12-07, after the
-  measurement of the groups on fw.
+- [x] 25. The map runs of a group on the runners of GitHub (3.25). The user chose it on 2026-12-07, after the
+  measurement of the groups on fw. Checked locally: actionlint on all workflows; no job of the two map workflows has a
+  label of fw; the enforcement tests. Not checked yet: the map jobs of the first group after the landing.
 - [ ] 26. Both pools for a group (3.26). The user chose it on 2026-12-07. It needs step 25, and the variable
   `MERGE_QUEUE_RUNNER` becomes `both` after the landing.
 
