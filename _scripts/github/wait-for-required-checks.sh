@@ -46,9 +46,10 @@ start=$(date +%s)
 read_failures=0
 while true; do
     # one line for each check run: name, id, status, conclusion; one line for each commit status: context, state (the
-    # combined status gives the newest status of each context)
+    # combined status gives the newest status of each context); a check run with a conclusion has completed, also when
+    # its status is still in_progress (GitHub gave this for a check of the group of #1603, and the group landed)
     if runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100" \
-            --jq '.check_runs[] | [.name, .id, .status, (.conclusion // "")] | @tsv' 2>/dev/null); then
+            --jq '.check_runs[] | [.name, .id, (if .conclusion then "completed" else .status end), (.conclusion // "")] | @tsv' 2>/dev/null); then
         read_failures=0
         statuses=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/status" \
             --jq '.statuses[] | [.context, .state] | @tsv' 2>/dev/null) || statuses=""
