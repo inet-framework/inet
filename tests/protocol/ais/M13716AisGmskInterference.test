@@ -153,11 +153,19 @@ class Observer : public GmskObservationProbe
                 started.push_back(tx->getId());
             else {
                 ended.push_back(tx->getId());
+                const auto packet = check_and_cast<const Packet *>(details);
+                if (testCase == 9 && tx->getId() == bursts.front().id) {
+                    // Both interferers finish before the wanted burst on the noise-free medium.
+                    const auto snir = packet->getTag<SnirInd>();
+                    ASSERT(std::isfinite(snir->getMinimumSnir()) && snir->getMinimumSnir() > 0);
+                    ASSERT(snir->getMaximumSnir() == INFINITY);
+                    ASSERT(snir->getAverageSnir() == INFINITY);
+                }
                 const auto rx = check_and_cast<const IRadio *>(source);
                 const auto observed = check_and_cast<const ObservedAisReceiver *>(rx->getReceiver());
                 const auto before = observed->getRNG(0)->getNumbersDrawn();
                 const auto decision = medium()->getReceptionDecision(rx, medium()->getListening(rx, tx), tx, IRadioSignal::SIGNAL_PART_WHOLE);
-                ASSERT(decision->isReceptionSuccessful() != check_and_cast<const Packet *>(details)->hasBitError());
+                ASSERT(decision->isReceptionSuccessful() != packet->hasBitError());
                 ASSERT(observed->getRNG(0)->getNumbersDrawn() == before);
             }
         }
@@ -176,11 +184,12 @@ class Observer : public GmskObservationProbe
         if (testCase == 10) {
             ASSERT(decisions.size() == 1 && secondBand.size() == 1 && reports.size() == 2);
             for (int channel = 0; channel < 2; ++channel) {
-                ASSERT(off[channel].size() == 1 && on[channel].back() > off[channel].front());
+                ASSERT(off[channel].size() == 1 && !on[channel].empty() && on[channel].back() > off[channel].front());
                 for (const auto& burst : bursts) {
                     if (burst.channel != channel || burst.from == std::string_view("sink") || burst.start == SimTime(0.31))
                         continue;
                     ASSERT(burst.end > on[channel].back());
+                    ASSERT(burst.start < on[channel].back());
                     ASSERT(has(started, burst.id) == (burst.start < off[channel].front()));
                     ASSERT(!has(ended, burst.id));
                 }
@@ -198,11 +207,11 @@ class Observer : public GmskObservationProbe
             ASSERT(reports[1].frequency == AIS2 && reports[1].report->getMmsi() == 244001002);
             return;
         }
+        const auto& wanted = *std::find_if(bursts.begin(), bursts.end(), [](const auto& burst) { return burst.from == std::string_view("near"); });
         if (testCase == 3 || testCase == 4) {
-            ASSERT(decisions.empty() && reports.empty() && ended.size() == 1);
+            ASSERT(decisions.empty() && reports.empty() && ended.size() == 1 && ended.front() == wanted.id);
             return;
         }
-        const auto& wanted = *std::find_if(bursts.begin(), bursts.end(), [](const auto& burst) { return burst.from == std::string_view("near"); });
         const auto d = std::find_if(decisions.begin(), decisions.end(), [&](const auto& decision) { return decision.transmission == wanted.id; });
         ASSERT(d != decisions.end() && d->trainingStart == wanted.start + ais::aisBitTime(8));
         ASSERT(d->draws == (d->per > 0 && d->per < 1 ? 1 : 0));

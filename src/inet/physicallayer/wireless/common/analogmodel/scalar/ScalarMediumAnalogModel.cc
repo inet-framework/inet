@@ -145,8 +145,9 @@ const INoise *ScalarMediumAnalogModel::computeNoise(const IListening *listening,
     W power = W(0);
     for (auto & it : powerChanges) {
         power += it.second;
-        it.second = power;
-        EV_TRACE << "Noise at " << it.first << " = " << power << endl;
+        // Keep the running sum, but discard cancellation residue outside noise support.
+        it.second = std::isfinite(power.get()) && (it.first >= noiseEndTime || power < W(0)) ? W(0) : power;
+        EV_TRACE << "Noise at " << it.first << " = " << it.second << endl;
     }
     EV_TRACE << "Noise power end" << endl;
     const auto& powerFunction = makeShared<math::Interpolated1DFunction<W, simtime_t>>(powerChanges, &math::LeftInterpolator<simtime_t, W>::singleton);
@@ -166,7 +167,7 @@ const INoise *ScalarMediumAnalogModel::computeNoise(const IReception *reception,
     W power = W(0);
     for (auto & it : powerChanges) {
         power += it.second;
-        it.second = power;
+        it.second = std::isfinite(power.get()) && (it.first >= noiseEndTime || power < W(0)) ? W(0) : power;
     }
     const auto& powerFunction = makeShared<math::Interpolated1DFunction<W, simtime_t>>(powerChanges, &math::LeftInterpolator<simtime_t, W>::singleton);
     return new ScalarNoise(noiseStartTime, noiseEndTime, scalarNoise->getCenterFrequency(), scalarNoise->getBandwidth(), powerFunction);

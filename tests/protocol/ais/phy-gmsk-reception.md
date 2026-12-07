@@ -105,8 +105,9 @@ wanted frame in both runs. GMSK gives about 0.49% or 0.90% PER respectively.
 The training-overlap check moves the wanted burst from 4.83% to 99.96% PER
 after a previously cached clean SNIR. Reading the completed decision again
 consumes zero draws. Further controls match the two distinct-band results
-with and without overlap, cover an interval with zero medium noise after
-unequal interferers leave, and show that simultaneous bursts spanning local
+with and without overlap, check for finite minimum SNIR during overlap and
+infinite maximum and mean SNIR when a burst outlasts both interferers in a
+medium with zero background noise, and show that simultaneous bursts spanning local
 transmit mode are suppressed on both receive chains. [Interference fixture](M13716AisGmskInterference.test)
 
 ```mermaid
