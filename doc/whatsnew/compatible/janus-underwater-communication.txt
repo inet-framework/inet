@@ -1,0 +1,3 @@
+Baseline JANUS communication
+
+The Janus feature adds an abstract baseline radio, medium access, and a reusable underwater node.

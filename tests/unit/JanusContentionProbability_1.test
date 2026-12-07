@@ -1,0 +1,15 @@
+%description:
+Check the contention probabilities for all eligible counters.
+
+%includes:
+#include "inet/linklayer/janus/JanusAccess.h"
+
+%activity:
+using namespace inet::janus;
+const double expected[] = {2.0 / 3, 0.5, 1.0 / 3, 0.2, 0.2, 0.2, 0.2};
+for (int count = 1; count < contentionLimit; count++)
+    ASSERT(janusAccessProbability(count) == expected[count - 1]);
+EV << "JANUS contention probabilities verified\n";
+
+%contains: stdout
+JANUS contention probabilities verified
