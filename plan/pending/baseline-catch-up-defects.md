@@ -1624,6 +1624,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   with RACK, RFC 8985 section 9.2 excludes RFC 6675 and INET follows RFC 5681. The repair counts the duplicate ACK and
   runs steps (1) to (3) in DupThresh only, not in a recovery after a timeout, with the reading (b) of FlightSize (RFC
   5681 section 3.2: only the data beyond cwnd is Limited Transmit) at each step (3); no parameter; the fourth change.
+- **State (2026-12-08):** the maintainer approved the previews (2026-12-08, "I approve"): the reading (b) applies at
+  each step (3) in both modes, because RFC 5681 section 3.2 defines FlightSize for the fast retransmit in either mode;
+  the commit is split into a move-only refactor, the reading (b), and the duplicate ACK of DupThresh.
 - **Place:** `Rfc6675Recovery::isDuplicateAck()` (`Rfc6675Recovery.cc:37-40`).
 - **Fault:** RFC 6675 section 2 counts an ACK that carries new SACK information as a duplicate ACK "even if it carries new
   data, changes the advertised window, or moves the cumulative acknowledgment point"; INET counts it only when it does
@@ -1853,6 +1856,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   are marked lost and not resent since the mark go first (RFC 6675 section 5.1, both modes); with RACK a lost
   retransmission or a mark of the reordering timer starts a fast recovery with a reduction (RFC 5681 section 4.3, RFC
   8985 section 9.3); DupThresh keeps the block of RFC 6675 section 5.1; no parameter; the sixth change.
+- **State (2026-12-08):** the maintainer approved the previews (2026-12-08, "I approve"): part 1 (the marked holes first
+  in a recovery after a timeout, RFC 6675 section 5.1 SHOULD) stays, although it rarely acts after BD-86 and BD-82.
 - **Place:** the go-back after a timeout and the block of RFC 6675 section 5.1 in `Rfc6675Recovery`, which starts no
   recovery before the RecoveryPoint of a timeout.
 - **Fault:** after a timeout, the go-back resends the outstanding data. When a retransmission of the go-back is lost
@@ -1952,6 +1957,21 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** to measure.
 - **Repair:** check the timeout of the restore before the burst is sized; no parameter.
 - **Check:** `tcp_pmtud_restore_1`, whose expectations change again, or a protocol test.
+
+#### BD-90: the slow-start reduction bound of PRR counts bytes, not segments
+
+- **State (2026-12-08):** open; found by the previews of the second set of F8 (N4 of their report, 2026-12-08); added
+  by the maintainer with the approval of the previews ("I approve"); analysed later.
+- **Place:** `Rfc6675Recovery::prrCwndReduction()`, the part that applies when pipe <= ssthresh (the conservative
+  reduction bound PRR-CRB and the slow-start reduction bound PRR-SSRB of RFC 9937).
+- **Fault:** the bound counts its budget in bytes, so an ACK can get a budget of a part of a segment (56 bytes and 716
+  bytes in `examples/inet/bulktransfer` with the repair of BD-53), and the recovery sends nothing at it. Linux
+  `tcp_cwnd_reduction()` counts packets, as BD-78 repaired for the proportional part; whether Linux would send one
+  segment at these ACKs is not verified.
+- **Baselines:** `examples/inet/bulktransfer` `inet__inet`, `inet_inet_2a` and `inet_inet_2b`: the server conn-19 waits
+  for a timeout at 3.33 s in the previews of BD-53 (debug).
+- **Repair:** to decide: round the budget to whole segments, as BD-78 does for the proportional part.
+- **Check:** to decide.
 
 ## 5. What this plan does not establish
 
