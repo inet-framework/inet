@@ -1,3 +1,0 @@
-Independent client random streams in the shutdownrestart example
-
-In examples/inet/shutdownrestart, each client application now draws from a random stream of its own. Before, the two clients and all other modules shared one stream, so a change of the timing of one client gave the other client other command counts, keystroke delays, think times or ping start times. With the same seed as in an earlier INET version, the Ping, TCP and TcpLwip configurations can produce different sessions and traffic results.

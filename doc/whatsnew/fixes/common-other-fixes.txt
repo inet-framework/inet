@@ -10,4 +10,4 @@ When ExternalProcess could not start its command, for example a missing ping, th
 
 A DYMO node whose route discovery ran out of attempts no longer deletes the RREQ wait timer twice, which corrupted the heap. The DynamicIPv6 configuration of the DYMO example therefore runs.
 
-PacketDropCanvasVisualizer read its dx parameter into dy too, so dy had no effect. The canvas animation of a dropped packet now rises to the height dy, 64 pixels by default, for example in showcases/visualizer/canvas/packetdrop. Simulation results do not change.
+PacketDropCanvasVisualizer read its dx parameter into dy too, so dy had no effect. The canvas animation of a dropped packet now rises to the height dy, 64 pixels by default, for example in showcases/visualizer/canvas/packetdrop. The icons of a transport connection disappear when TCP deletes the connection, as the documentation of TransportConnectionVisualizer says. GeoSkyViewCanvasVisualizer draws the name of the observer above each sky plot; its new parameters displayTitles and titleFormat control the titles. Simulation results do not change.
