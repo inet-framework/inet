@@ -316,7 +316,18 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   and BD-85 (no tail loss probe after the ACK that ends a recovery). The analysis, on master `f3fad51f97`: the first
   cause of each retransmission timeout of the stored TCP runs; for each entry, the timeouts that it causes; a scratch
   repair where it is small, measured over the stored runs; a report that ranks the entries and proposes the changes
-  and their order. Then gate A of each change, in the order that the maintainer decides.
+  and their order. Then gate A of each change, in the order that the maintainer decides. **The analysis (2026-12-07,
+  `runs/f8/report.md` of `evidence/defect-repairs-follow-up/`).** The 105 live stored TCP runs give 407 timeouts in
+  debug on master, each run as its stored file (393 stored; 14 more in 3 BGP runs that record no vectors); 350 of them
+  are `TcpNoCongestionControl` by its design, and most of the rest are legitimate (links down, radio outages, a crash
+  of the peer, a lost retransmission with nothing after it). First causes: BD-81 1 (`arptest`), BD-85 1 (`nclients`),
+  a new gap N2 2 (`tcpwindowscale`, a fast retransmit restarts no retransmission timer); the other entries and BD-53 0.
+  Scratch repairs, each alone, over the 105 runs: BD-85 405 (no run worse); BD-81 408 in the form of Linux, 406 in a
+  narrow form; BD-85 with the narrow BD-81 404; BD-83, BD-77, BD-79 and BD-76 407 (9, 3, 1 and 0 runs moved); BD-74 406
+  (11 moved); BD-84 407 (0 moved). The sentence of BD-84 about Linux is partly wrong: in its Loss state Linux resends the
+  segments marked lost, and a lost retransmission takes it to Recovery. A second new gap, N1: the reordering timer of
+  RACK in a recovery sends by a stale pipe. Proposed order: BD-85; BD-81; BD-83, BD-77, BD-79 and BD-76 as one set of
+  small commits; BD-74; BD-82, BD-84, N1 and N2 stay open. Gate A of F8 is asked with 7 questions.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
