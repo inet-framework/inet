@@ -1,13 +1,13 @@
 name: "Build: Linux"
 
-# The Linux build of debug and release mode, for a pull request and for a push to master that changes src. A push to
-# master also builds coverage mode. Only a run on master saves the ccache of each mode, which the test jobs of the pull
-# requests and of the groups of the merge queue restore; the coverage jobs of a group write the records of the test
-# maps (TR-CI-FULL-RUN of doc/project/rule/testing.md). On master, the job omnetpp also saves the built tree of
-# omnetpp, which the jobs restore instead of the configuration and the build of omnetpp (step 7 of
-# plan/done/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp or a new runner image. Before
-# it, the job packages saves the snapshot of the Ubuntu packages of the jobs for the runner image, from which the jobs
-# install them instead of a download from the mirror (step 14).
+# The Linux build of debug and release mode, for a pull request that changes src and for a push to master that changes
+# src or the configuration of omnetpp. A push to master also builds coverage mode. Only a run on master saves the
+# ccache of each mode, which the test jobs of the pull requests and of the groups of the merge queue restore; the
+# coverage jobs of a group write the records of the test maps (TR-CI-FULL-RUN of doc/project/rule/testing.md). On
+# master, the job omnetpp also saves the built tree of omnetpp, which the jobs restore instead of the configuration and
+# the build of omnetpp (step 7 of plan/done/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp
+# or a new runner image. Before it, the job packages saves the snapshot of the Ubuntu packages of the jobs for the
+# runner image, from which the jobs install them instead of a download from the mirror (step 14).
 
 on:
   push:
@@ -15,6 +15,8 @@ on:
       - master
     paths:
       - 'src/**'
+      # the flags of the modes: a change of them makes the ccache of master and the built tree of omnetpp useless
+      - '_scripts/github/configure-omnetpp.sh'
   pull_request:
     branches:
       - master
