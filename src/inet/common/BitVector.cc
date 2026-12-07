@@ -47,35 +47,6 @@ BitVector::BitVector(unsigned int bits, unsigned int size)
         appendBit(false, size - getSize());
 }
 
-void BitVector::setBit(int pos, bool value)
-{
-    while (containerSize() <= pos)
-        bytes.push_back(uint8_t(0));
-    if (pos + 1 > size)
-        size = pos + 1;
-    uint8_t& field = bytes[pos / UINT8_LENGTH];
-    if (value)
-        field |= 1 << (pos % UINT8_LENGTH);
-    else
-        field &= ~(1 << (pos % UINT8_LENGTH));
-}
-
-void BitVector::toggleBit(int pos)
-{
-    if (pos >= size)
-        throw cRuntimeError("Out of range with bit position %d", pos);
-    uint8_t& field = bytes[pos / UINT8_LENGTH];
-    field ^= 1 << (pos % UINT8_LENGTH);
-}
-
-bool BitVector::getBit(int pos) const
-{
-    if (pos >= size)
-        throw cRuntimeError("Out of range with bit position %d", pos);
-    uint8_t field = bytes[pos / UINT8_LENGTH];
-    return field & (1 << (pos % UINT8_LENGTH));
-}
-
 std::ostream& operator<<(std::ostream& out, const BitVector& bitVector)
 {
     if (bitVector.getBit(0))
@@ -89,11 +60,6 @@ std::ostream& operator<<(std::ostream& out, const BitVector& bitVector)
             out << " 0";
     }
     return out;
-}
-
-void BitVector::appendBit(bool value)
-{
-    setBit(size, value);
 }
 
 void BitVector::appendBit(bool value, int n)
@@ -193,10 +159,8 @@ bool BitVector::operator!=(const BitVector& rhs) const
 
 void BitVector::copy(const BitVector& other)
 {
-    size = 0;
-    bytes.clear();
-    for (unsigned int i = 0; i < other.getSize(); i++)
-        appendBit(other.getBit(i));
+    size = other.size;
+    bytes.assign(other.bytes.begin(), other.bytes.begin() + (size + UINT8_LENGTH - 1) / UINT8_LENGTH);
 }
 
 } /* namespace inet */
