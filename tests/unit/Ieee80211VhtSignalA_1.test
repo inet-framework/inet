@@ -1,0 +1,49 @@
+%description:
+Check a VHT SU SIG-A byte vector for 80 MHz, one stream, long GI and MCS 7.
+Reject a changed CRC and verify that the modeled PSDU length is outside SIG-A.
+
+%includes:
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+// IEEE Std 802.11-2024, 21.3.8.3.3, bit 0 first in each octet.
+const std::vector<uint8_t> expected = {0xF6, 0x63, 0xE7, 0x70, 0x9A, 0x01};
+auto header = makeShared<Ieee80211VhtPhyHeader>();
+header->setChannelWidth(2);
+header->setGroupId(63);
+header->setPartialAid(0x13B);
+header->setMcs(7);
+header->setLengthField(B(127));
+Packet transmitted("sig-a", header);
+ASSERT(transmitted.peekAllAsBytes()->getBytes() == expected);
+
+Packet received("sig-a-bytes", makeShared<BytesChunk>(expected));
+auto decoded = received.popAtFront<Ieee80211VhtPhyHeader>(B(6));
+ASSERT(decoded->getChannelWidth() == 2 && decoded->getGroupId() == 63);
+ASSERT(decoded->getNumSpaceTimeStreams() == 1 && decoded->getPartialAid() == 0x13B);
+ASSERT(!decoded->getShortGi() && decoded->getMcs() == 7);
+ASSERT(decoded->getLengthField() == B(0));
+auto corrupt = expected;
+corrupt[4] ^= 0x04;
+Packet damaged("bad-crc", makeShared<BytesChunk>(corrupt));
+ASSERT(damaged.popAtFront<Ieee80211VhtPhyHeader>(B(6), Chunk::PF_ALLOW_INCORRECT)->isIncorrect());
+
+auto mode = Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1,
+        Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
+        Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG);
+ASSERT(mode->getHeaderMode()->getLength() == b(48));
+ASSERT(mode->getDataMode()->getPsduLength(B(104)) == B(127));
+ASSERT(mode->getDuration(B(104)) == SimTime(56, SIMTIME_US));
+ASSERT(mode->getDuration(B(127)) == mode->getDuration(B(104)));
+ASSERT(mode->getDataMode()->getPsduLength(B(8191)) == B(8219));
+ASSERT(mode->getDuration(B(8191)) == mode->getDuration(B(8219)));
+EV << "VHT SIG-A wire checks passed.\n";
+
+%contains: stdout
+VHT SIG-A wire checks passed.

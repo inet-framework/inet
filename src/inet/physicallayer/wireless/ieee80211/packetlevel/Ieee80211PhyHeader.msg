@@ -162,4 +162,12 @@ class Ieee80211VhtPhyPreamble extends Ieee80211PhyPreamble
 
 class Ieee80211VhtPhyHeader extends Ieee80211PhyHeader
 {
+    chunkLength = b(48);
+    uint8_t channelWidth;
+    uint8_t groupId;
+    uint8_t numSpaceTimeStreams = 1;
+    uint16_t partialAid;
+    bool shortGi;
+    bool shortGiDisambiguation;
+    uint8_t mcs;
 }

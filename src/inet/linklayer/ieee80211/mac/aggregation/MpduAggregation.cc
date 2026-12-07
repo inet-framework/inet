@@ -9,11 +9,42 @@
 
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 
 namespace inet {
 namespace ieee80211 {
 
 Register_Class(MpduAggregation);
+
+Packet *MpduAggregation::buildVhtSingleMpdu(const Packet *mpdu, const physicallayer::Ieee80211VhtDataMode& mode)
+{
+    auto length = mpdu->getDataLength();
+    if (length <= b(0) || length.get<b>() % 8 != 0 || length > B(3895))
+        throw cRuntimeError("Invalid MPDU length for the VHT single MPDU profile");
+    B apepLength = B(4) + B(length);
+    B remaining = mode.getPsduLength(apepLength) - apepLength;
+    auto envelope = std::make_unique<Packet>(mpdu->getName());
+    auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
+    delimiter->setLength(length.get<B>());
+    delimiter->setEofTag(true);
+    envelope->insertAtBack(delimiter);
+    envelope->insertAtBack(mpdu->peekData());
+    envelope->copyRegionTags(*mpdu, mpdu->getFrontOffset(), B(4), length);
+    // IEEE Std 802.11-2024, 10.12.6 and 10.12.7: align before writing EOF delimiters.
+    B alignment = std::min(remaining, B((4 - apepLength.get<B>() % 4) % 4));
+    if (alignment > B(0))
+        envelope->insertAtBack(makeShared<ByteCountChunk>(alignment, 0));
+    remaining -= alignment;
+    auto eofDelimiter = makeShared<Ieee80211MpduSubframeHeader>();
+    eofDelimiter->setEofTag(true);
+    while (remaining >= B(4)) {
+        envelope->insertAtBack(eofDelimiter);
+        remaining -= B(4);
+    }
+    if (remaining > B(0))
+        envelope->insertAtBack(makeShared<ByteCountChunk>(remaining, 0));
+    return envelope.release();
+}
 
 Packet *MpduAggregation::aggregateFrames(std::vector<Packet *> *frames)
 {

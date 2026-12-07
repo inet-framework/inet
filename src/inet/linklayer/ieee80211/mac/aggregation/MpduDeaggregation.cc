@@ -42,7 +42,7 @@ static bool isRegionCorrect(const Ptr<const Chunk>& chunk, b offset, b length)
 
 bool MpduDeaggregation::visitSubframes(const Packet *packet, B offset, B length,
         const std::function<void(const Ptr<const Ieee80211MpduSubframeHeader>&, B, bool)>& visitDelimiter,
-        const std::function<void(const Ptr<const Chunk>&, B)>& visitMpdu)
+        const std::function<void(const Ptr<const Chunk>&, B)>& visitMpdu, bool vht)
 {
     if (offset < B(0) || length < B(0) || offset + length > packet->getDataLength())
         return false;
@@ -54,30 +54,47 @@ bool MpduDeaggregation::visitSubframes(const Packet *packet, B offset, B length,
     b originalOffset = packet->getFrontOffset() + offset;
     bool allCorrect = original->isCorrect();
     Packet aggregate("mpdu-aggregate", packet->peekDataAt(offset, length, flags));
+    // IEEE Std 802.11-2024, 9.7.1 and 10.12.6–10.12.7.
     bool complete = true;
-    // IEEE Std 802.11-2024, 9.7.1: HT uses a 12-bit MPDU length and four-octet subframe alignment.
-    // The final HT subframe has no alignment padding.
+    bool seenMember = false;
+    bool taggedMember = false;
+    bool eofPadding = false;
     while (aggregate.getDataLength() > b(0)) {
         if (aggregate.getDataLength() < B(4))
-            return false;
+            return vht && seenMember;
         B position = length - B(aggregate.getDataLength());
         // Recovery can enter a typed MPDU. Interpret its candidate delimiter bytes explicitly.
         const auto& delimiter = aggregate.popAtFront<Ieee80211MpduSubframeHeader>(B(4),
                 Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE | Chunk::PF_ALLOW_IMPROPERLY_REPRESENTED |
                 Chunk::PF_ALLOW_REINTERPRETATION);
-        bool valid = delimiter->isCorrect() && delimiter->isComplete() && delimiter->isProperlyRepresented() &&
-                delimiter->getLength() >= 0 && delimiter->getLength() <= 4095 &&
-                B(delimiter->getLength()) <= aggregate.getDataLength() &&
+        int lengthLow = delimiter->getLength();
+        int lengthHigh = vht ? delimiter->getLengthHigh() : 0;
+        bool eofTag = vht && delimiter->getEofTag();
+        B memberLength(lengthHigh * 4096 + lengthLow);
+        bool validDelimiter = delimiter->isCorrect() && delimiter->isComplete() && delimiter->isProperlyRepresented() &&
+                lengthLow >= 0 && lengthLow <= 4095 && lengthHigh <= 3 &&
+                memberLength <= aggregate.getDataLength() &&
                 (allCorrect || isRegionCorrect(original, originalOffset + position, B(4)));
+        bool valid = validDelimiter;
+        if (vht && memberLength > B(0))
+            valid &= !eofPadding && !taggedMember && (!eofTag || position == B(0));
+        if (vht && memberLength == B(0))
+            valid &= eofTag ? seenMember : !eofPadding && !taggedMember;
         visitDelimiter(delimiter, position, valid);
         if (!valid) {
-            // IEEE Std 802.11-2024, informative Annex O.2: examine candidates four octets apart.
+            // IEEE Std 802.11-2024, Annex O.2: resume at the next four-octet boundary.
+            // Keep VHT placement checks strict and stop recovery after a trusted EOF marker.
+            if (vht && (validDelimiter || taggedMember || eofPadding))
+                return false;
             complete = false;
             continue;
         }
-        B memberLength(delimiter->getLength());
-        if (memberLength == B(0))
+        if (memberLength == B(0)) {
+            eofPadding |= eofTag;
             continue;
+        }
+        seenMember = true;
+        taggedMember = eofTag;
         Ptr<const Chunk> mpdu = aggregate.popAtFront(memberLength, flags);
         if (mpdu->isCorrect() && !allCorrect &&
                 !isRegionCorrect(original, originalOffset + position + B(4), memberLength)) {
@@ -90,12 +107,12 @@ bool MpduDeaggregation::visitSubframes(const Packet *packet, B offset, B length,
             break;
         B padding((4 - memberLength.get<B>() % 4) % 4);
         if (padding > aggregate.getDataLength())
-            return false;
+            return vht;
         aggregate.setFrontOffset(aggregate.getFrontOffset() + padding);
         if (aggregate.getDataLength() == b(0))
-            return false; // HT has no final alignment padding.
+            return vht;
     }
-    return complete;
+    return complete && (!vht || seenMember);
 }
 
 std::vector<Packet *> *MpduDeaggregation::deaggregateFrame(Packet *aggregatedFrame)

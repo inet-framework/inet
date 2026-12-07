@@ -620,14 +620,32 @@ unsigned int Ieee80211VhtDataMode::computeNumberOfBccEncoders() const
         throw cRuntimeError("Invalid bandwidth evaluating  NumberOfBccEncoders");
 }
 
-const simtime_t Ieee80211VhtDataMode::getDuration(b dataLength) const
+unsigned int Ieee80211VhtDataMode::getDataBitsPerSymbol() const
 {
     unsigned int numberOfCodedBitsPerSubcarrierSum = computeNumberOfCodedBitsPerSubcarrierSum();
     unsigned int numberOfCodedBitsPerSymbol = numberOfCodedBitsPerSubcarrierSum * getNumberOfDataSubcarriers();
     const IForwardErrorCorrection *forwardErrorCorrection = getCode() ? getCode()->getForwardErrorCorrection() : nullptr;
-    unsigned int dataBitsPerSymbol = forwardErrorCorrection ? forwardErrorCorrection->getDecodedLength(numberOfCodedBitsPerSymbol) : numberOfCodedBitsPerSymbol;
-    int numberOfSymbols = lrint(ceil((double)getCompleteLength(dataLength).get<b>() / dataBitsPerSymbol)); // TODO getBitLength(dataBitLength) should be divisible by dataBitsPerSymbol
-    return numberOfSymbols * getSymbolInterval();
+    return forwardErrorCorrection ? forwardErrorCorrection->getDecodedLength(numberOfCodedBitsPerSymbol) : numberOfCodedBitsPerSymbol;
+}
+
+int64_t Ieee80211VhtDataMode::getNumberOfDataSymbols(b dataLength) const
+{
+    auto bitsPerSymbol = getDataBitsPerSymbol();
+    auto bits = getCompleteLength(dataLength).get<b>();
+    return bits / bitsPerSymbol + (bits % bitsPerSymbol != 0);
+}
+
+B Ieee80211VhtDataMode::getPsduLength(B apepLength) const
+{
+    // IEEE Std 802.11-2024, 21.4.3, equations (21-111) and (21-112), BCC without STBC.
+    auto overhead = (getServiceFieldLength() + getTailFieldLength()).get<b>();
+    auto bits = getNumberOfDataSymbols(apepLength) * getDataBitsPerSymbol() - overhead;
+    return B(bits / 8);
+}
+
+const simtime_t Ieee80211VhtDataMode::getDuration(b dataLength) const
+{
+    return getNumberOfDataSymbols(dataLength) * getSymbolInterval();
 }
 
 const simtime_t Ieee80211VhtMode::getDuration(b dataBitLength) const

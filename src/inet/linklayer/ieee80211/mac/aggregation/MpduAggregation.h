@@ -11,6 +11,11 @@
 #include "inet/linklayer/ieee80211/mac/contract/IMpduAggregation.h"
 
 namespace inet {
+
+namespace physicallayer {
+class Ieee80211VhtDataMode;
+}
+
 namespace ieee80211 {
 
 class INET_API MpduAggregation : public IMpduAggregation, public cObject
@@ -19,6 +24,7 @@ class INET_API MpduAggregation : public IMpduAggregation, public cObject
     Packet *buildAggregate(const std::vector<Packet *>& frames, B minimumStartDistance) const;
 
   public:
+    static Packet *buildVhtSingleMpdu(const Packet *mpdu, const physicallayer::Ieee80211VhtDataMode& mode);
     virtual Packet *aggregateFrames(std::vector<Packet *> *frames) override;
     virtual B computeAggregateLength(const std::vector<Packet *>& frames, const physicallayer::IIeee80211Mode *mode,
             int minimumMpduStartSpacing) const override;

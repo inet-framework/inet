@@ -69,30 +69,9 @@ class INET_API Ieee80211VhtSignalMode : public IIeee80211HeaderMode, public Ieee
     Ieee80211VhtSignalMode(unsigned int modulationAndCodingScheme, const Ieee80211OfdmModulation *modulation, const Ieee80211ConvolutionalCode *convolutionalCode, const Hz bandwidth, GuardIntervalType guardIntervalType);
     virtual ~Ieee80211VhtSignalMode();
 
-    /* Table 20-11—HT-SIG fields, 1699p */
-
-    // HT-SIG_1 (24 bits)
-    virtual b getMCSLength() const { return b(9); }
-    virtual b getCBWLength() const { return b(1); }
-    virtual b getHTLengthLength() const { return b(16); }
-
-    // HT-SIG_2 (24 bits)
-    virtual b getSmoothingLength() const { return b(1); }
-    virtual b getNotSoundingLength() const { return b(1); }
-    virtual b getReservedLength() const { return b(1); }
-    virtual b getAggregationLength() const { return b(1); }
-    virtual b getSTBCLength() const { return b(2); }
-    virtual b getFECCodingLength() const { return b(1); }
-    virtual b getShortGILength() const { return b(1); }
-    virtual b getNumOfExtensionSpatialStreamsLength() const { return b(2); }
-    virtual b getFCSLength() const { return b(8); }
-    virtual b getTailBitsLength() const { return b(6); }
-    virtual unsigned int getSTBC() const { return 0; } // Limitation: We assume that STBC is not used
-
-    virtual const simtime_t getHTSIGDuration() const { return 2 * getSymbolInterval(); } // HT-SIG
-
     virtual unsigned int getModulationAndCodingScheme() const { return mcsIndex; }
-    virtual const simtime_t getDuration() const override { return getHTSIGDuration(); }
+    virtual unsigned int getSTBC() const { return 0; }
+    virtual const simtime_t getDuration() const override { return 2 * getSymbolInterval(); }
     virtual b getLength() const override;
     virtual bps getNetBitrate() const override { return Ieee80211VhtModeBase::getNetBitrate(); }
     virtual bps getGrossBitrate() const override { return Ieee80211VhtModeBase::getGrossBitrate(); }
@@ -216,6 +195,7 @@ class INET_API Ieee80211VhtDataMode : public IIeee80211DataMode, public Ieee8021
     bps computeNetBitrate() const override;
     unsigned int computeNumberOfSpatialStreams(const Ieee80211Vhtmcs *) const;
     unsigned int computeNumberOfCodedBitsPerSubcarrierSum() const;
+    unsigned int getDataBitsPerSymbol() const;
     unsigned int computeNumberOfBccEncoders() const;
     unsigned int getNumberOfBccEncoders20MHz() const;
     unsigned int getNumberOfBccEncoders40MHz() const;
@@ -227,6 +207,8 @@ class INET_API Ieee80211VhtDataMode : public IIeee80211DataMode, public Ieee8021
 
     b getServiceFieldLength() const { return b(16); }
     b getTailFieldLength() const { return b(6) * numberOfBccEncoders; }
+    int64_t getNumberOfDataSymbols(b dataLength) const;
+    B getPsduLength(B apepLength) const;
 
     virtual int getNumberOfSpatialStreams() const override { return Ieee80211VhtModeBase::getNumberOfSpatialStreams(); }
     virtual Hz getBandwidth() const override { return bandwidth; }

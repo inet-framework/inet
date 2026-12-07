@@ -313,6 +313,19 @@ void Ieee80211Radio::encapsulate(Packet *packet) const
         htHeader->setAggregation(dynamicPtrCast<const ieee80211::Ieee80211MpduSubframeHeader>(packet->peekAtFront<Chunk>()) != nullptr);
         htHeader->setCrc(computeIeee80211HtSignalCrc(*htHeader));
     }
+    if (auto vhtHeader = dynamicPtrCast<Ieee80211VhtPhyHeader>(phyHeader)) {
+        auto vhtMode = check_and_cast<const Ieee80211VhtMode *>(mode);
+        auto dataMode = vhtMode->getDataMode();
+        auto width = dataMode->getBandwidth();
+        if (width != MHz(20) && width != MHz(40) && width != MHz(80) && width != MHz(160))
+            throw cRuntimeError("Unsupported VHT SIG-A bandwidth");
+        vhtHeader->setChannelWidth(width == MHz(20) ? 0 : width == MHz(40) ? 1 : width == MHz(80) ? 2 : 3);
+        vhtHeader->setNumSpaceTimeStreams(dataMode->getNumberOfSpatialStreams());
+        vhtHeader->setMcs(vhtMode->getVhtMcsIndex());
+        vhtHeader->setShortGi(vhtMode->isVhtShortGuardInterval());
+        vhtHeader->setShortGiDisambiguation(vhtHeader->getShortGi() &&
+                dataMode->getNumberOfDataSymbols(packet->getDataLength()) % 10 == 9);
+    }
     if (auto ofdmHeader = dynamicPtrCast<Ieee80211OfdmPhyHeader>(phyHeader)) {
         auto ofdmMode = check_and_cast<const Ieee80211OfdmMode *>(mode);
         ofdmHeader->setRate(ofdmMode->getSignalMode()->getRate());

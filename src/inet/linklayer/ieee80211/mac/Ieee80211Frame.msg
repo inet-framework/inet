@@ -265,6 +265,8 @@ class Ieee80211MpduSubframeHeader extends FieldsChunk
 {
     chunkLength = LENGTH_A_MPDU_SUBFRAME_HEADER;
     int length;
+    uint8_t lengthHigh; // B2–B3, interpreted as length bits in VHT
+    bool eofTag; // B0, interpreted in the context of the PPDU format
 }
 
 //
