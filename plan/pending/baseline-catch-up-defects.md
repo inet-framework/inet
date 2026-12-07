@@ -1674,6 +1674,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
   parameter; it moves no stored result, so it gets a protocol test and no re-record.
+- **State (2026-12-07):** repaired by `6c7bd465d7`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** `TcpAlgorithmBase::rexmitTimerExpired()` ends the measurement (`TcpAlgorithmBase.cc:450`); no other
   retransmission does, and `TcpAlgorithmBase::segmentRetransmitted()` does not (`TcpAlgorithmBase.cc:1204-1208`).
 - **Fault:** RFC 6298 section 3: "RTT samples MUST NOT be made using segments that were retransmitted". Without the
@@ -1695,6 +1697,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
   parameter.
+- **State (2026-12-07):** repaired by `b4af8858ad`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** `TcpConnection::sendTlpProbe()`, the last segment (`TcpConnectionUtil.cc:2486-2507` after F7).
 - **Fault:** the probe sends the last `snd_mss` bytes, but with the timestamp option a segment holds only `snd_effmss`
   bytes, so with a full-size tail and an earlier unacknowledged segment `sendSegment()` cuts it at the original boundary
@@ -1737,6 +1741,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
   parameter.
+- **State (2026-12-07):** repaired by `fb1d4fb68c`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** `TcpAlgorithmBase::sendData()` (`TcpAlgorithmBase.cc:712-721`); `time_last_data_sent` is set for new data
   (`TcpAlgorithmBase.cc:1194`) and at the retransmission timeout (`:482`), not at a fast retransmit
   (`segmentRetransmitted()`, `:1204-1208`).
@@ -1780,6 +1786,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): the form of Linux, one
   RACK.min_RTT from the send times, a global minimum, which also sets the reordering window; the windowed filter of
   Linux is BD-88; the second change of F8.
+- **State (2026-12-07):** repaired by `0b65540090`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** `TcpAlgorithmBase::rttMeasurementCompleteUsingTS()` (`TcpAlgorithmBase.cc:680`) and the minimum RTT that
   it feeds (`TcpAlgorithmBase.cc:630-631`); the rule of RACK for a retransmission whose RTT is below the minimum RTT.
 - **Fault:** with the timestamp option, INET takes each RTT sample from the timestamp clock, whose step is 1 ms, so
@@ -1823,6 +1831,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
   parameter, which cites RFC 9937 (it obsoletes RFC 6937).
+- **State (2026-12-07):** repaired by `7d6135142b`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** `Rfc6675Recovery::prrCwndReduction()` and its callers.
 - **Fault:** the reduction of PRR always gets 0 for the newly lost data of the ACK. Linux `tcp_cwnd_reduction()` gets
   `rs->losses`, the packets that the ACK marked lost, and the choice between the two bounds of the slow-start
@@ -1864,6 +1874,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): the probe is armed at
   the ACK that ends a recovery, by RFC 8985 section 7.2 with its condition of no SACKed segments, with no parameter; the
   first change of F8.
+- **State (2026-12-07):** repaired by `eb10bf6569`, on master on 2026-12-07 through the pull request #1606 (F8, the set
+  of six).
 - **Place:** the arming of the probe timeout of RFC 8985 section 7 at the ACK that ends a recovery; the analysis of F8
   finds the exact place.
 - **Fault:** a recovery ends with segments in flight that are all lost, and the ACK that ends it arms no probe
