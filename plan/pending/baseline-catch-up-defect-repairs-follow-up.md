@@ -327,7 +327,16 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   (11 moved); BD-84 407 (0 moved). The sentence of BD-84 about Linux is partly wrong: in its Loss state Linux resends the
   segments marked lost, and a lost retransmission takes it to Recovery. A second new gap, N1: the reordering timer of
   RACK in a recovery sends by a stale pipe. Proposed order: BD-85; BD-81; BD-83, BD-77, BD-79 and BD-76 as one set of
-  small commits; BD-74; BD-82, BD-84, N1 and N2 stay open. Gate A of F8 is asked with 7 questions.
+  small commits; BD-74; BD-82, BD-84, N1 and N2 stay open. Gate A of F8 is asked with 7 questions. **Gate A of F8
+  (2026-12-07, "yes I approve", with the recommended answers).** (1) BD-85: the probe is armed at the ACK that ends a
+  recovery, by RFC 8985 section 7.2 with its condition of no SACKed segments, with no parameter. (2) BD-81: the form of
+  Linux, one RACK.min_RTT from the send times, a global minimum; the windowed filter of Linux is a new entry, BD-88. (3)
+  BD-83 (which cites RFC 9937), BD-77, BD-79 and BD-76 are small commits with no parameters; BD-76 moves no stored
+  result, so it gets a protocol test and no re-record. (4) BD-74 is repaired: steps (1) to (3) of RFC 6675 for an ACK
+  that moves SND.UNA with new SACK information. (5) BD-82 stays open until BD-85 lands. (6) BD-84 stays open, and its
+  sentence about Linux is corrected. (7) N1 and N2 join the list as BD-86 and BD-87, decided later;
+  `TcpNoCongestionControl` stays as it is. The order: BD-85, BD-81, the set of BD-83, BD-77, BD-79 and BD-76, then
+  BD-74. Each change gets its preview, its measurement in the image of the CI, the re-record question and gate B.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
