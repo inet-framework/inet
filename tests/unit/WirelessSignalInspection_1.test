@@ -1,0 +1,35 @@
+%description:
+Read concrete arrival and listening fields from the interface pointers used by
+the WirelessSignal descriptor in Qtenv.
+
+%includes:
+#include "inet/physicallayer/wireless/common/radio/packetlevel/BandListening_m.h"
+#include "inet/physicallayer/wireless/common/signal/Arrival_m.h"
+#include "inet/physicallayer/wireless/common/signal/WirelessSignal_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+const Coord position(1, 2, 3);
+const Arrival arrival(0, 0, 1, 2, 0, 0, 1, position, position, Quaternion::IDENTITY, Quaternion::IDENTITY);
+const BandListening listening(nullptr, 1, 2, position, position, Hz(161975000), Hz(25000));
+const IArrival *arrivalInterface = &arrival;
+const IListening *listeningInterface = &listening;
+
+const auto arrivalDescriptor = cClassDescriptor::getDescriptorFor(opp_typename(typeid(*arrivalInterface)));
+const auto listeningDescriptor = cClassDescriptor::getDescriptorFor(opp_typename(typeid(*listeningInterface)));
+const auto arrivalPointer = toAnyPtr(arrivalInterface);
+const auto listeningPointer = toAnyPtr(listeningInterface);
+ASSERT(fromAnyPtr<Arrival>(toAnyPtr(&arrival)) == &arrival);
+ASSERT(fromAnyPtr<BandListening>(toAnyPtr(&listening)) == &listening);
+ASSERT(arrivalDescriptor->getFieldValue(arrivalPointer, arrivalDescriptor->findField("startTime"), 0).doubleValue() == 1);
+ASSERT(arrivalDescriptor->getFieldValue(arrivalPointer, arrivalDescriptor->findField("endTime"), 0).doubleValue() == 2);
+ASSERT(arrivalDescriptor->getFieldStructValuePointer(arrivalPointer, arrivalDescriptor->findField("startPosition"), 0).get<Coord>() == &arrival.getStartPosition());
+ASSERT(listeningDescriptor->getFieldValue(listeningPointer, listeningDescriptor->findField("centerFrequency"), 0).doubleValueInUnit("Hz") == 161975000);
+ASSERT(listeningDescriptor->getFieldValue(listeningPointer, listeningDescriptor->findField("bandwidth"), 0).doubleValueInUnit("Hz") == 25000);
+std::cout << "Arrival and listening fields are readable\n";
+
+%contains: stdout
+Arrival and listening fields are readable

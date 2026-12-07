@@ -1,0 +1,3 @@
+Wireless signal arrival and listening fields in Qtenv
+
+Expanding the arrival or band listening details of a wireless signal now shows the timing, geometry, and frequency settings in the object inspector.
