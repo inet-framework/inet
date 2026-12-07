@@ -354,7 +354,19 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   kept back; the six commits BD-85 to BD-76 go on as one set (their baselines, the re-record question, the gates and
   gate B). The remaining entries (BD-74, BD-82, BD-84, BD-86, BD-87, BD-88, BD-53, and the possible defect of the MSS
   after a PMTUD restore) are reviewed again by their correctness against the RFCs and Linux, not by the timeouts that
-  they remove; the timeouts are an effect to explain at the re-record.
+  they remove; the timeouts are an effect to explain at the re-record. **The correctness review (2026-12-07,
+  `runs/f8/correctness-review.md`).** By the RFC texts and the sources of Linux v7.0.14: INET breaks an RFC in BD-87
+  (RFC 6298 section 5 MUST: no retransmission less than one RTO after the previous one; a fast retransmit does not
+  restart the timer), BD-86 (the pipe of RFC 6675 and RFC 9937 at the reordering timer), BD-53 with BD-54 and a new
+  finding N3 (RFC 2018 section 4 SHOULD: SACK blocks on all ACKs while holes stay; RFC 6675 section 2: a DupAck even
+  with data, DupAcks reset only at a cumulative ACK), BD-74 in the mode DupThresh only (RFC 6675 section 5 MUST; with
+  RACK, RFC 8985 section 9.2 excludes RFC 6675, and INET follows RFC 5681), BD-82 (RFC 5681 section 4.3 MUST: lower
+  twice for losses in two windows), BD-84 (RFC 6675 section 5.1 SHOULD fill the holes after an RTO; RFC 5681 section
+  4.3) and BD-88 (RFC 8985 section 6.2 SHOULD: a windowed filter). The MSS after a PMTUD restore breaks no RFC; it is an
+  internal ordering fault. For BD-74 the reading (b) is correct by RFC 5681 section 3.2; limited to DupThresh, it moves
+  no stored run. Proposed order: BD-87, BD-86, BD-53 with BD-54 and N3, BD-74, BD-82, BD-84, BD-88, the PMTUD restore;
+  no parameter except the window of BD-88 (Tcp 300 s, LegacyTcp infinite). Gate A of these entries is asked with 10
+  questions.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
