@@ -244,6 +244,13 @@ const DelayedInitializer<std::vector<Ieee80211ModeSet>> Ieee80211ModeSet::modeSe
         entries.insert(entries.end(), legacyEntries.begin(), legacyEntries.end());
         return entries;
     }(), Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs0BW20MHz, Ieee80211HtMode::BAND_2_4GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG), PhyType::HT, true),
+    Ieee80211ModeSet("n(mixed-5Ghz)", appendHtModeEntries({
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode6MbpsCS20MHz, true },
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode12MbpsCS20MHz, true },
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode24MbpsCS20MHz, true },
+    }, true), Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs0BW20MHz,
+            Ieee80211HtMode::BAND_5GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED,
+            Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG), PhyType::HT, true),
     // IEEE Std 802.11-2024, 11.38.1: a VHT station also supports HT.
     // Model limitation: current advertised HT capability remains 20 MHz only.
     Ieee80211ModeSet("ac", appendHtModeEntries({
@@ -803,6 +810,8 @@ const IIeee80211Mode *Ieee80211ModeSet::getFasterMandatoryMode(const IIeee80211M
 
 const Ieee80211ModeSet *Ieee80211ModeSet::findModeSet(const char *mode)
 {
+    if (strcmp(mode, "ac-negotiated") == 0)
+        return getNegotiatedVhtModeSet();
     for (size_t index = 0; index < (&modeSets)->size(); index++) {
         const Ieee80211ModeSet *modeSet = &(&modeSets)->at(index);
         if (strcmp(modeSet->getName(), mode) == 0)
@@ -815,7 +824,14 @@ const Ieee80211ModeSet *Ieee80211ModeSet::getNegotiatedVhtModeSet()
 {
     static const Ieee80211ModeSet result = [] {
         const auto *base = getModeSet("ac");
-        auto extendedEntries = base->entries;
+        std::vector<Entry> extendedEntries;
+        for (const auto& entry : base->entries) {
+            int mcs = entry.mode->getVhtMcsIndex();
+            if (mcs < 0 || (mcs <= 7 && !entry.mode->isVhtShortGuardInterval() &&
+                    entry.mode->getDataMode()->getBandwidth() == MHz(20) &&
+                    entry.mode->getDataMode()->getNumberOfSpatialStreams() == 1))
+                extendedEntries.push_back(entry);
+        }
         const Ieee80211Vhtmcs *wideModes[] = {
             &Ieee80211VhtmcsTable::vhtMcs0BW40MHzNss1,
             &Ieee80211VhtmcsTable::vhtMcs1BW40MHzNss1,

@@ -76,8 +76,14 @@ void Ieee80211Transmitter::setModeSet(const Ieee80211ModeSet *modeSet)
 {
     if (this->modeSet != modeSet) {
         this->modeSet = modeSet;
-        if (mode != nullptr)
-            mode = modeSet != nullptr ? modeSet->getMode(mode->getDataMode()->getNetBitrate()) : nullptr;
+        if (mode != nullptr) {
+            if (modeSet != nullptr && bondedWidthSupport) {
+                auto compatible = modeSet->findMode(mode->getDataMode()->getNetBitrate());
+                mode = compatible ? compatible : modeSet->getSlowestMandatoryMode();
+            }
+            else
+                mode = modeSet != nullptr ? modeSet->getMode(mode->getDataMode()->getNetBitrate()) : nullptr;
+        }
     }
 }
 
@@ -142,6 +148,13 @@ const ITransmission *Ieee80211Transmitter::createTransmission(const IRadio *tran
     const Ieee80211Channel *transmissionChannel = computeTransmissionChannel(packet);
     W transmissionPower = computeTransmissionPower(packet);
     Hz transmissionBandwidth = transmissionMode->getDataMode()->getBandwidth();
+    const auto& bandRequest = packet->findTag<SignalBandReq>();
+    if (bondedWidthSupport && bandRequest && !std::isnan(bandRequest->getBandwidth().get()) && bandRequest->getBandwidth() > transmissionBandwidth) {
+        if (transmissionMode->getHtMcsIndex() >= 0 || transmissionMode->getVhtMcsIndex() >= 0 ||
+                transmissionBandwidth != MHz(20) || bandRequest->getBandwidth() > transmissionChannel->getOperatingWidth())
+            throw cRuntimeError("Invalid non-HT duplicate bandwidth request");
+        transmissionBandwidth = bandRequest->getBandwidth();
+    }
     if (transmissionMode->getDataMode()->getNumberOfSpatialStreams() > transmitter->getAntenna()->getNumAntennas())
         throw cRuntimeError("Number of spatial streams is higher than the number of antennas");
     auto vhtPsdu = packet->findTag<Ieee80211VhtPsduReq>();

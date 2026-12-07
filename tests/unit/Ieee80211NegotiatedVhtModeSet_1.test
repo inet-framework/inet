@@ -9,7 +9,22 @@ using namespace inet::physicallayer;
 %activity:
 const auto *base = Ieee80211ModeSet::getModeSet("ac");
 const auto *profile = Ieee80211ModeSet::getNegotiatedVhtModeSet();
-ASSERT(profile->getNumModes() == base->getNumModes() + 16);
+ASSERT(Ieee80211ModeSet::getModeSet("ac-negotiated") == profile);
+const auto *ht5 = Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
+ASSERT(ht5->getHtSupportedChannelWidths().count(MHz(40)) != 0);
+ASSERT(ht5->getReferenceMode()->getSifsTime() == SimTime(16, SIMTIME_US));
+ASSERT(ht5->getReferenceMode()->getSlotTime() == SimTime(9, SIMTIME_US));
+ASSERT(base != profile);
+int vhtCount = 0;
+for (int index = 0; index < profile->getNumModes(); index++) {
+    const auto *mode = profile->getMode(index);
+    if (mode->getVhtMcsIndex() >= 0) {
+        ASSERT(mode->getVhtMcsIndex() <= 7 && !mode->isVhtShortGuardInterval());
+        ASSERT(mode->getDataMode()->getNumberOfSpatialStreams() == 1);
+        vhtCount++;
+    }
+}
+ASSERT(vhtCount == 24);
 for (int width : {20, 40, 80}) {
     for (int mcs = 0; mcs < 8; mcs++) {
         bool found = false;
