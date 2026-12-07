@@ -793,6 +793,7 @@ void AisMac::observe(const Ptr<const AisMessage>& message, int channel, simtime_
     const auto frequency = frequencies[channel];
     auto& peer = peers[message->getMmsi()];
     peer.frequency = frequency;
+    peer.lastHeard = now;
     uint32_t state = 0;
     bool itdma = false;
     bool position = true;
@@ -1021,6 +1022,14 @@ void AisMac::updateTiming()
     }
 }
 
+int AisMac::getReceivedStationCount() const
+{
+    const auto now = simTime();
+    return std::min<std::ptrdiff_t>(0x3FFF, std::count_if(peers.begin(), peers.end(), [&](const auto& entry) {
+        return now - entry.second.lastHeard < SimTime(9 * FRAME_SECONDS);
+    }));
+}
+
 simtime_t AisMac::getReportingInterval(bool assignmentExpired)
 {
     const auto now = simTime();
@@ -1095,9 +1104,7 @@ simtime_t AisMac::getReportingInterval(bool assignmentExpired)
 
     if (profile == CLASS_A && (synchronization == 1 || synchronization == 3)) {
         const auto mmsi = reporting->par("mmsi").intValue();
-        const auto heard = std::count_if(peers.begin(), peers.end(), [&](const auto& entry) {
-            return entry.second.last > SIMTIME_ZERO && now - entry.second.last < SimTime(540);
-        });
+        const auto heard = getReceivedStationCount();
         const auto callsForSemaphore = std::any_of(peers.begin(), peers.end(), [&](const auto& entry) {
             return entry.first != synchronizationPeer && !entry.second.carrierSense &&
                 entry.second.synchronization == 3 && entry.second.last > SIMTIME_ZERO && now - entry.second.last < SimTime(40);
@@ -1168,7 +1175,7 @@ uint32_t AisMac::makeCommunicationState(int64_t slot, int channel, bool itdma)
     if (profile == SHORE) {
         const auto parity = (slot / 125) % 2;
         return parity == 0 ? sync | (2 << 14) | frameSlot(slot) :
-            sync | (3 << 14) | std::min(size_t(0x3FFF), peers.size());
+            sync | (3 << 14) | getReceivedStationCount();
     }
     auto& allocations = ownSlots[channel];
     const auto allocation = allocations.find(slot);
@@ -1188,7 +1195,7 @@ uint32_t AisMac::makeCommunicationState(int64_t slot, int channel, bool itdma)
     if (countdown == 2 || countdown == 4 || countdown == 6)
         submessage = frameSlot(slot);
     else if (countdown >= 3)
-        submessage = std::min(size_t(0x3FFF), peers.size());
+        submessage = getReceivedStationCount();
     else if (directUtc) {
         const auto utc = int64_t(par("utcEpoch").doubleValue() + simTime().dbl());
         submessage = ((utc / 3600 % 24) << 9) | ((utc / 60 % 60) << 2);

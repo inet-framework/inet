@@ -30,6 +30,7 @@ class INET_API AisMac : public OperationalBase, public cListener
         int frequency = 0;
         int synchronization = 3;
         int heardCount = 0;
+        simtime_t lastHeard;
         simtime_t last;
         simtime_t previous;
         bool base = false;
@@ -157,6 +158,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void observe(const Ptr<const AisMessage>& message, int channel, simtime_t arrival);
     void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
     void updateTiming();
+    int getReceivedStationCount() const;
     simtime_t getReportingInterval(bool assignmentExpired = false);
     void updateCongestion(int64_t slot);
     int64_t selectSlot(int channel, int64_t first, int64_t last, int span, std::vector<int64_t> *candidateSlots = nullptr);
