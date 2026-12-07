@@ -1765,10 +1765,13 @@ the merge queue, then the merge queue in INET.
   YAML, for a group with each value of the variable, for a pull request, a run by hand and a scheduled run; the script
   with a fake `gh` for 1, 12, 14 and 15 used runners and for an error of the API, and against the live repository (6 s);
   the enforcement tests. Not checked yet: a group with `both`.
-- [ ] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Check before the landing:
-  actionlint, the enforcement tests, and the selection and the baseline checkout on the merge of an open stacked pull
-  request with its base. Check after the landing, with a pair of small pull requests: PR2 gets tests, PR1 lands, the
-  four other checks of PR2 start, and PR2 enters the queue without a push.
+- [ ] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Checked locally: actionlint;
+  the enforcement tests; the selection on the merge commit of the stacked #1532 (0 of 160 unit tests, 9 of 1261 protocol
+  tests and 90 of 4726 fingerprint tests, with the new tests of the pull request below it); the baseline checkout on the
+  merge commit of the stacked #1537 (the pins of the whole stack).
+  Landed through the merge queue on 2026-12-07 as #1600 (a18cc0c6eb and 95aebe9b7d), 22 min after the queue step. Not
+  checked yet, with a pair of small pull requests: PR2 gets tests, PR1 lands, the four other checks of PR2 start, and PR2
+  can enter the queue without a push.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
