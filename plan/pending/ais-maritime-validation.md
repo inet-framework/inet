@@ -3633,6 +3633,30 @@ Do not claim unexecuted GUI checks or numerical validation results as passed.
 
 Move the plan to `plan/done/` only according to the repository's landing procedure.
 
+## Verify the AIS statistical references on the fork
+
+From a clean checkout of `mgonzalezlopezudc/inet:inet-ais`, load the
+OMNeT++, INET and `opp_repl` environments, then build and run the five AIS
+comparisons.
+
+```bash
+make -j"$(nproc)" MODE=release
+bash _scripts/github/checkout-ais-fork-statistics.sh
+opp_run_statistical_tests --load . -p inet -m release --no-build \
+  -w '^examples/ais$' -i '^omnetpp\.ini$' \
+  -c '^(ChartedMixedFleet|CongestedHarbor|GmskReception|MixedFleet|ShoreControl)$' -r 0
+doc/project/enforcement/check-baselines.sh b80dd49cd8..HEAD \
+  --baseline-repository statistical=statistics
+```
+
+The setup uses upstream `master` to resolve baseline history and fetches
+`Statistical-Baseline` pin data from `mgonzalezlopezudc/statistics:inet-ais`.
+It checks out the baseline that the resolver derives for the current source
+commit, including a local replay when the statistics and source bases differ.
+On GitHub Actions, manually run **Test: statistical** on the fork's
+`inet-ais` branch with the pull-request field empty to run the same five
+configurations.
+
 ---
 
 # 28. Definition of completion

@@ -21,6 +21,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # A manual validation of the AIS fork uses its five published statistics files.
+  AIS_FORK_STATISTICS: ${{ github.event_name == 'workflow_dispatch' && !inputs.pull-request && github.repository == 'mgonzalezlopezudc/inet' && github.ref == 'refs/heads/inet-ais' }}
+
 # A group of the merge queue runs each job on the self-hosted runners of fw, so that the jobs of pull requests,
 # which take the GitHub runners of the organization, cannot hold back a landing: the jobs that build and test on
 # the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
@@ -204,6 +208,10 @@ jobs:
             { echo "splits=[0]"; echo "build=false"; } >> $GITHUB_OUTPUT
             exit 0
           fi
+          if [ "$AIS_FORK_STATISTICS" = true ]; then
+            { echo "splits=[0]"; echo "build=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$USE_MAP" != true ]; then
             # a group of the merge queue, a run by hand, or a pull request without a map or with the label full-tests: all
             # tests
@@ -371,7 +379,11 @@ jobs:
           # inet.opp names the commit of the statistics repository that this INET commit passes with: its ref, or for
           # the trailer form the baseline that follows from the pin trailers and the marks; the command prints the
           # commit. The clone takes about 1 min, so it runs during the build of inet.
-          opp_checkout_test_baselines --load $GITHUB_WORKSPACE/inet -p inet statistical > $RUNNER_TEMP/statistical-baseline.log 2>&1 &
+          if [ "$AIS_FORK_STATISTICS" = true ]; then
+            bash "$GITHUB_WORKSPACE/inet/_scripts/github/checkout-ais-fork-statistics.sh" > "$RUNNER_TEMP/statistical-baseline.log" 2>&1 &
+          else
+            opp_checkout_test_baselines --load "$GITHUB_WORKSPACE/inet" -p inet statistical > "$RUNNER_TEMP/statistical-baseline.log" 2>&1 &
+          fi
           baseline=$!
 
           source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
@@ -389,7 +401,12 @@ jobs:
           echo "::group::Running statistical tests"
           # INET's inet.opp gives the baseline folder (statistics) and run 0 of each config
           args=(--load $INET_ROOT -p inet -m $MODE)
-          args+=(--split-count $SPLIT_COUNT --split-index $SPLIT)
+          if [ "$AIS_FORK_STATISTICS" = true ]; then
+            args+=(-w '^examples/ais$' -i '^omnetpp\.ini$'
+                   -c '^(ChartedMixedFleet|CongestedHarbor|GmskReception|MixedFleet|ShoreControl)$' -r 0 --no-build)
+          else
+            args+=(--split-count $SPLIT_COUNT --split-index $SPLIT)
+          fi
           if [ "$SELECT" = true ]; then
             # the tests that the change of the merge commit can affect, with the map of the job Environment and test map
             args+=(--changes HEAD --test-map $RUNNER_TEMP/test-map)
