@@ -1212,18 +1212,25 @@ Design:
 - The variable `MERGE_QUEUE_RUNNER` gets the value `both`. `github` sends each job of a group to the runners of GitHub,
   and `fw` to fw, as now, so that one variable moves the groups away from a pool that is down.
 - With `both`, the environment jobs and the aggregate jobs of a group run on fw, so that the choice of the pool does not
-  wait for a runner of GitHub. The test jobs of the chart, statistical and protocol tests run on fw.
-- With `both`, the environment job of each other kind counts the jobs of the repository that run on a runner of GitHub or
-  wait for one. With 8 or more free runners of the 20, the test jobs of the kind run on GitHub, else on fw. The jobs of
-  the other repositories of the organization are not counted. When the count fails, the test jobs run on fw.
+  wait for a runner of GitHub. The chart, statistical and protocol tests run on fw, and also the packet, queueing and
+  validation tests: they take 1.1 to 1.9 min there, the estimate of a group is the same for both places, and so only 3
+  workflows need a choice.
+- With `both`, the environment job of the fingerprint, module and unit tests chooses the pool of its test jobs (14 jobs on
+  GitHub) with `_scripts/github/select-group-pool.sh`. The script counts the jobs of the repository that run on a runner
+  of GitHub or wait for one, without the jobs of the group itself. With 8 or more free runners of the 20, the test jobs of
+  the kind run on GitHub, else on fw. The jobs of the other repositories of the organization are not counted. When the
+  count fails, the test jobs run on fw. The job `Test map` of the kind takes the same pool.
 - The number of splits of a full group follows the pool: on fw the chart and the protocol tests get 3 splits instead of
   6, the coverage fingerprint tests 4 instead of 8, the release fingerprint tests 1 instead of 2, and the module tests
   1 instead of 3.
 - The choice occurs once, at the start of a group. A pull request that starts at the same time can still take runners,
   and two kinds can choose different pools. The group works in each case; only its time changes.
-- All test jobs of a kind take the same pool, so the records of a test map come from one runner image. The names of the
-  required checks do not change.
-- Expected: a full group takes 14 to 16 min with free runners of GitHub, and about 22 min when pull requests hold them.
+- All test jobs of a kind take the same pool, so the records of a test map come from one runner image. The maps that the
+  groups wrote on fw and on GitHub name the same compiler and the same Python packages (the module and protocol maps of
+  f3fad51f97 and 48207b7898), so a pull request can use the map of each pool. The names of the required checks do not
+  change.
+- Expected: a full group takes about 13 min with 14 or more free runners of GitHub, 16 min with 8, and about 22 min when
+  pull requests hold them and all tests run on fw.
 - Not chosen: a pool for each single job, with the 12 longest jobs on fw. It saves 1 to 3 min more, but it needs a runner
   for each split, and the records of one map then come from two runner images. Also not chosen: a choice by the free
   runners of fw, because the list of the runners needs an admin of the organization.
@@ -1687,9 +1694,17 @@ the merge queue, then the merge queue in INET.
   selected no test in this group, because #1590 changed no path of theirs.
 - [x] 25. The map runs of a group on the runners of GitHub (3.25). The user chose it on 2026-12-07, after the
   measurement of the groups on fw. Checked locally: actionlint on all workflows; no job of the two map workflows has a
-  label of fw; the enforcement tests. Not checked yet: the map jobs of the first group after the landing.
-- [ ] 26. Both pools for a group (3.26). The user chose it on 2026-12-07. It needs step 25, and the variable
-  `MERGE_QUEUE_RUNNER` becomes `both` after the landing.
+  label of fw; the enforcement tests.
+  Landed through the merge queue on 2026-12-07 as #1598 (e1e91a87c0, a28041ed04 and 7fa7fc6235). In its own group, the
+  environment jobs and the `Records` jobs of both map workflows ran on runners of GitHub, and the `Records` jobs started
+  after the landing.
+- [x] 26. Both pools for a group (3.26). The user chose it on 2026-12-07. It needs step 25, and the variable
+  `MERGE_QUEUE_RUNNER` becomes `both` after the landing. Found during the work: the packet, queueing and validation tests
+  can stay on fw without a longer group, so only the fingerprint, module and unit workflows have the choice. Checked
+  locally: actionlint on all workflows; the steps that select the pool and the splits of the 5 workflows, taken from the
+  YAML, for a group with each value of the variable, for a pull request, a run by hand and a scheduled run; the script
+  with a fake `gh` for 1, 12, 14 and 15 used runners and for an error of the API, and against the live repository (6 s);
+  the enforcement tests. Not checked yet: a group with `both`.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -2238,9 +2253,13 @@ None of these commits changes a protocol, a model or a test.
 
 None of these commits changes a protocol, a model or a test.
 
-- **CT-26-1** `build: add: a script that selects the runners of the test jobs of a group`. Purpose: one place for the
-  choice of the pool (3.26). Files: `_scripts/github/`. Check: the script for each value of the variable, for free and
-  for busy runners of GitHub, and for an error of the API.
-- **CT-26-2** `build: change: the test jobs of a group take both pools`. Purpose: a full group takes 14 to 16 min with
-  free runners of GitHub, and about 22 min without them. Files: the workflows of the test kinds. Check: actionlint; the
-  outputs of the environment job of each kind for each pool; after the landing, the first groups with `both`.
+- **CT-26-1** `build: change: the full chart and protocol runs of a group have 3 splits on fw`. Purpose: less setup on the
+  4 large runners of fw. Files: `chart-tests.yml` and `protocol-tests.yml`. Check: the splits for each event and each value
+  of the variable.
+- **CT-26-2** `build: add: a script that selects the runners of the test jobs of a group`. Purpose: one place for the
+  choice of the pool (3.26). Files: `_scripts/github/select-group-pool.sh`. Check: free and busy runners of GitHub, and an
+  error of the API.
+- **CT-26-3** `build: change: a group of the merge queue can use the runners of fw and of GitHub`. Purpose: a full group
+  takes about 13 to 16 min with free runners of GitHub, and about 22 min without them. Files: `fingerprint-tests.yml`,
+  `module-tests.yml` and `unit-tests.yml`. Check: actionlint; the outputs of the environment job for each pool; after the
+  landing, the first groups with `both`.
