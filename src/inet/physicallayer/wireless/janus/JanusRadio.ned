@@ -8,8 +8,8 @@ import inet.physicallayer.wireless.common.radio.packetlevel.Radio;
 module JanusRadio extends Radio
 {
     parameters:
-        double centerFrequency @unit(Hz) = 11520Hz;
-        double bandwidth @unit(Hz) = 4160Hz;
+        double centerFrequency @unit(Hz) = default(11520Hz); // Center of the supported original JANUS band.
+        double bandwidth @unit(Hz) = default(4160Hz); // Width of the supported original JANUS band.
         signalAnalogRepresentation = "dimensional";
         initialRadioMode = default("receiver");
         transmitter.typename = default("JanusTransmitter");

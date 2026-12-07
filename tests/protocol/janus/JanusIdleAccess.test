@@ -442,7 +442,6 @@ seed-1-mt = ${seed=1,1,1,1,1,1,1,1,1,1,1,1,8,1,1,1,1,1,1,1,1,1,1,1,1 ! case}
 *.local.mac.rng-0 = 1
 *.local.app.startTime = ${start=0,0,0,0,10,10,8.3,8.3,10,0,0,0,0,3,12.9,30,30,30,30,30,30,30,0,0,0 ! case}s
 *.local.app.sendInterval = 30s
-*.local.mac.backgroundPower = 1pW
 *.radioMedium.mediumLimitCache.maxTransmissionDuration = 1.1s
 # All receivers listen over 4160 Hz. Derive noise density from the same
 # integrated power as the 1 pW SNIR equality stimulus.

@@ -9,8 +9,9 @@ simple JanusMac extends SimpleModule
 {
     parameters:
         string radioModule = default("^.radio");
-        double backgroundPower @unit(W);
+        double backgroundPower @unit(W) = default(1pW); // Fixed in-band background estimate for carrier sensing. Match it to the scenario's acoustic noise.
         @class(::inet::janus::JanusMac);
+        @display("i=block/layer");
         @signal[channelPower](type=double);
         @signal[energyBusy](type=bool);
         @signal[accessBusy](type=bool);

@@ -15,6 +15,7 @@ simple JanusApplication extends SimpleModule
         double startTime @unit(s) = default(0s);
         double sendInterval @unit(s) = default(5s);
         @class(::inet::janus::JanusApplication);
+        @display("i=block/source");
         @signal[baselineReceived](type=inet::Packet);
         @statistic[baselineReceived](source=baselineReceived; record=count);
     gates:
