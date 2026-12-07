@@ -43,7 +43,7 @@ concurrency:
 
 # Each job runs on the runners of GitHub, also for a group of the merge queue, and not on the self-hosted runners of fw
 # that the required jobs of a group can take: the queue does not wait for this workflow, and its jobs held the large
-# runners of fw during the wait for the required checks and during the records (3.25 of plan/pending/ci-turnaround.md).
+# runners of fw during the wait for the required checks and during the records (3.25 of plan/done/ci-turnaround.md).
 jobs:
   environment:
     name: Environment and test map
@@ -252,7 +252,7 @@ jobs:
         id: wait
         # A group lands only when its required checks pass, so its map is of use only then. The Records jobs start after
         # these checks, so that they do not take the runners that the required jobs of the group need (3.20 of
-        # plan/pending/ci-turnaround.md). The wait holds only this one runner. It stops at the timeout of the checks of
+        # plan/done/ci-turnaround.md). The wait holds only this one runner. It stops at the timeout of the checks of
         # the merge queue (120 min), and the run then records nothing.
         if: github.event_name == 'merge_group' && (steps.commits.outputs.run == 'update' || steps.commits.outputs.run == 'full')
         timeout-minutes: 130

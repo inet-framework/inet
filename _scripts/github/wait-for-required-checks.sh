@@ -3,7 +3,7 @@
 # Waits until each required check of master has completed on COMMIT, the commit of a group of the merge queue.
 # The map workflows (statistical-test-map.yml, chart-test-map.yml) start their Records jobs only after it: a group
 # lands only when its required checks pass, so its map is of use only then, and the Records jobs would hold large
-# runners that the required jobs of the group need (3.20 of plan/pending/ci-turnaround.md).
+# runners that the required jobs of the group need (3.20 of plan/done/ci-turnaround.md).
 #
 # Once a minute, the script reads the check runs and the commit statuses of COMMIT. A required context passes when
 # its newest check run completed with success, skipped or neutral, and it fails when that run completed with another

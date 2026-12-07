@@ -71,7 +71,7 @@ jobs:
   validation-tests:
     needs: changes
     # The job runs only when the job `Paths that can change a result` finds such a path. Else it takes no runner,
-    # and the job `Validation tests` passes (step 12 of plan/pending/ci-turnaround.md).
+    # and the job `Validation tests` passes (step 12 of plan/done/ci-turnaround.md).
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     strategy:
@@ -135,7 +135,7 @@ jobs:
           RELEVANT: ${{ needs.changes.outputs.relevant }}
         run: |
           echo "changes: $CHANGES, validation-tests: $TESTS"
-          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # the test job runs only when it tests (step 12 of plan/done/ci-turnaround.md); a skipped test job
           # passes when the job changes that it needs passed and says that no test runs
           if [ "$TESTS" = skipped ] && [ "$RELEVANT" != true ]; then
             TESTS=success

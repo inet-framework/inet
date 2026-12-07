@@ -5,7 +5,7 @@ name: "Check: merge queue runs"
 # new group for the same pull request (after a landing past the queue, or after a removal and a new
 # entry). These runs hold runners of the limit of the organization (20 jobs at the same time), and
 # the runs of the current group wait for them. This workflow cancels them when a group starts and
-# when a pull request leaves the queue (step 6C of plan/pending/ci-turnaround.md).
+# when a pull request leaves the queue (step 6C of plan/done/ci-turnaround.md).
 #
 # _scripts/github/cancel-old-group-runs.py cancels only a run of a group whose branch is gone or
 # points to another commit, and which GitHub made before this run. It keeps the runs of a group that

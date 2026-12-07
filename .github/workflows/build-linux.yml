@@ -5,7 +5,7 @@ name: "Build: Linux"
 # requests and of the groups of the merge queue restore; the coverage jobs of a group write the records of the test
 # maps (TR-CI-FULL-RUN of doc/project/rule/testing.md). On master, the job omnetpp also saves the built tree of
 # omnetpp, which the jobs restore instead of the configuration and the build of omnetpp (step 7 of
-# plan/pending/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp or a new runner image. Before
+# plan/done/ci-turnaround.md); a run each night gives the tree of a new head of omnetpp or a new runner image. Before
 # it, the job packages saves the snapshot of the Ubuntu packages of the jobs for the runner image, from which the jobs
 # install them instead of a download from the mirror (step 14).
 

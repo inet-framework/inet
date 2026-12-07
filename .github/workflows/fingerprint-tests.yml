@@ -16,7 +16,7 @@ name: "Test: fingerprint"
 # only the splits that hold a selected test: by run time when the map has the times of its runs
 # (opp_select_tests --split-count), else by count. The full run of a group and of a scheduled run has
 # 8 splits of the coverage tests and 2 of the release tests, because the coverage mode is slower (step
-# 17 of plan/pending/ci-turnaround.md). The job `Fingerprint tests` is the required check, so the
+# 17 of plan/done/ci-turnaround.md). The job `Fingerprint tests` is the required check, so the
 # names of the splits can change from run to run.
 
 on:
@@ -47,12 +47,12 @@ concurrency:
 # the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
 # MERGE_QUEUE_RUNNER=github sends the groups to ubuntu-latest, for example while fw is down.
 # MERGE_QUEUE_RUNNER=both lets a group use both: the job environment sends the test jobs of this workflow to
-# ubuntu-latest when enough runners of GitHub are free (3.26 of plan/pending/ci-turnaround.md).
+# ubuntu-latest when enough runners of GitHub are free (3.26 of plan/done/ci-turnaround.md).
 jobs:
   environment:
     name: Environment and test map
     # Its first step reads the paths of the change; its other steps run only for a change with a path that can
-    # change a result (step 12 of plan/pending/ci-turnaround.md).
+    # change a result (step 12 of plan/done/ci-turnaround.md).
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     permissions:
       contents: read
@@ -255,7 +255,7 @@ jobs:
           # of the merge queue and a scheduled run run the debug tests in coverage mode to write the map (decision D11),
           # and their full run gives the coverage tests 8 splits and the release tests 2: a split of the debug or
           # coverage tests was the last job of 15 of 22 groups, and the 4 release splits took 2 to 10 min (step 17 of
-          # plan/pending/ci-turnaround.md). On fw, the group gets 4 and 1: fw has only 4 large runners, and each job has
+          # plan/done/ci-turnaround.md). On fw, the group gets 4 and 1: fw has only 4 large runners, and each job has
           # about 1.4 min of setup (3.26). The other runs give both modes the same splits of 4.
           write_outputs() {  # SPLITS BUILD
             local debug=debug coverage=8 release=2 matrix
@@ -352,7 +352,7 @@ jobs:
     needs: environment
     # The job runs only when the job `Environment and test map` says that it tests: for a pull request with a
     # selected test, and for a group or a run by hand with a path that can change a result. Else it takes no
-    # runner, and the job `Fingerprint tests` passes (step 12 of plan/pending/ci-turnaround.md). The matrix holds only
+    # runner, and the job `Fingerprint tests` passes (step 12 of plan/done/ci-turnaround.md). The matrix holds only
     # the splits that hold a selected test (the job environment selects once).
     if: needs.environment.outputs.build == 'true'
     name: fingerprint-tests (${{ matrix.mode }}, ${{ matrix.split }})
@@ -500,7 +500,7 @@ jobs:
           BUILD: ${{ needs.environment.outputs.build }}
         run: |
           echo "environment: $ENVIRONMENT, fingerprint-tests: $TESTS"
-          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # the test job runs only when it tests (step 12 of plan/done/ci-turnaround.md); a skipped test job
           # passes when the job environment that it needs passed and says that no test runs
           if [ "$TESTS" = skipped ] && [ "$BUILD" != true ]; then
             TESTS=success

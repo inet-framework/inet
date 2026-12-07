@@ -1,6 +1,6 @@
 name: omnetpp
 description: >-
-  Gives the job omnetpp in the folder omnetpp of the workspace (step 7 of plan/pending/ci-turnaround.md): the built
+  Gives the job omnetpp in the folder omnetpp of the workspace (step 7 of plan/done/ci-turnaround.md): the built
   tree from actions/cache when the cache has it for the commit and the runner image, else a checkout of the commit,
   which configure-omnetpp.sh and build-omnetpp.sh then configure and build. The job must check out INET in the folder
   inet first, because this action and its script are there.

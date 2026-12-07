@@ -1,7 +1,7 @@
 #!/bin/env bash
 
 # This script gives the omnetpp commit of a ref and the key of its built tree in actions/cache (step 7 of
-# plan/pending/ci-turnaround.md). The tree holds omnetpp configured and built for the jobs, so its key names the
+# plan/done/ci-turnaround.md). The tree holds omnetpp configured and built for the jobs, so its key names the
 # omnetpp commit, the version of the runner image, whose packages the build uses, and the hash of the scripts that
 # build the tree and of the package list of install-packages.sh (step 16; only its list since step 14A, because the
 # rest of that script does not change what the tree is built with). A change of them gives a new tree: until Build: Linux saves it on
