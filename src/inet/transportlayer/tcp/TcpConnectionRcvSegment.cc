@@ -93,6 +93,8 @@ TcpEventCode TcpConnection::process_RCV_SEGMENT(Packet *tcpSegment, const Ptr<co
     // snapshot delivered-bytes so consumers can read this segment's newly
     // acked+sacked bytes as deliveredBytes - prrDeliveredMark (RFC 6937 PRR input)
     state->prrDeliveredMark = state->deliveredBytes;
+    // and the bytes that this segment marks lost (RFC 9937 section 6.2, SafeACK)
+    state->prrMarkedLostMark = state->markedLostBytes;
     state->accEcnTsProgress = false;
 
     // reset the per-segment D-SACK detection (RFC 2883 loss undo)

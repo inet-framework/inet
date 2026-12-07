@@ -1,0 +1,101 @@
+%description:
+
+RFC 9937 section 6.2 and Linux tcp_cwnd_reduction() -- the slow-start reduction bound of PRR adds a
+segment only for an ACK that shows no new loss.
+
+RFC 9937 (Proportional Rate Reduction, which obsoletes RFC 6937) gives an ACK at which pipe is at
+or below ssthresh SndCnt = MAX(prr_delivered - prr_out, DeliveredData), plus SMSS when the ACK
+is a SafeACK: "SND.UNA advances and no further loss indicated". Linux tcp_cwnd_reduction() adds
+the packet when FLAG_SND_UNA_ADVANCED is set and newly_lost (rs->losses, the packets that the ACK
+marked lost) is 0. INET passed 0 for the newly lost data from each caller, so an ACK that advanced
+SND.UNA and marked a loss also added a segment (BD-83 of the defect list).
+
+Host A (TcpCubic with SACK, RACK and PRR; mss 1000, no timestamps, an initial window of ten
+segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20 ms. The relay removes the
+segments from 1000 to 5999 once, and once the segment at 13000, the last one that Limited
+Transmit sends before the recovery. RACK marks the five segments lost at the third SACK, and the
+recovery (ssthresh 7000, from the beta of CUBIC) sends them again one by one, with pipe below
+ssthresh: the slow-start reduction bound. The ACK of the retransmission of the segment at 1000,
+at 0.241056 s, advances SND.UNA to 2000, and it makes RACK mark the segment at 13000 lost, which
+was sent before that retransmission. There pipe is 4000, prr_delivered 6000 and prr_out 5000, so
+SndCnt is MAX(1000, 1000) = 1000 bytes, and with the segment added it would be 2000.
+
+Observation: at that ACK host A sends one data segment, the retransmission of the segment at
+13000, and no second one. The last step requires that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    ProtocolTest test("Rfc9937PrrNoSlowStartAfterLoss");
+    // the segments from 1000 to 5999 of the first flight, and the segment at 13000, the last
+    // that Limited Transmit sends before the recovery, the first time each
+    for (int offset : {1000, 2000, 3000, 4000, 5000, 13000}) {
+        std::string expression = "tcp.sequenceNo == {isn} + 1 + " + std::to_string(offset) + " && ipv4.totalLengthField > 100B";
+        std::string description = "the segment at " + std::to_string(offset) + ", the first time";
+        test.intercept(tap("tap").from("host1").filterPacket(expression.c_str()).nth(1).drop().describe(description.c_str()));
+    }
+    return test
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 2000")
+                  .first()
+                  .describe("the ACK of the retransmission of the segment at 1000: SND.UNA advances, and RACK marks the segment at 13000 lost")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 13000")
+                  .describe("the retransmission of the segment at 13000")
+                  .within(0.00001))
+        .never(on("host1.tcp").signal("packetSentToLower")
+                   .filterEvent(carriesData)
+                   .describe("a second data segment at that ACK: the slow-start reduction bound adds a segment only when the ACK shows no loss")
+                   .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc9937PrrNoSlowStartAfterLoss compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.tcpAlgorithmClass = "TcpCubic"
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9937PrrNoSlowStartAfterLoss: PASS

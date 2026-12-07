@@ -9,7 +9,10 @@ SACK option the tester removes. Only the late ACK reports the SACKed data.
 At the ACK 4001, RACK takes the retransmission of segment 1 as its reference
 (RFC 8985 section 6.2 step 2 for a cumulatively acknowledged segment, as
 Linux tcp_clean_rtx_queue() calls tcp_rack_advance()) and marks 4001:10001
-lost, and PRR sends 4001:5001 and 5001:6001 again. At the late ACK, the
+lost, and PRR sends 4001:5001 again: the ACK shows a new loss, so it is no
+SafeACK of RFC 9937 section 6.2, and PRR adds no segment to the delivered
+data (Linux tcp_cwnd_reduction() adds one only when newly_lost is 0). At the
+late ACK, the
 SACKed 5001:10001 is delivered data, and A sends new data at once, as PRR
 allows, and none of the SACKed segments again. The packetdrill script
 prr-ss-ack-below-snd_una-cubic of inet-gpl checks the same on Linux. Without
@@ -63,13 +66,11 @@ cmdenv-log-prefix="[%c]: "
 %contains: stdout
 [1.007 B010] A.1000 < B.2000: A ack 4001 win 61535   Option(s): NOP NOP# removing options
 
-%# ...at which RACK marks 4001:10001 lost from that retransmission, and PRR sends two segments again
+%# ...at which RACK marks 4001:10001 lost from that retransmission, and PRR sends one segment again (no SafeACK)
 %contains: stdout
 RACK: marked 6000 bytes lost by time (RACK.rtt=0.004)
 %contains: stdout
 [1.009 A014] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 65535
-%contains: stdout
-[1.009 A015] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 65535
 
 %# the late ACK: below SND.UNA (4001), with the first report of 5001:10001...
 %contains: stdout
@@ -77,6 +78,6 @@ RACK: marked 6000 bytes lost by time (RACK.rtt=0.004)
 
 %# ...sends new data at once, and none of the SACKed segments again
 %contains: stdout
-[1.010 A016] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 65535
+[1.010 A015] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 65535
 %not-contains-regex: stdout
-A0(1[3-9]|2[0-9])\] A\.1000 > B\.2000: A [6-9]001:
+A0(1[3-9]|2[0-9])\] A\.1000 > B\.2000: A [5-9]001:
