@@ -63,6 +63,15 @@ class INET_API ITcpRecovery : public cObject
      * goes through receivedAckForUnackedData().
      */
     virtual bool startRecoveryOnLoss() { return false; }
+
+    /**
+     * Called for an ACK of new data outside a recovery, when it started no recovery,
+     * after the window grew and before the sending by the window. RFC 6675 section 2
+     * counts an ACK with new SACK information as a duplicate ACK also when it moves
+     * SND.UNA, and step (3) of its section 5 may send new data by the pipe; with the loss
+     * detection of DupThresh, as RFC 8985 section 9.2 excludes RFC 6675 with RACK.
+     */
+    virtual void receivedAckForUnackedDataOutsideRecovery() {}
 };
 
 } // namespace tcp

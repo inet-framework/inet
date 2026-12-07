@@ -427,6 +427,8 @@ struct TcpStateVariables
     simtime_t firstSynSentTime = -1; // when the first SYN was sent (Linux tp->retrans_stamp); a retransmitted SYN does not change it
     uint64_t prrDeliveredMark = 0; // snapshot of deliveredBytes at the start of the current segment (per-ACK delta = newly acked+sacked)
     uint64_t prrMarkedLostMark = 0; // snapshot of markedLostBytes at the start of the current segment (per-ACK delta = newly lost)
+    bool newSackInSegment = false; // the segment in hand SACKs data that no SACK reported before: a duplicate acknowledgment of RFC 6675 section 2
+    bool duplicateAckOfNewData = false; // the ACK in hand moved SND.UNA and counts as a duplicate ACK of RFC 6675 section 5, so DupAcks is 1 after it
     bool sawAccEcnOpt = false; // AccECN: an AccECN option arrived on a segment other than a SYN (Linux saw_accecn_opt)
 
     // TCP Fast Open (RFC 7413)
