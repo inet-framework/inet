@@ -1,0 +1,48 @@
+%description:
+Check coherent flat-surface attenuation against the independent reference in
+reference/lossy_two_ray_reference.py, including the lossy vertical phase case.
+
+%includes:
+#include "inet/physicallayer/wireless/common/pathloss/LossyTwoRayInterference.h"
+
+%global:
+using namespace inet;
+using namespace inet::physicallayer;
+using namespace inet::units::values;
+
+struct TestModel : LossyTwoRayInterference {
+    using LossyTwoRayInterference::ReceptionPathLoss;
+};
+
+%activity:
+const mps speed(299792458);
+const Hz frequency(162e6);
+const auto evaluate = [&](double distance, double left, double right, double conductivity, bool vertical) {
+    return TestModel::ReceptionPathLoss(speed, distance, left, right, 80, conductivity, vertical).computePathLoss(frequency);
+};
+for (const auto& reference : {std::array<double, 4>{100, 0, 0, 65.613}, {100, 5, 0, 65.224},
+                               {100, 0, 1, 54.107}, {100, 5, 1, 52.164}, {1000, 5, 0, 80.160},
+                               {1000, 0, 1, 80.453}, {1000, 5, 1, 81.598}, {10000, 5, 0, 119.985},
+                               {10000, 5, 1, 117.939}}) {
+    const auto [distance, conductivity, vertical, expected] = reference;
+    const auto gain = evaluate(distance, 5, 20, conductivity, vertical);
+    ASSERT(gain > 0 && gain <= 1);
+    ASSERT(std::abs(-10 * std::log10(gain) - expected) < 0.1);
+    ASSERT(gain == evaluate(distance, 20, 5, conductivity, vertical));
+}
+ASSERT(evaluate(0, 5, 5, 5, true) == 1);
+ASSERT(evaluate(0.001, 5, 5, 5, true) == 1);
+const auto lambda = (speed / frequency).get();
+ASSERT(std::abs(10 * std::log10(evaluate(lambda * (1 - 1e-6), 5, 5, 5, true) /
+                               evaluate(lambda * (1 + 1e-6), 5, 5, 5, true))) < 0.01);
+const double far = 1e6;
+const double spreading = lambda / (4 * M_PI * std::hypot(far, 15));
+const double normalizedAtNull = evaluate(far, 5, 20, 5, false) / (spreading * spreading);
+ASSERT(std::abs(normalizedAtNull - 4.629977579e-7) < 1e-10);
+const TestModel::ReceptionPathLoss reception(speed, 1000, 5, 20, 80, 5, true);
+ASSERT(reception.computePathLoss(Hz(150e6)) != reception.computePathLoss(frequency));
+ASSERT(reception.computePathLoss(frequency) == reception.computePathLoss(frequency));
+EV << "Lossy two-ray checks passed\n";
+
+%contains: stdout
+Lossy two-ray checks passed

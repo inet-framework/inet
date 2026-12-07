@@ -1,0 +1,3 @@
+Coherent path loss over a lossy reflecting surface
+
+LossyTwoRayInterference models the direct and reflected rays over a flat surface with configurable relative permittivity, conductivity, and polarization.
