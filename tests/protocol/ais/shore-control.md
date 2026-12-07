@@ -21,3 +21,32 @@ transmits before and after the period and stays silent during it.
 The [assignment expiry case](M13716AisPostAssignmentCadence.test) gives a
 constant-speed Class A vessel a 5 s reporting assignment. It checks that
 the first autonomous report gaps after expiry return to the 10 s cadence.
+
+The [Message 22 region case](M13716AisMessage22Regions.test) sends a base
+station position and tagged AIS bursts through the scalar radio. It checks
+both receive bands after each change. An addressed command outside all
+regions and a geographic command with a reserved mode leave tuning alone.
+A newer region takes precedence at a shared boundary. An addressed update
+there must change that newer region and leave its neighbor intact. The
+previous implementation fails when the vessel moves into the older region
+because it applied the update there.
+
+```mermaid
+sequenceDiagram
+    participant S as Shore transmitter
+    participant V as Vessel at the shared boundary
+    S->>V: Install west region
+    S->>V: Install east region
+    Note over V: East region controls tuning
+    S->>V: Send addressed Message 22
+    Note over V: Moving west restores the original west bands
+    Note over V: Moving east selects the addressed bands
+```
+
+In the same case, adding a ninth region evicts the most distant existing
+region. A new overlapping region removes its predecessor, as verified
+from both the surviving and vacated areas. Two runs then check that the
+vessel falls back to nominal channels when it travels more than 500 NM
+from the region or when the update reaches 24 hours of age. The timed run
+sends another addressed command after expiry and before the next cleanup.
+The expired record cannot be renewed by this command.

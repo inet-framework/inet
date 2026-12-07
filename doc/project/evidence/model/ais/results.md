@@ -44,3 +44,17 @@ separate streams to align their first sends. Each ship alone reached shore
 twice. With both ships active, neither of the four position bursts reached
 the shore decoder. The first signals began arriving at 60.533363354 s and
 60.533363387 s on AIS 1. Their arrival intervals overlapped for about 24 ms.
+
+## Manufacturer cadence and region-store verification
+
+The debug AIS protocol suite passed all 31 files. Both cases used seed set 0.
+
+| Case | Runs | Observation |
+| --- | ---: | --- |
+| [Class A static reports](../../../../../tests/protocol/ais/M13716AisClassAStaticReport.test) | 1 | The shore decoded the startup and daily Message 24 Part B reports with the same manufacturer identifier. The check also passed on `4b4841ac44`. |
+| [Message 22 regions](../../../../../tests/protocol/ais/M13716AisMessage22Regions.test) | 2 | Shared-boundary selection, addressed updates, overlap and capacity replacement, and both expiry modes passed. On `4b4841ac44`, the shared-boundary update changed the wrong region. After correcting that selection, the timed control exposed a second failure when an addressed command arrived after expiry and before cleanup. The corrected lookup applies the shared-boundary update to the active region and ignores the command received after expiry. |
+
+```sh
+opp_run_protocol_tests --load . -p inet -m debug --no-build \
+    -w '^tests/protocol/ais$'
+```

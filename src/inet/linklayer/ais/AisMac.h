@@ -170,6 +170,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void loadShoreReservations();
     void applyAssignment(const AisAssignment& assignment, int channel, int64_t slot);
     void applyGroupAssignment(const AisGroupAssignment& assignment);
+    const Region *findRegion(int longitude, int latitude) const;
     void rememberRegion(int west, int south, int east, int north, int channelA, int channelB, bool power);
     void updateRegion();
     std::unique_ptr<const physicallayer::ScalarNoise> computePower(int channel, simtime_t start, simtime_t end) const;

@@ -22,6 +22,7 @@ namespace {
 constexpr int NOMINAL_CHANNEL_A = 161975000;
 constexpr int NOMINAL_CHANNEL_B = 162025000;
 constexpr int FRAME_SECONDS = 60;
+constexpr int REGION_LIFETIME_SECONDS = 86400;
 
 int frameSlot(int64_t slot)
 {
@@ -883,14 +884,9 @@ void AisMac::observe(const Ptr<const AisMessage>& message, int channel, simtime_
             const auto mmsi = reporting->par("mmsi").intValue();
             if (report->getMode() == 0 && (report->getDestination1() == mmsi || report->getDestination2() == mmsi)) {
                 const auto own = reporting->getMotion();
-                for (const auto& region : regions) {
-                    if (own.longitude >= region.west * 1000 && own.longitude <= region.east * 1000 &&
-                        own.latitude >= region.south * 1000 && own.latitude <= region.north * 1000) {
-                        rememberRegion(region.west, region.south, region.east, region.north,
-                            report->getChannelA(), report->getChannelB(), report->getLowPower());
-                        break;
-                    }
-                }
+                if (const auto region = findRegion(own.longitude, own.latitude))
+                    rememberRegion(region->west, region->south, region->east, region->north,
+                        report->getChannelA(), report->getChannelB(), report->getLowPower());
             }
         }
     }
@@ -1459,6 +1455,18 @@ int channelFrequency(int channel)
 
 } // namespace
 
+const AisMac::Region *AisMac::findRegion(int longitude, int latitude) const
+{
+    // At a shared boundary the latest applicable command takes precedence.
+    const auto now = simTime();
+    for (auto region = regions.rbegin(); region != regions.rend(); ++region)
+        if (now - region->received < SimTime(REGION_LIFETIME_SECONDS) &&
+            longitude >= region->west * 1000 && longitude <= region->east * 1000 &&
+            latitude >= region->south * 1000 && latitude <= region->north * 1000)
+            return &*region;
+    return nullptr;
+}
+
 void AisMac::rememberRegion(int west, int south, int east, int north, int channelA, int channelB, bool power)
 {
     const auto first = channelFrequency(channelA);
@@ -1493,7 +1501,7 @@ void AisMac::updateRegion()
     const auto own = reporting->getMotion();
     const auto known = hasPosition(own.longitude, own.latitude);
     regions.erase(std::remove_if(regions.begin(), regions.end(), [&](const Region& region) {
-        if (simTime() - region.received >= SimTime(86400))
+        if (simTime() - region.received >= SimTime(REGION_LIFETIME_SECONDS))
             return true;
         if (!known)
             return false;
@@ -1503,13 +1511,9 @@ void AisMac::updateRegion()
     }), regions.end());
     std::array<int, 2> nextFrequencies{NOMINAL_CHANNEL_A, NOMINAL_CHANNEL_B};
     lowPower = false;
-    if (known) {
-        for (const auto& region : regions)
-            if (own.longitude >= region.west * 1000 && own.longitude <= region.east * 1000 &&
-                own.latitude >= region.south * 1000 && own.latitude <= region.north * 1000) {
-                nextFrequencies = region.frequencies;
-                lowPower = region.lowPower;
-            }
+    if (const auto region = findRegion(own.longitude, own.latitude)) {
+        nextFrequencies = region->frequencies;
+        lowPower = region->lowPower;
     }
     if (frequencies != nextFrequencies) {
         if (isCarrierSense())

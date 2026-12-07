@@ -1,0 +1,275 @@
+%description:
+Apply Message 22 over the air and verify region precedence, replacement, and expiry.
+
+%extraargs: -r 0..1
+
+%includes:
+#include "AisGmskTestSupport.h"
+#include "inet/common/geometry/common/GeographicCoordinateSystem.h"
+#include "inet/mobility/static/StationaryMobility.h"
+#include "inet/physicallayer/wireless/common/radio/packetlevel/BandListening.h"
+
+#include <memory>
+
+%global:
+using namespace inet;
+using namespace inet::aistest;
+using namespace inet::physicallayer;
+
+class TestMobility : public StationaryMobility
+{
+  public:
+    void moveTo(const Coord& position)
+    {
+        Enter_Method_Silent();
+        lastPosition = position;
+        emitMobilityStateChangedSignal();
+    }
+};
+
+Define_Module(TestMobility);
+
+class Observer : public GmskObservationProbe
+{
+    static constexpr int WEST_BAND = 156625000;
+    static constexpr int EAST_BAND = 156675000;
+    static constexpr int ADDRESSED_BAND = 156775000;
+    static constexpr int EXTRA_BAND = 156825000;
+    static constexpr int REPLACEMENT_BAND = 156875000;
+    cMessage *timer = nullptr;
+    int step = 0;
+    bool timeExpiry;
+
+    virtual void initialize() override
+    {
+        GmskObservationProbe::initialize();
+        timeExpiry = par("timeExpiry");
+        timer = new cMessage("Message 22 region stimulus");
+        scheduleAt(SimTime(1), timer);
+    }
+
+    int listeningFrequency(int channel) const
+    {
+        const auto rx = radio("ship", channel);
+        std::unique_ptr<const IListening> listening(rx->getReceiver()->createListening(rx, simTime(),
+            simTime() + SimTime(1), Coord::ZERO, Coord::ZERO));
+        return check_and_cast<const BandListening *>(listening.get())->getCenterFrequency().get();
+    }
+
+    void expectBands(int first, int second) const
+    {
+        ASSERT(listeningFrequency(0) == first && listeningFrequency(1) == second);
+    }
+
+    void moveTo(int longitude, int latitude = 31200)
+    {
+        const auto coordinates = check_and_cast<IGeographicCoordinateSystem *>(station("geographicCoordinateSystem"));
+        const auto position = coordinates->computeSceneCoordinate(GeoCoord(deg(latitude / 600.0), deg(longitude / 600.0), m(0)));
+        check_and_cast<TestMobility *>(station("ship")->getSubmodule("mobility"))->moveTo(position);
+    }
+
+    void sendRegion(int west, int east, int channel, int mode = 0)
+    {
+        auto report = makeShared<ais::AisRegionalChannelManagement>();
+        report->setMmsi(1234500);
+        report->setSouthWestLongitude(west);
+        report->setNorthEastLongitude(east);
+        report->setSouthWestLatitude(31195);
+        report->setNorthEastLatitude(31205);
+        report->setChannelA(channel);
+        report->setChannelB(14);
+        report->setMode(mode);
+        sendFrame("shore", ais::encodeAisFrame(report), listeningFrequency(0));
+    }
+
+    void sendAddressed()
+    {
+        auto report = makeShared<ais::AisAddressedChannelManagement>();
+        report->setMmsi(1234500);
+        report->setDestination1(244005000);
+        report->setChannelA(1075);
+        report->setChannelB(14);
+        sendFrame("shore", ais::encodeAisFrame(report), listeningFrequency(0));
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        const int current = step++;
+        if (current >= 9 && current <= 15) {
+            const int west = 2715 + (current - 9) * 10;
+            sendRegion(west, west + 5, 1076);
+        }
+        else {
+            constexpr int SECOND = 156700000;
+            switch (current) {
+                case 0: {
+                    Packet payload("shore position", bytes("10004b59107eac3b000205265c07704c0040000000"));
+                    sendFrame("shore", ais::encodeAisFrame(ais::decodeAisPayload(payload)), AIS1);
+                    break;
+                }
+                case 1: sendAddressed(); break;
+                case 2:
+                    expectBands(AIS1, AIS2);
+                    sendRegion(2690, 2700, 72);
+                    break;
+                case 3:
+                    expectBands(WEST_BAND, SECOND);
+                    sendRegion(2700, 2710, 73);
+                    break;
+                case 4:
+                    expectBands(EAST_BAND, SECOND);
+                    sendRegion(2695, 2705, 1076, 15);
+                    break;
+                case 5:
+                    expectBands(EAST_BAND, SECOND);
+                    sendAddressed();
+                    break;
+                case 6:
+                    expectBands(ADDRESSED_BAND, SECOND);
+                    moveTo(2697);
+                    break;
+                case 7:
+                    expectBands(WEST_BAND, SECOND);
+                    moveTo(2703);
+                    break;
+                case 8:
+                    expectBands(ADDRESSED_BAND, SECOND);
+                    moveTo(2700);
+                    break;
+                case 16: moveTo(2767); break;
+                case 17:
+                    expectBands(AIS1, AIS2);
+                    moveTo(2777);
+                    break;
+                case 18:
+                    expectBands(EXTRA_BAND, SECOND);
+                    moveTo(2700);
+                    break;
+                case 19: sendRegion(2685, 2695, 1077); break;
+                case 20: moveTo(2698); break;
+                case 21:
+                    expectBands(AIS1, AIS2);
+                    moveTo(2692);
+                    break;
+                case 22:
+                    expectBands(REPLACEMENT_BAND, SECOND);
+                    moveTo(2703);
+                    break;
+                case 23:
+                    expectBands(ADDRESSED_BAND, SECOND);
+                    if (timeExpiry) {
+                        scheduleAt(SimTime(86405), timer);
+                        return;
+                    }
+                    moveTo(2703, 37200);
+                    break;
+                case 24:
+                    if (timeExpiry) {
+                        expectBands(ADDRESSED_BAND, SECOND);
+                        scheduleAt(SimTime(86406, SIMTIME_S) + SimTime(250, SIMTIME_MS), timer);
+                        return;
+                    }
+                    expectBands(AIS1, AIS2);
+                    moveTo(2703);
+                    break;
+                case 25:
+                    if (timeExpiry) {
+                        // The stored region has expired, but periodic pruning has not run yet.
+                        expectBands(ADDRESSED_BAND, SECOND);
+                        sendAddressed();
+                        scheduleAt(SimTime(86408), timer);
+                        return;
+                    }
+                    [[fallthrough]];
+                case 26:
+                    expectBands(AIS1, AIS2);
+                    return;
+            }
+        }
+        scheduleAt(simTime() + SimTime(1), timer);
+    }
+
+    virtual void verify() const override
+    {
+        ASSERT(step == (timeExpiry ? 27 : 26));
+        ASSERT(select("ship", false, 4, 4).size() == 1);
+        ASSERT(select("ship", false, 22, 22).size() == (timeExpiry ? 14 : 13));
+    }
+
+  public:
+    ~Observer() { cancelAndDelete(timer); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.queueing.sink.PassivePacketSink;
+
+simple Observer
+{
+    bool timeExpiry;
+}
+
+simple TestMobility extends StationaryMobility
+{
+    parameters:
+        @class(TestMobility);
+}
+
+module ScriptedShore
+{
+    submodules:
+        mobility: StationaryMobility;
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        sink[2]: PassivePacketSink;
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> sink[i].in;
+        }
+}
+
+network AisMessage22RegionsTest
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: ScriptedShore;
+        ship: AisVessel { mmsi = 244005000; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisMessage22RegionsTest
+sim-time-limit = ${limit=28s,86409s}
+*.observer.timeExpiry = ${false,true ! limit}
+seed-set = 0
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+*.observer.cmdenv-log-level = info
+**.cmdenv-log-level = warn
+*.ship.mobility.typename = "TestMobility"
+**.mobility.initFromDisplayString = false
+*.shore.mobility.initialX = 100m
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+
+%contains: stdout
+AIS protocol observations passed
