@@ -1,14 +1,20 @@
 %description:
 
-Run the shipped synthetic maritime example and check the vessel and stationary
-positions at fixed times, including a midpoint and the final dwell.
+Run the maritime example with its shipped synthetic tracks and with AIS tracks
+generated from the shipped fixture. Sample mobility after initialization,
+between waypoints, before and after the delayed start, and after playback ends.
+Check that OMNeT++ loads a non-ASCII AIS display name with its literal punctuation.
 
 %extraargs: -c SyntheticAssertions -r 0
-%prerun-command: python3 maritime-test.py
+%prerun-command: python3 maritime-test.py prepare
+%postrun-command: python3 maritime-test.py ais
 
 %file: maritime-test.py
 
+import csv
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -23,12 +29,44 @@ def prepare():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(example / relative, target)
 
+    with (example / "tracks/fixtures/staggered.csv").open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        columns = reader.fieldnames
+        rows = list(reader)
+    for row in rows:
+        if row["mmsi"] == "224000001":
+            row["name"] = r'A Coruña "Pilot" \ ${configname}'
+    with (work / "tracks/ais-input.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
 
-prepare()
+    subprocess.run([sys.executable, str(example / "scripts/prepare_ais_tracks.py"),
+                    "--input", "tracks/ais-input.csv", "--map", "maps/coruna.json",
+                    "--from", "2026-06-14T08:00:00Z", "--to", "2026-06-14T08:15:00Z",
+                    "--output-dir", "generated"], cwd=work, check=True)
+
+
+def run_ais():
+    candidates = (Path("MaritimeMobility_1_dbg"), Path("MaritimeMobility_1"), Path("work"))
+    simulator = next((path.resolve() for path in candidates if path.is_file()), None)
+    if simulator is None:
+        simulator = Path("../work").resolve(strict=True)
+    with Path("ais.out").open("w", encoding="utf-8") as output:
+        subprocess.run([str(simulator), "-u", "Cmdenv", "-f", "omnetpp.ini",
+                        "-c", "AisAssertions", "-r", "0"], stdout=output,
+                       stderr=subprocess.STDOUT, check=True)
+
+
+if sys.argv[1] == "prepare":
+    prepare()
+else:
+    run_ais()
 
 %file: test.cc
 
 #include <iostream>
+#include <string>
 
 #include "inet/common/geometry/common/Wgs84.h"
 #include "inet/mobility/contract/IMobility.h"
@@ -42,13 +80,15 @@ class MaritimeSampler : public cSimpleModule
 {
   private:
     cMessage *sampleTimer = nullptr;
+    bool ais = false;
     int nextSample = 0;
 
   protected:
     virtual void initialize() override
     {
+        ais = par("ais");
         sampleTimer = new cMessage("sample");
-        scheduleAt(SIMTIME_ZERO, sampleTimer);
+        scheduleAt(ais ? SimTime(299) : SIMTIME_ZERO, sampleTimer);
     }
 
     void checkPosition(cModule *node, const GeoCoord& expectedGeo)
@@ -75,26 +115,44 @@ class MaritimeSampler : public cSimpleModule
     {
         auto network = getParentModule();
         auto firstVessel = network->getSubmodule("vessel", 0);
-        constexpr int times[] = {0, 90, 180, 600};
-        const GeoCoord expected[] = {
-            {deg(43.45), deg(-8.50), m(0)},
-            // Independent spherical midpoint of the first two waypoints.
-            {deg(43.452500108924), deg(-8.504999793312), m(0)},
-            {deg(43.455), deg(-8.51), m(0)},
-            {deg(43.465), deg(-8.53), m(0)},
-        };
-        checkPosition(firstVessel, expected[nextSample]);
-        checkStationaryPosition("coastStation");
-        checkStationaryPosition("buoy");
-        if (++nextSample < 4)
-            scheduleAt(SimTime(times[nextSample]), message);
+        if (ais) {
+            constexpr int times[] = {299, 300, 301, 750};
+            if (nextSample == 3)
+                checkPosition(firstVessel, GeoCoord(deg(43.46), deg(-8.50), m(0)));
+            else {
+                // At 301 s the second vessel is 1/600 of the way along its great circle.
+                const GeoCoord expected = nextSample == 2 ?
+                    GeoCoord(deg(43.440000011599), deg(-8.440066666664), m(0)) :
+                    GeoCoord(deg(43.44), deg(-8.44), m(0));
+                checkPosition(network->getSubmodule("vessel", 1), expected);
+            }
+            if (nextSample == 0 && std::string(firstVessel->getDisplayName()) != R"(A Coruña "Pilot" \ ${configname})")
+                throw cRuntimeError("Unexpected AIS display name: %s", firstVessel->getDisplayName());
+            if (++nextSample < 4)
+                scheduleAt(SimTime(times[nextSample]), message);
+        }
+        else {
+            constexpr int times[] = {0, 90, 180, 600};
+            const GeoCoord expected[] = {
+                {deg(43.45), deg(-8.50), m(0)},
+                // Independent spherical midpoint of the first two waypoints.
+                {deg(43.452500108924), deg(-8.504999793312), m(0)},
+                {deg(43.455), deg(-8.51), m(0)},
+                {deg(43.465), deg(-8.53), m(0)},
+            };
+            checkPosition(firstVessel, expected[nextSample]);
+            checkStationaryPosition("coastStation");
+            checkStationaryPosition("buoy");
+            if (++nextSample < 4)
+                scheduleAt(SimTime(times[nextSample]), message);
+        }
     }
 
     virtual void finish() override
     {
         if (nextSample != 4)
             throw cRuntimeError("Expected four maritime samples, observed %d", nextSample);
-        std::cout << "Synthetic maritime playback assertions passed.\n";
+        std::cout << (ais ? "AIS" : "Synthetic") << " maritime playback assertions passed.\n";
     }
 
   public:
@@ -112,6 +170,7 @@ import inet.examples.mobility.maritime.MaritimeNetwork;
 simple MaritimeSampler
 {
     parameters:
+        bool ais = default(false);
         @class(::maritime_test::MaritimeSampler);
 }
 
@@ -123,7 +182,7 @@ network MaritimeMobilityTest extends MaritimeNetwork
 
 %inifile: omnetpp.ini
 
-include maritime-fixture/omnetpp.ini
+include maritime-fixture/generated/ais.ini
 
 [General]
 ned-path = .;../../../../src;../../../../examples
@@ -134,5 +193,13 @@ record-scalar-results = false
 extends = SyntheticTraffic
 network = MaritimeMobilityTest
 
+[Config AisAssertions]
+extends = AisTraffic
+network = MaritimeMobilityTest
+*.sampler.ais = true
+
 %contains: stdout
 Synthetic maritime playback assertions passed.
+
+%contains: ais.out
+AIS maritime playback assertions passed.

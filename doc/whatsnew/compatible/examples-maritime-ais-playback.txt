@@ -1,0 +1,3 @@
+Synchronized AIS track playback in the maritime example
+
+Convert a CSV of recorded vessel positions to a maritime playback configuration. Vessels start at their original offsets from a shared simulation epoch, and Qtenv displays the corresponding UTC clock.

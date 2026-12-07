@@ -1,0 +1,5 @@
+mmsi,timestamp,latitude,longitude,name,type
+224000001,2026-06-14T08:00:00Z,43.4600,-8.4600,Fixture Cargo,cargo
+224000001,2026-06-14T08:10:00Z,43.4600,-8.5000,Fixture Cargo,cargo
+224000002,2026-06-14T08:05:00Z,43.4400,-8.4400,Fixture Tanker,tanker
+224000002,2026-06-14T08:15:00Z,43.4400,-8.4800,Fixture Tanker,tanker
