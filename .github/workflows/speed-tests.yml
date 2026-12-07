@@ -1,0 +1,68 @@
+name: "Test: speed"
+
+# Compares the number of CPU instructions of each showcase simulation with tests/speed/store.json, with a limit of 10 %.
+# The runners of GitHub have no instruction counter, so the job runs on a self-hosted runner of fw, whose administrator
+# permits perf_event_open in the containers (plan/pending/speed-tests-on-fw.md). Only the code of master and of a
+# branch that a person with the role write selects runs there, never the code of a pull request, so this is not a
+# required check. A failed run names each simulation with its measured and its stored number; opp_update_speed_test_results
+# changes the stored numbers (tests/speed/README.txt).
+
+on:
+  schedule:
+    # after the other nightly runs
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+    # nothing
+
+permissions:
+  contents: read
+
+jobs:
+  speed-tests:
+    # a fork has no runner of fw, and its job would wait for one
+    if: github.repository == 'inet-framework/inet'
+    runs-on: [self-hosted, linux, fw-large]
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        mode: ["release"]
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+          persist-credentials: false
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: omnetpp-6.x
+      # fw mounts its shared ccache there
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: ./inet/.github/actions/packages
+      - name: Check the CPU instruction counter
+        run: python3 $GITHUB_WORKSPACE/inet/_scripts/github/check-instruction-counter.py
+      - name: Build and test
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
+
+          echo "::group::Installing opp_repl"
+          python3 -m venv $GITHUB_WORKSPACE/venv
+          source $GITHUB_WORKSPACE/venv/bin/activate
+          python3 -m pip install -r $GITHUB_WORKSPACE/omnetpp/python/requirements.txt
+          python3 -m pip install "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@github_ci"
+          echo "::endgroup::"
+
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
+
+          echo "::group::Running speed tests"
+          # INET's inet.opp gives the mode, the showcases folder and run 0 of each config
+          PYTHONUNBUFFERED=1 opp_run_speed_tests --load $INET_ROOT -p inet -m $MODE -l INFO \
+            --result-file $RUNNER_TEMP/speed-test-results.json
+          echo "::endgroup::"
+      - uses: actions/upload-artifact@v7
+        if: always() # even if the test failed, of course
+        with:
+          name: speed-test-results
+          path: ${{ runner.temp }}/speed-test-results.json
+          if-no-files-found: ignore
