@@ -164,6 +164,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
     Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;
     void loadCommands();
+    int getCommandChannel(const Command& command) const;
     void loadShoreReservations();
     void applyAssignment(const AisAssignment& assignment, int channel, int64_t slot);
     void applyGroupAssignment(const AisGroupAssignment& assignment);

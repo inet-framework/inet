@@ -13,6 +13,11 @@ The [Class A precedence case](M13716AisClassAAssignmentPrecedence.test) assigns
 30 s slots to a vessel with a 10 s autonomous cadence. It requires Message 2
 and checks the gaps for more than one frame.
 
+The [addressed channel case](M13716AisAddressedShoreChannel.test)
+compares the shore command's transmit channel with the last position report
+received from its target, then checks the configured channel for an unheard
+target.
+
 The [assignment expiry case](M13716AisPostAssignmentCadence.test) gives a
 constant-speed Class A vessel a 5 s reporting assignment. It checks that
 the first autonomous report gaps after expiry return to the 10 s cadence.

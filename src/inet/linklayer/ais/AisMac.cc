@@ -335,7 +335,7 @@ void AisMac::scheduleReport()
         if (!commands.empty() && commands.front().due <= due) {
             due = commands.front().due;
             pendingCommand = commands.front().payload;
-            pendingChannel = commands.front().channel;
+            pendingChannel = getCommandChannel(commands.front());
             pendingMessage = pendingCommand->getMessageId();
         }
         if (pendingMessage == 0)
@@ -507,6 +507,10 @@ void AisMac::deferReport(simtime_t time)
 
 void AisMac::attemptRandomAccess()
 {
+    if (pendingCommand && getCommandChannel(commands.front()) != pendingChannel) {
+        schedulePlan(simTime());
+        return;
+    }
     std::vector<int64_t> eligible;
     const auto first = selectSlot(pendingChannel, pendingSlot, randomAccessEnd, pendingSpan, &eligible);
     if (first < 0) {
@@ -1283,6 +1287,33 @@ void AisMac::loadCommands()
             commands.push_back({due, channel, payload});
     }
     std::stable_sort(commands.begin(), commands.end(), [](const auto& a, const auto& b) { return a.due < b.due; });
+}
+
+int AisMac::getCommandChannel(const Command& command) const
+{
+    unsigned heardChannels = 0;
+    const auto addDestination = [&](uint32_t mmsi) {
+        const auto peer = peers.find(mmsi);
+        if (mmsi == 0 || peer == peers.end())
+            return;
+        if (peer->second.frequency == frequencies[0])
+            heardChannels |= 1;
+        else if (peer->second.frequency == frequencies[1])
+            heardChannels |= 2;
+    };
+    if (const auto assignment = dynamicPtrCast<const AisAssignment>(command.payload)) {
+        for (size_t i = 0; i < assignment->getAssignmentsArraySize(); ++i)
+            addDestination(assignment->getAssignments(i).destination);
+    }
+    else if (const auto management = dynamicPtrCast<const AisAddressedChannelManagement>(command.payload)) {
+        addDestination(management->getDestination1());
+        addDestination(management->getDestination2());
+    }
+    if (heardChannels == 1)
+        return 0;
+    if (heardChannels == 2)
+        return 1;
+    return command.channel;
 }
 
 void AisMac::applyAssignment(const AisAssignment& assignment, int channel, int64_t slot)
