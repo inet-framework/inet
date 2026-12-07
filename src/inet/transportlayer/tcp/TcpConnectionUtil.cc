@@ -1682,7 +1682,7 @@ void TcpConnection::sendFin()
     tcpAlgorithm->ackSent();
 }
 
-uint32_t TcpConnection::sendSegment(uint32_t bytes)
+void TcpConnection::restoreMssAfterPmtudTimeout()
 {
     // PMTUD (RFC 1191): if the probe timeout has elapsed since the last MSS reduction,
     // restore the original negotiated MSS to probe for increased path MTU.
@@ -1705,6 +1705,11 @@ uint32_t TcpConnection::sendSegment(uint32_t bytes)
         }
         state->pmtudLastMssReduction = -1;
     }
+}
+
+uint32_t TcpConnection::sendSegment(uint32_t bytes)
+{
+    restoreMssAfterPmtudTimeout();
 
     // FIXME check it: where is the right place for the next code (sacked/rexmitted)
     if (state->sack_enabled && state->afterRto) {
@@ -2011,6 +2016,12 @@ uint32_t TcpConnection::getDataSndUna() const
 
 bool TcpConnection::sendData(uint32_t congestionWindow)
 {
+    // The restore after the timeout of PMTUD comes before the segments of the burst are
+    // sized, so the first burst after the timeout has the MSS that it brings back, as Linux
+    // tcp_current_mss() takes the path MTU of the route before each push is sized; at the
+    // first segment, sendSegment() found the sizes of the burst taken already (BD-89).
+    restoreMssAfterPmtudTimeout();
+
     // MSG_MORE holds only for the SEND that brought it, not for a later send of an ACK
     bool msgMoreHold = state->msgMoreThisSend;
     state->msgMoreThisSend = false;

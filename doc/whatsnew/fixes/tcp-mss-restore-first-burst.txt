@@ -1,0 +1,3 @@
+The first burst after the timeout of PMTUD has the restored MSS
+
+After pmtudTimeout, TCP restored the MSS of the handshake at the first segment that it sent, but the burst of that segment had been sized with the reduced MSS, so only the next burst used the restored MSS. Now the restore comes before the burst is sized, as Linux takes the path MTU before each burst.

@@ -6,14 +6,14 @@ The claim (Tcp.ned): "Time after which the original MSS is restored to probe for
 MTU (RFC 1191, Section 6.3)".
 
 The classes: rfc1191 (600 s, the default, the 10 minutes of RFC 1191 section 6.3) and other
-(another value). The code: TcpConnection::sendSegment() restores the MSS of the handshake at
-the first segment after the value has passed since the last reduction. This test separates "other" from the other value.
+(another value). The code: TcpConnection::restoreMssAfterPmtudTimeout(), from sendData() and
+sendSegment(), restores the MSS of the handshake at the first send after the value has passed
+since the last reduction. This test separates "other" from the other value.
 
 Host under test: host1, which sends to host2 through the router, whose link to host2 has an MTU
 of 1000 bytes: 10000 bytes at 0.2 s, which reduce the MSS, and then 20000 bytes at 1 s and at
-3 s. The restore comes at the first segment after the timeout; the burst of that segment keeps
-the segment size that the sender computed before, and the next burst has the MSS of the
-handshake, after the delayed ACK of host2 (200 ms). The test looks for 0.5 s at each part. Observation: level 1, the data of 1 s leave host1 in frames of at most 1000 bytes of IP; the
+3 s. The restore comes at the first send after the timeout, before the burst is sized, so that
+burst has the MSS of the handshake. The test looks for 0.5 s at each part. Observation: level 1, the data of 1 s leave host1 in frames of at most 1000 bytes of IP; the
 data of 3 s include a frame above 1000 bytes.
 
 %# parameter: Tcp.pmtudTimeout
