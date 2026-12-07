@@ -8,6 +8,8 @@
 #include "inet/applications/pingapp/PingApp.h"
 
 #include <iostream>
+#include <set>
+#include <typeinfo>
 
 #include "inet/applications/pingapp/PingApp_m.h"
 #include "inet/common/ModuleAccess.h"
@@ -525,9 +527,17 @@ std::vector<L3Address> PingApp::getAllAddresses()
 
     int lastId = getSimulation()->getLastComponentId();
 
+    // a failed dynamic_cast is expensive, and a large network has many modules of few C++ classes, so each class that
+    // is not an interface table is cast only once
+    std::set<const std::type_info *> otherTypes;
     for (int i = 0; i <= lastId; i++) {
-        IInterfaceTable *ift = dynamic_cast<IInterfaceTable *>(getSimulation()->getModule(i));
-        if (ift) {
+        cModule *module = getSimulation()->getModule(i);
+        if (module == nullptr || otherTypes.count(&typeid(*module)) != 0)
+            continue;
+        IInterfaceTable *ift = dynamic_cast<IInterfaceTable *>(module);
+        if (ift == nullptr)
+            otherTypes.insert(&typeid(*module));
+        else {
             for (int j = 0; j < ift->getNumInterfaces(); j++) {
                 NetworkInterface *ie = ift->getInterface(j);
                 if (ie && !ie->isLoopback()) {
