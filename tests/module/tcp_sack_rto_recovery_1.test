@@ -4,9 +4,11 @@ during a loss recovery, "a new recovery phase (as described in Section 5) MUST
 NOT be initiated until HighACK is greater than or equal to the new value of
 RecoveryPoint". The tester deletes the first segment and its fast
 retransmission, and it delays the new segment 2001:2501 of the fast recovery,
-so the timeout at t=4 comes during the fast recovery. The duplicate ACK of
-t=4.002 then starts no new fast recovery, so the window stays in the slow
-start of the timeout: 500 bytes, and 1000 bytes after the ACK of t=4.003,
+so the timeout at t=4.005 comes during the fast recovery; the timer runs from
+the fast retransmission at t=1.005 (RFC 6298 section 5), and the delay of
+2.999 s brings the segment to the receiver just before it. The duplicate ACK of
+t=4.006 then starts no new fast recovery, so the window stays in the slow
+start of the timeout: 500 bytes, and 1000 bytes after the ACK of t=4.007,
 which completes the recovery of the timeout. A new recovery would set it to
 ssthresh, 1250 bytes. tcp_frto_4 is the same with F-RTO.
 
@@ -26,7 +28,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.sackSupport = true
 *.*_tcp.mss = 500
 *.*_tcp.initialWindow = "rfc3390"
-*.tcptester.script="a3 delete; a7 delete; a8 delay 2.995"
+*.tcptester.script="a3 delete; a7 delete; a8 delay 2.999"
 
 include ../../lib/defaults.ini
 
@@ -46,10 +48,10 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 [1.005 A007] A.1000 > B.2000: A 1:501(500) ack 501 win 5000 # deleting
 [1.005 A008] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # removing original
-[4.000 A008] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # introducing copy
-[4.001 A009] A.1000 > B.2000: A 1:501(500) ack 501 win 5000 
-[4.002 B005] A.1000 < B.2000: A ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
-[4.003 B006] A.1000 < B.2000: A ack 2501 win 5000 
+[4.004 A008] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # introducing copy
+[4.005 A009] A.1000 > B.2000: A 1:501(500) ack 501 win 5000 
+[4.006 B005] A.1000 < B.2000: A ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
+[4.007 B006] A.1000 < B.2000: A ack 2501 win 5000 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 No new loss recovery before the RecoveryPoint of the RTO (RFC 6675 section 5.1)

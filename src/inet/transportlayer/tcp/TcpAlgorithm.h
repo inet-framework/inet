@@ -249,6 +249,15 @@ class INET_API TcpAlgorithm : public SimpleModule
     virtual void cancelRttMeasurement(uint32_t fromseq, uint32_t toseq) {}
 
     /**
+     * Called when a retransmission sends the sequence numbers [fromseq, toseq) again.
+     * RFC 6298 section 5: a segment is never retransmitted less than one RTO after its
+     * previous transmission, and the timeout retransmits the segment at snd_una, so a
+     * retransmission of that segment restarts the timer when it would expire sooner.
+     * Default-empty.
+     */
+    virtual void rearmRexmitTimerOnRetransmission(uint32_t fromseq, uint32_t toseq) {}
+
+    /**
      * Called when snd_una is about to advance, BEFORE the acked range
      * [fromSeq, toSeq) is discarded from the send/rexmit queues. At this point
      * the scoreboard data for [fromSeq, toSeq) (transmit counts, SACK state) is

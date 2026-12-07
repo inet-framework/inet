@@ -1,0 +1,3 @@
+A retransmission of the first unacknowledged segment restarts the retransmission timer
+
+The retransmission timer ran from the last acknowledgment of new data, so after a late fast retransmit it could expire before the acknowledgment of the fast retransmission came back, and the timeout sent the same segment again less than one retransmission timeout after the fast retransmit, which RFC 6298 forbids. Now a retransmission of the first unacknowledged segment outside a timeout (a fast retransmit, a send of the SACK recovery, a retransmission of RACK, a tail loss probe) restarts the timer when it would expire sooner, in every flavour, as Linux does.

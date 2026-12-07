@@ -1,7 +1,9 @@
 %description:
 A timeout ends the fast recovery of Reno without SACK: the tester drops
 segment a12 and its fast retransmission a18. The retransmission timer
-then sends 9217:10241 again, and cwnd restarts at one segment. The ACK of
+runs from the fast retransmission a18 at 1.221 (RFC 6298 section 5: no
+retransmission less than one RTO after the one before), and at 2.221 it
+sends 9217:10241 again, and cwnd restarts at one segment. The ACK of
 that retransmission is an ACK of new data after the timeout, so Reno
 grows cwnd in slow start; it does not set cwnd to ssthresh, as at the
 end of a fast recovery.
@@ -28,14 +30,14 @@ include ../../lib/defaults.ini
 
 %contains: stdout
 [1.239 B021] A.1000 < B.2000: A ack 9217 win 16384
-[2.217 A029] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
-[2.219 B022] A.1000 < B.2000: A ack 25601 win 16384
-[2.221 A030] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 16384
-[2.221 A031] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 16384
-[2.223 B023] A.1000 < B.2000: A ack 27649 win 16384
+[2.221 A029] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
+[2.223 B022] A.1000 < B.2000: A ack 25601 win 16384
+[2.225 A030] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 16384
+[2.225 A031] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 16384
+[2.227 B023] A.1000 < B.2000: A ack 27649 win 16384
 
 %contains: stdout
-[2.432] tcpdump finished, A:36 B:26 segments
+[2.436] tcpdump finished, A:36 B:26 segments
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
