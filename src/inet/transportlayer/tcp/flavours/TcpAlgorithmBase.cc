@@ -718,7 +718,11 @@ bool TcpAlgorithmBase::sendData(bool sendCommandInvoked)
     // Therefore, a TCP SHOULD set cwnd to no more than RW before beginning
     // transmission if the TCP has not sent data in an interval exceeding
     // the retransmission timeout."
-    if (!conn->isSendQueueEmpty()) { // do we have any data to send?
+    // RFC 5681 section 4.1 restarts an idle connection; a connection with data in flight is
+    // not idle, also when it has sent nothing for a retransmission timeout, for example in
+    // a recovery or while it waits for its timeout, whose own response then reduces cwnd.
+    // Linux tcp_slow_start_after_idle_check() returns while packets are out (BD-79).
+    if (!conn->isSendQueueEmpty() && state->snd_una == state->snd_max) { // do we have any data to send, with none in flight?
         if ((simTime() - state->time_last_data_sent) > state->rexmit_timeout) {
             // RFC 5681, page 11: "For the purposes of this standard, we define RW = min(IW,cwnd)."
             if (state->init_cwnd_mode != 0 || state->initialCwndSegments != 0)

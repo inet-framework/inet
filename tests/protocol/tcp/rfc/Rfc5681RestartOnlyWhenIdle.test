@@ -1,0 +1,91 @@
+%description:
+
+RFC 5681 section 4.1 and Linux tcp_slow_start_after_idle_check() -- the restart window applies to an
+idle connection, not to a connection with data in flight.
+
+RFC 5681 section 4.1, "Restarting Idle Connections": "a TCP SHOULD set cwnd to no more than RW
+before beginning transmission if the TCP has not sent data in an interval exceeding the
+retransmission timeout". Linux tcp_slow_start_after_idle_check() returns while packets are out
+(tp->packets_out). TcpAlgorithmBase::sendData() applied the restart also with data in flight, for
+example while the connection waited for the timeout of a lost segment, so new data of the
+application left with the restart window (BD-79 of the defect list).
+
+Host A (TcpNewReno with SACK and RACK; mss 1000, no timestamps, the tail loss probe off so that a
+lost last segment waits for its timeout; the default initial window of 4000 bytes) writes 1000
+bytes at 0.2 s, 4000 bytes at 0.3 s and 25000 bytes at 1.31 s over a link with a round trip of 20
+ms; host B acknowledges each segment at once. The relay removes the last segment of the second
+write once. The ACKs of its first three segments arrive at 0.32 s, grow cwnd to 7000 bytes and
+restart the retransmission timer, which expires at 1.32035456 s. At 1.31 s the last data was
+sent 1.01 s before, more than the retransmission timeout of 1 s, and 1000 bytes are in flight.
+
+Observation: at the third write host A sends six segments, the room of cwnd 7000 beside the
+1000 bytes in flight; with the restart window of 4000 bytes it sent three. The last step requires
+that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681RestartOnlyWhenIdle")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 4000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the last segment of the second write, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 5000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the first segment of the third write, at 1.31 s")
+                  .within(2.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the sixth segment of the third write, at the same time: cwnd is 7000 bytes with 1000 bytes in flight")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc5681RestartOnlyWhenIdle compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.tlpEnabled = false
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1000;0.3 4000;1.31 25000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681RestartOnlyWhenIdle: PASS

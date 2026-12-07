@@ -1,0 +1,3 @@
+The restart window applies only to an idle connection
+
+TCP sets cwnd to the restart window before it sends when it has sent no data for a retransmission timeout (RFC 5681, Restarting Idle Connections). INET applied it also when data was in flight, for example in a loss recovery or while the connection waited for the timeout of a lost segment, so new data left with the restart window. Linux restarts only when no packet is in flight, and a connection with data in flight is not idle. Now the restart applies only with no data in flight. Simulations whose connections send new data after such a wait change.
