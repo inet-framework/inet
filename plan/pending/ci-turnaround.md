@@ -1235,6 +1235,66 @@ Design:
   for each split, and the records of one map then come from two runner images. Also not chosen: a choice by the free
   runners of fw, because the list of the runners needs an admin of the organization.
 
+### 3.27 Tests for a stacked pull request (step 27)
+
+A stacked pull request has the branch of another pull request as its base. Below, PR1 has the base `master`, and PR2
+has the base PR1.
+
+Facts (2026-12-07):
+
+- PR2 gets no tests. The `pull_request` trigger of the 9 test workflows and of `enforcement-tests.yml` has the filter
+  `branches: master`. This plan has no reason for the filter. 11 of the 127 open pull requests are stacked.
+- When PR1 lands, GitHub deletes its branch and changes the base of PR2 to `master`. This sends only the event `edited`.
+  The test workflows, `check-sealing.yml` and `check-baseline-attribution.yml` do not listen to it, so their required
+  checks stay at "waiting" until the next push. `check-pull-request.yml` listens to it: for #1536, it started 3 s after
+  the base change, and no other workflow started.
+- The queue lands PR1 with new hashes, and PR2 still has the old commits of PR1. When PR2 changes the same lines, it
+  conflicts with `master` (#1536 after #1535). `git cherry` finds the 8 old commits of #1535 in `master`, so a rebase of
+  #1536 drops them.
+- The selection needs no change. Its base is the first parent of the merge commit, which is the head of PR1 here. The map
+  commit must be an ancestor of that base, and the selection takes all changes since the map commit: PR1 and PR2.
+- The baseline checkout of opp_repl uses the merge base with `origin/master`, not the base of the pull request.
+
+The accepted behavior:
+
+| # | Event | What runs | Waits for | Why |
+| --- | --- | --- | --- | --- |
+| 1 | Push of PR1 | the incremental tests of PR1 | nothing | feedback to the author |
+| 2 | Push of PR2 | the incremental tests of PR1 and PR2 together | nothing | feedback to the author |
+| 3 | "Merge when ready" on PR1 | nothing | the required checks of PR1 | the queue does a rebase when `master` moved |
+| 4 | The queue tests PR1 | the full tests of `master` with PR1 | step 3, and the group before it | they decide the landing |
+| 5 | PR1 lands | no tests | the required checks of step 4 | `master` moves to the commit that step 4 tested |
+| 6a | The fingerprint and opp maps | the job `Test map`, from the records of step 4 | the tests of its kind in step 4 | later incremental runs select fewer tests |
+| 6b | The statistical and chart maps | the selected tests and a sample of 5 % | the required checks of step 4 | as 6a |
+| 7 | The base of PR2 becomes `master` | only the checks that compare PR2 with `master` | step 5 | the tests of step 2 still count for the same head |
+| 8 | PR2 conflicts with `master` | the incremental tests, after the rebase of the author | the author | PR1 landed with new hashes |
+| 9 | "Merge when ready" on PR2 | steps 4 to 6 for PR2 | step 7 or 8, and the group before it | as step 4 |
+
+Nothing waits for a map: until the map of the new `master` is ready, a pull request uses an older map and runs more tests.
+
+Design:
+
+- The 9 test workflows and `enforcement-tests.yml` lose the filter `branches: master` of their `pull_request` trigger.
+  GitHub reads the required checks of the head commit, so the results of step 2 count after the base change. The full
+  run of the group still decides the landing (TR-CI-FULL-RUN).
+- The checks that compare a pull request with its base keep the filter: `Mechanical audit`, `Baseline merge`,
+  `Source seal policy` and `Attribution runs`. A result against PR1 must not count for `master`: a person can also change
+  the base by hand, before PR1 lands. `check-sealing.yml` and `check-baseline-attribution.yml` get the event type
+  `edited`, as `check-pull-request.yml` has it.
+- GitHub also sends `edited` for a new title or description, and a job condition cannot filter these events, because a
+  skipped required job counts as passed (TR-REQ-REPORTS). So an edit runs the two checks again. They take about 20 s
+  each, but a change of a sealed path needs a new approval, and a commit that moves a baseline gets new attribution runs.
+- The test workflows do not get `edited`: an edit of the description would stop the running tests and start them again.
+- `build-linux.yml` keeps its filter: it is not a required check, and the test jobs build PR2.
+
+Limits:
+
+- GitHub takes the workflow files of a pull request from its merge with its base. So an open stacked pull request gets
+  tests only after the branch of its PR1 has this change.
+- A push to PR1 sends no event for PR2. The tests of PR2 use the new PR1 only after the next push of PR2.
+- A push of a whole stack starts one run for each pull request of the stack, and each run also selects the tests of the
+  pull requests below it. Step 27 measures the runner minutes.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1705,6 +1765,10 @@ the merge queue, then the merge queue in INET.
   YAML, for a group with each value of the variable, for a pull request, a run by hand and a scheduled run; the script
   with a fake `gh` for 1, 12, 14 and 15 used runners and for an error of the API, and against the live repository (6 s);
   the enforcement tests. Not checked yet: a group with `both`.
+- [ ] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Check before the landing:
+  actionlint, the enforcement tests, and the selection and the baseline checkout on the merge of an open stacked pull
+  request with its base. Check after the landing, with a pair of small pull requests: PR2 gets tests, PR1 lands, the
+  four other checks of PR2 start, and PR2 enters the queue without a push.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -2263,3 +2327,16 @@ None of these commits changes a protocol, a model or a test.
   takes about 13 to 16 min with free runners of GitHub, and about 22 min without them. Files: `fingerprint-tests.yml`,
   `module-tests.yml` and `unit-tests.yml`. Check: actionlint; the outputs of the environment job for each pool; after the
   landing, the first groups with `both`.
+
+### Step 27
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-27-1** `plan: change: the facts and the design of step 27`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-27-2** `build: change: a stacked pull request gets the incremental tests`. Purpose: the author of a pull request on
+  top of another one sees the test results before the first one lands (3.27). Files: the 9 test workflows,
+  `enforcement-tests.yml`, and TR-CI-SELECTION in `doc/project/rule/testing.md`. Check: actionlint; the enforcement
+  tests; `check-required-contexts.sh`; the selection for an open stacked pull request.
+- **CT-27-3** `build: change: the sealing and attribution checks start when the base becomes master`. Purpose: a stacked
+  pull request can enter the queue after the first one landed, without a push. Files: `check-sealing.yml`,
+  `check-baseline-attribution.yml`, and TR-REQ-REPORTS in `doc/project/rule/testing.md`. Check: as for CT-27-2.
