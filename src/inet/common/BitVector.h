@@ -52,6 +52,40 @@ class INET_API BitVector
     std::string toString() const;
 };
 
+inline void BitVector::setBit(int pos, bool value)
+{
+    while (containerSize() <= pos)
+        bytes.push_back(uint8_t(0));
+    if (pos + 1 > size)
+        size = pos + 1;
+    uint8_t& field = bytes[pos / UINT8_LENGTH];
+    if (value)
+        field |= 1 << (pos % UINT8_LENGTH);
+    else
+        field &= ~(1 << (pos % UINT8_LENGTH));
+}
+
+inline void BitVector::toggleBit(int pos)
+{
+    if (pos >= size)
+        throw cRuntimeError("Out of range with bit position %d", pos);
+    uint8_t& field = bytes[pos / UINT8_LENGTH];
+    field ^= 1 << (pos % UINT8_LENGTH);
+}
+
+inline bool BitVector::getBit(int pos) const
+{
+    if (pos >= size)
+        throw cRuntimeError("Out of range with bit position %d", pos);
+    uint8_t field = bytes[pos / UINT8_LENGTH];
+    return field & (1 << (pos % UINT8_LENGTH));
+}
+
+inline void BitVector::appendBit(bool value)
+{
+    setBit(size, value);
+}
+
 } // namespace inet
 
 #endif
