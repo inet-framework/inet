@@ -20,6 +20,7 @@
 #include "inet/linklayer/common/InterfaceTag_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/IIeee80211Mac.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211VhtMgmtElements.h"
 #include "inet/networklayer/common/NetworkInterface.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -171,6 +172,18 @@ Ieee80211RateSetState Ieee80211MgmtBase::makeRateSet(const Ieee80211SupportedRat
         state.basic.legacyRates.erase(rate);
     }
     return state;
+}
+
+void Ieee80211MgmtBase::addVhtCapabilities(const Ptr<Ieee80211MgmtFrame>& frame) const
+{
+    if (mib->isVhtOperationSupported())
+        setVhtCapabilities(frame, mib->getLocalVhtCapabilities());
+}
+
+void Ieee80211MgmtBase::addVhtOperation(const Ptr<Ieee80211MgmtFrame>& frame) const
+{
+    if (mib->isVhtOperationSupported())
+        setVhtOperation(frame, mib->getLocalVhtOperation());
 }
 
 void Ieee80211MgmtBase::addHtCapabilities(const Ptr<Ieee80211MgmtFrame>& frame) const

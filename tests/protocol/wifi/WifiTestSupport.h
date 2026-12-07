@@ -49,7 +49,7 @@ inline Ptr<const T> managementBody(const PacketEvent& event)
     if (!event.packet)
         return nullptr;
     auto header = event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>(b(-1), Chunk::PF_ALLOW_NULLPTR);
-    return header ? event.packet->peekAt<T>(header->getChunkLength(), b(-1), Chunk::PF_ALLOW_NULLPTR) : nullptr;
+    return header ? event.packet->peekDataAt<T>(header->getChunkLength(), b(-1), Chunk::PF_ALLOW_NULLPTR) : nullptr;
 }
 
 // Unsupported management elements are preserved as complete Element ID/Length/body TLVs.

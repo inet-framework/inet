@@ -237,6 +237,26 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckReqMode(Packet 
 
 const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader)
 {
+    bool management = dynamicPtrCast<const Ieee80211MgmtHeader>(dataOrMgmtHeader) != nullptr;
+    if (mib && mib->isVhtOperationSupported() && (management || dataOrMgmtHeader->getReceiverAddress().isMulticast())) {
+        const auto& basic = mib->getBssRateSet().basic;
+        const auto eligible = [&](const IIeee80211Mode *mode) {
+            return mode && mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+                    mode->getDataMode()->getBandwidth() == MHz(20) &&
+                    (basic.known && !basic.legacyRates.empty() ? basic.legacyRates.count(mode->getDataMode()->getNetBitrate()) != 0 :
+                     modeSet->getIsMandatory(mode));
+        };
+        auto configured = management ? mgmtFrameMode : dataFrameMode;
+        if (eligible(configured))
+            return configured;
+        const IIeee80211Mode *best = nullptr;
+        for (auto mode : modeSet->getLegacyOperationalModes())
+            if (eligible(mode) && (!best || mode->getDataMode()->getNetBitrate() > best->getDataMode()->getNetBitrate()))
+                best = mode;
+        if (best)
+            return best;
+        throw cRuntimeError("No primary-20 OFDM mode is available for VHT BSS management or group DATA");
+    }
     // Per-receiver override for originated unicast data frames (see dataFrameBitratePerReceiver).
     // Wins over the interface-wide dataFrameMode / rate control; group-addressed and management
     // frames are left to the existing rules below.
@@ -376,7 +396,13 @@ const IIeee80211Mode *QosRateSelection::getPeerCompatibleResponseMode(const Ptr<
 
 const IIeee80211Mode *QosRateSelection::getPeerCompatibleMode(const MacAddress& peerAddress, const IIeee80211Mode *mode) const
 {
-    if (mode == nullptr || peerAddress.isMulticast() || !mib || mode->getHtMcsIndex() < 0)
+    if (mode == nullptr || peerAddress.isMulticast() || !mib)
+        return mode;
+    if (mode->getVhtMcsIndex() >= 0 && mib->isVhtOperationSupported())
+        return selectPeerCompatibleVhtMode(modeSet, mib->getLocalVhtCapabilities(), mib->getLocalVhtOperation(),
+                mib->findPeerVhtState(peerAddress), mode, mib->findPeerHtState(peerAddress), peerAddress,
+                mib->hasHtOperation() ? &mib->getHtOperation() : nullptr);
+    if (mode->getHtMcsIndex() < 0)
         return mode;
     return selectPeerCompatibleMode(modeSet, mib->findPeerCapabilities(peerAddress), mode, peerAddress,
             mib->hasHtOperation() ? &mib->getHtOperation() : nullptr, mib->relationshipAllowsHt(peerAddress));

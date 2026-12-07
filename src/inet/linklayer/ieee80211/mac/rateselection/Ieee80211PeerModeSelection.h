@@ -46,6 +46,16 @@ INET_API const physicallayer::IIeee80211Mode *selectPeerCompatibleResponseMode(
         ResponseQueryRole role,
         const Ieee80211HtOperation *operation, bool htEligible);
 
+// VHT selection intersects local Tx and peer Rx, then falls back to eligible HT or legacy.
+INET_API const physicallayer::IIeee80211Mode *selectPeerCompatibleVhtMode(
+        const physicallayer::Ieee80211ModeSet *modeSet,
+        const Ieee80211VhtCapabilities& local, const Ieee80211VhtOperation& localOperation,
+        const Ieee80211Mib::PeerVhtState *peer,
+        const physicallayer::IIeee80211Mode *requested,
+        const Ieee80211Mib::PeerHtState *peerHtState = nullptr,
+        const MacAddress& peerAddress = MacAddress::UNSPECIFIED_ADDRESS,
+        const Ieee80211HtOperation *htOperation = nullptr);
+
 } // namespace ieee80211
 } // namespace inet
 

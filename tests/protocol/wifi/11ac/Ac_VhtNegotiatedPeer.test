@@ -1,0 +1,299 @@
+%description:
+Check the VHT elements received in an infrastructure discovery and association exchange.
+Check selection between APs with different VHT basic MCS requirements.
+
+%extraargs: -r 0..3
+%postrun-command: python3 check-runs.py
+
+%file: Ac_VhtNegotiatedPeer.cc
+#include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+namespace inet {
+namespace protocoltest {
+
+using namespace ieee80211;
+
+class VhtMcs8RateControl : public AarfRateControl
+{
+  public:
+    const physicallayer::IIeee80211Mode *getRate(const MacAddress&) override
+    {
+        for (int i = 0; i < modeSet->getNumModes(); i++) {
+            auto mode = modeSet->getMode(i);
+            if (mode->getVhtMcsIndex() == 8 && !mode->isVhtShortGuardInterval() &&
+                    mode->getDataMode()->getBandwidth() == MHz(20) && mode->getDataMode()->getNumberOfSpatialStreams() == 1)
+                return mode;
+        }
+        throw cRuntimeError("VHT20 MCS 8 is unavailable in the test catalog");
+    }
+};
+Define_Module(VhtMcs8RateControl);
+
+class VhtBasicSetAp : public Ieee80211MgmtAp
+{
+  protected:
+    virtual void addVhtOperation(const Ptr<Ieee80211MgmtFrame>& frame) const override
+    {
+        Ieee80211MgmtAp::addVhtOperation(frame);
+        if (par("requireMcs8") && frame->getVhtOperationPresent()) {
+            if (!frame->getVhtCapabilitiesPresent() || frame->getVhtCapabilities().rxMaxMcs[0] < 8 ||
+                    frame->getVhtCapabilities().txMaxMcs[0] < 8)
+                throw cRuntimeError("The stronger AP must support MCS 8 in both directions");
+            auto operation = frame->getVhtOperation();
+            operation.basicMaxMcs[0] = 8;
+            frame->setVhtOperation(operation);
+        }
+    }
+};
+Define_Module(VhtBasicSetAp);
+
+class VhtScanAgent : public Ieee80211AgentSta
+{
+  protected:
+    virtual void processAssociateConfirm(Ieee80211Prim_AssociateConfirm *response) override
+    {
+        bool success = response->getResultCode() == PRC_SUCCESS;
+        Ieee80211AgentSta::processAssociateConfirm(response);
+        if (success && par("replaceRxMap"))
+            scheduleAt(SimTime(1150, SIMTIME_MS), new cMessage("replaceRxMap"));
+    }
+
+    virtual void handleTimer(cMessage *message) override
+    {
+        if (message->isName("replaceRxMap")) {
+            delete message;
+            auto capabilities = mib->getLocalVhtCapabilities();
+            capabilities.rxMaxMcs[0] = 7;
+            mib->installLocalVhtCapabilities(capabilities, true);
+            sendReassociateRequest(MacAddress("02:00:00:00:00:01"));
+        }
+        else
+            Ieee80211AgentSta::handleTimer(message);
+    }
+
+    virtual const Ieee80211Prim_BssDescription *chooseBSS(const std::vector<const Ieee80211Prim_BssDescription *>& list) override
+    {
+        auto selected = Ieee80211AgentSta::chooseBSS(list);
+        if (par("checkBasicSet")) {
+            const Ieee80211Prim_BssDescription *strong = nullptr;
+            const Ieee80211Prim_BssDescription *weak = nullptr;
+            for (auto bss : list) {
+                if (bss->getBSSID() == MacAddress("02:00:00:00:00:01"))
+                    strong = bss;
+                if (bss->getBSSID() == MacAddress("02:00:00:00:00:02"))
+                    weak = bss;
+            }
+            if (!strong || !weak || strong->getRxPower() <= weak->getRxPower())
+                throw cRuntimeError("The scan must observe the incompatible AP at greater power");
+            if (strong->getJoinEligible() || !weak->getJoinEligible() || selected != weak)
+                throw cRuntimeError("The scan must select the compatible AP");
+        }
+        return selected;
+    }
+};
+Define_Module(VhtScanAgent);
+
+namespace {
+
+template<typename Body>
+bool hasVhtElements(const PacketEvent& event, bool operation)
+{
+    auto body = managementBody<Body>(event);
+    if (!body || !body->getVhtCapabilitiesPresent() || body->getVhtOperationPresent() != operation)
+        return false;
+    Packet typed("management-body", body);
+    Packet wire("serialized-management-body", typed.peekAllAsBytes());
+    auto decoded = wire.popAtFront<Body>(body->getChunkLength());
+    return decoded && decoded->getVhtCapabilitiesPresent() && decoded->getVhtOperationPresent() == operation &&
+            decoded->getChunkLength() == body->getChunkLength();
+}
+
+} // namespace
+
+Define_ProtocolTest(wifi_11ac_vht_negotiated_peer)
+{
+    using namespace ieee80211;
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    int scenario = root->par("scenario");
+    if (scenario == 1) {
+        auto strong = MacAddress("02:00:00:00:00:01");
+        auto weak = MacAddress("02:00:00:00:00:02");
+        return ProtocolTest("wifi_11ac_vht_negotiated_peer")
+            .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                    .filterPacket("ieee80211mac.type == 0")
+                    .filterEvent([strong](const MatchContext& c) {
+                        return c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getReceiverAddress() == strong;
+                    }).describe("association request to the incompatible AP").within(2.5)))
+            .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                    .filterPacket("ieee80211mac.type == 0")
+                    .assertEvent([weak](const MatchContext& c) {
+                        return c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getReceiverAddress() == weak;
+                    }).describe("association request to the compatible AP").within(2.5))
+            .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_ASSOCIATE_CONFIRM)
+                    .assertEvent([root, strong, weak](const MatchContext&) {
+                        auto mib = check_and_cast<const Ieee80211Mib *>(root->getModuleByPath("sta1.wlan[0].mib"));
+                        return mib->findPeerVhtState(strong) == nullptr && mib->findPeerVhtState(weak) != nullptr;
+                    }).describe("association with only the compatible AP committed").within(0.5));
+    }
+    if (scenario == 2) {
+        auto sta = check_and_cast<const Ieee80211Mib *>(root->getModuleByPath("sta1.wlan[0].mib"));
+        return ProtocolTest("wifi_11ac_vht_negotiated_peer")
+            .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_ASSOCIATE_CONFIRM)
+                    .describe("association with asymmetric VHT capabilities").within(2.5))
+            .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
+                    .assertEvent([](const MatchContext& c) {
+                        auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                        return mode->getVhtMcsIndex() == 7 && mode->getDataMode()->getBandwidth() == MHz(20);
+                    }).describe("STA uplink bounded by its MCS 7 transmit map").within(1.5))
+            .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
+                    .filterEvent([sta](const MatchContext& c) {
+                        return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress() == sta->address;
+                    }).assertEvent([](const MatchContext& c) {
+                        auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                        return mode->getVhtMcsIndex() == 8 && mode->getDataMode()->getBandwidth() == MHz(20);
+                    }).describe("AP downlink using the STA MCS 8 receive map").within(0.5));
+    }
+    if (scenario == 3) {
+        auto sta = check_and_cast<const Ieee80211Mib *>(root->getModuleByPath("sta1.wlan[0].mib"));
+        auto ap = check_and_cast<const Ieee80211Mib *>(root->getModuleByPath("ap.wlan[0].mib"));
+        auto downlink = [sta](const MatchContext& c) {
+            return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress() == sta->address;
+        };
+        auto mcs = [](const MatchContext& c, int expected) {
+            auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            return mode->getVhtMcsIndex() == expected && mode->getDataMode()->getBandwidth() == MHz(20);
+        };
+        return ProtocolTest("wifi_11ac_vht_negotiated_peer")
+            .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
+                    .filterEvent(downlink).assertEvent([mcs](const MatchContext& c) { return mcs(c, 8); })
+                    .describe("MCS 8 DATA before same-AP reassociation").within(1.15))
+            .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_REASSOCIATE_CONFIRM)
+                    .describe("same-AP reassociation succeeds").within(0.5))
+            .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
+                    .filterEvent(downlink).assertEvent([mcs, ap, sta](const MatchContext& c) {
+                        auto peer = ap->findPeerVhtState(sta->address);
+                        return peer && peer->advertisedCapabilities.rxMaxMcs[0] == 7 && mcs(c, 7);
+                    })
+                    .describe("MCS 7 DATA after the receive map replacement").within(0.5));
+    }
+    return ProtocolTest("wifi_11ac_vht_negotiated_peer")
+        .meanwhile(atLeastTimes(1, on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 8")
+                  .assertEvent([](const MatchContext& c) { return hasVhtElements<Ieee80211BeaconFrame>(c.event, true); })
+                  .describe("received VHT Beacon").within(1.0)))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 4")
+                  .assertEvent([](const MatchContext& c) { return hasVhtElements<Ieee80211ProbeRequestFrame>(c.event, false); })
+                  .describe("received VHT Probe Request").within(2.5))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 5")
+                  .assertEvent([](const MatchContext& c) { return hasVhtElements<Ieee80211ProbeResponseFrame>(c.event, true); })
+                  .describe("received VHT Probe Response").within(2.5))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 0")
+                  .assertEvent([](const MatchContext& c) { return hasVhtElements<Ieee80211AssociationRequestFrame>(c.event, false); })
+                  .describe("received VHT Association Request").within(2.5))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 1")
+                  .assertEvent([](const MatchContext& c) { return hasVhtElements<Ieee80211AssociationResponseFrame>(c.event, true); })
+                  .describe("received VHT Association Response").within(2.5));
+}
+
+} // namespace protocoltest
+} // namespace inet
+
+%file: test.ned
+import inet.linklayer.ieee80211.mgmt.Ieee80211AgentSta;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
+import inet.node.wireless.AccessPoint;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
+import inet.protocoltest.wifi.WifiInfraNetwork;
+
+simple VhtBasicSetAp extends Ieee80211MgmtAp
+{
+    parameters:
+        bool requireMcs8;
+        @class(::inet::protocoltest::VhtBasicSetAp);
+}
+
+simple VhtScanAgent extends Ieee80211AgentSta
+{
+    parameters:
+        bool checkBasicSet;
+        bool replaceRxMap;
+        @class(::inet::protocoltest::VhtScanAgent);
+}
+
+simple VhtMcs8RateControl extends AarfRateControl
+{
+    parameters:
+        @class(::inet::protocoltest::VhtMcs8RateControl);
+}
+
+network VhtPeerNetwork extends WifiInfraNetwork
+{
+    parameters:
+        int scenario;
+    submodules:
+        ap2: AccessPoint;
+}
+
+%inifile: test.ini
+[General]
+network = VhtPeerNetwork
+*.scenario = ${scenario=0..3}
+*.tester.testName = "wifi_11ac_vht_negotiated_peer"
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+**.wlan[*].mib.vhtSupported = true
+**.wlan[*].radio.antenna.numAntennas = 1
+*.ap.wlan[*].address = "02:00:00:00:00:01"
+*.ap2.wlan[*].address = "02:00:00:00:00:02"
+*.ap.wlan[*].mgmt.typename = "VhtBasicSetAp"
+*.ap.wlan[*].mgmt.requireMcs8 = ${scenario} == 1
+*.ap2.wlan[*].opMode = "ac"
+*.ap2.wlan[*].mac.qosStation = true
+*.ap2.mobility.initFromDisplayString = false
+*.ap2.mobility.initialX = ${scenario} >= 2 ? 10000m : 400m
+*.ap2.mobility.initialY = 150m
+*.ap2.mobility.initialZ = 0m
+*.ap2.wlan[*].mgmt.ssid = ${scenario} != 0 ? "same" : "other"
+*.ap.wlan[*].mgmt.ssid = "same"
+*.sta1.wlan[*].agent.defaultSsid = "same"
+*.sta2.wlan[*].agent.defaultSsid = "same"
+*.sta1.wlan[*].agent.typename = "VhtScanAgent"
+*.sta1.wlan[*].agent.checkBasicSet = ${scenario} == 1
+*.sta1.wlan[*].agent.replaceRxMap = ${scenario} == 3
+*.sta1.wlan[*].mib.vhtRxMcsMap = ${scenario} >= 2 ? [8,-1,-1,-1,-1,-1,-1,-1] : [7,-1,-1,-1,-1,-1,-1,-1]
+*.sta1.wlan[*].mib.vhtTxMcsMap = [7,-1,-1,-1,-1,-1,-1,-1]
+*.sta2.wlan[*].agent.startingTime = ${scenario} >= 2 ? 0s : 2s
+*.sta2.numApps = ${scenario} >= 2 ? 2 : 1
+*.sta2.app[1].typename = "UdpBasicApp"
+*.sta2.app[1].destAddresses = "sta1"
+*.sta2.app[1].destPort = 5001
+*.sta2.app[1].messageLength = 100B
+*.sta2.app[1].startTime = 1.1s
+*.sta2.app[1].stopTime = ${scenario} == 3 ? 1.3s : 1.11s
+*.sta2.app[1].sendInterval = ${scenario} == 3 ? 20ms : 1s
+*.sta1.numApps = ${scenario} >= 2 ? 2 : 1
+*.sta1.app[1].typename = "UdpSink"
+*.sta1.app[1].localPort = 5001
+**.mac.hcf.rateControl.typename = "VhtMcs8RateControl"
+*.sta1.wlan[*].agent.activeScan = true
+*.sta1.wlan[*].agent.channelsToScan = "0"
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+include ../../ini/_ac.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_11ac_vht_negotiated_peer: PASS
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_11ac_vht_negotiated_peer: PASS") == 4, text
