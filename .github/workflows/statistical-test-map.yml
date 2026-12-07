@@ -298,8 +298,9 @@ jobs:
           opp_checkout_test_baselines --load $INET_ROOT -p inet statistical
           echo "::endgroup::"
 
-          # -m coverage replaces the release mode that inet.opp gives the statistical tests
-          args=(--load $INET_ROOT -p inet -m coverage --no-build --split-count 2 --split-index $SPLIT
+          # -m coverage replaces the release mode that inet.opp gives the statistical tests; both jobs start, so --split-used
+          # gives each of them a part of a small update, which else runs in split 0 alone
+          args=(--load $INET_ROOT -p inet -m coverage --no-build --split-count 2 --split-index $SPLIT --split-used 2
                 --test-map-records $RUNNER_TEMP/records/test-map-records-$SPLIT)
           if [ "$RUN" = update ]; then
             args+=(--changes $CHANGES --test-map $RUNNER_TEMP/test-map --sample 0.05)
