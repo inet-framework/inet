@@ -1603,6 +1603,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-03):** open; the maintainer decides it later (gate A of F2 of the follow-up plan).
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): the repair, steps (1)
+  to (3) of RFC 6675 for an ACK that moves SND.UNA with new SACK information, because step (1) is a MUST in the mode
+  DupThresh; after the set of BD-83, BD-77, BD-79 and BD-76.
 - **Place:** `Rfc6675Recovery::isDuplicateAck()` (`Rfc6675Recovery.cc:37-40`).
 - **Fault:** RFC 6675 section 2 counts an ACK that carries new SACK information as a duplicate ACK "even if it carries new
   data, changes the advertised window, or moves the cumulative acknowledgment point"; INET counts it only when it does
@@ -1651,6 +1654,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   of F5 and F7 ("I approve all"); decided later.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
+  parameter; it moves no stored result, so it gets a protocol test and no re-record.
 - **Place:** `TcpAlgorithmBase::rexmitTimerExpired()` ends the measurement (`TcpAlgorithmBase.cc:450`); no other
   retransmission does, and `TcpAlgorithmBase::segmentRetransmitted()` does not (`TcpAlgorithmBase.cc:1204-1208`).
 - **Fault:** RFC 6298 section 3: "RTT samples MUST NOT be made using segments that were retransmitted". Without the
@@ -1670,6 +1675,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   of F5 and F7 ("I approve all"); decided later.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
+  parameter.
 - **Place:** `TcpConnection::sendTlpProbe()`, the last segment (`TcpConnectionUtil.cc:2486-2507` after F7).
 - **Fault:** the probe sends the last `snd_mss` bytes, but with the timestamp option a segment holds only `snd_effmss`
   bytes, so with a full-size tail and an earlier unacknowledged segment `sendSegment()` cuts it at the original boundary
@@ -1710,6 +1717,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   whether it joins F6.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
+  parameter.
 - **Place:** `TcpAlgorithmBase::sendData()` (`TcpAlgorithmBase.cc:712-721`); `time_last_data_sent` is set for new data
   (`TcpAlgorithmBase.cc:1194`) and at the retransmission timeout (`:482`), not at a fast retransmit
   (`segmentRetransmitted()`, `:1204-1208`).
@@ -1750,6 +1759,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   decided later.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): the form of Linux, one
+  RACK.min_RTT from the send times, a global minimum, which also sets the reordering window; the windowed filter of
+  Linux is BD-88; the second change of F8.
 - **Place:** `TcpAlgorithmBase::rttMeasurementCompleteUsingTS()` (`TcpAlgorithmBase.cc:680`) and the minimum RTT that
   it feeds (`TcpAlgorithmBase.cc:630-631`); the rule of RACK for a retransmission whose RTT is below the minimum RTT.
 - **Fault:** with the timestamp option, INET takes each RTT sample from the timestamp clock, whose step is 1 ms, so
@@ -1769,6 +1781,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   at gate A of F6 ("I approve with all recommended answers"); decided later.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 ("yes I approve"): it stays open until BD-85 lands, because both act at the ACK
+  that ends a recovery.
 - **Place:** the end of the recovery in `Rfc6675Recovery` (the ACK that covers the recovery point).
 - **Fault:** at the ACK that ends a recovery, Linux first leaves the recovery and then starts a new one for a loss
   that this ACK marks (`tcp_fastretrans_alert()`, step D and then step E). INET ends the recovery and starts no new
@@ -1785,6 +1799,8 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   at gate A of F6 ("I approve with all recommended answers"); decided later.
 - **State (2026-12-06):** in scope as a part of F8 of the follow-up plan (the maintainer: "yes"): the analysis of F8
   ranks it by the timeouts that it causes in the stored runs, and the repair follows its gate A.
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): a small commit with no
+  parameter, which cites RFC 9937 (it obsoletes RFC 6937).
 - **Place:** `Rfc6675Recovery::prrCwndReduction()` and its callers.
 - **Fault:** the reduction of PRR always gets 0 for the newly lost data of the ACK. Linux `tcp_cwnd_reduction()` gets
   `rs->losses`, the packets that the ACK marked lost, and the choice between the two bounds of the slow-start
@@ -1797,12 +1813,18 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-06):** open; found by the preview of F6 in the approved order on 2026-12-05; added by the
   maintainer on 2026-12-06 ("yes": the open entries of TCP join the follow-up plan as F8).
+- **State (2026-12-07):** gate A of F8 ("yes I approve"): it stays open, and its sentence about Linux is corrected
+  below. The analysis of F8 found no stored run on master `f3fad51f97` with a timeout of this cause, and its two scratch
+  repairs move no stored run; a repair comes only with a protocol test.
 - **Place:** the go-back after a timeout and the block of RFC 6675 section 5.1 in `Rfc6675Recovery`, which starts no
   recovery before the RecoveryPoint of a timeout.
 - **Fault:** after a timeout, the go-back resends the outstanding data. When a retransmission of the go-back is lost
   again, RACK marks it, but no recovery starts before the RecoveryPoint, and the go-back sends from snd_nxt, so the
-  marked segment waits for the next timeout. Linux keeps its Loss state after a timeout and retransmits the segments
-  that RACK marks lost in it; the analysis of F8 checks this.
+  marked segment waits for the next timeout. Linux, in its Loss state after a timeout, resends the segments marked lost
+  from the head of the queue (`tcp_process_loss()` sets `REXMIT_LOST`, then `tcp_xmit_retransmit_queue()`), and when
+  RACK finds a lost retransmission (`FLAG_LOST_RETRANS`) it leaves Loss for Recovery (the analysis of F8, Linux v7.0.14).
+  RFC 8985 section 9.2 says that RFC 6675 must not be used with RACK-TLP, because it does not handle lost
+  retransmissions.
 - **Baselines:** `examples/inet/nclients` `filetransfer`, `cli[0]`, the timeout at 4.3137 s (debug, the preview of F6).
   The analysis of F8 counts it over the stored runs.
 - **Repair:** to decide.
@@ -1812,6 +1834,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-06):** open; found by the preview of F6 in the approved order on 2026-12-05; added by the
   maintainer on 2026-12-06 ("yes": the open entries of TCP join the follow-up plan as F8).
+- **State (2026-12-07):** gate A of F8 approved ("yes I approve", with the recommended answers): the probe is armed at
+  the ACK that ends a recovery, by RFC 8985 section 7.2 with its condition of no SACKed segments, with no parameter; the
+  first change of F8.
 - **Place:** the arming of the probe timeout of RFC 8985 section 7 at the ACK that ends a recovery; the analysis of F8
   finds the exact place.
 - **Fault:** a recovery ends with segments in flight that are all lost, and the ACK that ends it arms no probe
@@ -1819,6 +1844,49 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   ACK while the sender has data in flight and is in no recovery; the analysis of F8 checks what Linux does at this ACK.
 - **Baselines:** `examples/inet/nclients` `filetransfer`, `cli[2]`, the timeout at 3.136 s (debug, the preview of F6).
   The analysis of F8 counts it over the stored runs.
+- **Repair:** to decide.
+- **Check:** to decide.
+
+#### BD-86: the reordering timer of RACK in a recovery sends by a stale pipe
+
+- **State (2026-12-07):** open; found by the analysis of F8 of the follow-up plan on 2026-12-07 (N1 of its report);
+  added at gate A of F8 ("yes I approve"); decided later.
+- **Place:** `Rfc6675Recovery::reoTimeout()` (`Rfc6675Recovery.cc:1077` on `f3fad51f97`) calls `stepC()` without
+  `setPipe()`.
+- **Fault:** in a recovery, the reordering timer marks segments lost and sends by step (C) with the pipe of the last
+  ACK, which still counts the marked segments. Linux `tcp_rack_reo_timeout()` sends by the current
+  `tcp_packets_in_flight()`, and only when the timer changed it.
+- **Baselines:** no timeout of the stored runs has it as its first cause. In `examples/inet/nclients` at 0.142 s and
+  0.148 s the segments that the timer marks wait for the next ACK. Its scratch repairs give 409 and 411 timeouts in
+  place of 407 over the 105 stored TCP runs, by changes of trajectory in `bulktransfer`.
+- **Repair:** to decide.
+- **Check:** to decide.
+
+#### BD-87: a fast retransmit does not restart the retransmission timer
+
+- **State (2026-12-07):** open; found by the analysis of F8 of the follow-up plan on 2026-12-07 (N2 of its report);
+  added at gate A of F8 ("yes I approve"); decided later.
+- **Place:** the retransmission timer at a fast retransmit of `TcpReno` (the flavours without SACK and TLP).
+- **Fault:** the timer counts from the last ACK of new data, also when the fast retransmit leaves much later, so the
+  timeout can fire before the ACK of the fast retransmission can come back. RFC 6298 section 5 starts the timer only
+  when it does not run, and restarts it only at an ACK of new data; Linux `tcp_xmit_retransmit_queue()` rearms it when
+  it resends the head of the queue.
+- **Baselines:** `examples/inet/tcpwindowscale` `WS_enabled`: its 2 timeouts, at 14.340 s and 30.217 s, are spurious
+  (RTT 1.13 s, RTO 1.91 s and 1.96 s; the ACK of the fast retransmission comes at 14.693 s and 30.514 s). Its scratch
+  repair gives 408 timeouts in place of 407 over the 105 stored TCP runs: `tcpwindowscale` keeps 2, later, and
+  `nclients` gets 1 more.
+- **Repair:** to decide.
+- **Check:** to decide.
+
+#### BD-88: the minimum RTT of RACK is a global minimum, not the windowed filter of Linux
+
+- **State (2026-12-07):** open; added at gate A of F8 ("yes I approve"), with the form of Linux for BD-81; decided
+  later.
+- **Place:** the minimum RTT that RACK takes (`TcpAlgorithmBase`, the variable `minRtt`).
+- **Fault:** after BD-81, RACK.min_RTT is the minimum of all RTT samples of the connection. Linux keeps a windowed
+  minimum (`tcp_min_rtt()`, a filter over the time `tcp_min_rtt_wlen`, 300 s by default from memory, not checked in
+  the source), so a path whose RTT grows forgets its old minimum.
+- **Baselines:** to measure.
 - **Repair:** to decide.
 - **Check:** to decide.
 
