@@ -383,6 +383,8 @@ class INET_API TcpConnection : public SimpleModule
 
     /** Utility: adds SACKs to segments header options field */
     virtual TcpHeader addSacks(const Ptr<TcpHeader>& tcpHeader);
+    /** Whether the next segment carries SACK blocks: while out-of-order data stays (RFC 2018 section 4) */
+    virtual bool hasSacksToSend() const;
 
     /** Utility: get TSval from segments TS header option */
     virtual uint32_t getTSval(const Ptr<const TcpHeader>& tcpHeader) const;

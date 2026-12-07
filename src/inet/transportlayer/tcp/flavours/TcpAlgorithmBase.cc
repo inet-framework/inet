@@ -1122,11 +1122,11 @@ void TcpAlgorithmBase::countDuplicateAck(const TcpHeader *tcpHeader, uint32_t pa
             else if (state->snd_una == state->snd_max)
                 EV_DETAIL << "ACK looks duplicate but we have currently no unacked data (snd_una == snd_max)\n";
         }
-
-        // reset counter
-        state->dupacks = 0;
-        state->limitedTransmitBytes = 0;
-        conn->emit(dupAcksSignal, state->dupacks);
+        // DupAcks counts the duplicate ACKs "since the last cumulative acknowledgment"
+        // (RFC 6675 section 2), and only a cumulative ACK resets it (section 5); an ACK at
+        // SND.UNA that is no duplicate ACK, such as a data segment of the peer, does not
+        // (N3 of BD-54). Linux resets its count only when SND.UNA advances
+        // (tcp_reset_reno_sack()).
     }
 }
 

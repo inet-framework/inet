@@ -35,8 +35,8 @@ Calling finish() at end of Run #0...
 TcpTestNet2.cli_app: received 0 bytes in 0 packets
 TcpTestNet2.cli_tcp: finishing with 1 connections open.
 TcpTestNet2.srv_tcp: finishing with 1 connections open.
-TcpTestNet2.srv_app: received 252372 bytes in 131 packets
-[320.759] tcpdump finished, A:307 B:389 segments
+TcpTestNet2.srv_app: received 252372 bytes in 142 packets
+[132.735] tcpdump finished, A:305 B:366 segments
 
 End.
 %#--------------------------------------------------------------------------------------------------------------

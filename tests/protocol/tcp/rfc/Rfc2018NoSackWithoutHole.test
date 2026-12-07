@@ -1,0 +1,91 @@
+%description:
+
+RFC 2018 section 4 -- a host whose receive queue has no hole sends no SACK option, and the options
+of its segments stay aligned.
+
+RFC 2018 section 4: "If sent at all, SACK options SHOULD be included in all ACKs which do not ACK
+the highest sequence number in the data receiver's queue." With no hole, each segment acknowledges
+the highest sequence number of the queue, also while the queue still holds data that the application
+did not take yet. Such data stand in the queue when a data segment that arrives also acknowledges
+data of this host: the ACK lets new segments leave before the application gets the data. RFC 7323
+appendix A puts two NOP options before the timestamp option of a segment without other options, so
+that the timestamps stand on a 32-bit boundary. A host that looks for any data in the queue, in place
+of data behind a hole, leaves the two NOP options out, because it keeps the place for SACK blocks
+that do not exist.
+
+Host A sends 30000 bytes at 0.2 s, and host B sends each byte back at once, over a link with no loss
+(SACK and timestamps on, the defaults; mss 1000). Both directions carry data at the same time, so a
+segment of host B brings data and acknowledges data of host A.
+
+Observation: from the connection establishment to the ACK of the last byte of host B, no segment of
+a host has a SACK option, and each has two NOP options and the timestamp option.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpMutations.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// The options are not two NOP options and the timestamp option alone.
+static bool hasOtherOptions(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    return tcpOptionCount(packet, inet::tcp::TCPOPTION_SACK) != 0
+           || tcpOptionCount(packet, inet::tcp::TCPOPTION_NO_OPERATION) != 2
+           || tcpOptionCount(packet, inet::tcp::TCPOPTION_TIMESTAMP) != 1;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc2018NoSackWithoutHole")
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isnA", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isnB", "tcp.sequenceNo")
+                  .describe("the SYN-ACK of host B")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false")
+                  .filterEvent(hasOtherOptions)
+                  .describe("a segment of host A with other options than two NOP options and the timestamp option")
+                  .within(1.0)))
+        .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false")
+                  .filterEvent(hasOtherOptions)
+                  .describe("a segment of host B with other options than two NOP options and the timestamp option")
+                  .within(1.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackNo > {isnB} + 1 && tcp.sequenceNo < {isnA} + 1 + 30000")
+                  .describe("a data segment of host A after the first data of host B arrived")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackNo == {isnB} + 1 + 30000")
+                  .describe("the ACK of the last byte of host B")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc2018NoSackWithoutHole compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+*.host2.app[0].echoFactor = 1
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc2018NoSackWithoutHole: PASS
