@@ -361,3 +361,12 @@ cases that previously failed to initialize. `LowLoadFingerprint` and
 
 Follow-up logs and result files are in
 `/opt/workspace-opt/inet-ais-comparison.9hVGyU/evidence`.
+
+## First AIS statistical references
+
+The companion statistics branch records `ChartedMixedFleet`,
+`CongestedHarbor` with two vessels, `GmskReception`, `MixedFleet`, and
+`ShoreControl`. All use release run 0, seed set 1 and 480 simulated seconds.
+All five statistical comparisons passed. A separate release run reproduced
+all 4,359 scalar rows after the same result conversion. The companion
+commit adds five files and preserves the existing references.

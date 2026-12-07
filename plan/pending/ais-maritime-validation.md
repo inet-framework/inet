@@ -239,6 +239,7 @@ C9 remains incorporated into C1. Its identifier is reserved for traceability; no
 | C19 | M10 | `ais: demonstrate maritime coverage and vessel tracking` | C10, C13–C18 |
 | C20 | M10 | `examples: add: extend AIS traffic-density workloads` | C10, C19 |
 | C21 | M10 | `examples: add: measure AIS information freshness and awareness` | C13, C20 |
+| C22 | M10 | `doc: add: record the first AIS statistical references` | C21 |
 
 C4 uses ordinary result recording for scalar observations and focused test listeners for detailed candidate membership. It does not need to modify the C2 observer.
 
@@ -249,6 +250,8 @@ C5–C8 extend protocol verification without assuming that the parent implementa
 C20 owns the traffic-density INI, showcase guide and the first fingerprint records for the new `LowLoadFingerprint` configuration. Verify the 501-vessel control, the bounded 751-vessel run, the research preset, and all three fingerprint ingredients.
 
 C21 owns the offline reducers, analysis commands and tracker-observation module fixture. Verify exact age integration, sampled freshness, equal-time report ordering and measurement neutrality. Both follow-up commits exercise existing AIS behavior without changing protocol logic.
+
+C22 pins the first five statistical references for `examples/ais`. Verify run 0 at seed set 1 against the companion statistics commit and confirm that it adds only the approved datasets.
 
 If they establish a protocol defect, introduce a concrete correction entry before dependent work proceeds.
 
