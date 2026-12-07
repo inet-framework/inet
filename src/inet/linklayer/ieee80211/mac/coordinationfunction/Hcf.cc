@@ -2734,6 +2734,39 @@ std::optional<b> Hcf::getHtAmsduMpduLengthLimit(const Ptr<const Ieee80211DataHea
     return header->getChunkLength() + peer->negotiatedCapabilities->peerAdvertisement.maxAmsduLength + B(4);
 }
 
+static bool isPreparedModeCompatible(const Ieee80211Mib *mib, const Ieee80211ModeSet *modeSet,
+        const MacAddress& address, const IIeee80211Mode *mode)
+{
+    auto peerHt = mib->findPeerHtState(address);
+    const auto *htOperation = mib->hasHtOperation() ? &mib->getHtOperation() : nullptr;
+    if (mib->isVhtOperationSupported() && mode->getVhtMcsIndex() >= 0)
+        return selectPeerCompatibleVhtMode(modeSet, mib->getLocalVhtCapabilities(), mib->getLocalVhtOperation(),
+                mib->findPeerVhtState(address), mode, peerHt, address, htOperation) == mode;
+    return isPeerCompatibleMode(modeSet, peerHt, mode, htOperation, peerHt != nullptr);
+}
+
+static bool readAggregationLimits(const Ieee80211Mib *mib, MpduAggregationLimits& limits)
+{
+    auto ht = mib->findPeerHtState(limits.receiver);
+    if (!ht || !ht->negotiatedCapabilities->localTxPeerRx.valid)
+        return false;
+    const auto& htCapabilities = ht->negotiatedCapabilities->localTxPeerRx;
+    int exponent = htCapabilities.receiverMaxAmpduLengthExponent;
+    limits.maxMemberLength = B(4095);
+    if (limits.mode->getVhtMcsIndex() >= 0) {
+        auto vht = mib->findPeerVhtState(limits.receiver);
+        if (!vht)
+            return false;
+        const auto& capabilities = vht->advertisedCapabilities;
+        const int maxMpduLengths[] = {3895, 7991, 11454};
+        limits.maxMemberLength = B(maxMpduLengths[capabilities.maxMpduLengthCode]);
+        exponent = capabilities.maxAmpduLengthExponent;
+    }
+    limits.maxLength = B((1 << (13 + exponent)) - 1);
+    limits.minimumMpduStartSpacing = htCapabilities.receiverMinimumMpduStartSpacing;
+    return true;
+}
+
 bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const
 {
     if (prepared.cancelled || prepared.modeSet != modeSet)
@@ -2759,15 +2792,15 @@ bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime
             if (!agreement->containsSequence(member->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber()))
                 return false;
         }
-        auto peer = mib->findPeerHtState(header->getReceiverAddress());
-        if (!peer || !isPeerCompatibleMode(modeSet, peer, prepared.dataMode, &mib->getHtOperation(), true) ||
-            (prepared.rtsMode && !isPeerCompatibleMode(modeSet, peer, prepared.rtsMode, &mib->getHtOperation(), true)) ||
+        if (!isPreparedModeCompatible(mib, modeSet, header->getReceiverAddress(), prepared.dataMode) ||
+            (prepared.rtsMode && !isPreparedModeCompatible(mib, modeSet, header->getReceiverAddress(), prepared.rtsMode)) ||
             (prepared.ctsMode && rateSelection->computeResponseCtsFrameMode(prepared.rtsPrediction.get(),
                 prepared.rtsPrediction->peekAtFront<Ieee80211RtsFrame>(), ResponseQueryRole::PREDICT) != prepared.ctsMode))
             return false;
-        const auto& caps = peer->negotiatedCapabilities->localTxPeerRx;
-        return caps.valid && prepared.limits.maxLength == B((1 << (13 + caps.receiverMaxAmpduLengthExponent)) - 1) &&
-            prepared.limits.minimumMpduStartSpacing == caps.receiverMinimumMpduStartSpacing &&
+        auto current = prepared.limits;
+        return readAggregationLimits(mib, current) &&
+            prepared.limits.maxLength == current.maxLength && prepared.limits.maxMemberLength == current.maxMemberLength &&
+            prepared.limits.minimumMpduStartSpacing == current.minimumMpduStartSpacing &&
             rateSelection->computeCompressedBlockAckResponseMode(prepared.dataMode) == prepared.ackMode;
     }
     if (prepared.preparation) {
@@ -2780,11 +2813,8 @@ bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime
     auto maxMpduLength = getHtAmsduMpduLengthLimit(header, prepared.dataMode);
     if (maxMpduLength && prepared.frame->getDataLength() > *maxMpduLength)
         return false;
-    auto peer = mib->findPeerHtState(header->getReceiverAddress());
-    const auto *operation = mib->hasHtOperation() ? &mib->getHtOperation() : nullptr;
-    bool htEligible = mib->relationshipAllowsHt(header->getReceiverAddress());
-    if (!isPeerCompatibleMode(modeSet, peer, prepared.dataMode, operation, htEligible) ||
-        (prepared.rtsMode && !isPeerCompatibleMode(modeSet, peer, prepared.rtsMode, operation, htEligible)))
+    if (!isPreparedModeCompatible(mib, modeSet, header->getReceiverAddress(), prepared.dataMode) ||
+        (prepared.rtsMode && !isPreparedModeCompatible(mib, modeSet, header->getReceiverAddress(), prepared.rtsMode)))
         return false;
     if (originatorAckPolicy->computeAckPolicy(prepared.frame, header, agreement) != header->getAckPolicy())
         return false;
@@ -2906,29 +2936,30 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
 bool Hcf::prepareAggregateData(FrameSequenceContext *context, const PreparedDataTransmission& selected)
 {
     auto ht = dynamic_cast<const Ieee80211HtMode *>(selected.dataMode);
-    if (!ht || ht->getDataMode()->getBandwidth() != MHz(20) || ht->isHtShortGuardInterval() ||
-        ht->getPreambleMode()->getPreambleFormat() != Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED)
+    auto vht = dynamic_cast<const Ieee80211VhtMode *>(selected.dataMode);
+    bool bonded = par("vhtSingleMpdu").boolValue();
+    bool htSupported = ht && (ht->getDataMode()->getBandwidth() == MHz(20) || bonded) && !ht->isHtShortGuardInterval() &&
+            ht->getPreambleMode()->getPreambleFormat() == Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED;
+    bool vhtSupported = bonded && vht && !vht->isVhtShortGuardInterval() &&
+            vht->getDataMode()->getNumberOfSpatialStreams() == 1 && vht->getDataMode()->getBandwidth() <= MHz(80);
+    if (!htSupported && !vhtSupported)
         return false;
     auto header = selected.frame->peekAtFront<Ieee80211DataHeader>();
     if (header->getAMsduPresent() || header->getMoreFragments() || header->getFragmentNumber() != 0)
-        return false;
-    auto peer = mib->findPeerHtState(header->getReceiverAddress());
-    if (!peer || !peer->negotiatedCapabilities->localTxPeerRx.valid)
         return false;
     auto prepared = std::make_unique<PreparedDataTransmission>();
     prepared->modeSet = modeSet;
     prepared->agreement = selected.agreement;
     prepared->dataMode = selected.dataMode;
     auto& limits = prepared->limits;
-    const auto& caps = peer->negotiatedCapabilities->localTxPeerRx;
     limits.receiver = header->getReceiverAddress();
     limits.transmitter = mac->getAddress();
     limits.tid = header->getTid();
     limits.windowStart = selected.agreement->getStartingSequenceNumber();
     limits.windowSize = selected.agreement->getWindowSize();
-    limits.maxLength = B((1 << (13 + caps.receiverMaxAmpduLengthExponent)) - 1);
-    limits.minimumMpduStartSpacing = caps.receiverMinimumMpduStartSpacing;
     limits.mode = selected.dataMode;
+    if (!readAggregationLimits(mib, limits))
+        return false;
     auto owner = edca->getChannelOwner();
     std::vector<Packet *> retained;
     for (auto packet : context->getInProgressFrames()->getEligibleFrames()) {

@@ -1,0 +1,59 @@
+%description:
+Check VHT aggregate pre-EOF length, PSDU padding, spacing, and PPDU duration boundaries.
+
+%includes:
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduAggregation.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+%activity:
+auto modeFor = [](const Ieee80211Vhtmcs *mcs) {
+    return Ieee80211VhtCompliantModes::getCompliantMode(mcs, Ieee80211VhtMode::BAND_5GHZ,
+            Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG);
+};
+auto mcs7 = modeFor(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1);
+auto mcs0 = modeFor(&Ieee80211VhtmcsTable::vhtMcs0BW20MHzNss1);
+MpduAggregation builder;
+Packet first("first", makeShared<ByteCountChunk>(B(3000), 0));
+Packet second("second", makeShared<ByteCountChunk>(B(3000), 0));
+Packet last("last", makeShared<ByteCountChunk>(B(2179), 0));
+Packet tooLong("too-long", makeShared<ByteCountChunk>(B(2180), 0));
+ASSERT(builder.computeAggregateLength({&first, &second, &last}, mcs7, 0) == B(8191));
+std::unique_ptr<Packet> aggregate(builder.aggregateFrames({&first, &second, &last}, mcs7, 0, B(8191)));
+ASSERT(aggregate && aggregate->getDataLength() == B(8219));
+ASSERT(builder.aggregateFrames({&first, &second, &tooLong}, mcs7, 0, B(8191)) == nullptr);
+ASSERT(mcs7->getDataMode()->getPsduLength(B(8192)) == B(8219));
+
+Packet shortFrame("short", makeShared<ByteCountChunk>(B(100), 0));
+std::unique_ptr<Packet> withSpacing(builder.aggregateFrames({&shortFrame, &last}, mcs7, 7, B(8191)));
+ASSERT(withSpacing);
+int spacingDelimiters = 0;
+std::vector<B> memberOffsets;
+ASSERT(MpduDeaggregation::visitSubframes(withSpacing.get(), B(0), B(withSpacing->getDataLength()),
+        [&](const auto& delimiter, B offset, bool valid) {
+            ASSERT(valid);
+            if (offset >= B(104) && offset < B(132)) {
+                ASSERT(delimiter->getLength() == 0 && !delimiter->getEofTag());
+                spacingDelimiters++;
+            }
+        },
+        [&](const auto&, B offset) { memberOffsets.push_back(offset); }, true));
+ASSERT(spacingDelimiters == 7 && (memberOffsets == std::vector<B>{B(4), B(136)}));
+
+Packet durationFirst("duration-first", makeShared<ByteCountChunk>(B(2200), 0));
+Packet durationLast("duration-last", makeShared<ByteCountChunk>(B(2212), 0));
+Packet durationExtra("duration-extra", makeShared<ByteCountChunk>(B(2213), 0));
+ASSERT(mcs0->getDuration(B(4420)) == SimTime(5484, SIMTIME_US));
+ASSERT(mcs0->getDuration(B(4421)) == SimTime(5488, SIMTIME_US));
+std::unique_ptr<Packet> durationBoundary(builder.aggregateFrames({&durationFirst, &durationLast}, mcs0, 0, B(8191)));
+ASSERT(durationBoundary);
+ASSERT(builder.aggregateFrames({&durationFirst, &durationExtra}, mcs0, 0, B(8191)) == nullptr);
+EV << "VHT aggregate length checks passed.\n";
+
+%contains: stdout
+VHT aggregate length checks passed.

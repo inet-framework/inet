@@ -20,6 +20,21 @@
 namespace inet {
 namespace physicallayer {
 
+B Ieee80211VhtMode::getMinimumMpduStartDistance(int minimumMpduStartSpacing) const
+{
+    // IEEE Std 802.11-2024, Table 9-225 and Equation (10-12).
+    static const int SPACING_NS[] = {0, 250, 500, 1000, 2000, 4000, 8000, 16000};
+    if (minimumMpduStartSpacing < 0 || minimumMpduStartSpacing > 7)
+        throw cRuntimeError("Minimum MPDU Start Spacing must be between 0 and 7");
+    return B(int64_t(ceil(dataMode->getNetBitrate().get() * SPACING_NS[minimumMpduStartSpacing] / 8e9)));
+}
+
+bool Ieee80211VhtMode::isPpduDurationValid(b dataLength) const
+{
+    // IEEE Std 802.11-2024, Table 9-34: VHT PPDU duration limit.
+    return getDuration(dataLength) <= SimTime(5484, SIMTIME_US);
+}
+
 bps Ieee80211VhtMode::getNonHtReferenceRate() const
 {
     return computeNonHtReferenceRate(dataMode->getModulation()->getSubcarrierModulation()->getConstellationSize(),

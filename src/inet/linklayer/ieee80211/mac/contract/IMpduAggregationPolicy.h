@@ -23,6 +23,7 @@ struct INET_API MpduAggregationLimits
     SequenceNumberCyclic windowStart;
     int windowSize = 0;
     B maxLength = B(0);
+    B maxMemberLength = B(4095);
     int minimumMpduStartSpacing = 0; // Encoded peer receiver limit, 0..7.
     const physicallayer::IIeee80211Mode *mode = nullptr;
 };

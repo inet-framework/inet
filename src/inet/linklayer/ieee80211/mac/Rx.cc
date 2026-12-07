@@ -159,6 +159,8 @@ AmpduReception Rx::lowerAggregateReceived(Packet *packet)
     take(packet);
     AmpduReception result;
     auto indication = packet->findTag<Ieee80211AmpduInd>();
+    auto mode = packet->findTag<Ieee80211ModeInd>();
+    bool vht = mode && mode->getMode()->getVhtMcsIndex() >= 0;
     auto topology = std::make_shared<AmpduTopology>();
     result.topology = topology;
     if (indication && indication->getHeaderSuccessful() && indication->getAggregation() && indication->getContentComplete()) {
@@ -201,7 +203,7 @@ AmpduReception Rx::lowerAggregateReceived(Packet *packet)
                             topology->members.back().sequence = data->getSequenceNumber();
                     }
                     result.members.push_back({std::move(member), offset});
-                });
+                }, vht);
         if (!complete && parsedEnd < topology->length)
             topology->delimiters.push_back({parsedEnd, false});
     }

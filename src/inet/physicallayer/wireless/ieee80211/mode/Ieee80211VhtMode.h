@@ -269,6 +269,8 @@ class INET_API Ieee80211VhtMode : public Ieee80211ModeBase
     virtual int getMpduMaxLength() const override { return 65535; } // in octets
     virtual BandMode getCenterFrequencyMode() const { return centerFrequencyMode; }
 
+    B getMinimumMpduStartDistance(int minimumMpduStartSpacing) const;
+    bool isPpduDurationValid(b dataLength) const;
     virtual const simtime_t getDuration(b dataBitLength) const override;
 };
 

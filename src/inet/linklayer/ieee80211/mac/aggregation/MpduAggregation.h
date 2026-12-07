@@ -21,10 +21,11 @@ namespace ieee80211 {
 class INET_API MpduAggregation : public IMpduAggregation, public cObject
 {
   protected:
-    Packet *buildAggregate(const std::vector<Packet *>& frames, B minimumStartDistance) const;
+    Packet *buildAggregate(const std::vector<Packet *>& frames, B minimumStartDistance, bool vht = false) const;
 
   public:
     static Packet *buildVhtSingleMpdu(const Packet *mpdu, const physicallayer::Ieee80211VhtDataMode& mode);
+    static bool isPpduDurationValid(const physicallayer::IIeee80211Mode *mode, B length);
     virtual Packet *aggregateFrames(std::vector<Packet *> *frames) override;
     virtual B computeAggregateLength(const std::vector<Packet *>& frames, const physicallayer::IIeee80211Mode *mode,
             int minimumMpduStartSpacing) const override;
