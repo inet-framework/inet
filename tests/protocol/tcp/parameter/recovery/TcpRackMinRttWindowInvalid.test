@@ -1,0 +1,32 @@
+%description:
+
+Tcp.rackMinRttWindow:invalid -- a value that is not positive and not -1s stops the run with an error.
+
+The claim (Tcp.ned): "Another value that is not positive stops the run with an error".
+
+The classes: window (a positive value; the default 300 s), none (-1s, the value of LegacyTcp),
+invalid (a value that is not positive and not -1s). The code: TcpConnection::configureStateVariables()
+checks the value.
+
+Host under test: host1. Observation: the error, and the exit code of the run.
+
+%# parameter: Tcp.rackMinRttWindow
+%# class: invalid
+%# value: 0s
+%# key: *.host1.tcp.rackMinRttWindow
+%# expected-result: PASS
+
+%activity:
+EV << "TcpRackMinRttWindowInvalid compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.rackMinRttWindow = 0s    # the parameter under test
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%exitcode: 1
+
+%contains-regex: stderr
+rackMinRttWindow must be positive, or -1s for no window, but it is 0

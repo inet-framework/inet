@@ -43,6 +43,8 @@ simple LegacyTcp extends Tcp
         conn*.algorithm.hystartEnabled = default(true);
         initialRto = default(3s);
         lossDetectionMode = default("dupthresh");
+        // the minimum RTT of RACK is the minimum of all samples, as before the windowed filter
+        rackMinRttWindow = default(-1s);
         prrEnabled = default(false);
         tlpEnabled = default(false);
         pushLastBufferedSegment = default(false);

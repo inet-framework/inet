@@ -369,6 +369,9 @@ struct TcpStateVariables
     uint64_t markedLostBytes = 0;  // cumulative bytes that the loss detection marked lost, lost retransmissions too (RFC 9937 losses; Linux tp->lost)
     uint32_t lastRcvdTSecr = 0;    // most recent TSecr echoed back by the peer (Eifel input)
     simtime_t minRtt = 0;         // minimum RTT observed on the connection (0 = unset)
+    simtime_t minRttWindow = -1;  // the window of the filter of minRtt (rackMinRttWindow); -1: no window, the minimum of all samples
+    simtime_t minRttFilterTime[3];  // the windowed filter of minRtt (Linux win_minmax): the times of the best, second and third choice
+    simtime_t minRttFilterValue[3]; // and their samples
     int lossDetectionMode = 0;    // 0 = classic DupThresh (RFC 6675), 1 = RACK time-based
     simtime_t rackXmitTime = 0;   // send time of the most recently delivered (SACKed/ACKed) segment
     uint32_t rackEndSeq = 0;      // end sequence number of that segment

@@ -1,0 +1,3 @@
+The minimum RTT of RACK is the minimum of a window of time
+
+The minimum RTT of RACK was the minimum of all samples of the connection, so after the round trip of a path grew, the reordering window of RACK stayed at the size of the old path and RACK could take a reordering as a loss. RFC 8985 recommends a windowed minimum. Now the minimum RTT is the minimum of the samples of the last window, by the filter of Linux, with the new parameter rackMinRttWindow: 300 s by default, as Linux; -1s keeps the minimum of all samples, as before, and LegacyTcp sets it.
