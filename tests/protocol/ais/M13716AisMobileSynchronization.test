@@ -1,0 +1,72 @@
+%description:
+Acquire the shore clock from real base-station reports with direct UTC disabled.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto reports = select("ship", true, 1, 3);
+        ASSERT(!reports.empty());
+        const auto report = dynamicPtrCast<const AisClassAPositionReport>(reports.front().report);
+        ASSERT(report->getCommunicationState() >> 17 == 2);
+        ASSERT(std::abs(reports.front().time.dbl() * 37.5 - std::round(reports.front().time.dbl() * 37.5)) < 0.01);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 100s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+*.ship.mac.directUtc = false
+*.shore.mac.directUtc = false
+*.ship.mac.initialPhase = 6ms
+*.ship.mac.initialSlot = 7
+
+%contains: stdout
+AIS protocol observations passed

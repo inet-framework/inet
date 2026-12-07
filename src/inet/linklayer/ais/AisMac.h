@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#ifndef __INET_AISMAC_H
+#define __INET_AISMAC_H
+
+#include <array>
+#include <deque>
+#include <map>
+#include <set>
+#include <vector>
+
+#include "inet/applications/ais/AisReporting.h"
+#include "inet/common/lifecycle/OperationalBase.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/linklayer/ais/AisSlotMap.h"
+#include "inet/physicallayer/wireless/ais/AisTunableRadio.h"
+#include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
+
+namespace inet::ais {
+
+class INET_API AisMac : public OperationalBase, public cListener
+{
+  private:
+    enum Profile { SCRIPTED, CLASS_A, CLASS_B_SO, CLASS_B_CS, SHORE };
+    enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS };
+
+    struct Peer {
+        int longitude = 108600000;
+        int latitude = 54600000;
+        int frequency = 0;
+        int synchronization = 3;
+        int heardCount = 0;
+        simtime_t last;
+        simtime_t previous;
+        bool base = false;
+        bool carrierSense = false;
+    };
+
+    struct Region {
+        int west, south, east, north;
+        std::array<int, 2> frequencies;
+        bool lowPower;
+        simtime_t received;
+    };
+
+    struct Command {
+        simtime_t due;
+        int channel;
+        Ptr<const AisMessage> payload;
+    };
+
+    struct PowerSample {
+        simtime_t end;
+        W power;
+    };
+
+    Profile profile = SCRIPTED;
+    AisReporting *reporting = nullptr;
+    std::array<physicallayer::AisTunableRadio *, 2> receivers{};
+    cMessage *scheduler = nullptr;
+    cMessage *radioRelease = nullptr;
+    cMessage *sensing = nullptr;
+    AisSlotMap slots;
+    std::map<uint32_t, Peer> peers;
+    std::map<uint32_t, int64_t> reusedUntil;
+    std::array<int, 2> frequencies{161975000, 162025000};
+    std::array<int64_t, 2> announcedSlots{-1, -1};
+    std::array<std::map<int64_t, int>, 2> ownSlots;
+    std::array<std::set<int64_t>, 2> retiringSlots;
+    std::array<std::deque<PowerSample>, 2> noiseSamples;
+    std::deque<std::pair<simtime_t, double>> phaseSamples;
+    std::deque<std::pair<simtime_t, double>> headingSamples;
+    std::deque<std::pair<simtime_t, double>> courseSamples;
+    std::vector<Region> regions;
+    std::deque<Command> commands;
+    std::array<std::vector<AisReservation>, 2> shoreReservations;
+    std::vector<int64_t> candidates;
+    Ptr<const AisMessage> pendingCommand;
+
+    simtime_t clockAnchor;
+    simtime_t internalClockAnchor;
+    simtime_t readyTime;
+    simtime_t entryUntil;
+    simtime_t nominalPosition;
+    simtime_t nominalStatic;
+    simtime_t nominalManufacturer;
+    simtime_t supplementalPosition;
+    simtime_t nextReservation;
+    simtime_t partBDue;
+    simtime_t partBDeadline;
+    simtime_t busyUntil;
+    simtime_t lastPowerSample;
+    simtime_t quieterSince;
+    simtime_t slowerSince;
+    simtime_t lastQualification;
+    simtime_t assignmentExpiry;
+    simtime_t quietUntil;
+    simtime_t lastPhaseSource;
+    simtime_t assignedInterval;
+    simtime_t positionInterval;
+    simtime_t anchorDraggingSince;
+    simtime_t congestionChangedAt;
+    int64_t lastOwnSlot = -10;
+    int64_t pendingSlot = -1;
+    int64_t announcedStaticSlot = -1;
+    int64_t lastCongestionFrame = -1;
+    int64_t randomAccessEnd = -1;
+    int assignedSlotIncrement = 0;
+    int64_t firstAssignedSlot = -1;
+    int assignedSlotFrames = 0;
+    size_t candidateIndex = 0;
+    int positionChannel = 0;
+    int staticChannel = 0;
+    int announcedStaticChannel = 0;
+    int pendingChannel = 0;
+    int pendingMessage = 0;
+    int pendingPart = 0;
+    int pendingSpan = 1;
+    int supplementalRemaining = 0;
+    int lastOwnChannel = 0;
+    int txMode = 0;
+    int synchronization = 0;
+    int quietFrames = 0;
+    int busyFrames = 0;
+    bool lowPower = false;
+    bool directUtc = true;
+    bool changingCourse = false;
+    bool congested = false;
+    bool assigned = false;
+    bool partBPending = false;
+    bool partBUpdatePending = false;
+    bool pendingUpdate = false;
+    bool pendingRetirement = false;
+    bool sentFirstPosition = false;
+    bool peerAdjustedClock = false;
+    double accessProbability = 0;
+    uint32_t synchronizationPeer = 0;
+    simsignal_t reportTransmittedSignal;
+    simsignal_t frameRejectedSignal;
+    simsignal_t carrierBusySignal;
+
+    simtime_t atSlot(int64_t slot) const;
+    int64_t slotAt(simtime_t time) const;
+    bool isMobile() const { return profile == CLASS_A || profile == CLASS_B_SO || profile == CLASS_B_CS; }
+    bool isCarrierSense() const { return profile == CLASS_B_CS; }
+    void start();
+    void stop();
+    void schedulePlan(simtime_t time);
+    void scheduleReport();
+    void scheduleCandidate();
+    void attemptRandomAccess();
+    void deferReport(simtime_t time);
+    bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span);
+    void transmitReport();
+    void receiveFrame(Packet *packet);
+    void observe(const Ptr<const AisMessage>& message, int channel, simtime_t arrival);
+    void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
+    void updateTiming();
+    simtime_t getReportingInterval();
+    void updateCongestion(int64_t slot);
+    int64_t selectSlot(int channel, int64_t first, int64_t last, int span, std::vector<int64_t> *candidateSlots = nullptr);
+    bool isFree(int channel, int64_t slot, int span) const;
+    uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
+    Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;
+    void loadCommands();
+    void loadShoreReservations();
+    void applyAssignment(const AisAssignment& assignment, int channel, int64_t slot);
+    void applyGroupAssignment(const AisGroupAssignment& assignment);
+    void rememberRegion(int west, int south, int east, int north, int channelA, int channelB, bool power);
+    void updateRegion();
+    std::unique_ptr<const physicallayer::ScalarNoise> computePower(int channel, simtime_t start, simtime_t end) const;
+    void samplePower(simtime_t now);
+
+  protected:
+    virtual int numInitStages() const override { return NUM_INIT_STAGES; }
+    virtual void initialize(int stage) override;
+    virtual void handleMessageWhenUp(cMessage *message) override;
+    virtual bool isInitializeStage(int stage) const override { return stage == INITSTAGE_LAST; }
+    virtual bool isModuleStartStage(int stage) const override;
+    virtual bool isModuleStopStage(int stage) const override;
+    virtual void handleStartOperation(LifecycleOperation *operation) override;
+    virtual void handleStopOperation(LifecycleOperation *operation) override;
+    virtual void handleCrashOperation(LifecycleOperation *operation) override;
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override;
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override;
+
+  public:
+    virtual ~AisMac();
+};
+
+} // namespace inet::ais
+
+#endif

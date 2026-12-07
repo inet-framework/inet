@@ -1,0 +1,145 @@
+%description:
+Overlap two production AIS bursts in distinct bands and then in a single band.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *stimulus = nullptr;
+    simsignal_t rejectedSignal;
+    int collisions = 0;
+
+    virtual void initialize() override
+    {
+        ObservationProbe::initialize();
+        rejectedSignal = registerSignal("frameRejected");
+        getParentModule()->subscribe(rejectedSignal, this);
+        stimulus = new cMessage("scripted AIS positions");
+        scheduleAt(SimTime(0.1), stimulus);
+    }
+
+    using ObservationProbe::receiveSignal;
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override
+    {
+        if (signal == rejectedSignal && source->getParentModule()->isName("sink") && simTime() > SimTime(0.3) && simTime() < SimTime(0.5))
+            ++collisions;
+    }
+
+    void sendPosition(const char *node, uint32_t mmsi, int channel)
+    {
+        auto position = makeShared<AisClassAPositionReport>();
+        position->setMmsi(mmsi);
+        position->setLatitude(0);
+        position->setLongitude(0);
+        position->setRateOfTurn(0);
+        position->setCourseOverGround(0);
+        position->setSpeedOverGround(0);
+        position->setTrueHeading(0);
+        position->setUtcSecond(0);
+        auto packet = new Packet("position", position);
+        packet->setKind(channel);
+        sendDirect(packet, getParentModule()->getSubmodule(node)->getSubmodule("mac")->gate("scriptedIn"));
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        if (simTime() == SimTime(0.1)) {
+            sendPosition("first", 244001001, 0);
+            sendPosition("second", 244001002, 1);
+            scheduleAt(SimTime(0.3), message);
+        }
+        else if (simTime() == SimTime(0.3)) {
+            sendPosition("first", 244001001, 0);
+            sendPosition("second", 244001002, 0);
+            scheduleAt(SimTime(0.5), message);
+        }
+        else
+            sendPosition("second", 244001002, 0);
+    }
+
+    virtual void verify() const override
+    {
+        const auto reports = select("sink", false, 1, 1);
+        ASSERT(reports.size() == 3);
+        ASSERT(collisions == 2);
+        ASSERT(reports[0].frequency != reports[1].frequency);
+        ASSERT(reports[0].time < SimTime(0.2) && reports[1].time < SimTime(0.2));
+        ASSERT(reports[2].time > SimTime(0.5) && reports[2].report->getMmsi() == 244001002);
+    }
+
+  public:
+    virtual ~Observer() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisParallelTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        first: ScriptedStation;
+        second: ScriptedStation;
+        sink: ScriptedStation;
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisParallelTest
+sim-time-limit = 0.7s
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.first.mobility.initialX = -1200m
+*.second.mobility.initialX = 1200m
+*.sink.mobility.initialX = 0m
+
+%contains: stdout
+AIS protocol observations passed

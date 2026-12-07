@@ -1,0 +1,72 @@
+%description:
+Protect a fully reserved link within 120 NM while a farther vessel can use its local candidates.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        ASSERT(!select("ship", false, 20, 20).empty());
+        ASSERT(!select("far", false, 20, 20).empty());
+        ASSERT(select("ship", true, 1, 3).empty());
+        ASSERT(!select("far", true, 1, 3).empty());
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        far: AisVessel { mmsi = 244001002; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 95s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+
+*.shore.mac.shoreReservations = xml("<reservations><block channel='A' slot='0' count='5' increment='5' lifetime='2'/><block channel='B' slot='0' count='5' increment='5' lifetime='2'/></reservations>")
+*.far.mobility.initialX = 230000m
+*.far.mobility.initialY = 0m
+
+%contains: stdout
+AIS protocol observations passed

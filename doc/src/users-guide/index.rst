@@ -37,6 +37,7 @@ extend INET with new protocols or other components using C++, the
    ch-tsn
    ch-80211
    ch-802154
+   ch-ais
    ch-sensor-macs
    ch-clock
    ch-physicallayer

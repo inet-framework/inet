@@ -1,0 +1,72 @@
+%description:
+Encode and decode independent Annex 7 field-order vectors for the supported AIS layouts.
+
+%extraargs: --cmdenv-event-banners=false
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/PacketFilter.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ais/AisMessageSerializer.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+static std::vector<uint8_t> unhex(const char *text)
+{
+    std::vector<uint8_t> result;
+    for (; *text; text += 2)
+        result.push_back(std::stoi(std::string(text, 2), nullptr, 16));
+    return result;
+}
+
+%activity:
+const struct { int id; int bits; const char *hex; } vectors[] = {
+    {1, 168, "041d6f3454000007fb6c2034121400000000000000"},
+    {2, 168, "081d6f345400000000000000000000000000000000"},
+    {3, 168, "0c1d6f345400000000000000000000000000000000"},
+    {4, 168, "101d6f345400000000000000000000000000000000"},
+    {5, 424, "141d6f3454000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+    {16, 96, "401d6f3454000001ec190020"},
+    {16, 144, "401d6f3454000001ec000000000050400000"},
+    {18, 168, "481d6f3454000000000000000000000000040e0006"},
+    {20, 72, "501d6f345401730000"},
+    {20, 104, "501d6f34540000000000080000"},
+    {20, 136, "501d6f3454000000000000000000000000"},
+    {20, 160, "501d6f3454000000000000000000000000000000"},
+    {22, 168, "581d6f345482782800000000000000000000000000"},
+    {22, 168, "581d6f34548278280000000f600000050410000000"},
+    {23, 160, "5c1d6f3454000000000000000000000000001880"},
+    {24, 160, "601d6f3454000000000000000000000000000000"},
+    {24, 168, "601d6f345500000000000000000000000000000000"},
+};
+for (const auto& vector : vectors) {
+    auto expected = unhex(vector.hex);
+    Packet raw("AIS payload", makeShared<BytesChunk>(expected));
+    const auto decoded = decodeAisPayload(raw);
+    if (!decoded || decoded->getMessageId() != vector.id || decoded->getMmsi() != 123456789)
+        throw cRuntimeError("Could not decode Message %d (%d bits), vector %s", vector.id, vector.bits, vector.hex);
+    ASSERT(decoded->getChunkLength() == b(vector.bits));
+    auto reconstructed = staticPtrCast<AisMessage>(decoded->dupShared());
+    reconstructed->setRepeatIndicator(decoded->getRepeatIndicator());
+    Packet typed("typed AIS", reconstructed);
+    ASSERT(typed.peekDataAsBytes()->getBytes() == expected);
+    if (vector.id == 1) {
+        const auto report = dynamicPtrCast<const AisClassAPositionReport>(decoded);
+        ASSERT(report && report->getLongitude() == -600000 && report->getLatitude() == 54600000);
+    }
+    if (vector.id == 16)
+        ASSERT(dynamicPtrCast<const AisAssignment>(decoded)->getAssignmentsArraySize() == (vector.bits == 96 ? 1 : 2));
+    raw.addTag<PacketProtocolTag>()->setProtocol(&aisProtocol);
+    PacketFilter filter;
+    filter.setExpression("ais.mmsi == 123456789");
+    ASSERT(filter.matches(&raw));
+}
+Packet shortPayload("short", makeShared<BytesChunk>(unhex("0400000000")));
+Packet unknown("unknown", makeShared<BytesChunk>(unhex("FC00000000")));
+ASSERT(!decodeAisPayload(shortPayload) && !decodeAisPayload(unknown));
+EV << "AIS payload vectors passed\n";
+
+%contains: stdout
+AIS payload vectors passed

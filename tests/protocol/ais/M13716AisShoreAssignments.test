@@ -1,0 +1,86 @@
+%description:
+Apply a Message 16 rate command through the radio and resume the autonomous profile after timeout.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto commands = select("ship", false, 16, 16);
+        ASSERT(commands.size() == 2);
+        const auto tx = select("ship", true, 1, 3);
+        const auto assigned = std::find_if(tx.begin(), tx.end(), [](const auto& event) { return event.report->getMessageId() == 2; });
+        ASSERT(assigned != tx.end() && assigned->time >= commands.front().time);
+        ASSERT(assigned + 1 != tx.end() && (assigned + 1)->time - assigned->time < SimTime(6));
+        const auto group = select("ship", false, 23, 23);
+        ASSERT(group.size() == 1);
+        const auto singleChannel = std::count_if(tx.begin(), tx.end(), [&](const auto& event) {
+            return event.time > group.front().time && event.time < commands.back().time;
+        });
+        ASSERT(singleChannel > 3);
+        for (const auto& event : tx)
+            if (event.time > group.front().time && event.time < commands.back().time)
+                ASSERT(event.frequency == 161975000);
+        const auto firstSlot = std::llround(commands.back().frameStart.dbl() * 37.5) + 90;
+        const auto explicitReport = std::find_if(tx.begin(), tx.end(), [&](const auto& event) {
+            return std::llround(event.time.dbl() * 37.5) == firstSlot && event.frequency == commands.back().frequency;
+        });
+        ASSERT(explicitReport != tx.end() && explicitReport->report->getMessageId() == 2);
+        ASSERT(tx.back().time - assigned->time > SimTime(480) && tx.back().report->getMessageId() != 2);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 730s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+
+*.shore.mac.shoreCommands = xml("<commands><command time='86s' channel='A' payload='40004b59103a2ca3a41e0000'/><command time='145s' channel='A' payload='5c004b591002bc0f4ec04f61e528400000005c00'/><command time='265s' channel='B' payload='40004b59103a2ca3a4168030'/></commands>")
+
+%contains: stdout
+AIS protocol observations passed

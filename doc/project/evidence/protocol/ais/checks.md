@@ -1,0 +1,9 @@
+# Terrestrial AIS checks
+
+> **Kind:** procedure · **Status:** current · **Seal:** none · **Owns:** — · **Stands on:** [AIS feature map](features.md)
+
+- **Wire.** Present one byte-exact example of each supported layout and a frame with valid HDLC structure and incorrect FCS. Verify the parsed fields and lengths, transmitted octet bit ordering and suppression of the damaged frame.
+- **Autonomous.** Start a vessel after other traffic begins. Observe listen-only initialization, the entry message, recurring position reports, cadence changes and the treatment of reservations across a minute boundary.
+- **Carrier sense.** Put decodable or undecodable energy into each of the candidate periods. Require a skip while every candidate is busy. Remove the energy and observe the RF start relative to the candidate period.
+- **Shore.** Observe a shore station's synchronization and reservation reports. Compare the reservations on each channel and the treatment of a base within and beyond 120 nautical miles.
+- **Control.** Send a valid assigned rate and then a regional tuning command. Compare the recipient's transmitted report type, cadence and VHF channel with the applicable command.

@@ -1,0 +1,83 @@
+%description:
+Observe the modified Class B SO cadence after four busy frames and recovery after the shore reservations expire.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto tx = select("ship", true, 18, 18);
+        int early = 0, congested = 0, recovered = 0;
+        for (size_t i = 1; i < tx.size(); ++i) {
+            const auto interval = (tx[i].time - tx[i - 1].time).dbl();
+            if (tx[i].time < SimTime(220) && std::abs(interval - 15) < 3)
+                ++early;
+            if (tx[i].time > SimTime(250) && tx[i].time < SimTime(440) && std::abs(interval - 30) < 4)
+                ++congested;
+            if (tx[i].time > SimTime(620) && std::abs(interval - 15) < 3)
+                ++recovered;
+        }
+        ASSERT(early >= 3 && congested >= 2 && recovered >= 2);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.scenario.ScenarioManager;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classBSo"; }
+        scenarioManager: ScenarioManager;
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 690s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+
+*.shore.mac.shoreReservations = xml("<reservations><block channel='A' slot='0' count='3' increment='5' lifetime='1'/><block channel='B' slot='0' count='3' increment='5' lifetime='1'/></reservations>")
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.speed = 8mps
+*.ship.mobility.initialMovementHeading = 0deg
+*.scenarioManager.script = xml("<scenario><shutdown t='300s' module='shore'/></scenario>")
+
+%contains: stdout
+AIS protocol observations passed

@@ -1,0 +1,37 @@
+%description:
+Check the frame codec against independent NRZI vectors, including a framing-valid wrong FCS.
+
+%extraargs: --cmdenv-event-banners=false
+
+%includes:
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+static Ptr<BitsChunk> levels(const char *text)
+{
+    std::vector<bool> bits;
+    for (; *text; ++text)
+        bits.push_back(*text == '1');
+    return makeShared<BitsChunk>(bits);
+}
+
+%activity:
+const char *correct = "110011001100110011001100111111101001010110000101111100010110001010011001010101010101010111101010001111110100011101010110101100010110110101001101010101010101010101010101010101010101010101010101010101010100010110010111100000001";
+const char *badFcs = "110011001100110011001100111111101001010110000101111100010110001010011001010101010101010111101010001111110100011101010110101100010110110101001101010101010101010101010101010101010101010101010101010101010100010110001000011111110";
+Packet input("Independent frame", levels(correct));
+const auto payload = decodeAisFrame(input);
+ASSERT(payload && payload->getMmsi() == 123456789);
+ASSERT(encodeAisFrame(payload)->getBits() == levels(correct)->getBits());
+Packet corrupted("Wrong FCS", levels(badFcs));
+ASSERT(!decodeAisFrame(corrupted));
+input.setBitError(true);
+ASSERT(!decodeAisFrame(input));
+ASSERT(!fitsAisSlots(b(256), 1, false));
+EV << "AIS framing vectors passed\n";
+
+%contains: stdout
+AIS framing vectors passed

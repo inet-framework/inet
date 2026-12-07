@@ -1,0 +1,72 @@
+%description:
+Observe the three-minute anchored cadence and extended ITDMA offset.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto tx = select("ship", true, 1, 3);
+        ASSERT(tx.size() == 3);
+        for (size_t i = 1; i < tx.size(); ++i) {
+            ASSERT(tx[i].frequency != tx[i - 1].frequency);
+            ASSERT(std::abs((tx[i].time - tx[i - 1].time).dbl() - 180) < 1);
+        }
+        const auto report = dynamicPtrCast<const AisClassAPositionReport>(tx.front().report);
+        ASSERT(report->getMessageId() == 3 && ((report->getCommunicationState() >> 1) & 7) == 5);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 440s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+*.ship.reporting.navigationStatus = 1
+
+%contains: stdout
+AIS protocol observations passed

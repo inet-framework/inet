@@ -1,0 +1,80 @@
+%description:
+Decode an advertised five-slot block across the minute boundary and check that Class A avoids it.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto messages = select("ship", false, 20, 20);
+        const auto reserved = std::find_if(messages.begin(), messages.end(), [](const auto& event) {
+            return event.frequency == 161975000 && dynamicPtrCast<const AisDataLinkManagement>(event.report)->getReservationsArraySize() == 3;
+        });
+        ASSERT(reserved != messages.end());
+        const auto allocation = dynamicPtrCast<const AisDataLinkManagement>(reserved->report)->getReservations(2);
+        const auto slot = std::llround(reserved->frameStart.dbl() * 37.5);
+        ASSERT(allocation.slotCount == 5 && allocation.increment == 0);
+        ASSERT((slot + allocation.offset) % 2250 == 2248);
+        const auto tx = select("ship", true, 1, 3);
+        ASSERT(!tx.empty());
+        for (const auto& report : tx) {
+            const auto frameSlot = std::llround(report.time.dbl() * 37.5) % 2250;
+            ASSERT(report.frequency != 161975000 || (frameSlot >= 3 && frameSlot < 2248));
+        }
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 155s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+
+*.shore.mac.shoreReservations = xml("<reservations><block channel='A' slot='2248' count='5' increment='0' lifetime='7'/></reservations>")
+
+%contains: stdout
+AIS protocol observations passed

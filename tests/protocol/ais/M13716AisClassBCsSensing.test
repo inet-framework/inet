@@ -1,0 +1,126 @@
+%description:
+Place short RF bursts in every candidate period for the first Class B CS report.
+The interferer stops before each carrier-sense decision and before the next nominal report.
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *pulse = nullptr;
+    int period = 2250;
+    int busy = 0;
+    simsignal_t busySignal;
+
+    virtual void initialize() override
+    {
+        ObservationProbe::initialize();
+        busySignal = registerSignal("carrierBusy");
+        getParentModule()->subscribe(busySignal, this);
+        pulse = new cMessage("short RF burst");
+        scheduleAt(SimTime(60), pulse);
+    }
+
+    using ObservationProbe::receiveSignal;
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override
+    {
+        if (signal == busySignal && simTime() < SimTime(71))
+            ++busy;
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        auto packet = new Packet("sensing energy", makeShared<BitsChunk>(std::vector<bool>(5)));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+        auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(161975000));
+        band->setBandwidth(Hz(25000));
+        packet->addTag<SignalPowerReq>()->setPower(W(0.0001));
+        sendDirect(packet, getParentModule()->getSubmodule("emitter")->getSubmodule("radio")->gate("transmitIn"));
+        if (++period < 2663)
+            scheduleAt(aisBitTime(period * AIS_BITS_PER_SLOT), message);
+    }
+
+    virtual void verify() const override
+    {
+        const auto tx = select("ship", true, 18, 18);
+        ASSERT(busy == 10);
+        ASSERT(tx.size() == 1 && tx.front().time >= SimTime(240));
+        const auto phase = std::fmod(tx.front().time.dbl() * 9600, 256);
+        ASSERT(std::abs(phase - 20) < 0.001);
+    }
+
+  public:
+    virtual ~Observer() { cancelAndDelete(pulse); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.queueing.sink.PassivePacketSink;
+
+simple Observer
+{
+}
+
+module EnergyEmitter
+{
+    submodules:
+        mobility: StationaryMobility;
+        sink[2]: PassivePacketSink;
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> sink[i].in;
+        }
+}
+
+network AisSensingTest
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        emitter: EnergyEmitter;
+        ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisSensingTest
+sim-time-limit = 252s
+cmdenv-event-banners = false
+seed-set = 0
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.emitter.mobility.initialX = 0m
+*.ship.mobility.initialX = 100m
+
+%contains: stdout
+AIS protocol observations passed

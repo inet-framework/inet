@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+package inet.physicallayer.wireless.ais;
+
+import inet.physicallayer.wireless.common.radio.packetlevel.Radio;
+
+module AisRadioPort
+{
+    parameters:
+        string radioMediumModule;
+        string mobilityModule;
+        bool carrierSense = default(false);
+        *.radioMediumModule = this.radioMediumModule;
+        *.signalAnalogRepresentation = "scalar";
+        *.antenna.mobilityModule = this.mobilityModule;
+        *.receiver.energyDetection = -110dBm;
+    gates:
+        input transmitIn;
+        output receiveOut[2];
+    submodules:
+        transmitter: Radio {
+            parameters:
+                initialRadioMode = "transmitter";
+                transmitter.typename = "AisTransmitter";
+                transmitter.rampUpBits = parent.carrierSense ? 3 : 8;
+                receiver.typename = "GenericReceiver";
+                receiver.analogModel.defaultCenterFrequency = 161.975MHz;
+                receiver.analogModel.defaultBandwidth = 25kHz;
+        }
+        receiver[2]: AisTunableRadio {
+            parameters:
+                initialRadioMode = "receiver";
+                allowConcurrentReceptions = true;
+                transmitter.typename = "GenericTransmitter";
+                transmitter.bitrate = 9600bps;
+                receiver.centerFrequency = index == 0 ? 161.975MHz : 162.025MHz;
+        }
+    connections allowunconnected:
+        transmitIn --> transmitter.upperLayerIn;
+        for i=0..1 {
+            receiver[i].upperLayerOut --> receiveOut[i];
+        }
+}

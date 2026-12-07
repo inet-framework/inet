@@ -15,6 +15,45 @@
         linkerFlags = ""
         />
     <feature
+        id = "Ais"
+        name = "Maritime Automatic Identification System"
+        description = "Terrestrial maritime AIS using ITU-R M.1371-6."
+        initiallyEnabled = "true"
+        requires = "GenericRadio Mobility PhysicalLayerWirelessCommon"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.linklayer.ais inet.applications.ais inet.node.ais inet.physicallayer.wireless.ais"
+        extraSourceFolders = ""
+        compileFlags = "-DINET_WITH_AIS"
+        linkerFlags = ""
+        />
+    <feature
+        id = "AisExamples"
+        name = "AIS examples"
+        description = "Examples for terrestrial maritime AIS."
+        initiallyEnabled = "true"
+        requires = "Ais"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.examples.ais"
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
+        id = "AisTests"
+        name = "AIS protocol tests"
+        description = "Protocol tests for terrestrial maritime AIS."
+        initiallyEnabled = "true"
+        requires = "Ais Queueing"
+        recommended = ""
+        labels = "tests"
+        nedPackages = ""
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "Aodv"
         name = "AODV"
         description = "Ad hoc On-Demand Distance Vector (AODV) Routing."

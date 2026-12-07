@@ -1,0 +1,162 @@
+%description:
+Raise the background floor on channel A and leave channel B unchanged.
+Verify that the old minimum expires and comparable bursts still block channel B.
+Raise channel B later and verify the upper threshold clamp with a stronger burst.
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/common/math/Functions.h"
+#include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
+#include "inet/physicallayer/wireless/common/backgroundnoise/IsotropicScalarBackgroundNoise.h"
+#include "inet/physicallayer/wireless/common/radio/packetlevel/BandListening.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::physicallayer;
+
+class FloorNoise : public IsotropicScalarBackgroundNoise
+{
+    virtual const INoise *computeNoise(const IListening *listening) const override
+    {
+        const auto band = check_and_cast<const BandListening *>(listening);
+        const auto start = listening->getStartTime();
+        const auto end = listening->getEndTime();
+        const auto ceiling = band->getCenterFrequency() == Hz(161975000) && start >= SimTime(100) ? -12.4 :
+            band->getCenterFrequency() == Hz(162025000) && start >= SimTime(460) ? -11.2 : -14.7;
+        const auto power = W(std::pow(10.0, ceiling));
+        const auto shape = makeShared<math::Boxcar1DFunction<W, simtime_t>>(start, end, power);
+        return new ScalarNoise(start, end, band->getCenterFrequency(), band->getBandwidth(), shape);
+    }
+};
+
+Define_Module(FloorNoise);
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *pulse = nullptr;
+    int period = 2250;
+    std::array<int, 4> busy{};
+    int group = 0;
+    simsignal_t busySignal;
+
+    virtual void initialize() override
+    {
+        ObservationProbe::initialize();
+        busySignal = registerSignal("carrierBusy");
+        getParentModule()->subscribe(busySignal, this);
+        pulse = new cMessage("short RF burst");
+        scheduleAt(SimTime(60), pulse);
+    }
+
+    using ObservationProbe::receiveSignal;
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override
+    {
+        if (signal == busySignal && group < 4)
+            ++busy[group];
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        auto packet = new Packet("sensing energy", makeShared<BitsChunk>(std::vector<bool>(5)));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+        auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(group >= 2 ? 162025000 : 161975000));
+        band->setBandwidth(Hz(25000));
+        packet->addTag<SignalPowerReq>()->setPower(W(group == 3 ? 0.0000092 : 0.000000046));
+        sendDirect(packet, getParentModule()->getSubmodule("emitter")->getSubmodule("radio")->gate("transmitIn"));
+        if (++period < (60 + 180 * group + 11) * 75 / 2)
+            scheduleAt(aisBitTime(period * AIS_BITS_PER_SLOT), message);
+        else if (++group < 4) {
+            period = (60 + 180 * group) * 75 / 2;
+            scheduleAt(aisBitTime(period * AIS_BITS_PER_SLOT), message);
+        }
+    }
+
+    virtual void verify() const override
+    {
+        const auto tx = select("ship", true, 18, 18);
+        ASSERT(busy[0] == 10 && busy[1] == 0 && busy[2] == 10 && busy[3] == 10);
+        ASSERT(tx.size() == 1 && tx.front().time >= SimTime(240) && tx.front().time < SimTime(252));
+        ASSERT(tx.front().frequency == 161975000);
+        const auto phase = std::fmod(tx.front().time.dbl() * 9600, 256);
+        ASSERT(std::abs(phase - 20) < 0.001);
+    }
+
+  public:
+    virtual ~Observer() { cancelAndDelete(pulse); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.queueing.sink.PassivePacketSink;
+import inet.physicallayer.wireless.common.backgroundnoise.IsotropicScalarBackgroundNoise;
+
+module FloorNoise extends IsotropicScalarBackgroundNoise
+{
+    parameters:
+        @class(FloorNoise);
+}
+
+simple Observer
+{
+}
+
+module EnergyEmitter
+{
+    submodules:
+        mobility: StationaryMobility;
+        sink[2]: PassivePacketSink;
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> sink[i].in;
+        }
+}
+
+network AisSensingTest
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium { backgroundNoise.typename = "FloorNoise"; }
+        emitter: EnergyEmitter;
+        ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisSensingTest
+sim-time-limit = 612s
+cmdenv-event-banners = false
+seed-set = 0
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.emitter.mobility.initialX = 0m
+*.ship.mobility.initialX = 100m
+
+%contains: stdout
+AIS protocol observations passed

@@ -1,0 +1,3 @@
+Terrestrial maritime AIS stations
+
+The AIS model provides Class A, Class B self-organizing, Class B carrier-sense and shore stations on a shared scalar VHF medium. The AIS harbor example includes a mixed fleet, shore commands and a fleet-size comparison.

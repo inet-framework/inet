@@ -1,0 +1,77 @@
+%description:
+Receive a geographic Message 22 and observe actual reports on the two regional channels.
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    virtual void verify() const override
+    {
+        const auto commands = select("ship", false, 22, 22);
+        ASSERT(commands.size() == 1);
+        const auto tx = select("ship", true, 1, 3);
+        bool first = false, second = false;
+        for (const auto& event : tx) {
+            if (event.time > commands.front().time) {
+                first |= event.frequency == 156625000;
+                second |= event.frequency == 156725000;
+                ASSERT(event.frequency == 156625000 || event.frequency == 156725000);
+            }
+        }
+        ASSERT(first && second);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+sim-time-limit = 185s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+
+*.shore.mac.shoreCommands = xml("<commands><command time='130s' channel='A' payload='58004b59104304320815e07a76027b0f2940000000'/></commands>")
+
+%contains: stdout
+AIS protocol observations passed
