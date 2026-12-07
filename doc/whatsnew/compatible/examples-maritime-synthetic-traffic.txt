@@ -1,0 +1,3 @@
+Offline maritime maps and synthetic vessel mobility example
+
+The maritime mobility example includes an offline chart of A Coruña, two synthetic vessel tracks, stationary coastal infrastructure, movement trails, and velocity arrows.

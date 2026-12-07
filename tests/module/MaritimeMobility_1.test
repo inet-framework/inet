@@ -1,0 +1,138 @@
+%description:
+
+Run the shipped synthetic maritime example and check the vessel and stationary
+positions at fixed times, including a midpoint and the final dwell.
+
+%extraargs: -c SyntheticAssertions -r 0
+%prerun-command: python3 maritime-test.py
+
+%file: maritime-test.py
+
+import shutil
+from pathlib import Path
+
+
+def prepare():
+    example = Path.cwd().parents[3] / "examples/mobility/maritime"
+    work = Path("maritime-fixture")
+    if work.exists():
+        shutil.rmtree(work)
+    for relative in ("omnetpp.ini", "maps/coruna.ini", "maps/coruna.json",
+                     "tracks/synthetic/cargo01.csv", "tracks/synthetic/tanker01.csv"):
+        target = work / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(example / relative, target)
+
+
+prepare()
+
+%file: test.cc
+
+#include <iostream>
+
+#include "inet/common/geometry/common/Wgs84.h"
+#include "inet/mobility/contract/IMobility.h"
+
+using namespace inet;
+using namespace inet::units::values;
+
+namespace maritime_test {
+
+class MaritimeSampler : public cSimpleModule
+{
+  private:
+    cMessage *sampleTimer = nullptr;
+    int nextSample = 0;
+
+  protected:
+    virtual void initialize() override
+    {
+        sampleTimer = new cMessage("sample");
+        scheduleAt(SIMTIME_ZERO, sampleTimer);
+    }
+
+    void checkPosition(cModule *node, const GeoCoord& expectedGeo)
+    {
+        auto mobility = check_and_cast<IMobility *>(node->getSubmodule("mobility"));
+        const auto actual = mobility->getCurrentPosition();
+        const auto expected = wgs84::geodeticToEcef(expectedGeo);
+        if (!(actual.distance(expected) < 1))
+            throw cRuntimeError("%s at %s: position %s differs from expected %s",
+                                node->getFullPath().c_str(), simTime().str().c_str(),
+                                actual.str().c_str(), expected.str().c_str());
+    }
+
+    void checkStationaryPosition(const char *nodeName)
+    {
+        auto node = getParentModule()->getSubmodule(nodeName);
+        auto mobility = node->getSubmodule("mobility");
+        checkPosition(node, GeoCoord(deg(mobility->par("initialLatitude").doubleValueInUnit("deg")),
+                                    deg(mobility->par("initialLongitude").doubleValueInUnit("deg")),
+                                    m(mobility->par("initialAltitude").doubleValueInUnit("m"))));
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        auto network = getParentModule();
+        auto firstVessel = network->getSubmodule("vessel", 0);
+        constexpr int times[] = {0, 90, 180, 600};
+        const GeoCoord expected[] = {
+            {deg(43.45), deg(-8.50), m(0)},
+            // Independent spherical midpoint of the first two waypoints.
+            {deg(43.452500108924), deg(-8.504999793312), m(0)},
+            {deg(43.455), deg(-8.51), m(0)},
+            {deg(43.465), deg(-8.53), m(0)},
+        };
+        checkPosition(firstVessel, expected[nextSample]);
+        checkStationaryPosition("coastStation");
+        checkStationaryPosition("buoy");
+        if (++nextSample < 4)
+            scheduleAt(SimTime(times[nextSample]), message);
+    }
+
+    virtual void finish() override
+    {
+        if (nextSample != 4)
+            throw cRuntimeError("Expected four maritime samples, observed %d", nextSample);
+        std::cout << "Synthetic maritime playback assertions passed.\n";
+    }
+
+  public:
+    virtual ~MaritimeSampler() override { cancelAndDelete(sampleTimer); }
+};
+
+Define_Module(MaritimeSampler);
+
+} // namespace maritime_test
+
+%file: test.ned
+
+import inet.examples.mobility.maritime.MaritimeNetwork;
+
+simple MaritimeSampler
+{
+    parameters:
+        @class(::maritime_test::MaritimeSampler);
+}
+
+network MaritimeMobilityTest extends MaritimeNetwork
+{
+    submodules:
+        sampler: MaritimeSampler;
+}
+
+%inifile: omnetpp.ini
+
+include maritime-fixture/omnetpp.ini
+
+[General]
+ned-path = .;../../../../src;../../../../examples
+record-vector-results = false
+record-scalar-results = false
+
+[Config SyntheticAssertions]
+extends = SyntheticTraffic
+network = MaritimeMobilityTest
+
+%contains: stdout
+Synthetic maritime playback assertions passed.

@@ -1,0 +1,21 @@
+{
+  "source": "OSM-OpenCPN2-GulfOfBiscay-20260614-0837.mbtiles",
+  "sourceUrl": "https://ftp.gwdg.de/pub/misc/openstreetmap/openseamap/charts/history/mbtiles/OSM-OpenCPN2-GulfOfBiscay-20260614-0837.mbtiles",
+  "sourceSha256": "93f1163629e1c9f0cf1317ac5dda5306e9e038ee16fece605f7aa50f5b32415b",
+  "zoom": 12,
+  "bounds": [
+    -8.55,
+    43.28,
+    -8.25,
+    43.55
+  ],
+  "crs": "EPSG:4326",
+  "width": 1800,
+  "height": 2230,
+  "resampling": "bilinear",
+  "gdalVersion": "3.12.2",
+  "license": "CC-BY-SA-2.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0/",
+  "attribution": "OpenSeaMap, Gulf of Biscay (2026-06-14), cropped to A Coruña and reprojected. Map data © OpenStreetMap contributors.",
+  "dataAttributionUrl": "https://www.openstreetmap.org/copyright"
+}
