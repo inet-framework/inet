@@ -1,0 +1,63 @@
+%description:
+Check the additional P.526-16 attenuation against the independent reference in
+reference/spherical_earth_diffraction_reference.py, including both horizon branches.
+
+%includes:
+#include "inet/physicallayer/wireless/common/pathloss/SphericalEarthDiffractionPathLoss.h"
+#include "inet/common/geometry/common/Wgs84.h"
+
+%global:
+using namespace inet;
+using namespace inet::physicallayer;
+using namespace inet::units::values;
+
+struct TestModel : SphericalEarthDiffractionPathLoss {
+    using SphericalEarthDiffractionPathLoss::ReceptionPathLoss;
+};
+
+%activity:
+const mps speed(299792458);
+const Hz frequency(162e6);
+const double wavelength = (speed / frequency).get();
+const auto radius = (4.0 / 3) * wgs84::MEAN_RADIUS;
+for (const auto& reference : {std::array<double, 5>{1000, 20, 20, 1, 0}, {2800, 20, 20, 1, 0},
+                             {2850, 20, 20, 1, 0.172}, {5000, 20, 20, 1, 5.606},
+                             {18430, 5, 5, 1, 37.012}, {18440, 5, 5, 1, 37.019},
+                             {30000, 5, 5, 1, 43.470}, {30000, 5, 5, 0, 49.491},
+                             {40000, 10, 30, 1, 32.844}, {50000, 20, 50, 1, 26.539}}) {
+    const auto [distance, left, right, vertical, expected] = reference;
+    const TestModel::ReceptionPathLoss reception(speed, distance, distance, left, right, radius, 80, 5, vertical);
+    const double gain = reception.computePathLoss(frequency);
+    const double freeSpaceLoss = 20 * std::log10(4 * M_PI * distance / wavelength);
+    ASSERT(std::abs(-10 * std::log10(gain) - freeSpaceLoss - expected) < 0.1);
+    ASSERT(gain == reception.computePathLoss(frequency));
+    const TestModel::ReceptionPathLoss reversed(speed, distance, distance, right, left, radius, 80, 5, vertical);
+    ASSERT(std::abs(10 * std::log10(gain / reversed.computePathLoss(frequency))) < 1e-10);
+}
+ASSERT(TestModel::ReceptionPathLoss(speed, 0, 0, 5, 5, radius, 80, 5, true).computePathLoss(frequency) == 1);
+const double verticalGain = TestModel::ReceptionPathLoss(speed, 0, 5, 5, 10, radius, 80, 5, true).computePathLoss(frequency);
+ASSERT(std::abs(verticalGain - std::pow(wavelength / (4 * M_PI * 5), 2)) < 1e-15);
+ASSERT(TestModel::ReceptionPathLoss(speed, 0, 0.001, 5, 5.001, radius, 80, 5, true).computePathLoss(frequency) == 1);
+const double distance = 30000;
+const TestModel::ReceptionPathLoss physicalRadius(speed, distance, distance, 5, 5, wgs84::MEAN_RADIUS, 80, 5, true);
+const TestModel::ReceptionPathLoss effectiveRadius(speed, distance, distance, 5, 5, radius, 80, 5, true);
+const double totalLossAtPhysicalRadius = -10 * std::log10(physicalRadius.computePathLoss(frequency));
+ASSERT(std::abs(totalLossAtPhysicalRadius - 20 * std::log10(4 * M_PI * distance / wavelength) - 44.80642024) < 0.1);
+const Hz lowerFrequency(100e6);
+const auto longerWavelength = (speed / lowerFrequency).get();
+const auto totalLossAtLowerFrequency = -10 * std::log10(effectiveRadius.computePathLoss(lowerFrequency));
+ASSERT(std::abs(totalLossAtLowerFrequency - 20 * std::log10(4 * M_PI * distance / longerWavelength) - 33.96161344) < 0.1);
+bool rejected = false;
+try {
+    // At 200 m the below-horizon interpolation uses a smaller effective
+    // radius and puts the vertical seawater case outside the K <= 1 domain.
+    TestModel::ReceptionPathLoss(speed, 200, 200, 5, 5, radius, 80, 5, true).computePathLoss(frequency);
+}
+catch (const cRuntimeError&) {
+    rejected = true;
+}
+ASSERT(rejected);
+EV << "Smooth spherical-Earth checks passed\n";
+
+%contains: stdout
+Smooth spherical-Earth checks passed

@@ -1,0 +1,3 @@
+Smooth spherical-Earth diffraction path loss
+
+SphericalEarthDiffractionPathLoss applies ITU-R P.526-16 diffraction over a uniform surface using WGS84 ECEF antenna positions and a configurable effective Earth radius.
