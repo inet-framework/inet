@@ -15,8 +15,12 @@
 | Shore control and lifecycle | Rate assignment and expiry, regional frequency change, Message 22 region precedence, replacement and expiry, and restart. [Shore control](../../../../../tests/protocol/ais/shore-control.md) |
 
 The cases establish the listed behavior in controlled scalar-radio scenarios.
-Coverage of every A2 synchronization transition, intentional reuse
-combination, Message 23 selector and assignment-timer interaction remains
-open. The model uses an ideal scalar RF channel and spherical proximity
-calculations with positions supplied by the scenario's geographic coordinate
-system.
+Mobile-semaphore selection and other Annex 2 transitions outside the source
+fixtures remain explicit verification debt. The model uses scalar RF and
+spherical proximity calculations with scenario-supplied geographic positions.
+
+The received-station count excludes observations outside its time window.
+The MAC's peer and recent-reuse maps have no independent age-based cleanup
+policy. The fixed populations in the maritime scalability workloads bound
+the observed identities. The effect of population churn on retained memory
+has not been measured.

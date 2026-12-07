@@ -58,3 +58,39 @@ The debug AIS protocol suite passed all 31 files. Both cases used seed set 0.
 opp_run_protocol_tests --load . -p inet -m debug --no-build \
     -w '^tests/protocol/ais$'
 ```
+
+## Maritime validation parent
+
+The maritime validation parent was `4924f93513` on branch `inet-ais` with
+OMNeT++ 6.5.0 and Clang 21.1.8 on Linux. Before implementation, the working
+tree differed from the parent only in the local `AGENTS.md` and the untracked
+maritime validation plan. AIS, AIS examples, AIS showcases and AIS tests
+were enabled. Both `make -j12 MODE=debug` and `make -j8 MODE=release`
+completed against the existing matching build directories.
+
+The complete debug AIS protocol selection above passed 31 test files.
+The debug module runner passed the five files selected by
+`(Maritime(Mobility|IconRotation)_1|RadioMedium_(ComputeInterference|ListeningFilter_1)|Radio_AbandonedReception)\.test$`.
+The debug unit runner passed `ScalarNoiseMaxMin_1\.test$`. The four shared
+radio and noise checks retain the direct selection used in the original AIS
+verification. The later change-selected review used the published unit and
+module maps at `00de90b6c6` to locate the shared radio and scalar-noise
+paths, then ran the overlapping focused selection on this checkout.
+
+The release Cmdenv runs used seed set 1. Counts sum the recorded admissions
+and decoded deliveries across the stations in each run. Runtime and peak RSS
+are per configuration invocation, measured with GNU time. CongestedHarbor's
+two iterations ran in one invocation.
+
+| Configuration | Duration (s) | Admissions | Deliveries | Wall time (s) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MixedFleet | 480 | 120 | 357 | 0.42 | 108856 |
+| ShoreControl | 480 | 149 | 234 | 0.39 | 108804 |
+| CongestedHarbor, 2 vessels | 480 | 152 | 218 | 0.63 combined | 111240 combined |
+| CongestedHarbor, 12 vessels | 480 | 570 | 3749 | 0.63 combined | 111240 combined |
+| GmskReception | 480 | 120 | 357 | 0.54 | 108440 |
+| ChartedMixedFleet | 480 | 120 | 357 | 0.39 | 109204 |
+| OpposingTraffic | 240 | 58 | 114 | 0.34 | 108804 |
+| HarborManeuver | 360 | 95 | 95 | 0.34 | 108616 |
+
+Logs and scalar files are in `/tmp/ais-maritime-validation.9tYDni`.
