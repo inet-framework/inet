@@ -366,7 +366,15 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   internal ordering fault. For BD-74 the reading (b) is correct by RFC 5681 section 3.2; limited to DupThresh, it moves
   no stored run. Proposed order: BD-87, BD-86, BD-53 with BD-54 and N3, BD-74, BD-82, BD-84, BD-88, the PMTUD restore;
   no parameter except the window of BD-88 (Tcp 300 s, LegacyTcp infinite). Gate A of these entries is asked with 10
-  questions.
+  questions. **The second gate A of F8 (2026-12-07, "yes, I approve", with the recommended answers).** BD-74 only in
+  the mode DupThresh, with the reading (b) at each step (3); BD-87 with no parameter, in all flavours; BD-53, BD-54 and
+  N3 in one change, with no parameter, LegacyTcp included (BD-53 and BD-54 join F8; N3 is a part of BD-54); BD-82 in
+  the form of Linux; BD-84: the marked holes first in both modes, and with RACK a lost retransmission or a mark of the
+  timer starts a fast recovery, DupThresh keeps the block of RFC 6675 section 5.1; BD-86: the pipe again, and a send only
+  when the timer marked a loss; BD-88: a windowed filter with a parameter for the window (Tcp 300 s, LegacyTcp
+  infinite), without the skip of delayed ACKs for now; the MSS after a PMTUD restore is the new entry BD-89, of low
+  priority, with no parameter. The order: BD-87, BD-86, BD-53 with BD-54 and N3, BD-74, BD-82, BD-84, BD-88, BD-89;
+  each one commit with a protocol test, after the set of six.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
