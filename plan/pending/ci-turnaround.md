@@ -1764,7 +1764,17 @@ the merge queue, then the merge queue in INET.
   locally: actionlint on all workflows; the steps that select the pool and the splits of the 5 workflows, taken from the
   YAML, for a group with each value of the variable, for a pull request, a run by hand and a scheduled run; the script
   with a fake `gh` for 1, 12, 14 and 15 used runners and for an error of the API, and against the live repository (6 s);
-  the enforcement tests. Not checked yet: a group with `both`.
+  the enforcement tests.
+  Landed through the merge queue on 2026-12-07 as #1599 (6031c50b68, 24ce4938a6, 9e01d12076 and d9b2a60cd2), and
+  `MERGE_QUEUE_RUNNER` is `both` since 11:38 UTC. The first two full groups after that show both choices:
+  - #1536 (2639556544, 11:44 to 11:59): 14.8 min. Other jobs used 9, 2 and 1 of the 20 runners of GitHub when the module,
+    fingerprint and unit tests chose, so all three ran on GitHub, and none of their test jobs waited for a runner. The last
+    fingerprint and protocol tests, on GitHub and on fw, ended within 1 min.
+  - #1600 (95aebe9b7d, 12:03 to 12:25): 21.7 min. The module and unit tests ran on GitHub. Then the jobs of a pull request
+    took all runners of GitHub, and 14 more jobs waited for one, so the fingerprint tests ran on fw.
+
+  Both times agree with the estimates of 3.26 (13 to 16 min, and about 22 min). Before, a full group took 21.9 min on
+  GitHub (median of 14 groups), and 37 to 62 min on fw (4 groups).
 - [ ] 27. Tests for a stacked pull request (3.27). The user chose the behavior on 2026-12-07. Checked locally: actionlint;
   the enforcement tests; the selection on the merge commit of the stacked #1532 (0 of 160 unit tests, 9 of 1261 protocol
   tests and 90 of 4726 fingerprint tests, with the new tests of the pull request below it); the baseline checkout on the
