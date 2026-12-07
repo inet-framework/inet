@@ -191,7 +191,7 @@ void Rfc6675Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
     // delivered, instead of the classic inflate-per-dupack / deflate-on-exit.
     // Runs before stepA so a recovery-ending ACK still deflates to ssthresh there.
     if (state->prrEnabled && state->lossRecovery)
-        prrCwndReduction((int)prrNewlyDelivered(), 0, true /* snd_una advanced */);
+        prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), true /* snd_una advanced */);
 
     stepA();
     stepB();
@@ -267,7 +267,7 @@ void Rfc6675Recovery::step4()
         // duplicate-ACK path, so snd_una has not advanced (sndUnaAdvanced=false);
         // on the reo-timer entry there is no new delivery, prrNewlyDelivered()==0,
         // and prrCwndReduction() is an early-return no-op (behavior unchanged).
-        prrCwndReduction((int)prrNewlyDelivered(), 0, false);
+        prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), false);
     }
 
     //"
@@ -408,7 +408,7 @@ void Rfc6675Recovery::receivedDuplicateAck()
         // recovery); without it a pure-SACK recovery leaves cwnd frozen below pipe after
         // the entry retransmit and stalls into an RTO. sndUnaAdvanced=false.
         if (state->prrEnabled)
-            prrCwndReduction((int)prrNewlyDelivered(), 0, false /* snd_una not advanced */);
+            prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), false /* snd_una not advanced */);
 
         stepA();
         stepB();
@@ -557,8 +557,13 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
         // SACK, which both defeats the reordering-window timer (already-lost regions
         // are skipped as candidates) and over-counts small (sub-MSS) SACKed regions
         // against a segment threshold.
-        if (state->lossDetectionMode != 1)
+        if (state->lossDetectionMode != 1) {
+            uint32_t lostBefore = conn->getRexmitQueue()->getLost();
             conn->getRexmitQueueForUpdate()->updateLost();
+            uint32_t lostAfter = conn->getRexmitQueue()->getLost();
+            if (lostAfter > lostBefore)
+                state->markedLostBytes += lostAfter - lostBefore;
+        }
 
         state->rcv_sacks += n; // total counter, no current number
 
@@ -756,6 +761,7 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
     }
     if (lostBytes > 0)
         EV_INFO << "RACK: marked " << lostBytes << " bytes lost by time (RACK.rtt=" << state->rackRtt << ")\n";
+    state->markedLostBytes += lostBytes;
 
     // Arm the RACK reordering timer for the earliest deadline that has not matured
     // yet (Linux ICSK_TIME_REO_TIMEOUT): dupacks stop arriving once the receiver has
@@ -857,6 +863,14 @@ uint32_t Rfc6675Recovery::prrNewlyDelivered() const
     return (uint32_t)(state->deliveredBytes - state->prrDeliveredMark);
 }
 
+uint32_t Rfc6675Recovery::prrNewlyLost() const
+{
+    // bytes that the loss detection marked lost at the ACK being processed, lost
+    // retransmissions too, as Linux rs->losses (tp->lost counts both); a snapshot taken
+    // at the top of process_RCV_SEGMENT, as for prrNewlyDelivered()
+    return (uint32_t)(state->markedLostBytes - state->prrMarkedLostMark);
+}
+
 void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool sndUnaAdvanced)
 {
     // RFC 6937 / Linux tcp_cwnd_reduction(): proportional rate reduction. All
@@ -889,7 +903,11 @@ void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool
         sndcnt = (int)quota - (int)state->prrOut;
     }
     else {
-        // slow-start-reduction-bound phase
+        // slow-start-reduction-bound phase. RFC 9937 section 6.2 (which obsoletes RFC
+        // 6937) adds one segment only for a SafeACK: "SND.UNA advances and no further loss
+        // indicated", as Linux tcp_cwnd_reduction() does with FLAG_SND_UNA_ADVANCED and no
+        // newly_lost (rs->losses). An ACK that marks a loss sends by the conservative bound
+        // alone (PRR-CRB). The callers passed no newly lost data before (BD-83).
         sndcnt = std::max((int)state->prrDelivered - (int)state->prrOut, newlyAckedSacked);
         if (sndUnaAdvanced && newlyLost == 0)
             sndcnt += (int)state->snd_mss;

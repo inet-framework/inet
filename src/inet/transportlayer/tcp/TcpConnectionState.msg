@@ -366,6 +366,7 @@ struct TcpStateVariables
     uint32_t accEcnSentDsackStart = 0; // AccECN: the start of that D-SACK block
     bool accEcnOptFailSend = false; // AccECN: the ACKs with the option seem to get lost (RFC 9768 section 3.2.3.2.2), so no more AccECN options
     uint64_t deliveredBytes = 0;   // cumulative newly-delivered (cumulatively acked + selectively acked) bytes
+    uint64_t markedLostBytes = 0;  // cumulative bytes that the loss detection marked lost, lost retransmissions too (RFC 9937 losses; Linux tp->lost)
     uint32_t lastRcvdTSecr = 0;    // most recent TSecr echoed back by the peer (Eifel input)
     simtime_t minRtt = 0;         // minimum RTT observed on the connection (0 = unset)
     int lossDetectionMode = 0;    // 0 = classic DupThresh (RFC 6675), 1 = RACK time-based
@@ -425,6 +426,7 @@ struct TcpStateVariables
     simtime_t handshakeSentTime = -1; // when our SYN (active) / SYN-ACK (passive) was last sent; seeds the RTT estimator from the handshake RTT on reaching ESTABLISHED (skipped per Karn if the handshake segment was retransmitted)
     simtime_t firstSynSentTime = -1; // when the first SYN was sent (Linux tp->retrans_stamp); a retransmitted SYN does not change it
     uint64_t prrDeliveredMark = 0; // snapshot of deliveredBytes at the start of the current segment (per-ACK delta = newly acked+sacked)
+    uint64_t prrMarkedLostMark = 0; // snapshot of markedLostBytes at the start of the current segment (per-ACK delta = newly lost)
     bool sawAccEcnOpt = false; // AccECN: an AccECN option arrived on a segment other than a SYN (Linux saw_accecn_opt)
 
     // TCP Fast Open (RFC 7413)

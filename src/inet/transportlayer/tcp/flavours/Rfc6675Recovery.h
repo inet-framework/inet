@@ -111,10 +111,12 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     virtual void processFrtoEpisode();
     //@}
 
-    /** @name Proportional Rate Reduction (RFC 6937), Linux tcp_cwnd_reduction() */
+    /** @name Proportional Rate Reduction (RFC 9937, which obsoletes RFC 6937), Linux tcp_cwnd_reduction() */
     //@{
     /** Newly acked+sacked bytes carried by the ACK currently being processed. */
     virtual uint32_t prrNewlyDelivered() const;
+    /** Bytes that the loss detection marked lost at the ACK currently being processed. */
+    virtual uint32_t prrNewlyLost() const;
     /** Per-ACK cwnd sizing: snd_cwnd = pipe + sndcnt. */
     virtual void prrCwndReduction(int newlyAckedSacked, int newlyLost, bool sndUnaAdvanced);
     /** Recovery exit: snd_cwnd = ssthresh. */
