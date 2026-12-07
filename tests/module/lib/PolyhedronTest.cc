@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 
+#include <algorithm>
 
 #include "PolyhedronTest.h"
 #include "inet/common/geometry/shape/polyhedron/PolyhedronPoint.h"
@@ -86,9 +87,9 @@ void PolyhedronTest::test() const
         Coord convexCombination;
         while (id < numberOfPoints - 1)
         {
-            double randLambda = (rand() % 5000) / 10000.0;
-            while (lambda - randLambda < 0)
-                randLambda =  (rand() % 5000) / 10000.0;
+            // uniform in 0, 0.0001, ..., 0.4999, but at most lambda
+            int maxRandLambda = std::min(4999, (int)(lambda * 10000));
+            double randLambda = std::min(lambda, (rand() % (maxRandLambda + 1)) / 10000.0);
             lambda -= randLambda;
             convexCombination += points[id++] * randLambda;
         }
