@@ -3,11 +3,12 @@
 # This script finds the test map of the change-based test selection for a job of GitHub Actions
 # Workflows (the test selection plan of opp_repl, plan/pending/test-selection.md, sections 15.2 and
 # 15.6). The selection is correct with any map whose commit is an ancestor of the base, but a newer
-# map selects fewer tests. The script takes the map of the newest finished run of the workflow on
-# master (a push, a scheduled run, or a run after the landing job) or for a group of the merge queue whose commit is an ancestor of the base.
-# The queue pushes the commit of a group that passed, so a group that failed has a commit that is not an ancestor. If no such run has the map, it
-# takes the newest map of the history of the map repository (the weekly map). It needs no opp_repl,
-# because the header of the map names the opp_repl commit that the job installs.
+# map selects fewer tests. The script takes the map of the newest finished run of the workflow whose
+# commit is an ancestor of the base. The run is a run on master (a push, a scheduled run, or a run
+# after the landing job) or a run for a group of the merge queue. The queue pushes the commit of a
+# group that passed, so the commit of a group that failed is not an ancestor. If no such run has the
+# map, the script takes the newest map of the history of the map repository (the weekly map). It needs
+# no opp_repl, because the header of the map names the opp_repl commit that the job installs.
 #
 # Usage: get-test-map.sh WORKFLOW KIND BASE FOLDER
 #    WORKFLOW               - the file name of the workflow that writes the map on master or for a group of
