@@ -33,7 +33,8 @@ class INET_API OriginatorQosAckPolicy : public ModeSetListener, public IOriginat
     virtual bool checkAgreementPolicy(const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const;
     std::tuple<MacAddress, SequenceNumberCyclic, Tid> selectBlockAckRequest(InProgressFrames *frames,
             IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
-            const std::vector<Packet *>& precedingData = {}, bool honorBufferSize = false, simtime_t *nextDeadline = nullptr) const;
+            const std::vector<Packet *>& precedingData = {}, bool honorBufferSize = false, simtime_t *nextDeadline = nullptr,
+            bool includeTransmittingData = true) const;
 
   public:
     virtual bool isAckNeeded(const Ptr<const Ieee80211MgmtHeader>& header) const override;

@@ -50,7 +50,8 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::comput
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersAfterData(InProgressFrames *frames,
         const TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const
 {
-    return selectBlockAckRequest(frames, agreements, data, dataEnd);
+    auto header = data->peekAtFront<Ieee80211DataHeader>();
+    return selectBlockAckRequest(frames, agreements, data, dataEnd, {}, false, nullptr, header->getAckPolicy() == BLOCK_ACK);
 }
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::computeBlockAckReqParametersAfterBurst(InProgressFrames *frames,
@@ -69,12 +70,14 @@ simtime_t OriginatorQosAckPolicy::getNextBlockAckReqDeadline(InProgressFrames *f
 
 std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::selectBlockAckRequest(InProgressFrames *frames,
         IOriginatorBlockAckAgreementHandler *agreements, Packet *transmittingData, simtime_t selectionTime,
-        const std::vector<Packet *>& precedingData, bool honorBufferSize, simtime_t *nextDeadline) const
+        const std::vector<Packet *>& precedingData, bool honorBufferSize, simtime_t *nextDeadline, bool includeTransmittingData) const
 {
     using Id = std::pair<MacAddress, Tid>;
     std::map<Id, std::vector<Packet *>> groups;
     auto outstanding = frames->getOutstandingFrames(selectionTime);
-    bool preview = transmittingData && !frames->containsFrame(transmittingData);
+    if (transmittingData && !includeTransmittingData)
+        outstanding.erase(std::remove(outstanding.begin(), outstanding.end(), transmittingData), outstanding.end());
+    bool preview = includeTransmittingData && transmittingData && !frames->containsFrame(transmittingData);
     auto sequenceOf = [=](Packet *frame) {
         return preview && frame == transmittingData ? frames->getCandidateSequenceNumber(frame) :
             frame->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber();
@@ -84,7 +87,7 @@ std::tuple<MacAddress, SequenceNumberCyclic, Tid> OriginatorQosAckPolicy::select
             std::find(outstanding.begin(), outstanding.end(), frame) == outstanding.end())
             outstanding.push_back(frame);
     }
-    if (transmittingData && !frames->isExpired(transmittingData, selectionTime))
+    if (includeTransmittingData && transmittingData && !frames->isExpired(transmittingData, selectionTime))
         outstanding.push_back(transmittingData);
     for (auto frame : outstanding) {
         auto header = frame->peekAtFront<Ieee80211DataHeader>();
