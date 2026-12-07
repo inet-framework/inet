@@ -1,6 +1,6 @@
 # JANUS abstract PHY and channel access checks
 
-The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through thirteen scenarios in a single fixture. The pinned base lacked these JANUS paths.
+The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through 25 scenarios in a single fixture. The pinned base lacked these JANUS paths.
 
 | Run | Stimulus | Production evidence |
 | --- | --- | --- |
@@ -17,6 +17,14 @@ The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel
 | 10 | Follow busy initial access with seven slots that each begin with interference. | The MAC drops the baseline at 9.0 s, the first busy completion of the seventh slot. The MAC consumes zero draws. |
 | 11 | End the initial interference at 2.0 s. | The final initial window is idle, but the guard blocks direct access at 2.2 s. The first contention decision at 3.3 s grants access. |
 | 12 | Reject the first eligible draw at 3.4 s, then interfere across four windows of the next slot. | The MAC consumes no draw at 4.5 s. The next eligible draw grants access at 5.6 s. The entire attempt consumes two draws. |
+| 13 | Receive a reservation covering [4.05, 5.05) while an ordinary packet is pending. | The window ending at 5.1 s is access-busy and the following window is idle. Both are energy-idle. The guard forces contention, and the seeded first draw grants departure at 6.3 s. |
+| 14 | Receive reservations covering [5, 15) and [10, 20). Start ordinary observation at 12.9 s. | All 71 windows through 20 s are access-busy. The first idle completion is 20.1 s, and the seeded first draw grants departure at 21.2 s. |
+| 15 | Receive the valid reservation from run 2 and enqueue an emergency packet at 2.3 s. | The emergency packet departs immediately while the reservation is active, with no energy observation or contention draw. |
+| 16–18 | Send a compatible packet at 0.99, 1, or 1.01 pW with 1 pW receiver sensitivity and a permissive SNIR threshold. | Only the latter two receptions are attempted and delivered. |
+| 19–21 | Use the same powers with a 0 dB SNIR threshold and lower sensitivity. | All three receptions are attempted. The indicated minimum SNIR is below, equal to, or above 1 respectively. Only the last packet is delivered to the application. |
+| 22–24 | Use each of two 0.6 pW interferers alone, then both simultaneously. | The last initial window measures 1.6 pW, 1.6 pW, and 2.2 pW respectively. The MAC records four energy-busy windows only with both interferers and defers departure from 2.2 s to 3.4 s. |
+
+The fixture uses 1 pW integrated background power and identical 4160 Hz listening bands. This yields exactly 1.0 minimum SNIR for the 1 pW equality stimulus. Runs 13–24 add coverage of existing behavior. They passed in debug mode against the published implementation at `891e32abe8`.
 
 ```mermaid
 sequenceDiagram

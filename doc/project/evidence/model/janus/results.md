@@ -20,7 +20,7 @@ opp_run_protocol_tests --load . -p inet -m debug --no-build -w '^tests/protocol/
 | --- | --- |
 | Four unit tests | All pass. Analytical loss/inversion, baseline packing and CRC, all 256 interval lookups and contention probabilities. |
 | Three module tests | All pass. Five acoustic medium configurations, application and node delivery at 150 m, and destruction with an owned packet and scheduled observation. |
-| Two protocol test files | Both pass. The format case inspects the registered packet path and the access fixture executes thirteen runs. It checks the observed TX timing and band, time/frequency overlap, first-attempt arbitration, half duplex, reservation ordering, CRC/PHY rejection, repeat, guard and contention. |
+| Two protocol test files | Both pass. The format case inspects the registered packet path. The access fixture executes 25 runs covering timing, band, energy overlap, first-attempt arbitration, half duplex, CRC and PHY rejection, guard, contention, and scheduling. The added cases pin reservation expiry and overlap, emergency departure during a reservation, sensitivity and SNIR boundaries, and combined sub-threshold interference. |
 
 The independent reference toolkit produced `3201020000000026` and matched all 256 printed intervals. The [format reviewer document](../../../../../tests/protocol/janus/baseline-format.md) records its version, revision and comparison.
 
