@@ -24,3 +24,21 @@ channels.
 Each receive channel has its own scalar listening band. The simulation
 represents RF timing and interference at packet level. It abstracts the
 GMSK waveform, antenna desensitization and adjacent-channel leakage.
+
+Set enableTracker to true on a station to retain the last AIS observations
+decoded there. The tracker ages valid positions independently of newer
+reports carrying unavailable positions. Set predictionMode to
+constantVelocity to extrapolate from the retained report's speed and course
+within the configured horizon. The TrackedOpposingTraffic showcase displays
+the shore station's observed and predicted positions.
+
+To give a station separate antenna geometry, configure its radio port's
+mobilityModule to reference the antenna mobility provider from the antenna
+module. All three radio chains use that provider. The station continues to
+encode motion and position from its navigation mobility.
+
+The maritime showcases use optional observation CSV files for received
+power, physical arrival occupancy, report delivery, and information freshness.
+Their propagation alternatives include lossy coherent reflection over a
+flat Cartesian surface and smooth spherical-Earth diffraction over WGS84
+ECEF geometry.

@@ -94,3 +94,204 @@ two iterations ran in one invocation.
 | HarborManeuver | 360 | 95 | 95 | 0.34 | 108616 |
 
 Logs and scalar files are in `/tmp/ais-maritime-validation.9tYDni`.
+
+## Maritime validation implementation
+
+The implementation was built in debug and release with OMNeT++ 6.5.0 and
+Clang 21.1.8. An isolated debug build with the AIS feature disabled excluded
+the AIS observer, tracker and MAC symbols and ran the generic spherical-Earth
+showcase. An isolated release build with AIS enabled and VisualizationCanvas
+disabled ran two nearby vessels and a tracked shore station through 100 s.
+The eight parent example and mobility runs reproduced their per-station
+admission and delivery counts.
+
+| Selection | Executed result |
+| --- | --- |
+| Complete debug AIS protocol suite | 37 files passed, including six new files |
+| Focused debug module suite | 19 files passed, including eight new files, the two maritime mobility checks, three radio-medium and reception checks, and six concurrent-radio checks |
+| Direct propagation and scalar-noise debug unit selection | All three files passed |
+| Python observation and tracking analysis | Seven tests passed |
+| Focused debug smoke suite | Nine configurations passed, using the runner's smoke cutoff |
+| Direct maritime validation tasks | Three passed with two measured power samples per task |
+| Qtenv TrackedOpposingTraffic | At 119 s, ship[1]'s tooltip showed its actual motion, the shore's retained position, a fresh observation aged 25.78 s, and the predicted position |
+
+Build, runner, and feature logs are under `/tmp/ais-maritime-validation.9tYDni`.
+The Qtenv capture is `tracked-opposing-traffic-tooltip.png` in that directory.
+
+The new synchronization files exercise four source-priority variants and one
+source-loss and replacement run. The reuse fixture exercises six runs
+including same-priority distance ordering and the later ITDMA reservation
+request that excludes a recently reused source. The group-selector file
+executes six variants. Assignment expiry runs three seeds, and the
+repeated-quiet test runs one seed. The test-specific stimulus and assertion
+descriptions are linked from the [coverage ledger](coverage.md).
+
+### Propagation link budgets
+
+The models' independent reference generators are under
+`tests/unit/reference/`. In the generic radio validation, each transmitter
+sent 1 W at 162 MHz. Two successfully completed receptions at the
+receiver supplied the desired-signal power through the existing
+`receptionMinSignalPower` result filter.
+
+| Configuration | Geometry | Recorded desired power (dBm) | Reference (dBm) |
+| --- | --- | ---: | ---: |
+| FreeSpace | 1 km horizontal, 5 m / 20 m | −46.6391 | −46.6391 |
+| LossyFlatSea | 1 km horizontal, 5 m / 20 m, vertical polarization | −51.5982 | −51.5982 |
+| SphericalEarth | 30 km surface, 5 m / 5 m, vertical polarization | −119.660 | −119.660 |
+
+Both co-located AIS radio-chain module fixtures exercised unit attenuation
+and verified that the medium's effective interference range was unspecified.
+The repository-wide validation wrapper attempted to construct its existing
+TSN frame-replication task before filtering and encountered an empty
+selection in this feature state. The three registered maritime tasks were
+invoked directly through `ValidationTestTask`, using the validation
+directory and the debug INET library.
+
+### Traffic density and scalability
+
+These are single release Cmdenv runs at seed set 0. RF counts come from
+the transmitter's transmission-start signal. Each process had a 900 s wall
+budget and a 16,000,000 KiB virtual memory limit.
+
+| Configuration | Vessels | Requested duration (s) | Observed outcome | RF transmissions | Wall time (s) | Peak RSS (MiB) |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| LowLoad | 101 | 480 | Complete | 4,251 | 20.18 | 198.3 |
+| MixedFleet | 100 | 720 | Complete | 5,847 | 31.87 | 195.4 |
+| RegionalScalability | 100 | 480 | Complete | 4,233 | 35.20 | 138.2 |
+| RegionalScalability | 500 | 480 | Complete | 20,797 | 558.23 | 538.6 |
+| RegionalScalability | 1,000 | 480 | Wall cutoff at 205.547 simulated seconds | — | 900 | 816.8 observed |
+| HighLoad | 501 | 720 | Wall cutoff at 563.891 simulated seconds | — | 900 | 704.8 observed |
+| LowLoadFreshness | 101 | 480 | Complete | 4,251 | 24.45 | 198.0 |
+| HighLoadFreshness | 501 | 120 | Bounded integration run | 3,009 | 102.20 | 343.1 |
+
+The regional runs selected iterations 0, 1, and 2, respectively.
+The wall-cutoff rows use the highest recorded periodic RSS. Incomplete
+workloads supply no full-window performance estimate.
+
+A separate 180 s run of the 100-vessel regional geometry recorded ship[0]
+and ship[1] in distinct clusters. They completed 261 and 254 successful
+vessel receptions, respectively, all from their own clusters. Ship[0] also
+completed 25 receptions from shore.
+
+The LowLoad control without the CSV observer matched all 306 per-station
+RF, admission and delivery counts and the candidate and reception vector
+data. The detailed CSV added 2,025,584 bytes. Wall time was 33.16 s for
+the control and 20.18 s for the instrumented run, with different concurrent
+host activity across the two invocations.
+
+LowLoad delivered 2,113 of 4,061 eligible position reports at the shore.
+The shore mean AoI was 15.10 s over the 94.01% of pair-time where it was
+defined. MixedFleet delivered 3,782 of 5,517 at the shore, with 11.93 s mean
+AoI and 97.41% defined pair-time. In both runs, measured maximum arrival-end
+delay was below 52 ms. The analysis used a one-second outcome drain.
+
+### Tracking experiments
+
+Each release run used seed set 0 and sampled the shore's tracker once per
+second over `[60,360)`. The trajectory CSV supplied geographic ground truth
+independently of the tracker.
+
+| Scenario | Usable position | Prediction available | Mean position error (m) | Mean prediction error (m) |
+| --- | ---: | ---: | ---: | ---: |
+| ReliableTracking | 299/300 | 299/300 | 36.39 | 0.19 |
+| TrackingOutage | 165/300 | 160/300 | 43.85 | 0.20 |
+| ManeuveringVessel | 299/300 | 299/300 | 28.96 | 1.15 |
+
+Neither lifecycle transition interrupted a vessel transmission in
+TrackingOutage. The last retained position became stale at the 157 s
+sample. Prediction first became unavailable at 162 s, position expired
+at 167 s, and a fresh observation restored tracking and prediction at
+301 s. The two analytical loss sequences delivered 8/12 reports each.
+Dispersed losses yielded mean AoI 9.333 s and 100% tracking availability.
+Consecutive tail losses yielded mean AoI 14.333 s and 79.167% tracking
+availability. AoI was defined for the whole measurement window in both
+analytical cases.
+
+### AIS propagation and height
+
+These runs used seed set 0 and 900 simulated seconds. The table shows
+the median desired-signal power of completed shore receptions. It also
+shows eligible vessel position reports delivered over `[60,899)`.
+
+| Model and geometry | 1 km | 5 km | 20 km | 40 km |
+| --- | ---: | ---: | ---: | ---: |
+| Free space, Cartesian | −35.67 dBm, 5/5 | −49.65 dBm, 5/5 | −61.69 dBm, 5/5 | −67.71 dBm, 5/5 |
+| Lossy flat sea | −43.18 dBm, 5/5 | −69.26 dBm, 5/5 | −92.99 dBm, 5/5 | −104.97 dBm, 5/5 |
+| Free space, ECEF | −35.68 dBm, 5/5 | −49.66 dBm, 5/5 | −61.70 dBm, 5/5 | −67.72 dBm, 5/5 |
+| Spherical Earth | −40.14 dBm, 5/5 | −69.46 dBm, 5/5 | −96.48 dBm, 5/5 | No completed reception, 0/5 |
+
+The 15 delivering threshold links had about 85.7 s mean AoI with over
+99.9% defined pair-time. At 40 km with spherical diffraction the
+shore had no defined position AoI. The modeled arrival records still
+contained bursts. The 5 km lossy flat-sea GMSK check delivered 5/5.
+
+At 20 km, raising the shore antenna from 10 to 30 and 50 m gave spherical
+median powers of −96.48, −86.36, and −82.04 dBm. The three matched free-space
+values rounded to −61.70 dBm. All six runs delivered 5/5 with the same
+observed position-report cadence and mean AoI of about 85.7 s.
+
+### Matched propagation and channel access
+
+The paired release runs used 100 Class A vessels and one Class B SO vessel
+in four clusters, the shipped paired WGS84 tracks, and seed set 0. Both
+completed 900 s. Only the configured path-loss model differed.
+The spherical-Earth case uses horizontal polarization because the vertical
+case exceeded the supported admittance range on some short intra-cluster
+links. The independent 30 km horizontal reference is about 49.49 dB
+of additional diffraction loss for two 5 m antennas. For the fleet's
+12.5 W Class A radios, this puts a representative inter-cluster link below
+the −107 dBm receiver sensitivity. The matched free-space link is above it.
+
+| Metric in `[60,899)` | Free space | Spherical Earth |
+| --- | ---: | ---: |
+| Fleet and shore RF starts | 8,357 | 8,318 |
+| Median Class A position report interval | 10.453 s | 10.480 s |
+| Median Class B SO position report interval | 15.373 s | 15.227 s |
+| Shore position reports delivered | 4,526 / 7,935 | 5,491 / 7,896 |
+| Shore completed-reception median power | −62.32 dBm | −90.44 dBm |
+| Shore mean AoI / defined pair-time | 14.27 s / 96.50% | 10.33 s / 96.62% |
+| Shore arrival occupancy, AIS 1 / AIS 2 | 9.56% / 8.91% | 10.55% / 9.65% |
+| Class B SO position reports delivered | 5,017 / 7,882 | 1,670 / 7,838 |
+| Class B SO completed-reception median power | −65.15 dBm | −55.14 dBm |
+| Class B SO mean AoI / defined pair-time | 12.57 s / 97.24% | 7.53 s / 24.84% |
+| Class B SO mean known occupied slots, 14 preceding-frame observations | 1,169.6 | 446.8 |
+| Mean candidate count at sampled Class A station | 25.38 | 47.19 |
+| Mean candidate count at Class B SO station | 34.24 | 61.42 |
+| Class B SO selected priority-0 slots | 82 / 82 | 80 / 80 |
+| Shore's usable observed position for tracked ship[0], sampled `[60,900)` | 808 / 840 | 818 / 840 |
+| Shore's conditional observed position error for ship[0] | 58.34 m | 67.59 m |
+
+Ship[100] received Class A position reports from all four clusters with
+free space. With spherical diffraction it received its own cluster's
+position reports, and its local allocation count fell by about 62%.
+The increased candidate counts were observed without intentional reuse
+in these sampled decisions. Shore arrivals were more spread in time
+with spherical diffraction. Untresholded arrival occupancy uses cached
+arrival intervals and by itself does not establish a detectable
+interferer. The paired run establishes a scenario-specific difference
+at one seed.
+
+### Source and evidence checks
+
+The scoped architecture and source-seal checks passed. The naming checks
+found the existing `epsilon_r` and `PL0` declarations in the unchanged
+legacy path-loss models. Release note layout and whitespace checks passed.
+The working-tree semantic review checked notification ownership, application
+lifecycle, stable CSV status values, phase and attenuation contracts,
+default configuration behavior, and the independence of recorder callbacks.
+No existing recorded expectations were updated.
+
+A separate short LowLoad run stopped at the simulator's real-time limit
+at 60.050939 s. Its CSV intentionally lacked the completion marker, and
+the analysis reader rejected the incomplete recording.
+
+The complete protocol selection and focused module and unit selections
+were executed from the INET root in debug mode:
+
+```sh
+opp_run_protocol_tests --load . -p inet -m debug --no-build -w '^tests/protocol/ais$'
+opp_run_module_tests -m debug -f '(Ais(MeasurementObserver|RfOccupancy|SlotObservations|AntennaMobility|VesselTracker|VesselTrackerPrediction)|LossyTwoRayInterference|SphericalEarthDiffractionPathLoss|Maritime(Mobility|IconRotation)|RadioMedium_(ComputeInterference|ListeningFilter)|Radio_AbandonedReception|ConcurrentRadio)_?[1-6]?\.test$'
+opp_run_unit_tests -m debug -f '(LossyTwoRayInterference_1|SphericalEarthDiffractionPathLoss_1|ScalarNoiseMaxMin_1)\.test$'
+python3 -m unittest discover -s showcases/ais/analysis -v
+```

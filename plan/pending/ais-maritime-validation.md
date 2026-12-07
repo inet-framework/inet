@@ -12,7 +12,7 @@
 
 **Commit group:** `ais-maritime-validation`
 
-**Status:** Baseline verified. Implementation authorized.
+**Status:** Implemented in the working tree. Verification and bounded workload outcomes are recorded.
 
 Sealed-source modifications and changes to existing recorded expectations require their applicable approvals.
 
@@ -3561,6 +3561,20 @@ These are explicit implementation and local-environment prerequisites, not autho
 Where an unresolved fact changes component ownership, public contracts, supported behavior or acceptance criteria, update the plan before implementing the dependent change.
 
 Independent approved work may continue.
+
+The matched fleet uses horizontal polarization for the spherical-Earth case.
+Vertical polarization exceeded the selected P.526 numerical procedure's
+admittance domain on some short intra-cluster links. Both fleet scenarios use
+the same shipped horizontal waypoints and times for navigation and antenna
+mobility. The paired inputs are runnable in a clean checkout and reproducible
+from their generator.
+
+HighLoad and the 1,000-vessel RegionalScalability run stopped at the
+15-minute wall limit. HighLoadFreshness was verified through a 120-second
+integration run. See the [traffic evidence](../../doc/project/evidence/model/ais/results.md#traffic-density-and-scalability)
+for the completed populations, actual cutoffs, and measured results.
+
+---
 
 # 27. Documentation and final verification
 

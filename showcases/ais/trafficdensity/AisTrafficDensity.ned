@@ -13,6 +13,7 @@ module TrafficVessel extends AisVessel
 {
     parameters:
         bool independentAntenna = default(false);
+        string horizontalTrajectory = default("");
     submodules:
         antennaMobility: <default("StationaryMobility")> like IMobility if independentAntenna;
 }

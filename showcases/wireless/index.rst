@@ -45,3 +45,6 @@ Maritime AIS:
 
    ../ais/vesselmobility/doc/index
    ../ais/phy/doc/index
+   ../ais/trafficdensity/doc/index
+   ../ais/vesseltracking/doc/index
+   maritimepropagation/doc/index
