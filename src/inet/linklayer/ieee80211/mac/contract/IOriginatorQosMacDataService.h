@@ -38,6 +38,9 @@ class INET_API IOriginatorQosMacDataService : public IOriginatorMacDataService
     virtual void setFragmentationPermission(std::function<bool(Packet *)> permission) = 0;
     // Preview borrows the frame without extraction or sequence assignment.
     virtual Packet *peekEligibleFrame(queueing::IPacketQueue *queue) const = 0;
+    // Return a scratch aggregate of the selected queue head if its sources are eligible at start.
+    // The preview leaves the queue, sequence counters and lifetime state intact.
+    virtual std::unique_ptr<Packet> previewAggregate(queueing::IPacketQueue *queue, Packet *selected, simtime_t start) = 0;
     virtual SequenceNumberCyclic getNextSequenceNumber(MacAddress peer, Tid tid) const = 0;
     virtual bool hasAMsduAggregation() const = 0;
     // These QoS DATA methods separate reversible preparation from extraction and sequence assignment.

@@ -57,6 +57,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
 
     virtual void assignSequenceNumber(const Ptr<Ieee80211DataOrMgmtHeader>& header);
     virtual std::vector<Packet *> *fragmentIfNeeded(Packet *frame);
+    std::unique_ptr<std::vector<Packet *>> selectAggregate(queueing::IPacketQueue *queue, Packet *selected);
     std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) override;
     virtual Packet *aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected);
     virtual Packet *aMpduAggregateIfNeeded(std::vector<Packet *> *fragments);
@@ -68,6 +69,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
         aMsduPermitted = permission;
     }
     virtual Packet *peekEligibleFrame(queueing::IPacketQueue *queue) const override;
+    virtual std::unique_ptr<Packet> previewAggregate(queueing::IPacketQueue *queue, Packet *selected, simtime_t start) override;
     virtual SequenceNumberCyclic getNextSequenceNumber(MacAddress peer, Tid tid) const override;
     virtual bool hasAMsduAggregation() const override { return aMsduAggregationPolicy != nullptr; }
     virtual std::unique_ptr<Packet> previewBasicFirstMpdu(Packet *packet) override;

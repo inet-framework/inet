@@ -2671,6 +2671,13 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
         qos->blockAckAgreementHandler->getAgreement(nextHeader->getReceiverAddress(), nextData->getTid()) : nullptr;
     std::unique_ptr<Packet> forecast(next->dup());
     if (!frames->containsFrame(next)) {
+        // With Block Ack disabled, TXOP continuation extracts the normal queue-head aggregate.
+        if (!qos->blockAckAgreementHandler) {
+            if (auto service = dynamic_cast<IOriginatorQosMacDataService *>(originatorDataService)) {
+                if (auto aggregate = service->previewAggregate(edca->getChannelOwner()->getPendingQueue(), next, successorStart))
+                    forecast = std::move(aggregate);
+            }
+        }
         // Supply a missing sequence number before checking the agreement window.
         // An uncommitted prepared DATA consumes the first number in the same sequence space.
         if (nextData && nextData->getType() == ST_DATA_WITH_QOS && !nextData->getSequenceNumber().isSpecified()) {
@@ -2682,7 +2689,7 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
             updated->setSequenceNumber(sequence);
             forecast->insertAtFront(updated);
         }
-        // Only the first MPDU of a queued MSDU needs to fit this continuation.
+        // Only the first MPDU of a queued datagram needs to fit this continuation.
         if (auto service = dynamic_cast<IBasicBlockAckDataPreparation *>(originatorDataService)) {
             if (auto fragment = service->previewBasicFirstMpdu(forecast.get()))
                 forecast = std::move(fragment);
