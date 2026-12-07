@@ -99,6 +99,7 @@ void Rfc6675Recovery::stepC()
     // (C) If cwnd - pipe >= 1 SMSS, the sender SHOULD transmit one or more
     //     segments as follows:
     //"
+    lossMarkedSinceStepC = false;
     // "1 SMSS" is compared at the size segments are actually cut to (the
     // options-adjusted effective MSS): Linux's equivalent gate is in PACKETS
     // (tcp_packets_in_flight < snd_cwnd), so a PRR budget of exactly one
@@ -770,6 +771,8 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
     if (lostBytes > 0)
         EV_INFO << "RACK: marked " << lostBytes << " bytes lost by time (RACK.rtt=" << state->rackRtt << ")\n";
     state->markedLostBytes += lostBytes;
+    if (lostBytes > 0)
+        lossMarkedSinceStepC = true;
 
     // Arm the RACK reordering timer for the earliest deadline that has not matured
     // yet (Linux ICSK_TIME_REO_TIMEOUT): dupacks stop arriving once the receiver has
@@ -1123,8 +1126,18 @@ void Rfc6675Recovery::reoTimeout()
         if (!isRecoveryBlockedAfterRto()) // RFC 6675 section 5.1, as in receivedDuplicateAck()
             step4();
     }
-    else
+    else if (lossMarkedSinceStepC) {
+        // In a recovery, the marks of the timer leave the pipe: the pipe of the last ACK
+        // still counted them, so step (C) sent nothing, and the marked segments waited
+        // for the next ACK (BD-86). The pipe is the data "not ... determined to have been
+        // dropped" (RFC 6675 section 4, step (4.4)); with RACK RFC 9937 section 6.2
+        // subtracts "bytes marked lost". As Linux tcp_rack_reo_timeout(), which sends by
+        // tcp_packets_in_flight() of now only when the timer changed it, the timer sends
+        // only for a loss that no step (C) has seen: a mark of the timer, or a mark of an
+        // ACK that the recovery did not process, which armed the timer at zero delay.
+        setPipe();
         stepC();
+    }
 }
 
 bool Rfc6675Recovery::startRecoveryOnLoss()
