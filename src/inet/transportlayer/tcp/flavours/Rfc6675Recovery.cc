@@ -37,7 +37,13 @@ bool Rfc6675Recovery::isDuplicateAck(const TcpHeader *tcpHeader, uint32_t payloa
     if (seqLess(tcpHeader->getAckNo(), state->snd_una))
         return prrNewlyDelivered() > 0 && state->snd_una != state->snd_max;
 
-    return state->snd_una == tcpHeader->getAckNo() && payloadLength == 0 && state->snd_una != state->snd_max;
+    // A segment with data counts when it SACKs new data: the definition above, "even if it
+    // carries new data" (BD-54). The receiver puts SACK blocks on its data segments too
+    // (RFC 2018 section 4), and Linux runs tcp_fastretrans_alert() for an ACK with newly
+    // SACKed data, with or without data (FLAG_DATA_SACKED). prrNewlyDelivered() gives the
+    // bytes that this segment SACKed first.
+    return state->snd_una == tcpHeader->getAckNo() && (payloadLength == 0 || prrNewlyDelivered() > 0)
+           && state->snd_una != state->snd_max;
 
 }
 

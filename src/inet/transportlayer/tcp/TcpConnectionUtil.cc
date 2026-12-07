@@ -3178,6 +3178,18 @@ static void appendFastOpenOption(const Ptr<TcpHeader>& tcpHeader, const std::vec
     }
 }
 
+bool TcpConnection::hasSacksToSend() const
+{
+    // The SACK blocks go on each segment while the receive queue holds out-of-order
+    // data, data segments too, and not only on the ACK that an out-of-order segment
+    // triggers (snd_sack, snd_dsack): RFC 2018 section 4, "If sent at all, SACK options
+    // SHOULD be included in all ACKs which do not ACK the highest sequence number in the
+    // data receiver's queue", repeated so that each block is "reported in at least three
+    // successive SACK options". Linux tcp_established_options() writes rx_opt.num_sacks
+    // blocks on each segment until the out-of-order queue is empty (BD-53).
+    return state->sack_enabled && (state->snd_sack || state->snd_dsack || receiveQueue->hasOutOfOrderData());
+}
+
 TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
 {
     // SYN flag set and connetion in INIT or LISTEN state (or after synRexmit timeout)
@@ -3327,7 +3339,7 @@ TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
         // the duration of the connection", also in CLOSING, LAST_ACK and TIME_WAIT
         // TS header option
         if (state->ts_enabled) { // Is TS enabled?
-            if (tcpMain->alignOptions && !(state->sack_enabled && (state->snd_sack || state->snd_dsack))) { // if SACK is enabled and SACKs need to be added, do not add NOPs to this segment
+            if (tcpMain->alignOptions && !hasSacksToSend()) { // if SACK is enabled and SACKs need to be added, do not add NOPs to this segment
                 // 2 padding bytes
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP
@@ -3362,7 +3374,7 @@ TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
         // receiver SHOULD send an ACK for every valid segment that arrives
         // containing new data, and each of these "duplicate" ACKs SHOULD bear a
         // SACK option."
-        if (state->sack_enabled && (state->snd_sack || state->snd_dsack)) {
+        if (hasSacksToSend()) {
             addSacks(tcpHeader);
         }
 

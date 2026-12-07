@@ -1,0 +1,3 @@
+SACK blocks go on each segment while out-of-order data stays, and a data segment with new SACK information is a duplicate ACK
+
+A TCP receiver put the SACK blocks only on the acknowledgment that an out-of-order segment triggered, so its data segments carried none while the hole stayed, and the SACK information of a lost acknowledgment never came again. Now each segment carries the SACK blocks while out-of-order data stays, as RFC 2018 says and Linux does. A data segment at the cumulative acknowledgment point that SACKs new data now counts as a duplicate acknowledgment (RFC 6675), so it drives the loss detection, PRR and the recovery, and only a cumulative acknowledgment resets the count of duplicate acknowledgments.
