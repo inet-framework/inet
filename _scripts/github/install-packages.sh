@@ -1,6 +1,6 @@
 #!/bin/env bash
 
-# This script installs the Ubuntu packages of the CI jobs (step 14 of plan/pending/ci-turnaround.md). The download from
+# This script installs the Ubuntu packages of the CI jobs (step 14 of plan/done/ci-turnaround.md). The download from
 # the mirror of the runner was slow at times (up to 34 min for 122 MB), so a job installs from a snapshot of the lists
 # and the downloaded files of apt in actions/cache. The job packages of Build: Linux saves the snapshot on master for
 # each runner image. A job on a runner image without a snapshot takes the newest snapshot of another image of the same

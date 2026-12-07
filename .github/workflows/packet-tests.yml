@@ -24,7 +24,7 @@ jobs:
   environment:
     name: Environment and test map
     # Its first step reads the paths of the change; its other steps run only for a change with a path that can
-    # change a result (step 12 of plan/pending/ci-turnaround.md).
+    # change a result (step 12 of plan/done/ci-turnaround.md).
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw"]' || '"ubuntu-latest"') }}
     permissions:
       contents: read
@@ -221,7 +221,7 @@ jobs:
     needs: environment
     # The job runs only when the job `Environment and test map` says that it tests: for a pull request with a
     # selected test, and for a group or a run by hand with a path that can change a result. Else it takes no
-    # runner, and the job `Packet tests` passes (step 12 of plan/pending/ci-turnaround.md).
+    # runner, and the job `Packet tests` passes (step 12 of plan/done/ci-turnaround.md).
     if: needs.environment.outputs.build == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     strategy:
@@ -230,7 +230,7 @@ jobs:
         # MODEs or executables based on command line arguments or envvars
         # the full run of a group of the merge queue runs in coverage mode, which has all flags of the debug mode, and
         # records what each run uses, for the test map of the group commit (D12 of the opp_repl plan, step 8B of
-        # plan/pending/ci-turnaround.md); a pull request and a run by hand run in debug mode
+        # plan/done/ci-turnaround.md); a pull request and a run by hand run in debug mode
         mode: ${{ fromJSON(github.event_name == 'merge_group' && '["coverage"]' || '["debug"]') }}
       fail-fast: false
     env:
@@ -337,7 +337,7 @@ jobs:
           BUILD: ${{ needs.environment.outputs.build }}
         run: |
           echo "environment: $ENVIRONMENT, packet-tests: $TESTS"
-          # the test job runs only when it tests (step 12 of plan/pending/ci-turnaround.md); a skipped test job
+          # the test job runs only when it tests (step 12 of plan/done/ci-turnaround.md); a skipped test job
           # passes when the job environment that it needs passed and says that no test runs
           if [ "$TESTS" = skipped ] && [ "$BUILD" != true ]; then
             TESTS=success

@@ -2,7 +2,7 @@
 #
 # Selects the runners of the test jobs of a group of the merge queue when the variable MERGE_QUEUE_RUNNER is `both`:
 # prints `github` when enough runners of GitHub are free, and `fw`, the self-hosted runners, when they are not (3.26 of
-# plan/pending/ci-turnaround.md). GitHub cannot make this choice: a job waits for a runner that has all its labels.
+# plan/done/ci-turnaround.md). GitHub cannot make this choice: a job waits for a runner that has all its labels.
 #
 # The organization has 20 runners of GitHub, and the jobs of the pull requests share them with the groups. The script
 # counts the jobs of the repository that run on such a runner or wait for one, without the jobs of COMMIT, the commit of

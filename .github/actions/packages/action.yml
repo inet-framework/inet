@@ -1,6 +1,6 @@
 name: packages
 description: >-
-  Installs the Ubuntu packages of the jobs (step 14 of plan/pending/ci-turnaround.md): from the snapshot of the lists
+  Installs the Ubuntu packages of the jobs (step 14 of plan/done/ci-turnaround.md): from the snapshot of the lists
   and the downloaded files of apt in actions/cache when the cache has it for the runner image and the package list, or
   else from the newest snapshot of another image of the same Ubuntu release and package list (step 14A), else from the
   mirror. With save, it only looks for the snapshot, and when the cache does not have it, it installs

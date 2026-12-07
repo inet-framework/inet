@@ -17,7 +17,7 @@ export CCACHE_DIR=/home/runner/work/ccache
 echo "::endgroup::"
 
 if [ -f $GITHUB_WORKSPACE/omnetpp/.omnetpp-tree ]; then
-  # the built tree from actions/cache (step 7 of plan/pending/ci-turnaround.md): configured and built with its object
+  # the built tree from actions/cache (step 7 of plan/done/ci-turnaround.md): configured and built with its object
   # files, it needs only its environment, and each make of omnetpp then finds it up to date
   echo "::group::Running omnetpp setenv"
   cd $GITHUB_WORKSPACE/omnetpp
