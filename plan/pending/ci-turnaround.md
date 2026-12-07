@@ -1152,6 +1152,82 @@ Design:
 - Not in this step: the unit job (8 min), which one test sets (`tests/unit/ConvolutionalCoder_1.test`, step 3 of
   `plan/pending/test-run-outliers.md`); more splits wait for the runners of fw (step 19).
 
+### 3.25 The map runs of a group on the runners of GitHub (step 25)
+
+Facts (2026-12-07, from the 14 full groups that passed on the runners of GitHub and the 3 that passed on fw, with
+the scripts in `/var/tmp/claude-mq-test/fw/`):
+
+- The groups on fw are slower. On GitHub, a full group took 21.9 min (median, 16.8 to 26.9), its longest job 13.7
+  min. On fw, the groups of #1585, #1596 and #1597 took 40.1, 54.7 and 37.2 min, while their longest job took only
+  5.3, 4.5 and 5.2 min. A job is 2 to 4 times faster on fw, but the last job waited 32 to 49 min for a runner.
+- fw has 4 large runners (`fw-1` to `fw-4`) and 2 small ones (`fw-s1` and `fw-s2`). Each runs one job at a time, with
+  about 20 s between two jobs. The large runners have both labels, so they also take the jobs with the label `fw`.
+- A full group has 32 test jobs and 6 jobs `Test map` on the large runners. In the group of #1597, they took 92 min,
+  and 44 of these min were not test time (about 1.4 min in each test job). The time of the jobs, with the 20 s for
+  each, divided by the number of free large runners, gives 38.1, 53.3 and 36.9 min for the three groups.
+- The environment jobs of the two map workflows wait for the required checks of the group (3.20) with the label `fw`.
+  In the three groups, they blocked 1, 2 and 1 of the 4 large runners for the whole time of the group. So the wait of
+  step 20, which frees runners of GitHub, takes large runners on fw. This is a defect of step 20.
+- After a landing, the `Records` jobs of the two workflows hold the large runners for about 30 to 40 min, also when the
+  next group starts.
+
+Design:
+
+- Each job of `statistical-test-map.yml` and `chart-test-map.yml` runs on `ubuntu-latest`, also for a group. The queue
+  does not wait for these workflows.
+- The wait for the required checks stays: it keeps the 6 `Records` jobs from the runners of GitHub until the required
+  jobs of the group have ended, and a group that fails records nothing.
+- Expected: the 4 large runners are free for the required jobs of a group, so a full group on fw takes about 28 min.
+  The two waiting jobs hold 2 of the 20 runners of GitHub during a group.
+
+### 3.26 Both pools for a group (step 26)
+
+Facts (2026-12-07):
+
+- A job gets only a runner that has all labels of its `runs-on`. The docs of GitHub describe no form such as "fw, or
+  else a runner of GitHub", and a job without a free runner waits. So GitHub cannot choose the pool on demand.
+- `runs-on` can use the outputs of an earlier job (the context `needs`), so the environment job of a kind can choose the
+  pool of its test jobs.
+- The jobs of the groups and of the pull requests share the 20 runners of GitHub, without a priority for the groups. In
+  12 of the 15 full groups on GitHub since 2026-12-03, half of the first jobs waited 0.5 min or less; in the other 3,
+  the median wait of the first jobs was 1.3 to 3.9 min. The long waits (7 to 15 min) came mostly from the group itself,
+  which starts more than 40 jobs. But 3.19 has a day on which pull requests held the runners for hours.
+- Estimates for a full group, from the measured times of the 32 test jobs (216 min on GitHub and 89 min on fw), with the
+  4 large runners free (step 25):
+
+  | Pool | 20 runners of GitHub free | 8 free | 20 free after a wait of 10 min |
+  | --- | --- | --- | --- |
+  | GitHub only | 15.9 min | 30.8 min | 25.9 min |
+  | fw only, the splits as now | 27.4 min | 27.4 min | 27.4 min |
+  | both, with the chart, statistical and protocol tests on fw | 14.4 min | 16.2 min | 23.1 min |
+
+- Of the 1024 ways to divide the 10 kinds between the pools, this one has the best mean over 7 cases of free runners and
+  waits. The chart and statistical tests have the longest jobs on GitHub (13.3 and 12.3 min), and they take 4.8 and 4.2
+  min on fw. The other kinds have 17 test jobs, which fit into the 20 runners.
+- With fewer and larger splits, all test jobs on fw take about 22 min instead of 27.4, because each job has 1.4 min of
+  setup.
+
+Design:
+
+- The variable `MERGE_QUEUE_RUNNER` gets the value `both`. `github` sends each job of a group to the runners of GitHub,
+  and `fw` to fw, as now, so that one variable moves the groups away from a pool that is down.
+- With `both`, the environment jobs and the aggregate jobs of a group run on fw, so that the choice of the pool does not
+  wait for a runner of GitHub. The test jobs of the chart, statistical and protocol tests run on fw.
+- With `both`, the environment job of each other kind counts the jobs of the repository that run on a runner of GitHub or
+  wait for one. With 8 or more free runners of the 20, the test jobs of the kind run on GitHub, else on fw. The jobs of
+  the other repositories of the organization are not counted. When the count fails, the test jobs run on fw.
+- The number of splits of a full group follows the pool: on fw the chart and the protocol tests get 3 splits instead of
+  6, the coverage fingerprint tests 4 instead of 8, the release fingerprint tests 1 instead of 2, and the module tests
+  1 instead of 3.
+- The choice occurs once, at the start of a group. A pull request that starts at the same time can still take runners,
+  and two kinds can choose different pools. The group works in each case; only its time changes.
+- All test jobs of a kind take the same pool, so the records of a test map come from one runner image. The names of the
+  required checks do not change.
+- Expected: a full group takes 14 to 16 min with free runners of GitHub, and about 22 min when pull requests hold them.
+- Not chosen: a pool for each single job, with the 12 longest jobs on fw. It saves 1 to 3 min more, but it needs a runner
+  for each split, and the records of one map then come from two runner images. Also not chosen: a choice by the free
+  runners of fw, because the list of the runners needs an admin of the organization.
+
 ## 4. Steps
 
 Each step is one pull request (or one opp_repl push), and the user approves each one.
@@ -1528,7 +1604,7 @@ the merge queue, then the merge queue in INET.
   47317148815, the group of #1571) ran all its work in split 0: 215 chart tests and 216 simulations in
   52 min, while splits 1 and 2 had no test. The cause is open; the queue does not wait for this
   workflow, so it delays no landing.
-- [ ] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
+- [x] 19. The groups on the self-hosted runners of fw (3.19). The user chose it on 2026-12-03.
   Checked locally: actionlint on all workflows, no job of the 14 workflows keeps a fixed runner,
   `check-pull-request.sh` and the 623 enforcement tests. A group on fw is not checked yet (3.19).
   The user said on 2026-12-04 that a colleague removes `MERGE_QUEUE_RUNNER` and checks the first group
@@ -1541,12 +1617,17 @@ the merge queue, then the merge queue in INET.
   fw does not have (19A). Only 2 jobs with the label `fw-large` ran at a time, and the 10 fingerprint
   and 6 protocol jobs got no runner in the 10 min before the group failed. The shared ccache was empty:
   the queueing and the packet job each had 5 hits of 4903 calls.
-- [ ] 19A. The jobs install gawk (3.19). Five tests run `gawk` in their post-run command: the queueing
+  Checked: the full groups of #1585 (2026-12-05 21:52 UTC), #1596 and #1597 passed on fw, but they took 37
+  to 55 min, and on GitHub 21.9 min (median). Steps 25 and 26 repair this. `MERGE_QUEUE_RUNNER` is `github`
+  again since 2026-12-07 09:36 UTC (the decision of the user), until step 26 lands.
+- [x] 19A. The jobs install gawk (3.19). Five tests run `gawk` in their post-run command: the queueing
   tests `CompoundQueue_2` and `CompoundQueue_3` and the module tests `AarfRateControlGroupAddressed_1`,
   `AarfRateControlPerReceiver_1` and `IPv4_dont_fragment_drop_reason`. The image of GitHub has it, the
   image of fw does not, and the package list of the jobs (3.14) does not name it. The user chose on
   2026-12-05 to add it to the list. The new list changes the key of the snapshot, so the jobs install
   from the mirror until the nightly run of `Build: Linux` saves the snapshot.
+  Landed on 2026-12-05 as 87788a595f, and 10d678dd90 added ping and killall. The three groups that passed
+  on fw (step 19) have both commits, and their queueing and module tests passed.
 - [x] 20. The map runs of a group after its required checks (3.20). The user chose it on 2026-12-04,
   after the test of the merge queue with #1579. Proposed order: after steps 21, 22 and the opp_repl
   part of step 23, because step 21 makes the map runs short, and then their later start costs less.
@@ -1604,6 +1685,10 @@ the merge queue, then the merge queue in INET.
   group (16:42 to 16:52), the 6 protocol splits took 6.9 to 10.0 min and the 3 module splits 5.5 to 8.2
   min, before the 13 and 11 min of the group of #1589. The fingerprint, chart and statistical tests
   selected no test in this group, because #1590 changed no path of theirs.
+- [ ] 25. The map runs of a group on the runners of GitHub (3.25). The user chose it on 2026-12-07, after the
+  measurement of the groups on fw.
+- [ ] 26. Both pools for a group (3.26). The user chose it on 2026-12-07. It needs step 25, and the variable
+  `MERGE_QUEUE_RUNNER` becomes `both` after the landing.
 
 After each step: measure again the time to green of a small pull request and of `master`, and
 write the numbers here.
@@ -2138,3 +2223,23 @@ None of these commits changes a protocol, a model or a test.
   event; the records of 6 splits in the job `Test map`; the first group after the landing.
 - **CT-24-3** `build: change: the full module run of a group has 3 splits`. Purpose: the longest module job of a group
   is about 8 instead of 11 min. Files: `module-tests.yml`. Check: as for CT-24-2.
+
+### Step 25
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-25-1** `plan: change: the facts and the design of steps 25 and 26`. Files: `plan/pending/ci-turnaround.md`.
+- **CT-25-2** `build: change: the map runs of a group take the runners of GitHub`. Purpose: the large runners of fw are
+  free for the required jobs of a group (3.25). Files: `statistical-test-map.yml` and `chart-test-map.yml`. Check:
+  actionlint; the enforcement tests; after the landing, the runners of the map jobs in the first group.
+
+### Step 26
+
+None of these commits changes a protocol, a model or a test.
+
+- **CT-26-1** `build: add: a script that selects the runners of the test jobs of a group`. Purpose: one place for the
+  choice of the pool (3.26). Files: `_scripts/github/`. Check: the script for each value of the variable, for free and
+  for busy runners of GitHub, and for an error of the API.
+- **CT-26-2** `build: change: the test jobs of a group take both pools`. Purpose: a full group takes 14 to 16 min with
+  free runners of GitHub, and about 22 min without them. Files: the workflows of the test kinds. Check: actionlint; the
+  outputs of the environment job of each kind for each pool; after the landing, the first groups with `both`.
