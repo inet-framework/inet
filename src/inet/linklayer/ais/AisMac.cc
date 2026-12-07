@@ -214,11 +214,11 @@ bool AisMac::isFree(int channel, int64_t slot, int span) const
 {
     if (atSlot(slot) < busyUntil || (channel != lastOwnChannel && std::abs(slot - lastOwnSlot) <= 1))
         return false;
-    for (int i = 0; i < span; ++i) {
-        const auto* allocation = slots.find(frequencies[channel], slot + i);
-        if (allocation && (!isCarrierSense() || allocation->shore))
+    if (isCarrierSense())
+        return !slots.hasShoreReservation(frequencies[channel], slot, span);
+    for (int i = 0; i < span; ++i)
+        if (slots.find(frequencies[channel], slot + i))
             return false;
-    }
     return true;
 }
 
@@ -241,22 +241,24 @@ int64_t AisMac::selectSlot(int channel, int64_t first, int64_t last, int span, s
         std::array<Use, 2> use{FREE, FREE};
         for (int i = 0; i < span; ++i) {
             for (int band = 0; band < 2; ++band) {
-                const auto allocation = slots.find(frequencies[band], slot + i);
-                if (!allocation)
+                const auto *allocations = slots.find(frequencies[band], slot + i);
+                if (!allocations)
                     continue;
-                const auto peer = peers.find(allocation->mmsi);
-                const auto distance = peer == peers.end() ? INFINITY :
-                    distanceNm(own.longitude, own.latitude, peer->second.longitude, peer->second.latitude);
-                if (std::isfinite(distance) && distance > 120 && !allocation->shore)
-                    continue;
-                const auto reused = reusedUntil.find(allocation->mmsi);
-                if (allocation->shore || !std::isfinite(distance) ||
-                    (reused != reusedUntil.end() && reused->second > slotAt(simTime())))
-                    use[band] = UNAVAILABLE;
-                else {
-                    use[band] = std::max(use[band], AVAILABLE);
-                    candidate.distance = std::min(candidate.distance, distance);
-                    candidate.peers.push_back(allocation->mmsi);
+                for (const auto& allocation : *allocations) {
+                    const auto peer = peers.find(allocation.mmsi);
+                    const auto distance = peer == peers.end() ? INFINITY :
+                        distanceNm(own.longitude, own.latitude, peer->second.longitude, peer->second.latitude);
+                    if (std::isfinite(distance) && distance > 120 && !allocation.shore)
+                        continue;
+                    const auto reused = reusedUntil.find(allocation.mmsi);
+                    if (allocation.shore || !std::isfinite(distance) ||
+                        (reused != reusedUntil.end() && reused->second > slotAt(simTime())))
+                        use[band] = UNAVAILABLE;
+                    else {
+                        use[band] = std::max(use[band], AVAILABLE);
+                        candidate.distance = std::min(candidate.distance, distance);
+                        candidate.peers.push_back(allocation.mmsi);
+                    }
                 }
             }
         }
@@ -826,12 +828,8 @@ void AisMac::observe(const Ptr<const AisMessage>& message, int channel, simtime_
                     slots.reserve(frequency, adjustedSlot + offset + AIS_SLOTS_PER_FRAME, length, message->getMmsi(), false);
             }
         }
-        else if (!peer.base) {
-            for (int i = 1; i <= std::min(timeout, 3U); ++i)
-                slots.reserve(frequency, adjustedSlot + i * AIS_SLOTS_PER_FRAME, 1, message->getMmsi(), false);
-            if (timeout == 0 && submessage != 0)
-                slots.reserve(frequency, adjustedSlot + submessage, 1, message->getMmsi(), false);
-        }
+        else if (!peer.base)
+            slots.updateSotdma(frequency, adjustedSlot, message->getMmsi(), timeout, submessage);
     }
     else if (const auto report = dynamicPtrCast<const AisDataLinkManagement>(message)) {
         const auto own = reporting->getMotion();

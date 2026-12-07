@@ -2,22 +2,64 @@
 
 #include "inet/linklayer/ais/AisSlotMap.h"
 
+#include <algorithm>
+
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
 namespace inet::ais {
 
-const AisSlotMap::Allocation *AisSlotMap::find(int frequency, int64_t slot) const
+const AisSlotMap::Allocations *AisSlotMap::find(int frequency, int64_t slot) const
 {
     const auto entry = slots.find({frequency, slot});
     return entry == slots.end() ? nullptr : &entry->second;
 }
 
-void AisSlotMap::reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore)
+bool AisSlotMap::hasShoreReservation(int frequency, int64_t first, int count) const
 {
     for (int i = 0; i < count; ++i) {
-        const Key key{frequency, first + i};
-        const auto previous = slots.find(key);
-        if (previous == slots.end() || !previous->second.shore)
-            slots.insert_or_assign(key, Allocation{mmsi, shore});
+        const auto *allocations = find(frequency, first + i);
+        if (allocations && std::any_of(allocations->begin(), allocations->end(),
+                [](const auto& allocation) { return allocation.shore; }))
+            return true;
     }
+    return false;
+}
+
+void AisSlotMap::addAllocation(const Key& key, const Allocation& allocation)
+{
+    auto& allocations = slots[key];
+    if (std::none_of(allocations.begin(), allocations.end(), [&](const auto& entry) {
+            return entry.mmsi == allocation.mmsi && entry.shore == allocation.shore &&
+                entry.recurringSotdma == allocation.recurringSotdma;
+        }))
+        allocations.push_back(allocation);
+}
+
+void AisSlotMap::reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore)
+{
+    for (int i = 0; i < count; ++i)
+        addAllocation({frequency, first + i}, {mmsi, shore});
+}
+
+void AisSlotMap::updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi, unsigned timeout, unsigned submessage)
+{
+    for (unsigned frame = 1; frame <= 3; ++frame) {
+        const Key key{frequency, currentSlot + frame * AIS_SLOTS_PER_FRAME};
+        if (frame <= timeout)
+            addAllocation(key, {mmsi, false, true});
+        else if (const auto entry = slots.find(key); entry != slots.end()) {
+            auto& allocations = entry->second;
+            const auto allocation = std::find_if(allocations.begin(), allocations.end(), [&](const auto& candidate) {
+                return candidate.mmsi == mmsi && candidate.recurringSotdma;
+            });
+            if (allocation != allocations.end())
+                allocations.erase(allocation);
+            if (allocations.empty())
+                slots.erase(entry);
+        }
+    }
+    if (timeout == 0 && submessage != 0)
+        reserve(frequency, currentSlot + submessage, 1, mmsi, false);
 }
 
 void AisSlotMap::expireBefore(int64_t slot)
@@ -34,9 +76,9 @@ void AisSlotMap::shift(int64_t offset)
 {
     if (offset == 0)
         return;
-    std::map<Key, Allocation> shifted;
-    for (const auto& entry : slots)
-        shifted.emplace(Key{entry.first.first, entry.first.second + offset}, entry.second);
+    decltype(slots) shifted;
+    for (auto& entry : slots)
+        shifted.emplace(Key{entry.first.first, entry.first.second + offset}, std::move(entry.second));
     slots.swap(shifted);
 }
 

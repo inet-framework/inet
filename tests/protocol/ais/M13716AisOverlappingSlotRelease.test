@@ -1,0 +1,153 @@
+%description:
+Keep a slot unavailable when one of two stations releases its reservation but the other station still holds it.
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    static constexpr uint32_t firstOwner = 244001003;
+    static constexpr uint32_t releasingOwner = 244001002;
+    static constexpr int reservedSlots = 13;
+    static constexpr int releasedOffset = 3;
+    cMessage *stimulus = nullptr;
+    int64_t firstSlot = -1;
+    int sent = 0;
+
+    virtual void initialize() override
+    {
+        ObservationProbe::initialize();
+        stimulus = new cMessage("scripted SOTDMA reservations");
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        ObservationProbe::receiveSignal(source, signal, value, details);
+        if (firstSlot < 0 && signal == transmitted && source->getParentModule()->isName("ship")) {
+            firstSlot = std::llround(simTime().dbl() * 37.5);
+            scheduleAt(aisBitTime((firstSlot + releasedOffset) * AIS_BITS_PER_SLOT), stimulus);
+        }
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        const bool overlapping = sent == 0;
+        auto position = makeShared<AisClassAPositionReport>();
+        position->setMmsi(overlapping ? firstOwner : releasingOwner);
+        position->setLatitude(0);
+        position->setLongitude(0);
+        position->setRateOfTurn(0);
+        position->setCourseOverGround(0);
+        position->setSpeedOverGround(0);
+        position->setTrueHeading(0);
+        position->setUtcSecond(0);
+        const bool release = sent == reservedSlots + 1;
+        position->setCommunicationState(release ? 0 : 3 << 14);
+        auto packet = new Packet("scripted position", position);
+        packet->setKind(1);
+        sendDirect(packet, getParentModule()->getSubmodule(overlapping ? "other" : "peer")->getSubmodule("mac")->gate("scriptedIn"));
+        ++sent;
+        if (!release) {
+            const auto nextSlot = sent == reservedSlots + 1 ?
+                firstSlot + 2 * AIS_SLOTS_PER_FRAME + releasedOffset : firstSlot + AIS_SLOTS_PER_FRAME + sent - 1;
+            scheduleAt(aisBitTime(nextSlot * AIS_BITS_PER_SLOT), message);
+        }
+    }
+
+    virtual void verify() const override
+    {
+        const auto received = select("ship", false, 1, 1);
+        ASSERT(received.size() == reservedSlots + 2 && received.front().report->getMmsi() == firstOwner);
+        ASSERT(received.back().report->getMmsi() == releasingOwner);
+        ASSERT(dynamicPtrCast<const AisClassAPositionReport>(received.back().report)->getCommunicationState() == 0);
+        const auto reports = select("ship", true, 1, 3);
+        ASSERT(reports.size() >= 2 && reports[1].frequency == 162025000);
+        const auto reserved = firstSlot + 3 * AIS_SLOTS_PER_FRAME + releasedOffset;
+        const auto selected = std::llround(reports[1].time.dbl() * 37.5);
+        std::cout << "Still-reserved slot " << reserved << ", selected slot " << selected << std::endl;
+        ASSERT(selected != reserved);
+    }
+
+  public:
+    virtual ~Observer() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+}
+
+module ScriptedStation
+{
+    parameters:
+        int mmsi;
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            parameters:
+                mmsi = parent.mmsi;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisSlotReleaseTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation { mmsi = 244001002; }
+        other: ScriptedStation { mmsi = 244001003; }
+        ship: AisVessel {
+            mmsi = 244001001;
+            geographicCoordinateSystemModule = "";
+        }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisSlotReleaseTest
+sim-time-limit = 250s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.peer.mobility.initialX = 0m
+*.other.mobility.initialX = -1200m
+*.ship.mobility.initialX = 1200m
+*.ship.reporting.navigationStatus = 1
+
+%contains: stdout
+AIS protocol observations passed

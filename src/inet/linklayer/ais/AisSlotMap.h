@@ -5,6 +5,7 @@
 
 #include <map>
 #include <utility>
+#include <vector>
 
 #include "inet/common/INETDefs.h"
 
@@ -16,15 +17,22 @@ class AisSlotMap
     struct Allocation {
         uint32_t mmsi;
         bool shore;
+        bool recurringSotdma = false;
     };
+
+    using Allocations = std::vector<Allocation>;
 
   private:
     using Key = std::pair<int, int64_t>;
-    std::map<Key, Allocation> slots;
+    std::map<Key, Allocations> slots;
+
+    void addAllocation(const Key& key, const Allocation& allocation);
 
   public:
-    const Allocation *find(int frequency, int64_t slot) const;
+    const Allocations *find(int frequency, int64_t slot) const;
+    bool hasShoreReservation(int frequency, int64_t first, int count) const;
     void reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore);
+    void updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi, unsigned timeout, unsigned submessage);
     void expireBefore(int64_t slot);
     void shift(int64_t offset);
     void clear() { slots.clear(); }
