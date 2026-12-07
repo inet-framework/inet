@@ -337,6 +337,19 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   sentence about Linux is corrected. (7) N1 and N2 join the list as BD-86 and BD-87, decided later;
   `TcpNoCongestionControl` stays as it is. The order: BD-85, BD-81, the set of BD-83, BD-77, BD-79 and BD-76, then
   BD-74. Each change gets its preview, its measurement in the image of the CI, the re-record question and gate B.
+  **The previews (2026-12-07, `runs/f8/preview-report.md`).** `preview/f8-v1` in the worktree `inet-cpp-f8`, from
+  master `f3fad51f97`: BD-85 `9ae618d156`, BD-81 `55878a0ba1`, BD-83 `6e239ac0fe`, BD-77 `b112e9efb0`, BD-79
+  `ab0286e45f`, BD-76 `35038af44b`, BD-74 `12a7cf0a04`; each with a protocol test that fails before and passes after,
+  a reviewer document and a release note; new expectations of `tcp_sack_old_ack_1` (BD-83) and `tcp_pmtud_restore_1`
+  (BD-76). At each commit the protocol tests give the 1 known FAIL, the module tests the 10 known FAIL, and the
+  packetdrill wrappers 303 PASS and 3 expected FAIL. Timeouts of the 105 stored TCP runs (debug) after each commit:
+  master 407, BD-85 405, BD-81 406, BD-83 406, BD-77 407, BD-79 407, BD-76 407, BD-74 418. After the first six commits
+  `arptest` has 1 timeout less and `nclients` 2 less; the three `bulktransfer` runs have 1 more each, by a change of
+  trajectory (BD-81) and by BD-53 (BD-77). BD-74 has a question of design that gate A did not settle: how the data that
+  step (3) sends counts in FlightSize. In the reading (b) of the chain (only the data beyond cwnd is Limited Transmit)
+  it adds 11 timeouts, most of them by BD-53 and by losses at the bottleneck; in the reading (a) (all of that data is
+  Limited Transmit) the total stays 407, but ssthresh falls below master and below Linux, and two tests need new
+  scenarios. The question goes to the maintainer.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
