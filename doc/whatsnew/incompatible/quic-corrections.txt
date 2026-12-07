@@ -4,4 +4,6 @@ A frame of a type that the model does not know threw a cRuntimeError, so a peer 
 
 The QUIC receiver consumed only the first chunk of a STREAM payload and read the next chunk as a frame header, which stopped the run with a conversion error. It now consumes the declared byte count. The receive callbacks of quicapp now account for the complete payload, so the bytesReceived statistic of the applications that receive composite payloads changes.
 
+A QUIC statistic has one vector in the result file. Before, a connection that completed its path MTU search more than once wrote two vectors of the same name for each of the three statistics pmtuValidator..., for example in examples/quic/dplpmtud.
+
 The STREAM payload fix was contributed by Miguel González-López.
