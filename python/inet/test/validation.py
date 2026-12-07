@@ -14,6 +14,7 @@ import pandas as pd
 import random
 import re
 from statistics import fmean
+from functools import partial
 
 from omnetpp.scave.results import *
 
@@ -495,6 +496,23 @@ def get_quic_flow_control_validation_test_task(**kwargs):
 def run_quic_flow_control_validation_test(test_accuracy=0.02, **kwargs):
     return get_quic_flow_control_validation_test_task(**kwargs).run(test_accuracy=test_accuracy, **kwargs)
 
+def check_maritime_received_power(config, expected_dbm, tolerance_db, **kwargs):
+    results = _get_full_path(f"tests/validation/wireless/maritimepropagation/results/{config}-#0.vec", **kwargs)
+    df = read_result_files(results, filter_expression='type =~ vector AND module =~ "*.receiver" AND name =~ "desiredSignalPower:vector"')
+    vectors = get_vectors(df)
+    powers = vectors.vecvalue.iloc[0] if len(vectors) == 1 else []
+    passed = len(powers) == 2 and all(power > 0 and abs(30 + 10 * math.log10(power) - expected_dbm) <= tolerance_db
+                                      for power in powers)
+    return TestTaskResult(task=TestTask(), bool_result=passed)
+
+def get_maritime_propagation_validation_test_task(config, expected_dbm, tolerance_db, **kwargs):
+    simulation_task = get_simulation_tasks(working_directory_filter="^tests/validation/wireless/maritimepropagation$",
+                                           config_filter=f"^{config}$", **kwargs)
+    simulation_task.build = False
+    simulation_task.simulation_config = simulation_task.tasks[0].simulation_config
+    check = partial(check_maritime_received_power, config, expected_dbm, tolerance_db)
+    return ValidationTestTask(name=f"Maritime propagation {config}", tested_task=simulation_task, check_function=check, **kwargs)
+
 ###########################
 # Multiple validation tests
 
@@ -518,7 +536,10 @@ def get_validation_test_tasks(**kwargs):
                                       get_quic_link_utilization_validation_test_task,
                                       get_quic_throughput_packet_loss_validation_test_task,
                                       get_quic_shared_link_validation_test_task,
-                                      get_quic_flow_control_validation_test_task]
+                                      get_quic_flow_control_validation_test_task,
+                                      partial(get_maritime_propagation_validation_test_task, "FreeSpace", -46.6391, 0.01),
+                                      partial(get_maritime_propagation_validation_test_task, "LossyFlatSea", -51.5982, 0.1),
+                                      partial(get_maritime_propagation_validation_test_task, "SphericalEarth", -119.660, 0.1)]
     validation_test_tasks = []
     for validation_test_task_function in validation_test_task_functions:
         validation_test_task_function_kwargs = kwargs.copy()
