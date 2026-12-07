@@ -9,6 +9,10 @@ on:
       - opened
       - reopened
       - synchronize
+      # the base becomes master when the pull request below a stacked one lands; GitHub also sends this event for a
+      # new title or description, and no job condition filters it, because a skipped required job counts as passed
+      # (TR-REQ-REPORTS)
+      - edited
 
 permissions:
   contents: read
