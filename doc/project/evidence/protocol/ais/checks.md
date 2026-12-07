@@ -8,3 +8,4 @@
 - **Shore.** Observe a shore station's synchronization and reservation reports. Compare the reservations on each channel and the treatment of a base within and beyond 120 nautical miles.
 - **Control.** Send a valid assigned rate and then a regional tuning command. Compare the recipient's transmitted report type, cadence and VHF channel with the applicable command.
 - **Synchronization sources.** Advertise UTC and base-derived timing with distinguishable arrival phases. Observe two-report qualification, source priority, loss of qualification, and acquisition of a replacement source.
+- **Intentional mobile reuse.** Advertise local allocations on both physical channels. Exercise free slots, all five reuse priorities, range ordering at equal priority, and exclusion of a source after reuse.

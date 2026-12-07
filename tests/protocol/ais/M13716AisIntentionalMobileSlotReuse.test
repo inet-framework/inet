@@ -1,0 +1,244 @@
+%description:
+Build the five intentional mobile reuse priorities with decoded ITDMA
+announcements. Check exact candidate membership and distance ordering.
+
+%extraargs: -r 0..5
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisMac.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    enum Use { FREE, AVAILABLE, UNAVAILABLE };
+    struct Reservation {
+        int slot;
+        int channel;
+        Use use;
+        double distanceNm;
+        int span = 1;
+    };
+    static constexpr int first = 2251;
+    static constexpr int last = 2259;
+    std::vector<Reservation> reservations;
+    std::map<int64_t, int> firstCandidates;
+    std::optional<int64_t> firstSelected;
+    bool observed = false;
+    bool recentlyReused = false;
+    size_t sent = 0;
+    simsignal_t candidateSet;
+    cMessage *timer = nullptr;
+
+    int transmitSlot() const { return 2100 + 3 * sent; }
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        candidateSet = registerSignal("candidateSetEvaluated");
+        getParentModule()->getSubmodule("ship")->getSubmodule("mac")->subscribe(candidateSet, this);
+        const int variant = par("variant");
+        if (variant == 5) {
+            // Fill the first 10-second interval and all possible ITDMA
+            // lookahead intervals with allocations from the same source.
+            for (int slot = 2251; slot <= 2288; slot += 5)
+                reservations.push_back({slot, 0, AVAILABLE, 10.0, std::min(5, 2289 - slot)});
+            for (int slot = 3001; slot <= 3012; slot += 5)
+                reservations.push_back({slot, 0, AVAILABLE, 10.0, std::min(5, 3013 - slot)});
+        }
+        std::array<std::array<Use, 2>, 9> matrix = {{
+            {FREE, FREE}, {FREE, FREE}, {FREE, AVAILABLE}, {AVAILABLE, FREE}, {AVAILABLE, AVAILABLE},
+            {FREE, UNAVAILABLE}, {AVAILABLE, UNAVAILABLE}, {UNAVAILABLE, FREE}, {UNAVAILABLE, AVAILABLE}}};
+        if (variant == 4) {
+            matrix = {{{FREE, FREE}, {FREE, FREE}, {FREE, FREE}, {AVAILABLE, FREE}, {AVAILABLE, FREE},
+                       {UNAVAILABLE, FREE}, {UNAVAILABLE, FREE}, {UNAVAILABLE, FREE}, {UNAVAILABLE, FREE}}};
+        }
+        else if (variant > 0 && variant < 4) {
+            const int blocked = variant == 3 ? 4 : variant;
+            for (int i = 0; i < blocked; ++i)
+                matrix[i + 2][0] = UNAVAILABLE;
+        }
+        if (variant != 5) {
+            for (size_t offset = 0; offset < matrix.size(); ++offset)
+                for (int channel = 0; channel < 2; ++channel)
+                    if (matrix[offset][channel] != FREE)
+                        reservations.push_back({first + int(offset), channel, matrix[offset][channel],
+                                                variant == 4 && offset == 4 ? 30.0 : 10.0});
+        }
+        timer = new cMessage("scripted ITDMA reservation");
+        scheduleAt(aisBitTime(transmitSlot() * AIS_BITS_PER_SLOT), timer);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto& reservation = reservations[sent];
+        auto report = makeShared<AisClassAPositionReport>();
+        report->setMessageId(3);
+        report->setMmsi(par("variant").intValue() == 5 ? 250000001 : 250000001 + sent);
+        report->setNavigationStatus(0);
+        report->setSpeedOverGround(87);
+        report->setCourseOverGround(437);
+        report->setTrueHeading(165);
+        report->setUtcSecond(25);
+        report->setCommunicationState(((reservation.slot - transmitSlot()) << 4) | ((reservation.span - 1) << 1));
+        if (reservation.use == AVAILABLE) {
+            report->setLatitude(31200000 + std::lround(1200.0 / 1852 * 10000 + reservation.distanceNm * 10000));
+            report->setLongitude(2700000);
+        }
+        auto packet = new Packet("scripted ITDMA reservation", report);
+        packet->setKind(reservation.channel);
+        sendDirect(packet, getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
+        if (++sent < reservations.size())
+            scheduleAt(aisBitTime(transmitSlot() * AIS_BITS_PER_SLOT), timer);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal != candidateSet) {
+            ObservationProbe::receiveSignal(source, signal, value, details);
+            return;
+        }
+        const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+        if (par("variant").intValue() == 5 && firstSelected && *firstSelected + 750 == observation->first &&
+            observation->purpose == AisMac::SelectionPurpose::FUTURE_RESERVATION) {
+            ASSERT(observation->frequency == 161975000);
+            ASSERT(observation->last == observation->first + 8);
+            ASSERT(observation->priorities.empty() && !observation->selectedSlot);
+            recentlyReused = true;
+        }
+        if (observed || observation->purpose != AisMac::SelectionPurpose::CURRENT_REPORT)
+            return;
+        ASSERT(observation->frequency == 161975000);
+        ASSERT(observation->first == first && observation->last == (par("variant").intValue() == 5 ? 2288 : last));
+        ASSERT(observation->span == 1);
+        observed = true;
+        firstCandidates = observation->priorities;
+        firstSelected = observation->selectedSlot;
+    }
+
+    void verify() const override
+    {
+        const std::map<int64_t, int> expected[] = {
+            {{2251, 0}, {2252, 0}, {2253, 1}, {2254, 2}},
+            {{2251, 0}, {2252, 0}, {2254, 2}, {2255, 3}},
+            {{2251, 0}, {2252, 0}, {2255, 3}, {2256, 4}},
+            {{2251, 0}, {2252, 0}, {2257, 5}},
+            {{2251, 0}, {2252, 0}, {2253, 0}, {2255, 2}}
+        };
+        ASSERT(select("ship", false, 3, 3).size() == reservations.size());
+        const int variant = par("variant");
+        ASSERT(observed);
+        if (variant == 5) {
+            ASSERT((firstCandidates == std::map<int64_t, int>{{2251, 2}, {2252, 2}, {2253, 2}, {2254, 2}}));
+            ASSERT(recentlyReused);
+        }
+        else
+            ASSERT(firstCandidates == expected[variant]);
+        ASSERT(firstSelected && firstCandidates.count(*firstSelected));
+        const auto transmissions = select("ship", true, 1, 3);
+        ASSERT(!transmissions.empty());
+        ASSERT(std::llround(transmissions.front().time.dbl() * 37.5) == *firstSelected);
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(timer); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+    parameters:
+        int variant = default(0);
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisFatdmaReservationTiming
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation;
+        ship: AisVessel {
+            mmsi = 244001001;
+        }
+        observer: Observer;
+}
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        peer: ScriptedStation;
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisTestNet
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.peer.mobility.initialX = 0m
+*.peer.mobility.initialY = 0m
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1200m
+sim-time-limit = 66s
+*.observer.variant = ${case=0..5}
+*.ship.mobility.typename = "${mobility=StationaryMobility,StationaryMobility,StationaryMobility,StationaryMobility,StationaryMobility,LinearMobility ! case}"
+*.ship.mobility.initialMovementHeading = 0deg
+*.ship.mobility.speed = 5mps
+*.ship.reporting.navigationStatus = ${status=1,1,1,1,1,0 ! case}
+
+%contains: stdout
+AIS protocol observations passed
