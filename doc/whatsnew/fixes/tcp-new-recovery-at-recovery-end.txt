@@ -1,0 +1,3 @@
+The ACK that ends a loss recovery starts a new one for a loss of the next window
+
+The acknowledgment that ended a SACK loss recovery started no new recovery, even when it showed that a segment of the next window was lost, so the congestion window was not reduced a second time, as RFC 5681 requires for losses in two successive windows. Now that acknowledgment starts a new recovery, with a new slow start threshold and a new PRR episode, when data marked lost stays (RACK) or when it is a duplicate acknowledgment that shows a loss (DupThresh), as Linux does; a segment that was already sent again is not sent once more at that acknowledgment.

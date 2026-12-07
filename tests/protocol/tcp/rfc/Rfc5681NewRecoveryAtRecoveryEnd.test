@@ -1,0 +1,109 @@
+%description:
+
+RFC 5681 section 4.3, RFC 9937 section 6.4 and Linux tcp_fastretrans_alert() -- the ACK that ends a
+recovery starts a new recovery when it shows a loss in the next window.
+
+RFC 5681 section 4.3: "Loss in two successive windows of data, or the loss of a retransmission,
+should be taken as two indications of congestion and, therefore, cwnd (and ssthresh) MUST be
+lowered twice in this case." RFC 9937 section 6.4 ends a PRR episode "before initiating a new PRR
+episode due to a new congestion control response episode". Linux tcp_fastretrans_alert() leaves
+the recovery at the ACK of the recovery point (its step D) and, at the same ACK, enters a new one
+when data marked lost stays (step E, tcp_time_to_recover(): lost_out != 0), with a new threshold
+(tcp_init_cwnd_reduction()); tcp_xmit_retransmit_queue() then sends no segment that was sent again
+already. INET ended the recovery at that ACK and started none (BD-82 of the defect list).
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window
+of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B
+acknowledges each segment at once. The relay holds the third segment for 0.2 ms, so RACK sees
+reordering and keeps its reordering window; it removes the second segment once and holds its
+retransmission for 25 ms, and it removes the segment at 20000, the first new segment that the
+recovery sends, once. The reordering timer starts the recovery at 0.2260852 s (threshold 5500, the
+RecoveryPoint at 20000); RACK sends the segment at 20000 again at 0.2656812 s. The ACK of the held
+retransmission, at 0.27126824 s, acknowledges up to 20000 and ends the recovery, while the segment
+at 20000, the first of the next window, is marked lost and sent again.
+
+Observation: at that ACK host A records a lower threshold (a new recovery for the loss of the next
+window), and it does not send the segment at 20000 again then. The last step requires that all 40000
+bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+static long firstSsthresh = 0;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681NewRecoveryAtRecoveryEnd")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 2000 && ipv4.totalLengthField > 100B").nth(1).delay(0.0002)
+                       .describe("the third segment, the first time, by 0.2 ms: RACK sees reordering"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).delay(0.025)
+                       .describe("the retransmission of the second segment (the first that the rule before leaves), by 25 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 20000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the segment at 20000, the first new segment of the recovery, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterEvent([](const MatchContext& context) { return context.event.value < 1e9; })
+                  .first()
+                  .assertEvent([](const MatchContext& context) { firstSsthresh = (long)context.event.value; return true; })
+                  .describe("the threshold of the first recovery")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 20000")
+                  .first()
+                  .describe("the ACK of the RecoveryPoint, which ends the recovery and SACKs the segments after the one at 20000")
+                  .within(1.0))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.sequenceNo == {isn} + 1 + 20000")
+                             .describe("a forced resend of the segment at SND.UNA, which was sent again already")
+                             .within(0.001)))
+        .once(on("host1.tcp").signal("ssthresh").first()
+                  .assertEvent([](const MatchContext& context) { return (long)context.event.value < firstSsthresh; })
+                  .describe("a lower threshold at that ACK: a new recovery for the loss of the next window")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 40000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc5681NewRecoveryAtRecoveryEnd compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 40000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681NewRecoveryAtRecoveryEnd: PASS
