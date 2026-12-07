@@ -82,6 +82,9 @@ network ReassociationNetwork extends WifiInfraNetwork
 
 %inifile: test.ini
 [General]
+# the full log: no other test prints the fields of some management frames of this one
+cmdenv-express-mode = false
+**.cmdenv-log-level = trace
 *.tester.testName = "wifi_reassociation"
 *.sta1.wlan[*].agent.typename = "WifiReassociationAgent"
 *.sta1.wlan[*].agent.defaultSsid = "first"

@@ -42,6 +42,9 @@ Define_ProtocolTest(wifi_duplicate_without_retry)
 
 %inifile: test.ini
 [General]
+# the log, for the line of the receiver that the test compares
+cmdenv-express-mode = false
+*.sta2.app[0].cmdenv-log-level = info
 *.tester.testName = "wifi_duplicate_without_retry"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.app[0].stopTime = 1.001s

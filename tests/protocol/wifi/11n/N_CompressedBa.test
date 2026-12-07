@@ -47,6 +47,9 @@ Define_ProtocolTest(wifi_11n_compressed_ba)
 %inifile: test.ini
 
 [General]
+# the full log: no other test prints the fields of some management frames of this one
+cmdenv-express-mode = false
+**.cmdenv-log-level = trace
 *.tester.testName = "wifi_11n_compressed_ba"
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"

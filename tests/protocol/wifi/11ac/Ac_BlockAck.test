@@ -82,6 +82,9 @@ Define_ProtocolTest(wifi_11ac_compressed_exchange)
 %inifile: test.ini
 
 [General]
+# the log, for the Block Ack profile lines that check-default.py counts
+cmdenv-express-mode = false
+**.hcf.cmdenv-log-level = info
 *.tester.testName = ${test="wifi_11ac_block_ack","wifi_11ac_compressed_exchange","wifi_11ac_compressed_exchange"}
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = ${profile="basic","compressed",default ! test}
