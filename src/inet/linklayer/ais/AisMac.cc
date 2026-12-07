@@ -1381,38 +1381,45 @@ void AisMac::applyGroupAssignment(const AisGroupAssignment& report)
         return;
     const auto now = simTime();
     const auto code = report.getReportingInterval();
-    if ((code == 9 || code == 10) && assigned)
-        return;
     if (code == 11 && profile != CLASS_A)
         return;
+    const bool retainRate = (code == 9 || code == 10) && assigned;
+    const bool startQuietTime = report.getQuietTime() != 0 && quietUntil <= now;
+    if (retainRate && !startQuietTime && txMode == report.getMode())
+        return;
     static constexpr int intervals[] = {0, 600, 360, 180, 60, 30, 15, 10, 5};
-    if (code < std::size(intervals))
-        assignedInterval = SimTime(intervals[code]);
-    else if (code == 11)
-        assignedInterval = SimTime(2);
-    else if (code == 9) {
-        for (size_t i = 1; i < std::size(intervals); ++i) {
-            if (SimTime(intervals[i]) < positionInterval) {
-                assignedInterval = SimTime(intervals[i]);
-                break;
+    if (!retainRate) {
+        if (code < std::size(intervals))
+            assignedInterval = SimTime(intervals[code]);
+        else if (code == 11)
+            assignedInterval = SimTime(2);
+        else if (code == 9) {
+            assignedInterval = SIMTIME_ZERO;
+            for (size_t i = 1; i < std::size(intervals); ++i) {
+                if (SimTime(intervals[i]) < positionInterval) {
+                    assignedInterval = SimTime(intervals[i]);
+                    break;
+                }
             }
         }
-    }
-    else {
-        for (int i = std::size(intervals) - 1; i > 0; --i) {
-            if (SimTime(intervals[i]) > positionInterval) {
-                assignedInterval = SimTime(intervals[i]);
-                break;
+        else {
+            assignedInterval = SIMTIME_ZERO;
+            for (int i = std::size(intervals) - 1; i > 0; --i) {
+                if (SimTime(intervals[i]) > positionInterval) {
+                    assignedInterval = SimTime(intervals[i]);
+                    break;
+                }
             }
         }
+        assignedSlotIncrement = 0;
+        assignedSlotFrames = 0;
+        assigned = true;
+        assignmentExpiry = SIMTIME_ZERO;
     }
     txMode = report.getMode();
-    assignedSlotIncrement = 0;
-    assigned = true;
-    assignmentExpiry = SIMTIME_ZERO;
-    if (report.getQuietTime() != 0 && quietUntil <= now)
+    if (startQuietTime)
         quietUntil = now + SimTime(60 * report.getQuietTime());
-    else if (isCarrierSense() && assignedInterval > SIMTIME_ZERO)
+    else if (!retainRate && isCarrierSense() && assignedInterval > SIMTIME_ZERO)
         nominalPosition = now + SimTime(uniform(0, assignedInterval.dbl()));
     if (scheduler->isScheduled()) {
         cancelEvent(scheduler);
