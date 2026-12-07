@@ -142,6 +142,8 @@ void TcpCubic::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     processAckRttSample(firstSeqAcked);
 
+    bool inFastRecovery = state->lossRecovery;
+
     // an ACK that shows a loss starts the recovery before the window grows and before
     // new data goes out (BD-71), and the start has processed this ACK
     if (!state->lossRecovery && recovery->startRecoveryOnLoss())
@@ -157,6 +159,11 @@ void TcpCubic::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     sendData(false);
     ensureRexmitTimerArmed();
+
+    // the ACK that ended the recovery arms the probe timeout (RFC 8985 section 7.2), as
+    // in TcpClassicAlgorithmBase::receivedAckForUnackedData() (BD-85)
+    if (inFastRecovery && !state->lossRecovery)
+        schedulePto();
 }
 
 void TcpCubic::slowStart(uint32_t segmentsAcked)

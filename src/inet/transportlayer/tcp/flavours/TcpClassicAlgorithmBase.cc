@@ -161,6 +161,15 @@ void TcpClassicAlgorithmBase::receivedAckForUnackedData(uint32_t firstSeqAcked)
 
     sendData(false);
     ensureRexmitTimerArmed();
+
+    // RFC 8985 section 7.2: an ACK of new data arms the probe timeout, except in a fast
+    // recovery. TcpAlgorithmBase::receivedAckForUnackedData() did not arm it, because the
+    // recovery was still running; when this ACK ended the recovery, it arms it now, as
+    // Linux tcp_ack() calls tcp_set_xmit_timer() after tcp_fastretrans_alert() has left
+    // the recovery. Step (C) sends without dataSent(), so a segment that it sent at this
+    // ACK armed nothing either (BD-85).
+    if (inFastRecovery && !state->lossRecovery)
+        schedulePto();
 }
 
 void TcpClassicAlgorithmBase::dataSent(uint32_t fromseq)
