@@ -393,7 +393,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   the backed-off timeout (RFC 6298 section 5), and in `tcp_stresstest_msgq_1`, which has no timestamps and delays 20 %
   of the segments, a series of retransmissions backs the timeout off to 157 s, so the run ends at 291.342 s in place of
   106.345 s. The commit of BD-76 (`2370b20e6b`) now carries their expectations and the reason, and the 386 TCP module
-  tests pass.
+  tests pass. **Gate B of the set of six (2026-12-07, "I approve"):** the six land in one pull request. On the branch:
+  BD-85 `84884f6171`, BD-81 `2b42494b35`, BD-83 `32b6331682`, BD-77 `5679d8e9c4`, BD-79 `ec1ade3fb1`, BD-76
+  `2370b20e6b`. The eight other changes of F8 follow.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
