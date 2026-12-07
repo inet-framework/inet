@@ -2056,6 +2056,21 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
         return false;
     }
 
+    // in the recovery of a timeout, the segments that are marked lost again go first (BD-84)
+    bool rtoRecovery = state->afterRto
+            || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint));
+    if (state->sack_enabled && rtoRecovery && !state->lossRecovery) {
+        uint32_t resent = retransmitLostInRtoRecovery((uint32_t)effectiveWin);
+        if (resent > 0) {
+            effectiveWin -= resent;
+            if (effectiveWin < (int64_t)state->snd_effmss)
+                return true;
+            buffered = sendQueue->getBytesAvailable(state->snd_nxt);
+            if (buffered == 0)
+                return true;
+        }
+    }
+
     // RFC 9293 section 3.8.6.2.1, the sender SWS avoidance (MUST-38): a segment of new
     // data smaller than the effective MSS goes out only if it carries all queued data
     // (rule (2)) or at least Fs = 1/2 of the largest window that the peer offered (rule
@@ -2353,6 +2368,48 @@ void TcpConnection::unsendWindowProbe()
         emit(sndMaxSignal, state->snd_max);
     }
     state->snd_nxt = state->snd_una;
+}
+
+uint32_t TcpConnection::retransmitLostInRtoRecovery(uint32_t room)
+{
+    // RFC 6675 section 5.1: "a TCP sender SHOULD use this SACK information when determining
+    // what data should be sent in each segment following an RTO", and "A relatively
+    // straightforward approach to 'filling in' the sequence space reported as missing
+    // should be a reasonable approach." The go-back sends from snd_nxt, so a retransmission
+    // of the go-back that the loss detection marks lost again (RACK clears its mark of
+    // retransmission) waited for the next timeout (BD-84). Linux retransmits in its state
+    // Loss the segments marked lost and not retransmitted from the head of the queue, within
+    // cwnd (tcp_process_loss(): REXMIT_LOST, tcp_xmit_retransmit_queue()).
+    std::vector<std::pair<uint32_t, uint32_t>> holes;
+    for (const auto& region : rexmitQueue->rexmitQueue) {
+        if (!seqLess(region.beginSeqNum, state->snd_nxt))
+            break;
+        if (region.lost && !region.rexmitted && !region.sacked)
+            holes.push_back(std::make_pair(region.beginSeqNum, region.endSeqNum));
+    }
+    uint32_t sentTotal = 0;
+    uint32_t oldSndNxt = state->snd_nxt;
+    for (auto& hole : holes) {
+        for (uint32_t seq = hole.first; seqLess(seq, hole.second);) {
+            uint32_t bytes = std::min(hole.second - seq, state->snd_effmss);
+            if (sentTotal + bytes > room)
+                break;
+            EV_INFO << "In the recovery of the timeout, the segment at " << seq << " is marked lost again: it goes before the go-back\n";
+            if (state->ect)
+                state->rexmit = true; // RFC 3168: no ECT on retransmissions
+            state->snd_nxt = seq;
+            uint32_t sent = sendSegment(bytes);
+            if (state->ect)
+                state->rexmit = false;
+            if (sent == 0)
+                break;
+            tcpAlgorithm->segmentRetransmitted(seq, seq + sent);
+            sentTotal += sent;
+            seq += sent;
+        }
+    }
+    state->snd_nxt = oldSndNxt;
+    return sentTotal;
 }
 
 void TcpConnection::markOutstandingLostOnRto()

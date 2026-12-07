@@ -855,6 +855,18 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
     state->markedLostBytes += lostBytes;
     if (lostBytes > 0)
         lossMarkedSinceStepC = true;
+    // In the recovery of a timeout that came during a fast recovery, RFC 6675 section 5.1
+    // blocks a new recovery until the RecoveryPoint of the timeout. With RACK, RFC 6675 is
+    // not used (RFC 8985 section 9.2): a lost retransmission, or a mark of the reordering
+    // timer, starts a fast recovery with a reduction (RFC 5681 section 4.3; RFC 8985
+    // section 9.3), as Linux leaves its state Loss for Recovery at FLAG_LOST_RETRANS and
+    // at the reordering timer (tcp_fastretrans_alert(), tcp_rack_reo_timeout()). DupThresh
+    // keeps the block (BD-84).
+    if (state->recoveryAfterRtoBlocked && state->lossDetectionMode == 1
+            && (!toClearRexmit.empty() || (fromReoTimer && lostBytes > 0))) {
+        EV_INFO << "RACK: a loss in the recovery of the timeout ends the block of a new recovery\n";
+        state->recoveryAfterRtoBlocked = false;
+    }
 
     // Arm the RACK reordering timer for the earliest deadline that has not matured
     // yet (Linux ICSK_TIME_REO_TIMEOUT): dupacks stop arriving once the receiver has

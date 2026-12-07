@@ -444,6 +444,13 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual void markOutstandingLostOnRto();
 
+    /**
+     * In the recovery of a timeout, sends again the segments below snd_nxt that are
+     * marked lost and not sent again since the mark, from the lowest, within the given
+     * room, before the go-back goes on (RFC 6675 section 5.1). Returns the bytes sent.
+     */
+    virtual uint32_t retransmitLostInRtoRecovery(uint32_t room);
+
     /** Utility: retransmit all from snd_una to snd_max */
     virtual void retransmitData();
 
