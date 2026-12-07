@@ -1238,6 +1238,9 @@ void TcpConnection::configureStateVariables()
     if (maxReordering < (int)state->dupthresh)
         throw cRuntimeError("maxReordering must be at least dupthresh (%d), but it is %d", (int)state->dupthresh, maxReordering);
     state->maxReordering = maxReordering;
+    state->minRttWindow = tcpMain->par("rackMinRttWindow");
+    if (state->minRttWindow <= SIMTIME_ZERO && state->minRttWindow != -1)
+        throw cRuntimeError("rackMinRttWindow must be positive, or -1s for no window, but it is %s", state->minRttWindow.str().c_str());
     state->reordering = state->dupthresh; // dynamic DupThresh starts at the static value
     state->lossDetectionMode = !strcmp(tcpMain->par("lossDetectionMode"), "rack") ? 1 : 0;
     if (state->lossDetectionMode == 1 && !state->sack_support) {
@@ -3866,9 +3869,62 @@ uint32_t TcpConnection::getFlightSize() const
 
 void TcpConnection::updateMinRtt(simtime_t rtt)
 {
-    // a global minimum; Linux keeps a minimum over a window of time (BD-88)
-    if (rtt > SIMTIME_ZERO && (state->minRtt == SIMTIME_ZERO || rtt < state->minRtt))
-        state->minRtt = rtt;
+    if (rtt <= SIMTIME_ZERO)
+        return;
+    // no window: the minimum of all samples of the connection, as INET 4.7
+    if (state->minRttWindow < SIMTIME_ZERO) {
+        if (state->minRtt == SIMTIME_ZERO || rtt < state->minRtt)
+            state->minRtt = rtt;
+        return;
+    }
+    // RFC 8985 section 6.2 step 1: "The sender SHOULD track a windowed min-filtered
+    // estimate of recent RTT measurements that can adapt when migrating to significantly
+    // longer paths rather than tracking a simple global minimum of all RTT measurements"
+    // (BD-88). The filter of Linux tcp_update_rtt_min(), minmax_running_min() of
+    // lib/win_minmax.c (Kathleen Nichols' algorithm): the best, second best and third best
+    // sample of the window, each from a later part of it.
+    simtime_t now = simTime();
+    simtime_t window = state->minRttWindow;
+    simtime_t *t = state->minRttFilterTime;
+    simtime_t *v = state->minRttFilterValue;
+    if (state->minRtt == SIMTIME_ZERO || rtt <= v[0] || now - t[2] > window) {
+        // a new minimum, or nothing left in the window: forget the earlier samples
+        t[0] = t[1] = t[2] = now;
+        v[0] = v[1] = v[2] = rtt;
+    }
+    else {
+        if (rtt <= v[1]) {
+            t[1] = t[2] = now;
+            v[1] = v[2] = rtt;
+        }
+        else if (rtt <= v[2]) {
+            t[2] = now;
+            v[2] = rtt;
+        }
+        simtime_t dt = now - t[0];
+        if (dt > window) {
+            // the best sample left the window: the second becomes the best, the third the second
+            t[0] = t[1]; v[0] = v[1];
+            t[1] = t[2]; v[1] = v[2];
+            t[2] = now; v[2] = rtt;
+            if (now - t[0] > window) {
+                t[0] = t[1]; v[0] = v[1];
+                t[1] = t[2]; v[1] = v[2];
+                t[2] = now; v[2] = rtt;
+            }
+        }
+        else if (t[1] == t[0] && dt > window / 4) {
+            // a quarter of the window without a new choice: a second choice from its second quarter
+            t[1] = t[2] = now;
+            v[1] = v[2] = rtt;
+        }
+        else if (t[2] == t[1] && dt > window / 2) {
+            // half of the window without a new choice: a third choice from its second half
+            t[2] = now;
+            v[2] = rtt;
+        }
+    }
+    state->minRtt = v[0];
 }
 
 void TcpConnection::resetDupAcksAfterAckOfNewData()

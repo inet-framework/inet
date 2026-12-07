@@ -1,0 +1,98 @@
+%description:
+
+RFC 8985 section 6.2 step 1 and Linux tcp_update_rtt_min() -- the minimum RTT of RACK is the minimum
+of a window of time, so it follows a path whose round trip grows.
+
+RFC 8985 section 6.2 step 1: "The sender SHOULD track a windowed min-filtered estimate of recent RTT
+measurements that can adapt when migrating to significantly longer paths rather than tracking a
+simple global minimum of all RTT measurements." Linux keeps the minimum of a window of
+tcp_min_rtt_wlen (300 s by default) with the filter of lib/win_minmax.c. INET kept the minimum of
+all samples of the connection (BD-88 of the defect list), so after the round trip grew, the
+reordering window of RACK (a quarter of the minimum RTT) stayed at the size of the old path.
+
+Host A (TcpNewReno with SACK and RACK, the defaults; mss 1000, no timestamps) writes 2000 bytes at
+0.2 s and every 10 s from 10 s to 310 s, and 3000 bytes at 320 s, over a link with a round trip of
+20 ms; host B acknowledges each segment at once. From the write at 10 s the relay holds each frame
+for 90 ms, so the round trip is 200 ms. The relay holds the first segment of the last write for 120
+ms, 30 ms after the two segments behind it. At 320 s the samples of 20 ms are more than 300 s old,
+so the minimum RTT is about 200 ms, and the reordering window is about 50 ms; with the minimum of all
+samples it is 5 ms.
+
+Observation: host A does not send the first segment of the last write again (RACK takes the
+reordering of 30 ms as reordering, not as a loss). The last step requires that all bytes are
+acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc8985RackMinRttWindow")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 64000 && ipv4.totalLengthField > 100B").nth(1).delay(0.12)
+                       .describe("the first segment of the last write, by 120 ms: 30 ms after the segments behind it"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 2000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the second write, at 10 s: from here the relay holds each frame for 90 ms, and the round trip grows from 20 ms to 200 ms")
+                  .within(11.0))
+        .meanwhile(tap("tap").delay(0.09).describe("each frame, by 90 ms"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 64000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the first segment of the last write, at 320 s")
+                  .within(320.0))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.sequenceNo == {isn} + 1 + 64000")
+                             .filterEvent(carriesData)
+                             .describe("the segment at 64000 again: a spurious retransmission, as if the reordering of 30 ms were a loss")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 67000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc8985RackMinRttWindow compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+sim-time-limit = 330s
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 2000;10 2000;20 2000;30 2000;40 2000;50 2000;60 2000;70 2000;80 2000;90 2000;100 2000;110 2000;120 2000;130 2000;140 2000;150 2000;160 2000;170 2000;180 2000;190 2000;200 2000;210 2000;220 2000;230 2000;240 2000;250 2000;260 2000;270 2000;280 2000;290 2000;300 2000;310 2000;320 3000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8985RackMinRttWindow: PASS
