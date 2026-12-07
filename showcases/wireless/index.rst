@@ -44,3 +44,4 @@ Maritime AIS:
    :maxdepth: 1
 
    ../ais/vesselmobility/doc/index
+   ../ais/phy/doc/index

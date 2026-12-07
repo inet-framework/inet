@@ -42,6 +42,9 @@ run the same received power is below the −107 dBm eligibility setting. The
 [reception evidence](../../tests/protocol/ais/phy-gmsk-reception.md#harbor-runs)
 gives the per-channel counts and reference limits.
 
+The [AIS PHY showcase](../../showcases/ais/phy/doc/index.rst) isolates weak
+links, same-channel interference, and reception on separate channels.
+
 ## A Coruña chart
 
 `ChartedMixedFleet` places the three vessel profiles offshore from A Coruña
