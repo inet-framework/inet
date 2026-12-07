@@ -2497,14 +2497,26 @@ bool TcpConnection::sendTlpProbe()
         tcpAlgorithm->cancelRttMeasurement(start, state->snd_fin_seq + 1);
     }
     else {
-        // Else retransmit the last segment that the connection sent (the highest
-        // sequence numbers, at most one MSS). The send queue holds data only, so its
-        // start, not snd_una, limits the segment: an unacknowledged SYN is not in it.
+        // Else retransmit the last segment that the connection sent, from the start of its
+        // transmission, as Linux tcp_send_loss_probe() retransmits the last skb (at most
+        // one effective MSS of it, the segment size beside the options). The last snd_mss
+        // bytes began 12 bytes before a full-size last segment with the timestamp option,
+        // and sendSegment() cut the probe at the end of the segment before it (BD-77). The
+        // send queue holds data only, so its start, not snd_una, limits the segment: an
+        // unacknowledged SYN is not in it, and a cumulative ACK in the middle of the last
+        // segment leaves its rest.
         uint32_t bufStart = sendQueue->getBufferStartSeq();
         if (seqGE(bufStart, state->snd_max))
             return false; // no data to retransmit
-        len = std::min(state->snd_mss, state->snd_max - bufStart);
-        start = state->snd_max - len;
+        start = bufStart;
+        const auto& starts = rexmitQueue->xmitSegmentStarts;
+        auto next = starts.lower_bound(state->snd_max);
+        if (next != starts.begin() && seqGreater(*std::prev(next), start))
+            start = *std::prev(next);
+        uint32_t effectiveMss = state->snd_effmss > 0 ? state->snd_effmss : state->snd_mss;
+        if (state->snd_max - start > effectiveMss)
+            start = state->snd_max - effectiveMss;
+        len = state->snd_max - start;
     }
 
     // RFC 3168: no ECT on retransmissions (see retransmitOneSegment())

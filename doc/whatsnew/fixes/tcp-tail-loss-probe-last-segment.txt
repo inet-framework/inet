@@ -1,0 +1,3 @@
+The tail loss probe retransmits the whole last segment with the timestamp option
+
+When the tail loss probe has no new data to send, it retransmits the last segment. It took the last MSS bytes, but with the timestamp option a segment holds 12 bytes less, so the probe of a full-size last segment began in the segment before; when that segment was not acknowledged either, the probe sent only its last 12 bytes. RFC 8985 retransmits the highest-sequence segment sent so far, and Linux retransmits the last segment as it was sent. Now the probe takes the last segment from the start of its transmission, at most one segment of the effective MSS. Simulations with the timestamp option whose probes retransmit a full-size segment change.
