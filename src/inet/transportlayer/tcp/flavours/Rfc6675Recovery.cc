@@ -448,6 +448,9 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
 
     if (n > 0) { // sacks present?
         EV_INFO << n << " SACK(s) received:\n";
+        // the send time of the most recently sent segment that this ACK SACKs first, for the
+        // minimum RTT (Linux tcp_sacktag_one(): last_sackt)
+        simtime_t latestSendTime = -1;
         for (uint i = 0; i < n; i++) {
             Sack tmp;
             tmp.setStart(option.getSackItem(i).getStart());
@@ -525,6 +528,9 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
             }
 
             if (seqGreater(tmp.getEnd(), tcpHeader->getAckNo()) && seqGreater(tmp.getEnd(), state->snd_una)) {
+                simtime_t sendTime = conn->getRexmitQueue()->getLatestSendTimeOfOriginals(tmp.getStart(), tmp.getEnd(), false);
+                if (sendTime > latestSendTime)
+                    latestSendTime = sendTime;
                 uint32_t newlySackedLow = conn->getRexmitQueueForUpdate()->setSackedBit(tmp.getStart(), tmp.getEnd());
                 // Reordering detection (Linux tcp_sacktag_one/tcp_check_sack_reordering):
                 // a never-retransmitted range newly SACKed BELOW the FACK of an earlier
@@ -578,6 +584,13 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
         // RACK time-based loss detection runs on every ACK carrying new SACK info
         if (state->lossDetectionMode == 1)
             rackDetectAndMarkLost();
+
+        // RFC 8985 section 6.2 step 1: the RTT of the send time of the most recently sent
+        // segment that this ACK SACKs first feeds the minimum RTT, after RACK has taken its
+        // reference with the minimum of before this ACK, as Linux tcp_rack_advance() in
+        // tcp_sacktag_one() and then tcp_ack_update_rtt() (BD-81)
+        if (latestSendTime >= SIMTIME_ZERO)
+            conn->updateMinRtt(simTime() - latestSendTime);
     }
     return true;
 }

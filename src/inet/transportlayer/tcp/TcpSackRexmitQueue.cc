@@ -337,6 +337,27 @@ uint32_t TcpSackRexmitQueue::getHighestRexmittedSeqNum() const
     return begin;
 }
 
+simtime_t TcpSackRexmitQueue::getLatestSendTimeOfOriginals(uint32_t fromSeqNum, uint32_t toSeqNum, bool karnRule) const
+{
+    simtime_t latestSendTime = -1;
+    for (const auto& region : rexmitQueue) {
+        if (!seqLess(region.beginSeqNum, toSeqNum))
+            break;
+        if (!seqGreater(region.endSeqNum, fromSeqNum))
+            continue;
+        if (region.transmitCount > 1) {
+            if (karnRule)
+                return -1;
+            continue;
+        }
+        if (region.sacked || region.everSacked)
+            continue;
+        if (region.lastSentTime > latestSendTime)
+            latestSendTime = region.lastSentTime;
+    }
+    return latestSendTime;
+}
+
 uint32_t TcpSackRexmitQueue::checkRexmitQueueForSackedOrRexmittedSegments(uint32_t fromSeqNum) const
 {
     ASSERT(seqLE(begin, fromSeqNum) && seqLE(fromSeqNum, end));

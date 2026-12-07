@@ -616,6 +616,13 @@ void TcpAlgorithmBase::ensureRexmitTimerArmed()
 
 void TcpAlgorithmBase::rttMeasurementComplete(simtime_t tSent, simtime_t tAcked)
 {
+    // a measurement from the send time also feeds the minimum RTT
+    conn->updateMinRtt(tAcked - tSent);
+    updateRttEstimate(tAcked - tSent);
+}
+
+void TcpAlgorithmBase::updateRttEstimate(simtime_t newRTT)
+{
     //
     // Jacobson's algorithm for estimating RTT and adaptively setting RTO.
     //
@@ -625,10 +632,6 @@ void TcpAlgorithmBase::rttMeasurementComplete(simtime_t tSent, simtime_t tAcked)
 
     // update smoothed RTT estimate (srtt) and variance (rttvar)
     const double g = 0.125; // 1 / 8; (1 - alpha) where alpha == 7 / 8;
-    simtime_t newRTT = tAcked - tSent;
-
-    if (newRTT > 0 && (state->minRtt == 0 || newRTT < state->minRtt))
-        state->minRtt = newRTT;
 
     simtime_t& srtt = state->srtt;
     simtime_t& rttvar = state->rttvar;
@@ -682,11 +685,17 @@ void TcpAlgorithmBase::rttMeasurementCompleteUsingTS(uint32_t echoedTS)
     ASSERT(state->ts_enabled);
 
     // Note: The TS option is using uint32_t values (ms precision) therefore we convert the current simTime also to a uint32_t value (ms precision)
-    // and then convert back to simtime_t to use rttMeasurementComplete() to update srtt and rttvar
+    // and then convert back to simtime_t to use updateRttEstimate() to update srtt and rttvar
     uint32_t now = conn->convertSimtimeToTS(simTime());
     simtime_t tSent = conn->convertTSToSimtime(echoedTS);
     simtime_t tAcked = conn->convertTSToSimtime(now);
-    rttMeasurementComplete(tSent, tAcked);
+    // The minimum RTT takes the RTT of the send times of the segments that the ACK
+    // delivers (TcpConnection::updateMinRtt()), not this one: the clock of the option has
+    // steps of 1 ms, so on a path with an RTT below 1 ms the minimum was 1 ms, and the
+    // rule of RACK for a retransmission whose RTT is below the minimum took the ACK of
+    // each retransmission as ambiguous (BD-81). Linux tcp_ack_update_rtt() prefers the
+    // RTT of the send stamps too.
+    updateRttEstimate(tAcked - tSent);
 }
 
 bool TcpAlgorithmBase::sendData(bool sendCommandInvoked)
