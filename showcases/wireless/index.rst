@@ -37,3 +37,10 @@ IEEE 802.11:
    multiradio/doc/index
    crosstalk/doc/index
 .. infrastructure/doc/index
+
+Maritime AIS:
+
+.. toctree::
+   :maxdepth: 1
+
+   ../ais/vesselmobility/doc/index

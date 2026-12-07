@@ -1,0 +1,3 @@
+AIS vessel mobility showcases
+
+Two AIS scenarios illustrate how shore stations receive position reports from vessels traveling in opposite directions and from a vessel that turns, stops, and resumes its route. AIS simulations show the harbor on a blue canvas, with vessel trails and direction indicators in the mobility scenarios.

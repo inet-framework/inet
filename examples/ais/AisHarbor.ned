@@ -6,12 +6,13 @@ import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
 import inet.node.ais.AisBaseStation;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.visualizer.canvas.scene.SceneCanvasVisualizer;
 
 network AisHarbor
 {
     parameters:
         int fleetSize = default(3);
-        @display("bgb=800,450");
+        @display("bgb=900,480,#3e7891");
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             parameters:
@@ -26,11 +27,16 @@ network AisHarbor
         shore: AisBaseStation {
             parameters:
                 mmsi = 1234500;
-                @display("p=400,110");
         }
         ship[fleetSize]: AisVessel {
             parameters:
                 mmsi = 244001001 + index;
-                @display("p=250,300,row,130");
+        }
+        // Keep the radio nodes' RNG group creation order.
+        sceneVisualizer: SceneCanvasVisualizer {
+            parameters:
+                viewScale = default("0.25 0.25");
+                viewTranslation = default("450 115");
+                @display("p=680,30");
         }
 }
