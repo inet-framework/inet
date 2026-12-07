@@ -1,0 +1,3 @@
+Experimental AIS observation files
+
+The optional AisMeasurementObserver records report admission, physical transmissions, completed receptions and decoded deliveries for offline analysis.

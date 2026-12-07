@@ -1,0 +1,179 @@
+"""Read version 1 AIS observations. Times are integer simulation ticks."""
+
+import csv
+from dataclasses import dataclass
+import os
+from typing import NamedTuple
+
+
+POSITION_MESSAGES = {1, 2, 3, 18}
+
+
+class Station(NamedTuple):
+    station: int
+    path: str
+    mmsi: int
+    profile: str
+    source: int
+    receiver: int
+
+
+class Admission(NamedTuple):
+    station: int
+    mmsi: int
+    message: int
+    frequency: int
+    time: int
+
+
+class Transmission(NamedTuple):
+    id: int
+    station: int
+    radio: int
+    frequency: int
+    start: int
+    end: int
+
+
+class Reception(NamedTuple):
+    transmission: int
+    station: int
+    radio: int
+    start: int
+    end: int
+    success: int
+    power: float
+
+
+def optional_int(value):
+    return int(value) if value else None
+
+
+class Delivery(NamedTuple):
+    station: int
+    mmsi: int
+    message: int
+    frequency: int
+    start: int
+    end: int
+    time: int
+    latitude: int | None
+    longitude: int | None
+    speed: int | None
+    course: int | None
+
+
+RECORD_TYPES = {
+    'STATION': Station, 'ADMISSION': Admission, 'TX': Transmission,
+    'RX': Reception, 'DELIVERY': Delivery,
+}
+OPTIONAL_CONVERTERS = {int | None: optional_int}
+
+
+@dataclass(frozen=True)
+class Run:
+    id: str
+    scale: int
+    start: int
+    end: int
+    sources: str
+    receivers: str
+    records: dict
+
+
+def read_run(path):
+    with open(path, 'rb') as raw:
+        if raw.seek(0, os.SEEK_END) == 0:
+            raise ValueError(f'{path}: empty observation file')
+        raw.seek(-1, os.SEEK_END)
+        if raw.read(1) != b'\n':
+            raise ValueError(f'{path}: unterminated observation record')
+    with open(path, newline='', encoding='utf-8') as stream:
+        rows = csv.reader(stream, strict=True)
+        header = next(rows, [])
+        if len(header) != 7 or header[:2] != ['RUN', '1']:
+            raise ValueError(f'{path}: expected a version 1 RUN record')
+        _, _, run_id, scale, start, sources, receivers = header
+        tables = {kind: [] for kind in RECORD_TYPES}
+        end = None
+        for kind, *fields in rows:
+            if end is not None:
+                raise ValueError(f'{path}: data after COMPLETE record')
+            if kind == 'COMPLETE' and len(fields) == 1:
+                end = int(fields[0])
+                continue
+            record = RECORD_TYPES.get(kind)
+            if record is None or len(fields) != len(record._fields):
+                raise ValueError(f'{path}:{rows.line_num}: invalid {kind} record')
+            tables[kind].append(record(*(OPTIONAL_CONVERTERS.get(field_type, field_type)(value)
+                                         for field_type, value in zip(record.__annotations__.values(), fields))))
+        if end is None or end < int(start):
+            raise ValueError(f'{path}: incomplete observation window')
+        return Run(run_id, int(scale), int(start), end, sources, receivers, tables)
+
+
+def unique_index(records, key, label):
+    index = {}
+    for record in records:
+        identity = key(record)
+        if identity in index:
+            raise ValueError(f'duplicate or ambiguous {label}: {identity}')
+        index[identity] = record
+    return index
+
+
+def associate(run):
+    """Return enriched TX and exact position delivery indexes for one run.
+
+    Keys include the run ID. A delivery's indicated frequency is diagnostic.
+    """
+    admissions = unique_index(run.records['ADMISSION'],
+                              lambda a: (a.station, a.frequency, a.time), 'admission')
+    tx_by_id = unique_index(run.records['TX'], lambda t: t.id, 'transmission')
+    unique_index(tx_by_id.values(), lambda t: (t.station, t.frequency, t.start), 'RF start')
+    enriched = {}
+    for tx in tx_by_id.values():
+        key = tx.station, tx.frequency, tx.start
+        if key not in admissions:
+            raise ValueError(f'transmission {tx.id} without exact admission {key}')
+        enriched[run.id, tx.id] = tx, admissions.pop(key)
+    if admissions:
+        raise ValueError('admission without exact RF start')
+
+    candidates = {}
+    receptions = unique_index(run.records['RX'], lambda r: (r.transmission, r.radio), 'reception')
+    for rx in receptions.values():
+        key = run.id, rx.transmission
+        if rx.success and key in enriched:
+            _, admission = enriched[key]
+            if admission.message in POSITION_MESSAGES:
+                identity = rx.station, rx.start, rx.end, admission.mmsi, admission.message
+                candidates.setdefault(identity, []).append(key)
+
+    matched = {}
+    for delivery in run.records['DELIVERY']:
+        if delivery.message not in POSITION_MESSAGES:
+            continue
+        identity = delivery.station, delivery.start, delivery.end, delivery.mmsi, delivery.message
+        matches = candidates.get(identity, ())
+        if len(matches) != 1:
+            raise ValueError(f'expected one reception for delivery {identity}, found {len(matches)}')
+        key = *matches[0], delivery.station
+        if key in matched:
+            raise ValueError(f'duplicate delivery for {key}')
+        matched[key] = delivery
+    return enriched, matched
+
+
+def position_delivery_ratio(run, receiver, start, end, drain, source_stations):
+    """Return delivered and eligible counts after verifying the drain window.
+
+    The caller establishes the drain bound for its geometry and burst lengths.
+    """
+    if not run.start <= start < end <= run.end or drain < 0 or end + drain > run.end:
+        raise ValueError('observation window does not cover the requested outcome drain')
+    enriched, matched = associate(run)
+    selected = [key for key, (tx, admission) in enriched.items()
+                if tx.station in source_stations and admission.message in POSITION_MESSAGES
+                and start <= tx.start < end]
+    return sum((*key, receiver) in matched for key in selected), len(selected)
