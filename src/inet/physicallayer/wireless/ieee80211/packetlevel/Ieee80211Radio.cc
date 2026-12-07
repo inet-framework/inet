@@ -57,6 +57,8 @@ void Ieee80211Radio::initialize(int stage)
         if (bondedChannel) {
             const_cast<Ieee80211Transmitter *>(check_and_cast<const Ieee80211Transmitter *>(transmitter))->setBondedWidthSupport(true);
             const_cast<Ieee80211Receiver *>(check_and_cast<const Ieee80211Receiver *>(receiver))->setBondedWidthSupport(true);
+            if (!strcmp(par("opMode").stringValue(), "ac"))
+                setModeSet(Ieee80211ModeSet::getNegotiatedVhtModeSet());
         }
         int channelNumber = par("channelNumber");
         if (channelNumber != -1) {
@@ -101,8 +103,15 @@ void Ieee80211Radio::handleUpperCommand(cMessage *message)
             if (channel != nullptr)
                 setChannel(channel);
             int newChannelNumber = configureCommand->getChannelNumber();
-            if (newChannelNumber != -1)
-                setChannelNumber(newChannelNumber);
+            if (newChannelNumber != -1) {
+                if (par("bondedChannel").boolValue() && configureCommand->getOperatingWidth() != Hz(0)) {
+                    const auto *current = check_and_cast<const Ieee80211Transmitter *>(transmitter)->getChannel();
+                    const auto *activeBand = current ? current->getBand() : Ieee80211CompliantBands::getBand(par("bandName"));
+                    setChannel(new Ieee80211Channel(activeBand, newChannelNumber, configureCommand->getOperatingWidth()));
+                }
+                else
+                    setChannelNumber(newChannelNumber);
+            }
         }
     }
     FlatRadioBase::handleUpperCommand(message);
@@ -171,7 +180,8 @@ void Ieee80211Radio::setChannel(const Ieee80211Channel *channel)
     ieee80211Receiver->setChannel(receiverChannel.release());
     EV << "Changing radio channel to " << channel->getChannelNumber() << endl;
     abandonAttemptedReceptions();
-    Ieee80211RadioChannelChangedDetails details(channel->getBand());
+    Ieee80211RadioChannelChangedDetails details(channel->getBand(),
+            par("bondedChannel").boolValue() ? channel->getOperatingWidth() : Hz(0));
     emit(radioChannelChangedSignal, channel->getChannelNumber(), &details);
     emit(listeningChangedSignal, 0);
 }

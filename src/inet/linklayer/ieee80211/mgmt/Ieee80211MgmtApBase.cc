@@ -20,6 +20,7 @@
 
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtApBase.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
 
 namespace inet {
@@ -110,11 +111,17 @@ void Ieee80211MgmtApBase::prepareLocalOperation()
         const auto *band = getHtOperationBand();
         band->getStandardChannelNumber(channel);
         auto operation = computeLocalHtOperation(channel, band);
-        mib->commitBss(mib->getBssData().ssid, mib->address, band, channel, &operation);
+        if (radioOperatingWidth != Hz(0)) {
+            physicallayer::Ieee80211Channel operatingChannel(band, channel, radioOperatingWidth);
+            operation.operatingChannelWidth = std::min(radioOperatingWidth, Hz(MHz(40)));
+            operation.secondaryChannelOffset = radioOperatingWidth == MHz(20) ? 0 :
+                    operatingChannel.getCenterFrequencyForBandwidth(radioOperatingWidth, MHz(40)) > operatingChannel.getCenterFrequency() ? 1 : 3;
+        }
+        mib->commitBss(mib->getBssData().ssid, mib->address, band, channel, &operation, radioOperatingWidth);
     }
     else {
         mib->commitBss(mib->getBssData().ssid, mib->address, radioBand,
-                radioChannel, nullptr);
+                radioChannel, nullptr, radioOperatingWidth);
     }
 }
 
@@ -136,6 +143,7 @@ void Ieee80211MgmtApBase::receiveSignal(cComponent *source, simsignal_t signalID
         // Physical context is retained while down; it does not activate a BSS.
         radioBand = band;
         radioChannel = value;
+        radioOperatingWidth = channelDetails ? channelDetails->getOperatingWidth() : Hz(0);
         if (mib->hasPreparedLocalCapabilities() && isUp()) {
             prepareLocalOperation();
             mib->publishStateChange();

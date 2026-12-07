@@ -522,6 +522,8 @@ bool Hcf::isFrameEligible(const Packet *packet, bool numbered) const
     if (obsoleteActions.count(packet->getId()))
         return false;
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+    if (data && !mib->isAssociatedOperatingChannelApplied())
+        return false;
     if (!data || data->getType() != ST_DATA_WITH_QOS || !originatorBlockAckAgreementHandler)
         return true;
     auto peer = data->getReceiverAddress();
@@ -1039,8 +1041,11 @@ void Hcf::receiveSignal(cComponent *source, simsignal_t signalID, bool value, cO
         return;
     Enter_Method("rateStateChanged");
     // This cleanup prepares Compressed support. Basic agreements do not depend on HT admission state.
-    if (blockAckVariant == BlockAckVariant::BASIC || !originatorBlockAckAgreementHandler)
+    if (blockAckVariant == BlockAckVariant::BASIC || !originatorBlockAckAgreementHandler) {
+        if (mib->isBondedTuningApplied())
+            updateContention();
         return;
+    }
     std::vector<std::tuple<MacAddress, Tid, bool>> retired;
     for (const auto& entry : originatorBlockAckAgreementHandler->getAgreements()) {
         if (!isProfileAllowed(entry.first.first, true))

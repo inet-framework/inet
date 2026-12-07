@@ -12,6 +12,7 @@
 #include <algorithm>
 
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 
 namespace inet {
@@ -58,7 +59,7 @@ void Ieee80211Mib::checkStateMutation() const
 }
 
 void Ieee80211Mib::commitBss(const std::string& ssid, const MacAddress& bssid, const physicallayer::IIeee80211Band *band,
-        int channel, const Ieee80211HtOperation *operation)
+        int channel, const Ieee80211HtOperation *operation, Hz operatingWidth)
 {
     checkStateMutation();
     if (channel < -1 || channel > 255 || (operation != nullptr && (channel < 0 || operation->primaryChannel != channel)))
@@ -66,8 +67,16 @@ void Ieee80211Mib::commitBss(const std::string& ssid, const MacAddress& bssid, c
     if (operation != nullptr && band != nullptr)
         band->getStandardChannelNumber(channel);
     auto vhtOperation = Ieee80211VhtOperation();
-    if (localVhtCapabilitiesValid && band != nullptr && channel >= 0)
+    if (localVhtCapabilitiesValid && band != nullptr && channel >= 0) {
         vhtOperation.centerFrequencySegment0 = band->getStandardChannelNumber(channel);
+        auto width = operatingWidth != Hz(0) ? operatingWidth : channel == appliedChannel ? appliedOperatingWidth : Hz(0);
+        if (width != Hz(0)) {
+            physicallayer::Ieee80211Channel operatingChannel(band, channel, width);
+            auto center = operatingChannel.getCenterFrequencyForBandwidth(width, width);
+            vhtOperation.channelWidth = width;
+            vhtOperation.centerFrequencySegment0 += int((center - operatingChannel.getCenterFrequency()).get<MHz>() / 5);
+        }
+    }
     bool operationChanged = !bssActive || operationBand != band ||
             primaryChannelAvailable != (channel >= 0) || (channel >= 0 && htOperation.primaryChannel != channel) ||
             htOperationPresent != (operation != nullptr) || (operation != nullptr && !(htOperation == *operation)) ||
@@ -97,6 +106,8 @@ void Ieee80211Mib::clearBss()
     htOperationPresent = false;
     primaryChannelAvailable = false;
     localVhtOperation = Ieee80211VhtOperation();
+    associatedChannel = -1;
+    associatedOperatingWidth = Hz(0);
     operationBand = nullptr;
     bssStationData.isAssociated = false;
     bssAccessPointData.stations.clear();
@@ -172,6 +183,25 @@ int Ieee80211Mib::requirePrimaryChannel() const
     if (!primaryChannelAvailable)
         throw cRuntimeError("IEEE 802.11 primary channel is unavailable");
     return htOperation.primaryChannel;
+}
+
+void Ieee80211Mib::setAppliedOperatingChannel(int channel, Hz width)
+{
+    checkStateMutation();
+    if (appliedChannel == channel && appliedOperatingWidth == width)
+        return;
+    appliedChannel = channel;
+    appliedOperatingWidth = width;
+    if (width != Hz(0))
+        localVhtOperation.channelWidth = width;
+    rateChangePending = true;
+}
+
+void Ieee80211Mib::setAssociatedOperatingChannel(int channel, Hz width)
+{
+    checkStateMutation();
+    associatedChannel = channel;
+    associatedOperatingWidth = width;
 }
 
 const Ieee80211HtOperation& Ieee80211Mib::getHtOperation() const

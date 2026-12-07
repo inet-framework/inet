@@ -339,11 +339,17 @@ void Ieee80211MgmtSta::tryStartPassiveScanDwell()
 
 void Ieee80211MgmtSta::changeChannel(int channelNum)
 {
+    changeChannel(channelNum, Hz(0));
+}
+
+void Ieee80211MgmtSta::changeChannel(int channelNum, Hz operatingWidth)
+{
     EV << "Tuning to channel #" << channelNum << "\n";
 
     Ieee80211ConfigureRadioCommand *configureCommand = new Ieee80211ConfigureRadioCommand();
     configureCommand->setChannelNumber(channelNum);
     configureCommand->setPassiveScan(isScanning && !scanning.activeScan);
+    configureCommand->setOperatingWidth(operatingWidth);
     auto request = new Request("changeChannel", RADIO_C_CONFIGURE);
     request->setControlInfo(configureCommand);
     send(request, "macOut");
@@ -925,6 +931,31 @@ void Ieee80211MgmtSta::handleAssociationRequestFrame(Packet *packet, const Ptr<c
     dropManagementFrame(packet);
 }
 
+static bool matchesVhtChannel(const Ieee80211Channel *receivedChannel, const Ieee80211HtOperation& ht,
+        const Ieee80211VhtOperation& vht)
+{
+    if (!receivedChannel || ht.primaryChannel != receivedChannel->getChannelNumber() || vht.channelWidth > MHz(80) ||
+            vht.centerFrequencySegment1 != 0 || ht.operatingChannelWidth != std::min(vht.channelWidth, Hz(MHz(40))))
+        return false;
+    try {
+        const auto *band = receivedChannel->getBand();
+        int primary = band->getStandardChannelNumber(ht.primaryChannel);
+        Hz center = receivedChannel->getCenterFrequencyForBandwidth(vht.channelWidth, vht.channelWidth);
+        Hz primaryCenter = receivedChannel->getCenterFrequency();
+        if (vht.centerFrequencySegment0 != primary + int((center - primaryCenter).get<MHz>() / 5))
+            return false;
+        if (vht.channelWidth > MHz(20)) {
+            Hz htCenter = receivedChannel->getCenterFrequencyForBandwidth(vht.channelWidth, MHz(40));
+            if (ht.secondaryChannelOffset != (htCenter > primaryCenter ? 1 : 3))
+                return false;
+        }
+        return true;
+    }
+    catch (const cRuntimeError&) {
+        return false;
+    }
+}
+
 void Ieee80211MgmtSta::handleAssociationResponseFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header)
 {
     processAssociationResponse(packet, header, false);
@@ -1004,6 +1035,11 @@ void Ieee80211MgmtSta::processAssociationResponse(Packet *packet, const Ptr<cons
                 "successful HT association response has no received channel indication" :
                 "HT Operation primary channel does not match the received channel";
     }
+    bool bonded = mib->isBondedTuningApplied();
+    if (statusCode == SC_SUCCESSFUL && responseVhtValid && bonded &&
+            (responseHtStatus != HtAssociationResponseStatus::VALID_HT ||
+             !matchesVhtChannel(receivedChannel, responseHtOperation, responseVhtOperation)))
+        statusCode = SC_UNSUP_CAP;
     delete packet;
 
     cancelPendingAssociation();
@@ -1034,6 +1070,16 @@ void Ieee80211MgmtSta::processAssociationResponse(Packet *packet, const Ptr<cons
                 responseHtStatus == HtAssociationResponseStatus::VALID_HT ? &responseHtOperation : nullptr);
         mib->setAssociated(true);
         (ApInfo&)assocAP = (*ap);
+        if (bonded) {
+            assocAP.operatingWidth = MHz(20);
+            if (responseVhtValid)
+                assocAP.operatingWidth = responseVhtOperation.channelWidth;
+            else if (responseHtStatus == HtAssociationResponseStatus::VALID_HT &&
+                     mib->getLocalHtCapabilities().supportedChannelWidths.count(responseHtOperation.operatingChannelWidth))
+                assocAP.operatingWidth = responseHtOperation.operatingChannelWidth;
+            mib->setAssociatedOperatingChannel(assocAP.channel, assocAP.operatingWidth);
+            changeChannel(assocAP.channel, assocAP.operatingWidth);
+        }
         assocAP.supportedRates = responseBody->getSupportedRates();
         assocAP.extendedSupportedRatesPresent = responseBody->getExtendedSupportedRatesPresent();
         assocAP.extendedSupportedRates = responseBody->getExtendedSupportedRates();
@@ -1156,7 +1202,7 @@ void Ieee80211MgmtSta::handleReassociationFailure(ApInfo *ap)
         mib->removePeerCapabilities(ap->address);
         mib->publishStateChange();
         if (mib->getBssStationData().isAssociated)
-            changeChannel(assocAP.channel);
+            changeChannel(assocAP.channel, assocAP.operatingWidth);
     }
 }
 
@@ -1317,6 +1363,9 @@ bool Ieee80211MgmtSta::storeAPInfo(Packet *packet, const Ptr<const Ieee80211Mgmt
             decodeVhtOperation(body, candidate.vhtOperation) &&
             supportsBasicVhtMcsSet(mib->getLocalVhtCapabilities(), candidate.vhtOperation) &&
             supportsBasicVhtMcsSet(candidate.vhtCapabilities, candidate.vhtOperation);
+    if (candidate.vhtAdvertisementValid && mib->isBondedTuningApplied())
+        candidate.vhtAdvertisementValid = candidate.htOperationPresent &&
+                matchesVhtChannel(receivedChannel, candidate.htOperation, candidate.vhtOperation);
     candidate.vhtJoinEligible = mib == nullptr || !mib->isVhtOperationSupported() ||
             (!body->getVhtCapabilitiesPresent() && !body->getVhtOperationPresent()) ||
             candidate.vhtAdvertisementValid;
@@ -1358,6 +1407,13 @@ bool Ieee80211MgmtSta::storeAPInfo(Packet *packet, const Ptr<const Ieee80211Mgmt
     bool isBeacon = header->getType() == ST_BEACON ||
             (header->getType() != ST_PROBERESPONSE && dynamicPtrCast<const Ieee80211ProbeResponseFrame>(body) == nullptr);
     if (currentAssociatedAp && isBeacon) {
+        if (mib->isBondedTuningApplied() && assocAP.vhtAdvertisementValid && candidate.vhtAdvertisementValid &&
+                (assocAP.vhtOperation.channelWidth != candidate.vhtOperation.channelWidth ||
+                 assocAP.vhtOperation.centerFrequencySegment0 != candidate.vhtOperation.centerFrequencySegment0)) {
+            clearCurrentAssociation();
+            beaconLost();
+            return true;
+        }
         (ApInfo&)assocAP = *ap;
         EV << "Beacon is from associated AP, restarting beacon timeout timer\n";
         ASSERT(assocAP.beaconTimeoutMsg != nullptr);

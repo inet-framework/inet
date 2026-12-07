@@ -32,6 +32,9 @@
 #include "inet/networklayer/contract/IInterfaceTable.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211ControlInfo_m.h"
 #include "inet/physicallayer/wireless/ieee80211/contract/IIeee80211ReceiverCapabilities.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/contract/IIeee80211TransmitterCapabilities.h"
 
@@ -79,6 +82,7 @@ void Ieee80211Mac::initialize(int stage)
         radioModule->subscribe(IRadio::transmissionStateChangedSignal, this);
         radioModule->subscribe(IRadio::receivedSignalPartChangedSignal, this);
         radioModule->subscribe(packetSentToUpperSignal, this);
+        radioModule->subscribe(Ieee80211Radio::radioChannelChangedSignal, this);
         radio = check_and_cast<IRadio *>(radioModule);
         ds = check_and_cast<IDs *>(getSubmodule("ds"));
         rx = check_and_cast<IRx *>(getSubmodule("rx"));
@@ -391,6 +395,7 @@ void Ieee80211Mac::handleUpperCommand(cMessage *msg)
             if (newConfigureCommand->getChannelNumber() == -1 && oldConfigureCommand->getChannelNumber() != -1) {
                 newConfigureCommand->setChannelNumber(oldConfigureCommand->getChannelNumber());
                 newConfigureCommand->setPassiveScan(oldConfigureCommand->getPassiveScan());
+                newConfigureCommand->setOperatingWidth(oldConfigureCommand->getOperatingWidth());
             }
             if (std::isnan(newConfigureCommand->getBitrate().get<bps>()) && !std::isnan(oldConfigureCommand->getBitrate().get<bps>()))
                 newConfigureCommand->setBitrate(oldConfigureCommand->getBitrate());
@@ -504,6 +509,13 @@ void Ieee80211Mac::receiveSignal(cComponent *source, simsignal_t signalID, intva
     }
     else if (signalID == IRadio::receivedSignalPartChangedSignal) {
         rx->receivedSignalPartChanged(static_cast<IRadioSignal::SignalPart>(value));
+    }
+    else if (signalID == Ieee80211Radio::radioChannelChangedSignal && mib->getBssStationData().stationType == Ieee80211Mib::STATION) {
+        auto channel = dynamic_cast<const Ieee80211RadioChannelChangedDetails *>(details);
+        if (channel && channel->getOperatingWidth() != Hz(0)) {
+            mib->setAppliedOperatingChannel(value, channel->getOperatingWidth());
+            mib->publishStateChange();
+        }
     }
 }
 

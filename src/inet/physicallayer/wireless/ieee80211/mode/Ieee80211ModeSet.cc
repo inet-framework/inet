@@ -826,6 +826,9 @@ const Ieee80211ModeSet *Ieee80211ModeSet::getNegotiatedVhtModeSet()
         const auto *base = getModeSet("ac");
         std::vector<Entry> extendedEntries;
         for (const auto& entry : base->entries) {
+            if (entry.mode->getHtMcsIndex() >= 0 &&
+                    (entry.mode->isHtShortGuardInterval() || entry.mode->getDataMode()->getNumberOfSpatialStreams() != 1))
+                continue;
             int mcs = entry.mode->getVhtMcsIndex();
             if (mcs < 0 || (mcs <= 7 && !entry.mode->isVhtShortGuardInterval() &&
                     entry.mode->getDataMode()->getBandwidth() == MHz(20) &&
