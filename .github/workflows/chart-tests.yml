@@ -195,6 +195,8 @@ jobs:
         env:
           RELEVANT: ${{ steps.paths.outputs.relevant }}
           USE_MAP: ${{ steps.map.outputs.found }}
+          # the runners of the test jobs of a group of the merge queue
+          POOL: ${{ vars.MERGE_QUEUE_RUNNER == 'github' && 'github' || 'fw' }}
           OPP_REPL_COMMIT: ${{ steps.commits.outputs.opp_repl_commit }}
         run: |
           # One selection for all splits (TR-CI-SELECTION of doc/project/rule/testing.md, step 13 of
@@ -206,6 +208,10 @@ jobs:
             # the full run of a group runs in 6 splits, so that its longest job is shorter: the chart splits were the last
             # job of 5 of 22 groups (step 17 of plan/pending/ci-turnaround.md)
             all='[0, 1, 2, 3, 4, 5]' count=6
+            # on fw, a group has only 4 large runners for all its jobs, and each job has about 1.4 min of setup (3.26)
+            if [ "$POOL" = fw ]; then
+              all='[0, 1, 2]' count=3
+            fi
           fi
           if [ "$RELEVANT" != true ]; then
             # no test job runs
@@ -318,7 +324,7 @@ jobs:
     env:
       # the selection of a pull request with a map: its merge commit against the map
       SELECT: ${{ github.event_name == 'pull_request' && needs.environment.outputs.map == 'true' }}
-      # the number of splits of the run (6 for a group, else 3); a pull request starts the used splits of its selection
+      # the number of splits of the run (6 for a group on GitHub, else 3); a pull request starts the used splits of its selection
       SPLIT_COUNT: ${{ needs.environment.outputs.split_count || 3 }}
       SPLIT: ${{ matrix.split }}
       # the number of used splits of the selection, for the splits by time; empty for the split by count
