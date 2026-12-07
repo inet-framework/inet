@@ -33,6 +33,12 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase, public IIeee80211Rec
     virtual bool computeIsReceptionPossible(const IListening *listening, const ITransmission *transmission) const override;
     virtual bool computeIsReceptionPossible(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part) const override;
     virtual std::optional<PartRange> computePartRange(const ITransmission *transmission, IRadioSignal::SignalPart part) const override;
+    virtual std::pair<simtime_t, simtime_t> computeRegionInterval(const IReception *reception, IRadioSignal::SignalPart part,
+            b offset, b length, b partLength) const override;
+    using FlatReceiverBase::computeIsReceptionSuccessful;
+    virtual bool computeIsReceptionSuccessful(const IListening *listening, const IReception *reception,
+            IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir,
+            simtime_t startTime, simtime_t endTime) const override;
 
     virtual const IReceptionResult *computeReceptionResult(const IListening *listening, const IReception *reception, const IInterference *interference, const ISnir *snir, const std::vector<const IReceptionDecision *> *decisions) const override;
 

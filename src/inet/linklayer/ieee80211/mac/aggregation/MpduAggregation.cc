@@ -10,6 +10,7 @@
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -43,6 +44,7 @@ Packet *MpduAggregation::buildVhtSingleMpdu(const Packet *mpdu, const physicalla
     }
     if (remaining > B(0))
         envelope->insertAtBack(makeShared<ByteCountChunk>(remaining, 0));
+    envelope->addTag<physicallayer::Ieee80211VhtPsduReq>()->setPsduLength(B(envelope->getDataLength()));
     return envelope.release();
 }
 

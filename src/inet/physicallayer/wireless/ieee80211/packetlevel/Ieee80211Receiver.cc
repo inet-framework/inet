@@ -8,6 +8,8 @@
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211HtSignalField.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211ControlInfo_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
@@ -83,6 +85,59 @@ bool Ieee80211Receiver::computeIsReceptionPossible(const IListening *listening, 
     return ieee80211Transmission && modeSet->containsMode(ieee80211Transmission->getMode()) && getAnalogModel()->computeIsReceptionPossible(listening, reception, sensitivity);
 }
 
+static std::optional<simtime_t> getMixedSignalOffset(const IReception *reception)
+{
+    auto transmission = check_and_cast<const Ieee80211Transmission *>(reception->getTransmission());
+    if (auto ht = dynamic_cast<const Ieee80211HtMode *>(transmission->getMode())) {
+        auto preamble = ht->getPreambleMode();
+        if (preamble->getPreambleFormat() == Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED)
+            return preamble->getNonHTShortTrainingSequenceDuration() + preamble->getNonHTLongTrainingFieldDuration() +
+                    ht->getLegacySignalMode()->getDuration();
+    }
+    if (auto vht = dynamic_cast<const Ieee80211VhtMode *>(transmission->getMode())) {
+        auto preamble = vht->getPreambleMode();
+        return preamble->getNonHTShortTrainingSequenceDuration() + preamble->getNonHTLongTrainingFieldDuration() + preamble->getLSIGDuration();
+    }
+    return std::nullopt;
+}
+
+std::pair<simtime_t, simtime_t> Ieee80211Receiver::computeRegionInterval(const IReception *reception,
+        IRadioSignal::SignalPart part, b offset, b length, b partLength) const
+{
+    if (part == IRadioSignal::SIGNAL_PART_HEADER) {
+        if (auto signalOffset = getMixedSignalOffset(reception)) {
+            // IEEE Std 802.11-2024, Figures 19-1 and 21-4 place SIG before training.
+            auto start = reception->getStartTime() + *signalOffset;
+            auto duration = reception->getEndTime(part) - reception->getStartTime(part);
+            return {start + duration * (offset.get<b>() / double(partLength.get<b>())),
+                    start + duration * ((offset + length).get<b>() / double(partLength.get<b>()))};
+        }
+    }
+    return FlatReceiverBase::computeRegionInterval(reception, part, offset, length, partLength);
+}
+
+bool Ieee80211Receiver::computeIsReceptionSuccessful(const IListening *listening, const IReception *reception,
+        IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir,
+        simtime_t startTime, simtime_t endTime) const
+{
+    if (part == IRadioSignal::SIGNAL_PART_PREAMBLE || part == IRadioSignal::SIGNAL_PART_HEADER) {
+        if (auto signalOffset = getMixedSignalOffset(reception)) {
+            auto signalStart = reception->getStartTime() + *signalOffset;
+            if (part == IRadioSignal::SIGNAL_PART_PREAMBLE)
+                endTime = signalStart;
+            else {
+                auto dataStart = reception->getStartTime(IRadioSignal::SIGNAL_PART_DATA);
+                auto signalDuration = reception->getEndTime(part) - reception->getStartTime(part);
+                auto trainingStart = signalStart + signalDuration;
+                if (trainingStart < dataStart &&
+                        !FlatReceiverBase::computeIsReceptionSuccessful(listening, reception, part, interference, snir, trainingStart, dataStart))
+                    return false;
+            }
+        }
+    }
+    return FlatReceiverBase::computeIsReceptionSuccessful(listening, reception, part, interference, snir, startTime, endTime);
+}
+
 std::optional<FlatReceiverBase::PartRange> Ieee80211Receiver::computePartRange(const ITransmission *transmission, IRadioSignal::SignalPart part) const
 {
     auto packet = transmission->getPacket();
@@ -93,13 +148,16 @@ std::optional<FlatReceiverBase::PartRange> Ieee80211Receiver::computePartRange(c
         auto ht = dynamicPtrCast<const Ieee80211HtPhyHeader>(phyHeader);
         if (ht && !isIeee80211HtSignalValid(*ht, check_and_cast<const Ieee80211Transmission *>(transmission)->getMode()))
             return std::nullopt;
+        if (dynamicPtrCast<const Ieee80211VhtPhyHeader>(phyHeader) && !phyHeader->isCorrect())
+            return std::nullopt;
         range.offset = b(0);
         range.length = phyHeader->getChunkLength();
     }
     else if (part == IRadioSignal::SIGNAL_PART_DATA) {
         // the PSDU follows the PHY header; the regions of the PSDU share the tail and pad bits after it
         range.offset = phyHeader->getChunkLength();
-        range.length = B(phyHeader->getLengthField());
+        auto vhtPsdu = packet->findTag<Ieee80211VhtPsduReq>();
+        range.length = vhtPsdu ? vhtPsdu->getPsduLength() : B(phyHeader->getLengthField());
         if (range.offset + range.length > packet->getTotalLength())
             return std::nullopt;
     }
@@ -127,6 +185,18 @@ const IReceptionResult *Ieee80211Receiver::computeReceptionResult(const IListeni
             if (!indication->getContentComplete())
                 packet->setBitError(true);
         }
+    }
+    else if (auto framed = transmission->getPacket()->findTag<Ieee80211VhtPsduReq>()) {
+        auto radio = reception->getReceiverRadio();
+        bool decoded = radio->getMedium()->getReceptionDecision(radio, listening, transmission,
+                IRadioSignal::SIGNAL_PART_HEADER)->isReceptionSuccessful();
+        auto indication = packet->addTag<Ieee80211AmpduInd>();
+        indication->setHeaderSuccessful(decoded);
+        indication->setAggregation(decoded);
+        indication->setContentComplete(decoded && framed->getPsduLength() > B(0) &&
+                phyHeader->getChunkLength() + framed->getPsduLength() == packet->getDataLength());
+        if (!indication->getContentComplete())
+            packet->setBitError(true);
     }
     packet->addTagIfAbsent<Ieee80211ModeInd>()->setMode(transmission->getMode());
     packet->addTagIfAbsent<Ieee80211ChannelInd>()->setChannel(transmission->getChannel());

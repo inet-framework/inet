@@ -24,6 +24,12 @@ class Ieee80211AmpduInd extends TagBase
     bool contentComplete = false;
 }
 
+// Requests the VHT PSDU representation used by the aggregate or single-MPDU path.
+class Ieee80211VhtPsduReq extends TagBase
+{
+    B psduLength;
+}
+
 //
 // This is an abstract base class that should not be directly added as a tag.
 //

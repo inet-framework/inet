@@ -102,6 +102,8 @@ const IIeee80211Mode *QosRateSelection::computeResponseAckFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, dataOrMgmtHeader);
     ASSERT(modeSet->containsMode(mode));
+    if (mode->getVhtMcsIndex() >= 0 && par("vhtSingleMpdu").boolValue())
+        return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseAckFrameMode) {
         if (modeSet->getIsMandatory(mode))
@@ -154,13 +156,13 @@ const IIeee80211Mode *QosRateSelection::computeResponseBlockAckFrameMode(Packet 
         throw cRuntimeError("Unknown BlockAckReq frame type");
 }
 
-const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(const IIeee80211Mode *received)
+const IIeee80211Mode *QosRateSelection::computePrimaryNonHtResponseMode(const IIeee80211Mode *received) const
 {
     auto referenceRate = received->getNonHtReferenceRate();
     auto receivedClass = received->getModulationClass();
     bool highThroughput = receivedClass == IIeee80211Mode::ModulationClass::HT || receivedClass == IIeee80211Mode::ModulationClass::VHT;
     if (!std::isfinite(referenceRate.get()))
-        throw cRuntimeError("Compressed Block Ack has no non-HT reference rate for the BAR mode");
+        throw cRuntimeError("No non-HT reference rate for the eliciting mode");
     const Ieee80211RateSet *basic = mib ? &mib->getBssRateSet().basic : nullptr;
     auto matchesClass = [received, receivedClass, highThroughput](const IIeee80211Mode *candidate) {
         auto modulation = candidate->getModulationClass();
@@ -184,14 +186,22 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(co
             break;
     }
     if (!primary)
-        throw cRuntimeError("Compressed Block Ack has no legal non-HT response mode");
+        throw cRuntimeError("No legal primary non-HT response mode");
+    return primary;
+}
+
+const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(const IIeee80211Mode *received)
+{
+    auto primary = computePrimaryNonHtResponseMode(received);
     if (!responseBlockAckFrameMode || responseBlockAckFrameMode == primary)
         return primary;
     auto alternate = responseBlockAckFrameMode;
     auto rate = alternate->getDataMode()->getNetBitrate();
+    const Ieee80211RateSet *basic = mib ? &mib->getBssRateSet().basic : nullptr;
     bool basicOrMandatory = (basic && basic->known && basic->legacyRates.count(rate)) || modeSet->getIsMandatory(alternate);
     // IEEE Std 802.11-2024, 10.6.6.5.4: an alternate preserves modulation and actual response duration.
-    if (!matchesClass(alternate) || alternate->getModulationClass() != primary->getModulationClass() || !basicOrMandatory ||
+    if (alternate->getModulationClass() != primary->getModulationClass() ||
+        alternate->getLegacyPreambleType() != primary->getLegacyPreambleType() || !basicOrMandatory ||
         alternate->getDuration(LENGTH_COMPRESSED_BLOCKACK) != primary->getDuration(LENGTH_COMPRESSED_BLOCKACK))
         throw cRuntimeError("responseBlockAckFrameBitrate is not a legal alternate Compressed Block Ack response rate");
     return alternate;

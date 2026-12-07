@@ -8,6 +8,7 @@
 
 
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
 
 #include <algorithm>
 
@@ -322,6 +323,33 @@ void Ieee80211Mac::handleUpperPacket(Packet *packet)
 void Ieee80211Mac::handleLowerPacket(Packet *packet)
 {
     auto aggregate = packet->findTag<Ieee80211AmpduInd>();
+    auto receptionMode = packet->findTag<Ieee80211ModeInd>();
+    if (aggregate && aggregate->getHeaderSuccessful() && aggregate->getContentComplete() &&
+            aggregate->getAggregation() && receptionMode && receptionMode->getMode()->getVhtMcsIndex() >= 0 &&
+            packet->getDataLength() >= B(4)) {
+        int flags = Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE |
+                Chunk::PF_ALLOW_IMPROPERLY_REPRESENTED | Chunk::PF_ALLOW_REINTERPRETATION;
+        auto first = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4), flags);
+        if (first->getEofTag()) {
+            std::unique_ptr<Packet> mpdu;
+            bool complete = MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
+                    [](const auto&, B, bool) {},
+                    [&](const Ptr<const Chunk>& content, B offset) {
+                        mpdu = std::make_unique<Packet>(packet->getName(), content);
+                        mpdu->copyTags(*packet);
+                        mpdu->copyRegionTags(*packet, packet->getFrontOffset() + offset, B(0), content->getChunkLength());
+                        mpdu->removeTagIfPresent<Ieee80211AmpduInd>();
+                    }, true);
+            if (complete && mpdu && !mpdu->hasBitError() && !packet->cPacket::hasBitError()) {
+                delete packet;
+                packet = mpdu.release();
+                take(packet);
+                aggregate = nullptr;
+            }
+            else
+                packet->setBitError(true);
+        }
+    }
     if (aggregate && !packet->cPacket::hasBitError() && aggregate->getHeaderSuccessful() && aggregate->getContentComplete() && aggregate->getAggregation()) {
         auto reception = rx->lowerAggregateReceived(packet);
         take(packet);

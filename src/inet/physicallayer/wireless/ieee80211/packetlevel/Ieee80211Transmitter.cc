@@ -144,7 +144,9 @@ const ITransmission *Ieee80211Transmitter::createTransmission(const IRadio *tran
     Hz transmissionBandwidth = transmissionMode->getDataMode()->getBandwidth();
     if (transmissionMode->getDataMode()->getNumberOfSpatialStreams() > transmitter->getAntenna()->getNumAntennas())
         throw cRuntimeError("Number of spatial streams is higher than the number of antennas");
-    const simtime_t duration = transmissionMode->getDuration(B(phyHeader->getLengthField()));
+    auto vhtPsdu = packet->findTag<Ieee80211VhtPsduReq>();
+    B psduLength = vhtPsdu ? vhtPsdu->getPsduLength() : B(phyHeader->getLengthField());
+    const simtime_t duration = transmissionMode->getDuration(psduLength);
     const simtime_t endTime = startTime + duration;
     IMobility *mobility = transmitter->getAntenna()->getMobility();
     const Coord& startPosition = mobility->getCurrentPosition();
