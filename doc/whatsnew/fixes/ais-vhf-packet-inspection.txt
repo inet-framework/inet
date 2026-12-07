@@ -1,0 +1,3 @@
+Decoded AIS VHF packet inspection
+
+Qtenv shows the AIS message type and MMSI for a valid VHF burst. Expand its dissected data to inspect the decoded report fields and the original frame bits.

@@ -3,6 +3,10 @@
 import inet.common.INETDefs;
 import inet.common.packet.chunk.Chunk;
 
+cplusplus {{
+#include "inet/linklayer/ais/AisVhfFrame.h"
+}}
+
 namespace inet::ais;
 
 struct AisAssignedSlots
@@ -25,6 +29,13 @@ class AisMessage extends FieldsChunk
     uint32_t messageId;
     uint32_t repeatIndicator;
     uint32_t mmsi;
+}
+
+class AisVhfFrame extends BitsChunk
+{
+    @existingClass;
+    @descriptor(readonly);
+    ChunkTemporarySharedPtr *decodedMessage @packetData @label("decoded AIS message");
 }
 
 class AisClassAPositionReport extends AisMessage

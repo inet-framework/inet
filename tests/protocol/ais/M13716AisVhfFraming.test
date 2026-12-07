@@ -1,10 +1,12 @@
 %description:
-Check the frame codec against independent NRZI vectors, including a framing-valid wrong FCS.
+Check the frame codec and packet dissection against independent NRZI vectors, including a framing-valid wrong FCS.
 
 %extraargs: --cmdenv-event-banners=false
 
 %includes:
+#include "inet/common/ProtocolTag_m.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/packet/printer/PacketPrinter.h"
 #include "inet/linklayer/ais/AisFrameCodec.h"
 
 %global:
@@ -26,10 +28,37 @@ Packet input("Independent frame", levels(correct));
 const auto payload = decodeAisFrame(input);
 ASSERT(payload && payload->getMmsi() == 123456789);
 ASSERT(encodeAisFrame(payload)->getBits() == levels(correct)->getBits());
+PacketPrinter printer;
+input.addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+ASSERT(printer.printPacketToString(&input, "%t|%i") == "Message 1|MMSI 123456789");
+std::ostringstream encodedLength;
+encodedLength << input.getDataLength();
+ASSERT(printer.printPacketToString(&input, "%l") == encodedLength.str());
+const auto packetDescriptor = input.getDescriptor();
+const auto dissectionField = packetDescriptor->findField("dissection");
+ASSERT(dissectionField >= 0);
+const auto dissectionPointer = packetDescriptor->getFieldStructValuePointer(toAnyPtr(&input), dissectionField, 0);
+std::unique_ptr<const ChunkTemporarySharedPtr> dissection(fromAnyPtr<ChunkTemporarySharedPtr>(dissectionPointer));
+const auto descriptor = dissection->getDescriptor();
+const auto messageField = descriptor->findField("decodedMessage");
+ASSERT(messageField >= 0);
+const auto messagePointer = descriptor->getFieldStructValuePointer(toAnyPtr(const_cast<ChunkTemporarySharedPtr *>(dissection.get())), messageField, 0);
+std::unique_ptr<const ChunkTemporarySharedPtr> messageView(fromAnyPtr<ChunkTemporarySharedPtr>(messagePointer));
+const auto positionReport = dynamicPtrCast<const AisClassAPositionReport>(messageView->getObject());
+ASSERT(positionReport && positionReport->getMmsi() == 123456789);
+ASSERT(dissection->getObject()->getChunkLength() == input.getDataLength());
+MemoryOutputStream dissectionStream;
+Chunk::serialize(dissectionStream, dissection->getObject());
+std::vector<bool> dissectedBits;
+dissectionStream.copyData(dissectedBits);
+ASSERT(dissectedBits == levels(correct)->getBits());
 Packet corrupted("Wrong FCS", levels(badFcs));
 ASSERT(!decodeAisFrame(corrupted));
+corrupted.addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+ASSERT(printer.printPacketToString(&corrupted, "%i") == "Invalid AIS VHF frame");
 input.setBitError(true);
 ASSERT(!decodeAisFrame(input));
+ASSERT(printer.printPacketToString(&input, "%i") == "Invalid AIS VHF frame");
 ASSERT(!fitsAisSlots(b(256), 1, false));
 EV << "AIS framing vectors passed\n";
 

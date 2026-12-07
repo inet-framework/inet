@@ -3,12 +3,23 @@
 #include "inet/linklayer/ais/AisFrameCodec.h"
 
 #include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/packet/serializer/BitsChunkSerializer.h"
+#include "inet/common/packet/serializer/ChunkSerializerRegistry.h"
 
 namespace inet::ais {
 
 const Protocol aisFrameProtocol("aisFrame", "AIS VHF frame");
 
 namespace {
+
+class AisVhfFrameSerializer : public BitsChunkSerializer
+{
+  public:
+    virtual const Ptr<Chunk> deserialize(MemoryInputStream& stream, const std::type_info& typeInfo) const override
+    {
+        return makeShared<AisVhfFrame>(*staticPtrCast<BitsChunk>(BitsChunkSerializer::deserialize(stream, typeid(BitsChunk))));
+    }
+};
 
 // M.1371-6 A2-3.2.2.6. Reflected HDLC polynomial with an all-ones initial value.
 uint16_t computeFcs(const std::vector<uint8_t>& bytes, size_t count)
@@ -37,6 +48,18 @@ bool validFlag(const std::vector<bool>& bits, size_t offset)
 }
 
 } // namespace
+
+Register_Class(AisVhfFrame);
+Register_Serializer(AisVhfFrame, AisVhfFrameSerializer);
+
+const ChunkTemporarySharedPtr *AisVhfFrame::getDecodedMessage() const
+{
+    if (!isComplete() || !isCorrect() || !isProperlyRepresented())
+        return nullptr;
+    const Packet frame("AIS VHF frame", makeShared<BitsChunk>(getBits()));
+    const auto message = decodeAisFrame(frame);
+    return message ? new ChunkTemporarySharedPtr(message) : nullptr;
+}
 
 Ptr<BitsChunk> encodeAisFrame(const Ptr<const AisMessage>& message)
 {
