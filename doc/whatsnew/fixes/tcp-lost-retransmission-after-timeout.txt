@@ -1,0 +1,3 @@
+In the recovery of a timeout, a segment marked lost again goes first, and with RACK it starts a fast recovery
+
+After a retransmission timeout during a SACK loss recovery, TCP blocked a new recovery until the data of the timeout was acknowledged, also with RACK, and the go-back sent from the next new sequence number, so a retransmission of the go-back that RACK found lost again waited for the next timeout. Now, with RACK, a lost retransmission or a loss that the reordering timer marks starts a fast recovery with a reduction of the window, as Linux does (RFC 8985 excludes the block of RFC 6675 there); with DupThresh the block stays. In the recovery of a timeout, the segments marked lost again are sent before the go-back goes on.

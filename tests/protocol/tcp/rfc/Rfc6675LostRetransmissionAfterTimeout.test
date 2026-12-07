@@ -1,0 +1,112 @@
+%description:
+
+RFC 6675 section 5.1, RFC 8985 sections 9.2 and 9.3 and Linux tcp_process_loss() -- in the recovery
+of a timeout, a retransmission that RACK finds lost again is sent again at once, and starts a fast
+recovery.
+
+RFC 6675 section 5.1 blocks a new recovery after a timeout during a loss recovery until the
+RecoveryPoint of the timeout, and adds: "a TCP sender SHOULD use this SACK information when
+determining what data should be sent in each segment following an RTO". With RACK, RFC 8985 section
+9.2 says that RFC 6675 "MUST NOT be used with RACK-TLP"; RFC 5681 section 4.3 takes "the loss of a
+retransmission" as a second indication of congestion, and RFC 8985 section 9.3 asks for an
+additional congestion response to it. Linux leaves its state Loss for Recovery when RACK finds a
+lost retransmission (tcp_fastretrans_alert(): FLAG_LOST_RETRANS) or when the reordering timer marks
+a loss (tcp_rack_reo_timeout()), and in Loss it sends the segments marked lost from the head
+(tcp_process_loss(): REXMIT_LOST). INET kept the block with RACK too, and its go-back sent from
+snd_nxt, so a retransmission of the go-back that RACK marked lost waited for the next timeout
+(BD-84 of the defect list).
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window
+of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B
+acknowledges each segment at once. The relay removes the second segment once; when its
+retransmission starts the fast recovery, at 0.220528 s, the relay removes each data segment of host
+A for 0.5 s, so the timeout comes at 1.22018208 s, during the fast recovery. The go-back sends the
+segment at 10000 again at 1.24036416 s, and the relay removes it; the reordering timer of RACK marks
+that retransmission lost at 1.26567896 s.
+
+Observation: no second timeout comes, and the segment at 10000 leaves again within 50 ms of its
+lost retransmission, at the mark: a fast recovery starts. The last step requires that all 40000
+bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675LostRetransmissionAfterTimeout")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 10000 && ipv4.totalLengthField > 100B").nth(2).drop()
+                       .describe("the segment at 10000, the second time: its retransmission of the go-back"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .nth(2)
+                  .describe("the retransmission of the second segment: the fast recovery starts")
+                  .within(1.0))
+        .meanwhile(tap("tap").from("host1").filterPacket("ipv4.totalLengthField > 100B").drop().within(0.5)
+                       .describe("each data segment of host A for 0.5 s"))
+        .once(on("host1.tcp").signal("numRtos").first()
+                  .describe("the retransmission timeout, during the fast recovery")
+                  .within(2.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the retransmission of the segment at 10000 in the go-back")
+                  .within(0.1))
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a second retransmission timeout")
+                             .within(0.5)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the segment at 10000 again: RACK marks the lost retransmission, and a fast recovery starts")
+                  .within(0.05))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 40000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6675LostRetransmissionAfterTimeout compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 40000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675LostRetransmissionAfterTimeout: PASS
