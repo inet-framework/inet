@@ -2,6 +2,7 @@
 
 import math
 from fractions import Fraction
+from typing import NamedTuple
 
 from measurements import associate
 
@@ -11,8 +12,15 @@ def valid_position(delivery):
             and delivery.longitude is not None and -108000000 <= delivery.longitude <= 108000000)
 
 
-def age_integral(observations, start, end):
-    """Return doubled age integral and defined duration, both in integer tick units.
+class AgeMetrics(NamedTuple):
+    mean: Fraction | None
+    coverage: Fraction | None
+    peak: int | None
+    freshness: Fraction | None
+
+
+def _age_intervals(observations, start, end):
+    """Yield the starting age and duration of each defined interval in ticks.
 
     An observation is (reception_tick, generation_tick). Pre-window delivery
     history initializes the age when available.
@@ -21,7 +29,6 @@ def age_integral(observations, start, end):
         raise ValueError('age window must be positive')
     newest = None
     current = start
-    integral_twice = defined = 0
     for received, generated in sorted(observations):
         if received < generated:
             raise ValueError('reception precedes generation')
@@ -30,28 +37,46 @@ def age_integral(observations, start, end):
         if newest is not None and generated <= newest:
             continue
         boundary = max(start, received)
-        if newest is not None:
-            duration = boundary - current
-            defined += duration
-            integral_twice += 2 * (current - newest) * duration + duration**2
+        if newest is not None and boundary > current:
+            yield current - newest, boundary - current
         current, newest = boundary, generated
     if newest is not None:
-        duration = end - current
-        integral_twice += 2 * (current - newest) * duration + duration**2
-        defined += duration
-    return integral_twice, defined
+        yield current - newest, end - current
+
+
+def age_integral(observations, start, end):
+    """Return doubled age integral and defined duration in integer tick units."""
+    intervals = list(_age_intervals(observations, start, end))
+    return (sum(2 * age * duration + duration**2 for age, duration in intervals),
+            sum(duration for _, duration in intervals))
+
+
+def aggregate_age_metrics(observations_by_pair, start, end, threshold=None):
+    """Reduce age over eligible pair-time, counting undefined time as non-fresh."""
+    if end <= start or (threshold is not None and threshold < 0):
+        raise ValueError('age window must be positive and threshold nonnegative')
+    integral_twice = defined = possible = fresh = 0
+    peak = None
+    for observations in observations_by_pair:
+        possible += end - start
+        for age, duration in _age_intervals(observations, start, end):
+            integral_twice += 2 * age * duration + duration**2
+            defined += duration
+            peak = age + duration if peak is None else max(peak, age + duration)
+            if threshold is not None:
+                fresh += max(0, min(duration, threshold - age))
+    return AgeMetrics(Fraction(integral_twice, 2 * defined) if defined else None,
+                      Fraction(defined, possible) if possible else None,
+                      peak,
+                      Fraction(fresh, possible) if possible and threshold is not None else None)
 
 
 def aggregate_aoi(observations_by_pair, start, end):
-    totals = [age_integral(observations, start, end) for observations in observations_by_pair]
-    integral_twice = sum(integral for integral, _ in totals)
-    defined = sum(duration for _, duration in totals)
-    possible = (end - start) * len(totals)
-    return (Fraction(integral_twice, 2 * defined) if defined else None,
-            Fraction(defined, possible) if possible else None)
+    metrics = aggregate_age_metrics(observations_by_pair, start, end)
+    return metrics.mean, metrics.coverage
 
 
-def delivered_aoi(run, receiver, sources, start, end):
+def delivered_age_metrics(run, receiver, sources, start, end, threshold=None):
     if not run.start <= start < end <= run.end:
         raise ValueError('age window falls outside complete recording')
     transmissions, deliveries = associate(run)
@@ -60,7 +85,26 @@ def delivered_aoi(run, receiver, sources, start, end):
         tx, _ = transmissions[run_id, transmission]
         if station == receiver and tx.station in by_source and valid_position(delivery):
             by_source[tx.station].append((delivery.time, tx.start))
-    return aggregate_aoi(by_source.values(), start, end)
+    return aggregate_age_metrics(by_source.values(), start, end, threshold)
+
+
+def delivered_aoi(run, receiver, sources, start, end):
+    metrics = delivered_age_metrics(run, receiver, sources, start, end)
+    return metrics.mean, metrics.coverage
+
+
+def sampled_freshness(samples, threshold):
+    """Return reception-age freshness and tracker awareness over eligible samples."""
+    if threshold < 0:
+        raise ValueError('freshness threshold must be nonnegative')
+    count = fresh = aware = 0
+    for sample in samples:
+        count += 1
+        if sample.latitude is not None:
+            fresh += sample.age is not None and sample.age <= threshold
+            aware += sample.status == 1  # AisVesselTracker::Freshness::FRESH
+    return (Fraction(fresh, count) if count else None,
+            Fraction(aware, count) if count else None)
 
 
 def position_availability(receptions, start, end, expiry):

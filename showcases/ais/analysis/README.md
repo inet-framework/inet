@@ -39,3 +39,15 @@ uses the lowest scheduling priority and queries the tracker's existing
 retained data. Analysis takes ground truth separately from a configured
 trajectory and measures errors where the corresponding estimate is
 available.
+
+Both showcase analysis commands accept `--freshness-threshold` in seconds,
+with a default of 30 seconds. Observer freshness is the fraction of selected
+tracker samples with a usable position and a reception age at or below the
+threshold. Tracker awareness uses the tracker's own fresh status and the
+same selected source population. The traffic-density report identifies that
+population so a sample of one vessel is visible as such.
+
+True-information freshness is the fraction of eligible source–receiver time
+at or below the threshold. Undefined age contributes to eligible time and
+never to fresh time. Mean and peak AoI use defined time; the peak includes
+the limiting age immediately before an update or the end of the window.

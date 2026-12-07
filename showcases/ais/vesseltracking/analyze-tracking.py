@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'analysis'))
 from measurements import read_run
-from tracking import summarize_samples
+from tracking import sampled_freshness, summarize_samples
 
 
 def interpolate(waypoints, seconds):
@@ -42,7 +42,10 @@ def main():
     parser.add_argument('trajectory', type=Path, help='Timestamped navigation CSV')
     parser.add_argument('--vessel', default='ship[0]', help='Name of the vessel using this trajectory')
     parser.add_argument('--warmup', type=int, default=60, help='Warm-up in seconds')
+    parser.add_argument('--freshness-threshold', type=int, default=30, help='Reception age threshold in seconds')
     args = parser.parse_args()
+    if args.freshness_threshold < 0:
+        parser.error('freshness threshold must be nonnegative')
     run = read_run(args.observations)
     with args.trajectory.open(newline='') as stream:
         waypoints = [(float(row['time']), float(row['latitude']), float(row['longitude']))
@@ -57,6 +60,7 @@ def main():
         if not samples:
             continue
         summary = summarize_samples(samples, lambda _, tick: interpolate(waypoints, tick * to_seconds))
+        summary['observer_freshness'], _ = sampled_freshness(samples, args.freshness_threshold * 10 ** -run.scale)
         print(f'{run.id}, {receiver.path} observing {source.path}')
         for key, value in summary.items():
             print(f'  {key}: {value if value is None or isinstance(value, int) else float(value)}')

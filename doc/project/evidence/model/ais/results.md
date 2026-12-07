@@ -295,3 +295,69 @@ opp_run_module_tests -m debug -f '(Ais(MeasurementObserver|RfOccupancy|SlotObser
 opp_run_unit_tests -m debug -f '(LossyTwoRayInterference_1|SphericalEarthDiffractionPathLoss_1|ScalarNoiseMaxMin_1)\.test$'
 python3 -m unittest discover -s showcases/ais/analysis -v
 ```
+
+## Maritime validation follow-up
+
+Four debug module tests passed, including
+[AisTrackingObservation_1](../../../../../tests/module/AisTrackingObservation_1.test).
+The production observer sampled after decoded reports injected at 2 s and
+6 s, recorded the stale and expired transitions at 4 s and 5 s, and
+distinguished fresh position from available prediction. All ten offline
+analysis tests passed. In a release `ReliableTracking` control, enabling
+one-second sampling added 360 tracker rows and preserved every other
+record, including 79 RF starts, 29 decoded deliveries, and 79 arrivals.
+
+With a 30 s threshold, the existing `LowLoadFreshness` shore recording
+had 81.13% true-information freshness over `[60,479)` across all eligible
+transmitters. Its one selected tracking source was fresh in 84.01% of
+samples. An 80 s `LowLoadResearch` smoke run at seed set 4 sampled all 101
+vessels. The configured research window is 600 s of warm-up, 1,800 s of
+measurement, and 1 s of outcome drain. The long replications were not run.
+
+`LowLoadFingerprint`, run 0, passed all three debug fingerprint comparisons
+at 120 s. The test added three new entries for `tplx`, `~tND`, and `~tNl`.
+All 4,185 existing fingerprint entries retained their values.
+
+Four release `LowLoad` runs used seed set 0, 480 simulated seconds,
+the same logical CPU, and alternating pair order. The minimal runs
+kept the scalar and vector settings and disabled the CSV observer.
+All 306 RF start, admission and delivery counts and all 1,928 vector
+time–value series matched. The CSV added 2,025,584 bytes per detailed run.
+
+| Pair | Recording | Wall time (s) | User + system CPU (s) | Peak RSS (KiB) | Result files (bytes) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Minimal | 34.32 | 34.19 | 201708 | 24414077 |
+| 1 | Detailed | 30.55 | 30.31 | 201684 | 26440278 |
+| 2 | Detailed | 28.93 | 28.81 | 199456 | 26440278 |
+| 2 | Minimal | 33.61 | 33.60 | 201588 | 24414077 |
+
+Detailed wall times were lower in this sample. The four timings quantify
+observed resource use. Recorder-specific CPU cost remains unresolved.
+
+After adding the fleet-size iteration, `HighLoad` run 0 matched all 6,596
+recorded rows from the earlier 501-vessel run through the 80 s control cutoff.
+Run 1 used seed set 0, with 750 Class A vessels and one Class B SO vessel.
+The 900 s wall limit stopped the 720 s workload at 216.051 simulated
+seconds. The highest sampled RSS was 620.457 MiB. Its partial observation
+file has no completion marker and supplies no full-window estimate.
+
+The broader campaigns on the published implementation were stopped after
+fingerprint and statistical cases encountered disabled VoIP and lwIP
+modules, the chart run encountered a disabled Z3 module, and the workspace
+filesystem ran low on space. The pinned statistical repository lacked
+stored results for five AIS examples. Those cases and the incomplete
+campaigns provide no passing project-wide verdict.
+
+An isolated release build with the optional features enabled completed
+the VoIP, lwIP and Z3 startup probes. Against statistical reference
+`97690fa6464c9db13af033020d64a48d2ef8aa61`, the three VoIP and three lwIP
+statistical comparisons that had failed to initialize all passed.
+Both SAT showcase charts passed at media reference
+`011b84ec1030adb77da7ae190525d47f6290e671` after the Eager and SAT simulations
+completed at 0.2 s each.
+The optional-feature debug build passed the 17 VoIP and lwIP fingerprint
+cases that previously failed to initialize. `LowLoadFingerprint` and
+`AisTrackingObservation_1` also passed on that build.
+
+Follow-up logs and result files are in
+`/opt/workspace-opt/inet-ais-comparison.9hVGyU/evidence`.

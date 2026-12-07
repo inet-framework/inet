@@ -1,0 +1,132 @@
+%description:
+Sample the actual shore tracker after decoded reports at the same simulation
+time. Verify recorded ages, positions, prediction expiry and recovery.
+
+%postrun-command: python3 check.py
+
+%file: check.py
+
+from pathlib import Path
+import math
+import sys
+
+sys.path.insert(0, str(Path.cwd().parents[3] / "showcases/ais/analysis"))
+from measurements import read_run
+
+run = read_run("events.csv")
+ticks = 10 ** -run.scale
+stations = {station.path.rsplit('.', 1)[-1]: station for station in run.records['STATION']}
+samples = run.records['TRACK']
+assert all(sample.receiver == stations['shore'].station and sample.source == stations['ship[0]'].station
+           for sample in samples)
+assert [sample.time for sample in samples if sample.time < run.end] == [t * ticks for t in range(7)]
+samples = {sample.time: sample for sample in samples}
+expected = {
+    # time: (status, reception age, observed longitude, prediction available)
+    0: (0, None, None, False),
+    1: (0, None, None, False),
+    2: (1, 0, 0.01, True),
+    3: (1, 1, 0.01, True),
+    4: (2, 2, 0.01, False),
+    5: (3, 3, None, False),
+    6: (1, 0, 0.02, False),
+}
+for second, (status, age, longitude, prediction_available) in expected.items():
+    sample = samples[second * ticks]
+    assert sample.status == status, sample
+    assert sample.age == (None if age is None else age * ticks), sample
+    assert sample.latitude == (None if longitude is None else 0), sample
+    assert sample.longitude == longitude, sample
+    assert (sample.prediction_latitude is not None) == prediction_available, sample
+    assert (sample.prediction_longitude is not None) == prediction_available, sample
+assert math.isclose(samples[2 * ticks].prediction_longitude, 0.01, abs_tol=1e-12)
+assert samples[3 * ticks].prediction_longitude > 0.01
+
+%file: test.cc
+
+#include "inet/common/packet/Packet.h"
+#include "inet/linklayer/ais/AisMessage_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class TrackingObservationDriver : public cSimpleModule
+{
+    cMessage *step = nullptr;
+
+    void initialize() override
+    {
+        step = new cMessage("decoded position");
+        scheduleAt(2, step);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto network = getParentModule();
+        const bool first = simTime() == SimTime(2);
+        auto report = makeShared<AisClassAPositionReport>();
+        report->setMmsi(network->getSubmodule("ship", 0)->par("mmsi").intValue());
+        report->setLatitude(0);
+        report->setLongitude(first ? 6000 : 12000);
+        report->setSpeedOverGround(first ? 100 : 1023);
+        report->setCourseOverGround(900);
+        auto packet = new Packet("decoded position", report);
+        packet->addTag<SignalBandInd>()->setCenterFrequency(Hz(161975000));
+        auto time = packet->addTag<SignalTimeInd>();
+        time->setStartTime(simTime());
+        time->setEndTime(simTime());
+        auto receiveGate = network->getSubmodule("shore")->getSubmodule("reporting")->gate("receiveIn");
+        // Supply deterministic decoded reports at the reporting boundary.
+        if (first)
+            receiveGate->getPreviousGate()->disconnect();
+        sendDirect(packet, receiveGate);
+        if (first)
+            scheduleAt(6, message);
+    }
+
+  public:
+    ~TrackingObservationDriver() override { cancelAndDelete(step); }
+};
+
+Define_Module(TrackingObservationDriver);
+
+%file: test.ned
+
+import inet.showcases.ais.trafficdensity.AisTrafficDensity;
+
+simple TrackingObservationDriver
+{
+    parameters:
+        @class(::TrackingObservationDriver);
+}
+
+network TrackingObservationFixture extends AisTrafficDensity
+{
+    submodules:
+        driver: TrackingObservationDriver;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TrackingObservationFixture
+sim-time-limit = 7s
+*.fleetSize = 1
+*.detailed = true
+*.geographicCoordinateSystem.sceneLatitude = 52deg
+*.geographicCoordinateSystem.sceneLongitude = 4.5deg
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.enableTracker = true
+*.shore.tracker.staleAfter = 2s
+*.shore.tracker.expireAfter = 3s
+*.shore.tracker.predictionMode = "constantVelocity"
+*.shore.tracker.predictionHorizon = 1s
+*.measurement.receivers = "shore"
+*.measurement.trackingSources = "ship[0]"
+*.measurement.trackerSampleInterval = 1s
+*.measurement.outputFile = "events.csv"
