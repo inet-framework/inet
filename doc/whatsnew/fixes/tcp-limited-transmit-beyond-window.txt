@@ -1,0 +1,3 @@
+Only the data beyond the window counts as Limited Transmit
+
+RFC 5681 leaves the data of Limited Transmit out of the FlightSize from which a fast retransmit sets the slow start threshold; that data is the data that a duplicate acknowledgment lets go beyond the congestion window. The SACK recovery counted all the new data that its Limited Transmit step sent, also the data that the window itself allowed, so the threshold of the next recovery fell below half of the data in flight. Now only the data beyond the window counts, with both loss detection modes. Simulations with SACK connections in which a duplicate acknowledgment finds room in the window change.

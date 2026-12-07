@@ -239,6 +239,14 @@ void Rfc6675Recovery::limitedTransmitByPipe()
     //       update HighData to reflect this transmission, then return
     //       to (3.2).
     //"
+    // RFC 5681 section 3.2 leaves out of FlightSize the "additional data sent in limited
+    // transmit", the data beyond the congestion window (RFC 3042 section 2: up to cwnd plus
+    // 2*SMSS). So of the data that this step sends, only the bytes beyond what the window
+    // itself allows (cwnd less the bytes in flight of the sending by the window) count as
+    // Limited Transmit; RFC 6675 step (4.2) refers to that rule (BD-74, reading (b)).
+    uint32_t bytesInFlight = conn->getTcpAlgorithm()->getBytesInFlight();
+    uint32_t windowBytes = state->snd_cwnd > bytesInFlight ? state->snd_cwnd - bytesInFlight : 0;
+    uint32_t newBytes = 0;
     while (state->limited_transmit_enabled
            && (int32_t)state->snd_cwnd - (int32_t)state->pipe >= (int32_t)state->snd_mss) {
         // Limited Transmit (RFC 3042, RFC 6675 step 3.3) sends only previously
@@ -254,12 +262,14 @@ void Rfc6675Recovery::limitedTransmitByPipe()
             if (sentBytes == 0) // no data left after the forward of snd_nxt
                 break;
             state->pipe += sentBytes;
-            state->limitedTransmitBytes += state->snd_max - oldSndMax;
+            newBytes += state->snd_max - oldSndMax;
             conn->emit(unackedSignal, state->snd_max - state->snd_una);
         }
         else
             break;
     }
+    if (newBytes > windowBytes)
+        state->limitedTransmitBytes += newBytes - windowBytes;
 }
 
 void Rfc6675Recovery::step4()
