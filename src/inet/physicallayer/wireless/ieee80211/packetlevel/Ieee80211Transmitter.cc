@@ -120,7 +120,7 @@ bool Ieee80211Transmitter::isHtChannelWidthSupported(Hz channelWidth) const
     // The packet-level PHY currently represents only the primary channel.
     // Until a primary/secondary compound channel determines the analog-model
     // center frequency, advertising a 40 MHz HT width would be false.
-    return channelWidth == MHz(20) && modeSet != nullptr && modeSet->getHtSupportedChannelWidths().count(channelWidth) != 0;
+    return (channelWidth == MHz(20) || (bondedWidthSupport && channelWidth == MHz(40))) && modeSet != nullptr && modeSet->getHtSupportedChannelWidths().count(channelWidth) != 0;
 }
 
 std::ostream& Ieee80211Transmitter::printToStream(std::ostream& stream, int level, int evFlags) const
@@ -154,7 +154,9 @@ const ITransmission *Ieee80211Transmitter::createTransmission(const IRadio *tran
     const simtime_t preambleDuration = transmissionMode->getPreambleMode()->getDuration();
     const simtime_t headerDuration = transmissionMode->getHeaderMode()->getDuration();
     const simtime_t dataDuration = duration - headerDuration - preambleDuration;
-    auto analogModel = getAnalogModel()->createAnalogModel(preambleDuration, headerDuration, dataDuration, centerFrequency, transmissionBandwidth, transmissionPower);
+    Hz ppduCenter = transmissionChannel->getOperatingWidth() > MHz(20) ?
+            transmissionChannel->getCenterFrequencyForBandwidth(transmissionChannel->getOperatingWidth(), transmissionBandwidth) : centerFrequency;
+    auto analogModel = getAnalogModel()->createAnalogModel(preambleDuration, headerDuration, dataDuration, ppduCenter, transmissionBandwidth, transmissionPower);
     return new Ieee80211Transmission(transmitter, packet, startTime, endTime, preambleDuration, headerDuration, dataDuration, startPosition, endPosition, startOrientation, endOrientation, nullptr, nullptr, nullptr, nullptr, analogModel, transmissionMode, transmissionChannel);
 }
 

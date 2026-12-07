@@ -811,6 +811,38 @@ const Ieee80211ModeSet *Ieee80211ModeSet::findModeSet(const char *mode)
     return nullptr;
 }
 
+const Ieee80211ModeSet *Ieee80211ModeSet::getNegotiatedVhtModeSet()
+{
+    static const Ieee80211ModeSet result = [] {
+        const auto *base = getModeSet("ac");
+        auto extendedEntries = base->entries;
+        const Ieee80211Vhtmcs *wideModes[] = {
+            &Ieee80211VhtmcsTable::vhtMcs0BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs1BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs2BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs3BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs4BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs5BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs6BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs7BW40MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs0BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs1BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs2BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs3BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs4BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs5BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs6BW80MHzNss1,
+            &Ieee80211VhtmcsTable::vhtMcs7BW80MHzNss1
+        };
+        for (auto mcs : wideModes)
+            extendedEntries.push_back({false, Ieee80211VhtCompliantModes::getCompliantMode(mcs,
+                    Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
+                    Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG)});
+        return Ieee80211ModeSet("ac-negotiated", extendedEntries, base->referenceMode, PhyType::VHT, true);
+    }();
+    return &result;
+}
+
 const Ieee80211ModeSet *Ieee80211ModeSet::getModeSet(const char *mode)
 {
     const Ieee80211ModeSet *modeSet = findModeSet(mode);

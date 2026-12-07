@@ -17,14 +17,21 @@ Ieee80211Channel::Ieee80211Channel(const IIeee80211Band *band, int channelNumber
 {
 }
 
+Ieee80211Channel::Ieee80211Channel(const IIeee80211Band *band, int channelNumber, Hz operatingWidth) :
+    band(band), channelNumber(channelNumber), operatingWidth(operatingWidth)
+{
+    if (operatingWidth != MHz(20))
+        getCenterFrequencyForBandwidth(operatingWidth, operatingWidth);
+}
+
 Hz Ieee80211Channel::getCenterFrequencyForBandwidth(Hz operatingWidth, Hz ppduWidth) const
 {
     if ((operatingWidth != MHz(20) && operatingWidth != MHz(40) && operatingWidth != MHz(80)) ||
         (ppduWidth != MHz(20) && ppduWidth != MHz(40) && ppduWidth != MHz(80)) || ppduWidth > operatingWidth)
         throw cRuntimeError("Invalid IEEE 802.11 operating or PPDU width");
-    int primary = band->getStandardChannelNumber(channelNumber);
     if (operatingWidth == MHz(20))
         return getCenterFrequency();
+    int primary = band->getStandardChannelNumber(channelNumber);
     // The mapped 5 GHz band supplies legal pairs and the complete 36-48 block.
     int pairStart = primary == 36 || primary == 40 ? 36 : 44;
     if ((primary != 36 && primary != 40 && primary != 44 && primary != 48) ||

@@ -29,6 +29,8 @@ module Ieee80211Radio extends FlatRadioBase
         // The mapped subset has channel centers 36, 40, 44, and 48; it permits HT40 pairs 36/40 and 44/48.
         string bandName @enum("2.4 GHz", "5 GHz", "5 GHz (20 MHz)", "5 GHz (mapped 20 MHz)", "5 GHz (40 MHz)", "5 GHz (80 MHz)", "5 GHz (160 MHz)", "5.9 GHz") = default("2.4 GHz"); // Band name
         int channelNumber = default(0);                                 // Initial channel number within the band (TODO this is offset by 1)
+        bool bondedChannel = default(false);                           // Enable primary-aligned bonded channel tuning
+        string channelWidth @enum("20MHz", "40MHz", "80MHz") = default("20MHz");
         string fcsMode @enum("declared","computed") = default("declared");
         transmitter.typename = default("Ieee80211Transmitter");
         receiver.typename = default("Ieee80211Receiver");
@@ -48,5 +50,6 @@ module Ieee80211Radio extends FlatRadioBase
         *.channelNumber = this.channelNumber;
         @class(Ieee80211Radio);
         @signal[radioChannelChanged](type=long); // Band-local index; Ieee80211RadioChannelChangedDetails carries the band
+        @signal[channelCcaChanged](type=long); // Primary and secondary CCA state changes
         @statistic[radioChannel](title="Radio channel"; source=radioChannelChanged; record=histogram,vector; interpolationmode=sample-hold);
 }

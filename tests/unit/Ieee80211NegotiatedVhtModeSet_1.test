@@ -1,0 +1,29 @@
+%description:
+The negotiated catalog contains every single-stream long-GI MCS 0-7 at 20, 40 and 80 MHz.
+
+%includes:
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+const auto *base = Ieee80211ModeSet::getModeSet("ac");
+const auto *profile = Ieee80211ModeSet::getNegotiatedVhtModeSet();
+ASSERT(profile->getNumModes() == base->getNumModes() + 16);
+for (int width : {20, 40, 80}) {
+    for (int mcs = 0; mcs < 8; mcs++) {
+        bool found = false;
+        for (int index = 0; index < profile->getNumModes(); index++) {
+            const auto *mode = profile->getMode(index);
+            if (mode->getVhtMcsIndex() == mcs && !mode->isVhtShortGuardInterval() &&
+                    mode->getDataMode()->getBandwidth() == MHz(width) &&
+                    mode->getDataMode()->getNumberOfSpatialStreams() == 1)
+                found = true;
+        }
+        ASSERT(found);
+    }
+}
+std::cout << "negotiated VHT mode set passed\n";
+
+%contains: stdout
+negotiated VHT mode set passed

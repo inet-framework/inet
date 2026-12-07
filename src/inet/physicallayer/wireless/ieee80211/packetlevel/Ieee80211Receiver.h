@@ -24,6 +24,8 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase, public IIeee80211Rec
     const Ieee80211ModeSet *modeSet = nullptr;
     const IIeee80211Band *band = nullptr;
     const Ieee80211Channel *channel = nullptr;
+    bool bondedWidthSupport = false;
+    Hz maximumBandwidth = Hz(NaN);
 
   protected:
     virtual void initialize(int stage) override;
@@ -43,6 +45,7 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase, public IIeee80211Rec
     virtual void setBand(const IIeee80211Band *band);
     virtual void setChannel(const Ieee80211Channel *channel);
     virtual void setChannelNumber(int channelNumber);
+    void setBondedWidthSupport(bool enabled) { bondedWidthSupport = enabled; }
     bool isHtChannelWidthSupported(Hz channelWidth) const override;
     bool isHtShortGuardIntervalSupported(Hz channelWidth) const override;
 };

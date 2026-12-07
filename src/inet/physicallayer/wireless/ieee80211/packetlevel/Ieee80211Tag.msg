@@ -10,6 +10,10 @@ import inet.common.Units;
 import inet.physicallayer.wireless.ieee80211.mode.IIeee80211Mode;
 import inet.physicallayer.wireless.ieee80211.mode.Ieee80211Channel;
 
+cplusplus {{
+#include <optional>
+}}
+
 namespace inet::physicallayer;
 
 // PHY facts only. MAC delimiter and FCS checks still control acceptance.
@@ -51,8 +55,26 @@ class Ieee80211ModeInd extends Ieee80211ModeTagBase
 //
 class Ieee80211ChannelTagBase extends TagBase
 {
-    const Ieee80211Channel *channel; // IEEE 802.11 band and channel
+    const Ieee80211Channel *channel @custom; // IEEE 802.11 band and channel
 }
+
+cplusplus(Ieee80211ChannelTagBase) {{
+  private:
+    std::optional<Ieee80211Channel> channelSnapshot;
+
+  public:
+    const Ieee80211Channel *getChannel() const { return channelSnapshot ? &*channelSnapshot : nullptr; }
+    void setChannel(const Ieee80211Channel *channel) {
+        if (channel)
+            channelSnapshot = *channel;
+        else
+            channelSnapshot.reset();
+    }
+}}
+
+cplusplus(Ieee80211ChannelTagBase::copy) {{
+    channelSnapshot = other.channelSnapshot;
+}}
 
 //
 // This request determines the IEEE 802.11 channel that should be used to transmit the packet.

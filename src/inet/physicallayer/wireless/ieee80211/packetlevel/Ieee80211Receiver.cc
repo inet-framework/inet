@@ -13,6 +13,8 @@
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/INarrowbandSignalAnalogModel.h"
+#include "inet/physicallayer/wireless/common/radio/packetlevel/BandListening.h"
 
 namespace inet {
 
@@ -29,6 +31,7 @@ void Ieee80211Receiver::initialize(int stage)
 {
     FlatReceiverBase::initialize(stage);
     if (stage == INITSTAGE_LOCAL) {
+        maximumBandwidth = getBandwidth();
         const char *opMode = par("opMode");
         setModeSet(*opMode ? Ieee80211ModeSet::getModeSet(opMode) : nullptr);
         const char *bandName = par("bandName");
@@ -53,12 +56,30 @@ std::ostream& Ieee80211Receiver::printToStream(std::ostream& stream, int level, 
 bool Ieee80211Receiver::computeIsReceptionPossible(const IListening *listening, const ITransmission *transmission) const
 {
     auto ieee80211Transmission = dynamic_cast<const Ieee80211Transmission *>(transmission);
+    if (channel && channel->getOperatingWidth() > MHz(20) && ieee80211Transmission) {
+        auto analog = check_and_cast<const INarrowbandSignalAnalogModel *>(transmission->getAnalogModel());
+        auto width = analog->getBandwidth();
+        return modeSet->containsMode(ieee80211Transmission->getMode()) &&
+                (width == MHz(20) || width == MHz(40) || width == MHz(80)) && width <= channel->getOperatingWidth() &&
+                analog->getCenterFrequency() == channel->getCenterFrequencyForBandwidth(channel->getOperatingWidth(), width);
+    }
     return ieee80211Transmission && modeSet->containsMode(ieee80211Transmission->getMode()) && NarrowbandReceiverBase::computeIsReceptionPossible(listening, transmission);
 }
 
 bool Ieee80211Receiver::computeIsReceptionPossible(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part) const
 {
     auto ieee80211Transmission = dynamic_cast<const Ieee80211Transmission *>(reception->getTransmission());
+    if (channel && channel->getOperatingWidth() > MHz(20) && ieee80211Transmission) {
+        auto analog = check_and_cast<const INarrowbandSignalAnalogModel *>(reception->getAnalogModel());
+        auto width = analog->getBandwidth();
+        if (!modeSet->containsMode(ieee80211Transmission->getMode()) ||
+                (width != MHz(20) && width != MHz(40) && width != MHz(80)) || width > channel->getOperatingWidth() ||
+                analog->getCenterFrequency() != channel->getCenterFrequencyForBandwidth(channel->getOperatingWidth(), width))
+            return false;
+        BandListening receptionBand(listening->getReceiverRadio(), listening->getStartTime(), listening->getEndTime(),
+                listening->getStartPosition(), listening->getEndPosition(), analog->getCenterFrequency(), width);
+        return getAnalogModel()->computeIsReceptionPossible(&receptionBand, reception, sensitivity);
+    }
     return ieee80211Transmission && modeSet->containsMode(ieee80211Transmission->getMode()) && getAnalogModel()->computeIsReceptionPossible(listening, reception, sensitivity);
 }
 
@@ -129,10 +150,13 @@ void Ieee80211Receiver::setBand(const IIeee80211Band *band)
 void Ieee80211Receiver::setChannel(const Ieee80211Channel *channel)
 {
     if (this->channel != channel) {
+        bool bonded = channel->getOperatingWidth() > MHz(20) || (this->channel && this->channel->getOperatingWidth() > MHz(20));
         delete this->channel;
         this->channel = channel;
         this->band = channel->getBand();
-        setCenterFrequency(channel->getCenterFrequency());
+        setCenterFrequency(bonded ? channel->getCenterFrequencyForBandwidth(channel->getOperatingWidth(), channel->getOperatingWidth()) : channel->getCenterFrequency());
+        if (bonded)
+            setBandwidth(channel->getOperatingWidth());
     }
 }
 
@@ -151,7 +175,7 @@ bool Ieee80211Receiver::isHtChannelWidthSupported(Hz channelWidth) const
 {
     // The receiver listens around the primary-channel center and cannot yet
     // represent simultaneous primary-only and primary/secondary reception.
-    return channelWidth == MHz(20) && channelWidth <= getBandwidth() && modeSet != nullptr &&
+    return (channelWidth == MHz(20) || (bondedWidthSupport && channelWidth == MHz(40))) && channelWidth <= maximumBandwidth && modeSet != nullptr &&
             modeSet->getHtSupportedChannelWidths().count(channelWidth) != 0;
 }
 

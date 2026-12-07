@@ -19,14 +19,17 @@ class INET_API Ieee80211Channel : public IPrintableObject
   protected:
     const IIeee80211Band *band;
     int channelNumber;
+    Hz operatingWidth = MHz(20);
 
   public:
     Ieee80211Channel(const IIeee80211Band *band, int channelNumber);
+    Ieee80211Channel(const IIeee80211Band *band, int channelNumber, Hz operatingWidth);
 
     virtual std::ostream& printToStream(std::ostream& stream, int level, int evFlags = 0) const override;
 
     virtual const IIeee80211Band *getBand() const { return band; }
     virtual int getChannelNumber() const { return channelNumber; }
+    Hz getOperatingWidth() const { return operatingWidth; }
     virtual Hz getCenterFrequency() const { return band->getCenterFrequency(channelNumber); }
 
     // Resolve a primary-aligned PPDU within a contiguous operating channel.
