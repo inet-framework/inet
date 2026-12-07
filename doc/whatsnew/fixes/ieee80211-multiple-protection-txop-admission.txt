@@ -11,3 +11,5 @@ Positive-limit multiple protection reserves the longest Basic Block Ack reply ai
 Successor forecasting reserves due Block Ack feedback after a Normal Ack DATA frame, including when that frame is the last one queued for the flow.
 
 A continuation BAR rechecks its encoded reservation using the actual transmission time. If an earlier ACK changes the timing so that rounding would extend the reservation past the TXOP deadline, the BAR waits for a new grant.
+
+With Block Ack disabled, successor forecasting accounts for an eligible queue-head A-MSDU and can keep it in the current grant when it fits.

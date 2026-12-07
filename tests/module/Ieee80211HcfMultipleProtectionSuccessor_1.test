@@ -1,9 +1,9 @@
 %description:
 Check positive multiple-protection TXOP reservations for independently timed
-Basic Block Ack replies, and mixed ACK policies.
+Basic Block Ack replies, mixed ACK policies, and queued A-MSDUs.
 Recheck the BAR's encoded endpoint after an early Normal ACK.
 
-%extraargs: -r 0..5
+%extraargs: -r 0..7
 
 %file: MultipleProtectionSuccessor.cc
 #include "inet/common/packet/chunk/ByteCountChunk.h"
@@ -141,16 +141,26 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
         wait(SimTime(1, SIMTIME_MS));
         const MacAddress senderAddress("02:00:00:00:00:01");
         const MacAddress firstPeer("02:00:00:00:00:02");
+        const MacAddress secondPeer("02:00:00:00:00:03");
         auto sender = check_and_cast<SuccessorHcf *>(getModuleByPath("^.sender.wlan[0].mac.hcf"));
         auto receiver = check_and_cast<SuccessorHcf *>(getModuleByPath("^.receiver.wlan[0].mac.hcf"));
+        auto other = check_and_cast<SuccessorHcf *>(getModuleByPath("^.other.wlan[0].mac.hcf"));
         const auto& sent = check_and_cast<SuccessorMac *>(sender->getParentModule())->transmissions;
         const auto& replies = check_and_cast<SuccessorMac *>(receiver->getParentModule())->transmissions;
+        const auto& otherReplies = check_and_cast<SuccessorMac *>(other->getParentModule())->transmissions;
         int scenario = par("scenario");
-        sender->prepareOriginator(firstPeer);
-        receiver->prepareRecipient(senderAddress);
+        bool aggregationScenario = scenario == 3 || scenario == 4;
+        if (!aggregationScenario) {
+            sender->prepareOriginator(firstPeer);
+            receiver->prepareRecipient(senderAddress);
+        }
         sender->enqueueData(firstPeer, 66);
         if (scenario == 2 || scenario >= 5)
             sender->enqueueData(firstPeer, 200);
+        if (aggregationScenario) {
+            sender->enqueueData(secondPeer, 66);
+            sender->enqueueData(secondPeer, 66);
+        }
         wait(SimTime(5, SIMTIME_MS));
         auto sifs = SimTime(16, SIMTIME_US);
         ASSERT(sent.size() >= 2 && !replies.empty());
@@ -170,6 +180,16 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(sent[2].type == ST_BLOCKACK_REQ && sent[2].start == replies[0].end + sifs);
             ASSERT(replies[1].type == ST_BLOCKACK && sent[1].reservationEnd >= replies[1].end);
             ASSERT(receiver->delivered == 2);
+        }
+        else if (aggregationScenario) {
+            ASSERT(replies.size() == 1 && replies[0].type == ST_ACK);
+            ASSERT(sent.size() == (scenario == 3 ? 2 : 3) && !otherReplies.empty());
+            ASSERT(sent[1].receiver == secondPeer && sent[1].aggregate == (scenario == 3));
+            ASSERT(sent[1].start == replies[0].end + sifs && !sent[1].retry);
+            ASSERT(sent[0].reservationEnd >= otherReplies[0].end);
+            if (scenario == 4)
+                ASSERT(!sent[2].aggregate && sent[2].start == otherReplies[0].end + sifs);
+            ASSERT(receiver->delivered == 1 && other->delivered == 2);
         }
         else {
             ASSERT(sent.size() >= 3 && replies.size() >= 2 && sender->barGrantStarts.size() == 1);
@@ -220,6 +240,7 @@ network MultipleProtectionSuccessorNetwork {
         radioMedium: Ieee80211ScalarRadioMedium;
         sender: WirelessHost;
         receiver: WirelessHost;
+        other: WirelessHost;
         test: MultipleProtectionSuccessorTest;
 }
 
@@ -232,7 +253,7 @@ seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
-*.test.scenario = ${scenario=0,1,2,5,6,7}
+*.test.scenario = ${scenario=0..7}
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
 *.radioMedium.propagation.propagationTime = ${scenario} == 6 ? 2us : ${scenario} >= 5 ? 1.875us : 0s
 **.wlan[*].agent.typename = ""
@@ -242,9 +263,11 @@ record-scalar-results = false
 **.wlan[*].mac.typename = "SuccessorMac"
 **.wlan[*].mac.qosStation = true
 **.wlan[*].mac.hcf.typename = "SuccessorHcf"
-**.wlan[*].mac.hcf.isBlockAckSupported = true
+**.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} <= 2 || ${scenario} >= 5
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
-**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ${agg="","","","BasicMsduAggregationPolicy","","","","" ! scenario}
+**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
+**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 100
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = ${scenario} == 2 || ${scenario} >= 5 ? 5 : 1
 **.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 150B
@@ -260,6 +283,7 @@ record-scalar-results = false
 *.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
 *.sender.wlan[0].address = "02:00:00:00:00:01"
 *.receiver.wlan[0].address = "02:00:00:00:00:02"
+*.other.wlan[0].address = "02:00:00:00:00:03"
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m
@@ -269,6 +293,8 @@ record-scalar-results = false
 *.sender.mobility.initialY = 0m
 *.receiver.mobility.initialX = 1m
 *.receiver.mobility.initialY = 0m
+*.other.mobility.initialX = 2m
+*.other.mobility.initialY = 0m
 **.wlan[*].radio.transmitter.power = 100mW
 **.wlan[*].radio.receiver.sensitivity = -85dBm
 **.wlan[*].radio.receiver.snirThreshold = 4dB

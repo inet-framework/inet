@@ -252,9 +252,10 @@ Packet *OriginatorQosMacDataService::commitPreparedFrame(PreparedQosData& prepar
     return packet;
 }
 
-Packet *OriginatorQosMacDataService::aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected)
+std::unique_ptr<std::vector<Packet *>> OriginatorQosMacDataService::selectAggregate(queueing::IPacketQueue *pendingQueue,
+        Packet *selected)
 {
-    auto subframes = aMsduAggregationPolicy->computeAggregateFrames(pendingQueue);
+    std::unique_ptr<std::vector<Packet *>> subframes(aMsduAggregationPolicy->computeAggregateFrames(pendingQueue));
     if (subframes) {
         bool valid = !subframes->empty() && subframes->front() == selected;
         std::set<Packet *> unique;
@@ -270,11 +271,33 @@ Packet *OriginatorQosMacDataService::aMsduAggregateIfNeeded(queueing::IPacketQue
                 (!extractionEligible || extractionEligible(frame)) &&
                 (!aMsduPermitted || aMsduPermitted(frame));
         }
-        if (!valid) {
-            delete subframes;
-            return nullptr;
-        }
+        if (!valid)
+            subframes.reset();
     }
+    return subframes;
+}
+
+std::unique_ptr<Packet> OriginatorQosMacDataService::previewAggregate(queueing::IPacketQueue *queue, Packet *selected, simtime_t start)
+{
+    Enter_Method("previewAggregate");
+    auto module = dynamic_cast<cModule *>(queue);
+    if (!aMsduAggregationPolicy || selected != queue->canPullPacket(module ? module->gate("out") : nullptr) ||
+        (aMsduPermitted && !aMsduPermitted(selected)))
+        return nullptr;
+    auto sources = selectAggregate(queue, selected);
+    if (!sources)
+        return nullptr;
+    if (lifetimeHandler && std::any_of(sources->begin(), sources->end(), [&](auto source) { return lifetimeHandler->isExpired(source, start); }))
+        return nullptr;
+    std::vector<Packet *> duplicates;
+    for (auto source : *sources)
+        duplicates.push_back(source->dup());
+    return std::unique_ptr<Packet>(aMsduAggregation->aggregateFrames(&duplicates));
+}
+
+Packet *OriginatorQosMacDataService::aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected)
+{
+    auto subframes = selectAggregate(pendingQueue, selected);
     if (subframes) {
         std::vector<int64_t> sourceIds;
         AccessCategory ac = AC_BE;
@@ -291,14 +314,13 @@ Packet *OriginatorQosMacDataService::aMsduAggregateIfNeeded(queueing::IPacketQue
         }
         if (lifetimeHandler)
             lifetimeHandler->prepareFrameReplacement(sourceIds);
-        auto aggregatedFrame = aMsduAggregation->aggregateFrames(subframes);
+        auto aggregatedFrame = aMsduAggregation->aggregateFrames(subframes.get());
         if (lifetimeHandler) {
             // IEEE Std 802.11-2024, 10.23.2.12.1: each addition restarts the A-MSDU timer.
             // This builder adds all constituents at the current simulation time.
             lifetimeHandler->registerFrame(aggregatedFrame, ac);
         }
         emit(packetAggregatedSignal, aggregatedFrame);
-        delete subframes;
         return aggregatedFrame;
     }
     return nullptr;
