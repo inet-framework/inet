@@ -1,3 +1,0 @@
-Recovery from a slower CTS in zero-limit Basic Block Ack
-
-A station retries a zero-limit Basic DATA exchange with enough room for the received CTS if a faster CTS forecast left too little time for DATA.
