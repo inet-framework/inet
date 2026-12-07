@@ -50,6 +50,7 @@ All showcases:
    tsn/index
    ethernet/index
    general/index
+   janus/index
    measurement/index
    mobility/index
    quic/index

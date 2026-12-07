@@ -29,3 +29,6 @@ The `examples/janus` configurations demonstrate delivery across a 150 m depth
 difference, contention between two sensors, and propagation from a mobile node.
 Inspect the radio events for propagation and the MAC's ``channelPower``,
 ``energyBusy`` and ``accessBusy`` statistics for access decisions.
+
+The JANUS showcases in ``showcases/janus`` walk through these measurements and
+compare different sound speeds and sender start times.
