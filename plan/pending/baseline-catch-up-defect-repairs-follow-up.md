@@ -395,7 +395,20 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   106.345 s. The commit of BD-76 (`2370b20e6b`) now carries their expectations and the reason, and the 386 TCP module
   tests pass. **Gate B of the set of six (2026-12-07, "I approve"):** the six land in one pull request. On the branch:
   BD-85 `84884f6171`, BD-81 `2b42494b35`, BD-83 `32b6331682`, BD-77 `5679d8e9c4`, BD-79 `ec1ade3fb1`, BD-76
-  `2370b20e6b`. The eight other changes of F8 follow.
+  `2370b20e6b`. The eight other changes of F8 follow. **The previews of the eight (2026-12-08,
+  `runs/f8/preview2-report.md`).** `preview/f8-v2` in the worktree `inet-cpp-f8` on the six: BD-87 `2ba9d2f063`, BD-86
+  `48113a56d6`, BD-53 with BD-54 and N3 `471d9b4f38`, BD-74 `5f76d86b71`, BD-82 `c663edcc01`, BD-84 `59484e1079`, BD-88
+  `96b7f5bcf4` (the parameter `rackMinRttWindow`, 300 s; `-1s` for no window in LegacyTcp), BD-89 `23e11c29ae`; each
+  with a protocol test that fails before and passes after. Timeouts of the 105 stored TCP runs (debug) after each
+  commit: 407, 407, 404, 408, 415, 409, 409, 409, 409; the new timeouts are losses with nothing behind them, a link that
+  is down, or a budget of PRR below one segment (a candidate entry N4: the slow-start reduction bound of PRR counts bytes,
+  Linux packets). The protocol tests give only the known failure, the packetdrill wrappers 303 PASS and the 3 expected
+  FAIL. BD-87 and BD-53 change the output of stress tests that pass in the image of the CI; their exact expectations come
+  from runs in that image. The commit of BD-74 has 193 source lines, so it is split into three (PR-SPLIT-PREPARE): a
+  move-only refactor, the reading (b) at each step (3), and the duplicate ACK of DupThresh. Three questions go to the
+  maintainer: the reading (b) in both modes or only in DupThresh (the agent: only in DupThresh, so that the RACK runs do
+  not move; the assistant, by the principle of correctness: both modes, because RFC 5681 section 3.2 defines FlightSize
+  for each mode), part 1 of BD-84, and N4.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
