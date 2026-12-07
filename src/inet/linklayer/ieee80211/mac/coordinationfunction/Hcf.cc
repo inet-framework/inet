@@ -2313,15 +2313,12 @@ simtime_t Hcf::computeReservedBlockAckExchangeDuration(Packet *packet, const Ptr
         simtime_t ppduDuration, const TxopProcedure *txop)
 {
     auto predicted = computeBlockAckExchangeDuration(packet, header, ppduDuration);
-    if (txop->getLimit() != 0 || txop->getProtectionMechanism() != TxopProcedure::MULTIPLE_PROTECTION ||
+    if (txop->getProtectionMechanism() != TxopProcedure::MULTIPLE_PROTECTION ||
         !dynamicPtrCast<const Ieee80211BasicBlockAckReq>(header))
         return predicted;
-    auto bound = zeroLimitBasicBlockAckAirtimeBound;
-    if (bound == SIMTIME_ZERO) {
-        // INET modeling simplification: the holder bounds a peer's independent rate choice by its local receive modes.
-        for (int i = 0; i < modeSet->getNumModes(); i++)
-            bound = std::max(bound, modeSet->getMode(i)->getDuration(LENGTH_BASIC_BLOCKACK));
-    }
+    // At a positive limit the holder bounds the peer's independent rate choice by its local receive modes.
+    auto bound = computeMultipleProtectionResponseAirtimeBound(modeSet, LENGTH_BASIC_BLOCKACK,
+        txop->getLimit() == 0 ? zeroLimitBasicBlockAckAirtimeBound : SIMTIME_ZERO);
     return std::max(predicted, ppduDuration + modeSet->getSifsTime() + bound);
 }
 
@@ -2646,7 +2643,7 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
                 rateSelection->computeMode(&request, bar, txop);
             setFrameMode(&request, bar, mode);
             auto barDuration = mode->getDuration(request.getDataLength());
-            auto cost = computeBlockAckExchangeDuration(&request, bar, barDuration);
+            auto cost = computeReservedBlockAckExchangeDuration(&request, bar, barDuration, txop);
             return reserveIfEncodable({barDuration, cost, cost, SIMTIME_ZERO});
         }
     }

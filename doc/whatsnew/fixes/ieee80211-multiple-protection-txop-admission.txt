@@ -5,3 +5,5 @@ With Block Ack disabled, HCF now checks each additional exchange against the rem
 HCF budgets the longest ACK or CTS airtime supported by the local PHY mode set. Configure multipleProtectionResponseAirtimeBound to supply a tighter bound that still covers every peer response, including the PHY overhead. Configure multipleProtectionResponseRoundTripTimeBound to cover outbound plus return propagation for each immediate ACK or CTS.
 
 The round-trip bound also applies to prepared Compressed Block Ack exchanges. After an opening RTS receives CTS, the protected DATA completes that exchange under the opening admission rules. It preserves any reservation the opening RTS advertised beyond the nominal limit. Subsequent exchanges still use the nominal deadline.
+
+Positive-limit multiple protection reserves the longest Basic Block Ack reply airtime in the local mode set. The same bound applies when forecasting a BAR, admitting it, and encoding its Duration/ID.
