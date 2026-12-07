@@ -138,7 +138,7 @@ Class B CS has ten busy candidates, suppresses the first nominal report and
 retains the 20-bit offset on the next clear candidate in both modes. Five-bit
 energy pulses cause no GMSK decode or receive RNG draw. A silent station
 decodes the Class B Message 18 and measures training starting three bit
-periods after RF arrival. [Retune fixture](M13716AisGmskRetune.test) · [Class B CS fixture](M13716AisClassBCsSensing.test) · [Class and interaction diagrams](../../../plan/pending/ais-phy.md#class-diagram)
+periods after RF arrival. [Retune fixture](M13716AisGmskRetune.test) · [Class B CS fixture](M13716AisClassBCsSensing.test) · [Class and interaction diagrams](../../../plan/done/ais-phy.md#class-diagram)
 
 ## Harbor runs
 

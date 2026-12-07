@@ -1,6 +1,6 @@
 # Packet-level GMSK PHY for terrestrial AIS
 
-**Revision 10, 2026-12-07.** The maintainer selected packet-level GMSK with calibrated reception and the existing terrestrial AIS scope. The implementation uses the receiver and noise reference selected by the preflight against parent `1e12535f12`. [Original AIS plan](ais.md) · [Implementation evidence](../../tests/protocol/ais/phy-gmsk-reception.md)
+**Completed on `inet-ais` at `4b4841ac44` on 2026-12-07.** The maintainer selected packet-level GMSK with calibrated reception and the existing terrestrial AIS scope. The implementation uses the receiver and noise reference selected by the preflight against parent `1e12535f12`. [Original AIS plan](../pending/ais.md) · [Implementation evidence](../../tests/protocol/ais/phy-gmsk-reception.md)
 
 ## Objective and acceptance
 

@@ -58,7 +58,7 @@ gantt
 
 ### Two reports reach shore at once
 
-In this example both signals are strong enough to decode. The shore station can use both reports because it has a receiver tuned to each channel. During its own transmission both receivers pause, then resume listening after the burst. The plan also tests mid-burst retuning so a receiver resumes with a complete frame on its new channel. [Planned radio tests](ais-phy.md#c1--ais-add-calibrated-packet-level-gmsk-reception)
+In this example both signals are strong enough to decode. The shore station can use both reports because it has a receiver tuned to each channel. During its own transmission both receivers pause, then resume listening after the burst. The retuning test verifies that the receiver can decode a complete frame on its new channel after dropping the burst that was in progress. [Radio tests](../../tests/protocol/ais/phy-gmsk-reception.md#production-path-checks)
 
 ```mermaid
 sequenceDiagram
