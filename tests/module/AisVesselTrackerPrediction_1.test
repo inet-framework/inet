@@ -1,0 +1,125 @@
+%description:
+Query actual tracker predictions at their exact validity boundaries and verify
+the geographical result, including stationary and antimeridian cases.
+
+%file: test.cc
+
+#include "inet/applications/ais/AisVesselTracker.h"
+#include "inet/linklayer/ais/AisMessage_m.h"
+#include "inet/common/packet/Packet.h"
+
+using namespace inet;
+using namespace inet::ais;
+
+class PredictionDriver : public cSimpleModule
+{
+    cMessage *step = nullptr;
+
+    void submit(uint32_t mmsi, int longitude, int speed, int course)
+    {
+        auto report = makeShared<AisClassAPositionReport>();
+        report->setMmsi(mmsi);
+        report->setLatitude(0);
+        report->setLongitude(longitude);
+        report->setSpeedOverGround(speed);
+        report->setCourseOverGround(course);
+        auto station = getParentModule()->getSubmodule("station");
+        sendDirect(new Packet("decoded position", report), station->getSubmodule("reporting")->gate("receiveIn"));
+    }
+
+    void initialize() override
+    {
+        step = new cMessage("prediction test step");
+        scheduleAt(1, step);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto station = getParentModule()->getSubmodule("station");
+        const auto tracker = check_and_cast<const AisVesselTracker *>(station->getSubmodule("tracker"));
+        if (simTime() == SimTime(1)) {
+            submit(1, 0, 100, 900);
+            submit(2, 0, 0, 3600);
+            submit(3, 0, 1022, 900);
+            submit(4, 0, 1023, 900);
+            submit(5, 0, 100, 3600);
+            submit(6, 107999400, 100, 900);
+            scheduleAt(61, message);
+        }
+        else if (simTime() == SimTime(61)) {
+            const auto east = tracker->predictPosition(*tracker->getVessel(1));
+            ASSERT(east && std::abs(east->longitude.get() - 0.0027759) < 1e-6);
+            ASSERT(std::abs(east->latitude.get()) < 1e-12);
+            const auto stopped = tracker->predictPosition(*tracker->getVessel(2));
+            ASSERT(stopped && stopped->longitude.get() == 0);
+            for (int id : {3, 4, 5})
+                ASSERT(!tracker->predictPosition(*tracker->getVessel(id)));
+            const auto crossing = tracker->predictPosition(*tracker->getVessel(6));
+            ASSERT(crossing && std::abs(crossing->longitude.get() - (-179.9982241)) < 1e-6);
+            scheduleAt(61 + SimTime::fromRaw(1), message);
+        }
+        else {
+            const auto retained = tracker->getVessel(1);
+            ASSERT(retained && retained->lastPosition && !tracker->predictPosition(*retained));
+            EV << "Tracker prediction checks passed\n";
+        }
+    }
+
+  public:
+    ~PredictionDriver() override { cancelAndDelete(step); }
+};
+
+Define_Module(PredictionDriver);
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisVesselTracker;
+import inet.common.lifecycle.NodeStatus;
+import inet.common.scenario.ScenarioManager;
+import inet.mobility.static.StationaryMobility;
+
+simple PredictionDriver
+{
+    parameters:
+        @class(::PredictionDriver);
+}
+
+module TrackerStation
+{
+    parameters:
+        @networkNode;
+    submodules:
+        status: NodeStatus;
+        mobility: StationaryMobility;
+        reporting: AisReporting {
+            parameters:
+                mmsi = 1234500;
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+        }
+        tracker: AisVesselTracker;
+    connections allowunconnected:
+}
+
+network TrackerNetwork
+{
+    submodules:
+        station: TrackerStation;
+        driver: PredictionDriver;
+        scenarioManager: ScenarioManager;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = TrackerNetwork
+sim-time-limit = 62s
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station.tracker.predictionMode = "constantVelocity"
+
+%contains: stdout
+Tracker prediction checks passed

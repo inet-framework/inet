@@ -53,7 +53,9 @@ class INET_API AisVesselTracker : public ApplicationBase, public cListener
     simtime_t staleAfter;
     simtime_t expireAfter;
     simtime_t retentionTime;
+    simtime_t predictionHorizon;
     simtime_t nextCleanup;
+    bool predictConstantVelocity = false;
 
     void initialize(int stage) override;
     void handleStartOperation(LifecycleOperation *operation) override;
@@ -66,6 +68,7 @@ class INET_API AisVesselTracker : public ApplicationBase, public cListener
     ~AisVesselTracker() override;
     std::optional<Vessel> getVessel(uint32_t mmsi) const;
     Freshness getFreshness(const Vessel& vessel) const;
+    std::optional<GeoCoord> predictPosition(const Vessel& vessel) const;
 };
 
 } // namespace inet::ais

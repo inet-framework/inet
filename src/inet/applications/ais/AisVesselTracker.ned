@@ -12,6 +12,8 @@ simple AisVesselTracker extends SimpleModule
         double staleAfter @unit(s) = default(30s);
         double expireAfter @unit(s) = default(180s);
         double retentionTime @unit(s) = default(1800s);
+        string predictionMode @enum("none","constantVelocity") = default("none");
+        double predictionHorizon @unit(s) = default(60s);
         @class(ais::AisVesselTracker);
         @display("i=block/table");
 }

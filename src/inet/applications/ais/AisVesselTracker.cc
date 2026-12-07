@@ -3,6 +3,7 @@
 #include "inet/applications/ais/AisVesselTracker.h"
 
 #include "inet/applications/ais/AisReporting.h"
+#include "inet/common/geometry/common/Wgs84.h"
 
 namespace inet::ais {
 
@@ -61,8 +62,13 @@ void AisVesselTracker::initialize(int stage)
         staleAfter = par("staleAfter");
         expireAfter = par("expireAfter");
         retentionTime = par("retentionTime");
+        predictionHorizon = par("predictionHorizon");
+        const auto mode = par("predictionMode").stdstringValue();
         if (staleAfter < SIMTIME_ZERO || expireAfter < staleAfter || retentionTime < expireAfter)
             throw cRuntimeError("Expected 0 <= staleAfter <= expireAfter <= retentionTime");
+        if (predictionHorizon < SIMTIME_ZERO || (mode != "none" && mode != "constantVelocity"))
+            throw cRuntimeError("Invalid prediction mode or horizon");
+        predictConstantVelocity = mode == "constantVelocity";
     }
 }
 
@@ -174,6 +180,33 @@ AisVesselTracker::Freshness AisVesselTracker::getFreshness(const Vessel& vessel)
     if (age >= expireAfter)
         return Freshness::EXPIRED;
     return age >= staleAfter ? Freshness::STALE : Freshness::FRESH;
+}
+
+std::optional<GeoCoord> AisVesselTracker::predictPosition(const Vessel& vessel) const
+{
+    if (!predictConstantVelocity || !vessel.lastPosition || getFreshness(vessel) == Freshness::EXPIRED)
+        return {};
+    const auto& observation = *vessel.lastPosition;
+    const auto age = simTime() - observation.received;
+    if (age > predictionHorizon || observation.speed >= 1022)
+        return {};
+    const auto position = observation.getPosition();
+    if (observation.speed == 0)
+        return position;
+    if (observation.course >= 3600)
+        return {};
+
+    // Spherical direct geodesic using the received position and initial course.
+    constexpr double radiansPerDegree = M_PI / 180;
+    const auto latitude = position.latitude.get() * radiansPerDegree;
+    const auto course = observation.course / 10.0 * radiansPerDegree;
+    const auto angularDistance = observation.speed / 10.0 * (1852.0 / 3600) * age.dbl() / wgs84::MEAN_RADIUS;
+    const auto predictedLatitude = std::asin(std::clamp(std::sin(latitude) * std::cos(angularDistance) +
+                                                       std::cos(latitude) * std::sin(angularDistance) * std::cos(course), -1.0, 1.0));
+    const auto longitudeChange = std::atan2(std::sin(course) * std::sin(angularDistance) * std::cos(latitude),
+                                           std::cos(angularDistance) - std::sin(latitude) * std::sin(predictedLatitude));
+    const auto longitude = std::remainder(position.longitude.get() + longitudeChange / radiansPerDegree, 360.0);
+    return GeoCoord(deg(predictedLatitude / radiansPerDegree), deg(longitude), m(NaN));
 }
 
 } // namespace inet::ais

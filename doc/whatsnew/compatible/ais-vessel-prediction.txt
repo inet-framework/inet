@@ -1,0 +1,3 @@
+Short-horizon AIS vessel position prediction
+
+Set predictionMode to constantVelocity on an AIS vessel tracker to extrapolate from the last valid position and its reported speed and course, subject to the prediction horizon and expiry time.
