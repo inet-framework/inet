@@ -411,7 +411,10 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   move-only refactor, the reading (b) at each step (3), and the duplicate ACK of DupThresh. Three questions go to the
   maintainer: the reading (b) in both modes or only in DupThresh (the agent: only in DupThresh, so that the RACK runs do
   not move; the assistant, by the principle of correctness: both modes, because RFC 5681 section 3.2 defines FlightSize
-  for each mode), part 1 of BD-84, and N4.
+  for each mode), part 1 of BD-84, and N4. **The maintainer (2026-12-08, "I approve"):** the reading (b) at each step
+  (3) in both modes; part 1 of BD-84 stays; N4 joins the list as BD-90, analysed later. The eight are rebased onto
+  master `ca870febb6` (after #1606), with the commit of BD-74 split into three (a move-only refactor, the reading (b),
+  the duplicate ACK of DupThresh); then their baselines are measured in the image of the CI.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
