@@ -54,6 +54,19 @@
         linkerFlags = ""
         />
     <feature
+        id = "JanusExamples"
+        name = "JANUS communication examples"
+        description = "Point-to-point, contending and mobile underwater nodes."
+        initiallyEnabled = "true"
+        requires = "Janus VisualizationCanvas"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.examples.janus"
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "Ais"
         name = "Maritime Automatic Identification System"
         description = "Terrestrial maritime AIS using ITU-R M.1371-6."

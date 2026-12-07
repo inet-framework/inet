@@ -13728,6 +13728,66 @@
   "itervars": "$repetition==0"
  },
  {
+  "working_directory": "examples/janus",
+  "ini_file": "omnetpp.ini",
+  "config": "Contention",
+  "run_number": 0,
+  "sim_time_limit": "30s",
+  "test_result": "PASS",
+  "ingredients": "tplx",
+  "fingerprint": "cbd4-f5e3",
+  "timestamp": 1796683603.6561065,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "examples/janus",
+  "ini_file": "omnetpp.ini",
+  "config": "Contention",
+  "run_number": 0,
+  "sim_time_limit": "30s",
+  "test_result": "PASS",
+  "ingredients": "~tND",
+  "fingerprint": "323d-9655",
+  "timestamp": 1796683868.9482007,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "examples/janus",
+  "ini_file": "omnetpp.ini",
+  "config": "MobileNodes",
+  "run_number": 0,
+  "sim_time_limit": "30s",
+  "test_result": "PASS",
+  "ingredients": "tplx",
+  "fingerprint": "fc70-fefc",
+  "timestamp": 1796683603.6587667,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "examples/janus",
+  "ini_file": "omnetpp.ini",
+  "config": "PointToPoint",
+  "run_number": 0,
+  "sim_time_limit": "30s",
+  "test_result": "PASS",
+  "ingredients": "tplx",
+  "fingerprint": "c15c-5ff5",
+  "timestamp": 1796683603.6599343,
+  "itervars": "$repetition==0"
+ },
+ {
+  "working_directory": "examples/janus",
+  "ini_file": "omnetpp.ini",
+  "config": "PointToPoint",
+  "run_number": 0,
+  "sim_time_limit": "30s",
+  "test_result": "PASS",
+  "ingredients": "~tND",
+  "fingerprint": "53c4-b818",
+  "timestamp": 1796683868.949202,
+  "itervars": "$repetition==0"
+ },
+ {
   "working_directory": "examples/manetrouting/dsdv",
   "ini_file": "omnetpp.ini",
   "config": "DynamicIPv4",
