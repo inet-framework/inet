@@ -1,0 +1,2213 @@
+{
+  "bits_per_second": 9600,
+  "samples_per_bit": 16,
+  "channel_bandwidth_hz": 25000,
+  "transmit_bt": 0.4,
+  "receive_bt": 0.5,
+  "modulation_index": 0.5,
+  "threshold": 0.8,
+  "noise_only": {
+    "trials": 2500,
+    "false_locks": 0,
+    "seed": 4000
+  },
+  "tables": {
+    "acquisition": [
+      [
+        -10.0,
+        0.0
+      ],
+      [
+        -8.0,
+        0.0
+      ],
+      [
+        -6.0,
+        0.0011
+      ],
+      [
+        -5.0,
+        0.0073
+      ],
+      [
+        -4.0,
+        0.0322
+      ],
+      [
+        -3.5,
+        0.062
+      ],
+      [
+        -3.0,
+        0.1029
+      ],
+      [
+        -2.5,
+        0.1831
+      ],
+      [
+        -2.0,
+        0.3005
+      ],
+      [
+        -1.5,
+        0.439
+      ],
+      [
+        -1.0,
+        0.6008
+      ],
+      [
+        -0.5,
+        0.7586
+      ],
+      [
+        0.0,
+        0.8745
+      ],
+      [
+        0.5,
+        0.9472
+      ],
+      [
+        1.0,
+        0.9825
+      ],
+      [
+        1.5,
+        0.9954
+      ],
+      [
+        2.0,
+        0.9999
+      ],
+      [
+        2.5,
+        0.9999
+      ],
+      [
+        3.0,
+        1.0
+      ],
+      [
+        3.5,
+        1.0
+      ],
+      [
+        4.0,
+        1.0
+      ],
+      [
+        4.5,
+        1.0
+      ],
+      [
+        5.0,
+        1.0
+      ],
+      [
+        5.5,
+        1.0
+      ],
+      [
+        6.0,
+        1.0
+      ],
+      [
+        6.5,
+        1.0
+      ],
+      [
+        7.0,
+        1.0
+      ],
+      [
+        7.5,
+        1.0
+      ],
+      [
+        8.0,
+        1.0
+      ],
+      [
+        9.0,
+        1.0
+      ],
+      [
+        10.0,
+        1.0
+      ]
+    ],
+    "loss": [
+      [
+        -5.0,
+        0.027627820751211424
+      ],
+      [
+        -4.0,
+        0.027627820751211424
+      ],
+      [
+        -3.5,
+        0.027627820751211424
+      ],
+      [
+        -3.0,
+        0.027627820751211424
+      ],
+      [
+        -2.5,
+        0.027627820751211424
+      ],
+      [
+        -2.0,
+        0.027627820751211424
+      ],
+      [
+        -1.5,
+        0.026752486749742843
+      ],
+      [
+        -1.0,
+        0.024629352576553742
+      ],
+      [
+        -0.5,
+        0.017520889288462627
+      ],
+      [
+        0.0,
+        0.01333641756737336
+      ],
+      [
+        0.5,
+        0.009261923598145927
+      ],
+      [
+        1.0,
+        0.00627875123494448
+      ],
+      [
+        1.5,
+        0.003977895266231712
+      ],
+      [
+        2.0,
+        0.0025320060655218413
+      ],
+      [
+        2.5,
+        0.001569787460212524
+      ],
+      [
+        3.0,
+        0.0008642167206147633
+      ],
+      [
+        3.5,
+        0.0004664851276601212
+      ],
+      [
+        4.0,
+        0.0002451819387800924
+      ],
+      [
+        4.5,
+        0.00012267318940928362
+      ],
+      [
+        5.0,
+        4.9982605858645e-05
+      ],
+      [
+        5.5,
+        2.3486800202476843e-05
+      ],
+      [
+        6.0,
+        9.128227546284506e-06
+      ],
+      [
+        6.5,
+        5.4745037658676665e-06
+      ],
+      [
+        7.0,
+        2.735646901896871e-06
+      ],
+      [
+        7.5,
+        1.8235966052770891e-06
+      ],
+      [
+        8.0,
+        6.077204233179145e-07
+      ],
+      [
+        9.0,
+        6.077204233179145e-07
+      ],
+      [
+        10.0,
+        0.0
+      ]
+    ],
+    "receiver_noise_w": 0.0
+  },
+  "fit": [
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -10.0,
+      "trials": 2500,
+      "seed": 1000,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -8.0,
+      "trials": 2500,
+      "seed": 1001,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -6.0,
+      "trials": 2500,
+      "seed": 1002,
+      "acquired": 3,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -5.0,
+      "trials": 2500,
+      "seed": 1003,
+      "acquired": 12,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -4.0,
+      "trials": 2500,
+      "seed": 1004,
+      "acquired": 84,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -3.5,
+      "trials": 2500,
+      "seed": 1005,
+      "acquired": 152,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -3.0,
+      "trials": 2500,
+      "seed": 1006,
+      "acquired": 251,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -2.5,
+      "trials": 2500,
+      "seed": 1007,
+      "acquired": 455,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -2.0,
+      "trials": 2500,
+      "seed": 1008,
+      "acquired": 767,
+      "correct": 0
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -1.5,
+      "trials": 2500,
+      "seed": 1009,
+      "acquired": 1090,
+      "correct": 5
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 1010,
+      "acquired": 1501,
+      "correct": 7
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 1011,
+      "acquired": 1873,
+      "correct": 54
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 1012,
+      "acquired": 2170,
+      "correct": 134
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 1013,
+      "acquired": 2393,
+      "correct": 348
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 1014,
+      "acquired": 2453,
+      "correct": 638
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 1015,
+      "acquired": 2487,
+      "correct": 1082
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 1016,
+      "acquired": 2500,
+      "correct": 1436
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 1017,
+      "acquired": 2500,
+      "correct": 1756
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 1018,
+      "acquired": 2500,
+      "correct": 2097
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 1019,
+      "acquired": 2500,
+      "correct": 2261
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 1020,
+      "acquired": 2500,
+      "correct": 2364
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 1021,
+      "acquired": 2500,
+      "correct": 2420
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 1022,
+      "acquired": 2500,
+      "correct": 2474
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 1023,
+      "acquired": 2500,
+      "correct": 2483
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 1024,
+      "acquired": 2500,
+      "correct": 2490
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 1025,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 1026,
+      "acquired": 2500,
+      "correct": 2499
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 7.5,
+      "trials": 2500,
+      "seed": 1027,
+      "acquired": 2500,
+      "correct": 2499
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 8.0,
+      "trials": 2500,
+      "seed": 1028,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 9.0,
+      "trials": 2500,
+      "seed": 1029,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2d322c00057814b18c9dc43393662b98000000",
+      "encoded_bits": 224,
+      "ramp": 8,
+      "snr_db": 10.0,
+      "trials": 2500,
+      "seed": 1030,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -10.0,
+      "trials": 2500,
+      "seed": 1031,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -8.0,
+      "trials": 2500,
+      "seed": 1032,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -6.0,
+      "trials": 2500,
+      "seed": 1033,
+      "acquired": 1,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -5.0,
+      "trials": 2500,
+      "seed": 1034,
+      "acquired": 13,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -4.0,
+      "trials": 2500,
+      "seed": 1035,
+      "acquired": 73,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -3.5,
+      "trials": 2500,
+      "seed": 1036,
+      "acquired": 152,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -3.0,
+      "trials": 2500,
+      "seed": 1037,
+      "acquired": 249,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -2.5,
+      "trials": 2500,
+      "seed": 1038,
+      "acquired": 458,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -2.0,
+      "trials": 2500,
+      "seed": 1039,
+      "acquired": 741,
+      "correct": 0
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -1.5,
+      "trials": 2500,
+      "seed": 1040,
+      "acquired": 1121,
+      "correct": 2
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 1041,
+      "acquired": 1489,
+      "correct": 11
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 1042,
+      "acquired": 1881,
+      "correct": 50
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 1043,
+      "acquired": 2196,
+      "correct": 147
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 1044,
+      "acquired": 2359,
+      "correct": 350
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 1045,
+      "acquired": 2452,
+      "correct": 633
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 1046,
+      "acquired": 2488,
+      "correct": 1030
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 1047,
+      "acquired": 2500,
+      "correct": 1360
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 1048,
+      "acquired": 2500,
+      "correct": 1736
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 1049,
+      "acquired": 2500,
+      "correct": 2043
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 1050,
+      "acquired": 2500,
+      "correct": 2222
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 1051,
+      "acquired": 2500,
+      "correct": 2355
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 1052,
+      "acquired": 2500,
+      "correct": 2429
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 1053,
+      "acquired": 2500,
+      "correct": 2471
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 1054,
+      "acquired": 2500,
+      "correct": 2481
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 1055,
+      "acquired": 2500,
+      "correct": 2495
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 1056,
+      "acquired": 2500,
+      "correct": 2497
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 1057,
+      "acquired": 2500,
+      "correct": 2497
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 7.5,
+      "trials": 2500,
+      "seed": 1058,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 8.0,
+      "trials": 2500,
+      "seed": 1059,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 9.0,
+      "trials": 2500,
+      "seed": 1060,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "043a2f4a7000057816e35f9dab759e06b398000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 10.0,
+      "trials": 2500,
+      "seed": 1061,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -10.0,
+      "trials": 2500,
+      "seed": 1062,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -8.0,
+      "trials": 2500,
+      "seed": 1063,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -6.0,
+      "trials": 2500,
+      "seed": 1064,
+      "acquired": 2,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -5.0,
+      "trials": 2500,
+      "seed": 1065,
+      "acquired": 24,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -4.0,
+      "trials": 2500,
+      "seed": 1066,
+      "acquired": 82,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -3.5,
+      "trials": 2500,
+      "seed": 1067,
+      "acquired": 168,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -3.0,
+      "trials": 2500,
+      "seed": 1068,
+      "acquired": 264,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -2.5,
+      "trials": 2500,
+      "seed": 1069,
+      "acquired": 490,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -2.0,
+      "trials": 2500,
+      "seed": 1070,
+      "acquired": 753,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -1.5,
+      "trials": 2500,
+      "seed": 1071,
+      "acquired": 1098,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 1072,
+      "acquired": 1524,
+      "correct": 0
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 1073,
+      "acquired": 1885,
+      "correct": 3
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 1074,
+      "acquired": 2194,
+      "correct": 9
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 1075,
+      "acquired": 2355,
+      "correct": 42
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 1076,
+      "acquired": 2465,
+      "correct": 180
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 1077,
+      "acquired": 2491,
+      "correct": 446
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 1078,
+      "acquired": 2499,
+      "correct": 848
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 1079,
+      "acquired": 2500,
+      "correct": 1273
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 1080,
+      "acquired": 2500,
+      "correct": 1703
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 1081,
+      "acquired": 2500,
+      "correct": 2052
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 1082,
+      "acquired": 2500,
+      "correct": 2265
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 1083,
+      "acquired": 2500,
+      "correct": 2379
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 1084,
+      "acquired": 2500,
+      "correct": 2456
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 1085,
+      "acquired": 2500,
+      "correct": 2484
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 1086,
+      "acquired": 2500,
+      "correct": 2494
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 1087,
+      "acquired": 2500,
+      "correct": 2496
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 1088,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 7.5,
+      "trials": 2500,
+      "seed": 1089,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 8.0,
+      "trials": 2500,
+      "seed": 1090,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 9.0,
+      "trials": 2500,
+      "seed": 1091,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2d322c00000000304c30000038f4942205c9384000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 10.0,
+      "trials": 2500,
+      "seed": 1092,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -10.0,
+      "trials": 2500,
+      "seed": 1093,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -8.0,
+      "trials": 2500,
+      "seed": 1094,
+      "acquired": 0,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -6.0,
+      "trials": 2500,
+      "seed": 1095,
+      "acquired": 5,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -5.0,
+      "trials": 2500,
+      "seed": 1096,
+      "acquired": 24,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -4.0,
+      "trials": 2500,
+      "seed": 1097,
+      "acquired": 83,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -3.5,
+      "trials": 2500,
+      "seed": 1098,
+      "acquired": 148,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -3.0,
+      "trials": 2500,
+      "seed": 1099,
+      "acquired": 265,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -2.5,
+      "trials": 2500,
+      "seed": 1100,
+      "acquired": 428,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -2.0,
+      "trials": 2500,
+      "seed": 1101,
+      "acquired": 744,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -1.5,
+      "trials": 2500,
+      "seed": 1102,
+      "acquired": 1081,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 1103,
+      "acquired": 1494,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 1104,
+      "acquired": 1947,
+      "correct": 0
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 1105,
+      "acquired": 2185,
+      "correct": 8
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 1106,
+      "acquired": 2365,
+      "correct": 46
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 1107,
+      "acquired": 2455,
+      "correct": 166
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 1108,
+      "acquired": 2488,
+      "correct": 445
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 1109,
+      "acquired": 2500,
+      "correct": 882
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 1110,
+      "acquired": 2499,
+      "correct": 1296
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 1111,
+      "acquired": 2500,
+      "correct": 1723
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 1112,
+      "acquired": 2500,
+      "correct": 2055
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 1113,
+      "acquired": 2500,
+      "correct": 2246
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 1114,
+      "acquired": 2500,
+      "correct": 2379
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 1115,
+      "acquired": 2500,
+      "correct": 2438
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 1116,
+      "acquired": 2500,
+      "correct": 2477
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 1117,
+      "acquired": 2500,
+      "correct": 2493
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 1118,
+      "acquired": 2500,
+      "correct": 2493
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 1119,
+      "acquired": 2500,
+      "correct": 2499
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 7.5,
+      "trials": 2500,
+      "seed": 1120,
+      "acquired": 2500,
+      "correct": 2499
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 8.0,
+      "trials": 2500,
+      "seed": 1121,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 9.0,
+      "trials": 2500,
+      "seed": 1122,
+      "acquired": 2500,
+      "correct": 2500
+    },
+    {
+      "payload": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 481,
+      "ramp": 8,
+      "snr_db": 10.0,
+      "trials": 2500,
+      "seed": 1123,
+      "acquired": 2500,
+      "correct": 2500
+    }
+  ],
+  "isolated_holdout": [
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 2000,
+      "acquired": 1528,
+      "correct": 12
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 2001,
+      "acquired": 1904,
+      "correct": 53
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 2002,
+      "acquired": 2197,
+      "correct": 137
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 2003,
+      "acquired": 2359,
+      "correct": 364
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 2004,
+      "acquired": 2461,
+      "correct": 656
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 2005,
+      "acquired": 2489,
+      "correct": 1015
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 2006,
+      "acquired": 2499,
+      "correct": 1398
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 2007,
+      "acquired": 2500,
+      "correct": 1757
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 2008,
+      "acquired": 2500,
+      "correct": 2057
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 2009,
+      "acquired": 2500,
+      "correct": 2230
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 2010,
+      "acquired": 2500,
+      "correct": 2365
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 2011,
+      "acquired": 2500,
+      "correct": 2437
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 2012,
+      "acquired": 2500,
+      "correct": 2462
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 2013,
+      "acquired": 2500,
+      "correct": 2486
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 2014,
+      "acquired": 2500,
+      "correct": 2494
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 2015,
+      "acquired": 2500,
+      "correct": 2497
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 2016,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 2017,
+      "acquired": 1533,
+      "correct": 1
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 2018,
+      "acquired": 1899,
+      "correct": 0
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 2019,
+      "acquired": 2182,
+      "correct": 14
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 2020,
+      "acquired": 2387,
+      "correct": 55
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 2021,
+      "acquired": 2460,
+      "correct": 164
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 2022,
+      "acquired": 2491,
+      "correct": 453
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 2023,
+      "acquired": 2499,
+      "correct": 836
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 2024,
+      "acquired": 2500,
+      "correct": 1322
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 2025,
+      "acquired": 2500,
+      "correct": 1734
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 2026,
+      "acquired": 2500,
+      "correct": 2051
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 2027,
+      "acquired": 2500,
+      "correct": 2254
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 2028,
+      "acquired": 2500,
+      "correct": 2392
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 2029,
+      "acquired": 2500,
+      "correct": 2455
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 2030,
+      "acquired": 2500,
+      "correct": 2481
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 2031,
+      "acquired": 2500,
+      "correct": 2494
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 2032,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 2033,
+      "acquired": 2500,
+      "correct": 2498
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": -1.0,
+      "trials": 2500,
+      "seed": 2034,
+      "acquired": 1501,
+      "correct": 14
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": -0.5,
+      "trials": 2500,
+      "seed": 2035,
+      "acquired": 1907,
+      "correct": 38
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 0.0,
+      "trials": 2500,
+      "seed": 2036,
+      "acquired": 2214,
+      "correct": 150
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 0.5,
+      "trials": 2500,
+      "seed": 2037,
+      "acquired": 2368,
+      "correct": 350
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 1.0,
+      "trials": 2500,
+      "seed": 2038,
+      "acquired": 2448,
+      "correct": 665
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 1.5,
+      "trials": 2500,
+      "seed": 2039,
+      "acquired": 2493,
+      "correct": 1013
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 2.0,
+      "trials": 2500,
+      "seed": 2040,
+      "acquired": 2497,
+      "correct": 1442
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 2.5,
+      "trials": 2500,
+      "seed": 2041,
+      "acquired": 2500,
+      "correct": 1786
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 3.0,
+      "trials": 2500,
+      "seed": 2042,
+      "acquired": 2500,
+      "correct": 2054
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 3.5,
+      "trials": 2500,
+      "seed": 2043,
+      "acquired": 2500,
+      "correct": 2210
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 2044,
+      "acquired": 2500,
+      "correct": 2364
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 4.5,
+      "trials": 2500,
+      "seed": 2045,
+      "acquired": 2500,
+      "correct": 2438
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 5.0,
+      "trials": 2500,
+      "seed": 2046,
+      "acquired": 2500,
+      "correct": 2476
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 5.5,
+      "trials": 2500,
+      "seed": 2047,
+      "acquired": 2500,
+      "correct": 2482
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 6.0,
+      "trials": 2500,
+      "seed": 2048,
+      "acquired": 2500,
+      "correct": 2494
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 6.5,
+      "trials": 2500,
+      "seed": 2049,
+      "acquired": 2500,
+      "correct": 2496
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "encoded_bits": 225,
+      "ramp": 3,
+      "snr_db": 7.0,
+      "trials": 2500,
+      "seed": 2050,
+      "acquired": 2500,
+      "correct": 2500
+    }
+  ],
+  "isolated_crossings": [
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "crossings": [
+        {
+          "per": 0.1,
+          "reference_db": 3.574074074074074,
+          "model_db": 3.4283100176065955
+        },
+        {
+          "per": 0.2,
+          "reference_db": 2.9050000000000002,
+          "model_db": 2.8216572212624738
+        },
+        {
+          "per": 0.5,
+          "reference_db": 1.8067885117493472,
+          "model_db": 1.6764972249415286
+        },
+        {
+          "per": 0.9,
+          "reference_db": 0.24889867841409702,
+          "model_db": 0.2356419885290691
+        }
+      ]
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "crossings": [
+        {
+          "per": 0.1,
+          "reference_db": 3.9901477832512318,
+          "model_db": 4.056247281140432
+        },
+        {
+          "per": 0.2,
+          "reference_db": 3.419558359621451,
+          "model_db": 3.468733982825974
+        },
+        {
+          "per": 0.5,
+          "reference_db": 2.4259259259259256,
+          "model_db": 2.530338977312113
+        },
+        {
+          "per": 0.9,
+          "reference_db": 1.14878892733564,
+          "model_db": 1.206778278632933
+        }
+      ]
+    },
+    {
+      "payload": "483a2ca3ac0057814b18c9dc433943836184400000",
+      "crossings": [
+        {
+          "per": 0.1,
+          "reference_db": 3.6298701298701297,
+          "model_db": 3.4249660406173077
+        },
+        {
+          "per": 0.2,
+          "reference_db": 2.8992537313432836,
+          "model_db": 2.817722571988088
+        },
+        {
+          "per": 0.5,
+          "reference_db": 1.7762237762237763,
+          "model_db": 1.6710098363907848
+        },
+        {
+          "per": 0.9,
+          "reference_db": 0.2499999999999996,
+          "model_db": 0.2295741257488974
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 10.0,
+      "trials": 2500,
+      "seed": 3000,
+      "acquired": 2500,
+      "correct": 2500,
+      "name": "sensitivity",
+      "wanted_dbm": -107.0,
+      "noise_dbm": -117.0,
+      "model_per": 0.0,
+      "wilson_per": [
+        0,
+        0.001534226061782461
+      ]
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 16.0,
+      "trials": 2500,
+      "seed": 3001,
+      "acquired": 2500,
+      "correct": 2479,
+      "name": "full_overlap",
+      "wanted_dbm": -101.0,
+      "noise_dbm": -117.0,
+      "model_per": 0.0001194658631554768,
+      "wilson_per": [
+        0.00550072035459367,
+        0.012807730709350842
+      ],
+      "interferer": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "interferer_ramp": 8,
+      "offset_bits": -8,
+      "ci_db": 10
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 16.0,
+      "trials": 2500,
+      "seed": 3002,
+      "acquired": 2500,
+      "correct": 2490,
+      "name": "short_overlap",
+      "wanted_dbm": -101.0,
+      "noise_dbm": -117.0,
+      "model_per": 0.004905444685180282,
+      "wilson_per": [
+        0.0021741940918635163,
+        0.0073477581614246855
+      ],
+      "interferer": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "interferer_ramp": 8,
+      "offset_bits": 56,
+      "ci_db": 6
+    },
+    {
+      "payload": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "encoded_bits": 480,
+      "ramp": 8,
+      "snr_db": 16.0,
+      "trials": 2500,
+      "seed": 3003,
+      "acquired": 2500,
+      "correct": 2412,
+      "name": "long_overlap",
+      "wanted_dbm": -101.0,
+      "noise_dbm": -117.0,
+      "model_per": 0.009037405765883966,
+      "wilson_per": [
+        0.028659673685343147,
+        0.043166542861689826
+      ],
+      "interferer": "143a2f4a7000000000304c3000004cf5542204d4052000000000000000460a0785144018f078805208f48000000000000000000000",
+      "interferer_ramp": 8,
+      "offset_bits": 56,
+      "ci_db": 6
+    },
+    {
+      "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+      "encoded_bits": 226,
+      "ramp": 8,
+      "snr_db": 4.0,
+      "trials": 2500,
+      "seed": 3004,
+      "acquired": 1690,
+      "correct": 0,
+      "name": "training_overlap",
+      "wanted_dbm": -113.0,
+      "noise_dbm": -117.0,
+      "model_per": 0.999595934096253,
+      "wilson_per": [
+        0.9984657739382173,
+        0.9999999999999999
+      ],
+      "interferer": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+      "interferer_ramp": 8,
+      "offset_bits": 4,
+      "ci_db": -2
+    }
+  ],
+  "sensitivity_anchor_diagnostic": {
+    "payload": "043a2ca3a4000578149ba59dc3e293b62f98000000",
+    "encoded_bits": 226,
+    "ramp": 8,
+    "snr_db": 8.905000000000001,
+    "trials": 2500,
+    "seed": 4500,
+    "acquired": 2500,
+    "correct": 1776,
+    "wanted_dbm": -101.0,
+    "equivalent_noise_dbm": -109.905,
+    "interferer": "143a2ca3a800000000304c3000005c54d4803050140000000000000000460a0785144018f078805208f48000000000000000000000",
+    "interferer_ramp": 8,
+    "offset_bits": -8,
+    "ci_db": 10,
+    "model_per": 0.0012412046511963704
+  }
+}

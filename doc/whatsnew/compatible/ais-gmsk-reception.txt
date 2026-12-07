@@ -1,0 +1,3 @@
+Calibrated GMSK reception for terrestrial AIS
+
+Set receptionModel to "gmsk" on an AIS radio port to estimate packet errors from signal power, encoded burst length, and the timing of co-channel interference. The deterministic threshold receiver remains the default.

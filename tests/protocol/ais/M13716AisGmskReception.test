@@ -1,0 +1,210 @@
+%description:
+Compare threshold eligibility and calibrated GMSK delivery of one- and two-slot AIS reports.
+
+%extraargs: -r 0..8
+
+%includes:
+#include "AisGmskTestSupport.h"
+#include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
+
+%global:
+using namespace inet;
+using namespace inet::aistest;
+using namespace inet::physicallayer;
+
+Define_Module(ObservedAisReceiver);
+
+class Observer : public GmskObservationProbe
+{
+    cMessage *stimulus = nullptr;
+    int testCase = 0;
+    int departures = 0;
+    int rejected = 0;
+    std::vector<bool> bitErrors;
+
+    virtual void initialize() override
+    {
+        GmskObservationProbe::initialize();
+        testCase = par("testCase");
+        station("radioMedium")->subscribe(IRadioMedium::signalDepartureStartedSignal, this);
+        station("sink")->subscribe(registerSignal("receptionEnded"), this);
+        station("sink")->subscribe(registerSignal("frameRejected"), this);
+        stimulus = new cMessage("AIS positions and voyage data");
+        scheduleAt(SimTime(0.1), stimulus);
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *) override
+    {
+        if (signal == registerSignal("frameRejected") && value == 0)
+            ++rejected;
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        if (simTime() == SimTime(0.1)) {
+            sendReport("source", POSITION, 0);
+            scheduleAt(SimTime(0.2), message);
+        }
+        else if (testCase == 7) {
+            const char *bits = "110011001100110011001100111111101001010110000101111100010110001010011001010101010101010111101010001111110100011101010110101100010110110101001101010101010101010101010101010101010101010101010101010100010110001000011111110";
+            std::vector<bool> levels;
+            for (; *bits; ++bits)
+                levels.push_back(*bits == '1');
+            sendFrame("emitter", makeShared<BitsChunk>(levels), AIS1);
+        }
+        else
+            sendReport("source", VOYAGE, 0);
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == IRadioMedium::signalDepartureStartedSignal) {
+            const auto transmission = check_and_cast<const ITransmission *>(value);
+            const auto analog = check_and_cast<const ScalarTransmissionAnalogModel *>(transmission->getAnalogModel());
+            ASSERT(transmission->getStartTime() == SimTime(0.1 + departures * 0.1));
+            ASSERT(analog->getCenterFrequency() == Hz(AIS1) && analog->getPower() == W(12.5));
+            const auto bits = transmission->getPacket()->getDataLength().get<b>();
+            ASSERT(bits == (departures == 0 ? 226 : testCase == 7 ? 219 : 480));
+            ASSERT(transmission->getDuration() == ais::aisBitTime(8) + ais::aisBitTime(bits));
+            ++departures;
+        }
+        else if (signal == registerSignal("receptionEnded"))
+            bitErrors.push_back(check_and_cast<const Packet *>(details)->hasBitError());
+        else
+            GmskObservationProbe::receiveSignal(source, signal, value, details);
+    }
+
+    virtual void verify() const override
+    {
+        ASSERT(departures == 2);
+        const auto reports = select("sink", false, 1, 5);
+        const auto observation = receiver("sink", 0);
+        const auto& decisions = observation->decisions;
+        if (testCase < 2) {
+            ASSERT(decisions.empty());
+            ASSERT(reports.size() == (testCase == 0 ? 2 : 0));
+            ASSERT(observation->getRNG(0)->getNumbersDrawn() == 0);
+            return;
+        }
+        ASSERT(decisions.size() == 2 && bitErrors.size() == 2);
+        const double powers[] = {-106.9, -107.1, -114.5, -114.5, -135, -35.66764286415, -107};
+        const double per[][2] = {{0, 0}, {0.000012275877, 0.000027711667},
+            {0.271812764304, 0.511259246659}, {0.271812764304, 0.511259246659}, {1, 1}, {0, 0}, {0, 0}};
+        const bool phySuccess = testCase != 5 && testCase != 6;
+        for (size_t i = 0; i < decisions.size(); ++i) {
+            const auto& decision = decisions[i];
+            ASSERT(std::abs(decision.wantedDbm - powers[testCase - 2]) < 0.00001);
+            ASSERT(std::abs(decision.per - per[testCase - 2][i]) < 1e-6);
+            ASSERT(decision.draws == (decision.per > 0 && decision.per < 1 ? 1 : 0));
+            ASSERT(decision.success == phySuccess && bitErrors[i] != phySuccess);
+        }
+        ASSERT(reports.size() == (testCase == 7 ? 1 : phySuccess ? 2 : 0));
+        ASSERT(rejected == (testCase == 7 ? 1 : phySuccess ? 0 : 2));
+        for (size_t i = 0; i < reports.size(); ++i) {
+            ASSERT(reports[i].report->getMmsi() == 244001001 + i);
+            ASSERT(reports[i].frequency == AIS1);
+            ASSERT(reports[i].frameStart + ais::aisBitTime(8) == decisions[i].trainingStart);
+        }
+    }
+
+  public:
+    ~Observer() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.physicallayer.wireless.ais.AisReceiver;
+import inet.queueing.sink.PassivePacketSink;
+
+module ObservedAisReceiver extends AisReceiver
+{
+    parameters:
+        @class(::inet::aistest::ObservedAisReceiver);
+}
+
+simple Observer
+{
+    parameters:
+        int testCase;
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+module RawEmitter
+{
+    submodules:
+        mobility: StationaryMobility;
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        sink[2]: PassivePacketSink;
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> sink[i].in;
+        }
+}
+
+network AisGmskReceptionTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        source: ScriptedStation;
+        sink: ScriptedStation;
+        emitter: RawEmitter;
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisGmskReceptionTest
+sim-time-limit = 0.4s
+cmdenv-event-banners = false
+num-rngs = 2
+seed-set = 0
+seed-1-mt = ${1,1,1,1,1,9,1,1,1 ! variant}
+*.observer.testCase = ${variant=0..8}
+*.sink.radio.receptionModel = ${"threshold","threshold","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk" ! variant}
+*.sink.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
+*.sink.radio.receiver[0].receiver.rng-0 = 1
+*.radioMedium.pathLoss.systemLoss = ${71.23235713584991dB,71.4323571358499dB,71.23235713584991dB,71.4323571358499dB,78.8323571358499dB,78.8323571358499dB,99.3323571358499dB,0dB,71.3323571358499dB ! variant}
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.source.mobility.initialX = 1000m
+*.emitter.mobility.initialX = 1000m
+*.sink.mobility.initialX = 0m
+
+%contains: stdout
+AIS protocol observations passed

@@ -11,6 +11,7 @@ module AisReceiver extends SnirReceiverBase like IReceiver
         double centerFrequency @unit(Hz);
         double sensitivity @unit(dBm) = default(-107dBm);
         double energyDetection @unit(dBm) = default(-110dBm);
+        string receptionModel @enum("threshold","gmsk") = default("threshold");
         snirThreshold = default(6dB);
         snirThresholdMode = "min";
         @class(AisReceiver);

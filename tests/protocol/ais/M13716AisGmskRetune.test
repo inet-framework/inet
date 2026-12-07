@@ -1,0 +1,223 @@
+%description:
+Apply a valid regional command while old- and new-band bursts are in flight.
+
+%includes:
+#include "AisGmskTestSupport.h"
+#include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
+
+%global:
+using namespace inet;
+using namespace inet::aistest;
+using namespace inet::physicallayer;
+
+Define_Module(ObservedAisReceiver);
+
+class Observer : public GmskObservationProbe
+{
+    struct Burst {
+        int id = -1;
+        simtime_t start, end;
+        Hz band;
+        bool attempted = false;
+        bool completed = false;
+    };
+
+    static constexpr int REGIONAL_A = 156625000;
+    std::map<simtime_t, Burst> bursts;
+    cMessage *stimulus = nullptr;
+    int step = 0;
+    std::vector<simtime_t> retune[2];
+
+    virtual void initialize() override
+    {
+        GmskObservationProbe::initialize();
+        station("radioMedium")->subscribe(IRadioMedium::signalDepartureStartedSignal, this);
+        for (auto signal : {"receptionStarted", "receptionEnded", "listeningChanged"})
+            station("ship")->subscribe(registerSignal(signal), this);
+        stimulus = new cMessage("regional channel test");
+        scheduleAt(SimTime(0.05), stimulus);
+    }
+
+    void sendRegionalFrame(std::string_view hex)
+    {
+        Packet payload("logical AIS message", bytes(hex));
+        const auto report = ais::decodeAisPayload(payload);
+        ASSERT(report != nullptr);
+        sendFrame("emitter", ais::encodeAisFrame(report), REGIONAL_A);
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        constexpr double next[] = {0.19, 0.20, 0.205, 0.30};
+        switch (step++) {
+            case 0: sendReport("shore", "10004b59107eac3b000205265c07704c0040000000", 1); break;
+            case 1: sendReport("oldBand", VOYAGE, 0); break;
+            case 2: sendReport("shore", "58004b59104304320815e07a76027b0f2940000000", 1); break;
+            case 3: sendRegionalFrame(OTHER_VOYAGE); break;
+            case 4: sendRegionalFrame(POSITION); return;
+        }
+        scheduleAt(SimTime(next[step - 1]), message);
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t, cObject *) override
+    {
+        if (simTime() != SIMTIME_ZERO && signal == registerSignal("listeningChanged"))
+            retune[check_and_cast<cModule *>(source)->getIndex()].push_back(simTime());
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == IRadioMedium::signalDepartureStartedSignal) {
+            const auto tx = check_and_cast<const ITransmission *>(value);
+            const auto analog = check_and_cast<const ScalarTransmissionAnalogModel *>(tx->getAnalogModel());
+            const auto band = analog->getCenterFrequency();
+            const auto rx = radio("ship", band == Hz(AIS2) ? 1 : 0);
+            const auto arrival = rx->getMedium()->getArrival(rx, tx);
+            ASSERT(bursts.emplace(tx->getStartTime(), Burst{tx->getId(), arrival->getStartTime(), arrival->getEndTime(), band}).second);
+        }
+        else if (signal == registerSignal("receptionStarted") || signal == registerSignal("receptionEnded")) {
+            const auto reception = check_and_cast<const IReception *>(value);
+            const auto tx = reception->getTransmission();
+            auto& burst = bursts.at(tx->getStartTime());
+            ASSERT(burst.id == tx->getId());
+            const auto analog = check_and_cast<const ScalarReceptionAnalogModel *>(reception->getAnalogModel());
+            ASSERT(analog->getCenterFrequency() == burst.band);
+            if (signal == registerSignal("receptionStarted"))
+                burst.attempted = true;
+            else {
+                ASSERT(!check_and_cast<const Packet *>(details)->hasBitError());
+                burst.completed = true;
+            }
+        }
+        else
+            GmskObservationProbe::receiveSignal(source, signal, value, details);
+    }
+
+    virtual void verify() const override
+    {
+        ASSERT(bursts.size() == 5 && retune[0].size() == 1 && retune[1] == retune[0]);
+        const auto sync = select("ship", false, 4, 4);
+        const auto commands = select("ship", false, 22, 22);
+        ASSERT(sync.size() == 1 && commands.size() == 1 && sync.front().time < commands.front().time);
+        ASSERT(sync.front().report->getMmsi() == 1234500 && commands.front().report->getMmsi() == 1234500);
+        const auto& command = bursts.at(SimTime(0.20));
+        ASSERT(command.band == Hz(AIS2) && command.completed && command.end == retune[0].front());
+        const auto& oldBurst = bursts.at(SimTime(0.19));
+        const auto& newBurst = bursts.at(SimTime(0.205));
+        ASSERT(oldBurst.band == Hz(AIS1) && newBurst.band == Hz(REGIONAL_A));
+        for (const auto& burst : {oldBurst, newBurst})
+            ASSERT(burst.start < command.end && command.end < burst.end && !burst.completed);
+        ASSERT(oldBurst.attempted && !newBurst.attempted);
+        const auto& subsequent = bursts.at(SimTime(0.30));
+        const auto positions = select("ship", false, 1, 1);
+        ASSERT(subsequent.completed && positions.size() == 1 && select("ship", false, 5, 5).empty());
+        ASSERT(positions.front().frequency == REGIONAL_A && positions.front().frameStart == subsequent.start);
+        ASSERT(positions.front().report->getMmsi() == 244001001);
+        const auto& first = receiver("ship", 0)->decisions;
+        const auto& second = receiver("ship", 1)->decisions;
+        ASSERT(first.size() == 1 && first.front().transmission == subsequent.id);
+        ASSERT(second.size() == 2 && second.back().transmission == command.id);
+    }
+
+  public:
+    ~Observer() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.physicallayer.wireless.ais.AisReceiver;
+import inet.queueing.sink.PassivePacketSink;
+
+module ObservedAisReceiver extends AisReceiver
+{
+    parameters:
+        @class(::inet::aistest::ObservedAisReceiver);
+}
+
+simple Observer
+{
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+module RawEmitter
+{
+    submodules:
+        mobility: StationaryMobility;
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        sink[2]: PassivePacketSink;
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> sink[i].in;
+        }
+}
+
+network AisGmskRetuneTest
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: ScriptedStation;
+        oldBand: ScriptedStation;
+        emitter: RawEmitter;
+        ship: AisVessel { mmsi = 244005000; profile = "classA"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisGmskRetuneTest
+sim-time-limit = 0.4s
+cmdenv-event-banners = false
+seed-set = 0
+*.ship.radio.receptionModel = "gmsk"
+*.ship.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.ship.mobility.initialX = 0m
+*.shore.mobility.initialX = 100m
+*.oldBand.mobility.initialX = 200m
+*.emitter.mobility.initialX = 300m
+
+%contains: stdout
+AIS protocol observations passed

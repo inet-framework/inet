@@ -6,6 +6,7 @@
 | --- | --- |
 | Exact payload layouts | Independent Annex 7 byte vectors, typed decoding, serialization and packet filtering. [Payload encoding](../../../../../tests/protocol/ais/payload-encoding.md) |
 | VHF framing and parallel reception | Independent NRZI and FCS vectors, clean and corrupt links, distinct-channel delivery and overlapping same-channel loss. [VHF framing](../../../../../tests/protocol/ais/vhf-framing.md) |
+| Calibrated packet-level GMSK reception | Independent waveform calibration, weak and overlapping links, Class B CS ramp and sensing, own-transmission suppression, and command-driven retuning. [GMSK reception](../../../../../tests/protocol/ais/phy-gmsk-reception.md) |
 | Class A position reports and slot protection | Entry, clock synchronization, reservation rollover and comparison of near and far shore reservations. [Autonomous access](../../../../../tests/protocol/ais/class-a-autonomous-access.md) |
 | Class A cadence and static messages | Anchored cadence, extended ITDMA offset, two-slot static delivery and a voyage-data update. [Class A reporting](../../../../../tests/protocol/ais/class-a-reporting.md) |
 | Class B SO | Position report flags, static pair and congestion cadence changes. [Class B SO](../../../../../tests/protocol/ais/class-b-so.md) |

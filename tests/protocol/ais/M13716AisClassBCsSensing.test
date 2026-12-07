@@ -2,32 +2,46 @@
 Place short RF bursts in every candidate period for the first Class B CS report.
 The interferer stops before each carrier-sense decision and before the next nominal report.
 
+%extraargs: -r 0..1
+
 %includes:
-#include "AisTestSupport.h"
-#include "inet/common/ProtocolTag_m.h"
-#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "AisGmskTestSupport.h"
 
 %global:
 using namespace inet;
 using namespace inet::ais;
+using namespace inet::aistest;
 
-class Observer : public inet::aistest::ObservationProbe
+Define_Module(ObservedAisReceiver);
+
+class Observer : public GmskObservationProbe
 {
     cMessage *pulse = nullptr;
     int period = 2250;
     int busy = 0;
+    int attempted = 0;
     simsignal_t busySignal;
 
     virtual void initialize() override
     {
-        ObservationProbe::initialize();
+        GmskObservationProbe::initialize();
         busySignal = registerSignal("carrierBusy");
         getParentModule()->subscribe(busySignal, this);
+        station("ship")->subscribe(registerSignal("receptionStarted"), this);
+        station("monitor")->subscribe(registerSignal("receptionStarted"), this);
         pulse = new cMessage("short RF burst");
         scheduleAt(SimTime(60), pulse);
     }
 
-    using ObservationProbe::receiveSignal;
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == registerSignal("receptionStarted")) {
+            if (simTime() < SimTime(71))
+                ++attempted;
+        }
+        else
+            GmskObservationProbe::receiveSignal(source, signal, value, details);
+    }
 
     virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override
     {
@@ -55,6 +69,18 @@ class Observer : public inet::aistest::ObservationProbe
         ASSERT(tx.size() == 1 && tx.front().time >= SimTime(240));
         const auto phase = std::fmod(tx.front().time.dbl() * 9600, 256);
         ASSERT(std::abs(phase - 20) < 0.001);
+        const auto received = select("monitor", false, 18, 18);
+        ASSERT(received.size() == 1 && received.front().report->getMmsi() == 244001001);
+        if (receiver("ship", 0)->par("receptionModel").stdstringValue() == "gmsk") {
+            ASSERT(attempted == 0);
+            ASSERT(receiver("ship", 0)->getRNG(0)->getNumbersDrawn() == 0);
+            ASSERT(receiver("ship", 1)->getRNG(0)->getNumbersDrawn() == 0);
+            const auto& report = received.front();
+            const auto monitor = receiver("monitor", report.frequency == AIS1 ? 0 : 1);
+            ASSERT(monitor->decisions.size() == 1 && monitor->decisions.front().success);
+            ASSERT(monitor->decisions.front().trainingStart == report.frameStart + aisBitTime(3));
+            ASSERT(monitor->getRNG(0)->getNumbersDrawn() == 0);
+        }
     }
 
   public:
@@ -69,14 +95,45 @@ EV << "Observer compiled\n";
 %file: test.ned
 
 import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
 import inet.mobility.static.StationaryMobility;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
 import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.physicallayer.wireless.ais.AisReceiver;
 import inet.queueing.sink.PassivePacketSink;
 
 simple Observer
 {
+}
+
+module ObservedAisReceiver extends AisReceiver
+{
+    parameters:
+        @class(::inet::aistest::ObservedAisReceiver);
+}
+
+module Monitor
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
 }
 
 module EnergyEmitter
@@ -106,6 +163,7 @@ network AisSensingTest
         radioMedium: AisRadioMedium;
         emitter: EnergyEmitter;
         ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        monitor: Monitor;
         observer: Observer;
 }
 
@@ -116,11 +174,21 @@ network = AisSensingTest
 sim-time-limit = 252s
 cmdenv-event-banners = false
 seed-set = 0
+num-rngs = 5
+*.ship.radio.receptionModel = ${mode="threshold","gmsk"}
+*.monitor.radio.receptionModel = ${mode}
+*.ship.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
+*.monitor.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
+*.ship.radio.receiver[0].receiver.rng-0 = 1
+*.ship.radio.receiver[1].receiver.rng-0 = 2
+*.monitor.radio.receiver[0].receiver.rng-0 = 3
+*.monitor.radio.receiver[1].receiver.rng-0 = 4
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m
 *.emitter.mobility.initialX = 0m
 *.ship.mobility.initialX = 100m
+*.monitor.mobility.initialX = 200m
 
 %contains: stdout
 AIS protocol observations passed

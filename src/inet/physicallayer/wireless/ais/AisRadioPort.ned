@@ -10,6 +10,7 @@ module AisRadioPort
         string radioMediumModule;
         string mobilityModule;
         bool carrierSense = default(false);
+        string receptionModel @enum("threshold","gmsk") = default("threshold");
         *.radioMediumModule = this.radioMediumModule;
         *.signalAnalogRepresentation = "scalar";
         *.antenna.mobilityModule = this.mobilityModule;
@@ -34,6 +35,7 @@ module AisRadioPort
                 transmitter.typename = "GenericTransmitter";
                 transmitter.bitrate = 9600bps;
                 receiver.centerFrequency = index == 0 ? 161.975MHz : 162.025MHz;
+                receiver.receptionModel = default(parent.receptionModel);
         }
     connections allowunconnected:
         transmitIn --> transmitter.upperLayerIn;

@@ -78,7 +78,7 @@ sequenceDiagram
 
 ## Where the error probabilities come from
 
-ITU-R M.1371-6 gives receiver performance limits under specified conditions. For example, the nominal sensitivity benchmark allows up to 20% packet errors at −107 dBm. An offline GMSK reference supplied the response across a range of signal strengths, burst lengths and overlaps. The simulated receiver uses tables fitted from those experiments. In a separate set of trials, the largest difference between the fitted and observed packet-error rates across the selected overlap cases was 2.62 percentage points. [Calibration and ITU-R references](ais-phy.md#standards-and-calibration)
+ITU-R M.1371-6 gives receiver performance limits under specified conditions. For example, the nominal sensitivity benchmark allows up to 20% packet errors at −107 dBm. An offline GMSK reference supplied the response across a range of signal strengths, burst lengths and overlaps. The simulated receiver uses tables fitted from those experiments. In a separate set of trials, the largest difference between the fitted and observed packet-error rates across the selected overlap cases was 2.62 percentage points. [Calibration and ITU-R references](ais-phy.md#standards-and-calibration) · [Measured results](../../tests/protocol/ais/phy-gmsk-reception.md#reference-and-fit)
 
 ## How users will try it
 

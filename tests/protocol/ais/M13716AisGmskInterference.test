@@ -1,0 +1,323 @@
+%description:
+Check calibrated overlap probabilities, late interference, distinct channels, and suppression during own transmission.
+
+%extraargs: -r 0..10
+
+%includes:
+#include "AisGmskTestSupport.h"
+#include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
+
+%global:
+using namespace inet;
+using namespace inet::aistest;
+using namespace inet::physicallayer;
+
+Define_Module(ObservedAisReceiver);
+
+class Observer : public GmskObservationProbe
+{
+    struct Burst {
+        const char *from;
+        std::string_view payload;
+        int channel;
+        simtime_t start;
+        double distance;
+        int id = -1;
+        simtime_t end;
+        double power = NAN;
+    };
+
+    int testCase;
+    std::vector<Burst> bursts;
+    size_t sent = 0;
+    cMessage *sendTimer = nullptr;
+    cMessage *warmTimer = nullptr;
+    const ITransmission *toWarm = nullptr;
+    std::vector<int> started, ended;
+    std::vector<simtime_t> off[2], on[2];
+    bool warmed = false;
+
+    const IRadioMedium *medium() const { return radio("sink", 0)->getMedium(); }
+
+    void add(const char *from, std::string_view payload, int channel, simtime_t start, double distance)
+    {
+        bursts.push_back({from, payload, channel, start, distance});
+    }
+
+    simtime_t sendTime(const Burst& burst) const { return burst.start - SimTime(burst.distance / SPEED_OF_LIGHT); }
+
+    virtual void initialize() override
+    {
+        GmskObservationProbe::initialize();
+        testCase = par("testCase");
+        const SimTime start(0.2);
+        const bool weak = testCase == 5 || testCase == 6;
+        const double wantedDistance = weak ? 3981.07170553 : 1000;
+        if (testCase <= 6) {
+            add("near", testCase >= 1 && testCase <= 4 ? VOYAGE : POSITION, 0, start, wantedDistance);
+            if (testCase == 0 || testCase == 6)
+                add("far", VOYAGE, 0, start + ais::aisBitTime(testCase == 0 ? -8 : 4), 3162.27766017);
+            else if (testCase != 5)
+                add("far", testCase == 1 || testCase == 3 ? POSITION : OTHER_VOYAGE, 0, start + ais::aisBitTime(56), 1995.26231497);
+        }
+        else if (testCase <= 8) {
+            add("near", POSITION, 0, start, 2511.88643151);
+            add("far", VOYAGE, 1, testCase == 7 ? SimTime(0.3) : start, 2511.88643151);
+        }
+        else if (testCase == 9) {
+            add("near", VOYAGE, 0, start, 1000);
+            add("far", POSITION, 0, start + ais::aisBitTime(56), 1995.26231497);
+            add("other", POSITION, 0, start + ais::aisBitTime(100), 2511.88643151);
+        }
+        else {
+            add("near", VOYAGE, 0, SimTime(0.214), 1000);
+            add("far", OTHER_VOYAGE, 1, SimTime(0.214), 1000);
+            add("sink", POSITION, 0, SimTime(0.220), 0);
+            add("other", POSITION, 0, SimTime(0.233), 2511.88643151);
+            add("extra", POSITION, 1, SimTime(0.233), 1000);
+            add("near", VOYAGE, 0, SimTime(0.31), 1000);
+            add("far", OTHER_VOYAGE, 1, SimTime(0.31), 1000);
+        }
+        std::stable_sort(bursts.begin(), bursts.end(), [&](const auto& a, const auto& b) { return sendTime(a) < sendTime(b); });
+        for (auto name : {"receptionStarted", "receptionEnded", "radioModeChanged"})
+            station("sink")->subscribe(registerSignal(name), this);
+        station("radioMedium")->subscribe(IRadioMedium::signalDepartureStartedSignal, this);
+        sendTimer = new cMessage("send AIS");
+        warmTimer = new cMessage("warm only SNIR cache");
+        scheduleAt(sendTime(bursts.front()), sendTimer);
+        if (weak)
+            scheduleAt(start + SimTime(50, SIMTIME_US), warmTimer);
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        if (message == warmTimer) {
+            ASSERT(toWarm && started.size() == 1 && ended.empty());
+            const auto observed = receiver("sink", 0);
+            ASSERT(observed->getRNG(0)->getNumbersDrawn() == 0);
+            ASSERT(medium()->getSNIR(radio("sink", 0), toWarm));
+            ASSERT(observed->getRNG(0)->getNumbersDrawn() == 0);
+            warmed = true;
+        }
+        else {
+            const auto& burst = bursts[sent++];
+            sendReport(burst.from, burst.payload, burst.channel);
+            if (sent < bursts.size())
+                scheduleAt(sendTime(bursts[sent]), message);
+        }
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *) override
+    {
+        const auto module = check_and_cast<cModule *>(source);
+        if (signal == registerSignal("radioModeChanged") && testCase == 10 && module->isVector()) {
+            const int channel = module->getIndex();
+            if (value == IRadio::RADIO_MODE_SLEEP)
+                off[channel].push_back(simTime());
+            else if (value == IRadio::RADIO_MODE_RECEIVER)
+                on[channel].push_back(simTime());
+        }
+    }
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == IRadioMedium::signalDepartureStartedSignal) {
+            const auto tx = check_and_cast<const ITransmission *>(value);
+            const auto sender = check_and_cast<const cModule *>(tx->getTransmitterRadio())->getParentModule()->getParentModule();
+            const auto it = std::find_if(bursts.begin(), bursts.end(), [&](const auto& burst) {
+                return burst.id == -1 && sender == station(burst.from) && tx->getStartTime() == sendTime(burst);
+            });
+            ASSERT(it != bursts.end());
+            it->id = tx->getId();
+            const auto rx = radio("sink", it->channel);
+            const auto arrival = medium()->getArrival(rx, tx);
+            ASSERT(arrival->getStartTime() == it->start);
+            it->end = arrival->getEndTime();
+            const int bits = it->payload == POSITION ? 226 : it->payload == VOYAGE ? 480 : 481;
+            ASSERT(it->end == it->start + ais::aisBitTime(8) + ais::aisBitTime(bits));
+            if (sender != station("sink")) {
+                const auto received = medium()->getReception(rx, tx);
+                const auto analog = check_and_cast<const ScalarReceptionAnalogModel *>(received->getAnalogModel());
+                ASSERT(analog->getCenterFrequency() == Hz(it->channel ? AIS2 : AIS1));
+                it->power = math::mW2dBmW(analog->getPower().get() * 1000);
+                const double expected = -101 - 20 * std::log10(it->distance / 1000) - 20 * std::log10(analog->getCenterFrequency().get() / AIS1);
+                ASSERT(std::abs(it->power - expected) < 1e-5);
+            }
+            if ((testCase == 5 || testCase == 6) && sender == station("near"))
+                toWarm = tx;
+        }
+        else if (signal == registerSignal("receptionStarted") || signal == registerSignal("receptionEnded")) {
+            const auto reception = check_and_cast<const IReception *>(value);
+            const auto tx = reception->getTransmission();
+            if (signal == registerSignal("receptionStarted"))
+                started.push_back(tx->getId());
+            else {
+                ended.push_back(tx->getId());
+                const auto rx = check_and_cast<const IRadio *>(source);
+                const auto observed = check_and_cast<const ObservedAisReceiver *>(rx->getReceiver());
+                const auto before = observed->getRNG(0)->getNumbersDrawn();
+                const auto decision = medium()->getReceptionDecision(rx, medium()->getListening(rx, tx), tx, IRadioSignal::SIGNAL_PART_WHOLE);
+                ASSERT(decision->isReceptionSuccessful() != check_and_cast<const Packet *>(details)->hasBitError());
+                ASSERT(observed->getRNG(0)->getNumbersDrawn() == before);
+            }
+        }
+        else
+            GmskObservationProbe::receiveSignal(source, signal, value, details);
+    }
+
+    static bool has(const std::vector<int>& ids, int id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
+
+    virtual void verify() const override
+    {
+        ASSERT(std::all_of(bursts.begin(), bursts.end(), [](const auto& burst) { return burst.id != -1; }));
+        const auto reports = select("sink", false, 1, 5);
+        const auto& decisions = receiver("sink", 0)->decisions;
+        const auto& secondBand = receiver("sink", 1)->decisions;
+        if (testCase == 10) {
+            ASSERT(decisions.size() == 1 && secondBand.size() == 1 && reports.size() == 2);
+            for (int channel = 0; channel < 2; ++channel) {
+                ASSERT(off[channel].size() == 1 && on[channel].back() > off[channel].front());
+                for (const auto& burst : bursts) {
+                    if (burst.channel != channel || burst.from == std::string_view("sink") || burst.start == SimTime(0.31))
+                        continue;
+                    ASSERT(burst.end > on[channel].back());
+                    ASSERT(has(started, burst.id) == (burst.start < off[channel].front()));
+                    ASSERT(!has(ended, burst.id));
+                }
+            }
+            for (const auto& report : reports)
+                ASSERT(report.frameStart == SimTime(0.31));
+            return;
+        }
+        if (testCase == 7 || testCase == 8) {
+            ASSERT(reports.size() == 2 && decisions.size() == 1 && secondBand.size() == 1);
+            ASSERT(std::abs(decisions[0].per - 0.000122752) < 1e-6);
+            ASSERT(std::abs(secondBand[0].per - 0.000280054) < 1e-6);
+            ASSERT(decisions[0].success && secondBand[0].success && decisions[0].draws == 1 && secondBand[0].draws == 1);
+            ASSERT(reports[0].frequency == AIS1 && reports[0].report->getMmsi() == 244001001);
+            ASSERT(reports[1].frequency == AIS2 && reports[1].report->getMmsi() == 244001002);
+            return;
+        }
+        if (testCase == 3 || testCase == 4) {
+            ASSERT(decisions.empty() && reports.empty() && ended.size() == 1);
+            return;
+        }
+        const auto& wanted = *std::find_if(bursts.begin(), bursts.end(), [](const auto& burst) { return burst.from == std::string_view("near"); });
+        const auto d = std::find_if(decisions.begin(), decisions.end(), [&](const auto& decision) { return decision.transmission == wanted.id; });
+        ASSERT(d != decisions.end() && d->trainingStart == wanted.start + ais::aisBitTime(8));
+        ASSERT(d->draws == (d->per > 0 && d->per < 1 ? 1 : 0));
+        if (testCase <= 2) {
+            const double expected[] = {0.0001195, 0.0049054, 0.0090374};
+            ASSERT(std::abs(d->per - expected[testCase]) < 1e-6);
+            ASSERT(d->success && reports.size() == 1 && reports.front().frameStart == wanted.start);
+            ASSERT(decisions.size() == 2);
+            const auto& weaker = decisions[d == decisions.begin() ? 1 : 0];
+            ASSERT(!weaker.success && weaker.wantedDbm < d->wantedDbm);
+            ASSERT(weaker.draws == (weaker.per == 1 ? 0 : 1));
+        }
+        else if (testCase == 5 || testCase == 6) {
+            ASSERT(warmed && decisions.front().transmission == wanted.id);
+            const bool interfered = testCase == 6;
+            ASSERT(std::abs(d->per - (interfered ? 0.9995959 : 0.0483203)) < 1e-6);
+            ASSERT(std::abs(d->acquisition - (interfered ? 0.107194 : 1)) < 1e-6);
+            ASSERT(d->success != interfered && reports.size() == 1);
+            ASSERT(reports.front().report->getMmsi() == (interfered ? 244001002 : 244001001));
+        }
+        else {
+            // 44 bits with each interferer alone, 190 with both and 154 after both end.
+            ASSERT(std::abs(d->per - 0.055856001) < 1e-6 && d->success);
+        }
+    }
+
+  public:
+    ~Observer() { cancelAndDelete(sendTimer); cancelAndDelete(warmTimer); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.physicallayer.wireless.ais.AisReceiver;
+
+module ObservedAisReceiver extends AisReceiver
+{
+    parameters:
+        @class(::inet::aistest::ObservedAisReceiver);
+}
+
+simple Observer
+{
+    parameters:
+        int testCase;
+}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisGmskInterferenceTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        near: ScriptedStation;
+        far: ScriptedStation;
+        other: ScriptedStation;
+        extra: ScriptedStation;
+        sink: ScriptedStation;
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisGmskInterferenceTest
+sim-time-limit = 0.4s
+cmdenv-event-banners = false
+num-rngs = 3
+seed-set = 0
+seed-1-mt = 1
+seed-2-mt = 1
+*.observer.testCase = ${variant=0..10}
+*.sink.radio.receptionModel = ${"gmsk","gmsk","gmsk","threshold","threshold","gmsk","gmsk","gmsk","gmsk","gmsk","gmsk" ! variant}
+*.sink.radio.receiver[*].receiver.typename = "ObservedAisReceiver"
+*.sink.radio.receiver[0].receiver.rng-0 = 1
+*.sink.radio.receiver[1].receiver.rng-0 = 2
+*.radioMedium.pathLoss.systemLoss = 65.3323571358499dB
+*.radioMedium.backgroundNoise.typename = ${"IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","IsotropicScalarBackgroundNoise","","IsotropicScalarBackgroundNoise" ! variant}
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.near.mobility.initialX = ${1000m,1000m,1000m,1000m,1000m,3981.07170553m,3981.07170553m,2511.88643151m,2511.88643151m,1000m,1000m ! variant}
+*.far.mobility.initialX = ${3162.27766017m,1995.26231497m,1995.26231497m,1995.26231497m,1995.26231497m,3162.27766017m,3162.27766017m,2511.88643151m,2511.88643151m,1995.26231497m,1000m ! variant}
+*.other.mobility.initialX = 2511.88643151m
+*.extra.mobility.initialX = 1000m
+*.sink.mobility.initialX = 0m
+
+%contains: stdout
+AIS protocol observations passed
