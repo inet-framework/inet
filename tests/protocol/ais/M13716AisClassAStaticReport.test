@@ -1,5 +1,5 @@
 %description:
-Deliver the periodic Class A static report and a second report after a voyage update.
+Deliver Class A voyage reports and verify startup and daily manufacturer identification.
 
 %includes:
 #include "AisTestSupport.h"
@@ -12,11 +12,27 @@ class Observer : public inet::aistest::ObservationProbe
 {
     virtual void verify() const override
     {
-        const auto reports = select("shore", false, 5, 5);
+        auto reports = select("shore", false, 5, 5);
+        reports.erase(std::remove_if(reports.begin(), reports.end(), [](const auto& event) {
+            return event.time >= SimTime(400);
+        }), reports.end());
         ASSERT(reports.size() == 2 && reports.front().time >= SimTime(360));
         ASSERT(reports.front().report->getChunkLength() == b(424));
         ASSERT(std::string(dynamicPtrCast<const AisStaticVoyageReport>(reports.front().report)->getVesselName()) == "TEST VESSEL");
         ASSERT(std::string(dynamicPtrCast<const AisStaticVoyageReport>(reports.back().report)->getDestination()) == "PORT");
+
+        const auto sent = select("ship", true, 24, 24);
+        const auto received = select("shore", false, 24, 24);
+        ASSERT(sent.size() == 2 && received.size() == sent.size());
+        ASSERT(sent.front().time >= SimTime(60) && sent.front().time <= SimTime(720));
+        const auto interval = sent.back().time - sent.front().time;
+        // The 24-hour timer schedules access, which may take a 150-slot window.
+        ASSERT(interval >= SimTime(86400) && interval < SimTime(86405));
+        for (size_t i = 0; i < sent.size(); ++i) {
+            const auto partB = dynamicPtrCast<const AisStaticDataReportB>(received[i].report);
+            ASSERT(partB && partB->getMmsi() == 244001001 && partB->getManufacturerId() == 0x123456789ab);
+            ASSERT(received[i].frequency == sent[i].frequency && received[i].frameStart >= sent[i].time);
+        }
     }
 };
 
@@ -56,9 +72,12 @@ network AisTestNet
 
 [General]
 network = AisTestNet
-sim-time-limit = 400s
+sim-time-limit = 87130s
 seed-set = 0
-cmdenv-event-banners = false
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+*.observer.cmdenv-log-level = info
+**.cmdenv-log-level = warn
 **.mobility.initFromDisplayString = false
 **.mobility.initialZ = 0m
 *.shore.mobility.initialX = 0m
@@ -66,6 +85,7 @@ cmdenv-event-banners = false
 *.ship.mobility.initialX = 0m
 *.ship.mobility.initialY = 1200m
 *.ship.reporting.vesselName = "TEST VESSEL"
+*.ship.reporting.manufacturerId = 1250999896491
 *.scenarioManager.script = xml("<scenario><set-param t='380s' module='ship.reporting' par='destination' value='PORT'/></scenario>")
 
 %contains: stdout
