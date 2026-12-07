@@ -21,6 +21,8 @@ concurrency:
 # which take the GitHub runners of the organization, cannot hold back a landing: the jobs that build and test on
 # the large runners (label fw-large), the others on any runner of fw (label fw). The repository variable
 # MERGE_QUEUE_RUNNER=github sends the groups to ubuntu-latest, for example while fw is down.
+# MERGE_QUEUE_RUNNER=both lets a group use both: the job environment sends the test jobs of this workflow to
+# ubuntu-latest when enough runners of GitHub are free (3.26 of plan/pending/ci-turnaround.md).
 jobs:
   environment:
     name: Environment and test map
@@ -34,6 +36,8 @@ jobs:
     outputs:
       # the paths of the change: relevant when a path can change a result
       relevant: ${{ steps.paths.outputs.relevant }}
+      # the runners of the test jobs of a group of the merge queue: fw or github
+      pool: ${{ steps.pool.outputs.pool }}
       map: ${{ steps.map.outputs.found }}
       omnetpp_commit: ${{ steps.commits.outputs.omnetpp_commit }}
       opp_repl_commit: ${{ steps.commits.outputs.opp_repl_commit }}
@@ -88,6 +92,29 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - uses: actions/checkout@v6
+        if: github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER == 'both' && steps.paths.outputs.relevant == 'true'
+        with:
+          path: inet
+          sparse-checkout: _scripts/github
+          persist-credentials: false
+      - name: Select the runners of the test jobs
+        id: pool
+        if: github.event_name == 'merge_group' && steps.paths.outputs.relevant == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_QUEUE_RUNNER: ${{ vars.MERGE_QUEUE_RUNNER }}
+        run: |
+          case "$MERGE_QUEUE_RUNNER" in
+            github) pool=github ;;
+            both) pool=$($GITHUB_WORKSPACE/inet/_scripts/github/select-group-pool.sh "$GITHUB_SHA" 2> $RUNNER_TEMP/pool.txt) ;;
+            *) pool=fw ;;
+          esac
+          if [ -f $RUNNER_TEMP/pool.txt ]; then
+            cat $RUNNER_TEMP/pool.txt
+            cat $RUNNER_TEMP/pool.txt >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "pool=$pool" >> $GITHUB_OUTPUT
       - name: Find the test map
         id: map
         if: github.event_name == 'pull_request' && steps.paths.outputs.relevant == 'true'
@@ -224,7 +251,7 @@ jobs:
     # selected test, and for a group or a run by hand with a path that can change a result. Else it takes no
     # runner, and the job `Unit tests` passes (step 12 of plan/pending/ci-turnaround.md).
     if: needs.environment.outputs.build == 'true'
-    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(needs.environment.outputs.pool == 'fw' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     strategy:
       matrix:
         # TODO: add debug/release mode when it becomes the supported
@@ -355,7 +382,7 @@ jobs:
     # whose tests did not pass never lands, so its map is of no use. The job is not part of the required check, so the
     # queue does not wait for it.
     if: github.event_name == 'merge_group' && needs.environment.outputs.relevant == 'true' && needs.unit-tests.result == 'success'
-    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.MERGE_QUEUE_RUNNER != 'github' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
+    runs-on: ${{ fromJSON(needs.environment.outputs.pool == 'fw' && '["self-hosted", "linux", "fw-large"]' || '"ubuntu-latest"') }}
     env:
       OPP_REPL_COMMIT: ${{ needs.environment.outputs.opp_repl_commit }}
     steps:
