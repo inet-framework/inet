@@ -228,7 +228,7 @@ jobs:
       matrix:
         # TODO: add debug/release mode when it becomes supported
         # MODEs or executables based on command line arguments or envvars
-        # the full run of a group of the merge queue runs in coverage mode, which has all flags of the debug mode, and
+        # the full run of a group of the merge queue runs in coverage mode, which is the debug mode with -O1, and
         # records what each run uses, for the test map of the group commit (D12 of the opp_repl plan, step 8B of
         # plan/done/ci-turnaround.md); a pull request and a run by hand run in debug mode
         mode: ${{ fromJSON(github.event_name == 'merge_group' && '["coverage"]' || '["debug"]') }}
