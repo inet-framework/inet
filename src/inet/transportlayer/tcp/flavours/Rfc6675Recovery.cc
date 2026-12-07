@@ -158,8 +158,11 @@ void Rfc6675Recovery::stepC()
 
             // nor segmentRetransmitted() of the algorithm: Karn's rule (RFC 6298 section
             // 3) ends a measurement of the RTT that times a byte of the retransmission
-            if (retransmission && sentBytes > 0)
+            if (retransmission && sentBytes > 0) {
                 conn->getTcpAlgorithmForUpdate()->cancelRttMeasurement(seqNum, seqNum + sentBytes);
+                // and RFC 6298 section 5 for the timer (BD-87)
+                conn->getTcpAlgorithmForUpdate()->rearmRexmitTimerOnRetransmission(seqNum, seqNum + sentBytes);
+            }
 
             // new data moved snd_max, as in sendData() and sendOneNewSegment(); a
             // retransmission leaves the unacknowledged bytes as they are

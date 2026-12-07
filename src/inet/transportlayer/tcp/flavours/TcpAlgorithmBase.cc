@@ -1222,6 +1222,29 @@ void TcpAlgorithmBase::segmentRetransmitted(uint32_t fromseq, uint32_t toseq)
     // ended the measurement before, so a fast retransmit or a probe of the timed segment
     // gave a sample from its first copy (BD-76).
     cancelRttMeasurement(fromseq, toseq);
+    rearmRexmitTimerOnRetransmission(fromseq, toseq);
+}
+
+void TcpAlgorithmBase::rearmRexmitTimerOnRetransmission(uint32_t fromseq, uint32_t toseq)
+{
+    // RFC 6298 section 5: "An implementation MUST manage the retransmission timer(s) in
+    // such a way that a segment is never retransmitted too early, i.e., less than one RTO
+    // after the previous transmission of that segment." The timeout retransmits the
+    // segment at snd_una (5.4), and the timer ran from the last ACK of new data (5.3), so
+    // after a late fast retransmit it fired before the ACK of the retransmission could
+    // come back (BD-87). A retransmission of that segment outside a timeout (a fast
+    // retransmit, step (C), a retransmission of RACK, a probe) restarts the timer when it
+    // would expire sooner; the timeout itself has set it already (5.6). Linux
+    // tcp_xmit_retransmit_queue() rearms the timer when it retransmits the head. While
+    // the probe timeout runs in its place (RFC 8985 section 8), the probe rearms it.
+    if (!seqLE(fromseq, state->snd_una) || !seqLess(state->snd_una, toseq) || tlpTimer->isScheduled())
+        return;
+    if (rexmitTimer->isScheduled()) {
+        if (rexmitTimer->getArrivalTime() >= simTime() + state->rexmit_timeout)
+            return;
+        cancelTimer(rexmitTimer);
+    }
+    conn->scheduleAfter(state->rexmit_timeout, rexmitTimer);
 }
 
 void TcpAlgorithmBase::cancelRttMeasurement(uint32_t fromseq, uint32_t toseq)

@@ -1,0 +1,91 @@
+%description:
+
+RFC 6298 section 5 and Linux tcp_xmit_retransmit_queue() -- a fast retransmit of the segment at
+SND.UNA restarts the retransmission timer.
+
+RFC 6298 section 5: "An implementation MUST manage the retransmission timer(s) in such a way that
+a segment is never retransmitted too early, i.e., less than one RTO after the previous
+transmission of that segment." The timeout retransmits the segment at SND.UNA (step 5.4). INET
+started the timer when data was sent and restarted it at each ACK of new data (steps 5.1 and 5.3),
+so after a fast retransmit that left long after the last ACK of new data, the timer expired before
+the ACK of the fast retransmission could come back, and the timeout sent the same segment again
+(BD-87 of the defect list). Linux tcp_xmit_retransmit_queue() rearms the timer when it
+retransmits the head of the queue.
+
+Host A (TcpReno without SACK; mss 1000, no timestamps, an initial window of ten segments) sends
+10000 bytes at 0.2 s over a path with a round trip of 100 ms; host B acknowledges each segment at
+once. The RTO is 1 s, its minimum. The relay removes the second segment once and holds the third
+to the tenth segment for 0.98 s each. The ACK of the first segment comes at 0.30021248 s and
+restarts the timer for 1.30021248 s; the duplicate ACKs of the held segments come from 1.28038496
+s, and the third of them sends the fast retransmission at 1.28055744 s. Its ACK comes at
+1.38073952 s, after the timer.
+
+Observation: after the fast retransmission no retransmission timeout comes, and the ACK of the
+fast retransmission acknowledges all 10000 bytes.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6298TimerAfterFastRetransmit")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 2000 && tcp.sequenceNo < {isn} + 1 + 10000 && ipv4.totalLengthField > 100B").delay(0.98)
+                       .describe("the third to the tenth segment, by 0.98 s"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .nth(2)
+                  .describe("the fast retransmission of the second segment")
+                  .within(2.0))
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a retransmission timeout")
+                             .within(0.5)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 10000")
+                  .first()
+                  .describe("the ACK of the fast retransmission, of all 10000 bytes")
+                  .within(0.5));
+}
+
+%activity:
+EV << "Rfc6298TimerAfterFastRetransmit compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.tcpAlgorithmClass = "TcpReno"
+**.tcp.sackSupport = false
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 25ms
+**.host2.tcp.delayedAcksEnabled = false
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6298TimerAfterFastRetransmit: PASS

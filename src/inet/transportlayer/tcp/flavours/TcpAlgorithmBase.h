@@ -219,6 +219,8 @@ class INET_API TcpAlgorithmBase : public TcpAlgorithm
 
     virtual void cancelRttMeasurement(uint32_t fromseq, uint32_t toseq) override;
 
+    virtual void rearmRexmitTimerOnRetransmission(uint32_t fromseq, uint32_t toseq) override;
+
     virtual void restartRexmitTimer() override;
 
     virtual bool shouldMarkAck() override;
