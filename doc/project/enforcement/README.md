@@ -138,7 +138,7 @@ The ruleset `master: required checks` of GitHub is the source; this list is its 
 
 The rules for a required job ([TR-REQ-REPORTS](../rule/testing.md#tr-req-reports)):
 
-1. **It reports on each pull request.** Its workflow has no path filter in its pull request trigger. A job with a matrix has no job-level `if:`: GitHub reports a skipped matrix job under the name without the matrix values, so its context never reports. When the job has nothing to test, its steps skip and it reports green. A job-level `if:` on another job must be true for each event of a pull request, because a skipped job counts as passed.
+1. **It reports on each pull request.** Its workflow has no path filter in its pull request trigger. A job with a matrix has no job-level `if:`: GitHub reports a skipped matrix job under the name without the matrix values, so its context never reports. When the job has nothing to test, its steps skip and it reports green. A job-level `if:` on another job must be true for each event of a pull request, because a skipped job counts as passed. A check that compares the pull request with its base has the type `edited` in its trigger, so that it starts when the base of a stacked pull request becomes `master`.
 2. **A rename lands with the ruleset.** A change that renames or removes a required job or a required commit status, or changes the matrix of a required job, needs a change of the ruleset by an admin at the same landing. Otherwise each pull request waits for ever.
 3. **A new job becomes required after it reports.** It first lands and reports on pull requests; then an admin adds its context.
 4. **The gate checks rules 1 and 2.** `check-required-contexts.sh` in the pull-request audit fails a series that breaks them.
