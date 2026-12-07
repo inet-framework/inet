@@ -95,6 +95,8 @@ TcpEventCode TcpConnection::process_RCV_SEGMENT(Packet *tcpSegment, const Ptr<co
     state->prrDeliveredMark = state->deliveredBytes;
     // and the bytes that this segment marks lost (RFC 9937 section 6.2, SafeACK)
     state->prrMarkedLostMark = state->markedLostBytes;
+    // and whether it SACKs new data (RFC 6675 section 2)
+    state->newSackInSegment = false;
     state->accEcnTsProgress = false;
 
     // reset the per-segment D-SACK detection (RFC 2883 loss undo)
@@ -761,8 +763,7 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                         tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
 
                     // in the receivedAckForUnackedData we need the old value
-                    state->dupacks = 0;
-                    state->limitedTransmitBytes = 0;
+                    resetDupAcksAfterAckOfNewData();
 
                     emit(dupAcksSignal, state->dupacks);
                 }
@@ -1878,8 +1879,7 @@ bool TcpConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const Tcp
             tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
 
             // in the receivedAckForUnackedData we need the old value
-            state->dupacks = 0;
-            state->limitedTransmitBytes = 0;
+            resetDupAcksAfterAckOfNewData();
 
             emit(dupAcksSignal, state->dupacks);
         }

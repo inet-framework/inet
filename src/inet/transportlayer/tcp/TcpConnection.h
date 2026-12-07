@@ -613,6 +613,15 @@ class INET_API TcpConnection : public SimpleModule
     virtual void updateMinRtt(simtime_t rtt);
 
     /**
+     * Resets DupAcks and the bytes of Limited Transmit after an ACK of new data (RFC 6675
+     * section 5: "If the incoming ACK is a cumulative acknowledgment, the TCP MUST reset
+     * DupAcks to zero"). When the recovery counted the ACK as a duplicate ACK too (an ACK
+     * with new SACK information, section 2), DupAcks is 1, and the data that step (3)
+     * sent at it beyond the sending by the window stays out of FlightSize.
+     */
+    virtual void resetDupAcksAfterAckOfNewData();
+
+    /**
      * Records the slow-start threshold in the signal ssthresh, as a double. The threshold
      * 0xFFFFFFFF stands for "no threshold" (RFC 5681 section 3.1: "arbitrarily high") and is
      * recorded as inf; every other value is recorded unchanged. All changes of ssthresh are

@@ -272,6 +272,30 @@ void Rfc6675Recovery::limitedTransmitByPipe()
         state->limitedTransmitBytes += newBytes - windowBytes;
 }
 
+void Rfc6675Recovery::receivedAckForUnackedDataOutsideRecovery()
+{
+    //"
+    // Note that an ACK which carries new SACK data is counted as a duplicate
+    // acknowledgment under this definition even if it carries new data, changes
+    // the advertised window, or moves the cumulative acknowledgment point
+    //"
+    // (section 2). So section 5 runs for such an ACK of new data too: the cumulative ACK
+    // reset DupAcks to zero, this duplicate ACK makes it 1, and step (1) and step (2) did
+    // not start a recovery (startRecoveryOnLoss()); step (3) may send new data by the
+    // pipe (BD-74). Section 5 applies when "the TCP is not currently in loss recovery":
+    // not in the recovery of a timeout either, whose go-back sends the outstanding data
+    // first (RFC 5681 section 3.1; Linux sends no new data before the lost data in its
+    // state Loss). With RACK, RFC 8985 section 9.2 says that RFC 6675 "MUST NOT be used",
+    // and the ACK of new data sends by the window of RFC 5681 section 3.1.
+    bool rtoRecovery = state->afterRto
+            || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint));
+    if (!state->newSackInSegment || state->lossRecovery || rtoRecovery || state->lossDetectionMode == 1)
+        return;
+    state->duplicateAckOfNewData = true;
+    state->limitedTransmitBytes = 0;
+    limitedTransmitByPipe();
+}
+
 void Rfc6675Recovery::step4()
 {
     //"
@@ -422,7 +446,6 @@ void Rfc6675Recovery::receivedDuplicateAck()
                 //     Limited Transmit [RFC5681], except that the number of octets
                 //     which may be sent is governed by pipe and cwnd as follows:
                 //"
-
                 limitedTransmitByPipe();
 
                 //"
@@ -562,6 +585,8 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
                 if (sendTime > latestSendTime)
                     latestSendTime = sendTime;
                 uint32_t newlySackedLow = conn->getRexmitQueueForUpdate()->setSackedBit(tmp.getStart(), tmp.getEnd());
+                if (newlySackedLow != 0)
+                    state->newSackInSegment = true; // a duplicate acknowledgment of RFC 6675 section 2
                 // Reordering detection (Linux tcp_sacktag_one/tcp_check_sack_reordering):
                 // a never-retransmitted range newly SACKed BELOW the FACK of an earlier
                 // ACK proves the network delivered it out of order -- data above it
@@ -1170,14 +1195,27 @@ bool Rfc6675Recovery::startRecoveryOnLoss()
     // section 2 counts such an ACK as a duplicate ACK when it carries new SACK
     // information, and step (2) of section 5 goes to step (4) when IsLost (HighACK + 1)
     // returns true. The loss is a segment that RACK marked lost at this ACK, the
-    // condition by which the ACK path arms the reordering timer at zero delay. With
-    // DupThresh an ACK of new data starts no recovery here: whether it counts as a
-    // duplicate ACK is BD-74 of the defect list. A loss that the cumulative ACK shows
-    // counts too (BD-75).
+    // condition by which the ACK path arms the reordering timer at zero delay. A loss
+    // that the cumulative ACK shows counts too (BD-75).
     rackDetectAfterCumulativeAck();
     bool rackMarked = rackLossMarkedByAck;
     rackLossMarkedByAck = false;
-    if (state->lossRecovery || state->lossDetectionMode != 1 || !rackMarked)
+    if (state->lossRecovery)
+        return false;
+    if (state->lossDetectionMode != 1) {
+        // With DupThresh, an ACK of new data with new SACK information is a duplicate ACK
+        // of RFC 6675 section 2, and DupAcks is 1 after it (BD-74): step (1) goes to step
+        // (4) when DupThresh is 1, step (2) when IsLost (HighACK + 1) returns true.
+        if (!state->newSackInSegment || !(state->reordering <= 1 || isLost(state->snd_una)))
+            return false;
+        // RFC 6675 section 5.1: no new recovery before the RecoveryPoint of an RTO
+        if (isRecoveryBlockedAfterRto())
+            return false;
+        EV_INFO << "The ACK of new data is a duplicate ACK that shows a loss: the loss recovery starts before new data is sent\n";
+        step4();
+        return true;
+    }
+    if (!rackMarked)
         return false;
     // The detection of the SACK option runs before SND.UNA moves, so it can mark a
     // segment that this ACK acknowledges cumulatively. The loss is shown only if a

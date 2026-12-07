@@ -156,6 +156,10 @@ void TcpCubic::receivedAckForUnackedData(uint32_t firstSeqAcked)
         slowStart(numSegmentsAcked);
     else if (numSegmentsAcked > 0)
         congestionAvoidance(numSegmentsAcked);
+    // RFC 6675 section 5 step (3) for an ACK of new data that counts as a duplicate ACK
+    // (section 2), after the window grew (BD-74)
+    if (!inFastRecovery && !state->lossRecovery)
+        recovery->receivedAckForUnackedDataOutsideRecovery();
 
     sendData(false);
     ensureRexmitTimerArmed();

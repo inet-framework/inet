@@ -131,6 +131,8 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     virtual void onRexmitTimeout() override;
     virtual void reoTimeout() override;
     virtual bool startRecoveryOnLoss() override;
+
+    virtual void receivedAckForUnackedDataOutsideRecovery() override;
     virtual void segmentsAcked(uint32_t fromSeq, uint32_t toSeq) override;
     virtual void dataSent(uint32_t fromSeq) override;
     virtual void segmentRetransmitted(uint32_t fromSeq, uint32_t toSeq) override;

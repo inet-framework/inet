@@ -151,6 +151,10 @@ void TcpClassicAlgorithmBase::receivedAckForUnackedData(uint32_t firstSeqAcked)
     }
     else if (!processEce(numBytesAcked))
         congestionControl->receivedAckForUnackedData(numBytesAcked);
+    // RFC 6675 section 5 step (3) for an ACK of new data that counts as a duplicate ACK
+    // (section 2), after the window grew (BD-74)
+    if (!recoveryStarted && !inFastRecovery)
+        recovery->receivedAckForUnackedDataOutsideRecovery();
 
     ackProcessed(inFastRecovery);
 

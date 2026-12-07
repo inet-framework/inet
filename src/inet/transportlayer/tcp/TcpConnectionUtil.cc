@@ -3814,6 +3814,17 @@ void TcpConnection::updateMinRtt(simtime_t rtt)
         state->minRtt = rtt;
 }
 
+void TcpConnection::resetDupAcksAfterAckOfNewData()
+{
+    if (state->duplicateAckOfNewData)
+        state->dupacks = 1; // the limitedTransmitBytes of step (3) of this ACK stay
+    else {
+        state->dupacks = 0;
+        state->limitedTransmitBytes = 0;
+    }
+    state->duplicateAckOfNewData = false;
+}
+
 void TcpConnection::emitSsthresh(uint32_t ssthresh)
 {
     emit(ssthreshSignal, ssthresh == 0xFFFFFFFF ? std::numeric_limits<double>::infinity() : (double)ssthresh);

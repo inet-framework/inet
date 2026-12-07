@@ -1,0 +1,100 @@
+%description:
+
+RFC 6675 sections 2 and 5 -- an ACK that moves SND.UNA and carries new SACK information is a
+duplicate ACK: with DupThresh, its step (2) starts the recovery.
+
+RFC 6675 section 2: "Note that an ACK which carries new SACK data is counted as a duplicate
+acknowledgment under this definition even if it carries new data, changes the advertised window,
+or moves the cumulative acknowledgment point". Section 5 resets DupAcks at a cumulative ACK and
+then, for a duplicate ACK outside a recovery, "the TCP MUST increase DupAcks by one and take the
+following steps": (1) DupAcks >= DupThresh goes to step (4), (2) IsLost (HighACK + 1) goes to step
+(4), (3) "The TCP MAY transmit previously unsent data segments as per Limited Transmit", governed by
+pipe and cwnd. INET counted an ACK as a duplicate ACK only when it did not move SND.UNA
+(Rfc6675Recovery::isDuplicateAck()), so none of the steps ran for such an ACK (BD-74 of the defect
+list). With RACK, the default, the recovery already starts at such an ACK when RACK marks a loss
+(BD-71); with the loss detection of DupThresh it did not. Linux runs tcp_fastretrans_alert() for an
+ACK with newly SACKed data (FLAG_DATA_SACKED) and sends by cwnd minus tcp_packets_in_flight(), which
+leaves the SACKed data out.
+
+Host A (TcpNewReno with SACK and the loss detection of DupThresh, lossDetectionMode = "dupthresh";
+mss 1000, no timestamps, an initial window of ten segments) sends 30000 bytes at 0.2 s over a link
+with a round trip of 20 ms. The relay removes the second segment once, and the first two ACKs of
+1000 of host B. The third, at 0.220528 s, is the first that host A gets: it acknowledges the first
+segment, so it moves SND.UNA, and it SACKs the third to the fifth segment, so IsLost (1000) holds
+(more than (DupThresh - 1) * SMSS bytes SACKed above it).
+
+Observation: at that ACK the first data segment of host A is the retransmission of the second
+segment: the recovery starts by step (2). The last step requires that all 30000 bytes are
+acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675DuplicateAckMovesSndUna")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        // Each rule counts the frames that the rules before it leave, so two rules of the
+        // first frame remove the first two.
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo == {isn} + 1 + 1000").nth(1).drop()
+                       .describe("the first ACK of 1000 of host B"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo == {isn} + 1 + 1000").nth(1).drop()
+                       .describe("the second ACK of 1000 of host B"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the third ACK of 1000 of host B, the first that arrives: it moves SND.UNA and SACKs three segments")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .describe("the retransmission of the second segment, the first data segment at that ACK")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6675DuplicateAckMovesSndUna compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+**.tcp.lossDetectionMode = "dupthresh"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675DuplicateAckMovesSndUna: PASS

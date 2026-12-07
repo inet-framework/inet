@@ -1,0 +1,94 @@
+%description:
+
+RFC 6675 sections 2 and 5 -- an ACK that moves SND.UNA and carries new SACK information is a
+duplicate ACK: its step (3) sends new data by the pipe.
+
+RFC 6675 section 2: "Note that an ACK which carries new SACK data is counted as a duplicate
+acknowledgment under this definition even if it carries new data, changes the advertised window,
+or moves the cumulative acknowledgment point". Section 5 resets DupAcks at a cumulative ACK and
+then, for a duplicate ACK outside a recovery, "the TCP MUST increase DupAcks by one and take the
+following steps": (1) DupAcks >= DupThresh goes to step (4), (2) IsLost (HighACK + 1) goes to step
+(4), (3) "The TCP MAY transmit previously unsent data segments as per Limited Transmit", governed by
+pipe and cwnd. INET counted an ACK as a duplicate ACK only when it did not move SND.UNA
+(Rfc6675Recovery::isDuplicateAck()), so none of the steps ran for such an ACK (BD-74 of the defect
+list). The steps are those of the loss detection of DupThresh: with RACK, RFC 8985 section 9.2 says
+that RFC 6675 "MUST NOT be used", and the ACK of new data sends by the window of RFC 5681. Linux runs
+tcp_fastretrans_alert() for an ACK with newly SACKed data (FLAG_DATA_SACKED) and sends by cwnd minus
+tcp_packets_in_flight(), which leaves the SACKed data out.
+
+Host A (TcpNewReno with SACK, lossDetectionMode = "dupthresh", and the count of the RFCs for the
+bytes in flight; mss 1000, no timestamps, an initial window of ten segments) sends 30000 bytes at 0.2 s over
+a link with a round trip of 20 ms. The relay delays the second segment by 1 ms once, so the third
+arrives first, and host B answers it at once with its first ACK, at 0.22035552 s: it acknowledges
+the first segment and SACKs the third. The window grows to 11000 bytes in slow start; IsLost
+(SND.UNA) does not hold at this ACK, so step (3) runs. With the count of RFC 5681 (SND.NXT - SND.UNA = 9000) the room is 2000 bytes;
+with the pipe of RFC 6675, which leaves out the SACKed segment (8000), it is 3000.
+
+Observation: at that ACK host A sends three new segments, up to the one at 12000. The last step
+requires that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675LimitedTransmitAckMovesSndUna")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).delay(0.001)
+                       .describe("the second segment of host A, 1 ms late"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the first ACK of host B: it acknowledges the first segment and SACKs the third")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 12000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the third new segment at that ACK: the room of cwnd beside the pipe, which leaves out the SACKed segment")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6675LimitedTransmitAckMovesSndUna compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+**.tcp.lossDetectionMode = "dupthresh"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675LimitedTransmitAckMovesSndUna: PASS
