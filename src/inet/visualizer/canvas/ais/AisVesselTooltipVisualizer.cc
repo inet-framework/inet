@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "inet/applications/ais/AisReporting.h"
+#include "inet/applications/ais/AisVesselTracker.h"
 
 namespace inet::visualizer {
 
@@ -57,6 +58,7 @@ class AisVesselTooltipVisualizer : public SimpleModule, public cListener
 
     std::map<int, VesselState> vessels;
     std::string receiverName;
+    const ais::AisVesselTracker *tracker = nullptr;
 
   protected:
     virtual void initialize() override;
@@ -83,7 +85,13 @@ void AisVesselTooltipVisualizer::initialize()
     }
     auto receiverReporting = check_and_cast<ais::AisReporting *>(getModuleByPath(par("receiverReportingModule")));
     receiverName = receiverReporting->getParentModule()->getFullName();
-    receiverReporting->subscribe("reportReceived", this);
+    const auto trackerPath = par("trackerModule").stringValue();
+    if (*trackerPath) {
+        tracker = check_and_cast<ais::AisVesselTracker *>(getModuleByPath(trackerPath));
+        receiverName = tracker->getParentModule()->getFullName();
+    }
+    else
+        receiverReporting->subscribe("reportReceived", this);
 }
 
 void AisVesselTooltipVisualizer::receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details)
@@ -123,7 +131,26 @@ void AisVesselTooltipVisualizer::refreshDisplay() const
              << "  (" << vessel->par("profile").stringValue() << ")";
         appendMotion(text, state.reporting->getMotion());
         text << "\n\nLast received report (" << receiverName << ")";
-        if (const auto& lastReport = state.lastReport) {
+        if (tracker) {
+            using Freshness = ais::AisVesselTracker::Freshness;
+            const auto tracked = tracker->getVessel(mmsi);
+            if (tracked && tracked->lastPosition) {
+                const auto& observed = *tracked->lastPosition;
+                const auto freshness = tracker->getFreshness(*tracked);
+                text << "\nObserved position: " << std::setprecision(5) << observed.latitude / 600000.0 << "°, "
+                     << observed.longitude / 600000.0 << "°"
+                     << "\nReception age: " << std::setprecision(2) << (simTime() - observed.received).dbl() << " s ("
+                     << (freshness == Freshness::EXPIRED ? "expired" : freshness == Freshness::STALE ? "stale" : "fresh") << ')';
+                text << "\nPredicted position: ";
+                if (const auto prediction = tracker->predictPosition(*tracked))
+                    text << std::setprecision(5) << prediction->latitude.get() << "°, " << prediction->longitude.get() << "°";
+                else
+                    text << "unavailable";
+            }
+            else
+                text << "\nNo valid position observation";
+        }
+        else if (const auto& lastReport = state.lastReport) {
             text << "\nMessage " << lastReport->messageId << "  received at t="
                  << std::setprecision(2) << lastReport->receptionTime.dbl() << " s"
                  << "  (age " << (simTime() - lastReport->receptionTime).dbl() << " s)";

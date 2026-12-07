@@ -10,6 +10,7 @@ simple AisVesselTooltipVisualizer extends SimpleModule
     parameters:
         string vesselModuleVector;
         string receiverReportingModule;
+        string trackerModule = default("");
         @class(AisVesselTooltipVisualizer);
         @display("i=block/app");
 }
