@@ -4,13 +4,12 @@ pmtudTimeout when the peer sent no MSS option. The client sends no MSS option,
 so the server, with an MSS of 500, keeps 500 (below the default of 536). The
 error for an MTU of 400 lowers the MSS of the server to 360 at its first data
 segment. With pmtudTimeout = 1s, the send of the data at t=3 restores the MSS
-of 500, and the retransmission of 861:1361 at t=3.005 carries 500 bytes. The
-ACK 861 at t=1.205 acknowledges the retransmission of 501:861, so Karn's rule
-(RFC 6298 section 3) takes no RTT sample from it and the RTO stays at its
-initial 3 s: the rest of the first segment, 861:1001, goes again by the fast
-retransmit at t=3.005, not by a timeout at t=2.207. The two segments of the
-send at t=3.001 still carry 360 bytes: sendData() sized them before
-sendSegment() restored the MSS.
+of 500 before it sizes its burst, so its segment 1361:1861 carries 500 bytes
+(BD-89). The ACK 861 at t=1.205 acknowledges the retransmission of 501:861, so
+Karn's rule (RFC 6298 section 3) takes no RTT sample from it and the RTO stays
+at its initial 3 s. The burst of t=3.001 is one segment (Nagle holds the rest),
+so only two duplicate ACKs come, and the rest of the first segment, 861:1001,
+goes again with the timeout at t=4.207.
 
 %inifile: omnetpp.ini
 [General]
@@ -47,7 +46,9 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[3.005 B007] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
+[3.001 B005] A.1000 < B.2000: A 1361:1861(500) ack 1 win 16384 
+[3.003 A005] A.1000 > B.2000: A ack 861 win 16384 
+[4.207 B006] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 PMTUD: probe timeout elapsed, restoring snd_mss from 360 to original 500

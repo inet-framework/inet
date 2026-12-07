@@ -474,6 +474,9 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t sendSegment(uint32_t bytes);
 
+    /** Restores the MSS of the handshake when the timeout of PMTUD has passed since the last reduction (RFC 1191 section 6.3). */
+    virtual void restoreMssAfterPmtudTimeout();
+
     /** Puts the data of a SEND command into the send queue, and starts the busy time of TCP_INFO. */
     virtual void enqueueSendCommandData(Packet *packet);
 

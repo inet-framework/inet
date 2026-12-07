@@ -1,0 +1,64 @@
+%description:
+
+RFC 1191 section 6.3 and Linux tcp_current_mss() -- the first burst after the timeout of PMTUD
+has the MSS that the restore brings back.
+
+RFC 1191 section 6.3 lets a host detect an increase of the path MTU by a periodic restore of its
+estimate (Tcp.pmtudTimeout, 600 s by default, the 10 minutes of the RFC). INET restored the MSS of
+the handshake in TcpConnection::sendSegment(), at the first segment after the timeout, but
+sendData() had sized the segments of the burst before it, so the whole burst kept the reduced MSS,
+and only the next burst had the MSS of the handshake (BD-89 of the defect list). No RFC is broken:
+a segment below the MSS is allowed. Linux tcp_current_mss() takes the path MTU of the route before
+each push is sized, so the first burst after a change has the new MSS.
+
+Host A sends to host B through a router whose link to host B has an MTU of 1000 bytes: 10000 bytes
+at 0.2 s, which reduce the MSS, and 20000 bytes at 1 s and at 3 s; pmtudTimeout is 2 s, so the
+write at 3 s comes after the timeout.
+
+Observation: the first data frame that host A sends after 2.95 s has more than 1000 bytes of IP:
+the MSS of the handshake.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc1191MssRestoreFirstBurst")
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField > 100B && ipv4.totalLengthField <= 1000B")
+             .describe("the first frame of data at the reduced MSS")
+             .within(1.0))
+        .act(action().at(2.95).describe("before the write after the timeout"))
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField > 100B")
+             .first()
+             .assertPacket("ipv4.totalLengthField > 1000B")
+             .describe("the first data frame of the write at 3 s, which must have the MSS of the handshake")
+             .within(0.5));
+}
+
+%activity:
+EV << "Rfc1191MssRestoreFirstBurst compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.pmtudTimeout = 2s
+network = inet.protocoltest.TapRouterNetwork
+*.router.eth[1].mac.mtu = 1000B
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 10000; 1 20000; 3 20000"
+sim-time-limit = 4s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc1191MssRestoreFirstBurst: PASS
