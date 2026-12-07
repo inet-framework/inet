@@ -42,7 +42,7 @@ jobs:
       splits: ${{ steps.select.outputs.splits }}
       build: ${{ steps.select.outputs.build }}
       split_used: ${{ steps.select.outputs.split_used }}
-      # the number of splits: 4, and 6 for the full run of a group of the merge queue
+      # the number of splits: 4, and for the full run of a group of the merge queue 6 on GitHub and 3 on fw
       split_count: ${{ steps.select.outputs.split_count }}
     steps:
       - name: Select the paths of the change
@@ -157,6 +157,8 @@ jobs:
         env:
           RELEVANT: ${{ steps.paths.outputs.relevant }}
           USE_MAP: ${{ steps.map.outputs.found }}
+          # the runners of the test jobs of a group of the merge queue
+          POOL: ${{ vars.MERGE_QUEUE_RUNNER == 'github' && 'github' || 'fw' }}
           OPP_REPL_COMMIT: ${{ steps.commits.outputs.opp_repl_commit }}
         run: |
           # One selection for all splits (TR-CI-SELECTION of doc/project/rule/testing.md): the matrix of the test job
@@ -167,6 +169,10 @@ jobs:
             # the full run of a group runs in 6 splits, so that its longest job is shorter: the protocol splits took up to 13 min and were the longest jobs of a group
             # (step 24 of plan/pending/ci-turnaround.md)
             all='[0, 1, 2, 3, 4, 5]' count=6
+            # on fw, a group has only 4 large runners for all its jobs, and each job has about 1.4 min of setup (3.26)
+            if [ "$POOL" = fw ]; then
+              all='[0, 1, 2]' count=3
+            fi
           fi
           if [ "$RELEVANT" != true ]; then
             # the job of split 0 reports, and its steps do not run
