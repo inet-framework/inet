@@ -1,0 +1,103 @@
+%description:
+
+RFC 8985 section 7.2 and Linux tcp_ack() -- the ACK that ends a loss recovery arms the probe
+timeout.
+
+RFC 8985 section 7.2: "The sender SHOULD start or restart a loss probe PTO timer after
+transmitting new data (that was not itself a loss probe) or upon receiving an ACK that
+cumulatively acknowledges new data unless it is already in fast recovery, RTO recovery, or
+segments have been SACKed". Linux tcp_ack() calls tcp_fastretrans_alert(), which leaves the
+recovery at the ACK of the recovery point, and then tcp_set_xmit_timer(), which arms the probe
+in the state Open (tcp_schedule_loss_probe()). INET armed the probe in
+TcpAlgorithmBase::receivedAckForUnackedData() before the recovery processed the ACK, while the
+recovery still ran, and step (C) sends without dataSent(); so the ACK that ended a recovery armed
+no probe, and when the segments in flight were all lost the connection waited for its
+retransmission timeout (BD-85 of the defect list).
+
+Host A (TcpNewReno with SACK, RACK, TLP and PRR, the defaults; mss 1000, no timestamps, an
+initial window of ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20
+ms. The relay removes the second segment once. Limited Transmit sends the segments from 10000 to
+13999, and the recovery starts at the third SACK with the RecoveryPoint at 14000. In the recovery
+PRR sends the segments from 14000 to 17999 as new data, and the ACK of the RecoveryPoint sends the
+segment at 18000 by step (C); the relay removes these five segments once each. So the ACK of the
+RecoveryPoint, at 0.24088256 s, ends the recovery with five segments in flight, all lost, and no
+segment is SACKed.
+
+Observation: the next new segment (at 19000), the tail loss probe, leaves within 0.2 s of that
+ACK, and no retransmission timeout comes; its SACK lets RACK mark the five segments lost, and a
+new recovery sends them again. The last step requires that all 30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    ProtocolTest test("Rfc8985TailLossProbeAfterRecovery");
+    test.intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"));
+    // the five segments that leave after the RecoveryPoint, from 14000 to 18999, the first time
+    for (int offset = 14000; offset <= 18000; offset += 1000) {
+        std::string expression = "tcp.sequenceNo == {isn} + 1 + " + std::to_string(offset) + " && ipv4.totalLengthField > 100B";
+        std::string description = "the segment at " + std::to_string(offset) + ", above the RecoveryPoint, the first time";
+        test.intercept(tap("tap").from("host1").filterPacket(expression.c_str()).nth(1).drop().describe(description.c_str()));
+    }
+    return test
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 14000")
+                  .first()
+                  .describe("the ACK of the RecoveryPoint, which ends the recovery with five lost segments in flight")
+                  .within(1.0))
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a retransmission timeout")
+                             .within(3.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 19000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the tail loss probe: the next new segment, at the probe timeout")
+                  .within(0.2))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc8985TailLossProbeAfterRecovery compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8985TailLossProbeAfterRecovery: PASS
