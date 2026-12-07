@@ -209,6 +209,8 @@ void Rfc6675Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
         prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), true /* snd_una advanced */);
 
     stepA();
+    if (!state->lossRecovery && startRecoveryAfterRecoveryEnded())
+        return;
     stepB();
     stepC();
     //"
@@ -296,7 +298,40 @@ void Rfc6675Recovery::receivedAckForUnackedDataOutsideRecovery()
     limitedTransmitByPipe();
 }
 
-void Rfc6675Recovery::step4()
+bool Rfc6675Recovery::startRecoveryAfterRecoveryEnded()
+{
+    // The ACK that ended the recovery by step (A) can show a loss above the old
+    // RecoveryPoint, in the next window of data: RFC 5681 section 4.3, "Loss in two
+    // successive windows of data ... should be taken as two indications of congestion
+    // and, therefore, cwnd (and ssthresh) MUST be lowered twice", and RFC 9937 section 6.4
+    // ends a PRR episode "before initiating a new PRR episode". Linux
+    // tcp_fastretrans_alert() leaves the recovery in its step D, and its step E enters a
+    // new one at the same ACK when data marked lost stays (tcp_time_to_recover():
+    // lost_out != 0). With DupThresh, the ACK is a duplicate ACK of RFC 6675 section 2
+    // when it carries new SACK information, and the TCP is no longer in loss recovery, so
+    // DupAcks is 1 after it, and steps (1) and (2) go to step (4) (BD-82).
+    if (isRecoveryBlockedAfterRto())
+        return false;
+    bool lossShown;
+    if (state->lossDetectionMode == 1)
+        lossShown = conn->getRexmitQueue()->getLost() > 0;
+    else {
+        if (!state->newSackInSegment)
+            return false;
+        state->duplicateAckOfNewData = true;
+        lossShown = state->reordering <= 1 || isLost(state->snd_una);
+    }
+    if (!lossShown)
+        return false;
+    EV_INFO << "The ACK that ends the recovery shows a loss in the next window: a new recovery starts\n";
+    // the new recovery retransmits the segments that are marked lost and not sent again
+    // (step (C), NextSeg ()), and not the segment at SND.UNA when it was sent again already
+    // (Linux tcp_xmit_retransmit_queue() skips a retransmitted segment)
+    step4(true, false);
+    return true;
+}
+
+void Rfc6675Recovery::step4(bool sndUnaAdvanced, bool retransmitSndUna)
 {
     //"
     // (4) Invoke fast retransmit and enter loss recovery as follows:
@@ -354,11 +389,11 @@ void Rfc6675Recovery::step4()
         // it snd_cwnd stays at the full reduced ssthresh and stepC's cwnd-pipe
         // loop floods every RACK-marked-lost segment at once -- a premature
         // multi-segment retransmit burst (Linux sends just the first hole and
-        // paces the rest over later ACKs). step4() is only reached from the
-        // duplicate-ACK path, so snd_una has not advanced (sndUnaAdvanced=false);
-        // on the reo-timer entry there is no new delivery, prrNewlyDelivered()==0,
-        // and prrCwndReduction() is an early-return no-op (behavior unchanged).
-        prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), false);
+        // paces the rest over later ACKs). An ACK that ends a recovery and starts the
+        // next one has advanced snd_una (sndUnaAdvanced); on the reo-timer entry
+        // there is no new delivery, prrNewlyDelivered()==0, and prrCwndReduction() is
+        // an early-return no-op (behavior unchanged).
+        prrCwndReduction((int)prrNewlyDelivered(), (int)prrNewlyLost(), sndUnaAdvanced);
     }
 
     //"
@@ -369,7 +404,8 @@ void Rfc6675Recovery::step4()
     //       RescueRxt to the highest sequence number in the
     //       retransmitted segment.
     //"
-    conn->retransmitOneSegment(false); // this also sends retransmitted segments
+    if (retransmitSndUna)
+        conn->retransmitOneSegment(false); // this also sends retransmitted segments
 
     //"
     // (4.4) Run SetPipe ()

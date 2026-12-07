@@ -37,7 +37,9 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     virtual void stepB();
     virtual void stepC();
 
-    virtual void step4();
+    virtual void step4(bool sndUnaAdvanced = false, bool retransmitSndUna = true);
+    /** A new recovery at the ACK that ended one by step (A), for a loss in the next window (BD-82). */
+    virtual bool startRecoveryAfterRecoveryEnded();
 
     /** Steps (3.1) to (3.3) of RFC 6675 section 5: Limited Transmit by the pipe. */
     virtual void limitedTransmitByPipe();
