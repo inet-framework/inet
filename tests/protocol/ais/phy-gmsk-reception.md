@@ -53,8 +53,12 @@ Run from the repository root with Python, NumPy 2.5.3 and SciPy 1.18.1.
 The [reference manifest](gmsk-reference.json) records the seeds, input
 vectors, counts, confidence intervals and fitted knots. The
 [generator](generate_gmsk_reference.py) writes the [compiled table](../../../src/inet/physicallayer/wireless/ais/AisGmskData.h)
-and can also regenerate the header from the manifest with `--reuse`. A full
-regeneration reproduced the installed header byte for byte.
+and can also regenerate the header from the manifest with `--reuse`. Reuse
+checks the waveform settings, trial schedule, encoded lengths, count bounds,
+and sensitivity anchor. It refits the saved observations and recomputes the
+holdout results before exporting coefficients. Full regeneration reruns the
+waveform trials and reproduces the saved manifest and installed header byte
+for byte with the versions above.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 python3 tests/protocol/ais/generate_gmsk_reference.py \
