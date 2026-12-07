@@ -10,4 +10,6 @@ A station no longer stops with "Unknown control frame" when it receives a respon
 
 Block Ack receipts and retries are counted correctly. A Basic Block Ack recipient leaves the bitmap bit of a missing fragment clear, also before any fragment arrives and across a wraparound of the sequence numbers, so the sender retries the fragment. The duplicate-drop statistics now count the retries that the Block Ack receive window finds as duplicates; Basic agreements also count the retries of retained Normal Ack frames, and Compressed agreements count a late retry only after a receipt for it. So these statistics can report more drops with the same delivery. A group-addressed frame that ends a single protection TXOP advertises a zero Duration/ID with Block Ack support on, also when another frame is ready for a later TXOP.
 
-The corrections of the 5 GHz band, of the HT mode cache, of maxTransmissionDuration, of the Block Ack decoders, of the Block Ack receipts and retries, and of the group frame reservations were contributed by Miguel González-López.
+The size limit of an A-MSDU counts the padding between the subframes, so a packet that would exceed the limit stays in the queue. A receiver reassembles the fragments of each multicast group apart; before, it could combine the fragments of two groups after a loss.
+
+The corrections of the 5 GHz band, of the HT mode cache, of maxTransmissionDuration, of the Block Ack decoders, of the Block Ack receipts and retries, of the group frames and of the A-MSDU size were contributed by Miguel González-López.
