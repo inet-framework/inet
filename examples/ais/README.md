@@ -15,4 +15,20 @@ Qtenv projects the simulated positions into the harbor rectangle and uses the
 shared maritime icons for vessels and the shore station. The congested harbor
 uses a wider view because its vessels are farther from shore.
 
+## A Coruña chart
+
+`ChartedMixedFleet` places the three vessel profiles offshore from A Coruña
+and the receiving station on land. It uses the bundled maritime chart, WGS84
+coordinates and a UTC clock starting at 08:00 on June 14, 2026. Run from this
+directory:
+
+```sh
+inet -u Qtenv -i ../mobility/maritime/images -c ChartedMixedFleet
+inet -u Cmdenv -c ChartedMixedFleet
+```
+
+Zoom out in Qtenv to see the chart, vessels, and UTC clock together. The chart
+loads offline. See the [maritime mobility example](../mobility/maritime/README.md)
+for chart provenance, attribution and regeneration.
+
 The [verification results](../../doc/project/evidence/model/ais/results.md#harbor-comparison) give the seed, measurement window and hidden-terminal control.

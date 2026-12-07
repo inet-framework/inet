@@ -1,0 +1,3 @@
+Offline chart variants for the AIS examples and vessel mobility showcases
+
+Run a mixed AIS fleet, opposing vessels, or a vessel maneuver with a stop on the bundled A Coruña chart. The moving chart variants show projected vessel headings, movement trails, and a UTC clock.

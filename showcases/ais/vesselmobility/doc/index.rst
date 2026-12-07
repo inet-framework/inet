@@ -68,3 +68,24 @@ During the stop, the reported latitude and longitude hold steady and the
 course over ground is unavailable. The heading retains the vessel's last
 orientation until motion resumes. With seed 1, the shore station receives 45
 reports over 360 seconds, including six position reports during the stop.
+
+A Coruña chart variants
+-----------------------
+
+``ChartedOpposingTraffic`` and ``ChartedHarborManeuver`` use geographic
+waypoints off A Coruña. They keep the respective lane speeds and maneuver dwell
+while showing the offline chart, a UTC clock, and vessel icons that turn with
+the projected direction of travel. Watch the cargo ship's trail turn north and
+stop at the repeated waypoint in ``ChartedHarborManeuver``.
+
+Run the chart variants from the same directory:
+
+.. code-block:: sh
+
+   inet -u Qtenv -i ../../../examples/mobility/maritime/images -c ChartedOpposingTraffic
+   inet -u Qtenv -i ../../../examples/mobility/maritime/images -c ChartedHarborManeuver
+
+Zoom out to see the chart and UTC clock together. The clock starts at 08:00 UTC
+on June 14, 2026. The chart and waypoints are local assets. The map source and
+attribution are recorded in ``examples/mobility/maritime/README.md`` in the INET
+checkout.

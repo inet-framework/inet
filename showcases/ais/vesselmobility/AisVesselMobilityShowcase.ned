@@ -2,7 +2,7 @@
 
 package inet.showcases.ais.vesselmobility;
 
-import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.geometry.common.IGeographicCoordinateSystem;
 import inet.node.ais.AisBaseStation;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
@@ -15,10 +15,8 @@ network AisVesselMobilityShowcase
         int fleetSize = default(1);
         @display("bgb=840,460,#3e7891");
     submodules:
-        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+        geographicCoordinateSystem: <default("Wgs84AnchoredGeographicCoordinateSystem")> like IGeographicCoordinateSystem {
             parameters:
-                sceneLatitude = 52deg;
-                sceneLongitude = 4.5deg;
                 @display("p=350,30");
         }
         radioMedium: AisRadioMedium {
