@@ -220,6 +220,48 @@ void Rfc6675Recovery::receivedAckForUnackedData(uint32_t numBytesAcked)
     //"
 }
 
+void Rfc6675Recovery::limitedTransmitByPipe()
+{
+    //"
+    // (3.1) Set HighRxt to HighACK.
+    //"
+    state->highRxt = state->snd_una;
+
+    //"
+    // (3.2) Run SetPipe ().
+    //"
+    setPipe();
+
+    //"
+    // (3.3) If (cwnd - pipe) >= 1 SMSS, there exists previously unsent
+    //       data, and the receiver's advertised window allows, transmit
+    //       up to 1 SMSS of data starting with the octet HighData+1 and
+    //       update HighData to reflect this transmission, then return
+    //       to (3.2).
+    //"
+    while (state->limited_transmit_enabled
+           && (int32_t)state->snd_cwnd - (int32_t)state->pipe >= (int32_t)state->snd_mss) {
+        // Limited Transmit (RFC 3042, RFC 6675 step 3.3) sends only previously
+        // unsent data, from HighData+1, in both loss detection modes. NextSeg() is
+        // not part of this step: its rule 3 returns an old unSACKed segment when
+        // no new data waits, which would retransmit the first hole before the
+        // recovery starts. Linux sends only new data before a recovery too.
+        uint32_t seqNum = state->snd_max;
+        if (seqLE(seqNum + state->snd_mss, state->snd_una + state->snd_wnd)) {
+            state->snd_nxt = seqNum;
+            uint32_t oldSndMax = state->snd_max;
+            uint32_t sentBytes = conn->sendSegment(state->snd_mss);
+            if (sentBytes == 0) // no data left after the forward of snd_nxt
+                break;
+            state->pipe += sentBytes;
+            state->limitedTransmitBytes += state->snd_max - oldSndMax;
+            conn->emit(unackedSignal, state->snd_max - state->snd_una);
+        }
+        else
+            break;
+    }
+}
+
 void Rfc6675Recovery::step4()
 {
     //"
@@ -371,44 +413,7 @@ void Rfc6675Recovery::receivedDuplicateAck()
                 //     which may be sent is governed by pipe and cwnd as follows:
                 //"
 
-                //"
-                // (3.1) Set HighRxt to HighACK.
-                //"
-                state->highRxt = state->snd_una;
-
-                //"
-                // (3.2) Run SetPipe ().
-                //"
-                setPipe();
-
-                //"
-                // (3.3) If (cwnd - pipe) >= 1 SMSS, there exists previously unsent
-                //       data, and the receiver's advertised window allows, transmit
-                //       up to 1 SMSS of data starting with the octet HighData+1 and
-                //       update HighData to reflect this transmission, then return
-                //       to (3.2).
-                //"
-                while (state->limited_transmit_enabled
-                       && (int32_t)state->snd_cwnd - (int32_t)state->pipe >= (int32_t)state->snd_mss) {
-                    // Limited Transmit (RFC 3042, RFC 6675 step 3.3) sends only previously
-                    // unsent data, from HighData+1, in both loss detection modes. NextSeg() is
-                    // not part of this step: its rule 3 returns an old unSACKed segment when
-                    // no new data waits, which would retransmit the first hole before the
-                    // recovery starts. Linux sends only new data before a recovery too.
-                    uint32_t seqNum = state->snd_max;
-                    if (seqLE(seqNum + state->snd_mss, state->snd_una + state->snd_wnd)) {
-                        state->snd_nxt = seqNum;
-                        uint32_t oldSndMax = state->snd_max;
-                        uint32_t sentBytes = conn->sendSegment(state->snd_mss);
-                        if (sentBytes == 0) // no data left after the forward of snd_nxt
-                            break;
-                        state->pipe += sentBytes;
-                        state->limitedTransmitBytes += state->snd_max - oldSndMax;
-                        conn->emit(unackedSignal, state->snd_max - state->snd_una);
-                    }
-                    else
-                        break;
-                }
+                limitedTransmitByPipe();
 
                 //"
                 // (3.4) Terminate processing of this ACK.

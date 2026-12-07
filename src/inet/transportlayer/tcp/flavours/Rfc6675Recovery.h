@@ -39,6 +39,9 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
 
     virtual void step4();
 
+    /** Steps (3.1) to (3.3) of RFC 6675 section 5: Limited Transmit by the pipe. */
+    virtual void limitedTransmitByPipe();
+
   public:
     Rfc6675Recovery(TcpStateVariables *state, TcpConnection *conn) : state(check_and_cast<TcpClassicAlgorithmBaseStateVariables *>(state)), conn(conn) { }
 
