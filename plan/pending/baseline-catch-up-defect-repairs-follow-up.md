@@ -382,7 +382,18 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   BD-53); the moved runs receive -0.42 % to +0.63 % more bytes or the same. The five commits that move results record
   them: BD-85 `0b72a26806`, BD-81 `0324509d99`, BD-83 `89b04fc092`, BD-77 `fe1852a781`, BD-79 `b1b53237b0`, with the
   statistics `4621ca68`, `b1b5540f`, `0cf629aa`, `935e382b` and `15d294f6` on `9ee62191`; BD-76 `b17f949fb2` moves
-  nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
+  nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B. **The gates (2026-12-07)**,
+  in the image of the CI, after a rebase onto master `b52cd46add` (build and plan files only): `baseline_attribution.py
+  run` passes for the five commits; the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the
+  statistical probe 934 PASS and 8 expected SKIP, 0 unexpected; the TCP protocol tests 439 PASS and the 1 known FAIL;
+  the packetdrill wrappers 303 PASS and the 3 expected FAIL. The TCP module tests first gave 3 unexpected FAIL:
+  `tcp_stresstest_2`, `tcp_stresstest_3` and `tcp_stresstest_msgq_1` end at other times with the same bytes. They pass
+  in the image of the CI on master, and the local runs of the previews count them as known failures, so the previews
+  did not show it. A run at each commit found the cause in BD-76: an ACK of a retransmitted segment no longer collapses
+  the backed-off timeout (RFC 6298 section 5), and in `tcp_stresstest_msgq_1`, which has no timestamps and delays 20 %
+  of the segments, a series of retransmissions backs the timeout off to 157 s, so the run ends at 291.342 s in place of
+  106.345 s. The commit of BD-76 (`2370b20e6b`) now carries their expectations and the reason, and the 386 TCP module
+  tests pass.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
