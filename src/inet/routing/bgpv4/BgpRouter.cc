@@ -216,7 +216,8 @@ uint32_t BgpRouter::addressKey(const L3Address& addr)
     // AF-safe key for the session id. For IPv4 this is exactly the 32-bit address value, so
     // existing IPv4 session ids are unchanged; for IPv6 fold the 128-bit address into 32 bits.
     if (addr.getType() == L3Address::IPv6) {
-        const uint32_t *w = addr.toIpv6().words();
+        Ipv6Address ipv6Address = addr.toIpv6();
+        const uint32_t *w = ipv6Address.words();
         return w[0] ^ w[1] ^ w[2] ^ w[3];
     }
     return addr.toIpv4().getInt();
