@@ -7,6 +7,7 @@
 #include <locale>
 
 #include "inet/applications/ais/AisReporting.h"
+#include "inet/applications/ais/AisVesselTracker.h"
 #include "inet/linklayer/ais/AisMac.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarReceptionAnalogModel.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
@@ -51,6 +52,7 @@ void writePosition(std::ostream& output, const T& report)
 AisMeasurementObserver::~AisMeasurementObserver()
 {
     unsubscribeAll();
+    cancelAndDelete(sampleTimer);
 }
 
 void AisMeasurementObserver::initialize(int stage)
@@ -67,13 +69,18 @@ void AisMeasurementObserver::initialize(int stage)
     output.open(outputFile);
     output.imbue(std::locale::classic());
     output << std::setprecision(std::numeric_limits<double>::max_digits10);
+    sampleInterval = par("trackerSampleInterval");
+    if (sampleInterval < SIMTIME_ZERO)
+        throw cRuntimeError("trackerSampleInterval must be nonnegative");
     output << "RUN,1," << csv(getEnvir()->getConfigEx()->getVariable(CFGVAR_RUNID)) << ','
            << SimTime::getScaleExp() << ',' << simTime().raw() << ','
            << csv(par("sources").stdstringValue()) << ',' << csv(par("receivers").stdstringValue())
-           << ',' << par("recordArrivals").boolValue() << '\n';
+           << ',' << par("recordArrivals").boolValue() << ',' << sampleInterval.raw() << ','
+           << csv(par("trackingSources").stdstringValue()) << '\n';
 
     const cPatternMatcher sourcePattern(par("sources").stringValue(), false, true, true);
     const cMatchExpression receiverPattern(par("receivers").stringValue(), false, true, true);
+    const cPatternMatcher trackingPattern(par("trackingSources").stringValue(), false, true, true);
     std::set<cModule *> media;
     for (cModule::SubmoduleIterator iter(getParentModule()); !iter.end(); ++iter) {
         auto station = *iter;
@@ -95,9 +102,15 @@ void AisMeasurementObserver::initialize(int stage)
             auto transmitter = port->getSubmodule("transmitter");
             transmitter->subscribe("transmissionStarted", this);
             transmitterIds.insert(check_and_cast<IRadio *>(transmitter)->getId());
+            if (sampleInterval > SIMTIME_ZERO && trackingPattern.matches(station->getFullName()))
+                trackingSources.emplace_back(station->getId(), station->par("mmsi").intValue());
         }
         if (receiver) {
             reporting->subscribe("reportReceived", this);
+            if (sampleInterval > SIMTIME_ZERO) {
+                if (auto tracker = dynamic_cast<const AisVesselTracker *>(station->getSubmodule("tracker")))
+                    trackers.emplace_back(station->getId(), tracker);
+            }
             for (int channel = 0; channel < 2; ++channel)
                 port->getSubmodule("receiver", channel)->subscribe("receptionEnded", this);
             if (par("recordArrivals").boolValue()) {
@@ -110,7 +123,13 @@ void AisMeasurementObserver::initialize(int stage)
     }
     for (auto medium : media)
         medium->subscribe(IRadioMedium::signalAddedSignal, this);
-
+    if (sampleInterval > SIMTIME_ZERO) {
+        if (trackers.empty() || trackingSources.empty())
+            throw cRuntimeError("Tracker sampling requires at least one selected tracker and source");
+        sampleTimer = new cMessage("sample AIS trackers");
+        sampleTimer->setSchedulingPriority(std::numeric_limits<short>::max());
+        scheduleAt(simTime(), sampleTimer);
+    }
 }
 
 void AisMeasurementObserver::finish()
@@ -120,6 +139,36 @@ void AisMeasurementObserver::finish()
     if (!limit || simTime() >= SimTime::parse(limit))
         output << "COMPLETE," << simTime().raw() << '\n';
     output.close();
+}
+
+void AisMeasurementObserver::handleMessage(cMessage *message)
+{
+    for (const auto& [receiver, tracker] : trackers) {
+        for (const auto& [source, mmsi] : trackingSources) {
+            if (receiver == source)
+                continue;
+            const auto vessel = tracker->getVessel(mmsi);
+            const auto status = vessel ? tracker->getFreshness(*vessel) : AisVesselTracker::Freshness::UNAVAILABLE;
+            output << "TRACK," << receiver << ',' << source << ',' << simTime().raw() << ',' << static_cast<int>(status) << ',';
+            if (vessel && vessel->lastPosition) {
+                output << (simTime() - vessel->lastPosition->received).raw();
+                if (status != AisVesselTracker::Freshness::EXPIRED) {
+                    const auto position = vessel->lastPosition->getPosition();
+                    output << ',' << position.latitude.get() << ',' << position.longitude.get() << ',';
+                }
+                else
+                    output << ",,,";
+                if (const auto prediction = tracker->predictPosition(*vessel))
+                    output << prediction->latitude.get() << ',' << prediction->longitude.get();
+                else
+                    output << ',';
+            }
+            else
+                output << ",,,,";
+            output << '\n';
+        }
+    }
+    scheduleAt(simTime() + sampleInterval, message);
 }
 
 void AisMeasurementObserver::receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details)

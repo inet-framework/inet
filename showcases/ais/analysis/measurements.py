@@ -50,6 +50,10 @@ def optional_int(value):
     return int(value) if value else None
 
 
+def optional_float(value):
+    return float(value) if value else None
+
+
 class Delivery(NamedTuple):
     station: int
     mmsi: int
@@ -72,11 +76,23 @@ class Arrival(NamedTuple):
     end: int | None
 
 
+class Track(NamedTuple):
+    receiver: int
+    source: int
+    time: int
+    status: int
+    age: int | None
+    latitude: float | None
+    longitude: float | None
+    prediction_latitude: float | None
+    prediction_longitude: float | None
+
+
 RECORD_TYPES = {
     'STATION': Station, 'ADMISSION': Admission, 'TX': Transmission,
-    'RX': Reception, 'DELIVERY': Delivery, 'ARRIVAL': Arrival,
+    'RX': Reception, 'DELIVERY': Delivery, 'ARRIVAL': Arrival, 'TRACK': Track,
 }
-OPTIONAL_CONVERTERS = {int | None: optional_int}
+OPTIONAL_CONVERTERS = {int | None: optional_int, float | None: optional_float}
 
 
 @dataclass(frozen=True)
@@ -89,6 +105,8 @@ class Run:
     receivers: str
     record_arrivals: bool
     records: dict
+    tracker_sample_interval: int = 0
+    tracking_sources: str = ''
 
 
 def read_run(path):
@@ -101,9 +119,9 @@ def read_run(path):
     with open(path, newline='', encoding='utf-8') as stream:
         rows = csv.reader(stream, strict=True)
         header = next(rows, [])
-        if len(header) != 8 or header[:2] != ['RUN', '1']:
+        if len(header) != 10 or header[:2] != ['RUN', '1']:
             raise ValueError(f'{path}: expected a version 1 RUN record')
-        _, _, run_id, scale, start, sources, receivers, record_arrivals = header
+        _, _, run_id, scale, start, sources, receivers, record_arrivals, sample_interval, tracking_sources = header
         tables = {kind: [] for kind in RECORD_TYPES}
         end = None
         for kind, *fields in rows:
@@ -120,7 +138,7 @@ def read_run(path):
         if end is None or end < int(start):
             raise ValueError(f'{path}: incomplete observation window')
         return Run(run_id, int(scale), int(start), end, sources, receivers,
-                   bool(int(record_arrivals)), tables)
+                   bool(int(record_arrivals)), tables, int(sample_interval), tracking_sources)
 
 
 def unique_index(records, key, label):

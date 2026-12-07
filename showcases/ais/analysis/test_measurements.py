@@ -6,7 +6,7 @@ import unittest
 from measurements import associate, occupancy, position_delivery_ratio, read_run
 
 
-HEADER = 'RUN,1,"fixture",-3,0,"ship*","shore",0\n'
+HEADER = 'RUN,1,"fixture",-3,0,"ship*","shore",0,0,""\n'
 MATCH = ('ADMISSION,1,123456789,1,161975000,10\nTX,5,1,2,161975000,10,35\n'
          'RX,5,3,4,11,36,1,1e-10\nDELIVERY,3,123456789,1,162025000,11,36,36,1,2,3,4\n')
 

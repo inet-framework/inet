@@ -1,3 +1,4 @@
 Experimental AIS observation files
 
 The optional AisMeasurementObserver records report admission, physical transmissions, completed receptions, decoded deliveries, and cached RF arrival intervals for offline analysis.
+Experiments can also sample the observing station's retained and predicted positions on a configurable time grid.

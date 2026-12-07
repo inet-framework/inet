@@ -13,20 +13,29 @@ quoted. Empty fields represent unavailable values.
 
 | Record | Subsequent fields |
 | --- | --- |
-| RUN | Schema version (1), run ID, simulation-time scale exponent, first tick, source pattern, receiver expression, arrival flag |
+| RUN | Schema version (1), run ID, simulation-time scale exponent, first tick, source pattern, receiver expression, arrival flag, tracker sample interval in ticks, tracking source pattern |
 | STATION | Module ID, module path, MMSI, configured profile, source flag, receiver flag |
 | ADMISSION | Source module ID, MMSI, message ID, frequency in Hz, tick |
 | TX | Transmission ID, source module ID, transmitter radio ID, frequency in Hz, start and modeled end ticks |
 | RX | Transmission ID, receiver module ID, receiver radio ID, arrival start and end ticks, PHY success flag, desired signal power in W |
 | DELIVERY | Receiver module ID, MMSI, message ID, indicated frequency in Hz, arrival start, arrival end, delivery tick, optional encoded latitude, longitude, speed, and course |
 | ARRIVAL | Transmission ID, receiver module ID, frequency in Hz, cached arrival start and end ticks |
+| TRACK | Receiver and source module IDs, sample tick, status, reception age in ticks, observed latitude and longitude, predicted latitude and longitude |
 | COMPLETE | Last tick |
 
 Tick scale is an integer exponent of 10 seconds. Identities are scoped to
 one run. Position deliveries retain AIS units of 1/600000 degree,
-0.1 knot, and 0.1 degree.
+0.1 knot, and 0.1 degree. Tracker coordinates are in degrees. Tracker
+status 0 means no valid retained position, 1 means fresh, 2 means stale,
+and 3 means expired. Expired positions can carry a reception age.
 
 The reader requires a completion marker. Exact position association uses
 admission station, physical frequency and RF start, then reception
 transmission ID and the decoded arrival interval. The delivery's band
 indication stays available for diagnosis after receiver retuning.
+
+The tracker samples follow ordinary same-tick report events. The observer
+uses the lowest scheduling priority and queries the tracker's existing
+retained data. Analysis takes ground truth separately from a configured
+trajectory and measures errors where the corresponding estimate is
+available.

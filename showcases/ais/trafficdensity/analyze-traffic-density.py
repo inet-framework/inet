@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'analysis'))
 from measurements import POSITION_MESSAGES, arrival_occupancy, associate, position_delivery_ratio, read_run
+from tracking import delivered_aoi
 
 
 def main():
@@ -43,11 +44,14 @@ def main():
         source_ids = {station.station for station in run.records['STATION']
                       if station.source and station.station != receiver.station and station.profile != 'shore'}
         delivered, count = position_delivery_ratio(run, receiver.station, start, end, drain, source_ids)
+        age, coverage = delivered_aoi(run, receiver.station, source_ids, start, end)
         print(f'{receiver.path}: {delivered}/{count} position reports')
         powers = [rx.power for rx in run.records['RX'] if rx.station == receiver.station and start <= rx.start < end]
         median_power = median(powers) if powers else None
         if median_power is not None and median_power > 0:
             print(f'  Median desired signal power: {30 + 10 * math.log10(median_power):.2f} dBm ({len(powers)} completed receptions)')
+        print('  Mean AoI (s):', float(age / ticks_per_second) if age is not None else 'undefined')
+        print('  AoI coverage:', float(coverage) if coverage is not None else 'undefined')
         for frequency in sorted({tx.frequency for tx in transmitters}):
             arrival = arrival_occupancy(run, receiver.station, frequency, start, end)
             airtime = sum(max(0, min(tx.end, end) - max(tx.start, start)) for tx in run.records['TX']
