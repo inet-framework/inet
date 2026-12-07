@@ -1127,7 +1127,7 @@ The model does not contain:
 
 Control responses retain format violations under IEEE Std 802.11-2024, Clause 10.6.6.1. Ordinary HT ACK and HT Basic Block Ack responses lack the required exceptions. HT RTS requires HT CTS; VHT RTS without an HT Control field does not require a VHT response. An HT BAR alone does not permit HT Block Ack.
 
-HT short guard interval modes use the correct bitrate but retain the long symbol interval for duration. These limits prevent full VHT conformance under IEEE Std 802.11-2024, Clauses 11.38.1 and 21.1.1.
+The channel-width and capability-negotiation limitations prevent full VHT conformance under IEEE Std 802.11-2024, Clauses 11.38.1 and 21.1.1.
 
 Two behaviours differ from a real device. Management frames of a QoS
 station always use the voice access category. And when a node is shut down
