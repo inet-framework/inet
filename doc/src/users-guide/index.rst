@@ -39,6 +39,7 @@ extend INET with new protocols or other components using C++, the
    ch-802154
    ch-ais
    ch-vdes
+   ch-janus
    ch-sensor-macs
    ch-clock
    ch-physicallayer
