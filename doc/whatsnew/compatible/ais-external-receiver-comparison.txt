@@ -1,0 +1,3 @@
+AIS packet recovery can be compared with the calibrated receiver model
+
+The offline GMSK comparison tool reports external receiver measurements with confidence intervals and adds model predictions for compatible trials. An AIS-catcher example generates reference waveforms and executes the same comparison workflow.
