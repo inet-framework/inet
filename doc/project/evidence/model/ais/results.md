@@ -477,3 +477,82 @@ stage builds and protocol results are under
 The source seal and scoped architecture checks passed. The repository-wide
 interface check reported the same 16 violations on the pinned parent and
 the implementation worktree.
+
+## AIS plan acceptance follow-up
+
+The follow-up starts from `efae686b6d`. The expanded Class A synchronization
+fixture reproduced incorrect source selection and semaphore reporting cadence
+on the old implementation. The MAC now gives a qualified base relay priority
+over a mobile semaphore, applies Class A eligibility to mobile-semaphore
+elections, and restores ordinary reporting after the qualification hold.
+The source-equivalent pre-change control passed ten of seventeen runs.
+The corrected fixture passed all seventeen. The separate course-change
+fixture brought the first supplemental Message 3 from 8.547 s to 0.653 s
+after a qualifying turn in the matched seed-0 scenario.
+[Synchronization evidence](../../../../../tests/protocol/ais/synchronization-source-transitions.md) ·
+[Class A reporting evidence](../../../../../tests/protocol/ais/class-a-reporting.md)
+
+The shore cadence fixture exposed a skipped Message 4 after release of
+the semaphore cadence. The old planner chose Message 20 because its nominal
+due time was earlier. Its actual reservation slot was at 310.106666666667 s,
+after the fixed Message 4 opportunity at 310 s. The revised scheduler
+dispatches the earlier fixed opportunity and restores the Message 4 there.
+[Shore synchronization evidence](../../../../../tests/protocol/ais/shore-fixed-access.md)
+
+The Message 8 follow-up exercises the socket through normal MAC gates,
+over-the-air receive opt-in, FIFO ordering, lifecycle interruption and
+restart. Matched RF cases check the Class A and Class B SO candidate
+policy and expired shore advertisements. The 112-bit frame fixture also
+checks the legacy 512-bit ceiling with a heavily stuffed Message 5.
+[Application reception and lifecycle](../../../../../tests/protocol/ais/binary8-application-reception.md) ·
+[Class B SO access](../../../../../tests/protocol/ais/binary8-class-b-so-access.md) ·
+[Shore access](../../../../../tests/protocol/ais/binary8-shore-access.md)
+
+| Selection | Observed result |
+|---|---|
+| INET builds | Debug and release passed. |
+| AIS protocol files, debug | 56 passed in the full AIS selection. |
+| AIS module tests, debug | Two passed, covering application association and invalid reservation configuration. |
+| AIS-disabled debug build | `Ais`, `AisExamples`, `AisShowcases` and `AisTests` were disabled in an isolated worktree. The build passed and the resulting library exported no `inet::ais::` symbols. |
+| `BinaryBroadcast`, debug run 0, seed set 1, 155 s | Class A, Class B SO and shore requests all committed. Bound receivers decoded the application bytes from all three senders on 161.975 MHz. |
+| Multi-slot broadcast examples, debug run 0, seed set 1 | Each request committed and was decoded. The RATDMA, FATDMA and ITDMA submission times were 132.160000 s, 121.653333 s and 4627.813333 s respectively, matching the [example record](../../../../../examples/ais/README.md). |
+
+The three fingerprints and five statistical comparisons matched the recorded
+expectations with the synchronization and course corrections alone. Adding
+the shore scheduling fix moved every selected expectation. The fingerprint
+run is `LowLoadFingerprint`, debug run 0, 120 s.
+
+| Ingredient | Recorded | Observed |
+|---|---|---|
+| `tplx` | `6780-3c68` | `d6bc-4520` |
+| `~tNl` | `40db-be08` | `c81e-e291` |
+| `~tND` | `fcd7-f64b` | `da40-8c7a` |
+
+The statistical comparisons use release run 0, seed set 1, 480 s and
+statistics revision `05a1623861b470dda80d246050c63d80f242fac0`.
+The counts below refer to compared rows. The comparison also records
+rows introduced or removed by the change.
+
+| Configuration | Changed rows | Shore reports before → after |
+|---|---:|---:|
+| `ChartedMixedFleet` | 106 | 68 → 77 |
+| `CongestedHarbor` | 72 | 68 → 77 |
+| `GmskReception` | 106 | 68 → 77 |
+| `MixedFleet` | 106 | 68 → 77 |
+| `ShoreControl` | 101 | 70 → 79 |
+
+The user approved replacing these three fingerprint entries and five
+statistical references on 2026-12-08. The scoped updaters regenerated the
+values above under the [baseline procedure](../../../guide/change-a-baseline.md).
+The fingerprint changes are in `tests/fingerprint/store.json`, and the
+five scalar files are in the local `statistics/examples/ais/` checkout.
+The verification reruns passed all three fingerprint comparisons and all
+five statistical comparisons. The rerun logs and JSON reports are in
+`/tmp/inet-ais-approved-verify-*`.
+
+Use the protocol, fingerprint and statistical selectors from the
+[RATDMA and Message 8 section](#ratdma-and-message-8). The module selection
+used `opp_run_module_tests --load . -p inet -m debug --no-build -f '(AisSocketAssociation|AisShoreReservationInvalid)_1\.test$'`.
+The runner verdicts and JSON reports are in `/tmp/inet-ais-closeout-*`.
+The feature-isolation run is in
+`/opt/workspace-opt/inet-ais-closeout-disabled.LkIg1V`.
