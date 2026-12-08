@@ -46,7 +46,8 @@ SimulationProject(
         # and feature tests stop at a deterministic event; opp_update_smoke_test_sim_time_limits writes it
         "smoke":       {"defaults": {"run_number": 0}, "sim_time_limits": "tests/smoke/sim-time-limits.json"},
         "sanitizer":   {"defaults": {"run_number": 0}},
-        "statistical": {"defaults": {"run_number": 0, "mode": "release"},
+        # the configs whose statistical test stops before the sim-time-limit of their ini file; the file is written by hand
+        "statistical": {"defaults": {"run_number": 0, "mode": "release"}, "sim_time_limits": "tests/statistical/sim-time-limits.json",
                         "baseline": {"repository": "inet-framework/statistics", "trailer": "Statistical-Baseline", "folder": "statistics"},
                         # the workflows of the statistical jobs and of their map
                         "test_selection": {"ci_files": [r"^\.github/workflows/statistical-(tests|test-map)\.yml$"], "ci_probe": True}},
