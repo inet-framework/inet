@@ -1,15 +1,66 @@
 %description:
 Observe the Class B CS first report, communication state and static pair.
+Check the next pair stays on its channel when the first Part B cannot transmit.
+
+%extraargs: -r 0..2
 
 %includes:
+#include <algorithm>
+
 #include "AisTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
 
 %global:
 using namespace inet;
 using namespace inet::ais;
+using namespace inet::units::values;
 
 class Observer : public inet::aistest::ObservationProbe
 {
+    cMessage *reservation = nullptr;
+    int firstStaticFrequency = 0;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        reservation = new cMessage("Reserve first Part B opportunities");
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        Enter_Method_Silent();
+        ObservationProbe::receiveSignal(source, signal, value, details);
+        const auto& event = observations.back();
+        if (par("blockPartB").boolValue() && firstStaticFrequency == 0 &&
+            event.station == "ship" && event.transmit && dynamicPtrCast<const AisStaticDataReportA>(event.report)) {
+            firstStaticFrequency = event.frequency;
+            // Part A starts at bit 20. Send Message 20 at the start of the next slot.
+            scheduleAfter(aisBitTime(AIS_BITS_PER_SLOT - 20), reservation);
+        }
+    }
+
+    void handleMessage(cMessage *) override
+    {
+        auto report = makeShared<AisDataLinkManagement>();
+        report->setMmsi(250000009);
+        report->setChunkLength(b(72));
+        report->setReservationsArraySize(1);
+        AisReservation entry;
+        entry.offset = 1;
+        entry.slotCount = 5;
+        entry.timeoutMinutes = 2;
+        entry.increment = 5;
+        report->setReservations(0, entry);
+        auto packet = new Packet("Scripted Part B reservation", encodeAisFrame(report));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+        auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(firstStaticFrequency));
+        band->setBandwidth(Hz(25000));
+        packet->addTag<SignalPowerReq>()->setPower(W(2));
+        sendDirect(packet, getParentModule()->getSubmodule("scriptedRadio")->gate("transmitIn"));
+    }
+
     virtual void verify() const override
     {
         const auto positions = select("ship", true, 18, 18);
@@ -17,9 +68,42 @@ class Observer : public inet::aistest::ObservationProbe
         const auto first = dynamicPtrCast<const AisClassBPositionReport>(positions.front().report);
         ASSERT(first->getCarrierSense() && first->getItdma() && first->getCommunicationState() == 0x60006);
         const auto reports = select("ship", true, 24, 24);
-        ASSERT(reports.size() >= 2 && reports[0].frequency == reports[1].frequency);
-        ASSERT(reports[1].time - reports[0].time <= SimTime(60));
+        const bool blocked = par("blockPartB").boolValue();
+        if (!blocked) {
+            ASSERT(positions.size() >= 4);
+            const auto nominal = par("positionInterval").doubleValue();
+            const auto average = (positions.back().time - positions.front().time).dbl() / (positions.size() - 1);
+            ASSERT(std::abs(average - nominal) < 3);
+        }
+        ASSERT(reports.size() == (blocked ? 3 : 4));
+        ASSERT(dynamicPtrCast<const AisStaticDataReportA>(reports.front().report));
+        if (blocked) {
+            auto received = select("ship", false, 20, 20);
+            auto injected = std::find_if(received.begin(), received.end(), [](const auto& event) {
+                return event.report->getMmsi() == 250000009;
+            });
+            ASSERT(injected != received.end() && injected->frequency == firstStaticFrequency);
+            ASSERT(injected->time > reports[0].time && injected->time < reports[0].time + SimTime(1));
+            ASSERT(reports[1].time > reports[0].time + SimTime(350));
+            ASSERT(reports[1].frequency == reports[0].frequency);
+        }
+        else {
+            ASSERT(dynamicPtrCast<const AisStaticDataReportB>(reports[1].report));
+            ASSERT(reports[0].frequency == reports[1].frequency);
+            ASSERT(reports[1].time - reports[0].time <= SimTime(60));
+            ASSERT(reports[2].frequency != reports[0].frequency);
+        }
+        const auto& nextA = reports[reports.size() - 2];
+        const auto& nextB = reports.back();
+        ASSERT(dynamicPtrCast<const AisStaticDataReportA>(nextA.report));
+        ASSERT(dynamicPtrCast<const AisStaticDataReportB>(nextB.report));
+        ASSERT(nextA.frequency == nextB.frequency && nextB.time - nextA.time <= SimTime(60));
+        for (const auto& event : reports)
+            EV_INFO << "Class B CS static report at " << event.time << " on " << event.frequency << "\n";
     }
+
+  public:
+    ~Observer() override { cancelAndDelete(reservation); }
 };
 
 Define_Module(Observer);
@@ -33,9 +117,14 @@ import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
 import inet.node.ais.AisBaseStation;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.queueing.sink.PassivePacketSink;
 
 simple Observer
 {
+    parameters:
+        bool blockPartB;
+        double positionInterval @unit(s);
 }
 
 network AisTestNet
@@ -49,22 +138,39 @@ network AisTestNet
         radioMedium: AisRadioMedium;
         shore: AisBaseStation { mmsi = 1234500; }
         ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        scriptedRadio: AisRadioPort {
+            mobilityModule = "^.^.^.shore.mobility";
+            radioMediumModule = "^.^.radioMedium";
+        }
+        scriptedSink[2]: PassivePacketSink;
         observer: Observer;
+    connections allowunconnected:
+        for i=0..1 {
+            scriptedRadio.receiveOut[i] --> scriptedSink[i].in;
+        }
 }
 
 %inifile: omnetpp.ini
 
 [General]
 network = AisTestNet
-sim-time-limit = 435s
+sim-time-limit = 800s
 seed-set = 0
 cmdenv-event-banners = false
+unused-entry-check = off
 **.mobility.initFromDisplayString = false
 **.mobility.initialZ = 0m
 *.shore.mobility.initialX = 0m
 *.shore.mobility.initialY = 0m
 *.ship.mobility.initialX = 0m
 *.ship.mobility.initialY = 1200m
+*.observer.blockPartB = ${blockPartB=false,true,false}
+*.observer.positionInterval = ${nominal=180s,180s,15s ! blockPartB}
+*.ship.mobility.typename = ${mobility="StationaryMobility","StationaryMobility","LinearMobility" ! blockPartB}
+*.ship.mobility.speed = 8mps
+*.ship.mobility.initialMovementHeading = 90deg
+*.ship.mobility.constraintAreaMinY = -10000m
+*.ship.mobility.constraintAreaMaxY = 10000m
 
 
 %contains: stdout

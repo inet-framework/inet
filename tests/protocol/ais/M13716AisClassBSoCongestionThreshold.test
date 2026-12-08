@@ -1,0 +1,197 @@
+%description:
+Check Class B SO congestion at exactly 50% and immediately below it, and recovery at exactly 65% free.
+
+%extraargs: -r 0..1
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *timer = nullptr;
+    simsignal_t frameSignal;
+    simsignal_t occupiedSignal;
+    simsignal_t stateSignal;
+    intval_t frame = -1;
+    std::map<intval_t, intval_t> freeCounts;
+    std::vector<std::pair<intval_t, bool>> transitions;
+    int step = 0;
+
+    static simtime_t atSlot(int slot) { return aisBitTime(slot * AIS_BITS_PER_SLOT); }
+
+    using ObservationProbe::receiveSignal;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        frameSignal = registerSignal("evaluatedFrame");
+        occupiedSignal = registerSignal("knownOccupiedSlotCount");
+        stateSignal = registerSignal("congestionStateChanged");
+        auto mac = getParentModule()->getSubmodule("ship")->getSubmodule("mac");
+        mac->subscribe(frameSignal, this);
+        mac->subscribe(occupiedSignal, this);
+        mac->subscribe(stateSignal, this);
+        timer = new cMessage("Boundary occupancy stimulus");
+        scheduleAt(atSlot(375), timer);
+    }
+
+    void handleMessage(cMessage *) override
+    {
+        Ptr<AisMessage> report;
+        const auto channel = step == 2 ? 1 : 0;
+        if (step == 0) {
+            auto position = makeShared<AisBaseStationReport>();
+            position->setLatitude(31200000);
+            position->setLongitude(2700000);
+            position->setChunkLength(b(168));
+            report = position;
+            scheduleAt(atSlot(2200), timer);
+        }
+        else {
+            auto management = makeShared<AisDataLinkManagement>();
+            const auto oneSlot = step == 2;
+            management->setChunkLength(b(oneSlot ? 72 : 104));
+            management->setReservationsArraySize(oneSlot ? 1 : 2);
+            AisReservation block;
+            block.timeoutMinutes = 5;
+            block.increment = oneSlot ? 0 : 10;
+            block.offset = step == 3 ? 10 : step == 2 ? 47 : 50;
+            block.slotCount = oneSlot ? 1 : 5;
+            management->setReservations(0, block);
+            if (!oneSlot) {
+                block.offset += 5;
+                block.slotCount = step == 3 ? 2 : 5;
+                management->setReservations(1, block);
+            }
+            if (step == 1) {
+                if (par("busy").boolValue())
+                    scheduleAt(atSlot(2203), timer);
+                else {
+                    scheduleAt(atSlot(13490), timer);
+                    ++step; // Skip the single additional AIS 2 slot.
+                }
+            }
+            else if (step == 2)
+                scheduleAt(atSlot(13490), timer);
+            report = management;
+        }
+        report->setMmsi(250000009);
+        auto packet = new Packet("Scripted shore occupancy", report);
+        packet->setKind(channel);
+        sendDirect(packet, getParentModule()->getSubmodule("shore")->getSubmodule("mac")->gate("scriptedIn"));
+        ++step;
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, intval_t value, cObject *) override
+    {
+        if (signal == frameSignal)
+            frame = value;
+        else if (signal == occupiedSignal)
+            ASSERT(freeCounts.emplace(frame, 2 * AIS_SLOTS_PER_FRAME - value).second);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, bool value, cObject *) override
+    {
+        ASSERT(signal == stateSignal);
+        transitions.emplace_back(frame, value);
+    }
+
+    void verify() const override
+    {
+        const auto busy = par("busy").boolValue();
+        ASSERT(select("ship", false, 4, 4).size() == 1);
+        ASSERT(select("ship", false, 20, 20).size() == (busy ? 3 : 2));
+        for (const auto& [number, count] : freeCounts)
+            EV_INFO << "Completed frame " << number << " had " << count << " free slots\n";
+        for (auto number = 1; number <= 4; ++number)
+            ASSERT(freeCounts.at(number) == (busy ? 2249 : 2250));
+        for (auto number = 6; number <= 9; ++number)
+            ASSERT(freeCounts.at(number) == 2925);
+        const std::vector<std::pair<intval_t, bool>> expected{{4, true}, {9, false}};
+        ASSERT(busy ? transitions == expected : transitions.empty());
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(timer); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+    parameters:
+        bool busy;
+}
+
+module ScriptedShore
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        reporting: AisReporting {
+            mmsi = 250000009;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network ClassBSoCongestionThreshold
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: ScriptedShore;
+        ship: AisVessel { mmsi = 244001001; profile = "classBSo"; }
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = ClassBSoCongestionThreshold
+sim-time-limit = 620s
+seed-set = 0
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialY = 0m
+*.ship.mobility.initialY = 1200m
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.speed = 8mps
+*.ship.mobility.initialMovementHeading = 0deg
+*.observer.busy = ${busy=false,true}
+
+%contains: stdout
+AIS protocol observations passed

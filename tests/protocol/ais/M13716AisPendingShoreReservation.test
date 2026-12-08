@@ -1,7 +1,8 @@
 %description:
-Avoid a shore reservation learned before transmission and preserve explicit slot assignments.
+Avoid a valid shore reservation learned before transmission, preserve explicit slot assignments,
+and ignore a decoded reservation with an invalid span.
 
-%extraargs: -r 0..2
+%extraargs: -r 0..3
 
 %includes:
 #include "AisTestSupport.h"
@@ -22,12 +23,14 @@ class Observer : public inet::aistest::ObservationProbe
     int announcementSlot = 0;
     bool late = false;
     bool explicitAssignment = false;
+    bool oversized = false;
     cMessage *stimulus = nullptr;
 
     virtual void initialize() override
     {
         ObservationProbe::initialize();
-        late = par("variant").stdstringValue() == "late";
+        oversized = par("variant").stdstringValue() == "oversized";
+        late = oversized || par("variant").stdstringValue() == "late";
         explicitAssignment = par("variant").stdstringValue() == "assigned";
         announcementSlot = late ? 2252 : 2248;
         stimulus = new cMessage("scripted FATDMA command", BASE_REPORT);
@@ -53,7 +56,7 @@ class Observer : public inet::aistest::ObservationProbe
             management->setReservationsArraySize(1);
             auto reservation = management->getReservations(0);
             reservation.offset = blockStart - announcementSlot;
-            reservation.slotCount = blockSize;
+            reservation.slotCount = oversized ? blockSize + 1 : blockSize;
             reservation.timeoutMinutes = 1;
             management->setReservations(0, reservation);
             payload = management;
@@ -90,7 +93,12 @@ class Observer : public inet::aistest::ObservationProbe
         ASSERT((received.front().time > SimTime(60)) == late && received.front().time < reports.front().time);
         const auto firstSlot = std::llround(reports.front().time.dbl() * 37.5);
         std::cout << par("variant").stringValue() << ": first slot " << firstSlot << std::endl;
-        ASSERT(firstSlot < blockStart || firstSlot >= blockStart + blockSize);
+        const auto management = dynamicPtrCast<const AisDataLinkManagement>(received.front().report);
+        ASSERT(management && management->getReservations(0).slotCount == (oversized ? blockSize + 1 : blockSize));
+        if (oversized)
+            ASSERT(firstSlot >= blockStart && firstSlot < blockStart + blockSize);
+        else
+            ASSERT(firstSlot < blockStart || firstSlot >= blockStart + blockSize);
         if (explicitAssignment) {
             ASSERT(select("ship", false, 16, 16).size() == 1);
             ASSERT(reports.size() == 2 && reports.back().report->getMessageId() == 2);
@@ -121,7 +129,7 @@ import inet.physicallayer.wireless.ais.AisRadioPort;
 simple Observer
 {
     parameters:
-        string variant @enum("early", "late", "assigned");
+        string variant @enum("early", "late", "assigned", "oversized");
 }
 
 module ScriptedStation
@@ -177,7 +185,7 @@ cmdenv-event-banners = false
 *.peer.mobility.initialX = 0m
 *.ship.mobility.initialX = 1200m
 *.ship.reporting.navigationStatus = 1
-*.observer.variant = ${variant="early","late","assigned"}
+*.observer.variant = ${variant="early","late","assigned","oversized"}
 
 %contains: stdout
 AIS protocol observations passed

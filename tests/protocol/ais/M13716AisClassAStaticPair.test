@@ -1,0 +1,149 @@
+%description:
+Exercise Class A Message 5 access with isolated free slots and with free
+slot pairs in the same 150-slot scheduling window.
+
+%extraargs: -r 0..1
+
+%includes:
+#include <set>
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisMac.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    static constexpr int ais1 = 161975000;
+    static constexpr int ais2 = 162025000;
+    const simtime_t trigger = SimTime(132);
+    std::map<int64_t, int> candidates;
+    bool evaluated = false;
+
+    static int64_t slotAt(simtime_t time)
+    {
+        return std::llround(time.dbl() * 37.5);
+    }
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        getParentModule()->getSubmodule("ship")->getSubmodule("mac")->subscribe("candidateSetEvaluated", this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == registerSignal("candidateSetEvaluated")) {
+            if (simTime() == trigger) {
+                const auto& evaluation = *check_and_cast<const AisMac::CandidateSetObservation *>(value);
+                ASSERT(!evaluated && evaluation.purpose == AisMac::SelectionPurpose::RANDOM_ACCESS);
+                ASSERT(evaluation.frequency == ais1 && evaluation.span == 2);
+                ASSERT(evaluation.first == 4951 && evaluation.last == 5100);
+                evaluated = true;
+                candidates = evaluation.priorities;
+            }
+        }
+        else
+            ObservationProbe::receiveSignal(source, signal, value, details);
+    }
+
+    void verify() const override
+    {
+        ASSERT(evaluated);
+        std::set<int64_t> reserved;
+        const auto declarations = select("ship", false, 20, 20);
+        for (const auto& event : declarations) {
+            if (event.time > trigger || event.frequency != ais1)
+                continue;
+            const auto report = dynamicPtrCast<const AisDataLinkManagement>(event.report);
+            ASSERT(report && report->getMmsi() == 1234500);
+            const auto announcedAt = slotAt(event.frameStart);
+            for (size_t i = 0; i < report->getReservationsArraySize(); ++i) {
+                const auto& block = report->getReservations(i);
+                const auto expiry = announcedAt + 2250 * block.timeoutMinutes;
+                const auto period = block.increment == 0 ? 2250 : block.increment;
+                for (auto start = announcedAt + block.offset; start < expiry; start += period)
+                    for (int slot = 0; slot < block.slotCount; ++slot)
+                        reserved.insert(start + slot);
+            }
+        }
+
+        const auto sent = select("ship", true, 5, 5);
+        const auto received = select("shore", false, 5, 5);
+        if (par("blocked").boolValue()) {
+            int free = 0;
+            for (int64_t start = 4951; start <= 5100; ++start) {
+                free += !reserved.count(start);
+                ASSERT(reserved.count(start) || reserved.count(start + 1));
+            }
+            ASSERT(free > 0 && candidates.empty() && sent.empty() && received.empty());
+        }
+        else {
+            ASSERT(sent.size() == 1 && received.size() == 1);
+            const auto slot = slotAt(sent.front().time);
+            ASSERT(sent.front().frequency == ais1 && received.front().frequency == ais1);
+            ASSERT(candidates.count(slot) && !reserved.count(slot) && !reserved.count(slot + 1));
+            const auto voyage = dynamicPtrCast<const AisStaticVoyageReport>(received.front().report);
+            ASSERT(voyage && voyage->getChunkLength() == b(424) && std::string(voyage->getDestination()) == "PORT");
+        }
+        const auto positions = select("ship", true, 1, 3);
+        ASSERT(positions.size() == 2 && positions.front().time < trigger && positions.back().time > trigger);
+        ASSERT(positions.front().frequency == ais1 && positions.back().frequency == ais2);
+        ASSERT(std::abs((positions.back().time - positions.front().time).dbl() - 180) < 1);
+    }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.scenario.ScenarioManager;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple Observer
+{
+    parameters:
+        bool blocked;
+}
+
+network StaticPairNetwork
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        scenarioManager: ScenarioManager;
+        observer: Observer;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = StaticPairNetwork
+sim-time-limit = 245s
+seed-set = 0
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship.mobility.initialX = 1200m
+*.ship.reporting.navigationStatus = 1
+*.observer.blocked = ${blocked=false,true}
+*.shore.mac.shoreReservations = xml("<reservations><block channel='A' slot='0' count='1' increment='${period=3,2 ! blocked}' lifetime='2'/></reservations>")
+*.scenarioManager.script = xml("<scenario><set-param t='132s' module='ship.reporting' par='destination' value='PORT'/></scenario>")
+
+%contains: stdout
+AIS protocol observations passed

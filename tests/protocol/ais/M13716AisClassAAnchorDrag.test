@@ -1,0 +1,86 @@
+%description:
+Compare slow movement along the vessel heading with sustained drift in the
+opposite direction while the vessel reports that it is at anchor.
+
+%extraargs: -r 0..1
+
+%includes:
+#include "AisTestSupport.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class AnchorObserver : public inet::aistest::ObservationProbe
+{
+    void verify() const override
+    {
+        const bool dragging = par("dragging").boolValue();
+        const auto reports = select("ship", true, 1, 3);
+        ASSERT(reports.size() >= 2 && reports.front().time < SimTime(80));
+        const auto first = dynamicPtrCast<const AisClassAPositionReport>(reports.front().report);
+        ASSERT(first->getMessageId() == 3 && first->getSpeedOverGround() == 0);
+        for (size_t i = 1; i < reports.size(); ++i) {
+            const auto report = dynamicPtrCast<const AisClassAPositionReport>(reports[i].report);
+            ASSERT(report->getNavigationStatus() == 1 && report->getTrueHeading() == 90);
+            ASSERT(report->getSpeedOverGround() >= 11 && report->getSpeedOverGround() <= 13);
+            ASSERT(report->getCourseOverGround() == (dragging ? 2700 : 900));
+            ASSERT(reports[i].frequency != reports[i - 1].frequency);
+            if (i > 1)
+                ASSERT(std::abs((reports[i].time - reports[i - 1].time).dbl() - 10) < 1.2);
+        }
+        if (dragging) {
+            ASSERT(reports.size() >= 12);
+            ASSERT(reports[1].time >= SimTime(90) && reports[1].time < SimTime(102));
+        }
+        else {
+            ASSERT(reports.size() == 2 && reports.back().report->getMessageId() == 3);
+            ASSERT(std::abs((reports.back().time - reports.front().time).dbl() - 180) < 1);
+        }
+    }
+};
+
+Define_Module(AnchorObserver);
+
+%activity:
+EV << "Anchor observer compiled\n";
+
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple AnchorObserver
+{
+    parameters:
+        bool dragging;
+}
+
+network AnchorDragNetwork
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: AnchorObserver;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AnchorDragNetwork
+sim-time-limit = 245s
+seed-set = 0
+cmdenv-event-banners = false
+*.ship.mobility.typename = "GnssTrackMobility"
+*.ship.mobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+*.ship.mobility.updateInterval = 1s
+*.ship.mobility.faceForward = false
+*.ship.mobility.trackData = "52,4.5,0,0\n52,4.5,0,80\n52,${endLongitude=4.501748,4.498252 ! dragging},0,280"
+*.ship.reporting.navigationStatus = 1
+*.observer.dragging = ${dragging=false,true}
+
+%contains: stdout
+AIS protocol observations passed

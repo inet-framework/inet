@@ -1,0 +1,154 @@
+%description:
+Check acquisition of Annex 2 timing, hold and fallback, and correction from a Class B CS peer for one transmission.
+
+%includes:
+#include <cmath>
+
+#include "AisTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *stimulus = nullptr;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        stimulus = new cMessage("AIS timing source");
+        scheduleAt(SimTime(35) + SimTime(7, SIMTIME_MS), stimulus);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        Ptr<const AisMessage> report;
+        if (message->getKind() == 0) {
+            auto position = makeShared<AisClassAPositionReport>();
+            position->setMessageId(3);
+            position->setMmsi(250000001);
+            position->setLongitude(2700000);
+            position->setLatitude(31200000);
+            position->setChunkLength(b(168));
+            report = position;
+            message->setKind(1);
+            scheduleAt(SimTime(105) + SimTime(11, SIMTIME_MS) + aisBitTime(20), message);
+        }
+        else {
+            auto position = makeShared<AisClassBPositionReport>();
+            position->setMessageId(18);
+            position->setMmsi(250000002);
+            position->setCarrierSense(true);
+            position->setItdma(true);
+            position->setCommunicationState(0x60006);
+            position->setChunkLength(b(168));
+            report = position;
+        }
+        auto packet = new Packet("Scripted AIS phase source", encodeAisFrame(report));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+        auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(161975000));
+        band->setBandwidth(Hz(25000));
+        packet->addTag<SignalPowerReq>()->setPower(W(2));
+        sendDirect(packet, getParentModule()->getSubmodule("sourceRadio")->gate("transmitIn"));
+    }
+
+    void verify() const override
+    {
+        const auto annex2 = select("ship", false, 3, 3);
+        const auto peer = select("ship", false, 18, 18);
+        const auto reports = select("ship", true, 18, 18);
+        ASSERT(annex2.size() == 1 && peer.size() == 1 && reports.size() == 4);
+        const auto annex2Phase = annex2.front().frameStart.dbl();
+        const auto peerPhase = (peer.front().frameStart - aisBitTime(20)).dbl();
+        const double expectedPhases[] = {annex2Phase, 0.003, peerPhase, 0.003};
+        const auto slotLength = aisBitTime(AIS_BITS_PER_SLOT).dbl();
+        ASSERT(reports.front().time < annex2.front().time + SimTime(30));
+        ASSERT(reports[1].time > annex2.front().time + SimTime(30));
+        ASSERT(reports[1].time < peer.front().time && reports[2].time > peer.front().time);
+        for (size_t i = 0; i < reports.size(); ++i) {
+            const auto time = reports[i].time;
+            const auto phase = (time - aisBitTime(20)).dbl();
+            const auto phaseError = std::remainder(phase - expectedPhases[i], slotLength);
+            auto position = dynamicPtrCast<const AisClassBPositionReport>(reports[i].report);
+            ASSERT(position && position->getCommunicationState() == 0x60006);
+            EV_INFO << "Class B CS position " << i << " at " << time << ", phase error " << phaseError << "\n";
+            ASSERT(time >= SimTime(60 + 30 * i) && time < SimTime(66 + 30 * i));
+            ASSERT(std::abs(phaseError) < 0.00001);
+        }
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.queueing.sink.PassivePacketSink;
+
+simple Observer
+{
+}
+
+network ClassBCsSynchronization
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        ship: AisVessel { mmsi = 244001001; profile = "classBCs"; }
+        sourceMobility: StationaryMobility;
+        sourceRadio: AisRadioPort {
+            radioMediumModule = "^.^.radioMedium";
+            mobilityModule = "^.^.^.sourceMobility";
+            carrierSense = true;
+        }
+        sourceSink[2]: PassivePacketSink;
+        observer: Observer;
+    connections allowunconnected:
+        for i=0..1 {
+            sourceRadio.receiveOut[i] --> sourceSink[i].in;
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = ClassBCsSynchronization
+sim-time-limit = 156s
+seed-set = 0
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+*.sourceMobility.initFromDisplayString = false
+*.sourceMobility.subjectModule = ""
+*.sourceMobility.initialX = 0m
+*.sourceMobility.initialY = 0m
+*.sourceMobility.initialZ = 0m
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 0m
+*.ship.mobility.initialZ = 0m
+*.ship.mobility.speed = 3mps
+*.ship.mobility.constraintAreaMinX = -10000m
+*.ship.mobility.constraintAreaMinY = -10000m
+*.ship.mobility.constraintAreaMaxX = 10000m
+*.ship.mobility.constraintAreaMaxY = 10000m
+*.ship.mac.initialPhase = 3ms
+
+%contains: stdout
+AIS protocol observations passed

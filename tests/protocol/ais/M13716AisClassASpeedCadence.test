@@ -1,0 +1,153 @@
+%description:
+Check Class A position cadence at the speed thresholds, after a speed decrease and with unavailable speed.
+
+%extraargs: -r 0..5
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/common/geometry/common/GeographicCoordinateSystem.h"
+#include "inet/mobility/static/StationaryMobility.h"
+
+%global:
+using namespace inet;
+
+class UnavailableSpeedMobility : public StationaryMobility
+{
+  public:
+    const Coord& getCurrentVelocity() override { return Coord::NIL; }
+};
+
+Define_Module(UnavailableSpeedMobility);
+
+class CadenceObserver : public inet::aistest::ObservationProbe
+{
+    void verify() const override
+    {
+        const auto interval = par("interval").doubleValue();
+        const bool speedDecrease = par("speedDecrease").boolValue();
+        const bool unavailableSpeed = par("unavailableSpeed").boolValue();
+        auto reports = select("ship", true, 1, speedDecrease ? 3 : 1);
+        if (speedDecrease)
+            reports.erase(reports.begin(), std::find_if(reports.begin(), reports.end(), [](const auto& event) {
+                return event.report->getMessageId() == 1;
+            }));
+        ASSERT(reports.size() >= 4);
+        int held = 0;
+        int slowed = 0;
+        for (size_t i = 1; i < reports.size(); ++i) {
+            const auto spacing = (reports[i].time - reports[i - 1].time).dbl();
+            if (!speedDecrease)
+                ASSERT(reports[i].frequency != reports[i - 1].frequency);
+            if (speedDecrease && reports[i - 1].time >= SimTime(330)) {
+                if (spacing < 9.5 || spacing > 11.2)
+                    throw cRuntimeError("Expected 10 s cadence, got %.6g s at %s", spacing, reports[i].time.str().c_str());
+                ++slowed;
+            }
+            else if (!speedDecrease || reports[i].time <= SimTime(320)) {
+                ASSERT(spacing >= interval - 0.06 && spacing <= interval * 1.1 + 0.12);
+                if (speedDecrease && reports[i - 1].time > SimTime(310))
+                    ++held;
+            }
+            if (speedDecrease || unavailableSpeed) {
+                const auto report = CHK(dynamicPtrCast<const ais::AisClassAPositionReport>(reports[i].report));
+                if (unavailableSpeed) {
+                    ASSERT(report->getSpeedOverGround() == 1023);
+                    ASSERT(report->getCourseOverGround() == 3600);
+                }
+                else if (reports[i].time > SimTime(141))
+                    ASSERT(report->getSpeedOverGround() == 78);
+            }
+        }
+        ASSERT(!speedDecrease || (held >= 3 && slowed >= 3));
+        if (speedDecrease) {
+            const auto entries = select("ship", true, 3, 3);
+            ASSERT(!entries.empty());
+            const auto& entry = entries.front();
+            ASSERT(entry.time > SimTime(60) && entry.time < SimTime(140));
+            const auto coordinates = check_and_cast<IGeographicCoordinateSystem *>(
+                getParentModule()->getSubmodule("geographicCoordinateSystem"));
+            const auto report = CHK(dynamicPtrCast<const ais::AisClassAPositionReport>(entry.report));
+            const auto atTransmission = coordinates->computeGeographicCoordinate(Coord(-13 * entry.time.dbl(), 0, 0));
+            const auto atListenEnd = coordinates->computeGeographicCoordinate(Coord(-13 * 60, 0, 0));
+            ASSERT(report->getLongitude() == std::lround(atTransmission.longitude.get() * 600000));
+            ASSERT(report->getLongitude() != std::lround(atListenEnd.longitude.get() * 600000));
+        }
+    }
+};
+
+Define_Module(CadenceObserver);
+
+%activity:
+EV << "AIS cadence observer compiled\n";
+
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple UnavailableSpeedMobility extends StationaryMobility
+{
+    parameters:
+        @class(UnavailableSpeedMobility);
+}
+
+simple CadenceObserver
+{
+    parameters:
+        double interval @unit(s);
+        bool speedDecrease;
+        bool unavailableSpeed;
+}
+
+network SpeedCadenceNetwork
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        ship: AisVessel {
+            profile = "classA";
+            mmsi = 244001001;
+        }
+        observer: CadenceObserver;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = SpeedCadenceNetwork
+sim-time-limit = ${duration=175s,175s,175s,175s,370s,175s}
+seed-set = 1
+cmdenv-event-banners = false
+unused-entry-check = off
+*.ship.reporting.navigationStatus = 0
+*.ship.mobility.typename = ${mobility="LinearMobility","LinearMobility","LinearMobility","LinearMobility","TurtleMobility","UnavailableSpeedMobility" ! duration}
+*.ship.mobility.initFromDisplayString = false
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 0m
+*.ship.mobility.initialZ = 0m
+*.ship.mobility.initialMovementHeading = 90deg
+*.ship.mobility.constraintAreaMinX = -10000m
+*.ship.mobility.constraintAreaMaxX = 10000m
+*.ship.mobility.constraintAreaMinY = -10000m
+*.ship.mobility.constraintAreaMaxY = 10000m
+*.ship.mobility.constraintAreaMinZ = 0m
+*.ship.mobility.constraintAreaMaxZ = 0m
+*.ship.mobility.speed = ${speed=7.20mps,7.21mps,11.83mps,11.84mps,0mps,0mps ! duration}
+*.ship.mobility.turtleScript = xmldoc("slowdown.xml")
+*.observer.interval = ${cadence=10s,6s,6s,2s,2s,10s ! duration}
+*.observer.speedDecrease = ${slowdown=false,false,false,false,true,false ! duration}
+*.observer.unavailableSpeed = ${unavailable=false,false,false,false,false,true ! duration}
+
+%file: slowdown.xml
+<movement>
+    <set x="0" y="0" speed="13" angle="180"/>
+    <forward t="140"/>
+    <set speed="4"/>
+    <forward t="300"/>
+</movement>
+
+%contains: stdout
+AIS protocol observations passed

@@ -14,12 +14,15 @@ class Observer : public inet::aistest::ObservationProbe
     {
         auto reports = select("shore", false, 5, 5);
         reports.erase(std::remove_if(reports.begin(), reports.end(), [](const auto& event) {
-            return event.time >= SimTime(400);
+            return event.time >= SimTime(750);
         }), reports.end());
-        ASSERT(reports.size() == 2 && reports.front().time >= SimTime(360));
+        ASSERT(reports.size() == 3 && reports.front().time >= SimTime(360));
         ASSERT(reports.front().report->getChunkLength() == b(424));
         ASSERT(std::string(dynamicPtrCast<const AisStaticVoyageReport>(reports.front().report)->getVesselName()) == "TEST VESSEL");
-        ASSERT(std::string(dynamicPtrCast<const AisStaticVoyageReport>(reports.back().report)->getDestination()) == "PORT");
+        ASSERT(reports[1].frameStart >= SimTime(380) && reports[1].frameStart < SimTime(400));
+        ASSERT(std::string(dynamicPtrCast<const AisStaticVoyageReport>(reports[1].report)->getDestination()) == "PORT");
+        const auto staticInterval = reports[2].frameStart - reports[1].frameStart;
+        ASSERT(staticInterval >= SimTime(360) && staticInterval <= SimTime(365));
 
         const auto sent = select("ship", true, 24, 24);
         const auto received = select("shore", false, 24, 24);

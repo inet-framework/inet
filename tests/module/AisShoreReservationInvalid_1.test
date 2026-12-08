@@ -1,0 +1,28 @@
+%description:
+Reject a configured six-slot AIS FATDMA reservation during initialization.
+
+%file: test.ned
+import inet.node.ais.AisBaseStation;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+network InvalidShoreReservation
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = InvalidShoreReservation
+sim-time-limit = 1s
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mac.shoreReservations = xml("<reservations><block channel='A' slot='0' count='6' increment='0' lifetime='1'/></reservations>")
+
+%exitcode: 1
+%postrun-command: grep '<!>' test.out test.err > reservation-error.out || true
+%contains: reservation-error.out
+Invalid AIS reservation block attribute 'count'

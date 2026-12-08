@@ -1,8 +1,8 @@
 %description:
-Observe Message 23 geographic, station-type and ship-type selectors for the
-supported terrestrial profiles, including continued reporting by nonmatches.
+Observe Message 23 geographic, range, station-type and ship-type selectors
+for the supported terrestrial profiles.
 
-%extraargs: -r 0..5
+%extraargs: -r 0..6
 
 %includes:
 #include <set>
@@ -18,9 +18,11 @@ class Observer : public inet::aistest::ObservationProbe
     {
         const std::set<std::string> matchingByVariant[] = {
             {"bravo"}, {"alpha", "bravo", "charlie", "delta"}, {"alpha"},
-            {"bravo", "charlie", "delta"}, {"bravo", "charlie"}, {"delta"}
+            {"bravo", "charlie", "delta"}, {"bravo", "charlie"}, {"delta"},
+            {"alpha", "bravo", "charlie", "delta"}
         };
-        const auto& matching = matchingByVariant[par("variant").intValue()];
+        const auto variant = par("variant").intValue();
+        const auto& matching = matchingByVariant[variant];
         for (const auto name : {"alpha", "bravo", "charlie", "delta", "echo"}) {
             const auto commands = select(name, false, 23, 23);
             ASSERT(commands.size() == 1);
@@ -28,6 +30,24 @@ class Observer : public inet::aistest::ObservationProbe
             ASSERT(!clocks.empty() && clocks.front().time < commands.front().time);
             const auto reports = select(name, true, name == std::string("alpha") ? 1 : 18,
                                                           name == std::string("alpha") ? 3 : 18);
+            if (variant == 6 && name == std::string("echo")) {
+                const auto command = dynamicPtrCast<const AisGroupAssignment>(commands.front().report);
+                const auto base = dynamicPtrCast<const AisBaseStationReport>(clocks.front().report);
+                ASSERT(base && command);
+                ASSERT(base->getMmsi() == command->getMmsi() && base->getLatitude() == 31200000);
+                ASSERT(command->getStationType() == 0 && command->getShipType() == 0 && command->getMode() == 1);
+                ASSERT(command->getNorthEastLatitude() == 32640);
+                ASSERT(!reports.empty());
+                for (const auto& event : reports) {
+                    const auto position = dynamicPtrCast<const AisClassBPositionReport>(event.report);
+                    ASSERT(position);
+                    ASSERT(position->getLatitude() > base->getLatitude() + 2 * 600000);
+                    ASSERT(position->getLatitude() >= command->getSouthWestLatitude() * 1000 &&
+                           position->getLatitude() <= command->getNorthEastLatitude() * 1000);
+                    ASSERT(position->getLongitude() >= command->getSouthWestLongitude() * 1000 &&
+                           position->getLongitude() <= command->getNorthEastLongitude() * 1000);
+                }
+            }
             std::set<int> frequencies;
             for (const auto& event : reports) {
                 if (event.time < SimTime(110) || event.time >= SimTime(230))
@@ -97,11 +117,11 @@ rng-grouping = "node"
 *.bravo.mobility.trackData = "52,4.5,0,0\n52.01799,4.5,0,250"
 *.charlie.mobility.trackData = "52.01,4.5,0,0\n52.02799,4.5,0,250"
 *.delta.mobility.trackData = "51.99,4.5,0,0\n52.00799,4.5,0,250"
-*.echo.mobility.trackData = "52,4.6,0,0\n52.01799,4.6,0,250"
+*.echo.mobility.trackData = ${variant} == 6 ? "54.2,4.5,0,0\n54.21799,4.5,0,250" : "52,4.6,0,0\n52.01799,4.6,0,250"
 *.charlie.reporting.shipType = 80
 **.reporting.shipType = 70
-*.observer.variant = ${variant=0..5}
-*.shore.mac.shoreCommands = xml("<commands><command time='100s' channel='A' payload='${command=5c004b591002aa8f3fc05371e709118000004000,5c004b591002aa8f3fc05371e708000000004000,5c004b591002aa8f3fc05371e708400000004000,5c004b591002aa8f3fc05371e708800000004000,5c004b591002aa8f3fc05371e709000000004000,5c004b591002aa8f3fc05371e709400000004000 ! variant}'/></commands>")
+*.observer.variant = ${variant=0..6}
+*.shore.mac.shoreCommands = xml("<commands><command time='100s' channel='A' payload='${command=5c004b591002aa8f3fc05371e709118000004000,5c004b591002aa8f3fc05371e708000000004000,5c004b591002aa8f3fc05371e708400000004000,5c004b591002aa8f3fc05371e708800000004000,5c004b591002aa8f3fc05371e709000000004000,5c004b591002aa8f3fc05371e709400000004000,5c004b591002aa8ff0005371e708000000004000 ! variant}'/></commands>")
 
 %contains: stdout
 AIS protocol observations passed

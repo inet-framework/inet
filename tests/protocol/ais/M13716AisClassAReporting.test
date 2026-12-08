@@ -14,12 +14,23 @@ class Observer : public inet::aistest::ObservationProbe
     {
         const auto tx = select("ship", true, 1, 3);
         ASSERT(tx.size() == 3);
+        const auto rx = select("shore", false, 1, 3);
+        ASSERT(rx.size() == tx.size());
         for (size_t i = 1; i < tx.size(); ++i) {
             ASSERT(tx[i].frequency != tx[i - 1].frequency);
             ASSERT(std::abs((tx[i].time - tx[i - 1].time).dbl() - 180) < 1);
         }
-        const auto report = dynamicPtrCast<const AisClassAPositionReport>(tx.front().report);
-        ASSERT(report->getMessageId() == 3 && ((report->getCommunicationState() >> 1) & 7) == 5);
+        for (size_t i = 0; i < rx.size(); ++i) {
+            ASSERT(rx[i].report->getMessageId() == 3 && rx[i].report->getMmsi() == 244001001);
+            ASSERT(rx[i].frequency == tx[i].frequency);
+        }
+        const auto report = dynamicPtrCast<const AisClassAPositionReport>(rx.front().report);
+        const auto state = report->getCommunicationState();
+        ASSERT(((state >> 1) & 7) == 5 && (state & 1) == 0);
+        // Table 20 encodes an extended one-slot allocation as 8192 plus the 13-bit increment.
+        const auto advertisedOffset = 8192 + ((state >> 4) & 0x1FFF);
+        ASSERT(rx.front().frequency == rx.back().frequency);
+        ASSERT(std::llround((tx.back().time - tx.front().time).dbl() * 37.5) == advertisedOffset);
     }
 };
 

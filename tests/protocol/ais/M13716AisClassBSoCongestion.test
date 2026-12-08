@@ -1,8 +1,11 @@
 %description:
-Observe the modified Class B SO cadence after four busy frames and recovery after the shore reservations expire.
+Verify that Class B SO changes cadence on the fourth consecutive qualifying completed frame in both directions.
 
 %includes:
+#include <optional>
+
 #include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
 
 %global:
 using namespace inet;
@@ -10,8 +13,75 @@ using namespace inet::ais;
 
 class Observer : public inet::aistest::ObservationProbe
 {
-    virtual void verify() const override
+    struct Frame {
+        intval_t number;
+        intval_t occupied = -1;
+        std::optional<bool> transition;
+    };
+
+    simsignal_t frameSignal;
+    simsignal_t occupiedSignal;
+    simsignal_t congestionSignal;
+    std::vector<Frame> frames;
+
+    using ObservationProbe::receiveSignal;
+
+    void initialize() override
     {
+        ObservationProbe::initialize();
+        frameSignal = registerSignal("evaluatedFrame");
+        occupiedSignal = registerSignal("knownOccupiedSlotCount");
+        congestionSignal = registerSignal("congestionStateChanged");
+        auto mac = getParentModule()->getSubmodule("ship")->getSubmodule("mac");
+        mac->subscribe(frameSignal, this);
+        mac->subscribe(occupiedSignal, this);
+        mac->subscribe(congestionSignal, this);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, intval_t value, cObject *) override
+    {
+        if (signal == frameSignal)
+            frames.push_back({value});
+        else if (signal == occupiedSignal) {
+            ASSERT(!frames.empty() && frames.back().occupied == -1);
+            frames.back().occupied = value;
+        }
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, bool value, cObject *) override
+    {
+        ASSERT(signal == congestionSignal);
+        ASSERT(!frames.empty() && frames.back().occupied >= 0 && !frames.back().transition.has_value());
+        frames.back().transition = value;
+    }
+
+    void verify() const override
+    {
+        constexpr int slotsOnBothChannels = 2 * AIS_SLOTS_PER_FRAME;
+        int busyStreak = 0, quietStreak = 0;
+        std::vector<bool> transitions;
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const auto& frame = frames[i];
+            ASSERT(i == 0 || frame.number == frames[i - 1].number + 1);
+            ASSERT(frame.occupied >= 0 && frame.occupied <= slotsOnBothChannels);
+            const auto free = slotsOnBothChannels - frame.occupied;
+            busyStreak = free * 2 < slotsOnBothChannels ? busyStreak + 1 : 0;
+            quietStreak = free * 100 >= 65 * slotsOnBothChannels ? quietStreak + 1 : 0;
+            EV_INFO << "Completed frame " << frame.number << " free=" << free
+                    << " busy streak=" << busyStreak << " quiet streak=" << quietStreak << "\n";
+            if (frame.transition.has_value())
+                transitions.push_back(*frame.transition);
+            if (busyStreak == 4)
+                ASSERT(frame.transition == true);
+            else if (quietStreak == 4 && !transitions.empty())
+                ASSERT(frame.transition == false);
+            else
+                ASSERT(!frame.transition.has_value());
+        }
+        const std::vector<bool> expectedTransitions{true, false};
+        ASSERT(transitions == expectedTransitions);
+        ASSERT(!select("ship", false, 20, 20).empty());
+
         const auto tx = select("ship", true, 18, 18);
         int early = 0, congested = 0, recovered = 0;
         for (size_t i = 1; i < tx.size(); ++i) {
