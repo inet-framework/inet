@@ -72,8 +72,9 @@ STORE = "tests/fingerprint/store.json"
 REDUCTION_HEADING = "Reduction:"
 SECTION = "baseline changes"
 REDUCTION_FORMS = ("forward", "reverse")
-# a path whose content can change a result: model source, simulations and the Python of the project
-SOURCE_PATH = re.compile(r"^(src|examples|showcases|tutorials|tests/networks|python)/")
+# a path whose content can change a result: model source, simulations, the Python of the project, and the simulation
+# time limits of the statistical tests
+SOURCE_PATH = re.compile(r"^((src|examples|showcases|tutorials|tests/networks|python)/|tests/statistical/sim-time-limits\.json$)")
 NOT_SOURCE = re.compile(r"(^|/)doc/|\.(rst|md|txt|png|jpe?g|svg|gif|pdf)$")
 
 

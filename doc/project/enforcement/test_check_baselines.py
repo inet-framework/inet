@@ -466,6 +466,24 @@ class RecordViolationTest(GateTestCase):
         self.assert_fails("changes attribution/other.patch; a baseline commit adds only the reduction")
 
 
+class StatisticalLimitsTest(GateTestCase):
+    """The file of the simulation time limits of the statistical tests can be the cause of a pin move."""
+
+    LIMITS = "tests/statistical/sim-time-limits.json"
+
+    def test_a_new_limit_is_the_source_of_a_pin_move(self):
+        self.move(stat={SCA_A: sca(sent="11")}, source=0, files={self.LIMITS: '[\n{"config": "General"}\n]\n'})
+        self.assert_passes()
+
+    def test_the_lines_of_the_limits_count_for_the_size_of_the_commit(self):
+        self.move(stat={SCA_A: sca(sent="11")}, source=0, files={self.LIMITS: "x\n" * 101})
+        self.assert_fails("changes 101 source lines, above 100")
+
+    def test_another_file_of_the_tests_is_no_source_of_a_pin_move(self):
+        self.move(stat={SCA_A: sca(sent="11")}, source=0, files={"tests/smoke/sim-time-limits.json": "[]\n"})
+        self.assert_fails("changes no source")
+
+
 class AttributionViolationTest(GateTestCase):
     def test_attribution_commit_with_more_than_100_source_lines_fails(self):
         self.move(stat={SCA_A: sca(sent="11")}, source=101)
