@@ -752,6 +752,16 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                 if (state->rcv_nxt != old_rcv_nxt && (tcpHeader->getSequenceNo() + payloadLength != state->rcv_nxt || receiveQueue->hasOutOfOrderData()))
                     state->ack_now = true;
 
+                // A data segment that the notification below sends reports an out-of-order
+                // arrival too (RFC 2018 section 4), as Linux, where the segment is in the
+                // out-of-order queue before new data leaves (BD-93). The immediate ACK of the
+                // arrival follows below and repeats the block.
+                if (state->sack_enabled && state->rcv_nxt == old_rcv_nxt && addedBytes > 0) {
+                    state->start_seqno = tcpHeader->getSequenceNo();
+                    state->end_seqno = tcpHeader->getSequenceNo() + payloadLength;
+                    state->snd_sack = true;
+                }
+
                 if (seqGreater(state->snd_una, old_snd_una)) {
                     // notify, but not of the ACK that completes the handshake in SYN_RCVD, as in
                     // processAckInEstabEtc(): it acknowledges only the SYN-ACK, the SYN is no data
