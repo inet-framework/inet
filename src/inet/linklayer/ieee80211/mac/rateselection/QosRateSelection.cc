@@ -102,7 +102,8 @@ const IIeee80211Mode *QosRateSelection::computeResponseAckFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, dataOrMgmtHeader);
     ASSERT(modeSet->containsMode(mode));
-    if (mode->getVhtMcsIndex() >= 0 && par("vhtSingleMpdu").boolValue())
+    if ((mode->getVhtMcsIndex() >= 0 && par("vhtSingleMpdu").boolValue()) ||
+            (mode->getHtMcsIndex() >= 0 && mode->getDataMode()->getBandwidth() == MHz(40)))
         return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseAckFrameMode) {

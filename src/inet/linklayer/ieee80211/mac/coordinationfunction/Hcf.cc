@@ -29,6 +29,7 @@
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/queueing/function/PacketFilterFunction.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
@@ -1143,6 +1144,17 @@ void Hcf::processLowerAggregate(Packet *packet, AmpduReception received)
     sendImplicitBlockAck(packet, common, agreement);
 }
 
+static void setDataResponseBandwidth(Packet *response, const Packet *data)
+{
+    auto receptionMode = data->findTag<Ieee80211ModeInd>();
+    auto channel = data->findTag<Ieee80211ChannelInd>();
+    if (receptionMode && channel) {
+        Hz width = receptionMode->getMode()->getDataMode()->getBandwidth();
+        if (width > MHz(20) && width <= channel->getChannel()->getOperatingWidth())
+            response->addTagIfAbsent<SignalBandReq>()->setBandwidth(width);
+    }
+}
+
 void Hcf::sendImplicitBlockAck(Packet *envelope, const Ptr<const Ieee80211DataHeader>& header,
         RecipientBlockAckAgreement *agreement)
 {
@@ -1153,6 +1165,7 @@ void Hcf::sendImplicitBlockAck(Packet *envelope, const Ptr<const Ieee80211DataHe
     auto packet = new Packet("ImplicitBlockAck", response);
     packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
     setFrameMode(packet, response, mode);
+    setDataResponseBandwidth(packet, envelope);
     tx->transmitFrame(packet, response, modeSet->getSifsTime(), false, this);
     delete packet;
 }
@@ -4000,6 +4013,9 @@ void Hcf::transmitControlResponseFrame(Packet *responsePacket, const Ptr<const I
     else
         throw cRuntimeError("Unknown received frame type");
     setFrameMode(responsePacket, responseHeader, responseMode);
+    if (dynamicPtrCast<const Ieee80211DataHeader>(receivedHeader) &&
+            responseMode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM)
+        setDataResponseBandwidth(responsePacket, receivedPacket);
     RateSelection::emitDatarateSelected(this, responseHeader, responseMode);
     EV_DEBUG << "Datarate for " << responsePacket->getName() << " is set to " << responseMode->getDataMode()->getNetBitrate() << ".\n";
     auto updated = responsePacket->removeAtFront<Ieee80211MacHeader>();
