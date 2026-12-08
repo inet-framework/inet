@@ -484,6 +484,8 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   statistical probe 934 PASS and 8 expected SKIP, 0 unexpected; the TCP module tests 386 PASS; the TCP protocol tests
   458 PASS and the 1 known FAIL; the packetdrill wrappers 303 PASS and the 3 expected FAIL; the 222 speed tests PASS
   with the limit of 3 %.
+  **Gate B of F9 (2026-12-08, "I approve"):** the four commits land in one pull request. On the branch: BD-91
+  `a2ff01d5ab`, BD-92 `072f145490`, BD-90 `9e5911529b`, BD-93 `cea41f1725`.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
