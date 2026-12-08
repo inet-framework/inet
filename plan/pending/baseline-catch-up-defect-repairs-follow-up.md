@@ -472,6 +472,13 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   **Gate A of F9 (2026-12-08, "I approve"):** the four repairs in the order BD-91, BD-92, BD-90, BD-93, each one
   commit with no parameter, for `Tcp`, `LinuxTcp` and `LegacyTcp`; BD-92 and BD-93 join the list. Next: the commits
   with their documents, and the re-record.
+  **The re-record of F9 (2026-12-08, "yse").** Master did not move since the measure of the previews, and the code and
+  the tests of the commits equal the previews, so their values are exact. The four commits record them: BD-91
+  `a2ff01d5ab`, BD-92 `072f145490`, BD-90 `9e5911529b`, BD-93 `cea41f1725`, with the statistics `f8eac0d4`,
+  `29778c0a`, `3c47bae7` and `474937f6` on `33258e02`. From master to the end of F9 the timeouts of `nclients` go from
+  5 to 6, and the `bulktransfer` runs keep 1 each; the received bytes of `bulktransfer` fall by 1.05 % to 1.20 %, and
+  those of `tcp_ppp_reconnect` by 0.12 %. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate
+  B.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
