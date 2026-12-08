@@ -29,6 +29,7 @@ class INET_API FlatReceiverBase : public NarrowbandReceiverBase
     virtual void initialize(int stage) override;
 
     using NarrowbandReceiverBase::computeIsReceptionPossible;
+    using NarrowbandReceiverBase::computeIsReceptionSuccessful;
     virtual bool computeIsReceptionSuccessful(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir) const override;
 
     virtual Packet *computeReceivedPacket(const ISnir *snir, bool isReceptionSuccessful) const override;
@@ -65,6 +66,18 @@ class INET_API FlatReceiverBase : public NarrowbandReceiverBase
      * bits.
      */
     virtual std::pair<simtime_t, simtime_t> computeRegionInterval(const IReception *reception, IRadioSignal::SignalPart part, b offset, b length, b partLength) const;
+
+    /**
+     * Decides each region of the header part or the data part one time, and
+     * returns true if no region failed. A region fails if the reception of its
+     * time interval is not successful, that is, its SNIR is not above the
+     * threshold, or else if one draw against its error rate fails. Both use the
+     * SNIR of the time of the region. A region is the whole part in the packet
+     * corruption mode, and one chunk of the part in the other modes; a part that
+     * the packet does not hold is one region. The function adds the failed
+     * regions that the packet holds to errorRegions.
+     */
+    virtual bool computeIsPartSuccessful(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir, std::vector<ErrorRegion>& errorRegions) const;
     //@}
 
   public:

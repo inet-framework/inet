@@ -7,6 +7,7 @@
 
 #include "inet/physicallayer/wireless/common/base/packetlevel/FlatReceiverBase.h"
 
+#include "inet/common/packet/chunk/SequenceChunk.h"
 #include "inet/physicallayer/wireless/common/base/packetlevel/ApskModulationBase.h"
 #include "inet/physicallayer/wireless/common/base/packetlevel/NarrowbandNoiseBase.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
@@ -76,6 +77,57 @@ bool FlatReceiverBase::computeIsReceptionSuccessful(const IListening *listening,
             return dblrand() > packetErrorRate;
         }
     }
+}
+
+bool FlatReceiverBase::computeIsPartSuccessful(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir, std::vector<ErrorRegion>& errorRegions) const
+{
+    auto transmission = reception->getTransmission();
+    auto range = computePartRange(transmission, part);
+    // without the complete part in the packet, the receiver cannot decode the part
+    if (!range)
+        return false;
+    // a part without bits has no region
+    if (range->length == b(0))
+        return true;
+    // a part that the packet does not hold is one region, the packet mode has one
+    // region for each part, and the other modes have one region for each chunk
+    std::vector<std::pair<b, b>> regions;
+    if (!range->isInPacket || errorModel->getCorruptionMode() == IErrorModel::CorruptionMode::CM_PACKET)
+        regions.push_back({range->offset, range->length});
+    else {
+        const auto& content = transmission->getPacket()->peekAt(range->offset, range->length, Chunk::PF_ALLOW_INCOMPLETE | Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_IMPROPERLY_REPRESENTED);
+        b offset = range->offset;
+        auto addRegion = [&] (const Ptr<const Chunk>& chunk) {
+            regions.push_back({offset, chunk->getChunkLength()});
+            offset += chunk->getChunkLength();
+        };
+        if (content->getChunkType() == Chunk::CT_SEQUENCE) {
+            for (const auto& chunk : staticPtrCast<const SequenceChunk>(content)->getChunks())
+                addRegion(chunk);
+        }
+        else
+            addRegion(content);
+    }
+    bool isSuccessful = true;
+    for (const auto& region : regions) {
+        b offset = region.first;
+        b length = region.second;
+        auto [startTime, endTime] = computeRegionInterval(reception, part, offset - range->offset, length, range->length);
+        // the SNIR threshold is a condition, and the error rate is a probability
+        bool isFailed = !computeIsReceptionSuccessful(listening, reception, part, interference, snir, startTime, endTime);
+        if (!isFailed) {
+            double errorRate = errorModel->computePacketErrorRate(snir, part, length, startTime, endTime);
+            if (!(0 <= errorRate && errorRate <= 1))
+                throw cRuntimeError("Invalid error rate of a region: %g", errorRate);
+            isFailed = errorRate != 0 && (errorRate == 1 || !(dblrand() > errorRate));
+        }
+        if (isFailed) {
+            isSuccessful = false;
+            if (range->isInPacket)
+                errorRegions.push_back({offset, length, errorModel->computeBitErrorRate(snir, part, length, startTime, endTime)});
+        }
+    }
+    return isSuccessful;
 }
 
 const IReceptionResult *FlatReceiverBase::computeReceptionResult(const IListening *listening, const IReception *reception, const IInterference *interference, const ISnir *snir, const std::vector<const IReceptionDecision *> *decisions) const
