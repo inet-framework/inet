@@ -1,0 +1,3 @@
+StationaryMobility does not take the rounding of the icon position for a drag
+
+The display string holds the icon position with six decimals. On a map, where one pixel is several kilometers, StationaryMobility took this rounding for a drag of the icon, moved the node by some millimeters, and emitted mobilityStateChanged. With updateFromDisplayString = true, the default, StationaryMobility now compares the icon positions on the canvas, and it moves the node only when the icon is at least 0.001 pixels away from its position.
