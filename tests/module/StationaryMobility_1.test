@@ -6,7 +6,8 @@ position with the canvas projection of the map, from their initialization on. Th
 of Cmdenv calls refreshDisplay(), which reads the icon position and the rotation back from
 the display string.
 
-- node: placed by latitude and longitude; it must not move
+- node: placed by latitude and longitude; it must not move, and its state must not change
+  after the initialization
 - headingNode: the same with a heading; it must not turn
 - placedNode: initFromDisplayString takes the position from the p tag, the map pixel of
   Budapest
@@ -55,10 +56,18 @@ network Test
 
 namespace inet {
 
-class MobilityChecker : public cSimpleModule
+class MobilityChecker : public cSimpleModule, public cListener
 {
   protected:
-    virtual void initialize() override { scheduleAt(1, new cMessage("drag")); }
+    int numStateChanges = 0;
+
+  protected:
+    virtual void initialize() override
+    {
+        getModuleByPath("^.node")->subscribe(IMobility::mobilityStateChangedSignal, this);
+        scheduleAt(1, new cMessage("drag"));
+    }
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override { numStateChanges++; }
     virtual void handleMessage(cMessage *message) override
     {
         delete message;
@@ -77,6 +86,7 @@ class MobilityChecker : public cSimpleModule
     virtual void finish() override
     {
         printPosition("node");
+        EV_INFO << "node state changes: " << numStateChanges << endl;
         printPosition("headingNode");
         printPosition("placedNode");
         printPosition("draggedNode");
@@ -121,6 +131,7 @@ cmdenv-fake-gui = true
 %#--------------------------------------------------------------------------------------------------------------
 %contains: test.out
 node position: 4080854.9 1408354.5 4679340.0 rotation: 0.0
+node state changes: 1
 headingNode position: 4080854.9 1408354.5 4679340.0 rotation: 30.0
 placedNode position: 4080854.9 1408354.5 4679340.0 rotation: 0.0
 %#--------------------------------------------------------------------------------------------------------------

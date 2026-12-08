@@ -31,12 +31,12 @@ void StationaryMobility::updateMobilityStateFromDisplayString()
     char *end;
     double depth;
     cDisplayString& displayString = subjectModule->getDisplayString();
-    canvasProjection->computeCanvasPoint(lastPosition, depth);
+    auto oldPoint = canvasProjection->computeCanvasPoint(lastPosition, depth);
     double x = strtod(displayString.getTagArg("p", 0), &end);
     double y = strtod(displayString.getTagArg("p", 1), &end);
-    auto newPosition = canvasProjection->computeCanvasPointInverse(cFigure::Point(x, y), depth);
-    if (lastPosition != newPosition) {
-        lastPosition = newPosition;
+    // compare on the canvas, because the p tag is rounded and one pixel of a map can be several kilometers
+    if (!math::close(oldPoint.x, x) || !math::close(oldPoint.y, y)) {
+        lastPosition = canvasProjection->computeCanvasPointInverse(cFigure::Point(x, y), depth);
         emit(mobilityStateChangedSignal, const_cast<StationaryMobility *>(this));
     }
     Quaternion swing;
