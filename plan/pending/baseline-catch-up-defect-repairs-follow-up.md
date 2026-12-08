@@ -306,7 +306,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   also waits for the OMNeT++ developers. The fault is reported to them as omnetpp/omnetpp#1545 (2026-12-03, by `levy`, at
   the request of the maintainer; the private `omnetpp-dev` has no issues), with a reproduction and a tested sketch of a
   repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`).
-- [ ] **Step 5a. F8: the open entries of TCP.** The maintainer, 2026-12-06, after F2 landed ("yes" to: the open TCP
+- [x] **Step 5a. F8: the open entries of TCP.** The maintainer, 2026-12-06, after F2 landed ("yes" to: the open TCP
   entries join this plan as new steps, first an analysis that ranks them by the timeouts that they cause in the stored
   runs, and the two candidate entries of the preview of F6 join the list). The entries: BD-74 (an ACK that moves
   SND.UNA with new SACK information is no duplicate ACK), BD-76 (Karn's rule at a fast retransmit and at a probe),
@@ -448,6 +448,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   of the CI). On the branch: BD-87 `b4f0dd6317`, BD-86 `81c3eecb2d`, BD-53 and BD-54 `d930dc6c4e`, the refactor
   `f8c3ed0648`, BD-74 (b) `4de8f8e03e`, BD-74 (DupThresh) `808352b0fa`, BD-82 `d83a9c4de4`, BD-84 `d2d50ad82f`, BD-88
   `e39fb46173`, BD-89 `7ff271c4ab`.
+  **Landed (2026-12-08)** through #1616: BD-87 `b27735d894`, BD-86 `de138239d9`, BD-53 and BD-54 `6e88348001`, the
+  refactor `c55b25aef4`, BD-74 (b) `0c03260fc2`, BD-74 (DupThresh) `72d5d45d3d`, BD-82 `07d2386061`, BD-84
+  `bfa9a66153`, BD-88 `b2a8f37cf7` and BD-89 `790c37a2ec` on master `a60e52cfd3`; the statistics `3d3171b8`,
+  `fbca2898`, `f14113db`, `4c2727a7`, `78d32795` and `4cea2696` on the master of the statistics, with the mark
+  `33258e02`. All entries of F8 are repaired. BD-90 and the candidate N5 are open, and F1 and F3 stay deferred.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
