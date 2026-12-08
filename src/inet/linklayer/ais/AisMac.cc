@@ -204,6 +204,7 @@ void AisMac::stop()
 {
     applicationSocket.reset();
     applicationRequests.clear();
+    broadcastReservation.reset();
     applicationAccess = NO_BROADCAST;
     ratdma.clear();
     cancelEvent(scheduler);
@@ -247,11 +248,13 @@ bool AisMac::isFree(int channel, int64_t slot, int span) const
     return true;
 }
 
-AisMac::Candidate AisMac::classifyCandidate(int channel, int64_t slot, int span, const AisReporting::Motion& own, bool randomAccess) const
+AisMac::Candidate AisMac::classifyCandidate(int channel, int64_t slot, int span, const AisReporting::Motion& own, bool randomAccess,
+                                            bool useOwnBroadcast) const
 {
     enum Use { FREE, AVAILABLE, UNAVAILABLE };
     Candidate candidate{slot};
-    if (atSlot(slot) < busyUntil || (channel != lastOwnChannel && std::abs(slot - lastOwnSlot) <= 1))
+    if (atSlot(slot) < busyUntil || (channel != lastOwnChannel && std::abs(slot - lastOwnSlot) <= 1) ||
+        (!useOwnBroadcast && conflictsWithBroadcastReservation(channel, slot, span)))
         return candidate;
     if (randomAccess && applicationAccess == BROADCAST_RATDMA && !isApplicationCandidate(channel, slot, applicationBoundary))
         return candidate;
@@ -345,12 +348,12 @@ int64_t AisMac::selectSlot(SelectionPurpose purpose, int channel, int64_t first,
     return free.empty() ? -1 : candidateSlots ? candidateSlots->front() : selected->slot;
 }
 
-AisMac::ReportPlan AisMac::getReportPlan(simtime_t now) const
+AisMac::ReportPlan AisMac::getReportPlan(simtime_t now, std::optional<simtime_t> position, std::optional<simtime_t> supplemental) const
 {
     const auto currentSlot = slotAt(now);
     ReportPlan plan;
     plan.channel = positionChannel;
-    auto due = nominalPosition;
+    auto due = position.value_or(nominalPosition);
     if (profile == SHORE) {
         if (nextReservation < due) {
             plan.message = 20;
@@ -372,8 +375,9 @@ AisMac::ReportPlan AisMac::getReportPlan(simtime_t now) const
         plan.part = 1;
         plan.channel = staticChannel;
     }
-    else if (profile == CLASS_A && changingCourse && supplementalRemaining > 0 && supplementalPosition < due) {
-        due = supplementalPosition;
+    else if (profile == CLASS_A && changingCourse && (supplemental || supplementalRemaining > 0) &&
+             supplemental.value_or(supplementalPosition) < due) {
+        due = supplemental.value_or(supplementalPosition);
         plan.message = 3;
     }
     else if (partBPending && partBDeadline >= now && partBDue <= due) {
@@ -733,8 +737,16 @@ void AisMac::transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reu
             schedulePlan(now);
         return;
     }
+    if (conflictsWithBroadcastReservation(pendingChannel, pendingSlot, pendingSpan)) {
+        schedulePlan(now);
+        return;
+    }
     Ptr<const AisMessage> payload;
     const auto id = pendingMessage;
+    const auto nextPosition = isCarrierSense() ? nominalPosition + positionInterval : now + positionInterval - aisBitTime(AIS_BITS_PER_SLOT);
+    const auto nextSupplemental = id == 1 && changingCourse && positionInterval >= SimTime(6) && positionInterval < SimTime(180) ?
+        std::optional<simtime_t>(now + positionInterval / 3) : std::nullopt;
+    int64_t reservedSlot = -1;
     if (pendingCommand) {
         payload = pendingCommand;
         pendingCommand = nullptr;
@@ -758,12 +770,16 @@ void AisMac::transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reu
                 itdma = true;
             }
         }
-        if (pendingRetirement)
-            communicationState = uint32_t(synchronization) << 17;
-        else if (communicationState == 0 && (position || id == 4))
-            communicationState = makeCommunicationState(pendingSlot, pendingChannel, itdma);
-        const auto actualId = id == 1 ? (assigned ? 2 : itdma ? 3 : 1) : id;
-        payload = reporting->makeReport(actualId, pendingPart, communicationState, itdma, isCarrierSense(), assigned, lowPower);
+        if (position && !itdma && !pendingRetirement && !assigned && preferReservedBroadcastAccess && !applicationRequests.empty())
+            payload = prepareItdmaBroadcast(id, getReportPlan(now, nextPosition, nextSupplemental).planningTime(), reservedSlot);
+        if (!payload) {
+            if (pendingRetirement)
+                communicationState = uint32_t(synchronization) << 17;
+            else if (communicationState == 0 && (position || id == 4))
+                communicationState = makeCommunicationState(pendingSlot, pendingChannel, itdma);
+            const auto actualId = id == 1 ? (assigned ? 2 : itdma ? 3 : 1) : id;
+            payload = reporting->makeReport(actualId, pendingPart, communicationState, itdma, isCarrierSense(), assigned, lowPower);
+        }
     }
     const auto sent = tryTransmit(payload, pendingChannel, id == 5 ? 2 : 1);
     if (sent) {
@@ -790,10 +806,10 @@ void AisMac::transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reu
             if (assignedSlotFrames > 0 && frameSlot(firstAssignedSlot) < frameSlot(pendingSlot) && --assignedSlotFrames == 0)
                 assignmentExpiry = now;
         }
-        nominalPosition = isCarrierSense() ? nominalPosition + positionInterval : now + positionInterval - aisBitTime(AIS_BITS_PER_SLOT);
-        if (id == 1 && changingCourse && positionInterval >= SimTime(6) && positionInterval < SimTime(180)) {
+        nominalPosition = nextPosition;
+        if (nextSupplemental) {
             supplementalRemaining = 2;
-            supplementalPosition = now + positionInterval / 3;
+            supplementalPosition = *nextSupplemental;
         }
     }
     else if (id == 3) {
@@ -822,7 +838,20 @@ void AisMac::transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reu
         if (sent)
             staticChannel = 1 - pendingChannel;
     }
-    schedulePlan(now);
+    if (sent && reservedSlot >= 0) {
+        ownSlots[pendingChannel].erase(pendingSlot);
+        const auto& request = applicationRequests.front();
+        broadcastReservation = BroadcastReservation{
+            frequencies[pendingChannel], reservedSlot, request.span, applicationSocket, request.id
+        };
+        applicationAccess = BROADCAST_ITDMA;
+        pendingSlot = reservedSlot;
+        pendingSpan = request.span;
+        scheduler->setKind(RESERVED_BROADCAST);
+        scheduleAt(atSlot(reservedSlot), scheduler);
+    }
+    else
+        schedulePlan(now);
 }
 
 void AisMac::handleMessageWhenUp(cMessage *message)
@@ -942,6 +971,8 @@ void AisMac::handleApplicationRequest(AisServiceRequest *request)
     else if (applicationSocket == socketId) {
         if (operation == AIS_CLOSE) {
             if (applicationAccess) {
+                if (applicationAccess == BROADCAST_ITDMA)
+                    broadcastReservation->socket.reset();
                 applicationAccess = NO_BROADCAST;
                 cancelEvent(scheduler);
                 schedulePlan(getReportPlan(simTime()).planningTime());
@@ -998,7 +1029,7 @@ void AisMac::submitBroadcast(const AisServiceRequest& request)
     }
     const auto now = simTime();
     const auto duration = aisBitTime(8) + aisBitTime(length.get<b>());
-    if (span == 1 && !hasBroadcastAllowance(slotAt(now) + 1, 1) &&
+    if (span == 1 && !preferReservedBroadcastAccess && !hasBroadcastAllowance(slotAt(now) + 1, 1) &&
         !hasBroadcastAllowance(slotAt(now + SimTime(4) - duration), 1)) {
         indicate(*applicationSocket, AIS_BROADCAST, AIS_ALLOWANCE_EXHAUSTED, id);
         return;
@@ -1023,8 +1054,32 @@ bool AisMac::hasBroadcastAllowance(int64_t slot, int span) const
         (frame != allowanceFrame || allowanceUsed + span <= 20);
 }
 
-bool AisMac::hasOwnReservation(int channel, int64_t slot, int span) const
+bool AisMac::conflictsWithBroadcastReservation(int channel, int64_t slot, int span) const
 {
+    if (!broadcastReservation)
+        return false;
+    const auto& reservation = *broadcastReservation;
+    const auto end = reservation.slot + reservation.span;
+    if (atSlot(end) <= simTime())
+        return false;
+    if (reservation.frequency == frequencies[channel])
+        return slot < end && reservation.slot < slot + span;
+    return reservation.frequency == frequencies[1 - channel] &&
+        slot <= end && reservation.slot <= slot + span;
+}
+
+bool AisMac::ownsBroadcastReservation(int channel, int64_t slot, int span) const
+{
+    return broadcastReservation && applicationSocket && broadcastReservation->socket == applicationSocket &&
+        !applicationRequests.empty() && broadcastReservation->requestId == applicationRequests.front().id &&
+        broadcastReservation->frequency == frequencies[channel] && broadcastReservation->slot == slot &&
+        broadcastReservation->span == span;
+}
+
+bool AisMac::hasOwnReservation(int channel, int64_t slot, int span, bool useOwnBroadcast) const
+{
+    if (!useOwnBroadcast && conflictsWithBroadcastReservation(channel, slot, span))
+        return true;
     for (int band = 0; band < 2; ++band) {
         const auto first = band == channel ? slot : slot - 1;
         const auto last = band == channel ? slot + span - 1 : slot + span;
@@ -1096,7 +1151,7 @@ bool AisMac::isReservedBroadcastCandidate(int channel, int64_t slot, simtime_t b
     return start >= simTime() && start >= busyUntil &&
         start + request.duration() <= std::min(request.due + SimTime(4), boundary) &&
         (channel == lastOwnChannel || std::abs(slot - lastOwnSlot) > 1) &&
-        !hasOwnReservation(channel, slot, request.span);
+        !hasOwnReservation(channel, slot, request.span, ownsBroadcastReservation(channel, slot, request.span));
 }
 
 bool AisMac::isFatdmaCandidate(int channel, int64_t slot, simtime_t boundary) const
@@ -1139,6 +1194,38 @@ bool AisMac::tryPlanFatdma(int channel, simtime_t boundary)
         }
     }
     return false;
+}
+
+Ptr<const AisMessage> AisMac::prepareItdmaBroadcast(int message, simtime_t boundary, int64_t& reservedSlot)
+{
+    auto& request = applicationRequests.front();
+    const auto& allocations = ownSlots[pendingChannel];
+    const auto carrier = allocations.find(pendingSlot);
+    if (request.ratdmaOnly || !applicationSocket || checkBroadcastAccess() != AIS_SUCCESS ||
+        pendingChannel != getBroadcastChannel() || carrier == allocations.end() || carrier->second != 0)
+        return nullptr;
+    if (broadcastReservation && atSlot(broadcastReservation->slot + broadcastReservation->span) > simTime())
+        return nullptr;
+    broadcastReservation.reset();
+    request.ratdmaOnly = true;
+    const auto last = slotAt(std::min(boundary, request.due + SimTime(4)) - request.duration());
+    const auto motion = reporting->getMotion();
+    std::vector<int64_t> eligible;
+    for (auto slot = pendingSlot + 1; slot <= last; ++slot)
+        if (isReservedBroadcastCandidate(pendingChannel, slot, boundary) &&
+            classifyCandidate(pendingChannel, slot, request.span, motion, false).priority == 0)
+            eligible.push_back(slot);
+    if (eligible.empty())
+        return nullptr;
+    const auto chosen = eligible[intuniform(0, eligible.size() - 1)];
+    const auto communicationState = (uint32_t(synchronization) << 17) |
+        (uint32_t(chosen - pendingSlot) << 4) | (uint32_t(request.span - 1) << 1);
+    const auto payload = reporting->makeReport(message == 1 ? 3 : message, pendingPart,
+        communicationState, true, false, false, lowPower);
+    if (!fitsAisSlots(encodeAisFrame(payload)->getChunkLength(), 1, false))
+        return nullptr;
+    reservedSlot = chosen;
+    return payload;
 }
 
 bool AisMac::tryPlanApplication(simtime_t boundary)
@@ -1193,6 +1280,8 @@ void AisMac::finishBroadcast(AisServiceResult result)
 {
     const auto id = applicationRequests.front().id;
     applicationRequests.pop_front();
+    if (applicationAccess == BROADCAST_ITDMA)
+        broadcastReservation->socket.reset();
     applicationAccess = NO_BROADCAST;
     if (applicationSocket)
         indicate(*applicationSocket, AIS_BROADCAST, result, id);
@@ -1223,6 +1312,22 @@ void AisMac::reconsiderApplicationAccess()
             }
             else
                 resumeAfterBroadcast(access == AIS_SUCCESS ? AIS_NO_ACCESS : access);
+        }
+        return;
+    }
+    if (applicationAccess == BROADCAST_ITDMA) {
+        AisServiceResult result = access;
+        if (result == AIS_SUCCESS) {
+            if (!ownsBroadcastReservation(channel, pendingSlot, pendingSpan) ||
+                atSlot(pendingSlot) + applicationRequests.front().duration() > boundary)
+                result = AIS_INTERRUPTED;
+            else if (!isReservedBroadcastCandidate(channel, pendingSlot, boundary) ||
+                     classifyCandidate(channel, pendingSlot, pendingSpan, reporting->getMotion(), false, true).priority != 0)
+                result = AIS_NO_ACCESS;
+        }
+        if (result != AIS_SUCCESS) {
+            cancelEvent(scheduler);
+            resumeAfterBroadcast(result);
         }
         return;
     }
@@ -1974,7 +2079,9 @@ void AisMac::applyGroupAssignment(const AisGroupAssignment& report)
         quietUntil = now + SimTime(60 * report.getQuietTime());
     else if (!retainRate && isCarrierSense() && assignedInterval > SIMTIME_ZERO)
         nominalPosition = now + SimTime(uniform(0, assignedInterval.dbl()));
-    if (scheduler->isScheduled()) {
+    if (scheduler->isScheduled() && applicationAccess == BROADCAST_ITDMA && startQuietTime)
+        reconsiderApplicationAccess();
+    else if (scheduler->isScheduled()) {
         cancelEvent(scheduler);
         schedulePlan(now);
     }
@@ -2078,7 +2185,9 @@ void AisMac::updateRegion()
             }
         }
         frequencies = nextFrequencies;
-        if (scheduler->isScheduled() && scheduler->getKind() != PLAN) {
+        if (scheduler->isScheduled() && applicationAccess == BROADCAST_ITDMA)
+            reconsiderApplicationAccess();
+        else if (scheduler->isScheduled() && scheduler->getKind() != PLAN) {
             cancelEvent(scheduler);
             schedulePlan(simTime());
         }

@@ -46,7 +46,7 @@ class INET_API AisMac : public OperationalBase, public cListener
   private:
     enum Profile { SCRIPTED, CLASS_A, CLASS_B_SO, CLASS_B_CS, SHORE };
     enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS, RESERVED_BROADCAST };
-    enum BroadcastAccess { NO_BROADCAST, BROADCAST_RATDMA, BROADCAST_FATDMA };
+    enum BroadcastAccess { NO_BROADCAST, BROADCAST_RATDMA, BROADCAST_FATDMA, BROADCAST_ITDMA };
 
     struct Peer {
         int longitude = 108600000;
@@ -114,6 +114,14 @@ class INET_API AisMac : public OperationalBase, public cListener
 
         bool startsAt(int64_t slot) const;
         bool overlaps(int64_t first, int64_t end, std::optional<int64_t> exempt = std::nullopt) const;
+    };
+
+    struct BroadcastReservation {
+        int frequency;
+        int64_t slot;
+        int span;
+        std::optional<int> socket;
+        uint64_t requestId;
     };
 
     struct Candidate;
@@ -201,6 +209,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     uint32_t synchronizationPeer = 0;
     std::optional<int> applicationSocket;
     std::deque<BroadcastRequest> applicationRequests;
+    std::optional<BroadcastReservation> broadcastReservation;
     BroadcastAccess applicationAccess = NO_BROADCAST;
     bool preferReservedBroadcastAccess = false;
     simtime_t applicationBoundary;
@@ -220,7 +229,8 @@ class INET_API AisMac : public OperationalBase, public cListener
     void stop();
     void schedulePlan(simtime_t time);
     void scheduleReport();
-    ReportPlan getReportPlan(simtime_t now) const;
+    ReportPlan getReportPlan(simtime_t now, std::optional<simtime_t> position = std::nullopt,
+                             std::optional<simtime_t> supplemental = std::nullopt) const;
     void scheduleCandidate();
     void attemptRandomAccess();
     bool refreshRandomAccess(bool reception = false);
@@ -236,11 +246,14 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool tryPlanApplication(simtime_t boundary);
     int getBroadcastChannel() const { return txMode == 0 ? broadcastChannel : txMode - 1; }
     bool tryPlanFatdma(int channel, simtime_t boundary);
+    Ptr<const AisMessage> prepareItdmaBroadcast(int message, simtime_t boundary, int64_t& reservedSlot);
+    bool conflictsWithBroadcastReservation(int channel, int64_t slot, int span) const;
+    bool ownsBroadcastReservation(int channel, int64_t slot, int span) const;
     bool isFatdmaCandidate(int channel, int64_t slot, simtime_t boundary) const;
     bool isReservedBroadcastCandidate(int channel, int64_t slot, simtime_t boundary) const;
     bool isApplicationCandidate(int channel, int64_t slot, simtime_t boundary) const;
     bool hasBroadcastAllowance(int64_t slot, int span) const;
-    bool hasOwnReservation(int channel, int64_t slot, int span) const;
+    bool hasOwnReservation(int channel, int64_t slot, int span, bool useOwnBroadcast = false) const;
     bool hasShoreReservation(int channel, int64_t slot, int span) const;
     void finishBroadcast(AisServiceResult result);
     void resumeAfterBroadcast(AisServiceResult result);
@@ -262,7 +275,8 @@ class INET_API AisMac : public OperationalBase, public cListener
         double distance = INFINITY;
         std::vector<std::pair<uint32_t, int64_t>> peers;
     };
-    Candidate classifyCandidate(int channel, int64_t slot, int span, const AisReporting::Motion& own, bool randomAccess) const;
+    Candidate classifyCandidate(int channel, int64_t slot, int span, const AisReporting::Motion& own, bool randomAccess,
+                                bool useOwnBroadcast = false) const;
     void commitReuse(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers);
     bool isFree(int channel, int64_t slot, int span) const;
     uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
