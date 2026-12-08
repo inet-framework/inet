@@ -50,6 +50,7 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
     bool mediumFree = true; // cached state
     bool contentionFree = true;
     bool contentionBlocked = false;
+    Hz primaryCenterFrequency = Hz(NaN);
 
     struct PrecedingFrame {
         simtime_t end;
@@ -89,6 +90,7 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
     void setOrExtendNav(simtime_t navInterval, const MacAddress& holder);
     virtual bool isFcsOk(Packet *packet) const;
     virtual void recomputeMediumFree();
+    bool isNavRelevant(const Packet *packet) const;
     std::string getRxStatusTxt() const;
     void invalidateFutureInterframeHistory();
     void discardExpiredReception();
