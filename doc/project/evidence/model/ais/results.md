@@ -428,3 +428,52 @@ The resolver replayed statistics pin `e068bd3355` onto the source branch's
 baseline as `05a1623861`. The five checked-out files matched the published
 files byte for byte, and both the baseline gate and all five comparisons
 passed. The logs are in `/opt/workspace-opt/inet-ais-fork-validation.RV1zWJ`.
+
+## Multi-slot Message 8 and reserved access
+
+The implementation was built in debug and release on the AIS worktree based
+on `e30ab05435575ce236292f899bf6b10bf91c8f64`. It sizes each application
+transmission by the stuffed frame and uses one RF burst. The optional
+`preferReservedBroadcastAccess` parameter enables advertised FATDMA on
+shore and an ITDMA announcement in an existing mobile position-report slot.
+
+| Selection | Observed result |
+|---|---|
+| Debug and release builds | Both passed with the AIS model enabled. |
+| AIS protocol files, debug | All 46 passed, including 16 multi-slot RATDMA, 20 shore FATDMA and 23 mobile ITDMA scenario runs in the three new fixtures. |
+| Isolated AIS-disabled debug build | The makefile excluded the AIS source trees and the library exported no `inet::ais` symbols. |
+| `LowLoadFingerprint`, debug run 0, 120 s | Three comparisons passed against the existing expectations. |
+| Five AIS example statistical selections, release run 0, 480 s each | All passed against statistics revision `05a1623861b470dda80d246050c63d80f242fac0`. |
+| `BinaryBroadcast`, debug run 0, 155 s | All 558 scalar, statistic and field rows and all 603 vector definitions and samples match the pinned parent. |
+| `BinaryBroadcastRatdma`, `BinaryBroadcastFatdma`, `BinaryBroadcastItdma`, debug run 0, seed set 1 | Each configuration submitted one application RF burst and delivered its payload. The measured RF times and decoded reservation fields are in the [examples README](../../../../../examples/ais/README.md). |
+| FATDMA legacy timing, seed set 1 | Each matched enabled/default-off pair produced the same 36 Message 4/20 submissions with identical absolute slots, frequencies and order. |
+| ITDMA legacy timing, seed set 1 | The matched Class A and Class B SO controls preserved the next legacy planning time. The immediately following previously advertised opportunities were used in both controls, at 10 and 20 s after the Class A carrier and 30 s after the Class B SO carrier. |
+| M02 immediate parent `641be92111`, debug, seed set 1 | All 16 cases reached the first multi-slot request and received `AIS_FRAME_TOO_LONG`. The two allowance cases first completed their single-slot preloads. |
+| M03 immediate parent `1f0b090f75`, debug, seed set 1 | Six of 20 cases passed on both revisions. The other 14 reached the parent's length refusal before the new FATDMA behavior. |
+| M04 immediate parent `f08da6e74f`, debug, seed set 1 | Seven of 23 cases passed on both revisions. In the other 16, the parent reached the ITDMA assertion with an ordinary SOTDMA report at the planned slot. |
+| Standalone stages, debug | Eight selected files passed at M02, nine at M03 and five at M04. Each selection includes the complete new fixture for its stage. |
+
+Use the fingerprint and statistical selectors from the preceding section.
+The AIS protocol suite used `-w '^tests/protocol/ais$'
+-f 'M13716Ais.*\.test$'` with `opp_run_protocol_tests --load . -p inet
+-m debug --no-build`. See the [RATDMA](../../../../../tests/protocol/ais/binary8-multislot-ratdma.md),
+[FATDMA](../../../../../tests/protocol/ais/binary8-fatdma.md) and
+[ITDMA](../../../../../tests/protocol/ais/binary8-itdma.md) fixtures for the
+seeded stimuli, observed slots, decoded fields and access outcomes.
+
+The matched single-slot example uses the unmodified `BinaryBroadcast`
+configuration. The full protocol selection is recorded in
+`complete-protocol.log` and `complete-protocol.json`. The final ITDMA
+fixture rerun is recorded in `final-itdma.log` and `final-itdma.json`.
+The same directory contains the baseline comparisons, parent control,
+disabled build checks and raw matched example results. Artifacts are in
+`/opt/workspace-opt/inet-ais-multislot-verification.K7K5Ko`.
+The `parent-all-runs/summary.json` file indexes all 59 individual parent
+executions and their outcomes. The `fatdma-legacy` and `itdma-legacy`
+directories contain the matched wire and timing traces. The standalone
+stage builds and protocol results are under
+`/opt/workspace-opt/inet-ais-multislot-series.4PBTRK`.
+
+The source seal and scoped architecture checks passed. The repository-wide
+interface check reported the same 16 violations on the pinned parent and
+the implementation worktree.

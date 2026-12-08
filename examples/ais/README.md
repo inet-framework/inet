@@ -23,6 +23,36 @@ inet --debug -u Cmdenv -c BinaryBroadcast --cmdenv-express-mode=false \
 Result code 0 means the local MAC submitted the message to the radio.
 The receive lines show over-the-air delivery separately.
 
+`BinaryBroadcastRatdma` submits 40 application bytes from a Class A vessel
+using RATDMA. `BinaryBroadcastFatdma` submits 100 application bytes from
+shore using an extra Message 20 reservation on AIS 1. Its reservation is
+five slots long and recurs every 25 slots. The FATDMA configuration enables
+`preferReservedBroadcastAccess` on the shore MAC. `BinaryBroadcastItdma`
+uses the same option on a moving Class B SO vessel. It submits 40 bytes near
+a scheduled position report after the vessel has completed network entry.
+This seeded scenario runs for 4,632 simulated seconds.
+
+```sh
+for config in BinaryBroadcastRatdma BinaryBroadcastFatdma BinaryBroadcastItdma; do
+    inet --debug -u Cmdenv -c "$config" --cmdenv-express-mode=false \
+        --cmdenv-log-level=warn '--**.app.cmdenv-log-level=info'
+done
+```
+
+With seed set 1, all three requests completed with result 0. The receiving
+application printed the payload on 161975000 Hz. The RF times below are
+simulation times. Each data byte was ASCII `A` (`41` in the receive log).
+
+| Configuration | Reservation or carrier | Message 8 RF start | RF end | Received payload |
+|---|---|---:|---:|---|
+| `BinaryBroadcastRatdma` | RATDMA candidate | 132.160000 s | 132.205833 s | 40 bytes at shore |
+| `BinaryBroadcastFatdma` | Message 20 at 110.106667 s, offset 8, span 5, increment 25 | 121.653333 s | 121.749167 s | 100 bytes at vessel |
+| `BinaryBroadcastItdma` | Message 18 at 4627.066667 s, increment 28, span 2, keep 0 | 4627.813333 s | 4627.859167 s | 40 bytes at shore |
+
+`BinaryBroadcastItdma` submits one simulation tick before its seeded carrier.
+Its exact timing is tied to this scenario and its random seed. With the
+reserved option disabled, the same request used RATDMA at 4627.280000 s.
+
 `CongestedHarbor` places ships on opposite sides of the base station and offers two fleet sizes. Inspect radio reception and AIS report signals to compare the two runs. Propagation and interference follow the scalar radio model.
 
 Qtenv projects the simulated positions into the harbor rectangle and uses the

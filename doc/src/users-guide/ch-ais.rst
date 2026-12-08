@@ -21,6 +21,15 @@ channels agree or only one target has been heard. The configured channel
 applies to broadcasts, unheard targets and targets last heard on different
 channels.
 
+Applications on direct-UTC Class A, Class B SO and shore stations can send
+Message 8 broadcasts through an ``AisSocket``. RATDMA supports
+bursts of up to three slots. Setting the MAC's
+``preferReservedBroadcastAccess`` parameter to true enables a mobile to
+use a suitable scheduled position report to announce an ITDMA burst, or
+a shore station to use a previously advertised FATDMA reservation.
+Shore FATDMA supports up to five slots. The option defaults to false.
+The examples/ais binary broadcast configurations demonstrate these paths.
+
 Each receive channel has its own scalar listening band. The simulation
 represents RF timing and interference at packet level. It abstracts the
 GMSK waveform, antenna desensitization and adjacent-channel leakage.

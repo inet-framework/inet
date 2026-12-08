@@ -1,6 +1,6 @@
 # AIS Message 8 multi-slot transmission and reserved access
 
-**Revision 3 · 2026-12-08 · Approved.** Planning reference `e30ab05435575ce236292f899bf6b10bf91c8f64` on `inet-ais`. This extends W01 and W02. The user authorized implementation of this revision on 2026-12-08. The test cases below define implementation acceptance.
+**Revision 3 · 2026-12-08 · Implemented.** Planning reference `e30ab05435575ce236292f899bf6b10bf91c8f64` on `inet-ais`. This extends W01 and W02. The user authorized implementation of this revision on 2026-12-08. The test cases below define implementation acceptance. The executed checks are recorded in the [AIS model evidence](../../doc/project/evidence/model/ais/results.md).
 
 ## 1. Scope and acceptance
 
