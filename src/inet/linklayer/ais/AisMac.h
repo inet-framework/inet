@@ -47,6 +47,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     enum Profile { SCRIPTED, CLASS_A, CLASS_B_SO, CLASS_B_CS, SHORE };
     enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS, RESERVED_BROADCAST };
     enum BroadcastAccess { NO_BROADCAST, BROADCAST_RATDMA, BROADCAST_FATDMA, BROADCAST_ITDMA };
+    enum class SynchronizationSource { UTC_DIRECT, BASE_STATION, BASE_RELAY, MOBILE_SEMAPHORE, NONE };
 
     struct Peer {
         int longitude = 108600000;
@@ -58,6 +59,7 @@ class INET_API AisMac : public OperationalBase, public cListener
         simtime_t last;
         simtime_t previous;
         bool base = false;
+        bool classB = false;
         bool carrierSense = false;
     };
 
@@ -207,6 +209,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool sentFirstPosition = false;
     bool peerAdjustedClock = false;
     uint32_t synchronizationPeer = 0;
+    SynchronizationSource synchronizationSource = SynchronizationSource::NONE;
     std::optional<int> applicationSocket;
     std::deque<BroadcastRequest> applicationRequests;
     std::optional<BroadcastReservation> broadcastReservation;
@@ -263,6 +266,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void indicate(int socketId, AisServiceOperation operation, AisServiceResult result, uint64_t requestId = 0);
     void observe(const Ptr<const AisMessage>& message, int channel, simtime_t arrival);
     void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
+    void clearSynchronizationSource();
     void updateTiming();
     int getReceivedStationCount() const;
     simtime_t getReportingInterval(bool assignmentExpired = false);

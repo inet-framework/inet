@@ -155,6 +155,7 @@ void AisMac::start()
 {
     synchronization = directUtc ? 0 : 3;
     synchronizationPeer = 0;
+    synchronizationSource = SynchronizationSource::NONE;
     const auto epochOffset = directUtc ? std::fmod(par("utcEpoch").doubleValue(), 60.0) : 0;
     clockAnchor = directUtc ? SimTime(-epochOffset) :
         SimTime(par("initialPhase").doubleValue()) - aisBitTime(par("initialSlot").intValue() * AIS_BITS_PER_SLOT);
@@ -1464,6 +1465,7 @@ void AisMac::observe(const Ptr<const AisMessage>& message, int channel, simtime_
         peer.latitude = report->getLatitude();
         state = report->getCommunicationState();
         itdma = report->getItdma();
+        peer.classB = true;
         peer.carrierSense = report->getCarrierSense();
     }
     else
@@ -1581,16 +1583,31 @@ void AisMac::updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout,
         }
         return;
     }
-    if (peer.carrierSense)
-        return;
     const bool twice = peer.previous > SIMTIME_ZERO && simTime() - peer.previous <= SimTime(40);
-    const auto state = peer.synchronization == 0 ? 1 :
-        twice && peer.base ? 2 : twice && peer.synchronization >= 2 ? 3 : 4;
-    if (state == 4 || (synchronizationPeer && state > synchronization))
+    // Annex 2 Table 9 assigns distinct source priorities to base relays and
+    // mobile semaphores even though both produce synchronization state 3.
+    auto source = SynchronizationSource::NONE;
+    if (!peer.carrierSense) {
+        if (peer.synchronization == 0)
+            source = SynchronizationSource::UTC_DIRECT;
+        else if (twice && peer.base)
+            source = SynchronizationSource::BASE_STATION;
+        else if (twice && peer.synchronization == 2)
+            source = SynchronizationSource::BASE_RELAY;
+        else if (twice && peer.synchronization == 3 && !peer.classB)
+            source = SynchronizationSource::MOBILE_SEMAPHORE;
+    }
+    if (source == SynchronizationSource::NONE) {
+        if (synchronizationPeer == mmsi)
+            clearSynchronizationSource();
         return;
-    if (synchronizationPeer && state == synchronization && synchronizationPeer != mmsi) {
+    }
+    if (synchronizationPeer && synchronizationPeer != mmsi) {
+        if (source > synchronizationSource)
+            return;
         const auto& current = peers.at(synchronizationPeer);
-        if (peer.heardCount < current.heardCount || (peer.heardCount == current.heardCount && mmsi > synchronizationPeer))
+        if (source == synchronizationSource &&
+            (peer.heardCount < current.heardCount || (peer.heardCount == current.heardCount && mmsi > synchronizationPeer)))
             return;
     }
     const auto oldSlot = slotAt(arrival + aisBitTime(3));
@@ -1606,12 +1623,20 @@ void AisMac::updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout,
         for (auto& allocations : ownSlots)
             allocations.clear();
     }
-    synchronization = state;
+    synchronization = source == SynchronizationSource::UTC_DIRECT ? 1 : source == SynchronizationSource::BASE_STATION ? 2 : 3;
     synchronizationPeer = mmsi;
+    synchronizationSource = source;
     if (scheduler->isScheduled() && scheduler->getKind() != PLAN) {
         cancelEvent(scheduler);
         schedulePlan(simTime());
     }
+}
+
+void AisMac::clearSynchronizationSource()
+{
+    synchronizationPeer = 0;
+    synchronizationSource = SynchronizationSource::NONE;
+    synchronization = 3;
 }
 
 void AisMac::updateTiming()
@@ -1619,11 +1644,9 @@ void AisMac::updateTiming()
     const auto now = simTime();
     if (synchronizationPeer) {
         const auto& source = peers.at(synchronizationPeer);
-        const auto newestRequired = synchronization == 1 ? source.last : source.previous;
-        if (now - newestRequired >= SimTime(40)) {
-            synchronizationPeer = 0;
-            synchronization = 3;
-        }
+        const auto newestRequired = synchronizationSource == SynchronizationSource::UTC_DIRECT ? source.last : source.previous;
+        if (now - newestRequired >= SimTime(40))
+            clearSynchronizationSource();
     }
     if (isCarrierSense() && !phaseSamples.empty() && now - lastPhaseSource >= SimTime(30)) {
         phaseSamples.clear();
@@ -1643,6 +1666,8 @@ void AisMac::updateTiming()
     updateCongestion(slotAt(now));
     const auto wasChanging = changingCourse;
     const auto newInterval = getReportingInterval(assignmentExpired);
+    if (profile == CLASS_A && lastQualification > SIMTIME_ZERO && now - lastQualification >= SimTime(180))
+        lastQualification = SIMTIME_ZERO;
     if (profile == CLASS_A && assignedSlotIncrement != 0 && newInterval < assignedInterval) {
         assignedSlotIncrement = 0;
         assignedSlotFrames = 0;
@@ -1755,18 +1780,22 @@ simtime_t AisMac::getReportingInterval(bool assignmentExpired)
                 entry.second.synchronization == 3 && entry.second.last > SIMTIME_ZERO && now - entry.second.last < SimTime(40);
         });
         const auto higherPriorityPeer = std::any_of(peers.begin(), peers.end(), [&](const auto& entry) {
-            return !entry.second.base && !entry.second.carrierSense && entry.second.last > SIMTIME_ZERO &&
-                now - entry.second.last < SimTime(40) &&
+            return !entry.second.base && !entry.second.classB &&
+                (entry.second.synchronization == 1 || entry.second.synchronization == 3) &&
+                entry.second.last > SIMTIME_ZERO && now - entry.second.last < SimTime(40) &&
                 (entry.second.heardCount > heard || (entry.second.heardCount == heard && entry.first < mmsi));
         });
         if (callsForSemaphore && !higherPriorityPeer)
             lastQualification = now;
-        if (lastQualification > SIMTIME_ZERO && now - lastQualification < SimTime(180))
-            interval = SimTime(2);
     }
+    // Semaphore reports already have their own three-minute qualification hold.
+    const bool semaphoreHold = profile == CLASS_A && lastQualification > SIMTIME_ZERO;
+    const bool semaphoreExpired = semaphoreHold && now - lastQualification >= SimTime(180);
+    if (semaphoreHold && !semaphoreExpired)
+        interval = SimTime(2);
     if (assigned && assignedInterval > SIMTIME_ZERO)
         interval = profile == CLASS_A ? std::min(interval, assignedInterval) : assignedInterval;
-    if (!isCarrierSense() && !assigned && !assignmentExpired && !changingCourse && congestionChangedAt != now &&
+    if (!semaphoreExpired && !isCarrierSense() && !assigned && !assignmentExpired && !changingCourse && congestionChangedAt != now &&
         std::isfinite(speed) && positionInterval > SIMTIME_ZERO && interval > positionInterval) {
         if (slowerSince == SIMTIME_ZERO)
             slowerSince = now;

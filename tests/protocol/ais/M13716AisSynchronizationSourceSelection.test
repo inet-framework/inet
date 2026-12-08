@@ -1,8 +1,9 @@
 %description:
-Verify direct UTC priority, advertised counts, MMSI tie breaking and exclusion
-of an unqualified base after received Message 4 observations.
+Verify UTC, base, base-relay and mobile-semaphore selection from radio reports,
+including ties, qualification, source loss and Class B SO exclusion. Check
+Class A semaphore reporting cadence, release and announced slot alignment.
 
-%extraargs: -r 0..3
+%extraargs: -r 0..16
 
 %includes:
 #include "AisTestSupport.h"
@@ -14,13 +15,17 @@ using namespace inet::ais;
 
 class Observer : public inet::aistest::ObservationProbe
 {
+    enum ReportType { BASE, CLASS_A, CLASS_B_SO };
+
     struct ClockReport {
         int slot;
         int phaseMilliseconds;
         uint32_t mmsi;
         int state;
-        int heardCount;
+        int submessage;
         int channel = 0;
+        ReportType type = BASE;
+        int timeout = 3;
     };
 
     std::vector<ClockReport> stimuli;
@@ -36,13 +41,29 @@ class Observer : public inet::aistest::ObservationProbe
     void handleMessage(cMessage *message) override
     {
         const auto& stimulus = stimuli[sent];
-        auto report = makeShared<AisBaseStationReport>();
-        report->setMmsi(stimulus.mmsi);
-        report->setLatitude(31200000);
-        report->setLongitude(2700000);
-        // Annex 2 SOTDMA communication state: synchronization, timeout 3,
-        // followed by the 14-bit received-station count.
-        report->setCommunicationState((stimulus.state << 17) | (3 << 14) | stimulus.heardCount);
+        // Timeout 3 carries the received-station count. Timeout 2 carries the slot number.
+        const auto communicationState = (stimulus.state << 17) | (stimulus.timeout << 14) | stimulus.submessage;
+        const auto makeClock = [&](auto report) -> Ptr<AisMessage> {
+            report->setMmsi(stimulus.mmsi);
+            report->setLatitude(31200000);
+            report->setLongitude(2700000);
+            report->setCommunicationState(communicationState);
+            return report;
+        };
+        const auto makeMobileClock = [&](auto report) {
+            report->setSpeedOverGround(0);
+            report->setCourseOverGround(0);
+            report->setTrueHeading(0);
+            report->setUtcSecond(0);
+            return makeClock(report);
+        };
+        Ptr<AisMessage> report;
+        switch (stimulus.type) {
+            case BASE: report = makeClock(makeShared<AisBaseStationReport>()); break;
+            case CLASS_A: report = makeMobileClock(makeShared<AisClassAPositionReport>()); break;
+            case CLASS_B_SO: report = makeMobileClock(makeShared<AisClassBPositionReport>()); break;
+        }
+        ASSERT(fitsAisSlots(encodeAisFrame(report)->getChunkLength(), 1, false));
         auto packet = new Packet("scripted clock", report);
         packet->setKind(stimulus.channel);
         sendDirect(packet, getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
@@ -52,7 +73,7 @@ class Observer : public inet::aistest::ObservationProbe
 
     void verifyState(simtime_t start, simtime_t end, int state, uint32_t source = 0) const
     {
-        const auto clocks = select("ship", false, 4, 4);
+        const auto clocks = select("ship", false, 1, 18);
         ASSERT(clocks.size() == stimuli.size());
         const auto reports = select("ship", true, 1, 3);
         unsigned checked = 0;
@@ -74,6 +95,51 @@ class Observer : public inet::aistest::ObservationProbe
         ASSERT(checked > 0);
     }
 
+    void verifyCadence(simtime_t start, simtime_t end, simtime_t minimum, simtime_t maximum) const
+    {
+        simtime_t previous = SIMTIME_ZERO;
+        unsigned checked = 0;
+        for (const auto& event : select("ship", true, 1, 3)) {
+            if (event.time <= start || event.time >= end)
+                continue;
+            if (previous != SIMTIME_ZERO) {
+                const auto spacing = event.time - previous;
+                EV_INFO << "Position report spacing at " << event.time << " is " << spacing << " s\n";
+                ASSERT(spacing >= minimum && spacing <= maximum);
+                checked++;
+            }
+            previous = event.time;
+        }
+        ASSERT(checked >= 2);
+    }
+
+    void verifySlotAlignment() const
+    {
+        const auto clocks = select("ship", false, 1, 1);
+        ASSERT(clocks.size() == stimuli.size());
+        const auto& clock = clocks.back();
+        const auto synchronizationReport = dynamicPtrCast<const AisClassAPositionReport>(clock.report);
+        const auto slotNumber = synchronizationReport->getCommunicationState() & 0x3FFF;
+        ASSERT(slotNumber == 100);
+        unsigned checked = 0;
+        for (const auto& event : select("ship", true, 1, 1)) {
+            if (event.time <= clock.time)
+                continue;
+            const auto payload = dynamicPtrCast<const AisClassAPositionReport>(event.report);
+            const auto state = payload->getCommunicationState();
+            const auto timeout = (state >> 14) & 7;
+            if (timeout != 2 && timeout != 4 && timeout != 6)
+                continue;
+            const auto elapsedSlots = (event.time - clock.frameStart).dbl() * 37.5;
+            const auto slots = std::llround(elapsedSlots);
+            ASSERT(std::abs(elapsedSlots - slots) < 0.0001);
+            const auto expected = (slotNumber + slots) % AIS_SLOTS_PER_FRAME;
+            ASSERT((state & 0x3FFF) == unsigned(expected));
+            checked++;
+        }
+        ASSERT(checked >= 2);
+    }
+
   public:
     ~Observer() override { cancelAndDelete(timer); }
 
@@ -82,13 +148,49 @@ class Observer : public inet::aistest::ObservationProbe
     {
         ObservationProbe::initialize();
         const int variant = par("variant");
-        stimuli = {{2625, 2, 1234500, 2, variant == 1 ? 10 : 20},
-                   {2663, 10, 1234501, 2, variant == 3 ? 30 : 20},
-                   {3375, 2, 1234500, 2, variant == 1 ? 10 : 20}};
-        if (variant != 3)
-            stimuli.push_back({3455, 10, 1234501, 2, 20});
-        if (variant == 0)
-            stimuli.push_back({3750, 16, 1234502, 0, 1, 1});
+        if (variant < 4) {
+            stimuli = {{2625, 2, 1234500, 2, variant == 1 ? 10 : 20},
+                       {2663, 10, 1234501, 2, variant == 3 ? 30 : 20},
+                       {3375, 2, 1234500, 2, variant == 1 ? 10 : 20}};
+            if (variant != 3)
+                stimuli.push_back({3455, 10, 1234501, 2, 20});
+            if (variant == 0)
+                stimuli.push_back({3750, 16, 1234502, 0, 1, 1});
+        }
+        else if (variant == 9) {
+            stimuli = {{2625, 2, 244001003, 3, 20, 0, CLASS_A},
+                       {3375, 2, 244001003, 3, 20, 0, CLASS_A},
+                       {4875, 10, 244001002, 3, 10, 0, CLASS_A},
+                       {5250, 10, 244001002, 3, 10, 0, CLASS_A}};
+        }
+        else if (variant >= 10 && variant <= 13) {
+            if (variant > 10)
+                stimuli.push_back({2625, 10, 244001003, variant == 13 ? 2 : 3, 20, 0, variant == 11 ? CLASS_B_SO : CLASS_A});
+            stimuli.push_back({2700, 2, 244001002, 3, 0, 0, CLASS_A});
+        }
+        else if (variant == 14) {
+            stimuli = {{2625, 2, 244001003, 2, 30, 0, CLASS_A},
+                       {3375, 2, 244001003, 2, 30, 0, CLASS_A},
+                       {3675, 10, 244001002, 3, 20, 0, CLASS_A},
+                       {3975, 2, 244001003, 1, 30, 0, CLASS_A},
+                       {4313, 10, 244001002, 3, 20, 0, CLASS_A}};
+        }
+        else if (variant == 16) {
+            stimuli = {{2625, 2, 244001003, 3, 20, 0, CLASS_A},
+                       {3375, 2, 244001003, 3, 100, 0, CLASS_A, 2}};
+        }
+        else {
+            // The higher MMSI qualifies first. The second peer has the lower
+            // identity, a different phase and a case-specific priority.
+            const auto firstCount = variant == 5 ? 20 : variant == 7 || variant == 15 ? 30 : 10;
+            const auto secondState = variant == 7 || variant == 15 ? 2 : 3;
+            const auto secondType = variant == 8 || variant == 15 ? CLASS_B_SO : CLASS_A;
+            stimuli = {{2625, 2, 244001003, 3, firstCount, 0, CLASS_A},
+                       {2663, 10, 244001002, secondState, 20, 0, secondType},
+                       {3375, 2, 244001003, 3, firstCount, 0, CLASS_A}};
+            if (variant != 6)
+                stimuli.push_back({3455, 10, 244001002, secondState, 20, 0, secondType});
+        }
         timer = new cMessage("scripted clock");
         scheduleAt(stimulusTime(0), timer);
     }
@@ -96,8 +198,37 @@ class Observer : public inet::aistest::ObservationProbe
     void verify() const override
     {
         const int variant = par("variant");
-        verifyState(SimTime(101), SimTime(109), variant == 0 ? 1 : 2,
-                    variant == 0 ? 1234502 : variant == 1 ? 1234501 : 1234500);
+        if (variant < 4)
+            verifyState(SimTime(101), SimTime(109), variant == 0 ? 1 : 2,
+                        variant == 0 ? 1234502 : variant == 1 ? 1234501 : 1234500);
+        else if (variant == 9) {
+            const auto clocks = select("ship", false, 1, 18);
+            ASSERT(clocks.size() == stimuli.size());
+            verifyState(SimTime(71), SimTime(89), 3);
+            verifyState(SimTime(91), SimTime(109), 3, 244001003);
+            verifyState(SimTime(111), SimTime(139), 3, 244001003);
+            verifyState(SimTime(141), SimTime(159), 3, 244001002);
+        }
+        else if (variant >= 10 && variant <= 13) {
+            ASSERT(select("ship", false, 1, 18).size() == stimuli.size());
+            if (variant == 12)
+                verifyCadence(SimTime(75), SimTime(108), SimTime(9), SimTime(11));
+            else {
+                verifyCadence(SimTime(80), SimTime(100), SimTime(1.85), SimTime(2.3));
+                verifyCadence(SimTime(260), SimTime(285), SimTime(1.85), SimTime(2.3));
+                verifyCadence(SimTime(306), SimTime(344), SimTime(9), SimTime(11.1));
+            }
+        }
+        else if (variant == 14) {
+            verifyState(SimTime(91), SimTime(105), 3, 244001003);
+            verifyState(SimTime(116), SimTime(134), 3, 244001002);
+        }
+        else if (variant == 16) {
+            verifyState(SimTime(91), SimTime(109), 3, 244001003);
+            verifySlotAlignment();
+        }
+        else
+            verifyState(SimTime(101), SimTime(109), 3, variant == 6 || variant == 8 ? 244001003 : 244001002);
     }
 };
 
@@ -187,8 +318,8 @@ cmdenv-event-banners = false
 *.peer.mobility.initialY = 0m
 *.ship.mobility.initialX = 0m
 *.ship.mobility.initialY = 1200m
-sim-time-limit = 111s
-*.observer.variant = ${case=0..3}
+sim-time-limit = (${case} >= 10 && ${case} <= 13) || ${case} == 16 ? 345s : ${case} == 9 || ${case} == 14 ? 161s : 111s
+*.observer.variant = ${case=0..16}
 *.ship.mac.directUtc = false
 *.ship.mac.initialPhase = 6ms
 *.ship.mobility.typename = "LinearMobility"
