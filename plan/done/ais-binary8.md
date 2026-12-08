@@ -1,6 +1,6 @@
 # AIS Message 8 broadcast service
 
-**Revision 10 · 2026-12-08.** W01 in the [AIS roadmap](ais-roadmap.md), prepared against `9d2e05b801080d17ecd0368a27a19eb72ba04579`. The verification section records the fixture coverage in the implementation.
+**Revision 11 · 2026-12-08 · Complete.** W01 in the [AIS roadmap](ais-roadmap.md), prepared against `9d2e05b801080d17ecd0368a27a19eb72ba04579`. The verification section records the fixture coverage in the implementation.
 
 ## Scope and current behavior
 
@@ -184,6 +184,24 @@ checks tick-exact deadlines, preemption, current-slot occupancy and advertised
 shore reservations after rollover and restart. The
 [verification record](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8)
 lists the executed checks.
+
+The [socket association module test](../../tests/module/AisSocketAssociation_1.test)
+exercises the ordinary application gates and Class B CS submission refusal.
+The [restart fixture](../../tests/protocol/ais/M13716AisBinary8Restart.test)
+checks active and queued requests across shutdown and crash, including
+fresh binding and refusal during the restarted vessel's listen period.
+The [application reception and lifecycle fixtures](../../tests/protocol/ais/binary8-application-reception.md)
+check Class B CS opt-in, passive reception after close, FIFO ordering,
+in-flight RF completion, queued expiration, and cancellation on motion
+and assignment changes. The [Class B SO access fixture](../../tests/protocol/ais/binary8-class-b-so-access.md)
+compares its single-slot candidate policy with Class A, including a
+distance-classified free allocation and late loss of a free candidate.
+The [shore access fixtures](../../tests/protocol/ais/binary8-shore-access.md)
+check live reservation exclusion and three-candidate refusal in separate
+controlled runs. The expired reservation case witnesses transmission in the
+old phase and checks exact fixed-report timing against a no-request control.
+The [acceptance follow-up](../../doc/project/evidence/model/ais/results.md#ais-plan-acceptance-follow-up)
+lists the final builds and regressions.
 
 Build the debug library after changes to compiled source or message definitions. Use the [protocol test runner](../../tests/protocol/lib/AUTHORING.md#10-running-tests) with the applicable basenames. For example, C09's selection is
 

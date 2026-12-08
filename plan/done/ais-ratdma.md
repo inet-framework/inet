@@ -8,7 +8,7 @@ Unannounced Class A and Class B SO static reports and configured shore commands 
 
 In the starting implementation, the direct selection branch of `selectSlot()` writes `reusedUntil` using the selected candidate's peers. The RATDMA candidate branch returns slot numbers and its transmit path has no corresponding commitment write. The radio fixture confirmed that a peer could be reused again before expiry. [Verification record](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8)
 
-Accept the change when ordinary probability rejection retains the remaining candidates, allocation changes remove or replenish candidates only where required, and a successful intentional reuse excludes each relevant peer for one frame. SOTDMA, ITDMA, FATDMA and CSTDMA keep their access algorithms. A later direct selection that consults the shared `reusedUntil` map can now see an earlier RATDMA commitment and choose a different slot. Message 8 will consume the corrected service in a [separate plan](ais-binary8.md).
+Accept the change when ordinary probability rejection retains the remaining candidates, allocation changes remove or replenish candidates only where required, and a successful intentional reuse excludes each relevant peer for one frame. SOTDMA, ITDMA, FATDMA and CSTDMA keep their access algorithms. A later direct selection that consults the shared `reusedUntil` map can now see an earlier RATDMA commitment and choose a different slot. The [Message 8 service](ais-binary8.md) uses the corrected scheduler.
 
 ## Standards interpretation and model conventions
 
