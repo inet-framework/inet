@@ -1,0 +1,279 @@
+%description:
+Queued same-width DATA can continue in a TXOP; a wider next DATA waits for a new grant.
+
+%extraargs: -r 0..6
+
+%file: BondedTxopWidth.cc
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+
+namespace inet::ieee80211 {
+using namespace inet::physicallayer;
+
+class WidthSelector : public IQosRateSelection {
+  public:
+    IQosRateSelection *base;
+    const IIeee80211Mode *wide = nullptr;
+    MacAddress peer;
+    WidthSelector(IQosRateSelection *base, const MacAddress& peer, int requestedWidth) : base(base), peer(peer) {
+        if (requestedWidth) {
+            auto modes = Ieee80211ModeSet::getNegotiatedVhtModeSet();
+            for (int i = 0; i < modes->getNumModes(); i++) {
+                auto mode = modes->getMode(i);
+                bool format = requestedWidth == 40 ? mode->getHtMcsIndex() == 0 && !mode->isHtShortGuardInterval() :
+                        mode->getVhtMcsIndex() == 0 && !mode->isVhtShortGuardInterval();
+                if (format && mode->getDataMode()->getBandwidth() == MHz(requestedWidth) && mode->getDataMode()->getNumberOfSpatialStreams() == 1) {
+                    wide = mode;
+                    break;
+                }
+            }
+            ASSERT(wide);
+        }
+    }
+    const IIeee80211Mode *computeMode(Packet *p, const Ptr<const Ieee80211MacHeader>& h, TxopProcedure *t) override {
+        return wide && dynamicPtrCast<const Ieee80211DataHeader>(h) && h->getReceiverAddress() == peer ? wide : base->computeMode(p, h, t);
+    }
+    const IIeee80211Mode *computeResponseCtsFrameMode(Packet *p, const Ptr<const Ieee80211RtsFrame>& h, ResponseQueryRole r) override { return base->computeResponseCtsFrameMode(p, h, r); }
+    const IIeee80211Mode *computeResponseAckFrameMode(Packet *p, const Ptr<const Ieee80211DataOrMgmtHeader>& h, ResponseQueryRole r) override { return base->computeResponseAckFrameMode(p, h, r); }
+    const IIeee80211Mode *computeResponseBlockAckFrameMode(Packet *p, const Ptr<const Ieee80211BlockAckReq>& h, ResponseQueryRole r) override { return base->computeResponseBlockAckFrameMode(p, h, r); }
+    const IIeee80211Mode *computeCompressedBlockAckResponseMode(const IIeee80211Mode *m) override { return base->computeCompressedBlockAckResponseMode(m); }
+    const IIeee80211Mode *computeCompressedBlockAckReqMode(Packet *p, const Ptr<const Ieee80211CompressedBlockAckReq>& h, bool s) override { return base->computeCompressedBlockAckReqMode(p, h, s); }
+};
+
+class WidthHcf : public Hcf {
+    std::unique_ptr<WidthSelector> selector;
+  public:
+    std::vector<simtime_t> grants;
+    std::vector<simtime_t> reservations;
+    std::vector<Hz> widths;
+    std::vector<simtime_t> interframeSpaces;
+    std::vector<simtime_t> refusals;
+    std::vector<simtime_t> channelGrants;
+    int delivered = 0;
+    void configure(const MacAddress& peer, int width) { Enter_Method("configure"); selector = std::make_unique<WidthSelector>(rateSelection, peer, width); rateSelection = selector.get(); }
+    void enqueue(const MacAddress& peer) {
+        Enter_Method("enqueue");
+        auto h = makeShared<Ieee80211DataHeader>();
+        h->setType(ST_DATA_WITH_QOS); h->addChunkLength(QOSCONTROL_PART_LENGTH); h->setTid(5);
+        h->setReceiverAddress(peer); h->setTransmitterAddress(mac->getAddress()); h->setAddress3(mac->getAddress());
+        auto p = new Packet("data", h);
+        p->insertAtBack(makeShared<ByteCountChunk>(B(66))); p->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        processUpperFrame(p, h);
+    }
+    bool transmitFrame(Packet *p, simtime_t ifs) override {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(p->peekAtFront<Ieee80211MacHeader>());
+        auto grant = edca->getChannelOwner()->getTxopProcedure()->getStart();
+        bool result = Hcf::transmitFrame(p, ifs);
+        if (result && data) {
+            grants.push_back(grant);
+            reservations.push_back(p->peekAtFront<Ieee80211DataHeader>()->getDurationField());
+            widths.push_back(p->getTag<Ieee80211ModeReq>()->getMode()->getDataMode()->getBandwidth());
+            interframeSpaces.push_back(ifs);
+        }
+        return result;
+    }
+    void channelGranted(IChannelAccess *access) override {
+        channelGrants.push_back(simTime());
+        auto edcaf = check_and_cast<Edcaf *>(access);
+        auto frames = edcaf->getInProgressFrames();
+        auto candidate = frames->peekFrameToTransmit();
+        bool blocked = candidate && rx->requiresSecondaryChannelCheck() &&
+                !rx->secondaryChannelsIdle(MHz(80), modeSet->getSifsTime() + modeSet->getSlotTime());
+        auto before = candidate ? dynamicPtrCast<const Ieee80211DataHeader>(candidate->peekAtFront<Ieee80211MacHeader>()) : nullptr;
+        bool unnumbered = before && !before->getSequenceNumber().isSpecified();
+        int cw = edcaf->getCw();
+        Hcf::channelGranted(access);
+        if (blocked) {
+            ASSERT(frames->peekFrameToTransmit() == candidate && unnumbered);
+            auto after = candidate->peekAtFront<Ieee80211DataHeader>();
+            ASSERT(!after->getSequenceNumber().isSpecified() && !after->getRetry() && edcaf->getCw() == cw);
+            refusals.push_back(simTime());
+        }
+    }
+  protected:
+    void sendUp(const std::vector<Packet *>& frames) override {
+        delivered += frames.size();
+        for (auto frame : frames) { take(frame); delete frame; }
+    }
+};
+Define_Module(WidthHcf);
+
+class WidthTest : public cSimpleModule {
+  public: WidthTest() : cSimpleModule(65536) {}
+  protected:
+    void activity() override {
+        int scenario = par("scenario");
+        bool boundary = scenario == 4 || scenario == 5;
+        wait(boundary ? SimTime(840996664, SIMTIME_PS) + (scenario == 5 ? SimTime::fromRaw(1) : SIMTIME_ZERO) : SimTime(900, SIMTIME_US));
+        for (auto path : {"^.sender.wlan[0].radio", "^.receiver.wlan[0].radio", "^.other.wlan[0].radio"})
+            check_and_cast<Ieee80211Radio *>(getModuleByPath(path))->setModeSet(Ieee80211ModeSet::getNegotiatedVhtModeSet());
+        if (scenario >= 2) {
+            auto modes = Ieee80211ModeSet::getNegotiatedVhtModeSet();
+            auto radio = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.interferer.radio"));
+            radio->setModeSet(modes);
+            const IIeee80211Mode *mode = nullptr;
+            for (int i = 0; i < modes->getNumModes(); i++) {
+                auto m = modes->getMode(i);
+                if (m->getVhtMcsIndex() == 0 && !m->isVhtShortGuardInterval() &&
+                        m->getDataMode()->getBandwidth() == MHz(20) && m->getDataMode()->getNumberOfSpatialStreams() == 1) { mode = m; break; }
+            }
+            ASSERT(mode);
+            auto packet = new Packet("interference", makeShared<BytesChunk>(std::vector<uint8_t>(boundary ? 100 : 1000, 0)));
+            packet->addTag<Ieee80211ModeReq>()->setMode(mode);
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+            send(packet, "out");
+        }
+        wait(SimTime(1, SIMTIME_MS) - simTime());
+        auto sender = check_and_cast<WidthHcf *>(getModuleByPath("^.sender.wlan[0].mac.hcf"));
+        sender->configure(MacAddress(scenario >= 2 ? "02:00:00:00:00:02" : "02:00:00:00:00:03"), scenario == 0 ? 0 : scenario == 6 ? 40 : 80);
+        sender->enqueue(MacAddress("02:00:00:00:00:02"));
+        if (scenario < 2)
+            sender->enqueue(MacAddress("02:00:00:00:00:03"));
+        if (scenario == 3) {
+            wait(SimTime(500, SIMTIME_US));
+            ASSERT(sender->channelGrants.empty());
+            wait(SimTime(4500, SIMTIME_US));
+        }
+        else
+            wait(SimTime(5, SIMTIME_MS));
+        ASSERT(sender->grants.size() >= (scenario >= 2 ? 1 : 2));
+        if (scenario >= 2) {
+            auto receiver = check_and_cast<WidthHcf *>(getModuleByPath("^.receiver.wlan[0].mac.hcf"));
+            ASSERT(sender->widths[0] == (scenario == 6 ? MHz(40) : MHz(80)));
+            if (scenario == 2 || scenario == 6) {
+                ASSERT(sender->refusals.size() >= 2);
+                for (size_t i = 1; i < sender->refusals.size(); i++)
+                    ASSERT(sender->refusals[i] > sender->refusals[i - 1]);
+                ASSERT(sender->grants[0] > sender->refusals.back());
+            }
+            else if (scenario == 3)
+                ASSERT(sender->refusals.empty());
+            else {
+                ASSERT(!sender->channelGrants.empty() && sender->channelGrants[0] == SimTime(1034, SIMTIME_US));
+                if (scenario == 4)
+                    ASSERT(sender->refusals.empty() && sender->grants[0] == sender->channelGrants[0]);
+                else
+                    ASSERT(sender->refusals.size() == 1 && sender->refusals[0] == sender->channelGrants[0] && sender->grants[0] > sender->refusals[0]);
+            }
+            ASSERT(receiver->delivered == 1);
+            std::cout << "bonded access scenario " << scenario << " passed\n";
+            return;
+        }
+        ASSERT(sender->widths[0] == MHz(20));
+        if (scenario == 1) {
+            ASSERT(sender->widths[1] == MHz(80));
+            ASSERT(sender->grants[1] > sender->grants[0]);
+            // Only the first DATA/ACK is reserved; the wider successor waits for a new TXOP.
+            ASSERT(sender->reservations[0] == SimTime(88, SIMTIME_US));
+        }
+        else {
+            ASSERT(sender->widths[1] == MHz(20));
+            ASSERT(sender->grants[1] == sender->grants[0]);
+            ASSERT(sender->interframeSpaces[1] == SimTime(16, SIMTIME_US));
+            ASSERT(sender->reservations[0] == SimTime(344, SIMTIME_US));
+        }
+        std::cout << "bonded TXOP width " << scenario << " passed\n";
+    }
+};
+Define_Module(WidthTest);
+}
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
+import inet.mobility.static.StationaryMobility;
+module WidthHcf extends Hcf { @class(::inet::ieee80211::WidthHcf); }
+simple WidthTest { parameters: @class(::inet::ieee80211::WidthTest); int scenario; gates: output out; }
+module Interferer {
+    parameters: @networkNode;
+    gates: input in; input radioIn @directIn;
+    submodules: mobility: StationaryMobility; radio: Ieee80211DimensionalRadio;
+    connections allowunconnected: in --> radio.upperLayerIn; radioIn --> radio.radioIn;
+}
+network Test {
+    submodules: radioMedium: Ieee80211DimensionalRadioMedium; sender: WirelessHost; receiver: WirelessHost; other: WirelessHost; interferer: Interferer; test: WidthTest;
+    connections allowunconnected: test.out --> interferer.in;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 10ms
+cmdenv-express-mode = true
+*.test.scenario = ${scenario=0..6}
+**.wlan[*].agent.typename = ""
+**.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
+**.wlan[*].opMode = "ac"
+**.wlan[*].bitrate = -1bps
+**.wlan[*].mac.qosStation = true
+**.wlan[*].mac.hcf.typename = "WidthHcf"
+**.wlan[*].mac.hcf.isBlockAckSupported = false
+**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+**.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
+**.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
+*.sender.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = 72us
+**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 1000B
+**.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
+**.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
+**.wlan[*].mac.hcf.edca.edcaf[*].contention.backoffOptimization = ${scenario} != 4 && ${scenario} != 5
+*.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = 5ms
+*.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
+*.sender.wlan[0].address = "02:00:00:00:00:01"
+*.receiver.wlan[0].address = "02:00:00:00:00:02"
+*.other.wlan[0].address = "02:00:00:00:00:03"
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.bondedChannel = true
+**.wlan[*].mac.modeSet = "ac-negotiated"
+**.wlan[*].radio.channelNumber = 0
+**.wlan[*].radio.channelWidth = "80MHz"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.bandwidth = 80MHz
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.sender.mobility.initialX = 0m
+*.receiver.mobility.initialX = 1m
+*.other.mobility.initialX = 2m
+*.interferer.mobility.initialX = 1m
+*.interferer.radio.initialRadioMode = "transmitter"
+*.interferer.radio.channelNumber = ${scenario} == 3 ? 0 : 1
+*.interferer.radio.channelWidth = "20MHz"
+*.interferer.radio.bondedChannel = true
+*.interferer.radio.opMode = "ac"
+*.interferer.radio.bandName = "5 GHz (mapped 20 MHz)"
+*.interferer.radio.bandwidth = 80MHz
+*.interferer.radio.receiver.bandwidth = 80MHz
+*.interferer.radio.transmitter.bitrate = -1bps
+*.interferer.radio.antenna.mobilityModule = "^.^.mobility"
+*.radioMedium.backgroundNoise.power = -110dBm
+
+%contains: stdout
+bonded TXOP width 0 passed
+
+%contains: stdout
+bonded TXOP width 1 passed
+
+%contains: stdout
+bonded access scenario 2 passed
+
+%contains: stdout
+bonded access scenario 3 passed
+
+%contains: stdout
+bonded access scenario 4 passed
+
+%contains: stdout
+bonded access scenario 5 passed
+
+%contains: stdout
+bonded access scenario 6 passed

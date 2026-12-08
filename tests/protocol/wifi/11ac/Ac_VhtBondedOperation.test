@@ -1,0 +1,394 @@
+%description:
+Associate on primary 20 MHz and deliver a forwarded UDP datagram. Sweep VHT MCS 0–7 at
+20, 40 and 80 MHz, then repeat with HT-only stations at both HT40 orientations
+and at 20 MHz in narrow and wide BSSs.
+
+%extraargs: -r 0..29
+%postrun-command: python3 check-runs.py
+
+%file: Ac_VhtBondedOperation.cc
+#include "WifiTestSupport.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee8022/Ieee8022SnapHeader_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+
+namespace inet {
+namespace protocoltest {
+
+class BondedOperationRateControl : public ieee80211::AarfRateControl
+{
+  public:
+    const physicallayer::IIeee80211Mode *getRate(const MacAddress&) override {
+        int mcs = par("mcs");
+        Hz width(par("bandwidth").doubleValue());
+        bool ht = par("ht");
+        for (int i = 0; i < modeSet->getNumModes(); i++) {
+            auto mode = modeSet->getMode(i);
+            if (mode->getDataMode()->getBandwidth() == width && mode->getDataMode()->getNumberOfSpatialStreams() == 1 &&
+                    (ht ? mode->getHtMcsIndex() == mcs && !mode->isHtShortGuardInterval() :
+                     mode->getVhtMcsIndex() == mcs && !mode->isVhtShortGuardInterval()))
+                return mode;
+        }
+        throw cRuntimeError("The fixed bonded operation test mode is unavailable");
+    }
+};
+
+Define_Module(BondedOperationRateControl);
+
+class InvalidVhtOperationAp : public ieee80211::Ieee80211MgmtAp
+{
+  protected:
+    void sendManagementFrame(const char *name, const Ptr<ieee80211::Ieee80211MgmtFrame>& body,
+            int subtype, const MacAddress& destAddr, uint64_t transactionId) override
+    {
+        if (par("invalidOperation") && body->getVhtOperationPresent()) {
+            auto operation = body->getVhtOperation();
+            operation.centerFrequencySegment0 = 58; // Channel 36 is outside this 80 MHz block.
+            body->setVhtOperation(operation);
+        }
+        Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
+    }
+};
+
+Define_Module(InvalidVhtOperationAp);
+
+class BondedOperationProbeMac : public ieee80211::Ieee80211Mac
+{
+  protected:
+    void queueData(const MacAddress& receiver, bool uplink, const char *name) {
+        using namespace ieee80211;
+        auto header = makeShared<Ieee80211DataHeader>();
+        header->setType(ST_DATA_WITH_QOS);
+        header->addChunkLength(QOSCONTROL_PART_LENGTH);
+        header->setTid(6);
+        header->setToDS(uplink);
+        header->setFromDS(!uplink);
+        header->setReceiverAddress(receiver);
+        header->setTransmitterAddress(getAddress());
+        header->setAddress3(uplink ? receiver : getAddress());
+        auto llc = makeShared<Ieee8022LlcSnapHeader>();
+        llc->setProtocolId(0x88b5); // Local experimental payload, ignored above the receiving MAC.
+        auto packet = new Packet(name, header);
+        packet->insertAtBack(llc);
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(700), 0));
+        packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        processUpperFrame(packet, header);
+    }
+
+  public:
+    void queueDataForPeers() {
+        Enter_Method("queueDataForPeers");
+        auto root = cSimulation::getActiveSimulation()->getSystemModule();
+        for (auto path : {"sta1.wlan[0].mib", "sta2.wlan[0].mib"})
+            queueData(check_and_cast<const ieee80211::Ieee80211Mib *>(root->getModuleByPath(path))->address, false, "protected DATA");
+    }
+
+    void queueAtAssociation() {
+        Enter_Method("queueAtAssociation");
+        if (!mib->getBssStationData().isAssociated || mib->isAssociatedOperatingChannelApplied())
+            throw cRuntimeError("The early DATA probe requires a committed association with tuning still pending");
+        queueData(mib->getBssData().bssid, true, "early VHT DATA");
+    }
+};
+
+Define_Module(BondedOperationProbeMac);
+
+class BondedOperationStaAgent : public ieee80211::Ieee80211AgentSta
+{
+  protected:
+    void processAssociateConfirm(ieee80211::Ieee80211Prim_AssociateConfirm *response) override {
+        Ieee80211AgentSta::processAssociateConfirm(response);
+        if (par("earlyData") && response->getResultCode() == ieee80211::PRC_SUCCESS)
+            check_and_cast<BondedOperationProbeMac *>(getModuleByPath("^.mac"))->queueAtAssociation();
+    }
+};
+
+Define_Module(BondedOperationStaAgent);
+
+namespace {
+
+bool receivesSingleMpdu(const PacketEvent& event, bool uplink)
+{
+    auto packet = event.packet;
+    auto mode = packet ? packet->findTag<physicallayer::Ieee80211ModeInd>() : nullptr;
+    auto ampdu = packet ? packet->findTag<physicallayer::Ieee80211AmpduInd>() : nullptr;
+    if (!mode || mode->getMode()->getVhtMcsIndex() < 0 || !ampdu ||
+            !ampdu->getHeaderSuccessful() || !ampdu->getContentComplete() || packet->hasBitError())
+        return false;
+    auto delimiter = packet->peekAtFront<ieee80211::Ieee80211MpduSubframeHeader>(B(4));
+    if (!delimiter->getEofTag() || delimiter->getLength() == 0)
+        return false;
+    auto header = packet->peekDataAt<ieee80211::Ieee80211DataHeader>(B(4));
+    return uplink ? header->getToDS() : header->getFromDS();
+}
+
+bool usesVhtLongGiMode(const PacketEvent& event, Hz width, int mcs, bool uplink)
+{
+    auto mode = event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+    auto signal = event.packet->getTag<physicallayer::Ieee80211VhtSignalInd>();
+    int partialAid = 164; // BSSID 00:21:6a:ac:53:52, Table 10-13.
+    if (!uplink) {
+        auto root = cSimulation::getActiveSimulation()->getSystemModule();
+        auto ap = check_and_cast<const ieee80211::Ieee80211Mib *>(root->getModuleByPath("ap.wlan[0].mib"));
+        auto sta = check_and_cast<const ieee80211::Ieee80211Mib *>(root->getModuleByPath("sta2.wlan[0].mib"));
+        const auto& aids = ap->getBssAccessPointData().associationIds;
+        auto aid = aids.find(sta->address);
+        if (aid == aids.end())
+            return false;
+        partialAid = 224 + aid->second; // XOR of the BSSID's last two nibbles is 7.
+    }
+    return mode->getVhtMcsIndex() == mcs && !mode->isVhtShortGuardInterval() &&
+            mode->getDataMode()->getBandwidth() == width &&
+            mode->getDataMode()->getNumberOfSpatialStreams() == 1 &&
+            signal->getGroupId() == (uplink ? 0 : 63) && signal->getPartialAid() == partialAid;
+}
+
+bool usesHtLongGiMode(const PacketEvent& event, int primary, Hz width, bool uplink)
+{
+    auto packet = event.packet;
+    auto header = packet->peekAtFront<ieee80211::Ieee80211DataHeader>();
+    auto mode = packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+    auto band = packet->getTag<SignalBandInd>();
+    auto channel = packet->getTag<physicallayer::Ieee80211ChannelInd>()->getChannel();
+    return (uplink ? header->getToDS() : header->getFromDS()) && !packet->hasBitError() &&
+            mode->getHtMcsIndex() >= 0 && !mode->isHtShortGuardInterval() &&
+            mode->getDataMode()->getBandwidth() == width && band->getBandwidth() == width &&
+            band->getCenterFrequency() == (width == MHz(40) ? MHz(5190) : MHz(5180)) &&
+            channel->getChannelNumber() == primary && mode->getSlotTime() == SimTime(9, SIMTIME_US) &&
+            mode->getSifsTime() == SimTime(16, SIMTIME_US);
+}
+
+} // namespace
+
+Define_ProtocolTest(wifi_vht_bonded_operation)
+{
+    using namespace ieee80211;
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    int scenario = root->par("scenario");
+    if (scenario == 29) {
+        const auto grant = [root]() {
+            return check_and_cast<const TxopProcedure *>(root->getModuleByPath("ap.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"))->getStart();
+        };
+        auto firstGrant = std::make_shared<simtime_t>();
+        return ProtocolTest("wifi_vht_bonded_operation")
+                .act(action().at(0.9).run<BondedOperationProbeMac>("ap.wlan[0].mac", [](auto& mac) { mac.queueDataForPeers(); }))
+                .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
+                        .assertEvent([grant, firstGrant](const MatchContext& c) {
+                            *firstGrant = grant();
+                            auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                            auto signaling = c.event.packet->findTag<physicallayer::Ieee80211BandwidthSignalingReq>();
+                            return signaling && signaling->getBandwidth() == MHz(40) &&
+                                    mode->getModulationClass() == physicallayer::IIeee80211Mode::ModulationClass::OFDM;
+                        }).describe("the opening VHT40 bandwidth-signaling RTS").within(0.1))
+                .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                        .filterEvent([](const MatchContext& c) { return receivesSingleMpdu(c.event, false); })
+                        .assertEvent([](const MatchContext& c) {
+                            auto data = c.event.packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                            if (data->getDurationField() != SimTime(44, SIMTIME_US))
+                                throw cRuntimeError("Expected a 44 us reservation for the first ACK, got %s", data->getDurationField().str().c_str());
+                            return true;
+                        }).describe("the first DATA reserves just SIFS and its own ACK").within(0.01))
+                .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
+                        .assertEvent([grant, firstGrant](const MatchContext& c) {
+                            return grant() > *firstGrant && !c.event.packet->findTag<physicallayer::Ieee80211BandwidthSignalingReq>();
+                        }).describe("the HT successor uses an unmarked RTS in a new grant").within(0.01))
+                .once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
+                        .assertEvent([](const MatchContext& c) { return usesHtLongGiMode(c.event, 0, MHz(40), false); })
+                        .describe("HT40 DATA received after its independent protection exchange").within(0.01));
+    }
+    if (scenario == 28) {
+        auto staRadio = check_and_cast<const physicallayer::Ieee80211Radio *>(root->getModuleByPath("sta1.wlan[0].radio"));
+        return ProtocolTest("wifi_vht_bonded_operation")
+                .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                        .filterPacket("ieee80211mac.type == 0").describe("Association Request to the inconsistent AP").within(1.0)))
+                .meanwhile(never(on("sta1.wlan[0].radio").signal("radioChannelChanged")
+                        .filterEvent([staRadio](const MatchContext&) {
+                            auto tx = check_and_cast<const physicallayer::Ieee80211Transmitter *>(staRadio->getTransmitter());
+                            return tx->getChannel()->getOperatingWidth() > MHz(20);
+                        })
+                        .describe("application of the inconsistent bonded BSS channel").within(1.0)))
+                .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 8")
+                        .assertEvent([](const MatchContext& c) {
+                            auto body = managementBody<Ieee80211BeaconFrame>(c.event);
+                            return body && body->getVhtOperationPresent() && body->getVhtOperation().channelWidth == 1 &&
+                                    body->getVhtOperation().centerFrequencySegment0 == 58;
+                        }).describe("the received Beacon with inconsistent VHT Segment 0").within(0.7));
+    }
+    bool htOnly = scenario >= 24;
+    Hz width = scenario < 8 || scenario == 27 ? MHz(20) : scenario < 16 || scenario == 26 ? MHz(40) : MHz(80);
+    Hz htWidth = scenario == 25 || scenario == 26 ? MHz(40) : MHz(20);
+    int primary = scenario == 26 ? 1 : 0;
+    int mcs = htOnly ? 7 : scenario % 8;
+    auto sequence = ProtocolTest("wifi_vht_bonded_operation")
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 1")
+                  .assertEvent([width, htOnly, primary](const MatchContext& c) {
+                      auto body = managementBody<Ieee80211AssociationResponseFrame>(c.event);
+                      auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+                      return body && body->getStatusCode() == SC_SUCCESSFUL && body->getVhtOperationPresent() != htOnly &&
+                              (htOnly ? body->getHtOperationPresent() && body->getHtOperation().primaryChannel == 36 + 4 * primary &&
+                                      body->getHtOperation().secondaryChannelOffset == (width == MHz(20) ? 0 : primary == 1 ? 3 : 1) :
+                                      body->getVhtOperation().channelWidth == (width == MHz(80) ? 1 : 0) &&
+                                      body->getVhtOperation().centerFrequencySegment0 == (width == MHz(80) ? 42 : width == MHz(40) ? 38 : 36)) &&
+                              mode->getModulationClass() == physicallayer::IIeee80211Mode::ModulationClass::OFDM &&
+                              mode->getDataMode()->getBandwidth() == MHz(20);
+                  }).describe("a primary-channel Association Response advertising the BSS operation").within(0.9));
+    if (htOnly) {
+        sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
+                .assertEvent([primary, htWidth](const MatchContext& c) { return usesHtLongGiMode(c.event, primary, htWidth, true); })
+                .capture("htDataEnd", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                .describe("HT DATA received from the first station").within(1.5));
+        sequence.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
+                .assertEvent([](const MatchContext& c) {
+                    return c.event.time - SimTime(c.get("htDataEnd").doubleValue()) == SimTime(16, SIMTIME_US);
+                }).describe("the ACK is submitted after one SIFS").within(0.001));
+        sequence.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                    .assertEvent([htWidth](const MatchContext& c) {
+                        auto packet = c.event.packet;
+                        auto mode = packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+                        auto band = packet->getTag<SignalBandInd>();
+                        return mode->getModulationClass() == physicallayer::IIeee80211Mode::ModulationClass::OFDM &&
+                                band->getBandwidth() == htWidth && band->getCenterFrequency() == (htWidth == MHz(40) ? MHz(5190) : MHz(5180)) &&
+                                !packet->findTag<physicallayer::Ieee80211BandwidthSignalingInd>();
+                    }).describe("the non-HT ACK at the DATA width without bandwidth signaling").within(0.001));
+        sequence.once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
+                .filterEvent([](const MatchContext& c) { return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getFromDS(); })
+                .assertEvent([primary, htWidth](const MatchContext& c) { return usesHtLongGiMode(c.event, primary, htWidth, false); })
+                .describe("the forwarded HT MPDU").within(0.2));
+    }
+    else {
+        if (scenario == 23) {
+            sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                    .assertEvent([](const MatchContext& c) {
+                        auto band = c.event.packet->getTag<SignalBandInd>();
+                        return band->getBandwidth() == MHz(20) && band->getCenterFrequency() == MHz(5180);
+                    }).describe("the Association Response ACK finishes on primary 20 MHz").within(0.001));
+            sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                    .filterEvent([](const MatchContext& c) { return c.event.packet->isName("early VHT DATA"); })
+                    .assertEvent([](const MatchContext& c) {
+                        auto band = c.event.packet->getTag<SignalBandInd>();
+                        return receivesSingleMpdu(c.event, true) && usesVhtLongGiMode(c.event, MHz(80), 7, true) &&
+                                band->getBandwidth() == MHz(80) && band->getCenterFrequency() == MHz(5210);
+                    }).describe("the queued probe waits and arrives on the applied 80 MHz channel").within(0.01));
+        }
+        sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return receivesSingleMpdu(c.event, true); })
+                  .assertEvent([width, mcs](const MatchContext& c) { return usesVhtLongGiMode(c.event, width, mcs, true); })
+                  .describe("the uplink VHT single MPDU").within(1.5));
+        sequence.once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return receivesSingleMpdu(c.event, false); })
+                  .assertEvent([width, mcs](const MatchContext& c) { return usesVhtLongGiMode(c.event, width, mcs, false); })
+                  .describe("the forwarded VHT single MPDU").within(0.2));
+    }
+    return sequence.once(on("sta2.udp").signal("packetSentToUpper")
+            .describe("UDP delivery at the second station").within(0.2));
+}
+
+} // namespace protocoltest
+} // namespace inet
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.linklayer.ieee80211.mgmt.Ieee80211AgentSta;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
+import inet.protocoltest.wifi.WifiInfraNetwork;
+
+simple BondedOperationRateControl extends AarfRateControl
+{
+    parameters:
+        int mcs;
+        bool ht = default(false);
+        double bandwidth @unit(Hz);
+        @class(::inet::protocoltest::BondedOperationRateControl);
+}
+
+simple InvalidVhtOperationAp extends Ieee80211MgmtAp
+{
+    parameters:
+        bool invalidOperation;
+        @class(::inet::protocoltest::InvalidVhtOperationAp);
+}
+
+module BondedOperationProbeMac extends Ieee80211Mac
+{
+    parameters:
+        @class(::inet::protocoltest::BondedOperationProbeMac);
+}
+
+simple BondedOperationStaAgent extends Ieee80211AgentSta
+{
+    parameters:
+        bool earlyData;
+        @class(::inet::protocoltest::BondedOperationStaAgent);
+}
+
+network VhtBondedOperationNetwork extends WifiInfraNetwork
+{
+    parameters:
+        int scenario;
+}
+
+%inifile: test.ini
+[General]
+network = VhtBondedOperationNetwork
+*.scenario = ${scenario=0..29}
+*.tester.testName = "wifi_vht_bonded_operation"
+*.ap.wlan[*].address = "00:21:6a:ac:53:52"
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 0s
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+*.radioMedium.backgroundNoise.power = nan dBm
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+*.sta1.wlan[*].negotiatedVht = ${scenario} < 24 || ${scenario} >= 28
+*.sta*.wlan[*].negotiatedVht = ${scenario} < 24 || ${scenario} == 28
+**.wlan[*].negotiatedVht = true
+*.sta2.wlan[*].radio.receiver.bandwidth = ${scenario} == 29 ? 40MHz : ${scenario} == 24 ? 20MHz : ${scenario} >= 25 && ${scenario} <= 27 ? 40MHz : 80MHz
+*.sta1.wlan[*].radio.receiver.bandwidth = ${scenario} == 24 ? 20MHz : ${scenario} >= 25 && ${scenario} <= 27 ? 40MHz : 80MHz
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+*.ap.wlan[*].radio.channelWidth = ${scenario} < 8 || ${scenario} == 27 ? "20MHz" : ${scenario} < 16 || ${scenario} == 26 || ${scenario} == 29 ? "40MHz" : "80MHz"
+*.sta1.wlan[*].opMode = ${scenario} < 24 || ${scenario} >= 28 ? "ac" : "n(mixed-5Ghz)"
+*.sta*.wlan[*].opMode = ${scenario} < 24 || ${scenario} == 28 ? "ac" : "n(mixed-5Ghz)"
+*.ap.wlan[*].mac.typename = "BondedOperationProbeMac"
+*.sta1.wlan[*].mac.typename = "BondedOperationProbeMac"
+*.sta1.wlan[*].agent.typename = "BondedOperationStaAgent"
+*.sta1.wlan[*].agent.earlyData = ${scenario} == 23
+*.ap.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 29 ? 500B : 2346B
+*.ap.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = ${scenario} == 29 ? 28us : 0us
+*.ap.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 29 ? 3ms : 0s
+*.ap.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
+*.ap.wlan[*].mgmt.typename = "InvalidVhtOperationAp"
+*.ap.wlan[*].mgmt.invalidOperation = ${scenario} == 28
+**.wlan[*].radio.antenna.numAntennas = 1
+*.sta*.wlan[*].agent.channelsToScan = ${scenario} == 26 ? "1" : "0"
+**.wlan[*].radio.channelNumber = ${scenario} == 26 ? 1 : 0
+**.mac.hcf.isBlockAckSupported = true
+**.mac.hcf.blockAckVariant = "compressed"
+**.mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+**.mac.hcf.rateControl.typename = "BondedOperationRateControl"
+*.sta*.wlan[*].mac.hcf.rateControl.ht = ${scenario} >= 24
+*.sta*.wlan[*].mac.hcf.rateControl.bandwidth = ${scenario} < 8 || ${scenario} == 24 || ${scenario} == 27 ? 20MHz : ${scenario} < 16 || ${scenario} >= 25 ? 40MHz : 80MHz
+**.mac.hcf.rateControl.bandwidth = ${scenario} < 8 || ${scenario} == 27 ? 20MHz : ${scenario} < 16 || ${scenario} == 26 || ${scenario} == 29 ? 40MHz : 80MHz
+**.mac.hcf.rateControl.mcs = ${scenario} < 24 ? ${scenario} % 8 : 7
+include ../../ini/_ac.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_vht_bonded_operation: PASS
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_vht_bonded_operation: PASS") == 30, text

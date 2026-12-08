@@ -1,0 +1,236 @@
+%description:
+Exercise production contention and wide-DATA admission during interference on each
+secondary group and on the primary channel. Check delivery after the pulse clears,
+including an ongoing primary reception below the fixed preamble-detection threshold.
+
+%extraargs: -r 0..7
+%postrun-command: python3 check-runs.py
+
+%file: WifiBondedChannelAccess.cc
+#include "WifiTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+using namespace inet::protocoltest;
+
+class AccessPulse : public cSimpleModule
+{
+  public:
+    static int scenario() { return cSimulation::getActiveSimulation()->getSystemModule()->par("scenario"); }
+    static bool boundary() { return scenario() == 5 || scenario() == 6; }
+    static int length() { return boundary() ? 100 : 2700; }
+    static simtime_t start() {
+        return boundary() ? SimTime(999848996664, SIMTIME_PS) + (scenario() == 6 ? SimTime::fromRaw(1) : SIMTIME_ZERO) :
+                SimTime(999900, SIMTIME_US);
+    }
+    static simtime_t end() {
+        return start() + Ieee80211ModeSet::getModeSet("a")->getMode(Mbps(6))->getDuration(B(length()));
+    }
+    static simtime_t senderEnd() { return end() + SimTime(3336, SIMTIME_PS); }
+
+  protected:
+    void initialize() override { scheduleAt(start(), new cMessage("interference")); }
+    void handleMessage(cMessage *timer) override {
+        delete timer;
+        auto header = makeShared<Ieee80211DataHeader>();
+        header->setType(ST_DATA);
+        header->setDurationField(SIMTIME_ZERO);
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(scenario() == 7 ? FCS_DECLARED_CORRECT : FCS_DECLARED_INCORRECT);
+        auto payload = makeShared<ByteCountChunk>(B(length()) - header->getChunkLength() - trailer->getChunkLength(), 0);
+        auto packet = new Packet("interference", payload);
+        packet->insertAtFront(header);
+        packet->insertAtBack(trailer);
+        packet->addTag<Ieee80211ModeReq>()->setMode(Ieee80211ModeSet::getModeSet("a")->getMode(Mbps(6)));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+        send(packet, "out");
+    }
+};
+Define_Module(AccessPulse);
+
+class ObservedAccessHcf : public Hcf
+{
+  public:
+    std::vector<simtime_t> refusals;
+    std::vector<simtime_t> grants;
+    int grantsWhilePrimaryBusy = 0;
+    bool candidatePreserved = true;
+
+    void channelGranted(IChannelAccess *access) override {
+        auto edcaf = check_and_cast<Edcaf *>(access);
+        auto frames = edcaf->getInProgressFrames();
+        auto packet = frames->peekFrameToTransmit();
+        auto header = packet ? dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>()) : nullptr;
+        bool measured = header && simTime() >= SimTime(1, SIMTIME_S) &&
+                simTime() < AccessPulse::senderEnd() + SimTime(30, SIMTIME_US);
+        Hz width = par("measuredWidth").intValue() == 40 ? MHz(40) : MHz(80);
+        bool blocked = measured && rx->requiresSecondaryChannelCheck() &&
+                !rx->secondaryChannelsIdle(width, modeSet->getSifsTime() + modeSet->getSlotTime());
+        bool primaryBusy = measured && par("primaryInterference").boolValue();
+        bool wasUnnumbered = header && !header->getSequenceNumber().isSpecified() && !header->getRetry();
+        int cw = edcaf->getCw();
+        if (measured)
+            grants.push_back(simTime());
+        Hcf::channelGranted(access);
+        if (primaryBusy)
+            grantsWhilePrimaryBusy++;
+        if (blocked) {
+            auto afterPacket = frames->peekFrameToTransmit();
+            candidatePreserved &= packet == afterPacket && wasUnnumbered && edcaf->getCw() == cw;
+            if (packet == afterPacket) {
+                auto after = packet->peekAtFront<Ieee80211DataHeader>();
+                candidatePreserved &= !after->getSequenceNumber().isSpecified() && !after->getRetry();
+            }
+            refusals.push_back(simTime());
+        }
+    }
+};
+Define_Module(ObservedAccessHcf);
+
+static Ptr<const Ieee80211DataHeader> getDataHeader(const Packet *packet)
+{
+    if (!packet)
+        return nullptr;
+    if (packet->findTag<Ieee80211VhtPsduReq>())
+        return packet->peekDataAt<Ieee80211DataHeader>(B(4));
+    return dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Chunk>());
+}
+
+Define_ProtocolTest(wifi_bonded_channel_access)
+{
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    auto hcf = check_and_cast<ObservedAccessHcf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf"));
+    int scenario = root->par("scenario");
+    bool primary = scenario == 3 || scenario == 7;
+    Hz width = scenario == 4 ? MHz(40) : MHz(80);
+    auto test = ProtocolTest("wifi_bonded_channel_access");
+    if (scenario == 7)
+        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([](const MatchContext& c) {
+                    return c.event.packet->isName("interference") && c.event.time == AccessPulse::senderEnd();
+                }).describe("successful reception of the weak primary frame").within(1.1));
+    return test
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                .filterEvent([](const MatchContext& c) {
+                    return c.event.time >= AccessPulse::start() && c.event.time < AccessPulse::end() &&
+                            getDataHeader(c.event.packet) != nullptr;
+                }).describe("DATA transmission during the pulse").within(1.1)))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                .filterEvent([](const MatchContext& c) {
+                    return getDataHeader(c.event.packet) != nullptr;
+                }).assertEvent([hcf, primary, width](const MatchContext& c) {
+                    auto mode = c.event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                    auto header = getDataHeader(c.event.packet);
+                    bool repeated = hcf->refusals.size() >= 2;
+                    for (size_t i = 1; i < hcf->refusals.size(); i++)
+                        repeated &= hcf->refusals[i] > hcf->refusals[i - 1];
+                    bool boundary = AccessPulse::boundary();
+                    bool boundaryResult = boundary && !hcf->grants.empty() && hcf->grants.front() == SimTime(1000034, SIMTIME_US) &&
+                            (AccessPulse::scenario() == 5 ? hcf->refusals.empty() && c.event.time == hcf->grants.front() :
+                                    hcf->refusals.size() == 1 && hcf->refusals.front() == hcf->grants.front() && c.event.time > hcf->grants.front());
+                    return c.event.time >= AccessPulse::senderEnd() && mode->getDataMode()->getBandwidth() == width &&
+                            !header->getRetry() && hcf->candidatePreserved &&
+                            (boundary ? boundaryResult : primary ? hcf->grantsWhilePrimaryBusy == 0 : repeated);
+                }).describe("the original wide DATA after channel clearance").within(1.2))
+        .once(on("sta2.udp").signal("packetSentToUpper")
+                .describe("delivery of the queued datagram").within(0.1));
+}
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
+import inet.protocoltest.wifi.WifiInfraNetwork;
+
+module ObservedAccessHcf extends Hcf
+{
+    parameters:
+        int measuredWidth;
+        bool primaryInterference;
+        @class(::ObservedAccessHcf);
+}
+
+simple AccessPulse
+{
+    parameters: @class(::AccessPulse);
+    gates: output out;
+}
+
+module AccessInterferer
+{
+    parameters: @networkNode;
+    gates: input in; input radioIn @directIn;
+    submodules: mobility: StationaryMobility; radio: Ieee80211DimensionalRadio;
+    connections allowunconnected: in --> radio.upperLayerIn; radioIn --> radio.radioIn;
+}
+
+network VhtChannelAccessNetwork extends WifiInfraNetwork
+{
+    parameters: int scenario;
+    submodules: interferer: AccessInterferer; pulse: AccessPulse;
+    connections: pulse.out --> interferer.in;
+}
+
+%inifile: test.ini
+[General]
+network = VhtChannelAccessNetwork
+*.scenario = ${scenario=0..7}
+*.tester.testName = "wifi_bonded_channel_access"
+*.interferer.mobility.initFromDisplayString = false
+*.interferer.mobility.initialX = 201m
+*.interferer.mobility.initialY = 260m
+*.interferer.mobility.initialZ = 0m
+*.interferer.radio.antenna.mobilityModule = "^.^.mobility"
+*.interferer.radio.initialRadioMode = "transmitter"
+*.interferer.radio.opMode = "a"
+*.interferer.radio.bandName = "5 GHz (mapped 20 MHz)"
+*.interferer.radio.channelNumber = ${scenario} == 3 || ${scenario} == 7 ? 0 : ${scenario} == 0 || ${scenario} >= 4 ? 1 : ${scenario}
+*.interferer.radio.transmitter.bitrate = -1bps
+*.interferer.radio.transmitter.power = ${scenario} == 7 ? 0.2uW : 1mW
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+*.radioMedium.backgroundNoise.power = nan dBm
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+*.sta1.wlan[*].opMode = ${scenario} == 4 ? "n(mixed-5Ghz)" : "ac"
+*.sta1.wlan[*].negotiatedVht = ${scenario} != 4
+**.wlan[*].negotiatedVht = true
+*.sta1.wlan[*].radio.receiver.bandwidth = ${scenario} == 4 ? 40MHz : 80MHz
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+*.ap.wlan[*].radio.channelWidth = "80MHz"
+**.wlan[*].radio.antenna.numAntennas = 1
+*.sta*.wlan[*].agent.channelsToScan = "0"
+**.wlan[*].mac.hcf.isBlockAckSupported = true
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
+**.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+*.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${scenario} == 4 ? 13.5Mbps : 292.5Mbps
+*.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = ${scenario} == 4 ? 40MHz : 80MHz
+**.mac.hcf.rateSelection.dataFrameBitrate = 292.5Mbps
+**.mac.hcf.rateSelection.dataFrameBandwidth = 80MHz
+**.mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
+*.sta1.wlan[*].mac.hcf.typename = "ObservedAccessHcf"
+*.sta1.wlan[*].mac.hcf.measuredWidth = ${scenario} == 4 ? 40 : 80
+*.sta1.wlan[*].mac.hcf.primaryInterference = ${scenario} == 3 || ${scenario} == 7
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].contention.backoffOptimization = ${scenario} != 5 && ${scenario} != 6
+**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 10000B
+*.sta1.app[0].stopTime = 1.001s
+include ../../ini/_ac.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_bonded_channel_access: PASS
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_bonded_channel_access: PASS") == 8, text

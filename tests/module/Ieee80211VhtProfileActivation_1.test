@@ -1,0 +1,99 @@
+%description:
+Check default and opted-in VHT capability at 20 MHz and reject incompatible settings.
+
+%extraargs: -r 0..1
+%postrun-command: python3 check-activation.py
+
+%file: test.cc
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+class VhtActivationProbe : public cSimpleModule
+{
+  protected:
+    void initialize() override { scheduleAt(SimTime(1, SIMTIME_US), new cMessage("check")); }
+
+    void handleMessage(cMessage *timer) override {
+        delete timer;
+        auto wlan = getModuleByPath("^.ap.wlan[0]");
+        bool enabled = wlan->par("negotiatedVht");
+        auto mib = check_and_cast<const Ieee80211Mib *>(wlan->getSubmodule("mib"));
+        auto radio = check_and_cast<const Ieee80211Radio *>(wlan->getSubmodule("radio"));
+        auto receiver = check_and_cast<const Ieee80211Receiver *>(radio->getReceiver());
+        ASSERT(mib->isVhtOperationSupported() == enabled && radio->hasBondedChannel() == enabled);
+        ASSERT(mib->getHtOperation().operatingChannelWidth == MHz(20));
+        ASSERT(receiver->isHtChannelWidthSupported(MHz(40)) == enabled);
+        if (enabled) {
+            ASSERT(receiver->getMaximumBandwidth() == MHz(80));
+            ASSERT(mib->getLocalVhtOperation().channelWidth == MHz(20));
+            ASSERT(mib->getLocalVhtCapabilities().rxMaxMcs[0] == 7);
+        }
+        std::cout << "VHT activation verified (enabled=" << enabled << ")\n";
+        endSimulation();
+    }
+};
+
+Define_Module(VhtActivationProbe);
+
+%file: test.ned
+import inet.node.wireless.AccessPoint;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+simple VhtActivationProbe { parameters: @class(::VhtActivationProbe); }
+network VhtActivationNetwork {
+    submodules:
+        radioMedium: Ieee80211DimensionalRadioMedium;
+        ap: AccessPoint;
+        probe: VhtActivationProbe;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = VhtActivationNetwork
+sim-time-limit = 1ms
+*.ap.mobility.initFromDisplayString = false
+*.ap.mobility.initialX = 0m
+*.ap.mobility.initialY = 0m
+*.ap.mobility.initialZ = 0m
+*.ap.wlan[*].opMode = "ac"
+*.ap.wlan[*].negotiatedVht = ${enabled=false,true}
+*.ap.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+*.ap.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+*.ap.wlan[*].radio.channelNumber = 0
+*.ap.wlan[*].radio.receiver.bandwidth = 80MHz
+*.ap.wlan[*].mac.qosStation = true
+*.ap.wlan[*].mac.hcf.isBlockAckSupported = true
+*.ap.wlan[*].mac.hcf.blockAckVariant = "compressed"
+*.ap.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
+
+%contains: stdout
+VHT activation verified (enabled=0)
+
+%contains: stdout
+VHT activation verified (enabled=1)
+
+%file: check-activation.py
+from pathlib import Path
+import os
+import subprocess
+
+executables = [p for p in Path.cwd().glob("Ieee80211VhtProfileActivation_1*") if p.is_file() and os.access(p, os.X_OK)]
+assert len(executables) == 1, executables
+command = [str(executables[0]), "-u", "Cmdenv", "--check-signals=false", "-n", "../../../../src:.",
+           "omnetpp.ini", "_defaults.ini", "-r", "1"]
+checks = {
+    '*.ap.wlan[0].mgmt.typename="Ieee80211MgmtApSimplified"': "requires full infrastructure",
+    "*.ap.wlan[0].mac.qosStation=false": "requires QoS",
+    "*.ap.wlan[0].mac.hcf.isBlockAckSupported=false": "requires QoS",
+    '*.ap.wlan[0].mac.hcf.blockAckVariant="basic"': "requires QoS",
+    '*.ap.wlan[0].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename="BasicMpduAggregationPolicy"': "requires QoS",
+    "*.ap.wlan[0].radio.receiver.bandwidth=20MHz": "requires a dimensional IEEE 802.11 radio supporting HT40 and VHT80",
+    "*.radioMedium.listeningFilter=true": "Bonded",
+}
+for override, message in checks.items():
+    result = subprocess.run([*command, "--" + override], text=True, capture_output=True)
+    assert result.returncode != 0 and message in result.stderr, (override, result.stdout, result.stderr)
