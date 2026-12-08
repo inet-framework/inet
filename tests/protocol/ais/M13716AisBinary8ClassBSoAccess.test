@@ -1,0 +1,306 @@
+%description:
+Compare Class A and Class B SO single-slot Message 8 access when the fourth candidate is free, reusable, unavailable, distance-classified free, or lost after initialization.
+
+%extraargs: -r 0..9
+
+%includes:
+#include <algorithm>
+#include <cmath>
+
+#include "AisTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/ais/AisSocket.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class AccessApp : public cSimpleModule, public AisSocket::Callback
+{
+    AisSocket socket;
+    cMessage *submission = nullptr;
+    uint64_t requestId = 0;
+
+    void initialize() override
+    {
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        submission = new cMessage("Message 8 submission");
+        socket.bind();
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == submission)
+            requestId = socket.broadcast(0, 1, {0xa5});
+        else
+            socket.processMessage(message);
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        scheduleAt(SimTime(132), submission);
+    }
+
+    void socketClosed() override {}
+    void broadcastReceived(const AisBinaryBroadcast&, int) override {}
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(id == requestId && !outcome.has_value());
+        outcome = result;
+    }
+
+  public:
+    std::optional<AisServiceResult> outcome;
+
+    ~AccessApp() override { cancelAndDelete(submission); }
+};
+
+Define_Module(AccessApp);
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    enum Variation { FREE, REUSE, UNAVAILABLE, FAR, LOSS };
+    enum Position { UNKNOWN, NEAR, DISTANT };
+    struct Announcement {
+        int at;
+        int target;
+        int span;
+        Position position;
+    };
+    struct Evaluation {
+        int64_t first;
+        int64_t last;
+        std::map<int64_t, int> priorities;
+    };
+    static constexpr int ais1 = 161975000;
+    std::vector<Announcement> announcements;
+    std::vector<Evaluation> evaluations;
+    std::vector<int64_t> rfSlots;
+    size_t index = 0;
+    cMessage *timer = nullptr;
+    simsignal_t candidateSignal;
+
+    static int64_t slotAt(simtime_t time) { return std::llround(time.dbl() * 37.5); }
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        candidateSignal = registerSignal("candidateSetEvaluated");
+        getParentModule()->getSubmodule("vessel")->getSubmodule("mac")->subscribe(candidateSignal, this);
+        const auto variation = par("variation").intValue();
+        int at = 4700;
+        if (variation == LOSS) {
+            announcements.push_back({at, 4952, 1, UNKNOWN});
+            at += 3;
+            announcements.push_back({at, 4956, 1, NEAR});
+            at += 3;
+        }
+        else if (variation != FREE) {
+            const auto position = variation == REUSE ? NEAR : variation == FAR ? DISTANT : UNKNOWN;
+            announcements.push_back({at, 4954, 1, position});
+            at += 3;
+        }
+        for (auto target = variation == LOSS ? 4957 : 4955; target <= 5099; target += 5, at += 3)
+            announcements.push_back({at, target, std::min(5, 5100 - target), UNKNOWN});
+        if (variation == LOSS)
+            announcements.push_back({4952, 4954, 1, UNKNOWN});
+        timer = new cMessage("ITDMA announcement");
+        scheduleAt(aisBitTime(announcements.front().at * AIS_BITS_PER_SLOT), timer);
+    }
+
+    static uint32_t mmsiFor(Position position) { return 250000009 + position; }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == timer) {
+            const auto& announcement = announcements[index];
+            auto report = makeShared<AisClassAPositionReport>();
+            report->setMessageId(3);
+            report->setMmsi(mmsiFor(announcement.position));
+            report->setSpeedOverGround(87);
+            report->setCourseOverGround(437);
+            report->setTrueHeading(165);
+            if (announcement.position != UNKNOWN) {
+                report->setLatitude(announcement.position == DISTANT ? 32600000 : 31300000);
+                report->setLongitude(2700000);
+            }
+            report->setCommunicationState(((announcement.target - announcement.at) << 4) | ((announcement.span - 1) << 1));
+            report->setChunkLength(b(168));
+            auto packet = new Packet("ITDMA announcement", encodeAisFrame(report));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(ais1));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            sendDirect(packet, getParentModule()->getSubmodule("injector")->gate("transmitIn"));
+            if (++index < announcements.size())
+                scheduleAt(aisBitTime(announcements[index].at * AIS_BITS_PER_SLOT), timer);
+        }
+        else {
+            auto packet = check_and_cast<Packet *>(message);
+            const auto report = dynamicPtrCast<const AisBinaryBroadcast>(decodeAisFrame(*packet));
+            if (report && report->getMmsi() == 250000001) {
+                const auto timing = packet->getTag<SignalTimeInd>();
+                ASSERT(packet->getArrivalGate()->getIndex() == 0);
+                ASSERT(report->getDac() == 0 && report->getFi() == 1);
+                ASSERT(report->getApplicationDataArraySize() == 1 && report->getApplicationData(0) == 0xa5);
+                ASSERT(timing->getEndTime() - timing->getStartTime() < aisBitTime(AIS_BITS_PER_SLOT));
+                rfSlots.push_back(slotAt(timing->getStartTime()));
+            }
+            delete packet;
+        }
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal != candidateSignal) {
+            ObservationProbe::receiveSignal(source, signal, value, details);
+            return;
+        }
+        const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+        if (observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS &&
+            simTime() >= SimTime(132) && simTime() < SimTime(136)) {
+            ASSERT(observation->frequency == ais1 && observation->span == 1);
+            evaluations.push_back({observation->first, observation->last, observation->priorities});
+        }
+    }
+
+    void verify() const override
+    {
+        const auto vessel = getParentModule()->getSubmodule("vessel");
+        const bool classB = vessel->par("profile").stdstringValue() == "classBSo";
+        const auto variation = par("variation").intValue();
+        const auto application = check_and_cast<const AccessApp *>(vessel->getSubmodule("app"));
+        const auto receptions = select("vessel", false, 3, 3);
+        ASSERT(receptions.size() == announcements.size());
+        for (size_t i = 0; i < receptions.size(); ++i) {
+            const auto& reception = receptions[i];
+            const auto& announcement = announcements[i];
+            const auto report = dynamicPtrCast<const AisClassAPositionReport>(reception.report);
+            const auto state = report->getCommunicationState();
+            ASSERT(reception.frequency == ais1 && slotAt(reception.frameStart) == announcement.at);
+            ASSERT(report->getMmsi() == mmsiFor(announcement.position));
+            if (announcement.position == DISTANT)
+                ASSERT(report->getLatitude() == 32600000 && report->getLongitude() == 2700000);
+            ASSERT(announcement.at + (state >> 4) == unsigned(announcement.target));
+            ASSERT(1 + ((state >> 1) & 7) == unsigned(announcement.span));
+        }
+
+        EV_INFO << (classB ? "Class B SO" : "Class A") << " variation " << variation << "\n";
+        const auto positions = select("vessel", true, classB ? 18 : 1, classB ? 18 : 3);
+        for (const auto& position : positions)
+            EV_INFO << "Position report at " << position.time << "\n";
+        ASSERT(positions.size() == 2 && positions[0].time >= SimTime(60) && positions[0].time < SimTime(66));
+        ASSERT(positions[1].time > SimTime(136));
+        ASSERT(std::abs((positions[1].time - positions[0].time).dbl() - 180) <= 6);
+        for (const auto& event : select("vessel", true, 1, 27))
+            ASSERT(event.time < SimTime(132) || event.time >= SimTime(136) || event.report->getMessageId() == 8);
+
+        for (const auto& evaluation : evaluations) {
+            EV_INFO << "Candidate slots " << evaluation.first << ".." << evaluation.last << ":";
+            for (const auto& [slot, priority] : evaluation.priorities)
+                EV_INFO << " " << slot << "=" << priority;
+            EV_INFO << "\n";
+        }
+        ASSERT(!evaluations.empty() && evaluations.front().first == 4951 && evaluations.front().last == 5099);
+        std::map<int64_t, int> expected{{4951, 0}, {4952, 0}, {4953, 0}};
+        if (variation == LOSS)
+            expected = {{4951, 0}, {4953, 0}, {4954, 0}, {4955, 0}};
+        else if (variation == FREE || variation == FAR)
+            expected.emplace(4954, 0);
+        else if (variation == REUSE && !classB)
+            expected.emplace(4954, 2);
+        ASSERT(evaluations.front().priorities == expected);
+
+        if (variation == LOSS) {
+            ASSERT(receptions.back().time < aisBitTime(4953 * AIS_BITS_PER_SLOT));
+            expected = {{4953, 0}, {4955, 0}};
+            if (!classB)
+                expected.emplace(4956, 2);
+            ASSERT(evaluations.size() == 2 && evaluations.back().first == 4952 && evaluations.back().last == 5099);
+            ASSERT(evaluations.back().priorities == expected);
+        }
+        const bool refused = variation == UNAVAILABLE || (variation == REUSE && classB);
+        ASSERT(application->outcome == (refused ? AIS_NO_ACCESS : AIS_SUCCESS));
+        ASSERT(rfSlots.size() == (refused ? 0 : 1));
+        if (!refused) {
+            ASSERT(expected.count(rfSlots.front()));
+            ASSERT(rfSlots.front() == (variation != LOSS ? 4954 : classB ? 4955 : 4956));
+            EV_INFO << "Message 8 RF slot " << rfSlots.front() << "\n";
+        }
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(timer); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Class B SO access compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple AccessApp like IApp
+{
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple Observer
+{
+    parameters:
+        int variation;
+    gates:
+        input rf[2];
+}
+
+network ClassBSoAccess
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        vessel: AisVessel { mmsi = 250000001; hasApp = true; }
+        injector: AisRadioPort {
+            mobilityModule = "^.^.^.vessel.mobility";
+            radioMediumModule = "^.^.radioMedium";
+        }
+        observer: Observer;
+    connections allowunconnected:
+        for i=0..1 {
+            injector.receiveOut[i] --> observer.rf[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = ClassBSoAccess
+sim-time-limit = 285s
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+seed-set = 5
+*.vessel.profile = "${profile=classA,classBSo}"
+*.observer.variation = ${variation=0..4}
+*.vessel.app.typename = "AccessApp"
+*.vessel.reporting.navigationStatus = 5
+*.vessel.mobility.initFromDisplayString = false
+*.vessel.mobility.initialX = 0m
+*.vessel.mobility.initialY = 1000m
+*.vessel.mobility.initialZ = 0m
+
+%contains: stdout
+AIS protocol observations passed

@@ -1,13 +1,14 @@
 %description:
-Check the tick-exact Message 8 deadline, static-report preemption and receive-slot accounting.
+Check the tick-exact Message 8 deadline, static-report preemption, receive-slot accounting and shore advertisement expiry.
 
-%extraargs: -r 0..8
+%extraargs: -r 0..10
 
 %includes:
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/linklayer/ais/AisMac.h"
 #include "inet/linklayer/ais/AisSocket.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include <tuple>
 
 %global:
 using namespace inet;
@@ -17,6 +18,7 @@ using namespace inet::units::values;
 class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocket::Callback
 {
     static constexpr int deadlineSlot = 4800;
+    static constexpr int expiredPhaseSlot = 9272;
     AisSocket socket;
     cMessage *timer = nullptr;
     cMessage *staticUpdate = nullptr;
@@ -33,6 +35,7 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
     unsigned received = 0;
     int occupied = -1;
     std::vector<std::pair<int64_t, int64_t>> advertised;
+    std::vector<std::tuple<int, simtime_t, int>> fixedReports;
 
     int variant() const { return par("variant").intValue(); }
 
@@ -76,10 +79,12 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
             scheduleAt(SimTime(124) + rfDuration() + SimTime::fromRaw(variant() - 1), timer);
         else if (variant() < 5)
             scheduleAt(SimTime(125), timer);
-        else if (variant() == 6 || variant() == 8) {
+        else if (variant() == 6 || variant() >= 8) {
             if (simTime() == SIMTIME_ZERO)
                 scheduleAt(SimTime(185), rebind);
-            else
+            else if (variant() == 9)
+                scheduleAt(SimTime(247.14), timer);
+            else if (variant() != 10)
                 scheduleAt(SimTime(186), timer);
         }
         else
@@ -123,6 +128,16 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
                 ASSERT(evaluation->last == deadlineSlot - (variant() == 0 ? 1 : 0));
                 ASSERT(bool(evaluation->priorities.count(deadlineSlot)) == (variant() != 0));
             }
+            else if (variant() == 9) {
+                ASSERT(evaluation->first <= expiredPhaseSlot && expiredPhaseSlot <= evaluation->last);
+                ASSERT(evaluation->priorities.count(expiredPhaseSlot));
+                ASSERT(!advertised.empty());
+                const auto& [start, end] = advertised.back();
+                ASSERT(start <= expiredPhaseSlot && end <= expiredPhaseSlot && (expiredPhaseSlot - start) % 64 == 0);
+                ASSERT(std::all_of(advertised.begin(), advertised.end(), [](const auto& block) {
+                    return block.second <= expiredPhaseSlot;
+                }));
+            }
             else if (variant() >= 5) {
                 // The old frame's local slot 32 has absolute residue 52 modulo 64.
                 const int64_t oldPhaseSlot = 7028;
@@ -143,7 +158,15 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
             const auto packet = check_and_cast<const Packet *>(value);
             const auto payload = packet->peekAtFront<AisMessage>();
             const auto id = payload->getMessageId();
-            if (id == 20 && variant() >= 5 && simTime() < SimTime(180) &&
+            if (variant() >= 9 && simTime() >= SimTime(245) && (id == 4 || id == 20)) {
+                const auto frequency = packet->getTag<SignalBandInd>()->getCenterFrequency().get<Hz>();
+                fixedReports.emplace_back(id, simTime(), frequency);
+            }
+            if (variant() == 9 && id == 8) {
+                ASSERT(packet->getTag<SignalBandInd>()->getCenterFrequency() == Hz(161975000));
+                ASSERT(simTime() == SimTime::parse("247.253333333333s"));
+            }
+            if (id == 20 && variant() >= 5 &&
                 packet->getTag<SignalBandInd>()->getCenterFrequency() == Hz(161975000)) {
                 const auto decoded = dynamicPtrCast<const AisDataLinkManagement>(
                     decodeAisPayload(Packet("Message 20 wire payload", packet->peekDataAsBytes())));
@@ -151,8 +174,12 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
                 const auto slot = std::llround(simTime().dbl() * 37.5);
                 for (size_t i = 0; i < decoded->getReservationsArraySize(); ++i) {
                     const auto& block = decoded->getReservations(i);
-                    if (block.increment == 64)
-                        advertised.emplace_back(slot + block.offset, slot + block.timeoutMinutes * AIS_SLOTS_PER_FRAME);
+                    if (block.increment == 64) {
+                        if (variant() >= 9)
+                            ASSERT(simTime() < SimTime(180));
+                        if (simTime() < SimTime(180))
+                            advertised.emplace_back(slot + block.offset, slot + block.timeoutMinutes * AIS_SLOTS_PER_FRAME);
+                    }
                 }
             }
             broadcasts += id == 8;
@@ -192,12 +219,24 @@ class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocke
     {
         if (variant() == 4)
             ASSERT(received == 1 && occupied == 1);
-        else {
+        else if (variant() != 10) {
             ASSERT(candidateChecked && outcomeChecked);
             ASSERT(broadcasts == (variant() == 3 ? 0 : 1));
             if (variant() == 3)
                 ASSERT(staticReports == 1);
         }
+        if (variant() >= 9) {
+            ASSERT(!advertised.empty() && advertised.back() == std::make_pair(int64_t(6648), int64_t(8879)));
+            const decltype(fixedReports) expected{
+                {20, SimTime::parse("246.773333333333s"), 161975000},
+                {4, SimTime(250), 162025000},
+                {4, SimTime(260), 161975000},
+                {20, SimTime::parse("263.493333333333s"), 162025000},
+            };
+            ASSERT(fixedReports == expected);
+        }
+        if (variant() == 10)
+            ASSERT(!candidateChecked && !outcomeChecked && broadcasts == 0);
         EV_INFO << "Message 8 arbitration verified\n";
     }
 
@@ -277,8 +316,9 @@ network AisTestNet
 %inifile: omnetpp.ini
 [General]
 network = AisTestNet
-sim-time-limit = 195s
+sim-time-limit = ${variant} >= 9 ? 264s : 195s
 seed-set = 1
+parameter-mutability-check = ${variant} < 9
 **.mobility.initFromDisplayString = false
 *.vessel.mobility.initialX = 0m
 *.vessel.mobility.initialY = 500m
@@ -289,15 +329,15 @@ seed-set = 1
 *.sourceMobility.initialY = 0m
 *.sourceMobility.initialZ = 0m
 *.vessel.reporting.navigationStatus = 5
-*.vessel.profile = "${profile=classA,classA,classA,classA,classBSo,classA,classA,classA,classA}"
-*.shoreCase = ${shore=false,false,false,false,false,true,true,true,true ! profile}
+*.vessel.profile = "${profile=classA,classA,classA,classA,classBSo,classA,classA,classA,classA,classA,classA}"
+*.shoreCase = ${variant} >= 5
 *.shore.mobility.initialX = 0m
 *.shore.mobility.initialY = 500m
 *.shore.mobility.initialZ = 0m
-*.shore.mac.shoreReservations = ${reserved=false,false,false,false,false,true,true,false,false ! profile} ? xml("<reservations><block channel='A' slot='32' count='1' increment='64' lifetime='7'/></reservations>") : xml("<reservations/>")
-*.scenarioManager.script = ${restart=false,false,false,false,false,false,true,false,true ! profile} ? xml("<scenario><shutdown t='179.5s' module='shore'/><startup t='179.75s' module='shore'/></scenario>") : xml("<scenario/>")
+*.shore.mac.shoreReservations = ${variant} >= 9 ? xml("<reservations><block channel='A' slot='36' count='1' increment='64' lifetime='1'/></reservations>") : ${variant} == 5 || ${variant} == 6 ? xml("<reservations><block channel='A' slot='32' count='1' increment='64' lifetime='7'/></reservations>") : xml("<reservations/>")
+*.scenarioManager.script = ${variant} >= 9 ? xml("<scenario><shutdown t='179.5s' module='shore'/><set-param t='179.6s' module='shore.mac' par='shoreReservations' value='&lt;reservations/&gt;'/><startup t='179.75s' module='shore'/></scenario>") : ${variant} == 6 || ${variant} == 8 ? xml("<scenario><shutdown t='179.5s' module='shore'/><startup t='179.75s' module='shore'/></scenario>") : xml("<scenario/>")
 **.app.typename = "ArbitrationProbe"
-**.app.variant = ${variant=0,1,2,3,4,5,6,7,8 ! profile}
+**.app.variant = ${variant=0,1,2,3,4,5,6,7,8,9,10 ! profile}
 
 %contains: stdout
 Message 8 arbitration verified

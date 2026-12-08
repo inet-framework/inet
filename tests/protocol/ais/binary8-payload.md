@@ -10,4 +10,6 @@ limit. The original serializer has no Message 8 dispatch.
 The [short frame test](M13716AisBinary8ShortFrame.test) builds the 112-bit
 empty-data burst from the logical bytes and the reflected FCS `0xe224`.
 The original VHF decoder rejects it at the 128-bit lower limit. The current
-decoder still rejects bit corruption and truncation.
+decoder rejects bit corruption and truncation. It also rejects a correctly
+serialized Message 5 whose stuffing makes its frame exceed 512 bits,
+even though that frame fits within the extended Message 8 length.

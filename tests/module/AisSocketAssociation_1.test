@@ -1,0 +1,130 @@
+%description:
+Check a real AIS MAC association and the socket API before bind, during bind,
+and during close. Class B CS provides the unsupported transmission control.
+
+%includes:
+#include "inet/linklayer/ais/AisSocket.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class AssociationProbe : public cSimpleModule, public cListener, public AisSocket::Callback
+{
+    AisSocket socket;
+    AisSocket competitor;
+    uint64_t requestId = 0;
+    bool refused = false;
+    bool closed = false;
+
+    void requireClosedForSubmission()
+    {
+        ASSERT(!socket.isOpen());
+        try {
+            socket.broadcast(0, 1, {0xa5});
+        }
+        catch (const cRuntimeError&) {
+            return;
+        }
+        throw cRuntimeError("AIS socket accepted a submission outside the bound state");
+    }
+
+    void initialize() override
+    {
+        auto mac = getParentModule()->getSubmodule("mac");
+        mac->subscribe("candidateSetEvaluated", this);
+        mac->subscribe("reportTransmitted", this);
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        competitor.setOutputGate(gate("socketOut"));
+        requireClosedForSubmission();
+        socket.bind();
+        requireClosedForSubmission();
+    }
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *, cObject *) override
+    {
+        throw cRuntimeError("Unsupported AIS submission started channel access");
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (competitor.belongsToSocket(message)) {
+            const auto indication = check_and_cast<AisServiceIndication *>(message);
+            ASSERT(indication->getOperation() == AIS_BIND && indication->getResult() == AIS_ALREADY_BOUND);
+            competitor.processMessage(message);
+            ASSERT(!competitor.isOpen() && socket.isOpen());
+            requestId = socket.broadcast(0, 1, {0xa5});
+        }
+        else
+            socket.processMessage(message);
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS && socket.isOpen());
+        competitor.bind();
+    }
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(!refused && id == requestId && result == AIS_UNSUPPORTED);
+        refused = true;
+        socket.close();
+        requireClosedForSubmission();
+    }
+
+    void socketClosed() override
+    {
+        ASSERT(refused && !closed);
+        closed = true;
+        requireClosedForSubmission();
+        EV << "AIS socket association verified\n";
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast&, int) override
+    {
+        throw cRuntimeError("Unexpected AIS application reception");
+    }
+};
+
+Define_Module(AssociationProbe);
+
+%activity:
+EV << "AIS association probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple AssociationProbe like IApp
+{
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+network AssociationNetwork
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        ship: AisVessel {
+            profile = "classBCs";
+            mmsi = 244001001;
+            hasApp = true;
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AssociationNetwork
+sim-time-limit = 1s
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.ship.app.typename = "AssociationProbe"
+
+%contains: stdout
+AIS socket association verified

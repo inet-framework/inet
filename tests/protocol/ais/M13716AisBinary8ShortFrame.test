@@ -1,5 +1,6 @@
 %description:
-Decode the independently framed 112-bit Message 8 and reject corrupt bursts.
+Decode the independently framed 112-bit Message 8, reject corrupt bursts,
+and keep the legacy frame-size limit.
 
 %includes:
 #include "inet/linklayer/ais/AisFrameCodec.h"
@@ -34,6 +35,20 @@ ASSERT(!decodeAisFrame(damaged));
 bits.pop_back();
 Packet truncated("Truncated VHF Message 8", makeShared<BitsChunk>(bits));
 ASSERT(!decodeAisFrame(truncated));
+
+auto voyage = makeShared<AisStaticVoyageReport>();
+voyage->setMmsi(250000001);
+voyage->setCallSign("???????");
+voyage->setVesselName("????????????????????");
+voyage->setDestination("????????????????????");
+Packet payload("Message 5 with long runs of one bits", voyage);
+Packet wirePayload("Message 5 wire payload", payload.peekDataAsBytes());
+ASSERT(dynamicPtrCast<const AisStaticVoyageReport>(decodeAisPayload(wirePayload)));
+Packet oversized("Heavily stuffed Message 5", encodeAisFrame(voyage));
+ASSERT(oversized.getDataLength() > b(2 * AIS_BITS_PER_SLOT));
+ASSERT(fitsAisSlots(oversized.getDataLength(), 5, false));
+ASSERT(!decodeAisFrame(oversized));
+
 EV << "Short Message 8 frame verified\n";
 
 %contains: stdout

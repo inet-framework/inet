@@ -1,0 +1,168 @@
+%description:
+Discard an active Message 8 attempt and its queued successor when a vessel
+stops or crashes. Verify fresh socket access after restart and network entry.
+
+%extraargs: -r 0..1
+
+%includes:
+#include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/ais/AisSocket.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class RestartProbe : public cSimpleModule, public cListener, public AisSocket::Callback
+{
+    AisSocket socket;
+    cMessage *stimulus = nullptr;
+    simsignal_t candidateSignal;
+    simsignal_t transmissionSignal;
+    uint64_t freshRequest = 0;
+    uint64_t earlyRequest = 0;
+    bool activeBeforeStop = false;
+    bool earlyRefused = false;
+    bool success = false;
+    int bindings = 0;
+    int transmissions = 0;
+    using cListener::finish;
+
+    void initialize() override
+    {
+        candidateSignal = registerSignal("candidateSetEvaluated");
+        transmissionSignal = registerSignal("reportTransmitted");
+        auto mac = getParentModule()->getSubmodule("mac");
+        mac->subscribe(candidateSignal, this);
+        mac->subscribe(transmissionSignal, this);
+        stimulus = new cMessage("Message 8 lifecycle stimulus");
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        scheduleAt(SimTime(131), stimulus);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message != stimulus) {
+            socket.processMessage(message);
+            return;
+        }
+        if (simTime() == SimTime(131))
+            socket.bind();
+        else if (simTime() == SimTime(132)) {
+            socket.broadcast(0, 1, {0x11});
+            socket.broadcast(0, 1, {0x22});
+            scheduleAt(SimTime(135), stimulus);
+        }
+        else if (simTime() == SimTime(135)) {
+            socket.destroy();
+            socket.bind();
+        }
+        else
+            freshRequest = socket.broadcast(0, 1, {0x44});
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *value, cObject *) override
+    {
+        if (signal == candidateSignal && simTime() == SimTime(132)) {
+            const auto evaluation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+            ASSERT(evaluation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS);
+            ASSERT(evaluation->priorities.size() >= 4);
+            activeBeforeStop = true;
+        }
+        if (signal == transmissionSignal) {
+            const auto packet = check_and_cast<const Packet *>(value);
+            auto report = packet->peekAtFront<AisMessage>();
+            if (const auto binary = dynamicPtrCast<const AisBinaryBroadcast>(report)) {
+                ASSERT(simTime() >= SimTime(256));
+                ASSERT(binary->getApplicationDataArraySize() == 1 && binary->getApplicationData(0) == 0x44);
+                ++transmissions;
+            }
+            if (simTime() > SimTime(132) && simTime() < SimTime(194))
+                throw cRuntimeError("AIS transmitter sent before restart listening ended");
+        }
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        if (++bindings == 1)
+            scheduleAt(SimTime(132), stimulus);
+        else {
+            ASSERT(bindings == 2);
+            earlyRequest = socket.broadcast(0, 1, {0x33});
+            scheduleAt(SimTime(256), stimulus);
+        }
+    }
+
+    void socketClosed() override { throw cRuntimeError("Unexpected close confirmation"); }
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        if (id == earlyRequest) {
+            ASSERT(!earlyRefused && result == AIS_NOT_READY);
+            earlyRefused = true;
+        }
+        else {
+            ASSERT(id == freshRequest && !success && result == AIS_SUCCESS);
+            success = true;
+        }
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast&, int) override {}
+
+    void finish() override
+    {
+        ASSERT(activeBeforeStop && earlyRefused && success && bindings == 2 && transmissions == 1);
+        EV << "AIS restart clears active and queued Message 8 requests\n";
+    }
+
+  public:
+    ~RestartProbe() { cancelAndDelete(stimulus); }
+};
+
+Define_Module(RestartProbe);
+
+%activity:
+EV << "AIS restart probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.scenario.ScenarioManager;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple RestartProbe like IApp
+{
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+network RestartNetwork
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        scenarioManager: ScenarioManager;
+        ship: AisVessel {
+            profile = "classA";
+            mmsi = 244001001;
+            hasApp = true;
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = RestartNetwork
+sim-time-limit = 262s
+seed-set = 1
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.ship.reporting.navigationStatus = 5
+*.ship.app.typename = "RestartProbe"
+*.scenarioManager.script = xml("<scenario><at t='132.001s'><${operation=shutdown,crash} module='ship'/></at><at t='134s'><startup module='ship'/></at></scenario>")
+
+%contains: stdout
+AIS restart clears active and queued Message 8 requests

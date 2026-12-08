@@ -1,0 +1,224 @@
+%description:
+Check Message 8 socket delivery, Class B CS opt-in, passive reporting, and close.
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/linklayer/ais/AisSocket.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class BroadcastReceiver : public cSimpleModule, public AisSocket::Callback
+{
+    AisSocket socket;
+    cMessage *closeTimer = nullptr;
+    int deliveries = 0;
+    int confirmations = 0;
+
+    void initialize() override
+    {
+        closeTimer = new cMessage("Close Message 8 association");
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        socket.bind();
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == closeTimer)
+            socket.close();
+        else
+            socket.processMessage(message);
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        scheduleAt(SimTime(3) + SimTime(500, SIMTIME_MS), closeTimer);
+    }
+
+    void socketClosed() override { ++confirmations; }
+
+    void broadcastCompleted(uint64_t, AisServiceResult) override
+    {
+        throw cRuntimeError("A receive-only fixture got a broadcast result");
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast& report, int frequency) override
+    {
+        ASSERT(confirmations == 0 && deliveries == 0 && simTime() < SimTime(3));
+        ASSERT(report.getMmsi() == 250000001 && report.getDac() == 42 && report.getFi() == 7);
+        ASSERT(report.getApplicationDataArraySize() == 2);
+        ASSERT(report.getApplicationData(0) == 0xa5 && report.getApplicationData(1) == 0x5a);
+        ASSERT(frequency == 161975000);
+        ++deliveries;
+    }
+
+    void finish() override
+    {
+        ASSERT(confirmations == 1 && deliveries == int(par("expectedDelivery").boolValue()));
+    }
+
+  public:
+    ~BroadcastReceiver() override { cancelAndDelete(closeTimer); }
+};
+
+Define_Module(BroadcastReceiver);
+
+class BroadcastStimulus : public cSimpleModule, public cListener
+{
+    using cListener::finish;
+    cMessage *timer = nullptr;
+    int transmissions = 0;
+    std::map<std::string, std::vector<int>> passiveFrequencies;
+
+    void initialize() override
+    {
+        getParentModule()->subscribe("reportReceived", this);
+        timer = new cMessage("Send Message 8 over VHF");
+        scheduleAt(SimTime(2), timer);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        ASSERT(message == timer);
+        auto payload = makeShared<AisBinaryBroadcast>();
+        payload->setMmsi(250000001);
+        payload->setDac(42);
+        payload->setFi(7);
+        payload->setChunkLength(b(72));
+        payload->setApplicationDataArraySize(2);
+        payload->setApplicationData(0, 0xa5);
+        payload->setApplicationData(1, 0x5a);
+        const auto frame = encodeAisFrame(payload);
+        ASSERT(fitsAisSlots(frame->getChunkLength(), 1, false));
+        auto bits = frame->getBits();
+        if (transmissions == 1)
+            bits.at(45) = !bits.at(45);
+        auto packet = new Packet("Scripted Message 8", makeShared<BitsChunk>(bits));
+        ASSERT(bool(decodeAisFrame(*packet)) == (transmissions != 1));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+        auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(transmissions == 2 ? 162025000 : 161975000));
+        band->setBandwidth(Hz(25000));
+        packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+        sendDirect(packet, getParentModule()->getSubmodule("scriptedRadio")->gate("transmitIn"));
+        if (++transmissions < 3)
+            scheduleAfter(SimTime(1), timer);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override
+    {
+        const auto packet = check_and_cast<const Packet *>(value);
+        const auto report = packet->peekAtFront<AisMessage>();
+        if (report->getMessageId() != 8)
+            return;
+        const auto reference = packet->peekAtFront<AisBinaryBroadcast>();
+        ASSERT(reference->getMmsi() == 250000001 && reference->getDac() == 42 && reference->getFi() == 7);
+        ASSERT(reference->getApplicationDataArraySize() == 2);
+        ASSERT(reference->getApplicationData(0) == 0xa5 && reference->getApplicationData(1) == 0x5a);
+        passiveFrequencies[source->getParentModule()->getFullName()].push_back(
+            packet->getTag<SignalBandInd>()->getCenterFrequency().get());
+    }
+
+    void finish() override
+    {
+        ASSERT(passiveFrequencies.size() == 6);
+        for (const auto& entry : passiveFrequencies)
+            ASSERT((entry.second == std::vector<int>{161975000, 162025000}));
+        EV_INFO << "Message 8 delivery policies verified\n";
+    }
+
+  public:
+    ~BroadcastStimulus() override { cancelAndDelete(timer); }
+};
+
+Define_Module(BroadcastStimulus);
+
+class BroadcastReceptionSink : public cSimpleModule
+{
+    void handleMessage(cMessage *message) override { delete message; }
+};
+
+Define_Module(BroadcastReceptionSink);
+
+%activity:
+EV << "Broadcast receiver compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple BroadcastReceiver like IApp
+{
+    parameters:
+        bool expectedDelivery = default(true);
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple BroadcastStimulus
+{
+}
+
+simple BroadcastReceptionSink
+{
+    gates:
+        input in[2];
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        classA: AisVessel { mmsi = 244001001; hasApp = true; }
+        classBSo: AisVessel { mmsi = 244001002; hasApp = true; profile = "classBSo"; }
+        csDefault: AisVessel { mmsi = 244001003; hasApp = true; profile = "classBCs"; }
+        csEnabled: AisVessel { mmsi = 244001004; hasApp = true; profile = "classBCs"; }
+        noApp: AisVessel { mmsi = 244001005; }
+        shore: AisBaseStation { mmsi = 1234500; hasApp = true; }
+        scriptedRadio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.shore.mobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        stimulus: BroadcastStimulus;
+        sink: BroadcastReceptionSink;
+    connections allowunconnected:
+        for i=0..1 {
+            scriptedRadio.receiveOut[i] --> sink.in[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 5s
+seed-set = 1
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+**.mobility.initialY = 500m
+**.mobility.initialZ = 0m
+**.app.typename = "BroadcastReceiver"
+*.csDefault.app.expectedDelivery = false
+*.csEnabled.mac.receiveBinaryBroadcasts = true
+
+%contains: stdout
+Message 8 delivery policies verified
