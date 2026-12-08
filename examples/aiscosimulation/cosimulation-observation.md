@@ -35,6 +35,17 @@ on the regional band. The peer receives the physical frequency. A separate
 frequency-only fallback report appears in the measurement file and is omitted
 from the peer stream.
 
+The motion-only periodic fixture sends a valid first batch followed by a
+second batch with a wrong tick, duplicate vessel ID, or overspeed command.
+Each run reports the coordinator's rejection and retains one mobility
+notification per vessel at the first barrier and zero at the rejected
+barrier. The coordinator validates every command before installing any
+segment. A closed-loop fixture also points one vessel's reporting module
+at a second anchored coordinate system with the same parameters. The
+coordinator rejects the mismatch, and a listening socket confirms that no
+connection was made. The same fixture completes when the coordinator and
+both reporting modules use the alternate coordinate system.
+
 Run the integration cases with the feature-enabled debug library and the
 standard INET environment.
 

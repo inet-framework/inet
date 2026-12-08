@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -240,6 +241,47 @@ class ProcessTests(unittest.TestCase):
             launch("MotionOnly", 0, large_yaw, simulation_args=("--*.mobility[*].initialYaw=1e20deg",))
             self.assertEqual(next(self.requests(large_yaw)).states["v1"].heading, 10)
 
+    def test_reporting_coordinate_system_mismatch_before_connect(self):
+        with TemporaryDirectory() as temp, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            fixture = Path(temp)
+            (fixture / "MismatchedReportingSystem.ned").write_text("""
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.examples.aiscosimulation.AisClosedLoop;
+
+network MismatchedReportingSystem extends AisClosedLoop
+{
+    submodules:
+        alternateCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 43.36deg;
+                sceneLongitude = -8.39deg;
+        }
+}
+""")
+            fixture_args = ("-n", str(fixture), "--network=MismatchedReportingSystem")
+            reporting_override = '--*.ship[1].geographicCoordinateSystemModule="^.^.alternateCoordinateSystem"'
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.setblocking(False)
+            result = subprocess.run(
+                [str(ROOT / "bin/inet"), "--debug", "-u", "Cmdenv",
+                 *fixture_args, "-f", str(EXAMPLE / "omnetpp.ini"),
+                 "-c", "ClosedLoop", "-r", "0", f"--result-dir={fixture}",
+                 f"--*.coordinator.peerPort={listener.getsockname()[1]}",
+                 "--*.coordinator.deadline=0.25s",
+                 reporting_override,
+                 f'--*.measurement.outputFile="{fixture / "observations.csv"}"'],
+                cwd=EXAMPLE, capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Reporting coordinate system differs from coordinator", result.stdout + result.stderr)
+            with self.assertRaises(BlockingIOError):
+                listener.accept()
+
+            launch("ClosedLoop", 0, fixture / "matched", simulation_args=(
+                *fixture_args, reporting_override,
+                '--*.ship[0].geographicCoordinateSystemModule="^.^.alternateCoordinateSystem"',
+                '--*.coordinator.coordinateSystemModule="^.alternateCoordinateSystem"'))
+
     @staticmethod
     def requests(directory):
         session = WireSession(-6)
@@ -458,38 +500,57 @@ raise SystemExit(peer.main())
                             launch("MotionOnly", 0, run, peer_script=peer, simulation_args=options)
                         self.assertIn(diagnostic, (run / "simulator.stderr").read_text())
 
-    def test_bad_second_move_preserves_both_notifications(self):
+    def test_rejected_batch_emits_no_mobility_notifications(self):
+        cases = {
+            "overspeed": "Invalid external segment velocity",
+            "wrong_tick": "Invalid controller MOTION",
+            "duplicate_id": "Invalid controller MOVE",
+        }
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            peer = root / "peer_bad_second_move.py"
-            peer.write_text(f"""import sys
+            for name, diagnostic in cases.items():
+                with self.subTest(case=name):
+                    peer = root / f"peer_{name}.py"
+                    peer.write_text(f"""import sys
 sys.path.insert(0, {str(EXAMPLE)!r})
 import reference_peer as peer
 original = peer.respond
+
 def malformed(session, config, changed):
     response = original(session, config, changed)
     if session.kind == "STEP" and session.index == 2:
         rows = response.splitlines(keepends=True)
-        rows[-1] = b"MOVE\\tv2\\t10000\\t0\\t90\\n"
+        case = {name!r}
+        if case == "overspeed":
+            rows[-1] = b"MOVE\\tv2\\t10000\\t0\\t90\\n"
+        elif case == "wrong_tick":
+            header = rows[0].split(b"\\t")
+            header[2] = str(session.tick + 1).encode()
+            rows[0] = b"\\t".join(header)
+        else:
+            rows[-1] = rows[-1].replace(b"MOVE\\tv2\\t", b"MOVE\\tv1\\t", 1)
         response = b"".join(rows)
     return response
+
 peer.respond = malformed
+# Make the simulator validate the malformed reply.
+peer.WireSession.validate_response = lambda *args: None
 raise SystemExit(peer.main())
 """)
-            run = root / "motion"
-            with self.assertRaisesRegex(ValueError, "exited"):
-                launch("MotionOnlyPeriodic", 0, run, peer_script=peer)
-            self.assertIn("Invalid external segment velocity", (run / "simulator.stderr").read_text())
-            output = root / "mobility.csv"
-            subprocess.run(["opp_scavetool", "export", "-F", "CSV-R", "-f",
-                            'name =~ "mobilityUpdates:vector"', "-o", str(output),
-                            *map(str, run.glob("*.vec"))], check=True, capture_output=True, timeout=20)
-            with output.open(newline="") as stream:
-                vectors = [row for row in csv.DictReader(stream) if row["type"] == "vector"]
-            self.assertEqual(len(vectors), 2)
-            for row in vectors:
-                times = list(map(float, row["vectime"].split()))
-                self.assertEqual([tick for tick in times if tick > 0], [1])
+                    run = root / name
+                    with self.assertRaisesRegex(ValueError, "exited"):
+                        launch("MotionOnlyPeriodic", 0, run, peer_script=peer)
+                    self.assertIn(diagnostic, (run / "simulator.stderr").read_text())
+                    output = run / "mobility.csv"
+                    subprocess.run(["opp_scavetool", "export", "-F", "CSV-R", "-f",
+                                    'name =~ "mobilityUpdates:vector"', "-o", str(output),
+                                    *map(str, run.glob("*.vec"))], check=True, capture_output=True, timeout=20)
+                    with output.open(newline="") as stream:
+                        vectors = [row for row in csv.DictReader(stream) if row["type"] == "vector"]
+                    self.assertEqual(len(vectors), 2)
+                    for row in vectors:
+                        times = list(map(float, row["vectime"].split()))
+                        self.assertEqual([tick for tick in times if tick > 0], [1])
 
     def test_operational_record_replay(self):
         with TemporaryDirectory() as temp:
