@@ -29,4 +29,4 @@ frames 6–9. The ship recovers after frame 9 at exactly 2,925 free slots
 per frame. Both configurations passed in debug mode with seed set 0 over
 620 simulated seconds each.
 
-[Class B SO reports](M13716AisClassBSoReporting.test) · [Congestion and cadence](M13716AisClassBSoCongestion.test) · [Exact congestion thresholds](M13716AisClassBSoCongestionThreshold.test)
+[Class B SO reports](M13716AisClassBSoReporting.test) · [Congestion and cadence](M13716AisClassBSoCongestion.test) · [Exact congestion thresholds](M13716AisClassBSoCongestionThreshold.test) · [Over-the-air reservation migration](autonomous-reservation-migration.md)

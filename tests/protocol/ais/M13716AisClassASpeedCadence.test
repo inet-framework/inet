@@ -27,10 +27,17 @@ class CadenceObserver : public inet::aistest::ObservationProbe
         const bool speedDecrease = par("speedDecrease").boolValue();
         const bool unavailableSpeed = par("unavailableSpeed").boolValue();
         auto reports = select("ship", true, 1, speedDecrease ? 3 : 1);
-        if (speedDecrease)
+        if (speedDecrease) {
             reports.erase(reports.begin(), std::find_if(reports.begin(), reports.end(), [](const auto& event) {
                 return event.report->getMessageId() == 1;
             }));
+            reports.erase(std::remove_if(reports.begin(), reports.end(), [](const auto& event) {
+                if (event.time < SimTime(320) || event.report->getMessageId() != 1)
+                    return false;
+                const auto report = CHK(dynamicPtrCast<const ais::AisClassAPositionReport>(event.report));
+                return (report->getCommunicationState() & 0x1FFFF) == 0;
+            }), reports.end());
+        }
         ASSERT(reports.size() >= 4);
         int held = 0;
         int slowed = 0;
@@ -38,8 +45,9 @@ class CadenceObserver : public inet::aistest::ObservationProbe
             const auto spacing = (reports[i].time - reports[i - 1].time).dbl();
             if (!speedDecrease)
                 ASSERT(reports[i].frequency != reports[i - 1].frequency);
-            if (speedDecrease && reports[i - 1].time >= SimTime(330)) {
-                if (spacing < 9.5 || spacing > 11.2)
+            if (speedDecrease && reports[i - 1].time >= SimTime(400)) {
+                // Neighboring selection intervals can shift both ends of a report gap.
+                if (std::abs(spacing - 10) > 2.01)
                     throw cRuntimeError("Expected 10 s cadence, got %.6g s at %s", spacing, reports[i].time.str().c_str());
                 ++slowed;
             }
@@ -118,7 +126,7 @@ network SpeedCadenceNetwork
 %inifile: omnetpp.ini
 [General]
 network = SpeedCadenceNetwork
-sim-time-limit = ${duration=175s,175s,175s,175s,370s,175s}
+sim-time-limit = ${duration=175s,175s,175s,175s,450s,175s}
 seed-set = 1
 cmdenv-event-banners = false
 unused-entry-check = off
@@ -146,7 +154,7 @@ unused-entry-check = off
     <set x="0" y="0" speed="13" angle="180"/>
     <forward t="140"/>
     <set speed="4"/>
-    <forward t="300"/>
+    <forward t="320"/>
 </movement>
 
 %contains: stdout

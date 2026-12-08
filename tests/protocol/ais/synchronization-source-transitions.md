@@ -71,6 +71,9 @@ qualified and through the three-minute hold after qualification lapses.
 The assertions allow slot-selection jitter and distinguish this cadence
 from the ordinary nominal 10 s spacing. Runs 10, 11 and 13 check the
 80–100 s and 260–285 s fast windows and the 306–344 s ordinary window.
+The ordinary-cadence check excludes zero-timeout, zero-offset releases of
+obsolete reservations and allows the selection interval around each nominal
+slot during the migration.
 
 ```mermaid
 sequenceDiagram

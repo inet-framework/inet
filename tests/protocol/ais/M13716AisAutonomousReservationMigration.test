@@ -1,0 +1,286 @@
+%description:
+Verify a sustained autonomous cadence change over the AIS radio. A receiving
+station decodes retained SOTDMA slots, newly announced ITDMA keep slots and
+explicit release of obsolete reservations.
+
+%extraargs: -r 0..3
+
+%includes:
+#include <map>
+#include <set>
+
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class MigrationObserver : public inet::aistest::ObservationProbe
+{
+    using Slot = std::pair<int, int64_t>;
+
+    struct Report {
+        bool itdma;
+        uint32_t state;
+    };
+
+    std::vector<std::pair<simtime_t, bool>> congestionChanges;
+    simsignal_t congestionSignal;
+
+    using ObservationProbe::receiveSignal;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        congestionSignal = registerSignal("congestionStateChanged");
+        getParentModule()->getSubmodule("ship")->getSubmodule("mac")->subscribe(congestionSignal, this);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, bool congested, cObject *) override
+    {
+        ASSERT(signal == congestionSignal);
+        congestionChanges.emplace_back(simTime(), congested);
+    }
+
+    static int64_t absoluteSlot(simtime_t time)
+    {
+        return std::llround(time.dbl() / aisBitTime(AIS_BITS_PER_SLOT).dbl());
+    }
+
+    void verify() const override
+    {
+        const auto congestionCase = getParentModule()->par("congestionCase").boolValue();
+        if (congestionCase) {
+            ASSERT(congestionChanges.size() == 2 && congestionChanges.front().second && !congestionChanges.back().second);
+            ASSERT(!select("ship", false, 20, 20).empty());
+        }
+        else
+            ASSERT(congestionChanges.empty());
+        const double cadence = par("cadence").doubleValue();
+        const bool lowRate = cadence > 30;
+        const auto transition = congestionCase ? congestionChanges.front().first : SimTime(320);
+        const auto nextChange = congestionCase ? congestionChanges.back().first : simTime();
+        std::map<Slot, Report> reports;
+        std::set<Slot> priorReservations;
+        std::vector<simtime_t> stableReports;
+        int before = 0;
+        int after = 0;
+        for (const auto& event : observations) {
+            if (event.transmit || event.station != "observerStation" || event.report->getMmsi() != 244001001u)
+                continue;
+            uint32_t state;
+            bool itdma;
+            if (auto report = dynamicPtrCast<const AisClassAPositionReport>(event.report)) {
+                ASSERT(report->getMessageId() != 2);
+                state = report->getCommunicationState();
+                itdma = report->getMessageId() == 3;
+            }
+            else if (auto report = dynamicPtrCast<const AisClassBPositionReport>(event.report)) {
+                ASSERT(!report->getCarrierSense() && !report->getAssigned());
+                state = report->getCommunicationState();
+                itdma = report->getItdma();
+            }
+            else
+                continue;
+            // Both stations use direct UTC. Propagation at the fixture's distance
+            // is much shorter than a slot, so use the nearest slot to RF start.
+            const auto time = event.frameStart;
+            const auto slot = absoluteSlot(time);
+            ASSERT(reports.emplace(Slot(event.frequency, slot), Report{itdma, state}).second);
+            if (time >= transition && time < nextChange)
+                ++after;
+            else if (time >= transition - SimTime(60) && time < transition && !itdma) {
+                ++before;
+                const unsigned timeout = (state >> 14) & 7;
+                for (unsigned frame = 1; frame <= timeout && frame <= 3; ++frame) {
+                    const auto priorSlot = slot + frame * AIS_SLOTS_PER_FRAME;
+                    if (priorSlot >= absoluteSlot(transition))
+                        priorReservations.emplace(event.frequency, priorSlot);
+                }
+                if (timeout == 0 && (state & 0x3FFF) != 0) {
+                    const auto priorSlot = slot + (state & 0x3FFF);
+                    if (priorSlot >= absoluteSlot(transition))
+                        priorReservations.emplace(event.frequency, priorSlot);
+                }
+            }
+            if (time > transition + SimTime(lowRate ? 60 : 120) && time < nextChange) {
+                if (lowRate)
+                    ASSERT(itdma && (state & 1) == 0);
+                stableReports.push_back(time);
+            }
+            if (time >= transition - SimTime(20) && time < transition + SimTime(80))
+                EV_INFO << "Migration position frequency=" << event.frequency << " slot=" << slot
+                        << " ITDMA=" << itdma << " state=" << state << "\n";
+        }
+        ASSERT(before >= (congestionCase ? 3 : 8) && after >= (lowRate ? 2 : 5) && !priorReservations.empty());
+
+        bool retained = false;
+        bool released = false;
+        bool announced = false;
+        bool repeated = false;
+        for (const auto& [key, report] : reports) {
+            const auto [frequency, slot] = key;
+            if (slot < absoluteSlot(transition) || slot >= absoluteSlot(nextChange))
+                continue;
+            if (report.itdma && (report.state & 1) != 0) {
+                const auto code = (report.state >> 1) & 7;
+                const auto increment = ((report.state >> 4) & 0x1FFF) + (code >= 5 ? 8192 : 0);
+                const Slot target(frequency, slot + increment);
+                if (increment != 0 && !priorReservations.count(target) && reports.count(target)) {
+                    EV_INFO << "New slot " << target.second << " announced from " << slot
+                            << " on " << frequency << "\n";
+                    announced = true;
+                    repeated |= reports.count(Slot(frequency, target.second + AIS_SLOTS_PER_FRAME)) != 0;
+                }
+            }
+            if (priorReservations.count(key)) {
+                if (!report.itdma && (report.state & 0x1FFFF) == 0 &&
+                    !reports.count(Slot(frequency, slot + AIS_SLOTS_PER_FRAME))) {
+                    EV_INFO << "Released slot " << slot << " on " << frequency << "\n";
+                    released = true;
+                }
+                else if (report.itdma ? (report.state & 1) != 0 : ((report.state >> 14) & 7) != 0) {
+                    EV_INFO << "Retained slot " << slot << " on " << frequency << "\n";
+                    retained = true;
+                }
+            }
+        }
+        if (!released || (lowRate ? announced : !retained || !announced))
+            throw cRuntimeError("Autonomous migration retained=%d released=%d announced=%d",
+                retained, released, announced);
+        ASSERT(lowRate || repeated);
+        ASSERT(stableReports.size() >= (lowRate ? 2 : 3));
+        for (size_t i = 1; i < stableReports.size(); ++i)
+            ASSERT(std::abs((stableReports[i] - stableReports[i - 1]).dbl() - cadence) < cadence / 5);
+    }
+};
+
+Define_Module(MigrationObserver);
+
+%activity:
+EV << "Migration observer compiled\n";
+
+%file: test.ned
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.scenario.ScenarioManager;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple MigrationObserver
+{
+    parameters:
+        double cadence @unit(s);
+}
+
+module ObserverStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        reporting: AisReporting {
+            mmsi = 250000009;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AutonomousReservationMigration
+{
+    parameters:
+        bool congestionCase;
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation if congestionCase {
+            mmsi = 1234500;
+            mobility.initFromDisplayString = false;
+            mobility.initialX = 0m;
+            mobility.initialY = 0m;
+            mobility.initialZ = 0m;
+            mac.shoreReservations = xml("<reservations><block channel='A' slot='0' count='3' increment='5' lifetime='1'/><block channel='B' slot='0' count='3' increment='5' lifetime='1'/></reservations>");
+        }
+        scenarioManager: ScenarioManager if congestionCase {
+            script = xml("<scenario><shutdown t='300s' module='shore'/></scenario>");
+        }
+        ship: AisVessel { mmsi = 244001001; }
+        observerStation: ObserverStation;
+        observer: MigrationObserver;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AutonomousReservationMigration
+sim-time-limit = ${variant=0..3} == 3 ? 840s : ${variant} == 2 ? 750s : 500s
+seed-set = ${variant} == 2 ? 0 : 1
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+*.observer.cmdenv-log-level = info
+**.cmdenv-log-level = warn
+*.congestionCase = ${variant} == 2
+*.observer.cadence = ${cadence=10s,15s,30s,180s ! variant}
+*.ship.profile = "${profile=classA,classBSo,classBSo,classBSo ! variant}"
+*.ship.reporting.navigationStatus = 0
+*.ship.mobility.typename = "TurtleMobility"
+*.ship.mobility.constraintAreaMinX = -10000m
+*.ship.mobility.constraintAreaMaxX = 10000m
+*.ship.mobility.constraintAreaMinY = -10000m
+*.ship.mobility.constraintAreaMaxY = 10000m
+*.ship.mobility.constraintAreaMinZ = 0m
+*.ship.mobility.constraintAreaMaxZ = 0m
+*.ship.mobility.turtleScript = xmldoc("${script=class-a.xml,class-b-so.xml,congestion.xml,low-rate.xml ! variant}")
+*.observerStation.mobility.initFromDisplayString = false
+*.observerStation.mobility.initialX = 0m
+*.observerStation.mobility.initialY = 1200m
+*.observerStation.mobility.initialZ = 0m
+
+%file: class-a.xml
+<movement>
+    <set x="0" y="0" speed="13" angle="180"/>
+    <forward t="140"/>
+    <set speed="4"/>
+    <forward t="400"/>
+</movement>
+
+%file: class-b-so.xml
+<movement>
+    <set x="0" y="0" speed="13" angle="180"/>
+    <forward t="140"/>
+    <set speed="8"/>
+    <forward t="400"/>
+</movement>
+
+%file: congestion.xml
+<movement>
+    <set x="1200" y="0" speed="8" angle="0"/>
+    <forward t="760"/>
+</movement>
+
+%file: low-rate.xml
+<movement>
+    <set x="0" y="0" speed="13" angle="180"/>
+    <forward t="140"/>
+    <set speed="0.5"/>
+    <forward t="720"/>
+</movement>
+
+%contains: stdout
+AIS protocol observations passed

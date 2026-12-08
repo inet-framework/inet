@@ -16,7 +16,9 @@ shore allocations that a distant receiver can treat as free.
 The [slot release case](M13716AisSlotRelease.test) fills the next selection
 window with recurring SOTDMA reservations announced by a scripted peer.
 The peer releases one slot in the following frame. The receiving vessel
-transmits in that slot while the other reservations still apply.
+transmits in that slot while the other reservations still apply. The
+second run first includes an ITDMA keep announcement from the same
+peer. The SOTDMA release also clears the kept recurrence in that run.
 
 The [overlapping release case](M13716AisOverlappingSlotRelease.test) adds a
 second owner to that slot. When one peer releases its reservation,

@@ -95,13 +95,19 @@ class Observer : public inet::aistest::ObservationProbe
         ASSERT(checked > 0);
     }
 
-    void verifyCadence(simtime_t start, simtime_t end, simtime_t minimum, simtime_t maximum) const
+    void verifyCadence(simtime_t start, simtime_t end, simtime_t minimum, simtime_t maximum,
+                       bool skipRetirements = false) const
     {
         simtime_t previous = SIMTIME_ZERO;
         unsigned checked = 0;
         for (const auto& event : select("ship", true, 1, 3)) {
             if (event.time <= start || event.time >= end)
                 continue;
+            if (skipRetirements && event.report->getMessageId() == 1) {
+                const auto report = CHK(dynamicPtrCast<const AisClassAPositionReport>(event.report));
+                if ((report->getCommunicationState() & 0x1FFFF) == 0)
+                    continue;
+            }
             if (previous != SIMTIME_ZERO) {
                 const auto spacing = event.time - previous;
                 EV_INFO << "Position report spacing at " << event.time << " is " << spacing << " s\n";
@@ -216,7 +222,7 @@ class Observer : public inet::aistest::ObservationProbe
             else {
                 verifyCadence(SimTime(80), SimTime(100), SimTime(1.85), SimTime(2.3));
                 verifyCadence(SimTime(260), SimTime(285), SimTime(1.85), SimTime(2.3));
-                verifyCadence(SimTime(306), SimTime(344), SimTime(9), SimTime(11.1));
+                verifyCadence(SimTime(306), SimTime(344), SimTime(8), SimTime(12), true);
             }
         }
         else if (variant == 14) {

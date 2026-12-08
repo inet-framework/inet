@@ -30,15 +30,15 @@ void AisSlotMap::addAllocation(const Key& key, const Allocation& allocation)
     auto& allocations = slots[key];
     if (std::none_of(allocations.begin(), allocations.end(), [&](const auto& entry) {
             return entry.mmsi == allocation.mmsi && entry.shore == allocation.shore &&
-                entry.recurringSotdma == allocation.recurringSotdma;
+                entry.recurring == allocation.recurring;
         }))
         allocations.push_back(allocation);
 }
 
-void AisSlotMap::reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore)
+void AisSlotMap::reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore, bool recurring)
 {
     for (int i = 0; i < count; ++i)
-        addAllocation({frequency, first + i}, {mmsi, shore});
+        addAllocation({frequency, first + i}, {mmsi, shore, recurring});
 }
 
 void AisSlotMap::updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi, unsigned timeout, unsigned submessage)
@@ -50,7 +50,7 @@ void AisSlotMap::updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi,
         else if (const auto entry = slots.find(key); entry != slots.end()) {
             auto& allocations = entry->second;
             const auto allocation = std::find_if(allocations.begin(), allocations.end(), [&](const auto& candidate) {
-                return candidate.mmsi == mmsi && candidate.recurringSotdma;
+                return candidate.mmsi == mmsi && candidate.recurring;
             });
             if (allocation != allocations.end())
                 allocations.erase(allocation);

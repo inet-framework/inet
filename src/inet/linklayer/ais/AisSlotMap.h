@@ -17,7 +17,7 @@ class AisSlotMap
     struct Allocation {
         uint32_t mmsi;
         bool shore;
-        bool recurringSotdma = false;
+        bool recurring = false;
     };
 
     using Allocations = std::vector<Allocation>;
@@ -31,7 +31,7 @@ class AisSlotMap
   public:
     const Allocations *find(int frequency, int64_t slot) const;
     bool hasShoreReservation(int frequency, int64_t first, int count) const;
-    void reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore);
+    void reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore, bool recurring = false);
     void updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi, unsigned timeout, unsigned submessage);
     void expireBefore(int64_t slot);
     void shift(int64_t offset);

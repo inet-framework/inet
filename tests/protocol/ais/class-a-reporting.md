@@ -61,10 +61,10 @@ hold. The spacing returns to approximately 10 s after the hold. The
 network-entry report in that run starts after the listen window closes.
 Its encoded longitude matches the moving vessel's position at transmission
 and differs from the position at the end of the listen window. The six
-runs use seed set 1. The slowdown run stops at 370 s and the other runs
+runs use seed set 1. The slowdown run stops at 450 s and the other runs
 stop at 175 s.
 
-[Speed cadence and entry sampling](M13716AisClassASpeedCadence.test)
+[Speed cadence and entry sampling](M13716AisClassASpeedCadence.test) · [Over-the-air reservation migration](autonomous-reservation-migration.md)
 
 ## Course changes and anchor drag
 

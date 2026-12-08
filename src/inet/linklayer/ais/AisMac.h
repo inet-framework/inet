@@ -81,11 +81,31 @@ class INET_API AisMac : public OperationalBase, public cListener
         W power;
     };
 
+    struct PositionAllocation {
+        int countdown;
+        int64_t nominal;
+        bool migrated = false;
+    };
+
+    struct MigrationSlot {
+        int64_t nominal = -1;
+        int64_t slot = -1;
+    };
+
+    struct PositionMigration {
+        int64_t increment;
+        std::array<int64_t, 2> start;
+        std::array<MigrationSlot, 2> next;
+    };
+
     struct ReportPlan {
         Ptr<const AisMessage> command;
         simtime_t due;
         simtime_t offset;
+        simtime_t positionDue;
         int64_t retiring = -1;
+        int64_t positionSlot = -1;
+        int64_t positionNominal = -1;
         int channel = 0;
         int message = 0;
         int part = 0;
@@ -139,8 +159,12 @@ class INET_API AisMac : public OperationalBase, public cListener
     std::map<uint32_t, int64_t> reusedUntil;
     std::array<int, 2> frequencies{161975000, 162025000};
     std::array<int64_t, 2> announcedSlots{-1, -1};
-    std::array<std::map<int64_t, int>, 2> ownSlots;
+    std::array<std::map<int64_t, PositionAllocation>, 2> ownSlots;
     std::array<std::set<int64_t>, 2> retiringSlots;
+    std::optional<PositionMigration> positionMigration;
+    bool positionMigrationRequested = false;
+    bool useMigratedReservations = false;
+    bool drainingPositionReservations = false;
     std::array<std::deque<PowerSample>, 2> noiseSamples;
     std::deque<std::pair<simtime_t, double>> phaseSamples;
     std::deque<std::pair<simtime_t, double>> headingSamples;
@@ -172,10 +196,12 @@ class INET_API AisMac : public OperationalBase, public cListener
     simtime_t lastPhaseSource;
     simtime_t assignedInterval;
     simtime_t positionInterval;
+    simtime_t classBSoNominalInterval;
     simtime_t anchorDraggingSince;
     simtime_t congestionChangedAt;
     int64_t lastOwnSlot = -10;
     int64_t pendingSlot = -1;
+    int64_t pendingNominalSlot = -1;
     int64_t announcedStaticSlot = -1;
     int64_t lastCongestionFrame = -1;
     AisRatdmaState ratdma;
@@ -199,6 +225,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool lowPower = false;
     bool directUtc = true;
     bool changingCourse = false;
+    bool positionCourseRate = false;
     bool congested = false;
     bool assigned = false;
     bool partBPending = false;
@@ -268,12 +295,16 @@ class INET_API AisMac : public OperationalBase, public cListener
     void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
     void clearSynchronizationSource();
     void updateTiming();
+    void clearPositionMigration();
+    MigrationSlot selectMigrationSlot(int channel, int64_t nominal, int64_t increment, int64_t first);
+    std::optional<PositionMigration> preparePositionMigration(bool& itdma, uint32_t& state);
+    void commitPositionMigration(PositionMigration migration, bool itdma);
     int getReceivedStationCount() const;
-    simtime_t getReportingInterval(bool assignmentExpired = false);
+    simtime_t getReportingInterval(bool assignmentExpired = false, simtime_t *unturnedClassBSoInterval = nullptr);
     int64_t getFixedShoreSlot(int message, int channel, simtime_t now, simtime_t due) const;
     void updateCongestion(int64_t slot);
     int64_t selectSlot(SelectionPurpose purpose, int channel, int64_t first, int64_t last, int span,
-                       std::vector<int64_t> *candidateSlots = nullptr);
+                       std::vector<int64_t> *candidateSlots = nullptr, bool protectOwn = false);
     struct Candidate {
         int64_t slot;
         int priority = -1;
@@ -285,6 +316,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void commitReuse(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers);
     bool isFree(int channel, int64_t slot, int span) const;
     uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
+    uint32_t encodeSotdmaState(int64_t slot, int countdown) const;
     Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;
     void loadCommands();
     int getCommandChannel(const Command& command) const;
