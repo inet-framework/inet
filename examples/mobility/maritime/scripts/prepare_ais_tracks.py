@@ -5,6 +5,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import re
@@ -190,6 +191,96 @@ def write_tracks(directory, tracks, start, end):
     (directory / "ais.ini").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def convert_research(args):
+    if args.map is not None or not args.start or not args.end:
+        raise ValueError("research mode requires --from and --to and rejects --map")
+    start, end = parse_timestamp(args.start), parse_timestamp(args.end)
+    if start >= end or elapsed_microseconds(start, end) > MAX_DURATION_SECONDS * MICROSECONDS_PER_SECOND:
+        raise ValueError("invalid research window")
+    for value in (args.max_speed_mps, args.max_gap_seconds):
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("speed and gap limits must be finite and positive")
+    bounds = args.bounds or [-180, -90, 180, 90]
+    west, south, east, north = bounds
+    if not all(math.isfinite(x) for x in bounds) or not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise ValueError("invalid WGS84 bounds")
+    output = args.output_dir.resolve()
+    if not output.parent.is_dir() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+        raise ValueError("--output-dir must be new or empty with an existing parent")
+    groups = defaultdict(list)
+    rejected_rows = 0
+    with args.input.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        if not reader.fieldnames or not REQUIRED_COLUMNS.issubset(reader.fieldnames) or len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError("invalid CSV header")
+        for row in reader:
+            try:
+                mmsi = row["mmsi"] or ""
+                if not MMSI.fullmatch(mmsi) or mmsi == "000000000":
+                    raise ValueError("invalid MMSI")
+                stamp = parse_timestamp(row["timestamp"] or "")
+                lat, lon = float(row["latitude"]), float(row["longitude"])
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError("invalid coordinates")
+            except (ValueError, TypeError):
+                rejected_rows += 1
+                continue
+            groups[mmsi].append(Waypoint(stamp, lat, lon))
+
+    rejected = {key: 0 for key in ("conflicting_duplicate", "incomplete_coverage", "bounds", "gap", "speed")}
+    accepted = []
+    for mmsi, points in sorted(groups.items()):
+        by_time = defaultdict(list)
+        for point in points:
+            by_time[point.timestamp].append(point)
+        times = sorted(by_time)
+        before = [t for t in times if t <= start]
+        after = [t for t in times if t >= end]
+        selected = ([before[-1]] if before else []) + [t for t in times if start < t < end] + ([after[0]] if after else [])
+        selected = sorted(set(selected))
+        if any(len({(p.latitude, p.longitude) for p in by_time[t]}) > 1 for t in selected):
+            rejected["conflicting_duplicate"] += 1
+            continue
+        if not before or not after:
+            rejected["incomplete_coverage"] += 1
+            continue
+        waypoints = [by_time[t][0] for t in selected]
+        if any(not (west <= p.longitude <= east and south <= p.latitude <= north) for p in waypoints):
+            rejected["bounds"] += 1
+            continue
+        gaps = [elapsed_microseconds(a.timestamp, b.timestamp) / MICROSECONDS_PER_SECOND for a, b in zip(waypoints, waypoints[1:])]
+        if any(gap > args.max_gap_seconds for gap in gaps):
+            rejected["gap"] += 1
+            continue
+        if any(great_circle_distance(a, b) / gap > args.max_speed_mps for a, b, gap in zip(waypoints, waypoints[1:], gaps)):
+            rejected["speed"] += 1
+            continue
+        accepted.append((mmsi, waypoints))
+    if not accepted:
+        raise ValueError("no trajectory accepted")
+    with TemporaryDirectory(prefix=".ais-tracks-", dir=output.parent) as temp:
+        staging = Path(temp) / output.name
+        tracks_dir = staging / "tracks"
+        tracks_dir.mkdir(parents=True)
+        entries = []
+        for mmsi, points in accepted:
+            path = tracks_dir / f"{mmsi}.csv"
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream, lineterminator="\n")
+                writer.writerow(("latitude", "longitude", "altitude", "time"))
+                for point in points:
+                    writer.writerow((point.latitude, point.longitude, 0, elapsed_seconds(points[0].timestamp, point.timestamp)))
+            entries.append(dict(mmsi=mmsi, path=f"tracks/{mmsi}.csv",
+                                first_observation_utc=points[0].timestamp.isoformat().replace("+00:00", "Z"),
+                                start_offset_us=elapsed_microseconds(start, points[0].timestamp),
+                                waypoint_count=len(points), sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        manifest = dict(schema_version=1, origin_utc=args.start, end_utc=args.end,
+                        source=dict(basename=args.input.name, sha256=hashlib.sha256(args.input.read_bytes()).hexdigest()),
+                        rejected_rows=rejected_rows, rejected_tracks=rejected, tracks=entries)
+        (staging / "tracks-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        staging.replace(output)
+
+
 def convert(args):
     start = parse_timestamp(args.start) if args.start is not None else None
     end = parse_timestamp(args.end) if args.end is not None else None
@@ -228,7 +319,9 @@ def convert(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="canonical AIS CSV")
-    parser.add_argument("--map", type=Path, required=True, help="map metadata JSON")
+    parser.add_argument("--mode", choices=("legacy", "research"), default="legacy")
+    parser.add_argument("--map", type=Path, help="map metadata JSON")
+    parser.add_argument("--bounds", type=float, nargs=4)
     parser.add_argument("--from", dest="start", help="inclusive earliest UTC timestamp")
     parser.add_argument("--to", dest="end", help="inclusive latest UTC timestamp")
     parser.add_argument("--max-speed-mps", type=float, default=25.0)
@@ -236,7 +329,12 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        convert(args)
+        if args.mode == "research":
+            convert_research(args)
+        else:
+            if args.map is None or args.bounds is not None:
+                raise ValueError("legacy mode requires --map and rejects --bounds")
+            convert(args)
     except (OSError, ValueError, csv.Error) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     return 0
