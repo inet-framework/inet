@@ -657,6 +657,12 @@ class INET_API TcpConnection : public SimpleModule
      */
     virtual uint32_t calculateEffectiveMss();
 
+    /**
+     * The data of a full-sized segment that leaves now: the effective MSS, less the SACK
+     * option while out-of-order data stays (as Linux tcp_current_mss()).
+     */
+    virtual uint32_t calculateCurrentMss() const;
+
     /** mss = -1: snd_mss and the announced MSS take the MSS of the address family of the peer, 1460 for IPv4 and 1440 for IPv6 */
     virtual void resolveAddressFamilyMss();
 

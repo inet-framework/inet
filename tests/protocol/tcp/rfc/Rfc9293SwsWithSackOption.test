@@ -1,0 +1,98 @@
+%description:
+
+RFC 9293 section 3.8.6.2.1 -- the sender SWS avoidance does not hold a full-sized segment that carries
+a SACK option.
+
+RFC 9293 section 3.8.6.2.1: "Send data: (1) if a maximum-sized segment can be sent, i.e., if:
+min(D,U) >= Eff.snd.MSS", and section 3.7.1 takes the TCP options off Eff.snd.MSS. While a host holds
+out-of-order data, its data segments carry a SACK option and less data. An INET sender compared the
+usable window with the size of a segment without the SACK option, so it held a full-sized segment when
+the window had room for it, but not for the bytes of the option (BD-90 of the defect list).
+Linux tcp_current_mss() takes the SACK blocks off.
+
+Host B, with an advertised window of 2966 bytes, reads nothing. It sends 3000 bytes at 0.15 s, and the
+relay removes their first segment until 1 s, so host A holds out-of-order data, and each of its data
+segments has a SACK option of one block, 12 bytes with the padding, and 988 bytes of data (mss 1000,
+no timestamps). Host A sends 1976 bytes, two segments, at 0.2 s, and 3000 bytes at 0.5 s, over a link
+with a round trip of 20 ms.
+
+Observation: at 0.5 s the window has room for 990 bytes, a segment of 988 bytes, so the third segment
+leaves at once, and not by the override timeout. The peer reads nothing, so the rest of the data
+stays in the send queue.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9293SwsWithSackOption")
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+            app.socket().setAutoRead(false);
+            app.socket().bind(1000);
+            app.socket().listen();
+        }))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.sequenceNo == {isnB} + 1 && ipv4.totalLengthField > 100B").drop().within(1.0)
+                       .describe("the first data segment of host B, until 1 s"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isnA", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isnB", "tcp.sequenceNo")
+                  .describe("the SYN-ACK of host B")
+                  .within(0.5))
+        .act(action().at(0.15).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(0), 3000); }))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isnA} + 1 + 1976")
+                  .first()
+                  .assertPacket("tcp.window == 990")
+                  .describe("the ACK of the two segments of host A, with a window of 990 bytes")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isnA} + 1 + 1976")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the third data segment, at the write of 0.5 s")
+                  .within(0.4));
+}
+
+%activity:
+EV << "Rfc9293SwsWithSackOption compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.host2.tcp.advertisedWindow = 2966
+*.linkDelay = 5ms
+*.host1.app[0].tSend = -1s
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1976; 0.5 3000"
+*.host2.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9293SwsWithSackOption: PASS

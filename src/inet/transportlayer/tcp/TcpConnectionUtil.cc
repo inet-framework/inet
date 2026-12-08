@@ -2077,7 +2077,7 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
         uint32_t resent = retransmitLostInRtoRecovery((uint32_t)effectiveWin);
         if (resent > 0) {
             effectiveWin -= resent;
-            if (effectiveWin < (int64_t)state->snd_effmss)
+            if (effectiveWin < (int64_t)calculateCurrentMss())
                 return true;
             buffered = sendQueue->getBytesAvailable(state->snd_nxt);
             if (buffered == 0)
@@ -2090,9 +2090,10 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
     // (rule (2)) or at least Fs = 1/2 of the largest window that the peer offered (rule
     // (3)); else it waits for a larger window, or for the override timeout (rule (4), the
     // persist timer, see TcpAlgorithmBase::sendData()). As BSD, the usable window is also
-    // limited by the congestion window, and a retransmission is never held.
+    // limited by the congestion window, and a retransmission is never held. The effective
+    // MSS counts the options of the segment, also the SACK option (section 3.7.1, BD-90).
     auto swsHold = [&] (int64_t usable, uint32_t queued) {
-        return !state->swsOverride && seqGE(state->snd_nxt, state->snd_max) && usable < state->snd_effmss
+        return !state->swsOverride && seqGE(state->snd_nxt, state->snd_max) && usable < calculateCurrentMss()
                && queued > usable && usable < state->max_window / 2;
     };
     if (swsHold(effectiveWin, buffered)) {
@@ -2966,6 +2967,27 @@ uint32_t TcpConnection::calculateEffectiveMss()
     // 10 bytes and 2 bytes of padding. The SACK option is not counted: its length
     // varies, and it is on few segments of a data sender.
     return state->snd_mss - (state->ts_enabled ? 10 + 2 : 0);
+}
+
+uint32_t TcpConnection::calculateCurrentMss() const
+{
+    // RFC 1122 section 4.2.2.6: the effective send MSS takes the size of the TCP header
+    // off, "larger if TCP options are to be sent". The SACK blocks are on each segment
+    // while out-of-order data stays (hasSacksToSend()), and writeHeaderOptions() then
+    // writes the timestamp option without padding and the SACK option behind it. A block
+    // that is not in sacks_array yet counts as one block.
+    if (!hasSacksToSend() || !receiveQueue->hasOutOfOrderData())
+        return state->snd_effmss;
+    int numBlocks = 0;
+    for (const auto& sack : state->sacks_array)
+        if (!sack.empty() && seqGreater(sack.getEnd(), state->rcv_nxt))
+            numBlocks++;
+    int usedLength = state->ts_enabled ? 10 : 0;
+    int maxBlocks = (TCP_OPTIONS_MAX_SIZE.get<B>() - usedLength - TCP_OPTION_HEAD_SIZE.get<B>()) / TCP_OPTION_SACK_ENTRY_SIZE.get<B>();
+    numBlocks = std::min(std::max(numBlocks, 1), maxBlocks);
+    int optionsLength = usedLength + TCP_OPTION_HEAD_SIZE.get<B>() + numBlocks * TCP_OPTION_SACK_ENTRY_SIZE.get<B>();
+    optionsLength = (optionsLength + 3) / 4 * 4; // the header ends on a 32-bit boundary
+    return state->snd_mss - optionsLength;
 }
 
 void TcpConnection::resolveAddressFamilyMss()
