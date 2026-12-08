@@ -15,6 +15,25 @@ The `-i images` argument adds the local chart directory to the image search path
 
 ## AIS playback
 
+For communication research, `prepare_ais_tracks.py --mode research` accepts
+the canonical MMSI, timestamp, latitude and longitude columns and a required
+common UTC window. It retains the fixes bracketing the window, rejects tracks
+that violate coverage, position, gap or speed checks, and writes GNSS waypoint
+CSV files with a versioned manifest. The manifest records the input and track
+SHA-256 digests, signed microsecond start offsets and rejected-row and
+rejected-track counts. The map argument is unnecessary in this mode. Optional
+ordered WGS84 bounds constrain the retained fixes. The AIS fleet example
+explains scenario generation and measurement windows. [Imported fleet](../../ais/imported-fleet.md)
+
+For a timestamped capture from one receiver, install pyais 3.3.1 and run
+`python3 scripts/nmea_to_ais_csv.py --input capture.csv --output positions.csv`.
+The input header is `timestamp,sentence` with UTC timestamps and one NMEA
+sentence per row. The output has `mmsi,timestamp,latitude,longitude` columns
+and is suitable for research-mode track preparation. The importer accepts
+single-sentence VDM position reports 1, 2, 3 and 18. It skips multipart
+sentences and own-ship VDO reports and prints counts of accepted and rejected
+rows. A malformed CSV or decreasing timestamp aborts publication.
+
 Generate a configuration from the supplied two-vessel fixture. The converter uses the Python standard library.
 
 ```sh
