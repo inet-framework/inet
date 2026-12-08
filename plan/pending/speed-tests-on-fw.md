@@ -7,7 +7,7 @@ No test sees a change that makes INET slower. INET has speed tests for this, but
 The runners of fw are machines of the project, so the rights for the counter can be set there.
 
 The aim: each night, the speed tests of `master` run on fw, and a commit that changes the number of instructions of a
-showcase by more than 10 % gives a failed run.
+showcase by more than 3 % gives a failed run.
 
 ## 2. Facts (2026-12-07)
 
@@ -49,9 +49,9 @@ The sysctl `kernel.perf_event_paranoid` of the host also has an effect. It was 1
 2 is enough for a user-space measurement. The container cannot change it, because `/proc/sys` is read-only there. So the
 line `echo 0 | sudo tee /proc/sys/kernel/perf_event_paranoid` of the old workflow has no use on fw.
 
-**Not known:** the container engine of fw, its seccomp profile and its sysctl, and whether fw is a virtual machine,
-which also needs a virtual performance monitoring unit. The machine name of a job log (`09bc9176e075`) looks like the
-name of a container.
+**fw (2026-12-08).** fw is a real machine with Ubuntu 26.04, 16 cores and 32 threads. Each job runs in a new rootless
+podman container, and the repository `omnetpp/fw-runner` holds its configuration. The sysctl was 4, and the containers
+had the default seccomp profile, so both refused the counter.
 
 ## 3. Design
 
@@ -73,7 +73,7 @@ name of a container.
 
 Not chosen:
 
-- A job in each group of the merge queue. It takes one of the 4 large runners in each landing, for a change that occurs
+- A job in each group of the merge queue. It takes one of the large runners in each landing, for a change that occurs
   seldom.
 - A comparison of two builds, the commit and its parent, without a stored baseline. It needs two builds, and it does not
   see a slow growth over many commits.
@@ -89,15 +89,20 @@ Not chosen:
   - b8a9dbb: a run has one entry, also after a new `sim_time_limit`, and KEEP does not change it.
   - 8cafd4f: the update builds the selected mode and uses the defaults of `inet.opp`. Before, it built profile and
     debug.
-- [ ] 3. The settings of fw, by its administrator: the sysctl, the seccomp profile of the large runners, and the check
-  with `perf stat -e instructions:u true` in a runner container.
+- [x] 3. The settings of fw: `setup.sh` of `omnetpp/fw-runner` sets `kernel.perf_event_paranoid` to 2, and it gives the
+  runners the default seccomp profile with `perf_event_open` permitted (e59b161). On fw since 2026-12-08. Checked with
+  `_scripts/github/check-instruction-counter.py` in a runner container.
 - [x] 4. The result file of `opp_run_speed_tests --result-file` has the measured and the stored numbers, so that the runs
   on fw can be compared (opp_repl 0fae3a4, on `main` and `github_ci`).
-- [ ] 5. The baseline, recorded in the CI image, and the mode in `inet.opp`. Check: two records in the image differ by
-  less than 1 %.
-- [ ] 6. The workflow, the badge in `README.md`, and the text of `doc/project/` that names the test workflows. Check: the
-  steps of the job in a fresh workspace of the CI image, with and without the right to use the counter.
-- [ ] 7. The first runs on fw. Compare its numbers with the stored ones. If all differences are small, decide about a
-  limit below 10 %.
+- [x] 5. The baseline, recorded in the CI image, and the mode in `inet.opp`. Landed on 2026-12-08 with #1613
+  (12ceb8b38a): 222 simulations, recorded at 966bec217b. Two records in the image differ by 0.008 % at most.
+- [x] 6. The workflow and the badge in `README.md`. Landed with #1613 (1c7815c23f). No text of `doc/project/` names the
+  test workflows one by one, so none changed. Checked with the steps of the job in the CI image: all tests pass, and a
+  container without the right to use the counter stops at the first step.
+- [x] 7. The first run on fw (2026-12-08, run 48040492846, by hand). The job took 95 s, and all 222 simulations passed.
+  The largest difference from the stored numbers was 0.20 %, and the median 0.02 %. So the limit is now 3 %
+  (`max_relative_error` in `inet.opp`). It is not smaller, because the commits between two records of the baseline, one
+  day apart, changed one simulation by 1.7 %. The update used a fixed limit of 10 %; opp_repl dbdfb41 gives it the limit
+  of the test.
 
 Step 6 lands only after step 3, because a nightly run without the rights fails each night.
