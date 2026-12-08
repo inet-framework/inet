@@ -96,7 +96,7 @@ and an :ned:`Ieee80211RadioMedium` module.
 Configuration keys for the UDP traffic, the radio, and the radio medium are defined
 in the ``General`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`.
 
-``wifiHost1`` sends 2000-byte UDP packets to ``wifiHost2`` every 0.5 seconds,
+``wifiHost1`` sends 2000-byte UDP packets to ``wifiHost2`` every 0.5 milliseconds,
 which corresponds to about 32 Mbps of application-level traffic. The hosts operate
 in 802.11g mode with 54 Mbps data rate. Here is the traffic configuration in
 :download:`omnetpp.ini <../omnetpp.ini>`:
