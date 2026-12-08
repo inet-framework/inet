@@ -13,3 +13,10 @@ The original VHF decoder rejects it at the 128-bit lower limit. The current
 decoder rejects bit corruption and truncation. It also rejects a correctly
 serialized Message 5 whose stuffing makes its frame exceed 512 bits,
 even though that frame fits within the extended Message 8 length.
+
+The [independent research vectors](payload-encoding.md#independent-research-vectors)
+add fresh typed-chunk encodes and decodes for DAC 367 and FI 42, both at
+the 56-bit minimum and with forty nonuniform application bytes. The
+latter spans two slots after framing. Every application byte and both
+logical lengths are checked against the Annex 7 Table 55 vectors. The
+focused debug payload test and the existing Binary8 test both passed.

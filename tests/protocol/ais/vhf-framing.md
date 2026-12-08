@@ -19,3 +19,18 @@ the sink. The sink delivers both reports on distinct bands, drops the
 overlapping same-band reports and delivers the second transmitter alone.
 
 [Framing vectors](M13716AisVhfFraming.test) · [Parallel reception](M13716AisParallelReception.test)
+
+The [independent vector generator](generate_reference_vectors.py) reuses the
+Python GMSK reference `frame()` for the M.1371-6 Annex 2 radio representation.
+It computes the reflected X.25 FCS, sends each byte least-significant bit
+first, inserts a zero after five ones, surrounds the data with flags and
+maps the bits to NRZI levels after the 24-bit alternating training bits.
+For logical Message 1 payload `041d6f3454000007fb6c2034121400000000000000`,
+RFC 1662 Appendix C's table gives FCS octets `8c e2` and receive residue
+`0xf0b8`. The output has 225 levels, with the exact literal below also
+compared in the debug test. The shared Message 5 vector has 424 logical
+bits and 480 framed bits. [Generator command and results](payload-encoding.md#independent-research-vectors) · [RFC 1662 Appendix C](https://www.rfc-editor.org/rfc/rfc1662.html#appendix-C)
+
+```text
+110011001100110011001100111111101001010110000101111100010110001010011001010101010101010111101010001111110100011101010110101100010110110101001101010101010101010101010101010101010101010101010101010101010100010110010111100000001
+```
