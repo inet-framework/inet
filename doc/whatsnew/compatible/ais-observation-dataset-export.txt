@@ -1,0 +1,3 @@
+AIS observation files can be exported as normalized datasets
+
+The AIS dataset exporter writes CSV tables for admissions, transmissions, receptions, deliveries, stations, cached arrivals, and tracking. It preserves simulation time in integer ticks and can include exact links between position deliveries and recorded transmissions.

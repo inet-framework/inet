@@ -6,11 +6,14 @@ its exact RF start and confirm a broadcast reaching two different receivers.
 
 %file: check.py
 
+import csv
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path.cwd().parents[3] / "showcases/ais/analysis"))
 from measurements import associate, read_run
+from export_dataset import export_dataset
 
 run = read_run("events.csv")
 tx, deliveries = associate(run)
@@ -24,6 +27,17 @@ assert all(received.longitude is not None and received.latitude is not None
            for received in deliveries.values())
 assert any(report.message not in {1, 2, 3, 18} and report.speed is None
            for report in run.records["DELIVERY"])
+
+with TemporaryDirectory() as output:
+    manifest = export_dataset("events.csv", Path(output), position_associations=True)
+    assert manifest["row_counts"]["transmissions.csv"] == len(tx)
+    assert manifest["row_counts"]["position_associations.csv"] == len(deliveries)
+    with (Path(output) / "position_associations.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        record = run.records["DELIVERY"][int(row["delivery_record_index"])]
+        key = (run.id, int(row["transmission_id"]), int(row["receiver_module_id"]))
+        assert deliveries[key] == record
 
 %file: test.ned
 

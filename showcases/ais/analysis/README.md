@@ -51,3 +51,31 @@ True-information freshness is the fraction of eligible source–receiver time
 at or below the threshold. Undefined age contributes to eligible time and
 never to fresh time. Mean and peak AoI use defined time; the peak includes
 the limiting age immediately before an update or the end of the window.
+
+## Export normalized CSV tables
+
+Run from the repository root.
+
+```sh
+python3 showcases/ais/analysis/export_dataset.py \
+    --input path/to/observations.csv --output-dir path/to/new-dataset \
+    --configuration Harbor --seed 0
+```
+
+The export writes one versioned manifest and seven CSV tables named
+`stations`, `admissions`, `transmissions`, `receptions`, `deliveries`,
+`arrivals`, and `tracking`. Each table records the run ID and the
+zero-based source record index within that category. Optional recording
+categories still receive a header when empty. Timestamp columns preserve
+integer tick values, and encoded AIS unavailable values retain their
+original integers. Empty CSV cells mean the source field was empty.
+The manifest records the tick scale, selector settings, SHA-256 of the
+original source bytes, and per-table counts. Keep the original file if
+the interleaving of record categories matters.
+
+Use `--position-associations` to add `position_associations.csv`. The
+exact join requires a unique admission for every recorded RF start and
+a matching reception for every position delivery. A delivery can be
+present in the raw export even when the experiment excluded its source.
+In that case strict export fails and raw export still preserves the
+delivery.
