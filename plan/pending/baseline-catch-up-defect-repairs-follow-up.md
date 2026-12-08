@@ -443,6 +443,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   the six commits; the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the statistical probe
   934 PASS and 8 expected SKIP, 0 unexpected; the TCP module tests 386 PASS, the stress tests among them; the TCP
   protocol tests 453 PASS and the 1 known FAIL; the packetdrill wrappers 303 PASS and the 3 expected FAIL.
+  **Gate B of the second set (2026-12-08, "I approve"):** the ten commits land in one pull request, after a rebase
+  onto master `2b4a9dae13` (plan files, and the limit of 3 % of the speed tests; the 222 speed tests pass in the image
+  of the CI). On the branch: BD-87 `b4f0dd6317`, BD-86 `81c3eecb2d`, BD-53 and BD-54 `d930dc6c4e`, the refactor
+  `f8c3ed0648`, BD-74 (b) `4de8f8e03e`, BD-74 (DupThresh) `808352b0fa`, BD-82 `d83a9c4de4`, BD-84 `d2d50ad82f`, BD-88
+  `e39fb46173`, BD-89 `7ff271c4ab`.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
