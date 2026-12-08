@@ -102,6 +102,7 @@ class INET_API ChannelOwnerRecorder : public VectorRecorder
 
   protected:
     std::set<std::string> networkNodeNames;
+    std::map<int, cModule *> moduleIdToContainingNode;
     cEnum *_enum = nullptr;
     cEvent *event = nullptr;
 
@@ -109,6 +110,8 @@ class INET_API ChannelOwnerRecorder : public VectorRecorder
     virtual void init(Context *ctx) override;
     virtual opp_string_map getStatisticAttributes() override;
 
+    // the same as the global function, but it remembers the result for each module
+    cModule *findContainingNode(const cModule *module);
     void collectNetworkNodes(cModule *module, std::set<cModule *>& visitedModules);
 
   public:

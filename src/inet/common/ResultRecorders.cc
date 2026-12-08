@@ -160,6 +160,16 @@ ChannelOwnerRecorder::~ChannelOwnerRecorder()
     }
 }
 
+cModule *ChannelOwnerRecorder::findContainingNode(const cModule *module)
+{
+    if (module == nullptr)
+        return nullptr;
+    auto it = moduleIdToContainingNode.find(module->getId());
+    if (it == moduleIdToContainingNode.end())
+        it = moduleIdToContainingNode.insert({module->getId(), inet::findContainingNode(module)}).first;
+    return it->second;
+}
+
 void ChannelOwnerRecorder::collectNetworkNodes(cModule *module, std::set<cModule *>& visitedModules)
 {
     visitedModules.insert(module);
