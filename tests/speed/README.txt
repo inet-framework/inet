@@ -18,6 +18,10 @@ system settings, the store, and the rules for repeatable measurements:
 
 https://github.com/omnetpp/opp_repl/blob/main/doc/speed_tests.md
 
+A test fails if the number of CPU instructions differs from the stored number by
+more than 3 % (max_relative_error in inet.opp). The update changes only the
+numbers that differ by more than this limit.
+
 Update the stored numbers with the following command:
 
 $ opp_update_speed_test_results
