@@ -1,6 +1,8 @@
 """Read version 1 AIS observations. Times are integer simulation ticks."""
 
+from bisect import bisect_left, bisect_right
 import csv
+from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
 import os
@@ -194,18 +196,54 @@ def associate(run):
     return enriched, matched
 
 
-def position_delivery_ratio(run, receiver, start, end, drain, source_stations):
-    """Return delivered and eligible counts after verifying the drain window.
-
-    The caller establishes the drain bound for its geometry and burst lengths.
-    """
+def _position_delivery_selection(run, start, end, drain, source_stations):
     if not run.start <= start < end <= run.end or drain < 0 or end + drain > run.end:
         raise ValueError('observation window does not cover the requested outcome drain')
     enriched, matched = associate(run)
     selected = [key for key, (tx, admission) in enriched.items()
                 if tx.station in source_stations and admission.message in POSITION_MESSAGES
                 and start <= tx.start < end]
+    return enriched, matched, selected
+
+
+def position_delivery_ratio(run, receiver, start, end, drain, source_stations):
+    """Return delivered and eligible counts after verifying the drain window.
+
+    The caller establishes the drain bound for its geometry and burst lengths.
+    """
+    _, matched, selected = _position_delivery_selection(run, start, end, drain, source_stations)
     return sum((*key, receiver) in matched for key in selected), len(selected)
+
+
+def position_report_overlap(run, receiver, start, end, drain, source_stations):
+    """Return counts of overlapping position reports and their deliveries.
+
+    Any recorded burst on the same physical frequency can overlap a selected
+    report. Reports are eligible by their RF start. Arrival intervals are half-open.
+    """
+    enriched, matched, selected = _position_delivery_selection(run, start, end, drain, source_stations)
+    if not run.record_arrivals:
+        raise ValueError('overlap analysis requires cached arrival observations')
+    arrivals = unique_index(run.records['ARRIVAL'],
+                            lambda a: (a.transmission, a.station), 'arrival interval')
+    intervals_by_band = defaultdict(list)
+    for tx, _ in enriched.values():
+        interval = _arrival_interval(arrivals, tx, receiver)
+        if interval[0] < interval[1]:
+            intervals_by_band[tx.frequency].append(interval)
+    boundaries = {frequency: (sorted(left for left, _ in intervals), sorted(right for _, right in intervals))
+                  for frequency, intervals in intervals_by_band.items()}
+    overlapping = delivered = 0
+    for key in selected:
+        tx, _ = enriched[key]
+        left, right = _arrival_interval(arrivals, tx, receiver)
+        if left < right:
+            starts, ends = boundaries[tx.frequency]
+            # The count includes the report itself.
+            if bisect_left(starts, right) - bisect_right(ends, left) > 1:
+                overlapping += 1
+                delivered += (*key, receiver) in matched
+    return overlapping, delivered
 
 
 def occupancy(intervals, start, end):
@@ -227,12 +265,12 @@ def arrival_occupancy(run, receiver, frequency, start, end):
         raise ValueError('arrival observations do not cover the requested window')
     arrivals = unique_index(run.records['ARRIVAL'],
                             lambda a: (a.transmission, a.station), 'arrival interval')
-    intervals = []
-    for tx in run.records['TX']:
-        if tx.frequency != frequency:
-            continue
-        arrival = arrivals.get((tx.id, receiver))
-        if arrival is None or arrival.frequency != frequency or arrival.start is None or arrival.end is None:
-            raise ValueError(f'missing cached arrival for TX {tx.id}, receiver {receiver}')
-        intervals.append((arrival.start, arrival.end))
+    intervals = [_arrival_interval(arrivals, tx, receiver) for tx in run.records['TX'] if tx.frequency == frequency]
     return occupancy(intervals, start, end)
+
+
+def _arrival_interval(arrivals, tx, receiver):
+    arrival = arrivals.get((tx.id, receiver))
+    if arrival is None or arrival.frequency != tx.frequency or arrival.start is None or arrival.end is None:
+        raise ValueError(f'missing cached arrival for TX {tx.id}, receiver {receiver}')
+    return arrival.start, arrival.end
