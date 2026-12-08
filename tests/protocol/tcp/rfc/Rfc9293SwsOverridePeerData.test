@@ -66,6 +66,7 @@ EV << "Rfc9293SwsOverridePeerData compiled\n";
 [General]
 **.tcp.mss = 1000
 *.host2.tcp.advertisedWindow = 3464
+*.host2.tcp.delayedAcksEnabled = false    # the ACK of the last segment leaves at once, also with data that the application did not read
 *.host1.app[0].sendBytes = 5000B
 *.host2.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini

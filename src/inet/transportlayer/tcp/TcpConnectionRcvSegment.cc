@@ -959,14 +959,14 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                 EV_DETAIL << "SND_D-SACK SET (segment duplicates received range [" << dupStart << ".." << dupEnd << "))\n";
                 state->ack_now = true;
             }
-            else if (receiveQueue->getQueueLength() != 0) {
+            else if (receiveQueue->hasOutOfOrderData()) { // not in-order data that the application did not read yet (BD-91)
                 // RFC 2018, page 4:
                 // "If sent at all, SACK options SHOULD be included in all ACKs which do
                 // not ACK the highest sequence number in the data receiver's queue."
                 state->start_seqno = tcpHeader->getSequenceNo();
                 state->end_seqno = tcpHeader->getSequenceNo() + payloadLength;
                 state->snd_sack = true;
-                EV_DETAIL << "SND_SACK SET (rcv_nxt changed, but receiveQ is not empty)\n";
+                EV_DETAIL << "SND_SACK SET (rcv_nxt changed, but out-of-order data stays)\n";
                 state->ack_now = true; // although not mentioned in [Stevens, W.R.: TCP/IP Illustrated, Volume 2, page 861] seems like we have to set ack_now
             }
         }
