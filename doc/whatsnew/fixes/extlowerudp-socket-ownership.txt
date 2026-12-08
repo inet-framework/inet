@@ -1,0 +1,3 @@
+Release host UDP sockets on explicit close and teardown
+
+ExtLowerUdp now releases host socket descriptors after removing the corresponding scheduler callbacks and lookup entries. Closing an emulated socket releases its host port before simulation exit.
