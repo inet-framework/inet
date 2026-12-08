@@ -30,6 +30,7 @@ Define_InitStage_Dependency(GROUP_MOBILITY, LOCAL);
 
 Define_InitStage(SINGLE_MOBILITY);
 Define_InitStage_Dependency(SINGLE_MOBILITY, GROUP_MOBILITY);
+Define_InitStage_Dependency(SINGLE_MOBILITY, PHYSICAL_ENVIRONMENT);
 
 Define_InitStage(POWER);
 Define_InitStage_Dependency(POWER, LOCAL);
