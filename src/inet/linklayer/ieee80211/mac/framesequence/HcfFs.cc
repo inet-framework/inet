@@ -70,6 +70,12 @@ bool HcfFs::hasMoreTxOps(RepeatingFs *frameSequence, FrameSequenceContext *conte
     auto qos = context->getQoSContext();
     bool bar = qos->ackPolicy->isBlockAckReqNeeded(frames, qos->txopProcedure, qos->blockAckAgreementHandler);
     qos->preparedData.reset();
+    // Check DATA before preparation or extraction; a due primary-only BAR has precedence.
+    if (!bar && frameSequence->getCount() != 0 && qos->continuationWidthAllowed) {
+        auto candidate = frames->peekFrameToTransmit();
+        if (candidate && !qos->continuationWidthAllowed(candidate))
+            return false;
+    }
     if (bar && qos->blockAckVariant == BlockAckVariant::BASIC &&
         (qos->txopProcedure->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION ||
          (qos->txopProcedure->getLimit() == 0 && qos->zeroLimitBasicReservationEnd > simTime())))

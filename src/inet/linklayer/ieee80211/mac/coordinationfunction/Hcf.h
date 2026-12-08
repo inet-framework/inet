@@ -88,6 +88,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     static simsignal_t blockAckAgreementDeletedSignal;
 
   protected:
+    Hz openingBondedExchangeWidth = Hz(NaN);
     Ieee80211Mac *mac = nullptr;
     Ieee80211Mib *mib = nullptr;
     IRateControl *dataAndMgmtRateControl = nullptr;
