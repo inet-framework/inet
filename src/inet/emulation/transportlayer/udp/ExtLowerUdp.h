@@ -8,6 +8,8 @@
 #ifndef __INET_EXTLOWERUDP_H
 #define __INET_EXTLOWERUDP_H
 
+#include <memory>
+
 #include "inet/common/SimpleModule.h"
 #include "inet/common/lifecycle/ILifecycle.h"
 #include "inet/common/packet/printer/PacketPrinter.h"
@@ -26,12 +28,15 @@ class INET_API ExtLowerUdp : public SimpleModule, public ILifecycle, public Real
 
       public:
         Socket(int socketId) : socketId(socketId) {}
+        Socket(const Socket&) = delete;
+        Socket& operator=(const Socket&) = delete;
+        ~Socket();
     };
 
     const char *packetNameFormat = nullptr;
     PacketPrinter packetPrinter;
     RealTimeScheduler *rtScheduler = nullptr;
-    std::map<int, Socket *> socketIdToSocketMap;
+    std::map<int, std::unique_ptr<Socket>> socketIdToSocketMap;
     std::map<int, Socket *> fdToSocketMap;
 
   protected:
