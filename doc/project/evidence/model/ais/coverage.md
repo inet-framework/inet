@@ -10,6 +10,7 @@
 | Class A position reports and slot protection | Entry, clock synchronization, reservation rollover and comparison of near and far shore reservations. [Autonomous access](../../../../../tests/protocol/ais/class-a-autonomous-access.md) |
 | Class A cadence and static messages | Speed thresholds and hold, unavailable navigation fields, transmit-time sampling, heading wrap, supplemental reporting, anchor drag, the extended ITDMA offset to an observed same-channel report, a field-triggered Message 5 with and without a viable slot pair, and startup and daily manufacturer identification. [Class A reporting](../../../../../tests/protocol/ais/class-a-reporting.md) |
 | Class B SO | Position report flags, static pair and congestion cadence changes, including four complete qualifying frames and exact 50% and 65% threshold behavior. [Class B SO](../../../../../tests/protocol/ais/class-b-so.md) |
+| Autonomous Class A and Class B SO reservation migration | Retained and released old reservations, new same-channel ITDMA keep targets, continued operation on the migrated slots, and a return to low-rate ITDMA. [Radio evidence](../../../../../tests/protocol/ais/autonomous-reservation-migration.md) |
 | Class B CS | Initial timing-source hold, fallback and peer clock adjustment. Fixed state and static pair, channel retention after a blocked Part B, busy candidates, past bursts, per-band minimum and threshold clamp. [Class B CS](../../../../../tests/protocol/ais/class-b-cs.md) |
 | Shore synchronization and reservations | Two-channel advertisements, the faster synchronization cadence and its three-minute release, and rejection of an invalid six-slot configuration or decoded advertisement. [Fixed access](../../../../../tests/protocol/ais/shore-fixed-access.md) |
 | Shore control and lifecycle | Rate assignment and expiry, regional frequency change, Message 22 region precedence, replacement and expiry, and restart. [Shore control](../../../../../tests/protocol/ais/shore-control.md) |
@@ -20,8 +21,8 @@
 
 The cases establish the listed behavior in controlled scalar-radio scenarios.
 The model uses scalar RF and spherical proximity calculations with
-scenario-supplied geographic positions. The [terrestrial implementation plan](../../../../../plan/pending/ais.md)
-records the remaining acceptance checks.
+scenario-supplied geographic positions. The [terrestrial implementation plan](../../../../../plan/done/ais.md)
+records the implemented scope and links to its verification.
 
 The received-station count excludes observations outside its time window.
 The MAC's peer and recent-reuse maps have no independent age-based cleanup

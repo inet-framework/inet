@@ -1,6 +1,6 @@
 # Terrestrial AIS verification
 
-> **Kind:** measurement · **Status:** current · **Seal:** none · **Owns:** — · **Stands on:** [AIS plan](../../../../../plan/pending/ais.md), [Coverage](coverage.md)
+> **Kind:** measurement · **Status:** current · **Seal:** none · **Owns:** — · **Stands on:** [AIS plan](../../../../../plan/done/ais.md), [Coverage](coverage.md)
 
 The AIS working tree is based on INET commit `413f502e0d`. Verification used
 OMNeT++ 6.5 in Cmdenv.
@@ -556,3 +556,41 @@ used `opp_run_module_tests --load . -p inet -m debug --no-build -f '(AisSocketAs
 The runner verdicts and JSON reports are in `/tmp/inet-ais-closeout-*`.
 The feature-isolation run is in
 `/opt/workspace-opt/inet-ais-closeout-disabled.LkIg1V`.
+
+## Autonomous reporting interval migration
+
+Starting from `5fd799cf50`, the shared Class A and Class B SO scheduler
+changes a sustained SOTDMA reporting rate from the next allocated
+opportunity. It carries the associated nominal slot into the new
+selection intervals, spaced by twice the nominal increment on each
+channel. It retains suitable allocations, advertises new ones with
+ITDMA keep, and sends zero-timeout, zero-offset SOTDMA releases for
+obsolete slots. The scheduler continues using the migrated reservations
+after returning to steady operation. A change to low-rate ITDMA drains
+the previous SOTDMA allocations.
+
+The four matched RF runs check Class A and Class B SO speed decreases,
+a Class B SO congestion transition and return to uncongested cadence,
+and Class B SO's transition to 180-second ITDMA. The parent reached the
+migration assertions in all four cases without the required wire
+sequence. The current build passed all four. An independent receiver
+control decoded an ITDMA keep allocation followed by a zero-offset
+release. The parent used AIS 2 slot 9046 while the new receiver used the
+released slot 9009. The original SOTDMA-only control used 9009 in both
+builds. [Migration fixture and exact slot traces](../../../../../tests/protocol/ais/autonomous-reservation-migration.md) ·
+[Receiver slot-release fixture](../../../../../tests/protocol/ais/M13716AisSlotRelease.test)
+
+The scoped verification used the same protocol, fingerprint, statistical
+and module selectors as the preceding acceptance sections. All 57 AIS
+protocol files passed in debug. The three `LowLoadFingerprint` comparisons
+passed in debug run 0 over 120 s. The five release statistical comparisons
+passed at run 0 over 480 s. The runner
+reported the local statistics checkout at `05a1623861`, while the
+resolved reference is `cb19594a16`. All five scalar files used by the
+runner matched their resolved-reference blobs byte for byte.
+
+Debug and release builds passed. A separate debug build disabled
+`Ais`, `AisExamples`, `AisShowcases` and `AisTests` and exported no
+`inet::ais::` symbols. Both scoped module tests passed. The runner
+reports are in `/tmp/inet-ais-migration-close-*` and the disabled build
+is in `/opt/workspace-opt/inet-ais-migration-disabled.pUpoyC`.
