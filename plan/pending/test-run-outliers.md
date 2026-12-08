@@ -264,6 +264,15 @@ the largest gain, but it changes figures of the documentation.
     `main` and `github_ci`. Measured in its group (chart run 47364377663, release mode): the 6 test phases took
     7.0, 6.2, 4.3, 2.1, 1.6 and 1.6 min (12.3, 5.7, 4.7, 0.9, 0.3 and 0.3 before), and the longest chart job 8 min
     (about 15 before); all charts passed. The protocol splits (up to 13 min) are now the longest jobs of a group.
+  - [x] 6c. `fragmentation/parameterstudy.ini`: the studies OnlyPacketSize, Threshold and TxPower simulate 2 s instead
+    of 10 s (the figures were approved by the user on 2026-12-08). Measured in the CI image: the chart tests of the
+    showcase need 375 instead of about 1240 s of CPU time; with 5 s they need about 660 s, and with 1 s about 255 s.
+    With 2 s, the points of the 3 changed figures move by 0.05 Mbps on average and 0.64 Mbps at most (the steep part
+    of the SNIR curve). A 10 s run with other random numbers moves them by 0.04 and 0.24 Mbps, and 1 s by up to
+    1.11 Mbps. The text of the page stays. New baselines: 3 charts, 11 statistical results and 11 speed numbers.
+  - `tenbaset1s/omnetpp.ini` keeps its simulation time: with 1 s instead of 2 s, most measured numbers of the page
+    change. The charts read only 60 of its 89 runs, but an analysis file that names only these runs hides the others
+    from the user of the showcase, so its inputs stay (decided by the user on 2026-12-08).
 - [ ] 7. The measurement: the outlier list again from the next full maps, the time before and after for each entry
   in the ledger, the runner minutes of a group, and the longest splits of the fingerprint and chart tests.
 
