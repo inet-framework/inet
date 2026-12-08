@@ -1,6 +1,6 @@
 # INET AIS development roadmap
 
-**Revision 7 · 2026-12-08 · Complete.** Scope is the `inet-ais` branch of `mgonzalezlopezudc/inet`, with INET `9d2e05b801080d17ecd0368a27a19eb72ba04579` as the starting point. The plans use [ITU-R M.1371-6, February 2026](https://www.itu.int/rec/R-REC-M.1371-6-202602-I/en). Deferred scope carries forward from the [terrestrial AIS plan](../pending/ais.md).
+**Revision 7 · 2026-12-08 · Complete.** Scope is the `inet-ais` branch of `mgonzalezlopezudc/inet`, with INET `9d2e05b801080d17ecd0368a27a19eb72ba04579` as the starting point. The plans use [ITU-R M.1371-6, February 2026](https://www.itu.int/rec/R-REC-M.1371-6-202602-I/en). Deferred scope carries forward from the [terrestrial AIS plan](ais.md).
 
 ## Starting point
 
@@ -25,7 +25,7 @@ flowchart LR
 
 W01 provides single-slot application reception, including optional Class B CS reception, and single-slot RATDMA transmission for direct-UTC Class A, Class B SO and shore. Its local success indication reports radio submission. The [Message 8 service contract](ais-binary8.md#application-access-and-timing) defines the transmission limits and the legacy traffic it protects.
 
-The [terrestrial AIS plan](../pending/ais.md#what-users-will-be-able-to-simulate) records other deferred capabilities, including satellite AIS, Aids to Navigation, repeaters, safety and addressed application exchanges, and a hardware presentation interface. Those items have no scheduled delivery order.
+The [terrestrial AIS plan](ais.md#what-users-will-be-able-to-simulate) records other deferred capabilities, including satellite AIS, Aids to Navigation, repeaters, safety and addressed application exchanges, and a hardware presentation interface. Those items have no scheduled delivery order.
 
 ## Review and implementation gates
 

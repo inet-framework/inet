@@ -2,6 +2,11 @@
 
 The maritime Automatic Identification System (AIS) model simulates what vessels and shore stations hear on a shared VHF radio link. Ships broadcast their position and identity. A shore station can also provide synchronization, announce reservations, assign reporting schedules and change which channels ships use. See the [detailed AIS plan](ais.md) and [verification results](../../doc/project/evidence/model/ais/results.md).
 
+When a sustained rate change moves the Class A or Class B SO position
+schedule, the vessel retains suitable slots, announces new slots and
+explicitly releases obsolete ones. This lets receiving stations update
+their reservation maps as the vessel changes cadence.
+
 ## What each station does
 
 | Station | Behavior in the simulation |

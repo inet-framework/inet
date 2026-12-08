@@ -1,30 +1,22 @@
 # Maritime Automatic Identification System in INET
 
-**Revision 5 · 2026-12-08.** The terrestrial profiles run in INET. This plan retains the original implementation sequence and records the remaining work. The starting revision was `413f502e0db5d3bb6f1e8c37e8776fc2a9fea551`.
+**Revision 6 · 2026-12-08 · Complete.** The terrestrial profiles run in INET. This plan retains the original implementation sequence and links to the executed checks. The starting revision was `413f502e0db5d3bb6f1e8c37e8776fc2a9fea551`.
 
-## Remaining work
+## Reservation migration closeout
 
-Implement autonomous SOTDMA reservation migration for sustained cadence
-changes in C4 and the shared Class B SO path in C5. The current scheduler
-changes the interval and clears `announcedSlots` and `ownSlots`. It can
-produce the new cadence while formerly announced slots remain reserved
-at receiving stations.
-
-Annex 2 A2-3.3.5.5 starts the migration from the nominal slot associated
-with the next allocated transmission. Retain eligible allocations, advertise
-new ones with the ITDMA keep flag and increment, and release obsolete
-allocations with zero timeout and offset. Track the nominal selection
-interval and reservation state per channel, and advance the migration on
-successful report transmission. Preserve temporary course-change supplements
-and the low-rate ITDMA path. Extend the speed-change and Class B SO
-congestion fixtures to decode the old and new reservations on a real link.
-Require an observed retained slot, a keep announcement targeting an actual
-same-channel transmission, and an explicit release of an obsolete slot.
-[ITU-R M.1371-6, Annex 2, PDF pp. 43–45](https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-6-202602-I%21%21PDF-E.pdf#page=43)
+Class A and Class B SO start sustained autonomous SOTDMA migration at the
+next allocated transmission and use its associated nominal slot to align
+the new selection intervals. They retain eligible allocations, announce
+new ones with the ITDMA keep flag and release obsolete slots when they
+transmit zero timeout and offset. A transition to low-rate ITDMA releases
+old SOTDMA slots and uses the ordinary ITDMA path. The RF fixtures verify
+retention, same-channel announcements and their recurrence, releases, and
+the resulting cadence. [Migration evidence](../../doc/project/evidence/model/ais/results.md#autonomous-reporting-interval-migration) ·
+[ITU-R M.1371-6, Annex 2, PDF pp. 45–47](https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-6-202602-I%21%21PDF-E.pdf#page=45)
 
 The [verification record](../../doc/project/evidence/model/ais/results.md#ais-plan-acceptance-follow-up)
-records the completed follow-up tests. The [companion summary](ais-summary.md)
-stays with this plan.
+also covers the terrestrial follow-up tests. The [companion summary](ais-summary.md)
+describes the model for readers new to AIS.
 
 ## What users will be able to simulate
 
