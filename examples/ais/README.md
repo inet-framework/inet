@@ -106,3 +106,15 @@ loads offline. See the [maritime mobility example](../mobility/maritime/README.m
 for chart provenance, attribution and regeneration.
 
 The [verification results](../../doc/project/evidence/model/ais/results.md#harbor-comparison) give the seed, measurement window and hidden-terminal control.
+
+## Research interfaces
+
+The [imported-fleet workflow](imported-fleet.md) builds a two-vessel scenario
+from timestamped positions and counts reports received at shore.
+
+Run `inet --debug -u Cmdenv -c NmeaHarbor` from this directory to write
+`shore.nmea`. The recorder writes VDM sentences for received reports and
+VDO sentences for the selected shore station's own MAC submissions.
+The [live UDP example](../aisnmea/README.md) streams those sentences locally.
+The [co-simulation example](../aiscosimulation/README.md) exchanges vessel
+state and selected reports with a local controller.

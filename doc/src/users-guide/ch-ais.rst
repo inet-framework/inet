@@ -51,3 +51,26 @@ power, physical arrival occupancy, report delivery, and information freshness.
 Their propagation alternatives include lossy coherent reflection over a
 flat Cartesian surface and smooth spherical-Earth diffraction over WGS84
 ECEF geometry.
+
+External research workflows
+---------------------------
+
+Use the track preparation tool in ``examples/mobility/maritime/scripts``
+and the imported-fleet generator in ``examples/ais`` to replay timestamped
+vessel positions. The capture importer accepts validated single-sentence
+position reports from a timestamped NMEA file. Preserve the generated track
+bundle through the simulation and use its scenario manifest to select the
+analysis window.
+
+Run ``inet --debug -u Cmdenv -c NmeaHarbor`` in ``examples/ais`` to record
+``shore.nmea``. The recorder emits VDM for reports decoded by the selected
+station and VDO for its own MAC submissions. It omits unverified bands
+and bands other than AIS 1 and AIS 2. On Linux, the optional
+``AisNmeaLive`` feature adds a loopback UDP example in ``examples/aisnmea``.
+
+The exporter in ``showcases/ais/analysis`` preserves the receiver-local
+observation records as separate CSV tables. See ``tests/protocol/ais`` for
+reference payload vectors, the external receiver comparison and the
+offline calibration replay. The optional Linux ``AisCoSimulation``
+feature connects a local controller to the examples in
+``examples/aiscosimulation`` using fixed simulation-time barriers.

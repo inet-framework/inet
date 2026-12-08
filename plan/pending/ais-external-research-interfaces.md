@@ -1,10 +1,10 @@
 # AIS external research interfaces — implementation plan
 
-**Plan revision:** 13 · **Status:** implemented in the working tree · **Date:** 2026-12-08  
-**Repository:** `mgonzalezlopezudc/inet` · **Base branch:** `inet-ais`  
-**Inspected revision:** `2705edf7e4f538768eee063ea39a81a6db77aa12`  
-**Plan path:** `plan/pending/ais-external-research-interfaces.md`  
-**Audience:** implementation agents and human reviewers. [Companion summary and examples](ais-external-research-interfaces-summary.md)
+- **Plan revision** 13 · **Status** implemented on the topic branch · **Date** 2026-12-08
+- **Repository** `mgonzalezlopezudc/inet` · **Base branch** `inet-ais`
+- **Inspected revision** `2705edf7e4f538768eee063ea39a81a6db77aa12`
+- **Plan path** `plan/pending/ais-external-research-interfaces.md`
+- **Audience** implementation agents and human reviewers. [Companion summary and examples](ais-external-research-interfaces-summary.md)
 
 ## 1. Objective and scope
 
@@ -50,6 +50,8 @@ Use [architecture](../../doc/project/rule/architecture.md), [quality](../../doc/
 Use [AR-EXT-REUSE](../../doc/project/rule/architecture.md#ar-ext-reuse), [AR-ORG-DOMAINS](../../doc/project/rule/architecture.md#ar-org-domains), [AR-MOD-FIDELITY](../../doc/project/rule/architecture.md#ar-mod-fidelity), [AR-COM-DIRECT](../../doc/project/rule/architecture.md#ar-com-direct), [AR-COM-NOTIFY](../../doc/project/rule/architecture.md#ar-com-notify), [AR-OBS-SIGNALS](../../doc/project/rule/architecture.md#ar-obs-signals), [AR-EXT-FEATURES](../../doc/project/rule/architecture.md#ar-ext-features), [AR-QUAL-DETERMINISM](../../doc/project/rule/architecture.md#ar-qual-determinism) and [QR-DESIGN-MINIMAL](../../doc/project/rule/quality.md#qr-design-minimal) for the decisions below. No new cross-domain service registry, generic observer framework, dependency on visualization in model code or new public abstract role without a substitutable consumer. The optional components subscribe to completed observations, copy needed values during the callback, and never drive AIS control through signals.
 
 ## 4. Commit series
+
+The published topic groups C14–C16 in one commit with the controller and its shared reference fixture. The remaining implementation steps have separate commits. C17–C18 still follow actual landing.
 
 The table lists commits in replay order and names a proposed subject for each. The immediate parent is the preceding row. The prerequisite column records functional dependencies and any additional verification dependency. Each entry describes behavior relative to its immediate parent, with effects of earlier planned commits treated as assumptions. Use the actual build and naming conventions. New implementation filenames are proposed. ShipNaviSim and ShipNetSim users can feed the trajectory workflow by converting their output to the canonical CSV schema. The initial acceptance fixture exercises that schema with synthetic tracks.
 
