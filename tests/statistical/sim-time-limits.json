@@ -7,5 +7,11 @@
 {"config": "IPv6", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "1000s", "working_directory": "examples/inet/hierarchical99"},
 {"config": "ProbabilisticBroadcast", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "100s", "working_directory": "examples/inet/hierarchical99"},
 {"config": "WiseRoute", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "10s", "working_directory": "examples/inet/hierarchical99"},
-{"config": "General", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/inet/hierarchical99"}
+{"config": "General", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "backbone", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/areatests"},
+{"config": "backboneandonestub", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/areatests"},
+{"config": "backboneandtwostubs", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/areatests"},
+{"config": "mininet-A", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/areatests"},
+{"config": "mininet-B", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/areatests"},
+{"config": "General", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/ospfv2/fulltest"}
 ]
