@@ -1,2 +1,11 @@
 [
+{"config": "Hosts16", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "100s", "working_directory": "examples/inet/hierarchical"},
+{"config": "AdaptiveProbabilisticBroadcast", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "100s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "Flooding", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "10s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "Generic", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "10s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "IPv4", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "10s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "IPv6", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "1000s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "ProbabilisticBroadcast", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "100s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "WiseRoute", "ini_file": "networklayer.ini", "run_number": 0, "sim_time_limit": "10s", "working_directory": "examples/inet/hierarchical99"},
+{"config": "General", "ini_file": "omnetpp.ini", "run_number": 0, "sim_time_limit": "200s", "working_directory": "examples/inet/hierarchical99"}
 ]
