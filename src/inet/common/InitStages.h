@@ -35,7 +35,7 @@ extern INET_API const InitStage INITSTAGE_EXTERNAL;
 extern INET_API const InitStage INITSTAGE_CLOCK;
 
 /**
- * Initialization of the physical environment.
+ * Initialization of the physical environment, and of the projection of the scene to the canvas.
  */
 extern INET_API const InitStage INITSTAGE_PHYSICAL_ENVIRONMENT;
 

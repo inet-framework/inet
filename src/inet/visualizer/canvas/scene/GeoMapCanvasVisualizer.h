@@ -62,7 +62,8 @@ class INET_API GeoMapCanvasVisualizer : public VisualizerBase
     virtual void createBackgroundFigure();
     // Shares this map's equirectangular projection (and optional figure clipping) with every other
     // canvas visualizer by configuring the canvas CanvasProjection via the EquirectangularProjection.
-    // Done in INITSTAGE_LAST so it overrides the SceneCanvasVisualizer defaults.
+    // Done in INITSTAGE_PHYSICAL_ENVIRONMENT so it overrides the SceneCanvasVisualizer defaults and the
+    // mobility modules already use it to compute their initial positions.
     virtual void configureCanvasProjection();
     // Creates the lower-left wall-clock figure from the 'epoch' parameter (ISO-8601 UTC at
     // simulation time 0); does nothing when no epoch is configured.
