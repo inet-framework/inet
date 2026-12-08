@@ -1,0 +1,3 @@
+A TCP receiver whose application reads explicitly delays its ACKs too
+
+With autoRead = false, a TCP receiver with SACK acknowledged each segment at once while its receive queue held data that the application did not read yet, so the delayed acknowledgment did not work. The same happened to data that arrived before the application accepted the connection. Now only out-of-order data and a segment that fills a gap get an immediate acknowledgment, as RFC 5681 says and Linux does.
