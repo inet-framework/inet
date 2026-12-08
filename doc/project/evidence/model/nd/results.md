@@ -157,6 +157,7 @@ The shapes of the defects: a default of the wrong value (gaps 1 and 2), a value 
 - **The code**: the configurator assigns the address as not tentative, `assignAddress(interfaceInfo->globalAddress, false, ...)` ([`Ipv6NetworkConfigurator.cc:172`](../../../../../src/inet/networklayer/configurator/ipv6/Ipv6NetworkConfigurator.cc)).
 - **Scope**: every address that the configurator gives, to a router or to a host.
 - **Repaired** on 2026-09-25 (`67abfa3c61`): the configurator assigns a tentative address when the interface does the detection, and Neighbor Discovery tests every tentative address when the node has booted.
+- **Tested twice** after that repair: when the detection of the link-local address ended first, `makeTentativeAddressPermanent` started a second detection for the first tentative address of the interface, which was already being tested. In seed sets 0 to 9 of a router and a host on one link, 9 of the 20 configured addresses got two solicitations. Observation 2 counts the solicitations since then, with seed set 1, where the link-local detection of R ends first. Repaired on 2026-12-02 by `icmpv6: fix: run one Duplicate Address Detection per address`.
 
 ### Gap 11 (defect) — an expired address stays in use
 
