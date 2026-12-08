@@ -280,7 +280,7 @@ It is apparent that in this scenario, the domain in which fragmentation is usefu
 a very small range. Above a certain SNIR threshold, the fragmentation decreases performance,
 and below another threshold, it doesn't make any difference because all packets are lost.
 
-.. note:: The parameter study configurations are defined in :download:`parameterstudy.ini <../parameterstudy.ini>`. The charts are available in ``ParameterStudy.anf``.
+.. note:: The parameter study configurations are defined in :download:`parameterstudy.ini <../parameterstudy.ini>`. The charts are available in ``FragmentationOnlyPacketSize.anf``, ``FragmentationThreshold.anf``, ``FragmentationPacketSize.anf``, and ``FragmentationTxPower.anf``.
 
 Sources: :download:`omnetpp.ini <../omnetpp.ini>`, :download:`FragmentationShowcase.ned <../FragmentationShowcase.ned>`
 
