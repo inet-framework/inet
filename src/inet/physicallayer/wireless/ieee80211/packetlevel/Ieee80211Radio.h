@@ -45,6 +45,7 @@ class INET_API Ieee80211Radio : public FlatRadioBase
   protected:
     virtual void initialize(int stage) override;
     virtual void updateTransceiverState() override;
+    virtual void startReception(cMessage *timer, IRadioSignal::SignalPart part) override;
     void updateGroupedCca(bool reset = false);
 
     virtual void handleUpperCommand(cMessage *message) override;
@@ -63,6 +64,7 @@ class INET_API Ieee80211Radio : public FlatRadioBase
     bool hasBondedChannel() const { return par("bondedChannel").boolValue(); }
     bool isPrimaryCcaBusy() const { return primaryCcaBusy; }
     bool hasSecondaryChannelsBeenIdle(Hz width, simtime_t interval) const;
+    bool wasSecondaryIdleBeforeReception(const ITransmission *transmission) const;
 
     virtual void setModeSet(const Ieee80211ModeSet *modeSet);
     virtual void setMode(const IIeee80211Mode *mode);

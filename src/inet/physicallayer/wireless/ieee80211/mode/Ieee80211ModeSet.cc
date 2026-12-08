@@ -854,7 +854,7 @@ const Ieee80211ModeSet *Ieee80211ModeSet::getNegotiatedVhtModeSet()
             &Ieee80211VhtmcsTable::vhtMcs7BW80MHzNss1
         };
         for (auto mcs : wideModes)
-            extendedEntries.push_back({false, Ieee80211VhtCompliantModes::getCompliantMode(mcs,
+            extendedEntries.push_back({true, Ieee80211VhtCompliantModes::getCompliantMode(mcs,
                     Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
                     Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG)});
         return Ieee80211ModeSet("ac-negotiated", extendedEntries, base->referenceMode, PhyType::VHT, true);

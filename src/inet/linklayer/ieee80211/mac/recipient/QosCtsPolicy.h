@@ -29,6 +29,7 @@ class INET_API QosCtsPolicy : public ModeSetModuleBase, public ICtsPolicy
   public:
     virtual simtime_t computeCtsDurationField(Packet *rtsPacket, const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
     virtual bool isCtsNeeded(const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
+    virtual bool isCtsNeeded(const Packet *rtsPacket, const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
 };
 
 } /* namespace ieee80211 */

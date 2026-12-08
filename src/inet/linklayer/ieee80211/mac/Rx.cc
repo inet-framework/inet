@@ -114,6 +114,7 @@ std::string Rx::getRxStatusTxt() const
 void Rx::handleMessage(cMessage *msg)
 {
     if (msg == endNavTimer) {
+        navHolder = MacAddress::UNSPECIFIED_ADDRESS;
         EV_INFO << "The radio channel has become free according to the NAV" << std::endl;
         emit(navChangedSignal, SimTime::ZERO);
         recomputeMediumFree();
@@ -139,8 +140,26 @@ bool Rx::lowerFrameReceived(Packet *packet)
     if (isFrameOk) {
         EV_INFO << "Received frame from PHY: " << packet << endl;
         const auto& header = packet->peekAtFront<Ieee80211MacHeader>();
-        if (header->getReceiverAddress() != address)
-            setOrExtendNav(header->getDurationField());
+        if (header->getReceiverAddress() != address) {
+            MacAddress holder;
+            auto relation = packet->findTag<Ieee80211InterframeInd>();
+            if (requiresSecondaryChannelCheck()) {
+                if (header->getType() == ST_CTS) {
+                    if (relation && relation->getRelated() && navHolder == header->getReceiverAddress() && endNavTimer->isScheduled())
+                        holder = navHolder;
+                    else if (relation && !relation->getRelated() && !endNavTimer->isScheduled())
+                        holder = header->getReceiverAddress();
+                }
+                else if (auto addressed = dynamicPtrCast<const Ieee80211TwoAddressHeader>(header)) {
+                    holder = addressed->getTransmitterAddress();
+                    if (header->getType() == ST_RTS && packet->findTag<Ieee80211BandwidthSignalingInd>())
+                        holder.setAddressByte(0, holder.getAddressByte(0) & 0xFE);
+                }
+                if (holder.isMulticast() || !mib->findPeerRateSet(holder))
+                    holder = MacAddress::UNSPECIFIED_ADDRESS;
+            }
+            setOrExtendNav(header->getDurationField(), holder);
+        }
         return true;
     }
     else {
@@ -333,6 +352,16 @@ void Rx::transmissionStateChanged(IRadio::TransmissionState state)
 
 void Rx::setOrExtendNav(simtime_t navInterval)
 {
+    setOrExtendNav(navInterval, MacAddress::UNSPECIFIED_ADDRESS);
+}
+
+bool Rx::permitsCtsFor(const MacAddress& holder) const
+{
+    return !endNavTimer->isScheduled() || (!holder.isUnspecified() && holder == navHolder);
+}
+
+void Rx::setOrExtendNav(simtime_t navInterval, const MacAddress& holder)
+{
     ASSERT(navInterval >= 0);
     if (navInterval > 0) {
         simtime_t endNav = simTime() + navInterval;
@@ -345,6 +374,7 @@ void Rx::setOrExtendNav(simtime_t navInterval)
         }
         else
             emit(navChangedSignal, SimTime::ZERO);
+        navHolder = holder;
         EV_INFO << "Setting NAV to " << navInterval << std::endl;
         scheduleAt(endNav, endNavTimer);
         emit(navChangedSignal, endNav - simTime());

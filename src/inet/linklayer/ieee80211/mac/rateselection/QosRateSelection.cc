@@ -124,6 +124,11 @@ const IIeee80211Mode *QosRateSelection::computeResponseCtsFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, rtsFrame);
     ASSERT(modeSet->containsMode(mode));
+    if (mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue() &&
+            mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+            (role == ResponseQueryRole::PREDICT ? mib->findPeerVhtState(rtsFrame->getReceiverAddress()) != nullptr :
+             rtsFrame->getTransmitterAddress().isMulticast() && packet->findTag<Ieee80211BandwidthSignalingInd>()))
+        return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseCtsFrameMode) {
         if (modeSet->getIsMandatory(mode))

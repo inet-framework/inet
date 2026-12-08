@@ -35,6 +35,7 @@ class INET_API IMpduAggregationPolicy
 
     virtual std::vector<Packet *> *computeAggregateFrames(std::vector<Packet *> *frames) = 0;
     virtual bool isEnabled() const = 0;
+    virtual bool supportsVht() const = 0;
     // The result borrows an eligible prefix of the supplied candidates. No source state changes.
     virtual std::vector<Packet *> selectFrames(const std::vector<Packet *>& candidates, const MpduAggregationLimits& limits) const = 0;
 };

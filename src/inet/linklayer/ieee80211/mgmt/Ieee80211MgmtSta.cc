@@ -158,6 +158,7 @@ void Ieee80211MgmtSta::initialize(int stage)
     Ieee80211MgmtBase::initialize(stage);
 
     if (stage == INITSTAGE_LOCAL) {
+        mib->infrastructureManagementExchangesFrames = true;
         mib->mode = Ieee80211Mib::INFRASTRUCTURE;
         mib->configureBssRole(Ieee80211Mib::STATION);
         mib->setAssociated(false);

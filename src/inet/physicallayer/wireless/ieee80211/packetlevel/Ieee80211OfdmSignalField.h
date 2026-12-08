@@ -23,6 +23,24 @@ struct Ieee80211OfdmSignalField
     uint8_t tail = 0;
 };
 
+// IEEE Std 802.11-2024, Tables 17-7, 17-8 and 17-12. The modeled SERVICE
+// field carries the first seven scrambled bits; B4 is static and B5-B6
+// encode 20, 40 or 80 MHz. Use a fixed nonzero low nibble for CBW20.
+inline uint16_t encodeIeee80211StaticBandwidthService(unsigned int bandwidthCode)
+{
+    return 1 | (bandwidthCode << 5);
+}
+
+inline int decodeIeee80211StaticBandwidthService(uint16_t service)
+{
+    if (service == 0 || (service & ~0x7f) != 0 || (service & 0x10) != 0)
+        return -1;
+    int bandwidthCode = (service >> 5) & 3;
+    if (bandwidthCode == 3 || (bandwidthCode == 0 && (service & 0xf) == 0))
+        return -1;
+    return bandwidthCode;
+}
+
 inline uint32_t packIeee80211OfdmSignalField(uint8_t rate, bool reserved, uint16_t length, bool parity, uint8_t tail)
 {
     // IEEE Std 802.11-2024 Figure 17-5 and 17.3.4: SIGNAL bit 0 is RATE bit

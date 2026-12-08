@@ -86,6 +86,7 @@ class INET_API Ieee80211Mib : public SimpleModule
     MacAddress address;
     Mode mode = static_cast<Mode>(-1);
     bool qos = false;
+    bool infrastructureManagementExchangesFrames = false;
 
   private:
     BssData bssData;

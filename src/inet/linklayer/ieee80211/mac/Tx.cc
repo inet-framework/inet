@@ -153,8 +153,11 @@ void Tx::finalizeMpdu(Packet *packet)
         macAddressInd->setDestAddress(oneAddressHeader->getReceiverAddress());
     }
     if (auto twoAddressHeader = dynamicPtrCast<Ieee80211TwoAddressHeader>(updatedHeader)) {
-        twoAddressHeader->setTransmitterAddress(mac->getAddress());
-        macAddressInd->setSrcAddress(twoAddressHeader->getTransmitterAddress());
+        auto transmitter = mac->getAddress();
+        macAddressInd->setSrcAddress(transmitter);
+        if (updatedHeader->getType() == ST_RTS && packet->findTag<physicallayer::Ieee80211BandwidthSignalingReq>())
+            transmitter.setAddressByte(0, transmitter.getAddressByte(0) | 0x01);
+        twoAddressHeader->setTransmitterAddress(transmitter);
     }
     packet->insertAtFront(updatedHeader);
     const auto& updatedTrailer = packet->removeAtBack<Ieee80211MacTrailer>(B(4));

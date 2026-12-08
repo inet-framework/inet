@@ -172,7 +172,9 @@ const ITransmission *Ieee80211Transmitter::createTransmission(const IRadio *tran
     Hz ppduCenter = transmissionChannel->getOperatingWidth() > MHz(20) ?
             transmissionChannel->getCenterFrequencyForBandwidth(transmissionChannel->getOperatingWidth(), transmissionBandwidth) : centerFrequency;
     auto analogModel = getAnalogModel()->createAnalogModel(preambleDuration, headerDuration, dataDuration, ppduCenter, transmissionBandwidth, transmissionPower);
-    return new Ieee80211Transmission(transmitter, packet, startTime, endTime, preambleDuration, headerDuration, dataDuration, startPosition, endPosition, startOrientation, endOrientation, nullptr, nullptr, nullptr, nullptr, analogModel, transmissionMode, transmissionChannel);
+    return new Ieee80211Transmission(transmitter, packet, startTime, endTime, preambleDuration, headerDuration, dataDuration,
+            startPosition, endPosition, startOrientation, endOrientation, nullptr, nullptr, nullptr, nullptr, analogModel,
+            transmissionMode, transmissionChannel, vhtPsdu ? psduLength : B(0));
 }
 
 } // namespace physicallayer

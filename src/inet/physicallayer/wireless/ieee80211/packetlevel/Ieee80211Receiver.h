@@ -56,6 +56,7 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase, public IIeee80211Rec
     void setBondedWidthSupport(bool enabled) { bondedWidthSupport = enabled; }
     bool isHtChannelWidthSupported(Hz channelWidth) const override;
     bool isHtShortGuardIntervalSupported(Hz channelWidth) const override;
+    Hz getMaximumBandwidth() const { return maximumBandwidth; }
 };
 
 } // namespace physicallayer

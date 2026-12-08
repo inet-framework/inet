@@ -49,6 +49,7 @@ void Ieee80211MgmtAp::initialize(int stage)
     Ieee80211MgmtApBase::initialize(stage);
 
     if (stage == INITSTAGE_LOCAL) {
+        mib->infrastructureManagementExchangesFrames = true;
         // read params and init vars
         ssid = par("ssid").stdstringValue();
         beaconInterval = normalizeIeee80211BeaconInterval(par("beaconInterval"));

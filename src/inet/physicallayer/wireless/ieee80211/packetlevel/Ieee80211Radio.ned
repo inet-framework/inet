@@ -51,5 +51,6 @@ module Ieee80211Radio extends FlatRadioBase
         @class(Ieee80211Radio);
         @signal[radioChannelChanged](type=long); // Band-local index; Ieee80211RadioChannelChangedDetails carries the band
         @signal[channelCcaChanged](type=long); // Primary and secondary CCA state changes
+        bool negotiatedVht = default(false); // Propagated from Ieee80211Interface.
         @statistic[radioChannel](title="Radio channel"; source=radioChannelChanged; record=histogram,vector; interpolationmode=sample-hold);
 }

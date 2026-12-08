@@ -86,6 +86,7 @@ module Ieee80211Mac extends MacProtocolBase like IIeee80211Mac, IIeee80211MacCon
 
         int mtu @unit(B) = default(2304B);
         bool qosStation = default(false);
+        bool negotiatedVht = default(false); // Propagated from Ieee80211Interface.
 
         **.modeSetModule = default(absPath("."));
         *.mibModule = default(absPath(this.mibModule));

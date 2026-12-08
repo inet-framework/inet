@@ -19,6 +19,7 @@
 #include "inet/physicallayer/wireless/common/analogmodel/dimensional/DimensionalSignalAnalogModel.h"
 #include "inet/physicallayer/wireless/common/analogmodel/dimensional/DimensionalNoise.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IBackgroundNoise.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/INarrowbandSignalAnalogModel.h"
 #include "inet/physicallayer/wireless/common/radio/packetlevel/BandListening.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211DsssMode.h"
@@ -67,6 +68,37 @@ void Ieee80211Radio::updateTransceiverState()
 {
     updateGroupedCca();
     FlatRadioBase::updateTransceiverState();
+}
+
+void Ieee80211Radio::startReception(cMessage *timer, IRadioSignal::SignalPart part)
+{
+    if (hasBondedChannel() && ccaModeSet) {
+        auto signal = check_and_cast<const WirelessSignal *>(timer->getControlInfo());
+        auto transmission = dynamic_cast<const Ieee80211Transmission *>(signal->getTransmission());
+        if (transmission && transmission->getPacket()) {
+            auto packet = transmission->getPacket();
+            auto protocol = packet->findTag<PacketProtocolTag>();
+            if (protocol && (protocol->getProtocol() == &Protocol::ieee80211OfdmPhy ||
+                             protocol->getProtocol() == &Protocol::ieee80211ErpOfdmPhy) &&
+                decodeIeee80211StaticBandwidthService(packet->peekAtFront<Ieee80211OfdmPhyHeader>()->getService()) >= 0) {
+                auto analog = check_and_cast<const INarrowbandSignalAnalogModel *>(transmission->getAnalogModel());
+                auto pifs = ccaModeSet->getSifsTime() + ccaModeSet->getSlotTime();
+                timer->addPar("secondaryIdleBeforeReception") = hasSecondaryChannelsBeenIdle(analog->getBandwidth(), pifs);
+            }
+        }
+    }
+    FlatRadioBase::startReception(timer, part);
+}
+
+bool Ieee80211Radio::wasSecondaryIdleBeforeReception(const ITransmission *transmission) const
+{
+    for (auto timer : allReceptionTimers) {
+        auto signal = check_and_cast<const WirelessSignal *>(timer->getControlInfo());
+        int index = timer->findPar("secondaryIdleBeforeReception");
+        if (signal->getTransmission() == transmission && index >= 0)
+            return timer->par(index).boolValue();
+    }
+    return false;
 }
 
 void Ieee80211Radio::updateGroupedCca(bool reset)
@@ -199,6 +231,14 @@ void Ieee80211Radio::initialize(int stage)
     }
     if (stage == INITSTAGE_PHYSICAL_LAYER) {
         bool bondedChannel = par("bondedChannel");
+        if (par("negotiatedVht").boolValue()) {
+            auto ieeeReceiver = dynamic_cast<const Ieee80211Receiver *>(getReceiver());
+            if (!bondedChannel || strcmp(par("opMode").stringValue(), "ac") ||
+                    strcmp(par("signalAnalogRepresentation").stringValue(), "dimensional") ||
+                    !ieeeReceiver || !(ieeeReceiver->getMaximumBandwidth() >= MHz(80)) ||
+                    !dynamic_cast<const Ieee80211Transmitter *>(getTransmitter()))
+                throw cRuntimeError("negotiatedVht requires a dimensional IEEE 802.11 radio supporting HT40 and VHT80");
+        }
         if (bondedChannel) {
             auto mediumModule = dynamic_cast<const cModule *>(medium.get());
             if (!mediumModule || (mediumModule->hasPar("listeningFilter") && mediumModule->par("listeningFilter").boolValue()) ||
@@ -284,6 +324,8 @@ bool Ieee80211Radio::isReceiverMode(IRadio::RadioMode radioMode) const
 
 void Ieee80211Radio::setModeSet(const Ieee80211ModeSet *modeSet)
 {
+    if (ccaModeSet == modeSet && hasBondedChannel())
+        return;
     ccaModeSet = modeSet;
     Ieee80211Transmitter *ieee80211Transmitter = const_cast<Ieee80211Transmitter *>(check_and_cast<const Ieee80211Transmitter *>(transmitter));
     Ieee80211Receiver *ieee80211Receiver = const_cast<Ieee80211Receiver *>(check_and_cast<const Ieee80211Receiver *>(receiver));
@@ -479,22 +521,33 @@ void Ieee80211Radio::encapsulate(Packet *packet) const
         htHeader->setCrc(computeIeee80211HtSignalCrc(*htHeader));
     }
     if (auto vhtHeader = dynamicPtrCast<Ieee80211VhtPhyHeader>(phyHeader)) {
-        auto vhtMode = check_and_cast<const Ieee80211VhtMode *>(mode);
-        auto dataMode = vhtMode->getDataMode();
-        auto width = dataMode->getBandwidth();
-        if (width != MHz(20) && width != MHz(40) && width != MHz(80) && width != MHz(160))
-            throw cRuntimeError("Unsupported VHT SIG-A bandwidth");
-        vhtHeader->setChannelWidth(width == MHz(20) ? 0 : width == MHz(40) ? 1 : width == MHz(80) ? 2 : 3);
-        vhtHeader->setNumSpaceTimeStreams(dataMode->getNumberOfSpatialStreams());
-        vhtHeader->setMcs(vhtMode->getVhtMcsIndex());
-        vhtHeader->setShortGi(vhtMode->isVhtShortGuardInterval());
-        vhtHeader->setShortGiDisambiguation(vhtHeader->getShortGi() &&
-                dataMode->getNumberOfDataSymbols(packet->getDataLength()) % 10 == 9);
+        if (auto psdu = packet->findTag<Ieee80211VhtPsduReq>()) {
+            auto vhtMode = check_and_cast<const Ieee80211VhtMode *>(mode);
+            auto dataMode = vhtMode->getDataMode();
+            auto width = dataMode->getBandwidth();
+            if (width != MHz(20) && width != MHz(40) && width != MHz(80) && width != MHz(160))
+                throw cRuntimeError("Unsupported VHT SIG-A bandwidth");
+            vhtHeader->setChannelWidth(width == MHz(20) ? 0 : width == MHz(40) ? 1 : width == MHz(80) ? 2 : 3);
+            vhtHeader->setNumSpaceTimeStreams(dataMode->getNumberOfSpatialStreams());
+            vhtHeader->setMcs(vhtMode->getVhtMcsIndex());
+            vhtHeader->setGroupId(psdu->getGroupId());
+            vhtHeader->setPartialAid(psdu->getPartialAid());
+            vhtHeader->setShortGi(vhtMode->isVhtShortGuardInterval());
+            vhtHeader->setShortGiDisambiguation(vhtHeader->getShortGi() &&
+                    dataMode->getNumberOfDataSymbols(packet->getDataLength()) % 10 == 9);
+        }
     }
     if (auto ofdmHeader = dynamicPtrCast<Ieee80211OfdmPhyHeader>(phyHeader)) {
         auto ofdmMode = check_and_cast<const Ieee80211OfdmMode *>(mode);
         ofdmHeader->setRate(ofdmMode->getSignalMode()->getRate());
         ofdmHeader->setParity(computeIeee80211OfdmSignalParity(ofdmHeader->getRate(), false, ofdmHeader->getLengthField().get<B>()));
+        if (auto bandwidth = packet->findTag<Ieee80211BandwidthSignalingReq>()) {
+            auto width = bandwidth->getBandwidth();
+            if (width != MHz(20) && width != MHz(40) && width != MHz(80))
+                throw cRuntimeError("Unsupported static non-HT bandwidth signaling width");
+            unsigned int code = width == MHz(20) ? 0 : width == MHz(40) ? 1 : 2;
+            ofdmHeader->setService(encodeIeee80211StaticBandwidthService(code));
+        }
     }
     insertFcs(phyHeader);
     packet->insertAtFront(phyHeader);
