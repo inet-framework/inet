@@ -14,6 +14,7 @@
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarReceptionAnalogModel.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/generic/GenericTransmission.h"
 
 namespace inet::physicallayer {
@@ -63,6 +64,18 @@ void AisReceiver::initialize(int stage)
             !dynamic_cast<const ScalarMediumAnalogModel *>(radio->getMedium()->getAnalogModel()))
             throw cRuntimeError("AIS GMSK reception requires scalar receiver and medium analog models");
     }
+}
+
+Packet *AisReceiver::computeReceivedPacket(const ISnir *snir, bool isReceptionSuccessful) const
+{
+    auto packet = GenericReceiver::computeReceivedPacket(snir, isReceptionSuccessful);
+    auto analog = dynamic_cast<const ScalarReceptionAnalogModel *>(snir->getReception()->getAnalogModel());
+    if (analog) {
+        auto band = packet->addTagIfAbsent<SignalBandInd>();
+        band->setCenterFrequency(analog->getCenterFrequency());
+        band->setBandwidth(analog->getBandwidth());
+    }
+    return packet;
 }
 
 bool AisReceiver::computeIsReceptionPossible(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part) const
