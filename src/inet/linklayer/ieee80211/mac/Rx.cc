@@ -16,6 +16,7 @@
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211InterframeInd_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/IIeee80211ChannelAccess.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -295,8 +296,8 @@ void Rx::recomputeMediumFree()
     // Mode changes are published before the matching reception and transmission states.
     bool receptive = (radioMode == IRadio::RADIO_MODE_RECEIVER && transmissionState == IRadio::TRANSMISSION_STATE_UNDEFINED) ||
                      (radioMode == IRadio::RADIO_MODE_TRANSCEIVER && transmissionState == IRadio::TRANSMISSION_STATE_IDLE);
-    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
-    bool physicalIdle = ieee80211Radio && ieee80211Radio->hasGroupedCca() ? !ieee80211Radio->isPrimaryCcaBusy() :
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    bool physicalIdle = channelAccess && channelAccess->hasGroupedCca() ? !channelAccess->isPrimaryCcaBusy() :
             receptionState == IRadio::RECEPTION_STATE_IDLE;
     mediumFree = physicalIdle && receptive && !endNavTimer->isScheduled();
     // IEEE Std 802.11-2024, 10.23.2.2: active TXNAV excludes local contention.
@@ -311,16 +312,16 @@ void Rx::recomputeMediumFree()
 
 bool Rx::requiresSecondaryChannelCheck() const
 {
-    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
-    return ieee80211Radio && ieee80211Radio->hasBondedChannel();
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    return channelAccess && channelAccess->hasBondedChannel();
 }
 
 bool Rx::secondaryChannelsIdle(Hz width, simtime_t interval) const
 {
     if (width <= MHz(20))
         return true;
-    auto ieee80211Radio = dynamic_cast<const Ieee80211Radio *>(radio.getNullable());
-    return !ieee80211Radio || !ieee80211Radio->hasBondedChannel() || ieee80211Radio->hasSecondaryChannelsBeenIdle(width, interval);
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    return !channelAccess || !channelAccess->hasBondedChannel() || channelAccess->hasSecondaryChannelsBeenIdle(width, interval);
 }
 
 void Rx::receptionStateChanged(IRadio::ReceptionState state)

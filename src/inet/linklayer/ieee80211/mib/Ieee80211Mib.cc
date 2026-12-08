@@ -11,9 +11,11 @@
 
 #include <algorithm>
 
+#include "inet/linklayer/ieee80211/mgmt/IIeee80211AssociationTuning.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/IIeee80211ChannelAccess.h"
 
 namespace inet {
 
@@ -69,11 +71,10 @@ void Ieee80211Mib::commitBss(const std::string& ssid, const MacAddress& bssid, c
     auto vhtOperation = Ieee80211VhtOperation();
     if (localVhtCapabilitiesValid && band != nullptr && channel >= 0) {
         vhtOperation.centerFrequencySegment0 = band->getStandardChannelNumber(channel);
-        auto width = operatingWidth != Hz(0) ? operatingWidth : channel == appliedChannel ? appliedOperatingWidth : Hz(0);
-        if (width != Hz(0)) {
-            physicallayer::Ieee80211Channel operatingChannel(band, channel, width);
-            auto center = operatingChannel.getCenterFrequencyForBandwidth(width, width);
-            vhtOperation.channelWidth = width;
+        if (operatingWidth != Hz(0)) {
+            physicallayer::Ieee80211Channel operatingChannel(band, channel, operatingWidth);
+            auto center = operatingChannel.getCenterFrequencyForBandwidth(operatingWidth, operatingWidth);
+            vhtOperation.channelWidth = operatingWidth;
             vhtOperation.centerFrequencySegment0 += int((center - operatingChannel.getCenterFrequency()).get<MHz>() / 5);
         }
     }
@@ -106,8 +107,6 @@ void Ieee80211Mib::clearBss()
     htOperationPresent = false;
     primaryChannelAvailable = false;
     localVhtOperation = Ieee80211VhtOperation();
-    associatedChannel = -1;
-    associatedOperatingWidth = Hz(0);
     operationBand = nullptr;
     bssStationData.isAssociated = false;
     bssAccessPointData.stations.clear();
@@ -185,23 +184,42 @@ int Ieee80211Mib::requirePrimaryChannel() const
     return htOperation.primaryChannel;
 }
 
-void Ieee80211Mib::setAppliedOperatingChannel(int channel, Hz width)
+void Ieee80211Mib::radioOperatingChannelChanged()
 {
+    Enter_Method("radioOperatingChannelChanged");
     checkStateMutation();
-    if (appliedChannel == channel && appliedOperatingWidth == width)
-        return;
-    appliedChannel = channel;
-    appliedOperatingWidth = width;
-    if (width != Hz(0))
-        localVhtOperation.channelWidth = width;
     rateChangePending = true;
+    publishStateChange();
 }
 
-void Ieee80211Mib::setAssociatedOperatingChannel(int channel, Hz width)
+bool Ieee80211Mib::isBondedTuningApplied() const
 {
-    checkStateMutation();
-    associatedChannel = channel;
-    associatedOperatingWidth = width;
+    auto radio = dynamic_cast<const physicallayer::IIeee80211ChannelAccess *>(getParentModule()->getSubmodule("radio"));
+    return radio && radio->hasBondedChannel() && radio->getOperatingChannel();
+}
+
+bool Ieee80211Mib::isAssociatedOperatingChannelApplied() const
+{
+    auto management = dynamic_cast<const IIeee80211AssociationTuning *>(getParentModule()->getSubmodule("mgmt"));
+    int channel;
+    Hz width;
+    if (!management || !management->getAssociatedOperatingChannel(channel, width))
+        return true;
+    auto radio = dynamic_cast<const physicallayer::IIeee80211ChannelAccess *>(getParentModule()->getSubmodule("radio"));
+    auto current = radio && radio->hasBondedChannel() ? radio->getOperatingChannel() : nullptr;
+    return current && current->getChannelNumber() == channel && current->getOperatingWidth() == width;
+}
+
+Ieee80211VhtOperation Ieee80211Mib::getLocalVhtOperation() const
+{
+    auto operation = localVhtOperation;
+    if (bssStationData.stationType == STATION) {
+        auto radio = dynamic_cast<const physicallayer::IIeee80211ChannelAccess *>(getParentModule()->getSubmodule("radio"));
+        auto channel = radio && radio->hasBondedChannel() ? radio->getOperatingChannel() : nullptr;
+        if (channel)
+            operation.channelWidth = channel->getOperatingWidth();
+    }
+    return operation;
 }
 
 const Ieee80211HtOperation& Ieee80211Mib::getHtOperation() const

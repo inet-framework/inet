@@ -11,6 +11,7 @@
 #define __INET_IEEE80211MGMTSTA_H
 
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtBase.h"
+#include "inet/linklayer/ieee80211/mgmt/IIeee80211AssociationTuning.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211Primitives_m.h"
 
 namespace inet {
@@ -24,7 +25,7 @@ namespace ieee80211 {
  * a station (STA). See corresponding NED file for a detailed description.
  *
  */
-class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
+class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase, public IIeee80211AssociationTuning
 {
   public:
     enum class HtAssociationResponseStatus {
@@ -109,6 +110,7 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
     // Associated AP, plus data associated with the association with the associated AP
     //
     struct AssociatedApInfo : public ApInfo {
+        int operatingChannel = -1;
         Hz operatingWidth = Hz(0);
         int receiveSequence;
         cMessage *beaconTimeoutMsg;
@@ -147,6 +149,7 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
     virtual ~Ieee80211MgmtSta();
 
     virtual const ApInfo *getAssociatedAp() { return &assocAP; }
+    virtual bool getAssociatedOperatingChannel(int& channel, Hz& width) const override;
 
   protected:
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }

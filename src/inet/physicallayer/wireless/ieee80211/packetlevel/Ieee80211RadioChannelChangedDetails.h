@@ -24,12 +24,14 @@ class INET_API Ieee80211RadioChannelChangedDetails : public cObject
   protected:
     const IIeee80211Band *band;
     Hz operatingWidth;
+    bool channelChanged;
 
   public:
-    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band, Hz operatingWidth = Hz(0)) :
-        band(band), operatingWidth(operatingWidth) {}
+    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band, Hz operatingWidth = Hz(0), bool channelChanged = true) :
+        band(band), operatingWidth(operatingWidth), channelChanged(channelChanged) {}
     const IIeee80211Band *getBand() const { return band; }
     Hz getOperatingWidth() const { return operatingWidth; }
+    bool hasChannelChanged() const { return channelChanged; }
 };
 
 } // namespace physicallayer

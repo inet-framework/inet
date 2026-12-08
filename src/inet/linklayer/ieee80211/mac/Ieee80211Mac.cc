@@ -526,10 +526,8 @@ void Ieee80211Mac::receiveSignal(cComponent *source, simsignal_t signalID, intva
     }
     else if (signalID == Ieee80211Radio::radioChannelChangedSignal && mib->getBssStationData().stationType == Ieee80211Mib::STATION) {
         auto channel = dynamic_cast<const Ieee80211RadioChannelChangedDetails *>(details);
-        if (channel && channel->getOperatingWidth() != Hz(0)) {
-            mib->setAppliedOperatingChannel(value, channel->getOperatingWidth());
-            mib->publishStateChange();
-        }
+        if (channel && channel->getOperatingWidth() != Hz(0) && channel->hasChannelChanged())
+            mib->radioOperatingChannelChanged();
     }
 }
 

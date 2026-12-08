@@ -13,12 +13,13 @@
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/IIeee80211ChannelAccess.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 
 namespace inet {
 namespace physicallayer {
 
-class INET_API Ieee80211Radio : public FlatRadioBase
+class INET_API Ieee80211Radio : public FlatRadioBase, public IIeee80211ChannelAccess
 {
   public:
     /**
@@ -60,10 +61,11 @@ class INET_API Ieee80211Radio : public FlatRadioBase
 
   public:
     Ieee80211Radio();
-    bool hasGroupedCca() const { return groupedCcaEnabled; }
-    bool hasBondedChannel() const { return par("bondedChannel").boolValue(); }
-    bool isPrimaryCcaBusy() const { return primaryCcaBusy; }
-    bool hasSecondaryChannelsBeenIdle(Hz width, simtime_t interval) const;
+    virtual bool hasGroupedCca() const override { return groupedCcaEnabled; }
+    virtual bool hasBondedChannel() const override { return par("bondedChannel").boolValue(); }
+    virtual bool isPrimaryCcaBusy() const override { return primaryCcaBusy; }
+    virtual bool hasSecondaryChannelsBeenIdle(Hz width, simtime_t interval) const override;
+    virtual const Ieee80211Channel *getOperatingChannel() const override;
     bool wasSecondaryIdleBeforeReception(const ITransmission *transmission) const;
 
     virtual void setModeSet(const Ieee80211ModeSet *modeSet);

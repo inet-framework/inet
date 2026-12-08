@@ -155,11 +155,11 @@ void Ieee80211MgmtAp::frameTransmissionFinished(const Packet *responseFrame, Fra
             bool validVht = sta->second.pendingVhtCapabilitiesValid && mib->isVhtOperationSupported() &&
                     sta->second.pendingVhtGeneration == mib->getVhtCapabilityGeneration();
             auto vhtCapabilities = sta->second.pendingVhtCapabilities;
+            auto vhtOperation = mib->getLocalVhtOperation();
             clearPendingAssociation(&sta->second);
-            if (htStateAvailable)
             if (htStateAvailable || mib->isVhtOperationSupported())
                 mib->installBssAndPeerState(mib->getBssRateSet(), address, peerRateSet, validHt ? &capabilities : nullptr,
-                        validVht ? &vhtCapabilities : nullptr, validVht ? &mib->getLocalVhtOperation() : nullptr);
+                        validVht ? &vhtCapabilities : nullptr, validVht ? &vhtOperation : nullptr);
             else
                 mib->installBssAndPeerRateSets(mib->getBssRateSet(), address, peerRateSet);
             mib->publishStateChange();

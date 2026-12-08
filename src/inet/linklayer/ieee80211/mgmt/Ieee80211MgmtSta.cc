@@ -682,6 +682,15 @@ void Ieee80211MgmtSta::disassociate()
     clearCurrentAssociation();
 }
 
+bool Ieee80211MgmtSta::getAssociatedOperatingChannel(int& channel, Hz& width) const
+{
+    if (!mib->getBssStationData().isAssociated || assocAP.operatingWidth == Hz(0))
+        return false;
+    channel = assocAP.operatingChannel;
+    width = assocAP.operatingWidth;
+    return true;
+}
+
 void Ieee80211MgmtSta::clearCurrentAssociation(bool publish)
 {
     ASSERT(mib->getBssStationData().isAssociated);
@@ -1072,14 +1081,14 @@ void Ieee80211MgmtSta::processAssociationResponse(Packet *packet, const Ptr<cons
         mib->setAssociated(true);
         (ApInfo&)assocAP = (*ap);
         if (bonded) {
+            assocAP.operatingChannel = assocAP.channel;
             assocAP.operatingWidth = MHz(20);
             if (responseVhtValid)
                 assocAP.operatingWidth = responseVhtOperation.channelWidth;
             else if (responseHtStatus == HtAssociationResponseStatus::VALID_HT &&
                      mib->getLocalHtCapabilities().supportedChannelWidths.count(responseHtOperation.operatingChannelWidth))
                 assocAP.operatingWidth = responseHtOperation.operatingChannelWidth;
-            mib->setAssociatedOperatingChannel(assocAP.channel, assocAP.operatingWidth);
-            changeChannel(assocAP.channel, assocAP.operatingWidth);
+            changeChannel(assocAP.operatingChannel, assocAP.operatingWidth);
         }
         assocAP.supportedRates = responseBody->getSupportedRates();
         assocAP.extendedSupportedRatesPresent = responseBody->getExtendedSupportedRatesPresent();
@@ -1201,9 +1210,13 @@ void Ieee80211MgmtSta::handleReassociationFailure(ApInfo *ap)
         disassociate();
     else {
         mib->removePeerCapabilities(ap->address);
+        if (mib->getBssStationData().isAssociated) {
+            if (assocAP.operatingWidth == Hz(0))
+                changeChannel(assocAP.channel);
+            else
+                changeChannel(assocAP.operatingChannel, assocAP.operatingWidth);
+        }
         mib->publishStateChange();
-        if (mib->getBssStationData().isAssociated)
-            changeChannel(assocAP.channel, assocAP.operatingWidth);
     }
 }
 
@@ -1421,20 +1434,15 @@ bool Ieee80211MgmtSta::storeAPInfo(Packet *packet, const Ptr<const Ieee80211Mgmt
         rescheduleAfter(MAX_BEACONS_MISSED * assocAP.beaconInterval, assocAP.beaconTimeoutMsg);
         mib->commitBss(ap->ssid, ap->address, ap->band, ap->channel,
                 candidate.htOperationPresent ? &candidate.htOperation : nullptr);
-        if (mib->isLocalHtCapable() && candidate.htCapabilitiesPresent && candidate.htOperationPresent) {
-            mib->setPeerHtCapabilities(address, candidate.htCapabilities);
-            if (!mib->relationshipAllowsHt(address))
-                EV_WARN << "Beacon from associated AP has unusable HT operation; retaining capability knowledge.\n";
-        }
-        else {
+        bool htAdvertised = mib->isLocalHtCapable() && candidate.htCapabilitiesPresent && candidate.htOperationPresent;
+        mib->installBssAndPeerState(advertisedRates, address, advertisedRates,
+                htAdvertised ? &candidate.htCapabilities : nullptr,
+                candidate.vhtAdvertisementValid ? &candidate.vhtCapabilities : nullptr,
+                candidate.vhtAdvertisementValid ? &candidate.vhtOperation : nullptr);
+        if (htAdvertised && !mib->relationshipAllowsHt(address))
+            EV_WARN << "Beacon from associated AP has unusable HT operation; retaining capability knowledge.\n";
+        else if (!htAdvertised)
             EV_INFO << "Beacon from associated AP has no usable HT advertisement or STA is legacy: removing peer HT state for AP address=" << address << "\n";
-            mib->removePeerHtCapabilities(address);
-        }
-        if (candidate.vhtAdvertisementValid)
-            mib->setPeerVhtCapabilities(address, candidate.vhtCapabilities, candidate.vhtOperation);
-        else
-            mib->removePeerVhtCapabilities(address);
-        mib->installBssAndPeerRateSets(advertisedRates, address, advertisedRates);
     }
     else if (signalPowerInd != nullptr && currentAp)
         assocAP.rxPower = candidate.rxPower;

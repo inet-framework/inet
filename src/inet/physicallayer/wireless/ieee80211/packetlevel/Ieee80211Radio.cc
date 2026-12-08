@@ -53,6 +53,12 @@ Ieee80211Radio::Ieee80211Radio() :
 {
 }
 
+const Ieee80211Channel *Ieee80211Radio::getOperatingChannel() const
+{
+    auto ieeeTransmitter = dynamic_cast<const Ieee80211Transmitter *>(transmitter);
+    return ieeeTransmitter ? ieeeTransmitter->getChannel() : nullptr;
+}
+
 bool Ieee80211Radio::hasSecondaryChannelsBeenIdle(Hz width, simtime_t interval) const
 {
     if (width <= MHz(20))
@@ -372,13 +378,17 @@ void Ieee80211Radio::setChannel(const Ieee80211Channel *channel)
     auto receiverChannel = std::make_unique<Ieee80211Channel>(channel->getBand(), channel->getChannelNumber(), channel->getOperatingWidth());
     Ieee80211Transmitter *ieee80211Transmitter = const_cast<Ieee80211Transmitter *>(check_and_cast<const Ieee80211Transmitter *>(transmitter));
     Ieee80211Receiver *ieee80211Receiver = const_cast<Ieee80211Receiver *>(check_and_cast<const Ieee80211Receiver *>(receiver));
+    auto previousChannel = ieee80211Transmitter->getChannel();
+    bool channelChanged = !previousChannel || previousChannel->getBand() != channel->getBand() ||
+            previousChannel->getChannelNumber() != channel->getChannelNumber() ||
+            previousChannel->getOperatingWidth() != channel->getOperatingWidth();
     ieee80211Transmitter->setChannel(ownedChannel.release());
     ieee80211Receiver->setChannel(receiverChannel.release());
     updateGroupedCca(true);
     EV << "Changing radio channel to " << channel->getChannelNumber() << endl;
     abandonAttemptedReceptions();
     Ieee80211RadioChannelChangedDetails details(channel->getBand(),
-            par("bondedChannel").boolValue() ? channel->getOperatingWidth() : Hz(0));
+            par("bondedChannel").boolValue() ? channel->getOperatingWidth() : Hz(0), channelChanged);
     emit(radioChannelChangedSignal, channel->getChannelNumber(), &details);
     emit(listeningChangedSignal, 0);
 }
