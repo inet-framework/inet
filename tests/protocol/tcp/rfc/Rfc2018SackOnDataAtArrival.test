@@ -1,0 +1,79 @@
+%description:
+
+RFC 2018 section 4 -- the data segments that leave at the arrival of an out-of-order segment report
+this segment in their SACK option.
+
+RFC 2018 section 4: "If sent at all, SACK options SHOULD be included in all ACKs which do not ACK
+the highest sequence number in the data receiver's queue." When an out-of-order segment also
+acknowledges data, an INET host sent its new data before it recorded the block of the segment, so
+these data segments had room for a SACK option and no SACK option (BD-93 of the defect list). Linux
+puts the segment into its out-of-order queue (tcp_data_queue_ofo()) before it sends new data
+(tcp_data_snd_check()), so each data segment has the block.
+
+Host A sends 30000 bytes at 0.2 s, and host B sends each byte back at once, over a link with a round
+trip of 20 ms (mss 1000, no timestamps, an initial window of ten segments). The relay removes the
+third data segment of host B once. The next segment of host B is out of order at host A, and it
+acknowledges data of host A, so host A sends new data at once.
+
+Observation: from the arrival of the first out-of-order segment on, and for 5 ms, each segment of
+host A has a SACK option. The last step requires that host A acknowledges all 30000 bytes of host B.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpMutations.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static bool hasNoSackOption(const MatchContext& context)
+{
+    return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) == 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc2018SackOnDataAtArrival")
+        .intercept(tap("tap").from("host2").filterPacket("tcp.sequenceNo == {isnB} + 1 + 2000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the third data segment of host B, the first time"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isnB", "tcp.sequenceNo")
+                  .describe("the SYN-ACK of host B")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.sequenceNo > {isnB} + 1 + 2000")
+                  .first()
+                  .describe("the first segment of host B that is out of order at host A")
+                  .within(0.5))
+        .never(on("host1.tcp").signal("packetSentToLower")
+                   .filterEvent(hasNoSackOption)
+                   .describe("a segment of host A without a SACK option, while it holds out-of-order data")
+                   .within(0.005))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackNo == {isnB} + 1 + 30000")
+                  .describe("the ACK of the last byte of host B")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc2018SackOnDataAtArrival compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+*.host2.app[0].echoFactor = 1
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc2018SackOnDataAtArrival: PASS

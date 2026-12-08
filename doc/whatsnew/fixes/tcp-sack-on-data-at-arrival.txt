@@ -1,0 +1,3 @@
+New data that TCP sends at the arrival of an out-of-order segment reports it by SACK
+
+When an out-of-order segment also acknowledged data, a TCP host sent its new data before it recorded the SACK block of the segment, so these data segments had no SACK option, and only the acknowledgment after them reported the segment. Now the new data segments report it too, as RFC 2018 says and Linux does.
