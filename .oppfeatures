@@ -28,6 +28,19 @@
         linkerFlags = ""
         />
     <feature
+        id = "AisNmeaLive"
+        name = "AIS live NMEA output"
+        description = "Loopback UDP output of receiver-local AIS sentences."
+        initiallyEnabled = "false"
+        requires = "Ais Udp NetworkEmulationSupport"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.applications.aisnmealive inet.examples.aisnmea"
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "AisExamples"
         name = "AIS examples"
         description = "Examples for terrestrial maritime AIS."
