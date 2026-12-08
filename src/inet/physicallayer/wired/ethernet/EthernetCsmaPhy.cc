@@ -369,8 +369,9 @@ void EthernetCsmaPhy::handleStartReception(EthernetSignalBase *signal)
     auto packet = check_and_cast_nullable<Packet *>(signal->getEncapsulatedPacket());
     auto signalType = static_cast<EthernetSignalType>(signal->getKind());
     if (fsm.getState() == IDLE || fsm.getState() == CRS_ON)
-        // NOTE: mac=mac is needed instead of 'this' to eliminate different warnings on both std=c++17 and std=c++20
-        fsm.insertDelayedAction([=, mac=mac] () { mac->handleReceptionStart(signalType, packet != nullptr ? packet->dup() : nullptr); });
+        // NOTE: mac is needed instead of 'this' to eliminate different warnings on both std=c++17 and std=c++20;
+        // the raw pointer is needed because each copy of an opp_component_ptr registers itself in the module
+        fsm.insertDelayedAction([=, mac=mac.get()] () { mac->handleReceptionStart(signalType, packet != nullptr ? packet->dup() : nullptr); });
     updateRxSignals(signal);
 }
 
@@ -388,8 +389,9 @@ void EthernetCsmaPhy::handleEndReception()
         if (packet != nullptr && signal->hasBitError())
             packet->setBitError(true);
         auto esd1 = signal->getEsd1();
-        // NOTE: mac=mac is needed instead of 'this' to eliminate different warnings on both std=c++17 and std=c++20
-        fsm.insertDelayedAction([=, mac=mac] () { mac->handleReceptionEnd(signalType, packet, esd1); });
+        // NOTE: mac is needed instead of 'this' to eliminate different warnings on both std=c++17 and std=c++20;
+        // the raw pointer is needed because each copy of an opp_component_ptr registers itself in the module
+        fsm.insertDelayedAction([=, mac=mac.get()] () { mac->handleReceptionEnd(signalType, packet, esd1); });
         delete signal;
     }
     else {
