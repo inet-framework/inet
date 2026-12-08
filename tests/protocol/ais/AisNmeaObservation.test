@@ -1,0 +1,193 @@
+%description:
+Record receiver-local AIS reports from two different physical reception outcomes.
+
+%postrun-command: python3 check.py
+
+%file: check.py
+from pathlib import Path
+
+sender = Path("sender.nmea").read_bytes().splitlines(keepends=True)
+success = Path("success.nmea").read_bytes().splitlines(keepends=True)
+loss = Path("loss.nmea").read_bytes()
+assert len(sender) == 25 and sender[0].startswith(b"!AIVDO,1,1,,A,")
+assert len(success) == 25 and success[0].startswith(b"!AIVDM,1,1,,A,")
+assert sender[1].startswith(b"!AIVDO,2,1,0,B,") and sender[2].startswith(b"!AIVDO,2,2,0,B,")
+assert success[1].startswith(b"!AIVDM,2,1,0,B,") and success[2].startswith(b"!AIVDM,2,2,0,B,")
+for index in range(11):
+    sequence = str(index % 10).encode()
+    offset = 1 + 2 * index + (index > 0)
+    assert sender[offset].startswith(b"!AIVDO,2,1," + sequence + b",B,")
+    assert success[offset].startswith(b"!AIVDM,2,1," + sequence + b",B,")
+assert sender[3].startswith(b"!AIVDO,1,1,,A,")
+assert success[3].startswith(b"!AIVDM,1,1,,A,")
+assert success[-1].startswith(b"!AIVDM,1,1,,A,")
+raw_armor = success[-1].split(b",")[5].decode("ascii")
+raw_bits = "".join(f"{ord(c) - (48 if ord(c) < 88 else 56):06b}" for c in raw_armor)
+assert bytes(int(raw_bits[i:i + 8], 2) for i in range(0, len(raw_bits), 8)).hex() == "041d6f3454000007fb6c2034121400000000600000"
+assert all(line.endswith(b"\r\n") for line in sender + success)
+assert loss == b""
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/common/packet/chunk/BitsChunk.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *stimulus = nullptr;
+    int voyageCount = 0;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        stimulus = new cMessage("position");
+        scheduleAt(SimTime(0.1), stimulus);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (simTime() == SimTime(3.2)) {
+            const std::string levels = "1100110011001100110011001111111010010101100001011111000101100010100110010101010101010101111010100011111101000111010101101011000101101101010011010101010101010101010101010101010101010111010101010101010100101011111101000011111110";
+            std::vector<bool> bits;
+            for (char level : levels)
+                bits.push_back(level == '1');
+            auto packet = new Packet("raw AIS frame", makeShared<BitsChunk>(bits));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(161975000));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            sendDirect(packet, getParentModule()->getSubmodule("rawEmitter")->getSubmodule("radio")->gate("transmitIn"));
+            return;
+        }
+        if (simTime() >= SimTime(0.3) && simTime() != SimTime(0.7)) {
+            const std::string hex = "141d6f345400000000304c3000005c54d4803050140000000000000000000a07851433f7ec78805208f48000000000000000000000";
+            std::vector<uint8_t> bytes;
+            for (size_t i = 0; i < hex.size(); i += 2)
+                bytes.push_back(std::stoi(hex.substr(i, 2), nullptr, 16));
+            Packet encoded("voyage", makeShared<BytesChunk>(bytes));
+            auto voyage = decodeAisPayload(encoded);
+            ASSERT(voyage != nullptr);
+            auto packet = new Packet("voyage", voyage);
+            packet->setKind(1);
+            sendDirect(packet, getParentModule()->getSubmodule("sender")->getSubmodule("mac")->gate("scriptedIn"));
+            if (++voyageCount < 11)
+                scheduleAt(voyageCount == 1 ? SimTime(0.7) : simTime() + SimTime(0.2), message);
+            else
+                scheduleAt(SimTime(3.2), message);
+            return;
+        }
+        auto position = makeShared<AisClassAPositionReport>();
+        position->setMmsi(123456789);
+        position->setLatitude(0);
+        position->setLongitude(0);
+        position->setRateOfTurn(0);
+        position->setCourseOverGround(0);
+        position->setSpeedOverGround(0);
+        position->setTrueHeading(0);
+        position->setUtcSecond(0);
+        auto packet = new Packet("position", position);
+        packet->setKind(0);
+        sendDirect(packet, getParentModule()->getSubmodule("sender")->getSubmodule("mac")->gate("scriptedIn"));
+        scheduleAt(simTime() == SimTime(0.1) ? SimTime(0.3) : SimTime(0.8), message);
+    }
+
+    void verify() const override
+    {
+        ASSERT(select("success", false, 1, 1).size() == 3);
+        ASSERT(select("success", false, 5, 5).size() == 11);
+        ASSERT(select("loss", false, 1, 1).empty());
+        ASSERT(select("loss", false, 5, 5).empty());
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisNmeaRecorder;
+import inet.applications.ais.AisReporting;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer {}
+
+module ScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 123456789;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+module RawEmitter
+{
+    submodules:
+        mobility: StationaryMobility;
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+}
+
+network AisNmeaObservationTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        sender: ScriptedStation;
+        rawEmitter: RawEmitter;
+        success: ScriptedStation;
+        loss: ScriptedStation;
+        observer: Observer;
+        senderRecorder: AisNmeaRecorder { stationModule = "^.sender"; outputFile = "sender.nmea"; }
+        successRecorder: AisNmeaRecorder { stationModule = "^.success"; outputFile = "success.nmea"; }
+        lossRecorder: AisNmeaRecorder { stationModule = "^.loss"; outputFile = "loss.nmea"; }
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisNmeaObservationTest
+sim-time-limit = 3.5s
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.sender.mobility.initialX = -1200m
+*.rawEmitter.mobility.initialX = -1200m
+*.rawEmitter.radio.receiver[*].receiver.sensitivity = 100dBm
+*.success.mobility.initialX = 0m
+*.loss.mobility.initialX = 0m
+*.success.radio.receiver[*].receiver.sensitivity = -107dBm
+*.loss.radio.receiver[*].receiver.sensitivity = 100dBm
+
+%contains: stdout
+AIS protocol observations passed

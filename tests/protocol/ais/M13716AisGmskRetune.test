@@ -1,6 +1,17 @@
 %description:
 Apply a valid regional command while old- and new-band bursts are in flight.
 
+%postrun-command: python3 check_nmea.py
+
+%file: check_nmea.py
+from pathlib import Path
+
+sentences = Path("regional.nmea").read_bytes().splitlines(keepends=True)
+assert len(sentences) == 2
+assert all(sentence.startswith(b"!AIVDM,1,1,,B,") for sentence in sentences)
+assert all(sentence.endswith(b"\r\n") for sentence in sentences)
+assert 'scalar AisGmskRetuneTest.recorder unsupportedBandReports 1' in Path("regional.sca").read_text()
+
 %includes:
 #include "AisGmskTestSupport.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
@@ -86,6 +97,9 @@ class Observer : public GmskObservationProbe
                 burst.attempted = true;
             else {
                 ASSERT(!check_and_cast<const Packet *>(details)->hasBitError());
+                const auto band = check_and_cast<const Packet *>(details)->getTag<SignalBandInd>();
+                ASSERT(band->getCenterFrequency() == analog->getCenterFrequency());
+                ASSERT(band->getBandwidth() == Hz(25000));
                 burst.completed = true;
             }
         }
@@ -102,6 +116,8 @@ class Observer : public GmskObservationProbe
         ASSERT(sync.front().report->getMmsi() == 1234500 && commands.front().report->getMmsi() == 1234500);
         const auto& command = bursts.at(SimTime(0.20));
         ASSERT(command.band == Hz(AIS2) && command.completed && command.end == retune[0].front());
+        ASSERT(commands.front().frequency == AIS2 && commands.front().bandwidth == 25000);
+        ASSERT(commands.front().frameStart == command.start && commands.front().frameEnd == command.end);
         const auto& oldBurst = bursts.at(SimTime(0.19));
         const auto& newBurst = bursts.at(SimTime(0.205));
         ASSERT(oldBurst.band == Hz(AIS1) && newBurst.band == Hz(REGIONAL_A));
@@ -112,6 +128,7 @@ class Observer : public GmskObservationProbe
         const auto positions = select("ship", false, 1, 1);
         ASSERT(subsequent.completed && positions.size() == 1 && select("ship", false, 5, 5).empty());
         ASSERT(positions.front().frequency == REGIONAL_A && positions.front().frameStart == subsequent.start);
+        ASSERT(positions.front().bandwidth == 25000 && positions.front().frameEnd == subsequent.end);
         ASSERT(positions.front().report->getMmsi() == 244001001);
         const auto& first = receiver("ship", 0)->decisions;
         const auto& second = receiver("ship", 1)->decisions;
@@ -131,6 +148,7 @@ EV << "Observer compiled\n";
 %file: test.ned
 
 import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisNmeaRecorder;
 import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.static.StationaryMobility;
@@ -199,6 +217,7 @@ network AisGmskRetuneTest
         oldBand: ScriptedStation;
         emitter: RawEmitter;
         ship: AisVessel { mmsi = 244005000; profile = "classA"; }
+        recorder: AisNmeaRecorder { stationModule = "^.ship"; outputFile = "regional.nmea"; recordOwnReports = false; }
         observer: Observer;
 }
 
@@ -207,6 +226,7 @@ network AisGmskRetuneTest
 [General]
 network = AisGmskRetuneTest
 sim-time-limit = 0.4s
+output-scalar-file = regional.sca
 cmdenv-event-banners = false
 seed-set = 0
 *.ship.radio.receptionModel = "gmsk"

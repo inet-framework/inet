@@ -1,0 +1,133 @@
+%description:
+Deliver a valid AIS frame without a physical band indication to the MAC.
+
+%postrun-command: python3 check.py
+
+%file: check.py
+from pathlib import Path
+
+assert Path("fallback.nmea").read_bytes() == b""
+assert 'scalar AisFallbackTest.recorder unsupportedBandReports 1' in Path("fallback.sca").read_text()
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class Observer : public inet::aistest::ObservationProbe
+{
+    cMessage *stimulus = nullptr;
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        stimulus = new cMessage("fallback stimulus");
+        scheduleAt(SimTime(0.1), stimulus);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        auto position = makeShared<AisClassAPositionReport>();
+        position->setMmsi(244001001);
+        position->setLatitude(0);
+        position->setLongitude(0);
+        position->setRateOfTurn(0);
+        position->setCourseOverGround(0);
+        position->setSpeedOverGround(0);
+        position->setTrueHeading(0);
+        position->setUtcSecond(0);
+        auto packet = new Packet("frame without band", encodeAisFrame(position));
+        auto timing = packet->addTag<SignalTimeInd>();
+        timing->setStartTime(SimTime(0.09));
+        timing->setEndTime(simTime());
+        send(packet, "out");
+    }
+
+    void verify() const override
+    {
+        auto reports = select("station", false, 1, 1);
+        ASSERT(reports.size() == 1);
+        ASSERT(reports.front().frequency == 161975000);
+        ASSERT(std::isnan(reports.front().bandwidth));
+        ASSERT(reports.front().frameStart == SimTime(0.09));
+        ASSERT(reports.front().frameEnd == SimTime(0.1));
+    }
+
+  public:
+    ~Observer() override { cancelAndDelete(stimulus); }
+};
+
+Define_Module(Observer);
+
+%activity:
+EV << "Observer compiled\n";
+
+%file: test.ned
+
+import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisNmeaRecorder;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Observer
+{
+    gates:
+        output out;
+}
+
+module ScriptedStation
+{
+    gates:
+        input frameIn;
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        frameIn --> mac.receiveIn[0];
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        radio.receiveOut[1] --> mac.receiveIn[1];
+}
+
+network AisFallbackTest
+{
+    submodules:
+        radioMedium: AisRadioMedium;
+        station: ScriptedStation;
+        observer: Observer;
+        recorder: AisNmeaRecorder {
+            stationModule = "^.station";
+            outputFile = "fallback.nmea";
+            recordOwnReports = false;
+        }
+    connections:
+        observer.out --> station.frameIn;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AisFallbackTest
+sim-time-limit = 0.2s
+output-scalar-file = fallback.sca
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+
+%contains: stdout
+AIS protocol observations passed

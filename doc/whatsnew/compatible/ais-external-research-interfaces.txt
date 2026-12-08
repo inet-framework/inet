@@ -1,0 +1,3 @@
+External research workflows for maritime AIS
+
+Timestamped positions can be replayed as AIS fleets, and receiver-local observations can be exported as CSV or NMEA sentences. Optional Linux examples stream NMEA over loopback UDP and exchange motion commands and decoded reports with a local controller at fixed simulation-time boundaries.
