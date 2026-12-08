@@ -453,7 +453,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `bfa9a66153`, BD-88 `b2a8f37cf7` and BD-89 `790c37a2ec` on master `a60e52cfd3`; the statistics `3d3171b8`,
   `fbca2898`, `f14113db`, `4c2727a7`, `78d32795` and `4cea2696` on the master of the statistics, with the mark
   `33258e02`. All entries of F8 are repaired. BD-90 and the candidate N5 are open, and F1 and F3 stay deferred.
-- [ ] **Step 5b. F9: BD-91, and the analysis of BD-90.** The maintainer, 2026-12-08, after the second set of F8 landed
+- [x] **Step 5b. F9: BD-91, and the analysis of BD-90.** The maintainer, 2026-12-08, after the second set of F8 landed
   ("yes" to: N5 joins the list as BD-91 with its gate A, together with the analysis of BD-90, as the last part of TCP
   before the close). BD-91 gets a preview with a protocol test and its measure; BD-90 gets an analysis against RFC
   9937 and Linux, and the maintainer then decides whether it needs a repair or closes as no defect. The probe of N5
@@ -486,6 +486,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   with the limit of 3 %.
   **Gate B of F9 (2026-12-08, "I approve"):** the four commits land in one pull request. On the branch: BD-91
   `a2ff01d5ab`, BD-92 `072f145490`, BD-90 `9e5911529b`, BD-93 `cea41f1725`.
+  **Landed (2026-12-08)** through #1618: BD-91 `c5f6c3ac45`, BD-92 `3921931951`, BD-90 `6b56624584` and BD-93
+  `d204897a1a` on master `38316ef6ea`; the statistics `f8eac0d4`, `29778c0a`, `3c47bae7` and `474937f6` on the master
+  of the statistics, with the mark `16a7ff9f`. All entries of TCP in this plan are repaired; F1 and F3 stay deferred.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification

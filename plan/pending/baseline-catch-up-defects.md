@@ -1986,6 +1986,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   `inet__inet`; counted in packets, as Linux counts, 211 of them send nothing either, and at 12 the delivered segments
   were shorter by their SACK option. Gate A of F9 approved ("I approve"): the third change of F9, for step (C) and for
   the sender SWS avoidance.
+- **State (2026-12-08):** repaired by `6b56624584`, on master on 2026-12-08 through the pull request #1618 (F9).
 - **Place:** the gate of step (C) in `Rfc6675Recovery::stepC()`, and `swsHold` in `TcpConnection::sendData()`.
 - **Fault:** while a host holds out-of-order data, its data segments carry a SACK option (since BD-53) and less data,
   but both places compare with `snd_effmss`, which counts only the timestamp option. In a recovery, the delivery of one
@@ -2005,6 +2006,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-12-08):** gate A of F9 approved ("I approve"): the first change of F9. It also moves two runs of
   `examples/inet/tcpapp`, whose first data come with the ACK of the handshake, before the application accepts the
   connection.
+- **State (2026-12-08):** repaired by `c5f6c3ac45`, on master on 2026-12-08 through the pull request #1618 (F9).
 - **Place:** `TcpConnection::processSegment1stThru8th()` (`TcpConnectionRcvSegment.cc:962` on `a60e52cfd3`), the branch
   that sets `snd_sack` and `ack_now` when RCV.NXT moved.
 - **Fault:** the branch asks whether the receive queue holds any data (`getQueueLength() != 0`), also in-order data that
@@ -2023,6 +2025,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-08):** found by the analysis of BD-90, a gap of the repair of BD-87; gate A of F9 approved ("I
   approve"): the second change of F9.
+- **State (2026-12-08):** repaired by `3921931951`, on master on 2026-12-08 through the pull request #1618 (F9).
 - **Place:** `TcpAlgorithmBase::rearmRexmitTimerOnRetransmission()`.
 - **Fault:** the function returns while the probe timer (TLP) is scheduled, because the probe restarts the
   retransmission timer. But an ACK of new data armed the probe timer before the recovery, nothing cancels it at the
@@ -2038,6 +2041,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 
 - **State (2026-12-08):** found by the analysis of BD-90, a gap of the repair of BD-53; gate A of F9 approved ("I
   approve"): the fourth change of F9.
+- **State (2026-12-08):** repaired by `d204897a1a`, on master on 2026-12-08 through the pull request #1618 (F9).
 - **Place:** `TcpConnection::processSegment1stThru8th()`, the order of the notification of the ACK and of the record of
   the SACK block.
 - **Fault:** when an out-of-order segment also acknowledges data, the notification sends new data before the block of
