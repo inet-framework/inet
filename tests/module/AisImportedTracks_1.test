@@ -1,0 +1,191 @@
+%description:
+Check imported track playback and UTC fields for Class A and both Class B profiles.
+
+%extraargs: -r 0..2
+%postrun-command: python3 check.py
+
+%file: check.py
+
+import csv
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path.cwd().parents[3]
+positions = root / "examples/ais/imported-fleet-positions.csv"
+converter = root / "examples/mobility/maritime/scripts/prepare_ais_tracks.py"
+generator = root / "examples/ais/generate-imported-scenario.py"
+with tempfile.TemporaryDirectory() as temp:
+    parent = Path(temp)
+    for variant, origin, end in (
+        ("direct", "2026-12-08T12:00:17.25Z", "2026-12-08T12:03:17.25Z"),
+        ("fractional", "2026-12-08T12:00:17.123456Z", "2026-12-08T12:03:17.123456Z"),
+        ("cs", "2026-12-08T12:00:17.25Z", "2026-12-08T12:03:17.25Z"),
+    ):
+        bundle = parent / variant
+        subprocess.run([sys.executable, str(converter), "--mode", "research", "--input", str(positions),
+                        "--from", origin, "--to", end, "--output-dir", str(bundle)], check=True)
+        profiles = parent / (variant + ".csv")
+        profiles.write_text("mmsi,profile\n244001001,classA\n244001002," +
+                            ("classBCs" if variant == "cs" else "classBSo") + "\n")
+        subprocess.run([sys.executable, str(generator), "--track-manifest", str(bundle / "tracks-manifest.json"),
+                        "--profiles", str(profiles), "--default-profile", "classA",
+                        "--shore-mmsi", "1234500", "--shore", "0", "0", "0", "--anchor", "0", "0", "0",
+                        "--warmup-seconds", "90", "--drain-seconds", "1",
+                        "--drain-justification", "fixture"], check=True)
+        manifest = json.loads((bundle / "scenario-manifest.json").read_text())
+        assert manifest["duration_us"] == 180000000
+        ini = (bundle / "imported.ini").read_text()
+        assert ('*.ship[1].profile = "' + ("classBCs" if variant == "cs" else "classBSo") + '"') in ini
+        for index, mmsi in enumerate(("244001001", "244001002")):
+            with (bundle / "tracks" / (mmsi + ".csv")).open(newline="") as stream:
+                generated = list(csv.reader(stream))
+            with Path("track" + ("A" if index == 0 else "B") + ".csv").open(newline="") as stream:
+                expected = list(csv.reader(stream))
+            assert generated[0] == expected[0]
+            assert [[float(x) for x in row] for row in generated[1:] if row] == [
+                [float(x) for x in row] for row in expected[1:] if row]
+
+%file: test.cc
+
+#include <cmath>
+#include "inet/applications/ais/AisReporting.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/linklayer/ais/AisMessage_m.h"
+#include "inet/mobility/contract/IMobility.h"
+
+using namespace inet;
+using namespace inet::ais;
+
+class ImportedTracksProbe : public cSimpleModule, public cListener
+{
+    cMessage *sample = nullptr;
+    int observed[2] = {0, 0};
+    int samples = 0;
+
+    int numInitStages() const override { return NUM_INIT_STAGES; }
+    void initialize(int stage) override
+    {
+        if (stage == INITSTAGE_LAST) {
+            for (int i = 0; i < 2; i++)
+                getParentModule()->getSubmodule("ship", i)->getSubmodule("mac")->subscribe("reportTransmitted", this);
+            sample = new cMessage("sample");
+            scheduleAt(simTime(), sample);
+        }
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        for (int i = 0; i < 2; i++) {
+            auto reporting = check_and_cast<AisReporting *>(getParentModule()->getSubmodule("ship", i)->getSubmodule("reporting"));
+            const auto motion = reporting->getMotion();
+            const double expectedLongitude = 0.001 + 0.001 * i + (2.25 + simTime().dbl()) * 0.0015 / 50;
+            ASSERT(std::abs(motion.longitude - std::lround(expectedLongitude * 600000)) <= 6);
+            ASSERT(std::abs(motion.latitude) <= 6);
+        }
+        samples++;
+        if (samples == 1)
+            scheduleAt(SimTime(50), message);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override
+    {
+        const auto packet = check_and_cast<const Packet *>(value);
+        const auto message = packet->peekAtFront<AisMessage>();
+        const auto ship = source->getParentModule();
+        int second = -1;
+        if (auto report = dynamicPtrCast<const AisClassAPositionReport>(message))
+            second = report->getUtcSecond();
+        else if (auto report = dynamicPtrCast<const AisClassBPositionReport>(message))
+            second = report->getUtcSecond();
+        if (second >= 0) {
+            const double epoch = ship->par("utcEpoch").doubleValue();
+            ASSERT(second == int(std::floor(epoch + simTime().dbl())) % 60);
+            ASSERT(simTime() >= SimTime(60));
+            const bool cs = ship->par("profile").stdstringValue() == "classBCs";
+            const double anchor = cs ? 0.003 : -std::fmod(epoch, 60.0);
+            const double slotTime = simTime().dbl() - (cs ? 20.0 / 9600 : 0);
+            const double slot = std::round((slotTime - anchor) * 37.5);
+            ASSERT(std::abs(slotTime - (anchor + slot / 37.5)) <= (cs ? 0.000010 : 0.000001));
+            observed[ship->getIndex()]++;
+        }
+    }
+
+    using cListener::finish;
+    void finish() override
+    {
+        ASSERT(samples == 2 && observed[0] > 0 && observed[1] > 0);
+        EV << "Imported tracks and UTC passed\n";
+    }
+
+  public:
+    ~ImportedTracksProbe() override { unsubscribeAll(); cancelAndDelete(sample); }
+};
+
+Define_Module(ImportedTracksProbe);
+
+%file: test.ned
+import inet.examples.ais.ImportedAisFleet;
+
+simple ImportedTracksProbe { parameters: @class(::ImportedTracksProbe); }
+network ImportedFixture extends ImportedAisFleet
+{
+    submodules:
+        probe: ImportedTracksProbe;
+}
+
+%file: trackA.csv
+latitude,longitude,altitude,time
+0,0.001,0,0
+0,0.0025,0,50
+0,0.0040,0,100
+0,0.0055,0,150
+0,0.0070,0,200
+
+%file: trackB.csv
+latitude,longitude,altitude,time
+0,0.002,0,0
+0,0.0035,0,50
+0,0.0050,0,100
+0,0.0065,0,150
+0,0.0080,0,200
+
+%inifile: omnetpp.ini
+[General]
+network = ImportedFixture
+sim-time-limit = 180s
+simtime-resolution = us
+seed-set = 0
+*.fleetSize = 2
+*.shore.mmsi = 1234500
+*.ship[0].mmsi = 244001001
+*.ship[1].mmsi = 244001002
+*.ship[0].profile = "classA"
+*.ship[1].profile = "${profile=classBSo,classBSo,classBCs}"
+*.ship[*].utcEpoch = ${epoch=1796731217.25s,1796731217.123456s,1796731217.25s ! profile}
+*.shore.utcEpoch = ${epoch}
+*.shore.mac.directUtc = true
+*.ship[0].mac.directUtc = true
+*.ship[1].mac.directUtc = "${profile}" != "classBCs"
+*.ship[1].mac.initialPhase = 3ms
+*.ship[1].radio.receiver[*].receiver.sensitivity = 100dBm
+*.shore.mobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+*.shore.mobility.initialLatitude = 0deg
+*.shore.mobility.initialLongitude = 0deg
+*.shore.mobility.initialAltitude = 0m
+*.shore.mobility.initFromDisplayString = false
+*.shore.mobility.updateFromDisplayString = false
+*.geographicCoordinateSystem.sceneLatitude = 0deg
+*.geographicCoordinateSystem.sceneLongitude = 0deg
+*.ship[*].mobility.typename = "GnssTrackMobility"
+*.ship[*].mobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+*.ship[*].mobility.trackFormat = "csv"
+*.ship[*].mobility.loopMode = "none"
+*.ship[*].mobility.trackStartTime = -2.25s
+*.ship[0].mobility.trackData = readFile("trackA.csv")
+*.ship[1].mobility.trackData = readFile("trackB.csv")
+
+%contains: stdout
+Imported tracks and UTC passed
