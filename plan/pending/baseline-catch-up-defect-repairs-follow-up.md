@@ -414,7 +414,17 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   for each mode), part 1 of BD-84, and N4. **The maintainer (2026-12-08, "I approve"):** the reading (b) at each step
   (3) in both modes; part 1 of BD-84 stays; N4 joins the list as BD-90, analysed later. The eight are rebased onto
   master `ca870febb6` (after #1606), with the commit of BD-74 split into three (a move-only refactor, the reading (b),
-  the duplicate ACK of DupThresh); then their baselines are measured in the image of the CI.
+  the duplicate ACK of DupThresh); then their baselines are measured in the image of the CI. **A fault of the commit of
+  BD-53, corrected (2026-12-08).** The first chain measure of the ten commits moved 18 runs of the fingerprints at BD-53
+  only in `~tND`, among them the six runs of `examples/ethernet/vlan` with no loss. The cause: `hasSacksToSend()` asked
+  for any data in the receive queue (`getQueueLength() > 0`) in place of data behind a hole. A data segment that also
+  acknowledges data lets new segments leave before the application takes the data, so each such segment lost the two NOP
+  options before the timestamp option, with no SACK option in their place. Now it asks `hasOutOfOrderData()`. The guard
+  `Rfc2018NoSackWithoutHole.test` fails with the old question (0.220 s) and passes before and after the commit. The branch
+  is rebased onto master `966bec217b`, and the measure runs again from BD-53 on. *A candidate entry (N5), found by reading
+  and not measured:* the same question stands on master in `TcpConnection::processSegment1stThru8th()`
+  (`TcpConnectionRcvSegment.cc:962`): with `autoRead = false`, an in-order segment sets `snd_sack` and `ack_now` while the
+  application did not read the data before it, so the receiver sends an ACK at once, and the delayed ACK does not work.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
