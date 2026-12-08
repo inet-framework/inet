@@ -54,7 +54,8 @@ class WifiVhtHeaderIdentityDriver : public cSimpleModule, public cListener
         const auto header = packet->peekAtFront<Ieee80211PhyHeader>();
         ASSERT(dynamicPtrCast<const Ieee80211VhtPhyHeader>(header) != nullptr);
         ASSERT(dynamicPtrCast<const Ieee80211HtPhyHeader>(header) == nullptr);
-        ASSERT(header->getChunkLength() == selected->getHeaderMode()->getLength());
+        if (header->getChunkLength() != selected->getHeaderMode()->getLength())
+            throw cRuntimeError("Transmitted VHT header length differs from the selected mode");
         checked = true;
         emit(registerSignal("testVhtHeaderIdentity"), 1L);
     }

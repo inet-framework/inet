@@ -269,19 +269,7 @@ bps Ieee80211VhtSignalMode::computeNetBitrate() const
 
 b Ieee80211VhtSignalMode::getLength() const
 {
-    return getMCSLength() +
-           getCBWLength() +
-           getHTLengthLength() +
-           getSmoothingLength() +
-           getNotSoundingLength() +
-           getReservedLength() +
-           getAggregationLength() +
-           getSTBCLength() +
-           getFECCodingLength() +
-           getShortGILength() +
-           getNumOfExtensionSpatialStreamsLength() +
-           getFCSLength() +
-           getTailBitsLength();
+    return b(48); // Two 24-bit VHT-SIG-A fields.
 }
 
 bps Ieee80211VhtDataMode::computeGrossBitrate() const

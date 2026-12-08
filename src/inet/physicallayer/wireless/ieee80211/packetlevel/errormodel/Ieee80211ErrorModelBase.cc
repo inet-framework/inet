@@ -25,7 +25,7 @@ double Ieee80211ErrorModelBase::computePacketErrorRate(const ISnir *snir, IRadio
     auto transmission = check_and_cast<const Ieee80211Transmission *>(snir->getReception()->getTransmission());
     auto mode = transmission->getMode();
     auto phyHeader = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
-    auto headerLength = mode->getHeaderMode()->getLength();
+    auto headerLength = phyHeader->getChunkLength();
     auto dataLength = computeDataLength(mode, phyHeader->getLengthField());
     // TODO check header length and data length for OFDM (signal) field
     double headerSuccessRate = getHeaderSuccessRate(mode, headerLength.get<b>(), getScalarSnir(snir));
@@ -63,7 +63,7 @@ double Ieee80211ErrorModelBase::computeBitErrorRate(const ISnir *snir, IRadioSig
     double scalarSnir = getScalarSnir(snir, startTime, endTime);
     if (part == IRadioSignal::SIGNAL_PART_HEADER) {
         // each bit of the PHY header chunk has its share of the success rate of the header
-        double headerSuccessRate = getHeaderSuccessRate(mode, mode->getHeaderMode()->getLength().get<b>(), scalarSnir);
+        double headerSuccessRate = getHeaderSuccessRate(mode, phyHeader->getChunkLength().get<b>(), scalarSnir);
         return -std::expm1(std::log(headerSuccessRate) / phyHeader->getChunkLength().get<b>());
     }
     else {
