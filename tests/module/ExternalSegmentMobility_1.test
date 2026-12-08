@@ -1,0 +1,122 @@
+%description:
+Check piecewise scene motion and a two-vessel boundary update. The first
+notification must expose both new velocities, even when the ordinary
+mobility timers are scheduled at that same tick.
+
+%file: test.cc
+
+#include "inet/mobility/single/ExternalSegmentMobility.h"
+
+using namespace inet;
+
+class Probe : public cSimpleModule, public cListener
+{
+    ExternalSegmentMobility *mobility[2] = {};
+    cMessage *sample = nullptr;
+    int updates[2] = {};
+    bool publishing = false;
+
+    void initialize() override
+    {
+        for (int i = 0; i < 2; i++) {
+            mobility[i] = check_and_cast<ExternalSegmentMobility *>(getParentModule()->getSubmodule("ship", i));
+            mobility[i]->subscribe("mobilityStateChanged", this);
+        }
+        sample = new cMessage("sample motion");
+        sample->setSchedulingPriority(-1);
+        scheduleAt(SIMTIME_ZERO, sample);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *, cObject *) override
+    {
+        if (simTime() == SimTime(5)) {
+            ASSERT(publishing);
+            updates[source == mobility[0] ? 0 : 1]++;
+            ASSERT(mobility[0]->getCurrentVelocity() == Coord(0, 1, 0));
+            ASSERT(mobility[1]->getCurrentVelocity() == Coord(1, 0, 0));
+        }
+    }
+
+    void handleMessage(cMessage *msg) override
+    {
+        if (simTime() == SIMTIME_ZERO) {
+            ASSERT(mobility[0]->getBoundaryState().position == Coord::ZERO);
+            ASSERT(mobility[0]->getCurrentVelocity() == Coord(2, 0, 0));
+            scheduleAt(SimTime(2.5), msg);
+        }
+        else if (simTime() == SimTime(2.5)) {
+            ASSERT(mobility[0]->getCurrentPosition() == Coord(5, 0, 0));
+            scheduleAt(SimTime(5), msg);
+        }
+        else if (simTime() == SimTime(5)) {
+            ASSERT(mobility[0]->getBoundaryState().position == Coord(10, 0, 0));
+            auto first = mobility[0]->prepareSegment(Coord(0, 1, 0), 180, SimTime(2));
+            auto second = mobility[1]->prepareSegment(Coord(1, 0, 0), 90, SimTime(2));
+            ASSERT(mobility[0]->getBoundaryState().velocity == Coord(2, 0, 0));
+            mobility[0]->installSegment(first);
+            mobility[1]->installSegment(second);
+            ASSERT(updates[0] == 0 && updates[1] == 0);
+            publishing = true;
+            mobility[0]->publishSegment();
+            mobility[1]->publishSegment();
+            publishing = false;
+            scheduleAt(SimTime(7), msg);
+        }
+        else {
+            ASSERT(updates[0] == 1 && updates[1] == 1);
+            const auto state = mobility[0]->getBoundaryState();
+            ASSERT(state.position == Coord(10, 2, 0) && state.yawDeg == 180);
+            ASSERT(mobility[0]->getCurrentAngularPosition().rotate(Coord::X_AXIS).distance(Coord(-1, 0, 0)) < 1e-12);
+            EV << "External segment boundaries passed\n";
+            endSimulation();
+        }
+    }
+
+  public:
+    ~Probe() override { unsubscribeAll(); cancelAndDelete(sample); }
+};
+
+Define_Module(Probe);
+
+%file: test.ned
+
+import inet.mobility.single.ExternalSegmentMobility;
+
+simple Probe
+{
+    parameters:
+        @class(::Probe);
+}
+
+network SegmentFixture
+{
+    submodules:
+        ship[2]: ExternalSegmentMobility;
+        probe: Probe;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SegmentFixture
+simtime-resolution = us
+cmdenv-express-mode = false
+*.ship[*].subjectModule = ""
+*.ship[*].constraintAreaMinX = -20m
+*.ship[*].constraintAreaMaxX = 20m
+*.ship[*].constraintAreaMinY = -20m
+*.ship[*].constraintAreaMaxY = 20m
+*.ship[*].constraintAreaMinZ = 0m
+*.ship[*].constraintAreaMaxZ = 0m
+*.ship[*].initialX = 0m
+*.ship[*].initialY = 0m
+*.ship[*].initialZ = 0m
+*.ship[*].initialVelocityX = 2mps
+*.ship[*].initialVelocityY = 0mps
+*.ship[*].initialYaw = 0deg
+*.ship[*].initialDurationTicks = 5000000
+*.ship[*].maxSpeed = 4mps
+*.ship[*].updateInterval = 1s
+
+%contains: stdout
+External segment boundaries passed

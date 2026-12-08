@@ -1,0 +1,135 @@
+%description:
+Reject invalid moves without installing a replacement segment. A query
+past the last supplied segment must fail instead of extrapolating.
+
+%postrun-command: python3 check-initial.py
+
+%file: check-initial.py
+
+import subprocess
+from pathlib import Path
+
+name = "ExternalSegmentMobility_2"
+simulator = next(path.resolve() for path in (Path(name + "_dbg"), Path(name), Path("work"), Path("../work"))
+                 if path.is_file())
+root = Path.cwd().parents[3]
+ned_path = f"{root / 'src'};."
+excluded = ";".join((root / ".nedexclusions").read_text().splitlines())
+cases = (
+    ("initialDurationTicks=0", "Invalid external segment duration"),
+    ("initialDurationTicks=-1", "Invalid external segment duration"),
+    ("initialDurationTicks=1.5", "from type double to integer"),
+    ("initialYaw=nan", "Invalid external segment velocity or orientation"),
+    ("initialX=2m", "outside its finite mobility constraints"),
+)
+for override, expected in cases:
+    result = subprocess.run(
+        [str(simulator), "-u", "Cmdenv", "-n", ned_path, "-x", excluded,
+         "-f", "omnetpp.ini", "-r", "0", f"--*.ship.{override}"],
+        text=True, capture_output=True, timeout=30)
+    if result.returncode == 0 or expected not in result.stderr:
+        raise RuntimeError(f"{override}: expected {expected}\n{result.stdout}\n{result.stderr}")
+
+%file: test.cc
+
+#include "inet/mobility/single/ExternalSegmentMobility.h"
+
+#include <limits>
+
+using namespace inet;
+
+class Probe : public cSimpleModule
+{
+    ExternalSegmentMobility *mobility = nullptr;
+    cMessage *sample = nullptr;
+
+    template<typename Operation>
+    void expectError(Operation operation)
+    {
+        try {
+            operation();
+        }
+        catch (const cRuntimeError&) {
+            return;
+        }
+        throw cRuntimeError("Expected external segment rejection");
+    }
+
+    void initialize() override
+    {
+        mobility = check_and_cast<ExternalSegmentMobility *>(getParentModule()->getSubmodule("ship"));
+        sample = new cMessage("sample motion");
+        scheduleAt(SimTime(0.5), sample);
+    }
+
+    void handleMessage(cMessage *msg) override
+    {
+        if (simTime() == SimTime(0.5)) {
+            expectError([&] { mobility->prepareSegment(Coord::ZERO, 0, SimTime(1)); });
+            expectError([&] { mobility->getBoundaryState(); });
+            scheduleAt(SimTime(1), msg);
+        }
+        else if (simTime() == SimTime(1)) {
+            expectError([&] { mobility->prepareSegment(Coord::ZERO, 0, SIMTIME_ZERO); });
+            expectError([&] { mobility->prepareSegment(Coord::ZERO, 0, SimTime(-1)); });
+            expectError([&] { mobility->prepareSegment(Coord::ZERO, std::numeric_limits<double>::infinity(), SimTime(1)); });
+            expectError([&] { mobility->prepareSegment(Coord(3, 0, 0), 0, SimTime(1)); });
+            expectError([&] { mobility->prepareSegment(Coord(1, 0, 0), 0, SimTime(3)); });
+            ASSERT(mobility->getBoundaryState().position == Coord(1, 0, 0));
+            scheduleAt(SimTime(1.5), msg);
+        }
+        else {
+            expectError([&] { mobility->getCurrentPosition(); });
+            EV << "External segment rejections passed\n";
+            endSimulation();
+        }
+    }
+
+  public:
+    ~Probe() override { cancelAndDelete(sample); }
+};
+
+Define_Module(Probe);
+
+%file: test.ned
+
+import inet.mobility.single.ExternalSegmentMobility;
+
+simple Probe
+{
+    parameters:
+        @class(::Probe);
+}
+
+network SegmentRejections
+{
+    submodules:
+        ship: ExternalSegmentMobility;
+        probe: Probe;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = SegmentRejections
+simtime-resolution = us
+cmdenv-express-mode = false
+*.ship.subjectModule = ""
+*.ship.constraintAreaMinX = -2m
+*.ship.constraintAreaMaxX = 2m
+*.ship.constraintAreaMinY = -2m
+*.ship.constraintAreaMaxY = 2m
+*.ship.constraintAreaMinZ = 0m
+*.ship.constraintAreaMaxZ = 0m
+*.ship.initialX = 0m
+*.ship.initialY = 0m
+*.ship.initialZ = 0m
+*.ship.initialVelocityX = 1mps
+*.ship.initialVelocityY = 0mps
+*.ship.initialYaw = 0deg
+*.ship.initialDurationTicks = 1000000
+*.ship.maxSpeed = 2mps
+*.ship.updateInterval = 0s
+
+%contains: stdout
+External segment rejections passed
