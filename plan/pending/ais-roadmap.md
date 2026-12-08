@@ -34,10 +34,10 @@ The RATDMA investigation and the Message 8 codec and receive series can be revie
 | Work | Review or execution state |
 |---|---|
 | R01 | Reproduced both discrepancies with seed-1 RF fixtures. |
-| R02–R03 | Verified retained membership after rejection and one-frame exclusion after successful reuse. |
+| R02–R03 | Verified retained membership, candidate exhaustion, failed submission and the one-frame exclusion for one- and two-slot reports. |
 | C02–C03 | Verified independent payload and VHF vectors, including fresh serialization and a 112-bit frame. |
-| C04 and C08 | Verified reception through the bound application. The focused current-slot observation variant remains a coverage target. |
-| C09–C11 | Verified the mobile allowance and rollover on both transmitting mobile profiles and a twenty-first successful send on shore. Further scheduling and reservation variants remain coverage targets. |
+| C04 and C08 | Verified delivery through the bound application and current-slot occupancy after reception. |
+| C09–C11 | Verified the mobile allowance and rollover, a twenty-first send on shore, the RF deadline boundary, static-report preemption and shore reservation protection through rollover and restart. |
 
 Use the [draft planning procedure](../../doc/project/guide/write-an-implementation-plan.md) and its [planning rules](../../doc/project/rule/planning.md) for reviewing these plans. The current [commit series](../../doc/project/rule/pull-request.md#pr-series-plan) and [protocol test requirements](../../doc/project/rule/testing.md#tr-plan-protocol) apply independently. Apply the [architecture rules](../../doc/project/rule/architecture.md), the [minimal-design rule](../../doc/project/rule/quality.md#qr-design-minimal) and the [verification gates](../../doc/project/guide/run-the-gates.md) during implementation. Runtime evidence requires matching INET builds and recorded test results.
 
@@ -46,5 +46,6 @@ Use the [draft planning procedure](../../doc/project/guide/write-an-implementati
 The working tree implements the RATDMA changes and W01–W02. The test
 selected for Message 8 end-to-end coverage exercises the socket, the mobile
 and shore allowances, alternating channels and long-burst reception in the
-same topology. The detailed plans list further independent boundary and
-cancellation variants. See the [verification record](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8).
+same topology. The follow-up fixtures cover the remaining roadmap checks,
+and the AIS-disabled debug build and the three scoped fingerprints pass.
+See the [verification record](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8).

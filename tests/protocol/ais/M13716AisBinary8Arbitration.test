@@ -1,0 +1,303 @@
+%description:
+Check the tick-exact Message 8 deadline, static-report preemption and receive-slot accounting.
+
+%extraargs: -r 0..8
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/ais/AisSocket.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class ArbitrationProbe : public cSimpleModule, public cListener, public AisSocket::Callback
+{
+    static constexpr int deadlineSlot = 4800;
+    AisSocket socket;
+    cMessage *timer = nullptr;
+    cMessage *staticUpdate = nullptr;
+    cMessage *rebind = nullptr;
+    simsignal_t candidateSignal;
+    simsignal_t transmissionSignal;
+    simsignal_t occupancySignal;
+    uint64_t requestId = 0;
+    simtime_t submittedAt;
+    bool candidateChecked = false;
+    bool outcomeChecked = false;
+    unsigned broadcasts = 0;
+    unsigned staticReports = 0;
+    unsigned received = 0;
+    int occupied = -1;
+    std::vector<std::pair<int64_t, int64_t>> advertised;
+
+    int variant() const { return par("variant").intValue(); }
+
+    Ptr<AisBinaryBroadcast> makeBroadcast(uint32_t mmsi) const
+    {
+        auto payload = makeShared<AisBinaryBroadcast>();
+        payload->setMmsi(mmsi);
+        payload->setFi(1);
+        payload->setChunkLength(b(64));
+        payload->setApplicationDataArraySize(1);
+        payload->setApplicationData(0, 0xa5);
+        return payload;
+    }
+
+    simtime_t rfDuration() const
+    {
+        return aisBitTime(8) + aisBitTime(encodeAisFrame(makeBroadcast(244001001))->getChunkLength().get<b>());
+    }
+
+    void initialize() override
+    {
+        timer = new cMessage("Message 8 stimulus");
+        staticUpdate = new cMessage("Static report update");
+        rebind = new cMessage("Rebind after node restart");
+        auto mac = getParentModule()->getSubmodule("mac");
+        candidateSignal = registerSignal("candidateSetEvaluated");
+        transmissionSignal = registerSignal("reportTransmitted");
+        occupancySignal = registerSignal("knownOccupiedSlotCount");
+        mac->subscribe(candidateSignal, this);
+        mac->subscribe(transmissionSignal, this);
+        mac->subscribe(occupancySignal, this);
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        socket.bind();
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        if (variant() < 3)
+            scheduleAt(SimTime(124) + rfDuration() + SimTime::fromRaw(variant() - 1), timer);
+        else if (variant() < 5)
+            scheduleAt(SimTime(125), timer);
+        else if (variant() == 6 || variant() == 8) {
+            if (simTime() == SIMTIME_ZERO)
+                scheduleAt(SimTime(185), rebind);
+            else
+                scheduleAt(SimTime(186), timer);
+        }
+        else
+            scheduleAt(SimTime(186), timer);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == staticUpdate)
+            getParentModule()->getSubmodule("reporting")->par("vesselName").setStringValue("UPDATED");
+        else if (message == rebind) {
+            socket.destroy();
+            socket.bind();
+        }
+        else if (message != timer)
+            socket.processMessage(message);
+        else if (variant() == 4) {
+            auto packet = new Packet("Scripted single-slot broadcast", encodeAisFrame(makeBroadcast(250000009)));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(161975000));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            auto radio = getParentModule()->getParentModule()->getSubmodule("scriptedRadio");
+            sendDirect(packet, radio->gate("transmitIn"));
+        }
+        else {
+            submittedAt = simTime();
+            requestId = socket.broadcast(0, 1, {0xa5});
+            if (variant() == 3)
+                scheduleAfter(SimTime(1, SIMTIME_MS), staticUpdate);
+        }
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal == candidateSignal && requestId && !candidateChecked) {
+            const auto evaluation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+            ASSERT(evaluation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS);
+            if (variant() < 3) {
+                ASSERT(evaluation->last == deadlineSlot - (variant() == 0 ? 1 : 0));
+                ASSERT(bool(evaluation->priorities.count(deadlineSlot)) == (variant() != 0));
+            }
+            else if (variant() >= 5) {
+                // The old frame's local slot 32 has absolute residue 52 modulo 64.
+                const int64_t oldPhaseSlot = 7028;
+                ASSERT(evaluation->first <= oldPhaseSlot && evaluation->last >= oldPhaseSlot);
+                const bool reserved = variant() <= 6;
+                ASSERT(bool(evaluation->priorities.count(oldPhaseSlot)) != reserved);
+                if (reserved)
+                    ASSERT(std::any_of(advertised.begin(), advertised.end(), [&](const auto& block) {
+                        return block.first <= oldPhaseSlot && oldPhaseSlot < block.second &&
+                            (oldPhaseSlot - block.first) % 64 == 0;
+                    }));
+            }
+            else
+                ASSERT(evaluation->priorities.size() >= 4);
+            candidateChecked = true;
+        }
+        else if (signal == transmissionSignal && simTime() >= SimTime(124)) {
+            const auto packet = check_and_cast<const Packet *>(value);
+            const auto payload = packet->peekAtFront<AisMessage>();
+            const auto id = payload->getMessageId();
+            if (id == 20 && variant() >= 5 && simTime() < SimTime(180) &&
+                packet->getTag<SignalBandInd>()->getCenterFrequency() == Hz(161975000)) {
+                const auto decoded = dynamicPtrCast<const AisDataLinkManagement>(
+                    decodeAisPayload(Packet("Message 20 wire payload", packet->peekDataAsBytes())));
+                ASSERT(decoded);
+                const auto slot = std::llround(simTime().dbl() * 37.5);
+                for (size_t i = 0; i < decoded->getReservationsArraySize(); ++i) {
+                    const auto& block = decoded->getReservations(i);
+                    if (block.increment == 64)
+                        advertised.emplace_back(slot + block.offset, slot + block.timeoutMinutes * AIS_SLOTS_PER_FRAME);
+                }
+            }
+            broadcasts += id == 8;
+            staticReports += id == 5;
+        }
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override
+    {
+        if (signal == occupancySignal && simTime() == SimTime(180))
+            occupied = value;
+    }
+
+    void socketClosed() override {}
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(id == requestId && !outcomeChecked);
+        if (variant() == 3)
+            ASSERT(result == AIS_INTERRUPTED && simTime() == submittedAt + SimTime(1, SIMTIME_MS));
+        else if (variant() < 5)
+            ASSERT(result == AIS_SUCCESS && simTime() + rfDuration() <= submittedAt + SimTime(4));
+        else
+            ASSERT(result == AIS_SUCCESS);
+        outcomeChecked = true;
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast& payload, int frequency) override
+    {
+        ASSERT(variant() == 4 && payload.getMmsi() == 250000009 && frequency == 161975000);
+        ++received;
+    }
+
+    using cListener::finish;
+
+    void finish() override
+    {
+        if (variant() == 4)
+            ASSERT(received == 1 && occupied == 1);
+        else {
+            ASSERT(candidateChecked && outcomeChecked);
+            ASSERT(broadcasts == (variant() == 3 ? 0 : 1));
+            if (variant() == 3)
+                ASSERT(staticReports == 1);
+        }
+        EV_INFO << "Message 8 arbitration verified\n";
+    }
+
+  public:
+    ~ArbitrationProbe() override
+    {
+        cancelAndDelete(timer);
+        cancelAndDelete(staticUpdate);
+        cancelAndDelete(rebind);
+    }
+};
+
+Define_Module(ArbitrationProbe);
+
+class ArbitrationSink : public cSimpleModule
+{
+    void handleMessage(cMessage *message) override { delete message; }
+};
+
+Define_Module(ArbitrationSink);
+
+%activity:
+EV << "Arbitration probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.scenario.ScenarioManager;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.node.ais.AisBaseStation;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple ArbitrationProbe like IApp
+{
+    parameters:
+        int variant;
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple ArbitrationSink
+{
+    gates:
+        input in[2];
+}
+
+network AisTestNet
+{
+    parameters:
+        bool shoreCase;
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        vessel: AisVessel if !shoreCase { mmsi = 244001001; hasApp = true; }
+        shore: AisBaseStation if shoreCase { mmsi = 1234500; hasApp = true; }
+        scenarioManager: ScenarioManager;
+        sourceMobility: StationaryMobility;
+        scriptedRadio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.sourceMobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        sink: ArbitrationSink;
+    connections allowunconnected:
+        for i=0..1 {
+            scriptedRadio.receiveOut[i] --> sink.in[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 195s
+seed-set = 1
+**.mobility.initFromDisplayString = false
+*.vessel.mobility.initialX = 0m
+*.vessel.mobility.initialY = 500m
+*.vessel.mobility.initialZ = 0m
+*.sourceMobility.initFromDisplayString = false
+*.sourceMobility.subjectModule = ""
+*.sourceMobility.initialX = 0m
+*.sourceMobility.initialY = 0m
+*.sourceMobility.initialZ = 0m
+*.vessel.reporting.navigationStatus = 5
+*.vessel.profile = "${profile=classA,classA,classA,classA,classBSo,classA,classA,classA,classA}"
+*.shoreCase = ${shore=false,false,false,false,false,true,true,true,true ! profile}
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 500m
+*.shore.mobility.initialZ = 0m
+*.shore.mac.shoreReservations = ${reserved=false,false,false,false,false,true,true,false,false ! profile} ? xml("<reservations><block channel='A' slot='32' count='1' increment='64' lifetime='7'/></reservations>") : xml("<reservations/>")
+*.scenarioManager.script = ${restart=false,false,false,false,false,false,true,false,true ! profile} ? xml("<scenario><shutdown t='179.5s' module='shore'/><startup t='179.75s' module='shore'/></scenario>") : xml("<scenario/>")
+**.app.typename = "ArbitrationProbe"
+**.app.variant = ${variant=0,1,2,3,4,5,6,7,8 ! profile}
+
+%contains: stdout
+Message 8 arbitration verified

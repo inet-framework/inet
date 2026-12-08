@@ -97,9 +97,9 @@ The Message 23 vector keeps the shore MMSI, specifies north-east coordinates −
 
 The integrated radio fixture reproduces both original discrepancies and
 verifies the corrected result. Its seed-1 runs cover candidate retention
-and the one-slot reuse boundary. A third run covers candidate loss and
-replenishment. The two-slot, failed-submission and lifecycle variants
-remain additional coverage targets.
+and the one-slot reuse boundary. Follow-up runs cover candidate loss and
+replenishment, exhaustion, the two-slot reuse boundary, rejected submission
+and re-planning after frequency and clock changes.
 See the [executed results](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8).
 
 Build the matching debug library and execute the explicit selectors associated with the two behavior commits. Run the reproducing cases on each immediate parent where the fixture APIs permit. If an API was introduced by the change, document the dependency and use a behavior-equivalent fixture or targeted negative control. Include the sequences above, parent and changed outcomes, evidence and limits in each reviewer document.

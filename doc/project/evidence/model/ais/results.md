@@ -375,10 +375,10 @@ excluded 7200 while allowing the expiry slot 7201 in the second.
 | Selection | Observed result |
 |---|---|
 | INET builds | Debug and release passed. |
-| AIS protocol files | 42 passed in debug. Includes the independent Message 8 codec cases, RATDMA state and radio cases, and three socket and RF variants for the application service. |
+| AIS protocol files | 43 passed in debug on the follow-up run. Includes eight RATDMA radio variants and nine Message 8 arbitration variants, in addition to the codec, state, allowance and multi-slot tests. |
 | `BinaryBroadcast`, seed set 1, 155 s | Class A, Class B SO and shore requests all committed. Bound receivers decoded the application bytes from MMSIs 244001001, 244001002 and 1234500 on 161.975 MHz. |
 | AIS fork statistical selections, run 0, release | Five passed against statistics revision `05a1623861b470dda80d246050c63d80f242fac0`. |
-| `LowLoadFingerprint`, run 0, 120 s, debug | The two packet fingerprints matched. The event fingerprint changed from `71d1-7617/tplx` to `6780-3c68/tplx`. |
+| `LowLoadFingerprint`, run 0, 120 s, debug | All three fingerprints match after accepting the event fingerprint `6780-3c68/tplx` in place of `71d1-7617/tplx`. |
 
 The only parameter changed in the fingerprint control was the medium's maximum
 transmission duration. With the former 54 ms limit, the same working tree
@@ -386,7 +386,19 @@ reproduced `71d1-7617/tplx`. With 134 ms, the medium can retain transmissions
 long enough for five-slot reception. `RadioMedium` also adds that limit to
 the latest arrival end time when scheduling interference-cache cleanup,
 which changes the event fingerprint.
-The stored fingerprints remain as recorded.
+The one-entry update was authorized on 2026-12-08 after review
+of the exact values and the medium-duration control. The comparison used
+the same configuration, run, mode and 120 s limit as the stored entry.
+
+The follow-up debug build used an isolated checkout of
+`e66082bb26` with `Ais`, `AisExamples`, `AisShowcases` and `AisTests`
+disabled. The makefile excluded the AIS source directories and the resulting
+library exported no AIS socket, RATDMA state or Message 8 symbols.
+
+The follow-up protocol selection adds the deadline, interruption and
+reservation cases to the AIS suite. The test stimuli use seed set 1. The
+deadline stimulus varies the request by one tick, and the shore comparison
+uses matched startup or restart timing with and without the reservation.
 
 The AIS protocol selector was `-w '^tests/protocol/ais$' -f 'M13716Ais.*\.test$'`
 with `opp_run_protocol_tests --load . -p inet -m debug --no-build`.
@@ -398,10 +410,8 @@ The statistical run used `opp_run_statistical_tests --load . -p inet -m release
 -c '^(ChartedMixedFleet|CongestedHarbor|GmskReception|MixedFleet|ShoreControl)$' -r 0`.
 
 The [RATDMA fixtures](../../../../../tests/protocol/ais/ratdma-candidate-maintenance.md)
-and [Message 8 service fixture](../../../../../tests/protocol/ais/binary8-application-reception.md)
-describe the checks exercised. More detailed boundary and cancellation variants
-remain in the [RATDMA](../../../../../plan/pending/ais-ratdma.md) and
-[Message 8](../../../../../plan/pending/ais-binary8.md) plans.
+and [Message 8 service fixtures](../../../../../tests/protocol/ais/binary8-application-reception.md)
+describe the checks exercised.
 
 ## First AIS statistical references
 

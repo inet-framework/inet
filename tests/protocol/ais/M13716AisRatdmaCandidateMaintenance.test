@@ -1,7 +1,7 @@
 %description:
 Check retained RATDMA candidates and reuse after successful shore transmission.
 
-%extraargs: -r 0..2
+%extraargs: -r 0..7
 
 %includes:
 #include "AisTestSupport.h"
@@ -22,8 +22,12 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
     std::vector<Announcement> announcements;
     size_t index = 0;
     cMessage *timer = nullptr;
+    cMessage *staticUpdate = nullptr;
+    cMessage *control = nullptr;
+    int updates = 0;
     simsignal_t candidateSignal;
     std::map<int64_t, std::map<int64_t, int>> candidates;
+    bool replanned = false;
 
     void fill(int& at, int first, int last, bool reusable)
     {
@@ -35,15 +39,40 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
     {
         ObservationProbe::initialize();
         candidateSignal = registerSignal("candidateSetEvaluated");
-        getParentModule()->getSubmodule("shore")->getSubmodule("mac")->subscribe(candidateSignal, this);
+        const auto station = par("twoSlot").boolValue() ? "vessel" : "shore";
+        getParentModule()->getSubmodule(station)->getSubmodule("mac")->subscribe(candidateSignal, this);
+        const auto cancellation = par("cancellation").intValue();
+        if (cancellation) {
+            staticUpdate = new cMessage("Change vessel static data");
+            control = new cMessage("Inject access cancellation");
+            scheduleAt(SimTime(132), staticUpdate);
+            scheduleAt(cancellation == 1 ? SimTime(120) : SimTime(132001, SIMTIME_MS), control);
+            return;
+        }
         int at = 4700;
-        if (par("reuse").boolValue()) {
+        if (par("twoSlot").boolValue()) {
+            fill(at, 4952, 4952, true);
+            fill(at, 4953, 5101, false);
+            at = 6920;
+            fill(at, 7199, 7199, false);
+            fill(at, 7200, 7202, true);
+            fill(at, 7204, 7349, false);
+            staticUpdate = new cMessage("Change vessel static data");
+            scheduleAt(SimTime(132), staticUpdate);
+        }
+        else if (par("reuse").boolValue() || par("refused").boolValue()) {
             fill(at, 4951, 4951, true);
             fill(at, 4952, 5100, false);
             at = 6920;
             fill(at, 7199, 7199, false);
             fill(at, 7200, 7201, true);
             fill(at, 7202, 7348, false);
+        }
+        else if (par("exhausted").boolValue()) {
+            fill(at, 4952, 4953, false);
+            fill(at, 4957, 5100, false);
+            at = 4952;
+            fill(at, 4954, 4956, false);
         }
         else if (par("loss").boolValue()) {
             fill(at, 4952, 4952, false);
@@ -62,10 +91,45 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
 
     void handleMessage(cMessage *message) override
     {
+        if (message == control) {
+            Ptr<AisMessage> report;
+            if (par("cancellation").intValue() == 1 && simTime() > SimTime(132)) {
+                auto region = makeShared<AisRegionalChannelManagement>();
+                region->setSouthWestLongitude(2690);
+                region->setNorthEastLongitude(2710);
+                region->setSouthWestLatitude(31180);
+                region->setNorthEastLatitude(31220);
+                region->setChannelA(13);
+                region->setChannelB(14);
+                report = region;
+            }
+            else {
+                auto clock = makeShared<AisBaseStationReport>();
+                clock->setLatitude(31200000);
+                clock->setLongitude(2700000);
+                report = clock;
+                if (simTime() < SimTime(132))
+                    scheduleAt(SimTime(132001, SIMTIME_MS), control);
+            }
+            report->setMmsi(1234500);
+            sendDirect(new Packet("Access cancellation", report),
+                getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
+            return;
+        }
+        if (message == staticUpdate) {
+            auto reporting = getParentModule()->getSubmodule("vessel")->getSubmodule("reporting");
+            reporting->par("vesselName").setStringValue(updates++ == 0 ? "FIRST" : "SECOND");
+            if (updates == 1 && !par("cancellation").intValue())
+                scheduleAt(aisBitTime(7198 * AIS_BITS_PER_SLOT), staticUpdate);
+            return;
+        }
         const auto& a = announcements[index];
         auto report = makeShared<AisClassAPositionReport>();
         report->setMessageId(3);
         report->setMmsi(a.reusable ? 250000001 : 250000002);
+        report->setSpeedOverGround(87);
+        report->setCourseOverGround(437);
+        report->setTrueHeading(165);
         if (a.reusable) {
             report->setLatitude(31300000);
             report->setLongitude(2700000);
@@ -85,6 +149,8 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
         }
         const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
         if (observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS) {
+            if (simTime() > SimTime(132))
+                replanned = true;
             const auto slot = std::llround(simTime().dbl() * 37.5);
             candidates.emplace(slot, observation->priorities);
             EV_INFO << "RATDMA evaluation at " << slot << ":";
@@ -96,13 +162,52 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
 
     void verify() const override
     {
+        const auto cancellation = par("cancellation").intValue();
+        if (cancellation) {
+            const auto sent = select("vessel", true, 5, 5);
+            ASSERT(candidates.at(4950).count(4951) && replanned && sent.size() == 1);
+            if (cancellation == 1) {
+                ASSERT(select("vessel", false, 22, 22).size() == 1);
+                ASSERT(sent.front().frequency == 156650000);
+            }
+            else {
+                const auto received = select("vessel", false, 4, 4);
+                ASSERT(received.size() == 1);
+                const auto slots = (sent.front().time - received.front().frameStart).dbl() * 37.5;
+                ASSERT(std::abs(slots - std::round(slots)) < 0.0001);
+            }
+            return;
+        }
+        if (par("twoSlot").boolValue()) {
+            ASSERT(select("vessel", false, 3, 3).size() == announcements.size());
+            const auto sent = select("vessel", true, 5, 5);
+            const std::map<int64_t, int> first{{4951, 2}};
+            const std::map<int64_t, int> second{{7202, 2}};
+            ASSERT(candidates.at(4950) == first && candidates.at(7198) == second);
+            ASSERT(sent.size() == 2);
+            ASSERT(std::llround(sent[0].time.dbl() * 37.5) == 4951);
+            ASSERT(std::llround(sent[1].time.dbl() * 37.5) == 7202);
+            return;
+        }
         const auto sends = select("shore", true, 16, 16);
         const auto receptions = select("shore", false, 3, 3);
         ASSERT(receptions.size() == announcements.size());
+        if (par("exhausted").boolValue()) {
+            const std::map<int64_t, int> initial{{4951, 0}, {4954, 0}, {4955, 0}, {4956, 0}};
+            ASSERT(candidates.begin()->second == initial && candidates.rbegin()->second.empty());
+            ASSERT(sends.empty());
+            return;
+        }
         ASSERT(!sends.empty());
         const auto firstSent = std::llround(sends.front().time.dbl() * 37.5);
         EV_INFO << "First shore command sent at " << firstSent << "\n";
-        if (par("reuse").boolValue()) {
+        if (par("refused").boolValue()) {
+            const std::map<int64_t, int> expected{{7200, 2}, {7201, 2}};
+            ASSERT(select("shore", true, 23, 23).empty());
+            ASSERT(candidates.at(7197) == expected);
+            ASSERT(sends.size() == 1 && (firstSent == 7200 || firstSent == 7201));
+        }
+        else if (par("reuse").boolValue()) {
             ASSERT(firstSent == 4951);
             const std::map<int64_t, int> expected{{7201, 2}};
             ASSERT(candidates.at(7197) == expected);
@@ -127,7 +232,12 @@ class RatdmaProbe : public inet::aistest::ObservationProbe
     }
 
   public:
-    ~RatdmaProbe() override { cancelAndDelete(timer); }
+    ~RatdmaProbe() override
+    {
+        cancelAndDelete(timer);
+        cancelAndDelete(staticUpdate);
+        cancelAndDelete(control);
+    }
 };
 
 Define_Module(RatdmaProbe);
@@ -141,6 +251,7 @@ import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.static.StationaryMobility;
 import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
 import inet.physicallayer.wireless.ais.AisRadioPort;
 
@@ -149,6 +260,10 @@ simple RatdmaProbe
     parameters:
         bool reuse;
         bool loss;
+        bool exhausted;
+        bool refused;
+        bool twoSlot;
+        int cancellation;
 }
 
 module ScriptedPeer
@@ -177,6 +292,8 @@ module ScriptedPeer
 
 network AisTestNet
 {
+    parameters:
+        bool twoSlot;
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             parameters:
@@ -184,9 +301,10 @@ network AisTestNet
                 sceneLongitude = 4.5deg;
         }
         radioMedium: AisRadioMedium;
-        shore: AisBaseStation { mmsi = 1234500; }
+        shore: AisBaseStation if !twoSlot { mmsi = 1234500; }
+        vessel: AisVessel if twoSlot { mmsi = 244001001; }
         peer: ScriptedPeer;
-        observer: RatdmaProbe;
+        observer: RatdmaProbe { twoSlot = parent.twoSlot; }
 }
 
 %inifile: omnetpp.ini
@@ -201,10 +319,18 @@ cmdenv-event-banners = false
 *.peer.mobility.initialY = 500m
 *.shore.mobility.initialX = 0m
 *.shore.mobility.initialY = 0m
-*.observer.reuse = ${reuse=false,true,false}
-*.observer.loss = ${loss=false,false,true ! reuse}
-*.shore.mac.shoreSlot = ${phase=0,15,0 ! reuse}
-*.shore.mac.shoreCommands = ${reuse} ? xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/><command time='191.946666666667s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>") : xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>")
+*.vessel.mobility.initialX = 0m
+*.vessel.mobility.initialY = 1000m
+*.vessel.reporting.navigationStatus = 5
+*.observer.reuse = ${reuse=false,true,false,false,false,false,false,false}
+*.observer.loss = ${loss=false,false,true,false,false,false,false,false ! reuse}
+*.observer.exhausted = ${exhausted=false,false,false,true,false,false,false,false ! reuse}
+*.observer.refused = ${refused=false,false,false,false,true,false,false,false ! reuse}
+*.twoSlot = ${twoSlot=false,false,false,false,false,true,true,true ! reuse}
+*.observer.cancellation = ${cancellation=0,0,0,0,0,0,1,2 ! reuse}
+*.vessel.mac.directUtc = ${directUtc=true,true,true,true,true,true,true,false ! reuse}
+*.shore.mac.shoreSlot = ${phase=0,15,0,0,15,15,15,15 ! reuse}
+*.shore.mac.shoreCommands = ${refused} ? xml("<commands><command time='132s' channel='A' payload='5c004b5910fffffffffffff7fff8000000000000'/><command time='191.946666666667s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>") : (${reuse} ? xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/><command time='191.946666666667s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>") : xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>"))
 
 %contains: stdout
 AIS protocol observations passed

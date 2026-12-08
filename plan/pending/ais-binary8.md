@@ -177,11 +177,13 @@ Depends on C10 and C11. Add `src/inet/applications/ais/AisBinaryBroadcastApp.{h,
 
 ## Verification and dependencies
 
-The implementation combines the socket, allowance and multi-slot delivery
-checks in one three-variant radio test. The additional focused variants in
-the proposed series remain coverage targets. The
+The [mobile allowance fixture](../../tests/protocol/ais/M13716AisBinary8MobileAllowance.test)
+covers the socket, allowance and multi-slot delivery. The
+[arbitration fixture](../../tests/protocol/ais/M13716AisBinary8Arbitration.test)
+checks tick-exact deadlines, preemption, current-slot occupancy and advertised
+shore reservations after rollover and restart. The
 [verification record](../../doc/project/evidence/model/ais/results.md#ratdma-and-message-8)
-lists the cases actually executed.
+lists the executed checks.
 
 Build the debug library after changes to compiled source or message definitions. Use the [protocol test runner](../../tests/protocol/lib/AUTHORING.md#10-running-tests) with the applicable basenames. For example, C09's selection is
 
