@@ -457,8 +457,21 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   ("yes" to: N5 joins the list as BD-91 with its gate A, together with the analysis of BD-90, as the last part of TCP
   before the close). BD-91 gets a preview with a protocol test and its measure; BD-90 gets an analysis against RFC
   9937 and Linux, and the maintainer then decides whether it needs a repair or closes as no defect. The probe of N5
-  (`runs/n5`, debug, master `a60e52cfd3`): for 20 segments of 1000 bytes with delayed ACKs and no loss, the receiver
+  (`runs/n5`, debug, master `a60e52cfd3`): for 20000 bytes in 21 segments, with delayed ACKs and no loss, the receiver
   sends 20 ACKs with `autoRead = false` and 11 with `autoRead = true`.
+  **The analysis and the previews (2026-12-08, `runs/f9`).** BD-90 is a wrong size and not the unit of PRR: step (C)
+  and the sender SWS avoidance compare with a segment without its SACK option. The trace of `bulktransfer` also shows
+  two gaps of the second set of F8: BD-92, the timer of BD-87 does not restart while a probe timer is pending, and
+  BD-93, new data at an out-of-order arrival has no SACK block. The previews on `preview/f9`: BD-91 `2f70ef3734`,
+  BD-92 `2393f4997a`, BD-90 `f2ab57b5c7`, BD-93 `e176b22df1`, each with a protocol test that fails before it and
+  passes after it. The measure in the image of the CI: fingerprint runs 2, 8, 11 and 11, statistics files 2, 5, 11 and
+  11, timeouts in these files 0 to 0, 16 to 17, 7 to 4 and 4 to 7. The new timeouts are losses with nothing behind
+  them: in `nclients` a retransmission and the three segments after it, in `bulktransfer` `inet__inet` the
+  retransmission and the last segment. The 386 TCP module tests, the protocol tests and the packetdrill wrappers give
+  no new failure; three protocol tests of the SWS avoidance set `delayedAcksEnabled = false` for their receiver.
+  **Gate A of F9 (2026-12-08, "I approve"):** the four repairs in the order BD-91, BD-92, BD-90, BD-93, each one
+  commit with no parameter, for `Tcp`, `LinuxTcp` and `LegacyTcp`; BD-92 and BD-93 join the list. Next: the commits
+  with their documents, and the re-record.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification

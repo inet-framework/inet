@@ -1976,25 +1976,35 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Repair:** check the timeout of the restore before the burst is sized; no parameter.
 - **Check:** `tcp_pmtud_restore_1`, whose expectations change again, or a protocol test.
 
-#### BD-90: the slow-start reduction bound of PRR counts bytes, not segments
+#### BD-90: the sender compares its window with the size of a segment without its SACK option
 
-- **State (2026-12-08):** open; found by the previews of the second set of F8 (N4 of their report, 2026-12-08); added
-  by the maintainer with the approval of the previews ("I approve"); analysed later.
-- **Place:** `Rfc6675Recovery::prrCwndReduction()`, the part that applies when pipe <= ssthresh (the conservative
-  reduction bound PRR-CRB and the slow-start reduction bound PRR-SSRB of RFC 9937).
-- **Fault:** the bound counts its budget in bytes, so an ACK can get a budget of a part of a segment (56 bytes and 716
-  bytes in `examples/inet/bulktransfer` with the repair of BD-53), and the recovery sends nothing at it. Linux
-  `tcp_cwnd_reduction()` counts packets, as BD-78 repaired for the proportional part; whether Linux would send one
-  segment at these ACKs is not verified.
-- **Baselines:** `examples/inet/bulktransfer` `inet__inet`, `inet_inet_2a` and `inet_inet_2b`: the server conn-19 waits
-  for a timeout at 3.33 s in the previews of BD-53 (debug).
-- **Repair:** to decide: round the budget to whole segments, as BD-78 does for the proportional part.
-- **Check:** to decide.
+- **State (2026-12-08):** found by the previews of the second set of F8 (N4 of their report) as "the slow-start
+  reduction bound of PRR counts bytes, not segments"; added by the maintainer with the approval of the previews ("I
+  approve"); analysed later.
+- **State (2026-12-08):** the analysis of F9 (`runs/f9/bd90`) corrects the fault. RFC 9937 counts bytes, and INET
+  follows it. On master `a60e52cfd3`, the budget of PRR is a part of a segment at 223 of the 2180 ACKs of `bulktransfer`
+  `inet__inet`; counted in packets, as Linux counts, 211 of them send nothing either, and at 12 the delivered segments
+  were shorter by their SACK option. Gate A of F9 approved ("I approve"): the third change of F9, for step (C) and for
+  the sender SWS avoidance.
+- **Place:** the gate of step (C) in `Rfc6675Recovery::stepC()`, and `swsHold` in `TcpConnection::sendData()`.
+- **Fault:** while a host holds out-of-order data, its data segments carry a SACK option (since BD-53) and less data,
+  but both places compare with `snd_effmss`, which counts only the timestamp option. In a recovery, the delivery of one
+  such segment gives a budget that is 8 to 24 bytes too small, and the ACK sends nothing; outside, a full-sized segment
+  is held when the window has room for it, but not for the option. RFC 9293 section 3.7.1 counts the options of the
+  segment, and Linux `tcp_current_mss()` takes the SACK blocks off.
+- **Baselines:** 11 fingerprint runs and 11 statistics files; the three `bulktransfer` runs lose their timeout (the
+  previews).
+- **Repair:** the new `TcpConnection::calculateCurrentMss()`, the effective MSS less the SACK option of now, in both
+  places; no parameter.
+- **Check:** `Rfc9937PrrBudgetWithSackOption.test` and `Rfc9293SwsWithSackOption.test`.
 
 #### BD-91: a receiver that reads explicitly acknowledges each segment at once
 
 - **State (2026-12-08):** in scope as a part of F9 of the follow-up plan (the maintainer: "yes"); found by the
   correction of the commit of BD-53 (the candidate N5).
+- **State (2026-12-08):** gate A of F9 approved ("I approve"): the first change of F9. It also moves two runs of
+  `examples/inet/tcpapp`, whose first data come with the ACK of the handshake, before the application accepts the
+  connection.
 - **Place:** `TcpConnection::processSegment1stThru8th()` (`TcpConnectionRcvSegment.cc:962` on `a60e52cfd3`), the branch
   that sets `snd_sack` and `ack_now` when RCV.NXT moved.
 - **Fault:** the branch asks whether the receive queue holds any data (`getQueueLength() != 0`), also in-order data that
@@ -2006,8 +2016,37 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Baselines:** to measure. No example, showcase or tutorial sets `autoRead = false`; 27 module tests do.
 - **Repair:** ask for data behind a hole, `TcpReceiveQueue::hasOutOfOrderData()`, as `hasSacksToSend()` does since
   BD-53; no parameter.
-- **Check:** a protocol test: a host that reads explicitly receives 20 segments with no loss; today it sends 20 ACKs,
+- **Check:** a protocol test: a host that reads explicitly receives 21 segments with no loss; today it sends 20 ACKs,
   and with `autoRead = true` 11 (`runs/n5` of the evidence folder).
+
+#### BD-92: the retransmission timer does not restart in a recovery while a probe timeout is pending
+
+- **State (2026-12-08):** found by the analysis of BD-90, a gap of the repair of BD-87; gate A of F9 approved ("I
+  approve"): the second change of F9.
+- **Place:** `TcpAlgorithmBase::rearmRexmitTimerOnRetransmission()`.
+- **Fault:** the function returns while the probe timer (TLP) is scheduled, because the probe restarts the
+  retransmission timer. But an ACK of new data armed the probe timer before the recovery, nothing cancels it at the
+  start of the recovery, and in a recovery it expires without a probe (RFC 8985 section 7.2) and without a restart. So
+  with RACK a fast retransmission of SND.UNA usually did not restart the timer, and the timeout could send the segment
+  again less than one RTO after it (RFC 6298 section 5, MUST). RFC 8985 section 8: the timers "are mutually exclusive".
+  Linux has one timer, and `tcp_xmit_retransmit_queue()` sets it to the retransmission timeout.
+- **Baselines:** 8 fingerprint runs and 5 statistics files (the previews).
+- **Repair:** in a recovery, cancel the probe timer and restart the retransmission timer; no parameter.
+- **Check:** `Rfc6298TimerInRackRecovery.test`; the timeout comes 30 ms too early before the repair.
+
+#### BD-93: new data at the arrival of an out-of-order segment has no SACK block
+
+- **State (2026-12-08):** found by the analysis of BD-90, a gap of the repair of BD-53; gate A of F9 approved ("I
+  approve"): the fourth change of F9.
+- **Place:** `TcpConnection::processSegment1stThru8th()`, the order of the notification of the ACK and of the record of
+  the SACK block.
+- **Fault:** when an out-of-order segment also acknowledges data, the notification sends new data before the block of
+  the segment is recorded. Such a data segment has room for a SACK option and no SACK option (RFC 2018 section 4); the
+  ACK that follows has the block. Linux puts the segment into its out-of-order queue (`tcp_data_queue_ofo()`) before it
+  sends new data (`tcp_data_snd_check()`).
+- **Baselines:** 11 fingerprint runs and 11 statistics files (the previews).
+- **Repair:** record the block before the notification; no parameter.
+- **Check:** `Rfc2018SackOnDataAtArrival.test`.
 
 ## 5. What this plan does not establish
 
