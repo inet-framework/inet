@@ -63,3 +63,10 @@ gives a packet-level bit error and no regions.
 :cpp:`computeReceivedPacket(snir, isReceptionSuccessful)`. A MAC that reads a
 received packet in these modes must check the incorrect flags of the chunks
 before it reads their content, for example with :cpp:`Packet::hasBitError()`.
+
+:cpp:`IErrorModel::computeCorruptedPacket(const ISnir *snir)` no longer exists,
+because no mode corrupts the whole packet after a decision of the whole
+reception. The functions :cpp:`corruptPacket()`, :cpp:`corruptChunks()`,
+:cpp:`corruptBytes()`, :cpp:`corruptBits()`, :cpp:`hasProbabilisticError()`,
+and :cpp:`computeCorruptedPacket(packet, ber)` of :cpp:`ErrorModelBase` no
+longer exist either.

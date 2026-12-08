@@ -540,7 +540,7 @@ Implementation facts: Q3 moves 9 fingerprints, of the `ChunkCorruptionMode`, `By
 
 ### Q3b
 
-Status: open. Purpose and scope: remove the old path, which no receiver calls after Q3: `IErrorModel::computeCorruptedPacket(snir)`; `corruptPacket()`, `corruptChunks()`, `corruptBytes()`, `corruptBits()`, `computeCorruptedPacket(packet, ber)`, `hasProbabilisticError()`, and the retry loop of `ErrorModelBase`; the refusal of `Ieee80211ErrorModelBase`. The release note and the migration guide name the removed functions. The removal was a part of Q3 at first. It is a commit of its own, because a commit that moves baselines changes at most 100 source lines ([TR-BASELINE-ATTRIBUTION](../../doc/project/rule/testing.md#tr-baseline-attribution)). All results must keep their values.
+Status: done. Purpose and scope: remove the old path, which no receiver calls after Q3: `IErrorModel::computeCorruptedPacket(snir)`; `corruptPacket()`, `corruptChunks()`, `corruptBytes()`, `corruptBits()`, `computeCorruptedPacket(packet, ber)`, `hasProbabilisticError()`, and the retry loop of `ErrorModelBase`; the refusal of `Ieee80211ErrorModelBase`. The release note and the migration guide name the removed functions. The removal was a part of Q3 at first. It is a commit of its own, because a commit that moves baselines changes at most 100 source lines ([TR-BASELINE-ATTRIBUTION](../../doc/project/rule/testing.md#tr-baseline-attribution)). All results must keep their values.
 
 ### Q4 and Q5
 
