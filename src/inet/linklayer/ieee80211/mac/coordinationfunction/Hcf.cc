@@ -2733,7 +2733,8 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
         simtime_t ifs, bool protect, bool completingOpeningRts, simtime_t elapsedIfs) const
 {
     auto txop = context->getQoSContext()->txopProcedure;
-    auto cost = computePreparedDataTiming(prepared, txop, protect).completeDuration;
+    auto timing = computePreparedDataTiming(prepared, txop, protect);
+    auto cost = timing.completeDuration;
     int previousData = 0;
     for (int i = 0; i < context->getNumSteps(); i++) {
         auto step = dynamic_cast<TransmitStep *>(context->getStep(i));
@@ -2754,11 +2755,31 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
         bool initialOverrun = ifs + cost > txop->getRemaining() && isInitialDataException(context, prepared);
         if (ifs + cost > txop->getRemaining() && !initialOverrun)
             return false;
-        // IEEE Std 802.11-2024, 9.2.5.2(b)(4): a rounded reservation can exceed the TXOP deadline.
-        if (txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
-            txop->getReservationEnd() > txop->getStart() + txop->getLimit() && !initialOverrun &&
-            (!completingOpeningRts || prepared.batch))
-            return false;
+        if (txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION && !initialOverrun) {
+            auto deadline = txop->getStart() + txop->getLimit();
+            auto reservationEnd = txop->getReservationEnd();
+            // An opening RTS can already reserve past the deadline for one MPDU.
+            if (reservationEnd > deadline && (!completingOpeningRts || prepared.batch))
+                return false;
+            if (prepared.batch) {
+                // IEEE Std 802.11-2024, 9.2.5.2(b)(4): each encoded endpoint must fit the grant.
+                auto start = simTime() + ifs;
+                auto requiredEnd = std::max(reservationEnd, start + cost);
+                auto dataEnd = start + timing.protectedPpduEndOffset;
+                if (protect) {
+                    auto rtsEnd = start + prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength());
+                    requiredEnd = computeEncodedReservationEnd(rtsEnd, requiredEnd, false);
+                    // CTS can arrive before the propagation bound and shift DATA onto another grid.
+                    if (getMultipleProtectionResponseRoundTripTimeBound() > SIMTIME_ZERO &&
+                        requiredEnd + SimTime(1, SIMTIME_US) > deadline)
+                        return false;
+                }
+                else
+                    dataEnd = start + prepared.dataMode->getDuration(prepared.envelope->getDataLength());
+                if (computeEncodedReservationEnd(dataEnd, requiredEnd, false) > deadline)
+                    return false;
+            }
+        }
     }
     bool later = context->getNumSteps() > 0;
     // The current TransmitStep is already present at the final submission check.
@@ -3894,9 +3915,17 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 if (singleDataOverrun || zeroLimit)
                     duration = computeMultipleProtectionDuration(0, 0, singleDataOverrun ? SIMTIME_ZERO : reservation,
                         ppduDuration, cost, txop->getReservationEnd() != 0);
-                else
+                else {
                     duration = computePositiveProtectionDuration(context, prepared->frame, projectedStart, ppduDuration,
                         cost, protectedPpduEndOffset, completingOpeningRts);
+                    // Keep the headroom checked at aggregate admission if a successor forecast
+                    // would extend this RTS reservation too close to the deadline.
+                    if (prepared->batch && rtsStep && getMultipleProtectionResponseRoundTripTimeBound() > SIMTIME_ZERO &&
+                        projectedStart + ppduDuration + duration + SimTime(1, SIMTIME_US) > txop->getStart() + txop->getLimit())
+                        duration = computeMultipleProtectionDuration(txop->getLimit(),
+                            std::max(SIMTIME_ZERO, txop->getStart() + txop->getLimit() - projectedStart),
+                            reservation, ppduDuration, cost, txop->getReservationEnd() != 0);
+                }
             }
             auto updated = packet->removeAtFront<Ieee80211MacHeader>();
             updated->setDurationField(duration);

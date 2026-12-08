@@ -6,6 +6,8 @@ The matrix varies scalar or dimensional PHY, NIST or Yans, protection, and TXOP 
 All cases use seed zero and fixed HT20 long-GI DATA rates.
 An additional VHT20 case removes received region tags from a two-member aggregate,
 damages its second member, and verifies a Compressed Block Ack with only the first member set.
+Protected VHT80 cases check encoded Duration/ID against tight TXOP limits with fractional propagation,
+including CTS arriving before the configured propagation bound.
 
 %extraargs: -r 0..15
 
@@ -171,6 +173,7 @@ class AmpduExchangeHcf : public Hcf
     int attemptOutcomes = 0;
     int retryBatches = 0;
     int mixedBatches = 0;
+    int checkedTxopGrids = 0;
     std::map<int64_t, simtime_t> deadlines;
     static bool isAggregate(Packet *packet) {
         return dynamicPtrCast<const Ieee80211MpduSubframeHeader>(packet->peekAtFront<Chunk>()) != nullptr;
@@ -226,7 +229,12 @@ class AmpduExchangeHcf : public Hcf
             auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
             ASSERT((mode->getHtMcsIndex() >= 0 && !mode->isHtShortGuardInterval()) ||
                     (mode->getVhtMcsIndex() >= 0 && !mode->isVhtShortGuardInterval()));
-            ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
+            if (par("checkVhtTxopGrid").boolValue()) {
+                if (mode->getVhtMcsIndex() != 7 || mode->getDataMode()->getBandwidth() != MHz(80) || !prepared->rtsMode)
+                    throw cRuntimeError("TXOP grid check requires RTS-protected VHT80 MCS 7");
+            }
+            else
+                ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
             MacAddress receiver, transmitter;
             Tid tid = -1;
             simtime_t duration = -1;
@@ -255,6 +263,12 @@ class AmpduExchangeHcf : public Hcf
             ASSERT(complete);
             ASSERT(count > 0 && count <= 64);
             ASSERT(mib->findPeerHtState(receiver) && mib->findPeerHtState(receiver)->valid);
+            if (par("checkVhtTxopGrid").boolValue()) {
+                auto txop = edca->getChannelOwner()->getTxopProcedure();
+                if (simTime() + duration > txop->getStart() + txop->getLimit())
+                    throw cRuntimeError("Aggregate Duration/ID advertises past the TXOP deadline");
+                checkedTxopGrids++;
+            }
             aggregates++;
             members += count;
         }
@@ -335,6 +349,9 @@ class AmpduExchangeTest : public cSimpleModule, public cListener
             ASSERT(untaggedVht.partialReceived && untaggedVht.bitmapSent);
         for (const char *path : {"^.sta1.wlan[0].mac.hcf", "^.ap.wlan[0].mac.hcf"}) {
             auto hcf = check_and_cast<AmpduExchangeHcf *>(getModuleByPath(path));
+            if (hcf->par("checkVhtTxopGrid").boolValue() &&
+                (delivered != 60 || hcf->checkedTxopGrids == 0 || hcf->responses == 0))
+                throw cRuntimeError("TXOP grid check requires completed protected aggregates and delivery of all payloads");
             std::cout << "Aggregate exchange: node=" << path << " aggregates=" << hcf->aggregates
                 << " members=" << hcf->members << " responses=" << hcf->responses
                 << " positive=" << hcf->positive << " probes=" << hcf->probes
@@ -370,7 +387,12 @@ import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.physicallayer.wireless.common.contract.packetlevel.IRadioMedium;
 import inet.physicallayer.wireless.ieee80211.packetlevel.errormodel.Ieee80211NistErrorModel;
 import inet.linklayer.ieee80211.mac.Ieee80211Mac;
-module AmpduExchangeHcf extends Hcf { parameters: bool requireFreshProbe = default(false); @class(::AmpduExchangeHcf); }
+module AmpduExchangeHcf extends Hcf {
+    parameters:
+        bool requireFreshProbe = default(false);
+        bool checkVhtTxopGrid = default(false);
+        @class(::AmpduExchangeHcf);
+}
 module AmpduExchangeLossModel extends Ieee80211NistErrorModel { parameters: int lossMode = default(0); @class(::AmpduExchangeLossModel); }
 module UntaggedVhtMac extends Ieee80211Mac { parameters: @class(::UntaggedVhtMac); }
 simple AmpduExchangeTest { parameters: bool recovery = default(false); bool untaggedVht = default(false); @class(::AmpduExchangeTest); }
@@ -457,15 +479,7 @@ constraint = $medium == "Ieee80211ScalarRadioMedium" && $model == "Ieee80211Nist
 **.txopProcedure.txopLimit = 0s
 **.txopProcedure.protectionMechanism = "multiple"
 
-[Config VhtUntagged]
-constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee80211NistErrorModel" && $protection == "single" && $limit == 0s
-*.test.untaggedVht = true
-*.sta1.app[0].messageLength = 3500B
-**.fragmentationThreshold = 3900B
-**.wlan[*].mac.mtu = 3900B
-*.sta2.wlan[0].mac.typename = "UntaggedVhtMac"
-*.sta2.wlan[0].radio.receiver.errorModel.typename = "AmpduExchangeLossModel"
-*.sta2.wlan[0].radio.receiver.errorModel.lossMode = 4
+[Config VhtInfrastructure]
 *.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
 *.radioMedium.backgroundNoise.power = nan dBm
 *.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
@@ -477,11 +491,33 @@ constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee8021
 **.bandName = "5 GHz (mapped 20 MHz)"
 **.wlan[*].radio.channelNumber = 0
 **.wlan[*].mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
-**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
 **.wlan[*].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
+
+[Config VhtUntagged]
+extends = VhtInfrastructure
+constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee80211NistErrorModel" && $protection == "single" && $limit == 0s
+*.test.untaggedVht = true
+*.sta1.app[0].messageLength = 3500B
+**.fragmentationThreshold = 3900B
+**.wlan[*].mac.mtu = 3900B
+*.sta2.wlan[0].mac.typename = "UntaggedVhtMac"
+*.sta2.wlan[0].radio.receiver.errorModel.typename = "AmpduExchangeLossModel"
+*.sta2.wlan[0].radio.receiver.errorModel.lossMode = 4
+**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
 **.rtsPolicy.rtsThreshold = 10000B
 **.txopProcedure.txopLimit = 0s
+
+[Config VhtTxopGrid]
+extends = VhtInfrastructure
+constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee80211NistErrorModel" && $protection == "multiple" && $limit == 0s
+*.radioMedium.propagation.propagationTime = ${gridPropagation=1.875us,1.875us,1.475us ! gridLimit}
+**.wlan[*].radio.channelWidth = "80MHz"
+**.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 292.5Mbps
+**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 80MHz
+**.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = 3.75us
+**.wlan[*].mac.hcf.checkVhtTxopGrid = true
+**.txopProcedure.txopLimit = ${gridLimit=436us,437us,436.75us}
 
 %file: check-exchange.py
 from pathlib import Path
@@ -508,6 +544,13 @@ assert result.returncode == 0, result.stdout
 assert "Untagged VHT delivery count=60 bytes=210000 partial=1 bitmap=1" in result.stdout
 assert "Warning:" not in result.stdout
 print("VHT untagged partial aggregate exchange passed.")
+command[command.index("VhtUntagged")] = "VhtTxopGrid"
+command[-1] = "0..2"
+result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+Path("vht-txop-grid.out").write_text(result.stdout)
+assert result.returncode == 0, result.stdout
+assert "Run statistics: total 3, successful 3" in result.stdout
+assert "Warning:" not in result.stdout
 
 %contains: stdout
 Implicit aggregate exchange assertions passed.

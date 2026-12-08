@@ -55,3 +55,5 @@ Runs 3 and 4 use a 1,584 µs TXOP limit and 1 µs one-way propagation. The DATA 
 | 4 | 20 µs | 1,590 µs | The parent aborts after CTS with an empty duration interval. The fixed DATA preserves the 1,590 µs endpoint and reaches the AP in the opening grant. |
 
 The longer bound puts the advertised endpoint 6 µs past the nominal deadline. CTS arrives early enough that the remaining DATA itself fits within the nominal limit. DATA finishes the exchange covered by the opening RTS. Later exchanges still use the nominal deadline.
+
+The later VHT80 aggregate deadline check also reached the single-MPDU path and rejected run 4 after CTS. The STA had already advertised the endpoint and the DATA itself still fit. Admission now lets that single MPDU finish the opening exchange under the existing reservation. The tighter checks continue to apply to an aggregate or a later exchange. No assertion in the five-run fixture changes.
