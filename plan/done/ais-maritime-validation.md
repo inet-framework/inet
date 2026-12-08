@@ -1,6 +1,6 @@
 # AIS maritime validation, tracking and propagation
 
-**Plan:** `plan/pending/ais-maritime-validation.md`
+**Plan:** `plan/done/ais-maritime-validation.md`
 
 **Revision:** 7
 
@@ -12,7 +12,13 @@
 
 **Commit group:** `ais-maritime-validation`
 
-**Status:** Implementation series published. Follow-up verification and bounded workload outcomes are recorded in the evidence ledger.
+**Status:** Completed on the published `inet-ais` fork at `bcd062326e`.
+The evidence ledger records the required implementation checks, the matched
+900-second propagation comparison, and the five passing fork statistical
+references. The [traffic-density showcase](../../showcases/ais/trafficdensity/doc/index.rst)
+adds the five-seed load and geometry comparisons. The largest initial
+workloads reached their wall-time limits, and the optional long research
+campaign remains unexecuted.
 
 Sealed-source modifications and changes to existing recorded expectations require their applicable approvals.
 
@@ -115,7 +121,7 @@ Do not modify unrelated source, rename existing public parameters, introduce spe
 
 Each final commit must have one coherent purpose, build independently and pass its applicable tests.
 
-Each implementing commit shall contain the applicable trailers:
+The implementation commits referenced the plan at its original path:
 
 ```text
 Plan: plan/pending/ais-maritime-validation.md
@@ -286,7 +292,7 @@ Treat this as historical repository evidence. Do not claim that the tests have b
 Update:
 
 ```text
-plan/pending/ais-maritime-validation.md
+plan/done/ais-maritime-validation.md
 doc/project/evidence/model/ais/results.md
 doc/project/evidence/model/ais/coverage.md
 ```
@@ -3597,7 +3603,7 @@ Use existing authoritative documentation locations.
 
 | Information | Location |
 |---|---|
-| Plan and decisions | `plan/pending/ais-maritime-validation.md` |
+| Plan and decisions | `plan/done/ais-maritime-validation.md` |
 | Normative statements | Existing standards catalogs |
 | Protocol feature mapping and checks | `doc/project/evidence/protocol/ais/` |
 | Executed results | `doc/project/evidence/model/ais/results.md` |

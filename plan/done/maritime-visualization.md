@@ -1,6 +1,8 @@
 # Implementation plan: Maritime maps and vessel mobility in INET
 
-Reviewed against INET `22b73245bb` and OMNeT++ `2110aac58c`. Sections 3, 5 and 6.3 record the checks executed during plan review. Section 15 records working-tree implementation verification.
+**Status:** Completed through `868f9f4c20` on the published `inet-ais` fork.
+
+Reviewed against INET `22b73245bb` and OMNeT++ `2110aac58c`. Sections 3, 5 and 6.3 record the checks executed during plan review. Section 15 records implementation verification for the chart, synthetic mobility, and AIS playback.
 
 ## 1. Objectives and scope
 

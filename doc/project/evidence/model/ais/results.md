@@ -372,7 +372,7 @@ all 4,359 scalar rows after the same result conversion. The companion
 commit adds five files and preserves the existing references.
 
 A clean worktree at source commit `798bac698b` built in release and ran
-the [fork-only verification procedure](../../../../../plan/pending/ais-maritime-validation.md#verify-the-ais-statistical-references-on-the-fork).
+the [fork-only verification procedure](../../../../../plan/done/ais-maritime-validation.md#verify-the-ais-statistical-references-on-the-fork).
 The resolver replayed statistics pin `e068bd3355` onto the source branch's
 baseline as `05a1623861`. The five checked-out files matched the published
 files byte for byte, and both the baseline gate and all five comparisons
