@@ -13,6 +13,44 @@ On 2026-12-02 the maintainer closed the plan
 [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
 plan and create the new one. The NeumaierSum will be done by omnet developers and inet will be fixed only after."
 
+## Summary (closed on 2026-12-08)
+
+The plan ran from 2026-12-02 to 2026-12-08. Its changes F2 and F4 to F9 repaired 27 entries of the list of the defects
+and the comparison of `opp_repl`, in 28 commits of INET and six pull requests; the maintainer approved the design (gate
+A) and the result (gate B) of each change of INET, and the exact values of each re-record. The maintainer closed the
+plan on 2026-12-08 and left F1 and F3 out ("F1 and F3 and deferred and won't be done in this plan"). Both are in
+[baseline-catch-up-defects.md](baseline-catch-up-defects.md): F1 is the entry BD-55, and F3 is section 6.
+
+| Change | Entries | On master | Pull request | Baselines (statistics) |
+| --- | --- | --- | --- | --- |
+| F2 | BD-19, BD-20 | `996a64bc51`, `9a98581261` | #1597 | `5fecda2a` |
+| F4 | the comparison of `opp_repl` with `inf` and `nan` | `642ede3` of `opp_repl` | (push) | none |
+| F5 | BD-72 | `8d13c60882` | #1577 | `852a8731` |
+| F6 | BD-78, BD-80, BD-75, BD-71 | `2570881ddf`, `c065a10cc4`, `57558d75c5`, `0906ba118a` | #1596 | `fbed0f1d`, `7914f080`, `8647f5aa`, `ccfeae9e` |
+| F7 | BD-73 | `0c838651b8` | #1577 | `97690fa6` |
+| F8, the set of six | BD-85, BD-81, BD-83, BD-77, BD-79, BD-76 | `eb10bf6569`, `0b65540090`, `7d6135142b`, `b4af8858ad`, `fb1d4fb68c`, `6c7bd465d7` | #1606 | `4621ca68`, `b1b5540f`, `0cf629aa`, `935e382b`, `15d294f6`, none |
+| F8, the second set | BD-87, BD-86, BD-53 and BD-54, BD-74, BD-82, BD-84, BD-88, BD-89 | `b27735d894`, `de138239d9`, `6e88348001`, `c55b25aef4` with `0c03260fc2` and `72d5d45d3d`, `07d2386061`, `bfa9a66153`, `b2a8f37cf7`, `790c37a2ec` | #1616 | `3d3171b8`, `fbca2898`, `f14113db`, `4c2727a7`, `78d32795`, none, none, `4cea2696` |
+| F9 | BD-91, BD-92, BD-90, BD-93 | `c5f6c3ac45`, `3921931951`, `6b56624584`, `d204897a1a` | #1618 | `f8eac0d4`, `29778c0a`, `3c47bae7`, `474937f6` |
+| F1 | BD-55 | not done, left out on 2026-12-08 | | |
+| F3 | the re-record after the repair of `NeumaierSum` | not done, left out on 2026-12-08 | | |
+
+**What changed for a user.** `Tcp` now follows the RFCs in the points of these entries: the bytes in flight, RACK, the
+tail loss probe, PRR, the SACK blocks on data segments, the retransmission timer and the delayed ACK. Two parameters are
+new: `bytesInFlightRule` (F2) and `rackMinRttWindow` (BD-88). `LinuxTcp` keeps the count of Linux, and `LegacyTcp` the
+old values of both. Each change of INET has a release note in `doc/whatsnew`. Each repair of F5 to F9 has a protocol
+test that fails before it and a reviewer document in `tests/protocol/tcp`; F2 has the tests of its parameter,
+`TcpBytesInFlightRule*`.
+
+**What the work showed, for a later change of TCP:**
+
+- The maintainer judges a repair by the RFCs and Linux, not by the timeouts that it removes (2026-12-07). A repair can
+  add a timeout to a stored run: a loss comes at another place, or the repair shows the next fault.
+- The full measure of the fingerprints and the statistics at each commit found a fault that the tests of a change did
+  not: a commit of BD-53 moved runs with no loss, only in `~tND`. Look at the runs that a change must not move.
+- A trace of one timeout on master after a landing found two gaps of the repairs that had just landed (BD-92, BD-93).
+- The stress tests `tcp_stresstest_*` fail in a local build and pass in the image of the CI, so only a run in that image
+  shows a change of them. The packetdrill wrappers need inet-gpl, else they skip.
+
 ## 1. Problem and intended behavior
 
 The closed plan repaired or closed 33 of its 36 entries in scope. Three entries in scope had no change, and the plan
@@ -115,7 +153,9 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `inet-cpp-defect-repairs` and its branch `topic/baseline-catch-up-defect-repairs`, which hold the paths of the
   evidence and the scripts of the image of the CI; the code equals master `42c2433176`. The analysis of F2 checks BD-19
   and BD-20 again; BD-55 is deferred. The view: the tabs "Workflow" and "Progress" of this plan.
-- [ ] **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02).
+- **Step 1. F1: one random stream for each client of `nclients` (BD-55).** Deferred (the maintainer, 2026-12-02). Not
+  done in this plan (the maintainer, 2026-12-08, "F1 and F3 and deferred and won't be done in this plan"): BD-55 stays
+  open in the list of the defects.
 - [x] **Step 2. F2, the analysis of BD-19 and BD-20.** The report, and the questions for gate A. Analysis done on
   2026-12-02 (`runs/f2/analysis-report.md` of `evidence/defect-repairs-follow-up/`): the code of BD-19 holds, but its
   claim about the timeout does not hold on master (the guard of R9; 0 of 384 243 sends without SACK differ in the 97
@@ -302,10 +342,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   largest difference never raises; the side of a row comes from the merge, so a `nan` value is a value; a row with a
   `NaN` error is never below the threshold. 21 new self tests (16 fail before); the self test passes on `main` (272)
   and on `opp_ci` (133). Report: `runs/f4/report.md` of `evidence/defect-repairs-follow-up/`.
-- [ ] **Step 5. F3: the re-record after the repair of `NeumaierSum`.** Deferred (the maintainer, 2026-12-02); it
+- **Step 5. F3: the re-record after the repair of `NeumaierSum`.** Deferred (the maintainer, 2026-12-02); it
   also waits for the OMNeT++ developers. The fault is reported to them as omnetpp/omnetpp#1545 (2026-12-03, by `levy`, at
   the request of the maintainer; the private `omnetpp-dev` has no issues), with a reproduction and a tested sketch of a
-  repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`).
+  repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`). Not done in this plan (the
+  maintainer, 2026-12-08): its facts are in section 6 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
 - [x] **Step 5a. F8: the open entries of TCP.** The maintainer, 2026-12-06, after F2 landed ("yes" to: the open TCP
   entries join this plan as new steps, first an analysis that ranks them by the timeouts that they cause in the stored
   runs, and the two candidate entries of the preview of F6 join the list). The entries: BD-74 (an ACK that moves
@@ -489,7 +530,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   **Landed (2026-12-08)** through #1618: BD-91 `c5f6c3ac45`, BD-92 `3921931951`, BD-90 `6b56624584` and BD-93
   `d204897a1a` on master `38316ef6ea`; the statistics `f8eac0d4`, `29778c0a`, `3c47bae7` and `474937f6` on the master
   of the statistics, with the mark `16a7ff9f`. All entries of TCP in this plan are repaired; F1 and F3 stay deferred.
-- [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
+- [x] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/` (2026-12-08).
 
 ## 7. Verification
 

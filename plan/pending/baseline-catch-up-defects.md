@@ -48,6 +48,8 @@ F5, F6 and F7, the stall that F6 shows in `examples/inet/bulktransfer` gave two 
 back until the faults that it shows are repaired with it ("yes"), so BD-78 and BD-79 join and the list has 80 entries.
 On 2026-12-05, at gate A of F6 with BD-78 and BD-75, the maintainer added four faults that its preview found, BD-80 to
 BD-83 ("I approve with all recommended answers"), so the list has 84 entries.
+From 2026-12-06 to 2026-12-08 the changes F8 and F9 of that plan found ten more, and the maintainer added them as BD-84
+to BD-93, so the list has 94 entries. That plan closed on 2026-12-08; of its entries only BD-55 is open.
 The list itself is a file of
 the job copy of the catch-up (`evidence/defects.json`), outside git, so this plan gives the complete facts of each
 entry. The evidence of each step (logs, experiments, row differences) is in `evidence/steps/step-NNN/` of that job
@@ -1305,6 +1307,9 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **State (2026-11-29):** open. Found by change R10 of
   [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and named at the gate A of R18; a later
   change of that plan repairs it.
+- **State (2026-12-08):** open. It was change F1 of the follow-up plan, deferred on 2026-12-02; the maintainer left it
+  out of that plan at its close ("F1 and F3 and deferred and won't be done in this plan"). Its repair starts when the
+  maintainer says so.
 - **Place:** the ini files of [examples/inet/nclients](../../examples/inet/nclients) and
   [examples/ipv6/nclients](../../examples/ipv6/nclients).
 - **Fault:** the random draws of the four `TelnetApp` clients share the stream rng-0, as in BD-36. R10 (C17, the delayed
@@ -2058,3 +2063,17 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
   `b436a63418`, except the spot check of section 1.
 - The "Repair" and "Check" lines are proposals. They are not designs, and no code or test for them exists.
 - The order of section 3 is a proposal. The maintainer decides the order and the scope of each change.
+
+## 6. Work of INET that waits for a repair of OMNeT++
+
+- **The re-record after the repair of `NeumaierSum`.** It was change F3 of the follow-up plan, deferred on 2026-12-02;
+  the maintainer left it out of that plan at its close on 2026-12-08.
+- **Fault, in OMNeT++:** `NeumaierSum` (`src/common/statsum_t.h`) computes `inf - inf` in its compensation term, so the
+  sum and the mean of a vector with an `inf` sample are `nan`, where they must be `inf`. It is reported as
+  omnetpp/omnetpp#1545 (2026-12-03), which is open on 2026-12-08.
+- **Baselines:** the rows `ssthresh:vector:sum` and `ssthresh:vector:mean` of the 2663 connections of change R28, and 18
+  other rows `vector:sum nan` of 17 files, such as `incomingDataRate` of `tutorials/wireless` `Wireless11` (counted on
+  2026-12-02).
+- **Work:** none in INET until the CI of INET runs an OMNeT++ with the repair. Then the statistical tests fail in these
+  rows; a measurement in the image of the CI finds every row that moves, the maintainer approves the values, and one
+  commit re-records them.
