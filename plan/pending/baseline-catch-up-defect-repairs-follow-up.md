@@ -453,6 +453,12 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   `bfa9a66153`, BD-88 `b2a8f37cf7` and BD-89 `790c37a2ec` on master `a60e52cfd3`; the statistics `3d3171b8`,
   `fbca2898`, `f14113db`, `4c2727a7`, `78d32795` and `4cea2696` on the master of the statistics, with the mark
   `33258e02`. All entries of F8 are repaired. BD-90 and the candidate N5 are open, and F1 and F3 stay deferred.
+- [ ] **Step 5b. F9: BD-91, and the analysis of BD-90.** The maintainer, 2026-12-08, after the second set of F8 landed
+  ("yes" to: N5 joins the list as BD-91 with its gate A, together with the analysis of BD-90, as the last part of TCP
+  before the close). BD-91 gets a preview with a protocol test and its measure; BD-90 gets an analysis against RFC
+  9937 and Linux, and the maintainer then decides whether it needs a repair or closes as no defect. The probe of N5
+  (`runs/n5`, debug, master `a60e52cfd3`): for 20 segments of 1000 bytes with delayed ACKs and no loss, the receiver
+  sends 20 ACKs with `autoRead = false` and 11 with `autoRead = true`.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification

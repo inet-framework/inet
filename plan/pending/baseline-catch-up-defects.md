@@ -1991,6 +1991,24 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 - **Repair:** to decide: round the budget to whole segments, as BD-78 does for the proportional part.
 - **Check:** to decide.
 
+#### BD-91: a receiver that reads explicitly acknowledges each segment at once
+
+- **State (2026-12-08):** in scope as a part of F9 of the follow-up plan (the maintainer: "yes"); found by the
+  correction of the commit of BD-53 (the candidate N5).
+- **Place:** `TcpConnection::processSegment1stThru8th()` (`TcpConnectionRcvSegment.cc:962` on `a60e52cfd3`), the branch
+  that sets `snd_sack` and `ack_now` when RCV.NXT moved.
+- **Fault:** the branch asks whether the receive queue holds any data (`getQueueLength() != 0`), also in-order data that
+  the application did not read. With `autoRead = false` each in-order segment then gets an ACK at once and loses the two
+  NOP options before the timestamp option, and the delayed ACK of RFC 9293 section 3.8.6.3 and RFC 5681 section 4.2 does
+  not work. RFC 5681 section 4.2 asks for an immediate ACK only for out-of-order data and for a segment that fills all
+  or part of a gap, and the code has that rule in another place. Linux `__tcp_ack_snd_check()` sends an ACK at once for
+  data in its out-of-order queue, not for data that the application did not read.
+- **Baselines:** to measure. No example, showcase or tutorial sets `autoRead = false`; 27 module tests do.
+- **Repair:** ask for data behind a hole, `TcpReceiveQueue::hasOutOfOrderData()`, as `hasSacksToSend()` does since
+  BD-53; no parameter.
+- **Check:** a protocol test: a host that reads explicitly receives 20 segments with no loss; today it sends 20 ACKs,
+  and with `autoRead = true` 11 (`runs/n5` of the evidence folder).
+
 ## 5. What this plan does not establish
 
 - The facts of each entry come from the catch-up, at the commit that the entry names. They are not checked again on
