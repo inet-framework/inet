@@ -479,6 +479,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   5 to 6, and the `bulktransfer` runs keep 1 each; the received bytes of `bulktransfer` fall by 1.05 % to 1.20 %, and
   those of `tcp_ppp_reconnect` by 0.12 %. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate
   B.
+  **The gates of F9 (2026-12-08)**, in the image of the CI on master `a60e52cfd3`: `baseline_attribution.py run`
+  passes for the four commits; the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the
+  statistical probe 934 PASS and 8 expected SKIP, 0 unexpected; the TCP module tests 386 PASS; the TCP protocol tests
+  458 PASS and the 1 known FAIL; the packetdrill wrappers 303 PASS and the 3 expected FAIL; the 222 speed tests PASS
+  with the limit of 3 %.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
