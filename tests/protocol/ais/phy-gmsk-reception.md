@@ -65,6 +65,54 @@ OPENBLAS_NUM_THREADS=1 python3 tests/protocol/ais/generate_gmsk_reference.py \
     --jobs 6 --header src/inet/physicallayer/wireless/ais/AisGmskData.h
 ```
 
+## Replay a complete calibration manifest
+
+Use a new scratch output directory to inspect candidate coefficients.
+
+```sh
+replay_dir="$(mktemp -d)"
+python3 tests/protocol/ais/generate_gmsk_reference.py --reuse \
+    --manifest tests/protocol/ais/gmsk-reference.json \
+    --header "$replay_dir/AisGmskData.h"
+cmp "$replay_dir/AisGmskData.h" src/inet/physicallayer/wireless/ais/AisGmskData.h
+```
+
+Reuse consumes complete saved reference observations and derived metadata.
+The expected waveform settings and trial schedule are defined by
+`WAVEFORM_SETTINGS` and `reference_jobs()` in the generator. The input
+includes the fit, isolated holdout, interference, noise-only, and
+sensitivity anchor records, with `0 <= correct <= acquired <= trials`
+for ordinary trial sets. Acquisition means a training lock at the intended
+timing. The generator recomputes fit and holdout diagnostics and rejects an
+inconsistent manifest before writing the header. Independent fit and
+holdout collection and the provenance of the saved observations are
+responsibilities of the experimenter.
+
+With Python 3.14.4, NumPy 2.5.5 and SciPy 1.18.1, the command above
+generated the checked-in header byte for byte. The candidate SHA-256 was
+`9fdc5fd48f4fd298bd73ab4f987b94d896fc437a9c20ab3057800062ef85a67b`.
+The following negative control returned status 1 and reported
+`Saved fit observations do not match the reference trial schedule`.
+The rejected run wrote no candidate header.
+
+```sh
+python3 - "$replay_dir/invalid.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+reference = Path("tests/protocol/ais/gmsk-reference.json")
+report = json.loads(reference.read_text())
+report["fit"].pop()
+Path(sys.argv[1]).write_text(json.dumps(report))
+PY
+python3 tests/protocol/ais/generate_gmsk_reference.py --reuse \
+    --manifest "$replay_dir/invalid.json" --header "$replay_dir/rejected.h"
+```
+
+External PER observations can be compared without changing the model using
+the [external comparison workflow](external-gmsk-comparison.md).
+
 ## Production-path checks
 
 ```mermaid
