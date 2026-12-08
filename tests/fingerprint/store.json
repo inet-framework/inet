@@ -2904,6 +2904,18 @@
   "itervars": "$repetition==0"
  },
  {
+  "working_directory": "examples/dsdv",
+  "ini_file": "omnetpp.ini",
+  "config": "Mobile",
+  "run_number": 0,
+  "sim_time_limit": "32s",
+  "test_result": "PASS",
+  "ingredients": "tplx",
+  "fingerprint": "2bf5-fcd0",
+  "timestamp": 1794247372.1665733,
+  "itervars": ""
+ },
+ {
   "working_directory": "examples/eigrp/basic",
   "ini_file": "omnetpp.ini",
   "config": "EIGRP_no_load_balanc",
@@ -13735,8 +13747,8 @@
   "sim_time_limit": "22s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "c9b3-1188",
-  "timestamp": 1795460115.360706,
+  "fingerprint": "dd2f-c2db",
+  "timestamp": 1795898345.863249,
   "itervars": "$repetition==0"
  },
  {
@@ -13759,8 +13771,8 @@
   "sim_time_limit": "22s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "0af5-5bc7",
-  "timestamp": 1792589940.0,
+  "fingerprint": "9cfd-b9e8",
+  "timestamp": 1795898345.8763833,
   "itervars": "$repetition==0"
  },
  {
@@ -13771,8 +13783,8 @@
   "sim_time_limit": "22s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "3e2c-1eee",
-  "timestamp": 1792589940.0,
+  "fingerprint": "ec39-cd04",
+  "timestamp": 1795898345.8703918,
   "itervars": "$repetition==0"
  },
  {
@@ -13783,8 +13795,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "e7fe-643b",
-  "timestamp": 1795460115.3618276,
+  "fingerprint": "e8d1-9a3b",
+  "timestamp": 1795897952.335585,
   "itervars": "$repetition==0"
  },
  {
@@ -13807,8 +13819,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "bed0-9954",
-  "timestamp": 1792589940.0,
+  "fingerprint": "6975-ddb0",
+  "timestamp": 1795897952.3392859,
   "itervars": "$repetition==0"
  },
  {
@@ -13819,8 +13831,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "1ba1-8398",
-  "timestamp": 1792589940.0,
+  "fingerprint": "052c-d3e9",
+  "timestamp": 1795897952.3378427,
   "itervars": "$repetition==0"
  },
  {
@@ -13831,8 +13843,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "2ac6-21c8",
-  "timestamp": 1795531618.6286936,
+  "fingerprint": "3752-b88f",
+  "timestamp": 1795897952.3407881,
   "itervars": "$repetition==0"
  },
  {
@@ -13855,8 +13867,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "e0ca-406f",
-  "timestamp": 1795531618.629602,
+  "fingerprint": "1769-cc6b",
+  "timestamp": 1795897952.3462124,
   "itervars": "$repetition==0"
  },
  {
@@ -13867,8 +13879,8 @@
   "sim_time_limit": "10s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "a4b6-209a",
-  "timestamp": 1795531618.6291485,
+  "fingerprint": "ff68-63d4",
+  "timestamp": 1795897952.343452,
   "itervars": "$repetition==0"
  },
  {
@@ -28243,8 +28255,8 @@
   "sim_time_limit": "100s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "f539-0d3d",
-  "timestamp": 1795460115.4474657,
+  "fingerprint": "f762-49ab",
+  "timestamp": 1795898345.882967,
   "itervars": "$repetition==0"
  },
  {
@@ -28267,8 +28279,8 @@
   "sim_time_limit": "100s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "fefe-9ffb",
-  "timestamp": 1792589940.0,
+  "fingerprint": "3b16-c25e",
+  "timestamp": 1795898345.8974702,
   "itervars": "$repetition==0"
  },
  {
@@ -28279,8 +28291,8 @@
   "sim_time_limit": "100s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "bdad-9a28",
-  "timestamp": 1792589940.0,
+  "fingerprint": "7c88-78ac",
+  "timestamp": 1795898345.889456,
   "itervars": "$repetition==0"
  },
  {
