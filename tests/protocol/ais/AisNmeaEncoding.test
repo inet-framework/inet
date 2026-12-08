@@ -1,0 +1,35 @@
+%description:
+Encode logical AIS bits as NMEA sentences.
+
+%includes:
+#include "inet/applications/ais/AisNmeaEncoder.h"
+#include <stdexcept>
+
+%activity:
+using namespace inet::ais;
+std::vector<bool> bits(168, false);
+auto single = AisNmeaEncoder::encode(bits, false, 'A', 0);
+ASSERT(single.size() == 1);
+ASSERT(single[0] == "!AIVDM,1,1,,A,0000000000000000000000000000,0*26\r\n");
+auto multi = AisNmeaEncoder::encode(std::vector<bool>(424, false), false, 'B', 9);
+ASSERT(multi.size() == 2);
+ASSERT(multi[0].size() == 82);
+ASSERT(multi[0].find("!AIVDM,2,1,9,B,") == 0);
+ASSERT(multi[1].find("!AIVDM,2,2,9,B,") == 0);
+ASSERT(AisNmeaEncoder::encode(std::vector<bool>(3240, false), true, 'A', 0).size() == 9);
+auto sevenBits = AisNmeaEncoder::encode({true, false, false, false, false, false, true}, false, 'A', 0);
+ASSERT(sevenBits[0] == "!AIVDM,1,1,,A,PP,5*23\r\n");
+ASSERT(AisNmeaEncoder::encode(std::vector<bool>(366, false), false, 'A', 0).size() == 1);
+ASSERT(AisNmeaEncoder::encode(std::vector<bool>(367, false), false, 'A', 0).size() == 2);
+bool oversized = false;
+try {
+    AisNmeaEncoder::encode(std::vector<bool>(3241, false), false, 'A', 0);
+}
+catch (const cRuntimeError&) {
+    oversized = true;
+}
+ASSERT(oversized);
+EV << "AIS NMEA encoding passed\n";
+
+%contains: stdout
+AIS NMEA encoding passed
