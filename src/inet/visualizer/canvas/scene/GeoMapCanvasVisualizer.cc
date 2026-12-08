@@ -73,14 +73,15 @@ void GeoMapCanvasVisualizer::initialize(int stage)
             createClockFigure();
         }
     }
-    else if (stage == INITSTAGE_LAST)
+    else if (stage == INITSTAGE_PHYSICAL_ENVIRONMENT)
         configureCanvasProjection();
 }
 
 void GeoMapCanvasVisualizer::configureCanvasProjection()
 {
     // share this map's equirectangular projection (and the optional figure clipping) with every other
-    // canvas visualizer drawing scene coordinates; done in INITSTAGE_LAST so it wins over SceneCanvasVisualizer
+    // canvas visualizer drawing scene coordinates; done after INITSTAGE_LOCAL so it wins over SceneCanvasVisualizer,
+    // and before the mobility stages because the mobility modules convert positions with the canvas projection
     if (displayMap)
         projection.configureCanvasProjection(visualizationTargetModule->getCanvas(), clipFigures);
 }

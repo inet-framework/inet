@@ -1,0 +1,5 @@
+GeoMapCanvasVisualizer installs its map projection before the mobility modules initialize
+
+In Qtenv, and in Cmdenv with cmdenv-fake-gui = true, a StationaryMobility node on a map moved away from the position that its parameters give, unless updateFromDisplayString was false. A node placed at Budapest in an Earth-centered, Earth-fixed (ECEF) scene moved to (1.17e6, 1.76e4, -6.25e6) m, off the map, and a node with a heading also turned. The cause was that GeoMapCanvasVisualizer installed the map projection in INITSTAGE_LAST, after the mobility modules wrote the icon positions with the earlier projection. The map projection is now installed in INITSTAGE_PHYSICAL_ENVIRONMENT, and one projection is in use for the whole simulation.
+
+With initFromDisplayString = true, the p tag of a node on a map is now a pixel of that map. This holds only with a graphical user interface, because the map projection is not installed without one. To get the same position in every user interface, place the node with initialLatitude and initialLongitude.
