@@ -438,7 +438,11 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   record them: BD-87 `56a494de16`, BD-86 `f9d6825394`, BD-53 `599d680a26`, BD-74 (b) `5e74114fa1`, BD-82 `f0762b703c`,
   BD-89 `50f09e1a23`, with the statistics `3d3171b8`, `fbca2898`, `f14113db`, `4c2727a7`, `78d32795` and `4cea2696` on
   `109521a3`; the refactor `c57e5f2f49`, BD-74 (DupThresh) `c1e2d985e6`, BD-84 `c4dc5517b5` and BD-88 `9cd3e4bb5a`
-  move nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
+  move nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B. **The gates of the
+  second set (2026-12-08)**, in the image of the CI on master `1c7815c23f`: `baseline_attribution.py run` passes for
+  the six commits; the 1137 release fingerprint runs give 1136 PASS and the 1 expected ERROR; the statistical probe
+  934 PASS and 8 expected SKIP, 0 unexpected; the TCP module tests 386 PASS, the stress tests among them; the TCP
+  protocol tests 453 PASS and the 1 known FAIL; the packetdrill wrappers 303 PASS and the 3 expected FAIL.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
