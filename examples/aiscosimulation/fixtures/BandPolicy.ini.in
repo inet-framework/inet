@@ -1,0 +1,35 @@
+[General]
+network = AisClosedLoopBandPolicy
+simtime-resolution = us
+sim-time-limit = 2s
+seed-set = 0
+*.geographicCoordinateSystem.sceneLatitude = 52deg
+*.geographicCoordinateSystem.sceneLongitude = 4.5deg
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 100m
+*.emitter.mobility.initialX = 300m
+*.ship[0].mobility.typename = "ExternalSegmentMobility"
+*.ship[0].mobility.initialX = 0m
+*.ship[0].mobility.initialVelocityX = 0mps
+*.ship[0].mobility.initialVelocityY = 0mps
+*.ship[0].mobility.initialYaw = 0deg
+*.ship[0].mobility.initialDurationTicks = 1000000
+*.ship[0].mobility.maxSpeed = 10mps
+*.ship[0].mobility.constraintAreaMinX = -5000m
+*.ship[0].mobility.constraintAreaMaxX = 5000m
+*.ship[0].mobility.constraintAreaMinY = -5000m
+*.ship[0].mobility.constraintAreaMaxY = 5000m
+*.ship[0].mobility.constraintAreaMinZ = 0m
+*.ship[0].mobility.constraintAreaMaxZ = 0m
+*.ship[0].radio.receptionModel = "gmsk"
+*.coordinator.forwardAisReports = true
+*.coordinator.mobilityModules = "v1=^.ship[0].mobility"
+*.coordinator.stepTicks = 1000000
+*.coordinator.steps = 2
+*.measurement.sources = "noRecordedSource"
+*.measurement.receivers = "ship[0]"
+*.measurement.outputFile = "observations.csv"
+
+[Config ClosedLoopBandPolicy]

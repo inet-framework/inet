@@ -44,7 +44,7 @@ if [ "$TARGET_PLATFORM" != "linux" ]; then
     echo "::group::Disable some features"
     opp_featuretool disable -f \
         VoipStream VoipStreamExamples Z3GateSchedulingConfigurator \
-        NetworkEmulationSupport NetworkEmulationExamples NetworkEmulationShowcases \
+        NetworkEmulationSupport NetworkEmulationExamples NetworkEmulationShowcases AisCoSimulation \
         TcpLwip VisualizationOsg VisualizationOsgShowcases 2>&1
     echo "::endgroup::"
 fi

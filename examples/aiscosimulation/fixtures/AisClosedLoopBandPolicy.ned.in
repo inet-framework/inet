@@ -1,0 +1,70 @@
+import inet.applications.ais.AisReporting;
+import inet.applications.ais.measurement.AisMeasurementObserver;
+import inet.applications.aiscosimulation.MaritimeCoSimulationCoordinator;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple ReportBandStimulus
+{
+    gates:
+        input sink[2];
+}
+
+module BandScriptedStation
+{
+    submodules:
+        mobility: StationaryMobility;
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+        reporting: AisReporting {
+            mmsi = 1234500;
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = "";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+module BandRawEmitter
+{
+    gates:
+        output receiveOut[2];
+    submodules:
+        mobility: StationaryMobility;
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        for i=0..1 {
+            radio.receiveOut[i] --> receiveOut[i];
+        }
+}
+
+network AisClosedLoopBandPolicy
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem;
+        radioMedium: AisRadioMedium;
+        shore: BandScriptedStation;
+        emitter: BandRawEmitter;
+        ship[1]: AisVessel { mmsi = 244005000; profile = "classA"; }
+        measurement: AisMeasurementObserver;
+        coordinator: MaritimeCoSimulationCoordinator;
+        stimulus: ReportBandStimulus;
+    connections:
+        for i=0..1 {
+            emitter.receiveOut[i] --> stimulus.sink[i];
+        }
+}

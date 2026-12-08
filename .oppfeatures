@@ -41,6 +41,19 @@
         linkerFlags = ""
         />
     <feature
+        id = "AisCoSimulation"
+        name = "AIS maritime co-simulation"
+        description = "Fixed-step external maritime controller."
+        initiallyEnabled = "false"
+        requires = "Ais"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.applications.aiscosimulation inet.examples.aiscosimulation"
+        extraSourceFolders = ""
+        compileFlags = "-DINET_WITH_AISCOSIMULATION"
+        linkerFlags = ""
+        />
+    <feature
         id = "AisExamples"
         name = "AIS examples"
         description = "Examples for terrestrial maritime AIS."
