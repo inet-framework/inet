@@ -349,6 +349,15 @@ int64_t AisMac::selectSlot(SelectionPurpose purpose, int channel, int64_t first,
     return free.empty() ? -1 : candidateSlots ? candidateSlots->front() : selected->slot;
 }
 
+int64_t AisMac::getFixedShoreSlot(int message, int channel, simtime_t now, simtime_t due) const
+{
+    const auto first = slotAt(std::max(due, now)) + 1;
+    const int shoreSlot = par("shoreSlot").intValue();
+    const auto cadence = message == 4 ? int(std::lround(positionInterval.dbl() * AIS_SLOTS_PER_FRAME / FRAME_SECONDS)) : 125;
+    const auto phase = (message == 4 ? shoreSlot : shoreSlot + 4 + channel * 2) % cadence;
+    return first + (phase - (first % cadence) + cadence) % cadence;
+}
+
 AisMac::ReportPlan AisMac::getReportPlan(simtime_t now, std::optional<simtime_t> position, std::optional<simtime_t> supplemental) const
 {
     const auto currentSlot = slotAt(now);
@@ -356,7 +365,8 @@ AisMac::ReportPlan AisMac::getReportPlan(simtime_t now, std::optional<simtime_t>
     plan.channel = positionChannel;
     auto due = position.value_or(nominalPosition);
     if (profile == SHORE) {
-        if (nextReservation < due) {
+        if (nextReservation < due &&
+            getFixedShoreSlot(20, staticChannel, now, nextReservation) < getFixedShoreSlot(4, positionChannel, now, due)) {
             plan.message = 20;
             due = nextReservation;
             plan.channel = staticChannel;
@@ -481,16 +491,8 @@ void AisMac::scheduleReport()
         pendingSlot = retiring;
         retiringSlots[pendingChannel].erase(retiring);
     }
-    else if (profile == SHORE && pendingMessage == 4) {
-        const auto cadence = int(std::lround(positionInterval.dbl() * AIS_SLOTS_PER_FRAME / FRAME_SECONDS));
-        const int phase = int(par("shoreSlot").intValue()) % cadence;
-        const auto delta = (phase - (first % cadence) + cadence) % cadence;
-        pendingSlot = first + delta;
-    }
-    else if (profile == SHORE && pendingMessage == 20) {
-        const auto target = (int(par("shoreSlot").intValue()) + 4 + pendingChannel * 2) % 125;
-        pendingSlot = first + (target - first % 125 + 125) % 125;
-    }
+    else if (profile == SHORE && (pendingMessage == 4 || pendingMessage == 20))
+        pendingSlot = getFixedShoreSlot(pendingMessage, pendingChannel, now, due);
     else if (isCarrierSense()) {
         candidates.clear();
         const auto last = std::max(first, slotAt(due + offset));

@@ -1,5 +1,6 @@
 %description:
-Observe the shore base increase its sync cadence after receiving a dependent ship.
+Observe the shore base increase its sync cadence after receiving a dependent ship
+and return to the ordinary cadence after the three-minute hold.
 
 %includes:
 #include "AisTestSupport.h"
@@ -13,11 +14,27 @@ class Observer : public inet::aistest::ObservationProbe
     virtual void verify() const override
     {
         const auto reports = select("shore", true, 4, 4);
+        const auto mobiles = select("shore", false, 1, 3);
         ASSERT(reports.size() > 10);
-        bool faster = false;
-        for (size_t i = 1; i < reports.size(); ++i)
-            faster |= std::abs((reports[i].time - reports[i - 1].time).dbl() - 10.0 / 3) < 0.001;
-        ASSERT(faster);
+        ASSERT(!mobiles.empty());
+        const auto release = mobiles.back().time + SimTime(180);
+        int ordinaryBefore = 0;
+        int fastBeforeRelease = 0;
+        int ordinaryAfter = 0;
+        for (size_t i = 1; i < reports.size(); ++i) {
+            const auto spacing = (reports[i].time - reports[i - 1].time).dbl();
+            if (reports[i].time < mobiles.front().time)
+                ordinaryBefore += std::abs(spacing - 10) < 0.001;
+            if (reports[i - 1].time > release - SimTime(30) && reports[i].time < release)
+                fastBeforeRelease += std::abs(spacing - 10.0 / 3) < 0.001;
+            if (reports[i - 1].time > release + SimTime(10)) {
+                if (std::abs(spacing - 10) >= 0.001)
+                    throw cRuntimeError("Expected 10 s cadence at %s after hold ending %s, got %.6g s",
+                        reports[i].time.str().c_str(), release.str().c_str(), spacing);
+                ++ordinaryAfter;
+            }
+        }
+        ASSERT(ordinaryBefore >= 3 && fastBeforeRelease >= 3 && ordinaryAfter >= 2);
     }
 };
 
@@ -29,6 +46,7 @@ EV << "Observer compiled\n";
 %file: test.ned
 
 import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.scenario.ScenarioManager;
 import inet.node.ais.AisBaseStation;
 import inet.node.ais.AisVessel;
 import inet.physicallayer.wireless.ais.AisRadioMedium;
@@ -48,6 +66,7 @@ network AisTestNet
         radioMedium: AisRadioMedium;
         shore: AisBaseStation { mmsi = 1234500; }
         ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        scenarioManager: ScenarioManager;
         observer: Observer;
 }
 
@@ -55,7 +74,7 @@ network AisTestNet
 
 [General]
 network = AisTestNet
-sim-time-limit = 110s
+sim-time-limit = 335s
 seed-set = 0
 cmdenv-event-banners = false
 **.mobility.initFromDisplayString = false
@@ -66,6 +85,7 @@ cmdenv-event-banners = false
 *.ship.mobility.initialY = 1200m
 *.ship.mac.directUtc = false
 *.shore.mac.directUtc = false
+*.scenarioManager.script = xml("<scenario><shutdown t='100s' module='ship'/></scenario>")
 
 %contains: stdout
 AIS protocol observations passed

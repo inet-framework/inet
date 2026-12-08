@@ -270,6 +270,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     void updateTiming();
     int getReceivedStationCount() const;
     simtime_t getReportingInterval(bool assignmentExpired = false);
+    int64_t getFixedShoreSlot(int message, int channel, simtime_t now, simtime_t due) const;
     void updateCongestion(int64_t slot);
     int64_t selectSlot(SelectionPurpose purpose, int channel, int64_t first, int64_t last, int span,
                        std::vector<int64_t> *candidateSlots = nullptr);
