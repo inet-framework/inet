@@ -898,10 +898,14 @@ void AisMac::handleMessageWhenUp(cMessage *message)
         }
         else {
             const auto priorInterval = positionInterval;
+            const bool wasChangingCourse = changingCourse;
             updateTiming();
             updateRegion();
             reconsiderApplicationAccess();
-            if (priorInterval != positionInterval && scheduler->isScheduled() && scheduler->getKind() == PLAN) {
+            const bool newSupplementalReport = !wasChangingCourse && changingCourse &&
+                supplementalRemaining > 0 && supplementalPosition == simTime();
+            if ((priorInterval != positionInterval || newSupplementalReport) &&
+                scheduler->isScheduled() && scheduler->getKind() == PLAN) {
                 cancelEvent(scheduler);
                 schedulePlan(simTime());
             }

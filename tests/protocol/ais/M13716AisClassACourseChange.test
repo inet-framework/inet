@@ -1,0 +1,171 @@
+%description:
+Keep the Class A regular cadence as the track crosses north, then observe
+supplemental reports during a qualifying turn and recovery in autonomous
+and assigned operation, including course-over-ground fallback.
+
+%extraargs: -r 0..2
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/mobility/single/GnssTrackMobility.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class GnssWithoutHeading : public GnssTrackMobility
+{
+  public:
+    const Quaternion& getCurrentAngularPosition() override { return Quaternion::NIL; }
+};
+
+Define_Module(GnssWithoutHeading);
+
+class CourseObserver : public inet::aistest::ObservationProbe
+{
+    std::vector<std::pair<simtime_t, Ptr<const AisClassAPositionReport>>> positionBursts;
+
+    void initialize() override
+    {
+        const auto ship = getParentModule()->getSubmodule("ship");
+        ship->getSubmodule("radio")->getSubmodule("transmitter")->subscribe("transmissionStarted", this);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override
+    {
+        const auto transmission = check_and_cast<const physicallayer::ITransmission *>(value);
+        const auto message = decodeAisFrame(*transmission->getPacket());
+        ASSERT(message && message->getMmsi() == 244001001);
+        if (const auto position = dynamicPtrCast<const AisClassAPositionReport>(message))
+            positionBursts.emplace_back(transmission->getStartTime(), position);
+    }
+
+    void verify() const override
+    {
+        const bool headingAvailable = par("headingAvailable").boolValue();
+        const bool assigned = getParentModule()->par("assigned").boolValue();
+        const unsigned regularId = assigned ? 2 : 1;
+        bool westOfNorth = false;
+        bool eastOfNorth = false;
+        bool regularDuringTurn = false;
+        bool pairedSupplemental = false;
+        int supplementalSinceRegular = 0;
+        simtime_t firstSupplemental = SIMTIME_ZERO;
+        std::vector<simtime_t> recovered;
+        for (const auto& [time, report] : positionBursts) {
+            if (time < SimTime(120))
+                continue;
+            const auto id = report->getMessageId();
+            const auto heading = report->getTrueHeading();
+            const auto course = report->getCourseOverGround();
+            ASSERT(headingAvailable ? heading < 360 : heading == 511);
+            ASSERT(report->getSpeedOverGround() >= 96 && report->getSpeedOverGround() <= 98);
+            if (time < SimTime(130)) {
+                ASSERT(id == regularId && course >= 3580 && course < 3600);
+                if (headingAvailable)
+                    ASSERT(heading >= 358);
+                westOfNorth = true;
+            }
+            else if (time < SimTime(165)) {
+                ASSERT(id == regularId && course > 0 && course <= 20);
+                if (headingAvailable)
+                    ASSERT(heading <= 2);
+                eastOfNorth = true;
+            }
+            else {
+                ASSERT(course >= 140 && course <= 160);
+                if (headingAvailable)
+                    ASSERT(heading >= 14 && heading <= 16);
+                if (time < SimTime(200)) {
+                    ASSERT(id == 3 || id == regularId);
+                    if (id == 3) {
+                        if (firstSupplemental == SIMTIME_ZERO)
+                            firstSupplemental = time;
+                        if (regularDuringTurn)
+                            ++supplementalSinceRegular;
+                    }
+                    else {
+                        pairedSupplemental |= supplementalSinceRegular == 2;
+                        supplementalSinceRegular = 0;
+                        regularDuringTurn = true;
+                    }
+                }
+                if (time >= SimTime(220)) {
+                    ASSERT(id == regularId);
+                    recovered.push_back(time);
+                }
+            }
+        }
+        ASSERT(westOfNorth && eastOfNorth && regularDuringTurn);
+        ASSERT(firstSupplemental >= SimTime(165) && firstSupplemental <= SimTime(169));
+        ASSERT(!assigned || pairedSupplemental);
+        ASSERT(recovered.size() >= 2);
+        for (size_t i = 1; i < recovered.size(); ++i)
+            ASSERT(std::abs((recovered[i] - recovered[i - 1]).dbl() - 10) < 1.2);
+    }
+};
+
+Define_Module(CourseObserver);
+
+%activity:
+EV << "Course observer compiled\n";
+
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.mobility.single.GnssTrackMobility;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+
+simple GnssWithoutHeading extends GnssTrackMobility
+{
+    parameters:
+        @class(GnssWithoutHeading);
+}
+
+simple CourseObserver
+{
+    parameters:
+        bool headingAvailable;
+}
+
+network CourseChangeNetwork
+{
+    parameters:
+        bool assigned;
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            sceneLatitude = 52deg;
+            sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation if assigned {
+            mmsi = 1234500;
+            mobility.initFromDisplayString = false;
+            mobility.initialX = 0m;
+            mobility.initialY = 1200m;
+            mobility.initialZ = 0m;
+            mac.shoreCommands = xml("<commands><command time='86s' channel='A' payload='40004b59103a2ca3a4168010'/></commands>");
+        }
+        ship: AisVessel { mmsi = 244001001; profile = "classA"; }
+        observer: CourseObserver;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = CourseChangeNetwork
+sim-time-limit = 250s
+seed-set = 0
+cmdenv-event-banners = false
+*.assigned = ${variant=0..2} == 2
+*.ship.mobility.typename = "${mobility=GnssTrackMobility,GnssWithoutHeading,GnssTrackMobility ! variant}"
+*.ship.mobility.coordinateSystemModule = "^.^.geographicCoordinateSystem"
+*.ship.mobility.updateInterval = 1s
+*.ship.mobility.trackData = "52,4.5,0,0\n52.00584091,4.49983440,0,130\n52.00741347,4.49987898,0,165\n52.01175404,4.50176810,0,265"
+*.ship.reporting.navigationStatus = 0
+*.observer.headingAvailable = ${variant} != 1
+
+%contains: stdout
+AIS protocol observations passed
