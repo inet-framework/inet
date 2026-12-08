@@ -221,6 +221,26 @@ the largest gain, but it changes figures of the documentation.
     ledger) write the log of each event, as the TCP tests did. With express mode and no log for all protocol tests,
     the 104 wifi tests took 114 instead of 162 s in release mode (`Ac_Ampdu` 2.7 instead of 10.5 s, `N_Ampdu` 2.5
     instead of 9.6 s), but 7 tests of `wifi/common` compare log lines and fail without the log.
+  The results (2026-12-07 and 2026-12-08). All changes are on master, except the one of OMNeT++:
+  - The coverage mode of the jobs compiles with `-O1` in place of `-O0` (#1608). All 3132 compared runs record the same
+    INET functions. The optimization showed three pointers into temporary IPv6 addresses, in TCP, BGP and OSPFv3; their
+    repair landed before it (#1607).
+  - The wifi protocol tests run without the log (#1609): 86 instead of 249 s in coverage mode with `-O1`. 12 tests keep
+    a log. `Polyhedron_5` takes 0.25 instead of 15.4 s, because it draws its random weights directly (#1609).
+  - `PingApp` searches all addresses with fewer casts, and `BitVector` has inline access to its bits (#1610):
+    `hierarchical` with 1280 hosts takes 10.9 instead of 15.5 s, and `ConvolutionalCoder_1` 12.6 instead of 16.8 s, in
+    release mode.
+  - Open: a result listener of OMNeT++ repeats a failed `dynamic_cast` for each object signal. The repair makes 15 INET
+    configurations 3 to 29 % faster. It is omnetpp #1549, which waits for a review.
+  - The 8 fingerprint coverage jobs of a full group took 40.7 instead of 63.9 min together, and the longest one 7.4
+    instead of 9.8 min (group of #1517 against #1607, both with warm caches).
+  - The group did not become shorter with this (16.2 and 15.7 min), because the 4 large runners of fw were the limit.
+    Each had 4 fixed cores, which were idle in the setup of its jobs. Since 2026-12-08, 8 large runners share all cores
+    (`omnetpp/fw-runner` f5d583a). In the next full group (#1613), the last job on fw ended after 10.1 min. fw had at
+    least 34 of its 61 GB free.
+  - The statistical tests were limited by the Python process of opp_repl, which converted the units of results that
+    have no units. Without the conversion (opp_repl 4c698ad, on `main` and `github_ci`), all 942 tests as one job on a
+    machine with 32 threads take 176 instead of 411 s. The gain in a group is not measured yet.
 - [ ] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
   chart entries of the ledger. For each config: the new limit or iteration values, the new figures, the text of the
   showcase, and the approval of the maintainer; new chart baselines with their pins.
