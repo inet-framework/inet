@@ -1,6 +1,6 @@
 # Limited Transmit counts only the data beyond the window: tests for "tcp: fix: only the data beyond the window counts as Limited Transmit"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second of the three commits of BD-74 in F8 (the second gate A of F8, reading (b) at each step (3), in both loss detection modes), subject "tcp: fix: only the data beyond the window counts as Limited Transmit". The fault is BD-74 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second of the three commits of BD-74 in F8 (the second gate A of F8, reading (b) at each step (3), in both loss detection modes), subject "tcp: fix: only the data beyond the window counts as Limited Transmit". The fault is BD-74 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc5681LimitedTransmitBeyondWindow.test](rfc/Rfc5681LimitedTransmitBeyondWindow.test), program `Rfc5681LimitedTransmitBeyondWindow`

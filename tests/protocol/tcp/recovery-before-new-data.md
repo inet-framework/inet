@@ -1,6 +1,6 @@
 # The recovery starts before new data: tests for "tcp: fix: an ACK that marks a loss starts the recovery before it sends new data"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), change F6 (Step 2b), subject "tcp: fix: an ACK that marks a loss starts the recovery before it sends new data". The fault is BD-71 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md). F6 lands last of four changes: BD-78 (the quota of PRR in whole segments), BD-80 (the bound of the reordering window of RACK) and BD-75 (RACK at the cumulative ACK) come before it, because F6 alone showed their faults.
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), change F6 (Step 2b), subject "tcp: fix: an ACK that marks a loss starts the recovery before it sends new data". The fault is BD-71 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md). F6 lands last of four changes: BD-78 (the quota of PRR in whole segments), BD-80 (the bound of the reordering window of RACK) and BD-75 (RACK at the cumulative ACK) come before it, because F6 alone showed their faults.
 Included tests:
 
 - [Rfc6675RecoveryBeforeNewData.test](rfc/Rfc6675RecoveryBeforeNewData.test), program `Rfc6675RecoveryBeforeNewData` (the default loss detection, RACK)

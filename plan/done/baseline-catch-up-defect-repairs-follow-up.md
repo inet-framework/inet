@@ -10,7 +10,7 @@ plan with the gates of `opp_repl`; the analysis of F2 measures the moves before 
 "Progress" of this plan.
 
 On 2026-12-02 the maintainer closed the plan
-[baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
+[baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md) and asked for this one: "Close the
 plan and create the new one. The NeumaierSum will be done by omnet developers and inet will be fixed only after."
 
 ## Summary (closed on 2026-12-08)
@@ -19,7 +19,7 @@ The plan ran from 2026-12-02 to 2026-12-08. Its changes F2 and F4 to F9 repaired
 and the comparison of `opp_repl`, in 28 commits of INET and six pull requests; the maintainer approved the design (gate
 A) and the result (gate B) of each change of INET, and the exact values of each re-record. The maintainer closed the
 plan on 2026-12-08 and left F1 and F3 out ("F1 and F3 and deferred and won't be done in this plan"). Both are in
-[baseline-catch-up-defects.md](baseline-catch-up-defects.md): F1 is the entry BD-55, and F3 is section 6.
+[baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md): F1 is the entry BD-55, and F3 is section 6.
 
 | Change | Entries | On master | Pull request | Baselines (statistics) |
 | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ found two faults outside INET that move or hide INET results:
    with SACK also outside a recovery. They left change R9 of the closed plan at its gate A, because the guard of BD-14
    did not remove them; each needs an analysis before a design. Intended: `~Tcp` counts the bytes in flight as the
    RFCs do, and a parameter selects the count of Linux, which `~LinuxTcp` sets (rule 6 of
-   [baseline-catch-up-defects.md](baseline-catch-up-defects.md) §2).
+   [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) §2).
 2. **BD-55.** The four `TelnetApp` clients of `examples/inet/nclients` and `examples/ipv6/nclients` draw from one random
    stream, so a small change of timing moves the values of every client. Intended: one stream for each client
    application, as R18 did for `shutdownrestart` (BD-36).
@@ -79,7 +79,7 @@ found two faults outside INET that move or hide INET results:
   for each duplicate ACK and the lost marks, always; the room to send is `cwnd - bytesInFlight`
   (`TcpConnectionUtil.cc:2033-2034`). The room equals the room of RFC 5681 except after a timeout, where the lost marks
   keep it smaller. From `5414ba0b34` (step 16 of the catch-up). Baselines named in
-  [baseline-catch-up-defects.md](baseline-catch-up-defects.md), BD-19: `arptest2`, `bulktransfer` `inet__inet` and
+  [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md), BD-19: `arptest2`, `bulktransfer` `inet__inet` and
   `inet_inet_2a`, `tcp_ppp_reconnect`, `tcpthroughput` `Delay-100ms-advWin64K`, `tcpwindowscale` `WS_enabled`.
 - **BD-20.** With SACK, the count is the outstanding bytes less the SACKed and lost bytes, plus the retransmitted
   bytes, always. RFC 6675 defines its pipe for the recovery, and its step (3) of section 5, Limited Transmit before the
@@ -120,9 +120,9 @@ v4.7.0 nor easy).
    `~LegacyTcp` keeps the old value of each changed default (its role, decided at R26 of the closed plan).
 4. F3 starts only after the CI of INET runs an OMNeT++ with the repaired `NeumaierSum`, and it re-records only the rows
    that the repair moves.
-5. The gates of the closed plan (§6.1 of [baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md))
+5. The gates of the closed plan (§6.1 of [baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md))
    pass for each change, and each change lands through the merge queue.
-6. [baseline-catch-up-defects.md](baseline-catch-up-defects.md) names the commit that repairs or closes each entry.
+6. [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md) names the commit that repairs or closes each entry.
 7. The window of `omnet_ide` shows the state of each change and each entry, as for the closed plan.
 
 ## 5. Proposed design
@@ -145,7 +145,7 @@ v4.7.0 nor easy).
 ## 6. Steps
 
 The cycle of a change is the one of §6.1 of
-[baseline-catch-up-defect-repairs.md](../done/baseline-catch-up-defect-repairs.md): re-check, show the fault, prepare,
+[baseline-catch-up-defect-repairs.md](baseline-catch-up-defect-repairs.md): re-check, show the fault, prepare,
 gate A, repair, results, document, gates, gate B, landing through the merge queue.
 
 - [x] **Step 0. Set up.** A worktree and a branch for this plan, on the master of that day; the entries BD-19, BD-20
@@ -346,7 +346,7 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   also waits for the OMNeT++ developers. The fault is reported to them as omnetpp/omnetpp#1545 (2026-12-03, by `levy`, at
   the request of the maintainer; the private `omnetpp-dev` has no issues), with a reproduction and a tested sketch of a
   repair (`runs/f3/neumaier-issue.md` of `evidence/defect-repairs-follow-up/`). Not done in this plan (the
-  maintainer, 2026-12-08): its facts are in section 6 of [baseline-catch-up-defects.md](baseline-catch-up-defects.md).
+  maintainer, 2026-12-08): its facts are in section 6 of [baseline-catch-up-defects.md](../pending/baseline-catch-up-defects.md).
 - [x] **Step 5a. F8: the open entries of TCP.** The maintainer, 2026-12-06, after F2 landed ("yes" to: the open TCP
   entries join this plan as new steps, first an analysis that ranks them by the timeouts that they cause in the stored
   runs, and the two candidate entries of the preview of F6 join the list). The entries: BD-74 (an ACK that moves

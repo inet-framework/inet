@@ -1,6 +1,6 @@
 # The SACK option in CLOSE_WAIT, CLOSING and LAST_ACK: tests for "tcp: fix: the SACK option is processed in CLOSE_WAIT, CLOSING and LAST_ACK"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), change F5, subject "tcp: fix: the SACK option is processed in CLOSE_WAIT, CLOSING and LAST_ACK". The fault is BD-72 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), change F5, subject "tcp: fix: the SACK option is processed in CLOSE_WAIT, CLOSING and LAST_ACK". The fault is BD-72 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc9293SackInCloseWait.test](rfc/Rfc9293SackInCloseWait.test), program `Rfc9293SackInCloseWait`

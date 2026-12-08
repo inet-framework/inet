@@ -1,6 +1,6 @@
 # The retransmission timer after a fast retransmit: tests for "tcp: fix: a retransmission of the segment at SND.UNA restarts the retransmission timer"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the first change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: a retransmission of the segment at SND.UNA restarts the retransmission timer". The fault is BD-87 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the first change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: a retransmission of the segment at SND.UNA restarts the retransmission timer". The fault is BD-87 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6298TimerAfterFastRetransmit.test](rfc/Rfc6298TimerAfterFastRetransmit.test), program `Rfc6298TimerAfterFastRetransmit`

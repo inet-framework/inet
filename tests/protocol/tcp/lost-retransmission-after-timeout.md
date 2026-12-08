@@ -1,6 +1,6 @@
 # A lost retransmission in the recovery of a timeout: tests for "tcp: fix: in the recovery of a timeout, a segment marked lost again goes first, and with RACK it starts a fast recovery"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the sixth change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: in the recovery of a timeout, a segment marked lost again goes first, and with RACK it starts a fast recovery". The fault is BD-84 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the sixth change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: in the recovery of a timeout, a segment marked lost again goes first, and with RACK it starts a fast recovery". The fault is BD-84 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6675LostRetransmissionAfterTimeout.test](rfc/Rfc6675LostRetransmissionAfterTimeout.test), program `Rfc6675LostRetransmissionAfterTimeout`

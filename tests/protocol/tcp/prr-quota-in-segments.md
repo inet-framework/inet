@@ -1,6 +1,6 @@
 # The quota of PRR in whole segments: tests for "tcp: fix: PRR counts its proportional quota in whole segments"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the first of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: PRR counts its proportional quota in whole segments". The fault is BD-78 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the first of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: PRR counts its proportional quota in whole segments". The fault is BD-78 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6937PrrQuotaInSegments.test](rfc/Rfc6937PrrQuotaInSegments.test), program `Rfc6937PrrQuotaInSegments`

@@ -1,6 +1,6 @@
 # The retransmission timer in a recovery with RACK: tests for "tcp: fix: the retransmission timer restarts in a recovery while a probe timeout is pending"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second change of F9 (gate A of F9), subject "tcp: fix: the retransmission timer restarts in a recovery while a probe timeout is pending". The fault is BD-92, a gap of the repair of BD-87 ([timer-after-fast-retransmit.md](timer-after-fast-retransmit.md)), of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second change of F9 (gate A of F9), subject "tcp: fix: the retransmission timer restarts in a recovery while a probe timeout is pending". The fault is BD-92, a gap of the repair of BD-87 ([timer-after-fast-retransmit.md](timer-after-fast-retransmit.md)), of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6298TimerInRackRecovery.test](rfc/Rfc6298TimerInRackRecovery.test), program `Rfc6298TimerInRackRecovery`

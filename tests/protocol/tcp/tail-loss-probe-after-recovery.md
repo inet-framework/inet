@@ -1,6 +1,6 @@
 # The probe after a recovery: tests for "tcp: fix: the ACK that ends a loss recovery arms the tail loss probe"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the first change of F8 (Step 5a), subject "tcp: fix: the ACK that ends a loss recovery arms the tail loss probe". The fault is BD-85 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the first change of F8 (Step 5a), subject "tcp: fix: the ACK that ends a loss recovery arms the tail loss probe". The fault is BD-85 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc8985TailLossProbeAfterRecovery.test](rfc/Rfc8985TailLossProbeAfterRecovery.test), program `Rfc8985TailLossProbeAfterRecovery`

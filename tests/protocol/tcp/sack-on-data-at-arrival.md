@@ -1,6 +1,6 @@
 # SACK blocks on new data at an out-of-order arrival: tests for "tcp: fix: new data at the arrival of an out-of-order segment reports it by SACK"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the fourth change of F9 (gate A of F9), subject "tcp: fix: new data at the arrival of an out-of-order segment reports it by SACK". The fault is BD-93, a gap of the repair of BD-53 ([sack-on-data-segments.md](sack-on-data-segments.md)), of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the fourth change of F9 (gate A of F9), subject "tcp: fix: new data at the arrival of an out-of-order segment reports it by SACK". The fault is BD-93, a gap of the repair of BD-53 ([sack-on-data-segments.md](sack-on-data-segments.md)), of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc2018SackOnDataAtArrival.test](rfc/Rfc2018SackOnDataAtArrival.test), program `Rfc2018SackOnDataAtArrival`

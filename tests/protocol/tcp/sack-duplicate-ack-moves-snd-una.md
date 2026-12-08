@@ -1,6 +1,6 @@
 # The duplicate ACK of RFC 6675 that moves SND.UNA: tests for "tcp: fix: with DupThresh, an ACK that moves SND.UNA with new SACK information is a duplicate ACK"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the third of the three commits of BD-74 in F8 (the second gate A of F8), subject "tcp: fix: with DupThresh, an ACK that moves SND.UNA with new SACK information is a duplicate ACK". The fault is BD-74 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the third of the three commits of BD-74 in F8 (the second gate A of F8), subject "tcp: fix: with DupThresh, an ACK that moves SND.UNA with new SACK information is a duplicate ACK". The fault is BD-74 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc6675DuplicateAckMovesSndUna.test](rfc/Rfc6675DuplicateAckMovesSndUna.test), program `Rfc6675DuplicateAckMovesSndUna` (step (2))

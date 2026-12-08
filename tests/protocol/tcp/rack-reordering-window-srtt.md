@@ -1,6 +1,6 @@
 # The bound of the reordering window of RACK: tests for "tcp: fix: the reordering window of RACK is bounded by SRTT"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: the reordering window of RACK is bounded by SRTT". The fault is BD-80 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md), found by the preview of F6 with BD-75 and BD-78.
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: the reordering window of RACK is bounded by SRTT". The fault is BD-80 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md), found by the preview of F6 with BD-75 and BD-78.
 Included test:
 
 - [Rfc8985RackReorderingWindowSrtt.test](rfc/Rfc8985RackReorderingWindowSrtt.test), program `Rfc8985RackReorderingWindowSrtt`

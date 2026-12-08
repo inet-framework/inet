@@ -1,6 +1,6 @@
 # The reordering timer of RACK in a recovery: tests for "tcp: fix: the reordering timer of RACK sends a loss that it marks in a recovery"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the reordering timer of RACK sends a loss that it marks in a recovery". The fault is BD-86 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the reordering timer of RACK sends a loss that it marks in a recovery". The fault is BD-86 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc8985ReorderingTimerInRecovery.test](rfc/Rfc8985ReorderingTimerInRecovery.test), program `Rfc8985ReorderingTimerInRecovery`

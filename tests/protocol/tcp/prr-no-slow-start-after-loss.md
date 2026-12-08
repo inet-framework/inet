@@ -1,6 +1,6 @@
 # The slow-start bound of PRR after a loss: tests for "tcp: fix: PRR adds no segment at an ACK that shows a new loss"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the first commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: PRR adds no segment at an ACK that shows a new loss". The fault is BD-83 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the first commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: PRR adds no segment at an ACK that shows a new loss". The fault is BD-83 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc9937PrrNoSlowStartAfterLoss.test](rfc/Rfc9937PrrNoSlowStartAfterLoss.test), program `Rfc9937PrrNoSlowStartAfterLoss`

@@ -1,6 +1,6 @@
 # The restart window of an idle connection: tests for "tcp: fix: the restart window applies only to an idle connection"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the third commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: the restart window applies only to an idle connection". The fault is BD-79 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the third commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: the restart window applies only to an idle connection". The fault is BD-79 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc5681RestartOnlyWhenIdle.test](rfc/Rfc5681RestartOnlyWhenIdle.test), program `Rfc5681RestartOnlyWhenIdle`

@@ -1,6 +1,6 @@
 # The tail loss probe of a FIN that went with data: tests for "tcp: fix: the tail loss probe of a FIN that went with data resends the data"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), change F7, subject "tcp: fix: the tail loss probe of a FIN that went with data resends the data". The fault is BD-73 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), change F7, subject "tcp: fix: the tail loss probe of a FIN that went with data resends the data". The fault is BD-73 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc8985TailLossProbeFinWithData.test](rfc/Rfc8985TailLossProbeFinWithData.test), program `Rfc8985TailLossProbeFinWithData`

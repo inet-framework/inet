@@ -23,7 +23,7 @@ The plan ran from 2026-11-24 to 2026-12-02. Its 28 changes repaired or closed 33
 maintainer approved the design (gate A) and the result (gate B) of each change, and the exact values of each re-record.
 The maintainer closed the plan on 2026-12-02 ("Close the plan and create the new one. The NeumaierSum will be done by
 omnet developers and inet will be fixed only after."). The three open entries in scope and the follow-ups go to
-[baseline-catch-up-defect-repairs-follow-up.md](../pending/baseline-catch-up-defect-repairs-follow-up.md).
+[baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md).
 
 | Change | Entries | On master | Pull request | Baselines |
 | --- | --- | --- | --- | --- |

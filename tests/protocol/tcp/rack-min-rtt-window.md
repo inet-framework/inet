@@ -1,6 +1,6 @@
 # The windowed minimum RTT of RACK: tests for "tcp: fix: the minimum RTT of RACK is the minimum of a window of time"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the seventh change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the minimum RTT of RACK is the minimum of a window of time". The fault is BD-88 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the seventh change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the minimum RTT of RACK is the minimum of a window of time". The fault is BD-88 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc8985RackMinRttWindow.test](rfc/Rfc8985RackMinRttWindow.test), program `Rfc8985RackMinRttWindow`

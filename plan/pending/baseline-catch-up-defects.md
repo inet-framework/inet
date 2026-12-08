@@ -39,7 +39,7 @@ added it as BD-63 ("I approve R21"), so the list has 64 entries. On 2026-12-01 t
 maintainer added them as BD-64 to BD-69 ("yes, we should do them"), so the list has 70 entries. On 2026-12-02 the
 preparation of change R28 found two changes of ssthresh with no sample, and the maintainer added them as BD-70 ("yes,
 I approve"), so the list has 71 entries. On 2026-12-03 the analysis of change F2 of
-[baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md) found four more, and the
+[baseline-catch-up-defect-repairs-follow-up.md](../done/baseline-catch-up-defect-repairs-follow-up.md) found four more, and the
 maintainer added them as BD-71 to BD-74 ("I approve F2"), so the list has 75 entries. On 2026-12-03 the preview of
 change F6 found a gap of RACK at the cumulative ACK, and the maintainer added it as BD-75 ("yes I approve"), so the list
 has 76 entries. On 2026-12-03 the preview of change F7 found two faults of the tail loss probe and of Karn's rule, and
@@ -1557,7 +1557,7 @@ and a proposed check. "Step N" is the step of the catch-up that found the entry.
 #### BD-71: an ACK that marks a loss sends new data before the recovery starts
 
 - **State (2026-12-03):** in scope as change F6 of
-  [baseline-catch-up-defect-repairs-follow-up.md](baseline-catch-up-defect-repairs-follow-up.md); found by the analysis
+  [baseline-catch-up-defect-repairs-follow-up.md](../done/baseline-catch-up-defect-repairs-follow-up.md); found by the analysis
   of F2 on 2026-12-02.
 - **State (2026-12-06):** repaired by `4be5dba767` on the branch `topic/baseline-catch-up-defect-repairs` (change F6,
   the last commit of the set with BD-78, BD-80 and BD-75): an ACK at which RACK marks a loss starts the recovery before
