@@ -230,6 +230,12 @@ the largest gain, but it changes figures of the documentation.
   - `PingApp` searches all addresses with fewer casts, and `BitVector` has inline access to its bits (#1610):
     `hierarchical` with 1280 hosts takes 10.9 instead of 15.5 s, and `ConvolutionalCoder_1` 12.6 instead of 16.8 s, in
     release mode.
+  - The models of `showcases/ethernet/tenbaset1s` (a profile on 2026-12-08, for the chart tests of step 6).
+    `EthernetCsmaPhy` copied a checked pointer to the MAC at each reception, and `ChannelOwnerRecorder` searched for the
+    network node of the sender at each signal. Without both, its 89 runs need 30 % fewer instructions, and all results
+    stay the same. The profile has one more hot spot: in the two Utilization configs the queues are full, and the drop
+    of the last packet goes through the full queue two times, in `cQueue::get()` and `cQueue::remove()`. A repair of only
+    the first one saves 1 %, because the second one then loads the same queue elements. `cQueue` is in OMNeT++.
   - Open: a result listener of OMNeT++ repeats a failed `dynamic_cast` for each object signal. The repair makes 15 INET
     configurations 3 to 29 % faster. It is omnetpp #1549, which waits for a review.
   - The 8 fingerprint coverage jobs of a full group took 40.7 instead of 63.9 min together, and the longest one 7.4
