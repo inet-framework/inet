@@ -111,8 +111,14 @@ void Rfc6675Recovery::stepC()
     // (tcp_packets_in_flight < snd_cwnd), so a PRR budget of exactly one
     // 1000-byte segment must not be swallowed by the 12-byte timestamp
     // overhead, or the second lost segment misses the recovery-entry burst.
-    while ((int32_t)state->snd_cwnd - (int32_t)state->pipe
-           >= (int32_t)(state->snd_effmss > 0 ? state->snd_effmss : state->snd_mss)) {
+    // Nor by the SACK option, which is on each segment of this host while it
+    // holds out-of-order data: such segments carry less data, the delivery of
+    // one gives a PRR budget of its size, and Linux tcp_current_mss() takes
+    // the SACK blocks off (BD-90).
+    uint32_t currentMss = conn->calculateCurrentMss();
+    if (currentMss == 0)
+        currentMss = state->snd_mss;
+    while ((int32_t)state->snd_cwnd - (int32_t)state->pipe >= (int32_t)currentMss) {
         //"
         // (C.1) The scoreboard MUST be queried via NextSeg () for the
         //       sequence number range of the next segment to transmit (if

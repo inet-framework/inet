@@ -1,0 +1,114 @@
+%description:
+
+RFC 9937 section 6.2 and RFC 6675 section 5 -- in a recovery, a budget of one segment sends a segment,
+also when the segments of this host carry a SACK option.
+
+RFC 9937 section 6.2 gives each ACK the budget SndCnt, "exactly how many bytes should be sent", at
+least the data that the ACK delivered in the bound part, and step (C) of RFC 6675 section 5 sends
+when cwnd - pipe is at least one SMSS. While a host holds out-of-order data, its data segments carry
+a SACK option and less data. An INET sender compared the budget with the size of a segment without
+the SACK option, so the delivery of one such segment gave a budget that was some bytes too small,
+and the ACK sent nothing (BD-90 of the defect list). RFC 1122 section 4.2.2.6 takes the options of
+the segment off its size, and Linux tcp_current_mss() takes the SACK blocks off.
+
+Host B sends 3000 bytes at 0.15 s, and the relay removes their first segment until 1 s, so host A
+holds out-of-order data, and each of its data segments has a SACK option of one block, 12 bytes with
+the padding, and 988 bytes of data (mss 1000, no timestamps). Host A (the defaults, SACK, RACK and
+PRR, an initial window of ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of
+20 ms. The relay removes the second to the eighth data segment once, so the pipe stays below ssthresh.
+
+Observation: RACK marks the seven segments lost, and the recovery starts with the retransmission of
+the second segment. The next ACK delivers one segment of 988 bytes, so its budget is 988 bytes, and
+the third segment, with 988 bytes of data too, leaves again at once. The last step requires that all
+30000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpMutations.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    ProtocolTest test("Rfc9937PrrBudgetWithSackOption");
+    test.act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+        app.socket().bind(1000);
+        app.socket().listen();
+    }));
+    test.intercept(tap("tap").from("host2").filterPacket("tcp.sequenceNo == {isnB} + 1 && ipv4.totalLengthField > 100B").drop().within(1.0)
+                       .describe("the first data segment of host B, until 1 s"));
+    for (int k = 1; k <= 7; k++) {
+        std::string expression = "tcp.sequenceNo == {isnA} + 1 + " + std::to_string(988 * k) + " && ipv4.totalLengthField > 100B";
+        std::string description = "data segment " + std::to_string(k + 1) + " of host A, the first time";
+        test.intercept(tap("tap").from("host1").filterPacket(expression.c_str()).nth(1).drop().describe(description.c_str()));
+    }
+    return test
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isnA", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("isnB", "tcp.sequenceNo")
+                  .describe("the SYN-ACK of host B")
+                  .within(0.5))
+        .act(action().at(0.15).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(0), 3000); }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isnA} + 1 + 988")
+                  .filterEvent(carriesData)
+                  .nth(2)
+                  .describe("the retransmission of the second segment, the start of the recovery")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000")
+                  .first()
+                  .describe("the next ACK, which delivers one segment")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isnA} + 1 + 988 + 988")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the retransmission of the third segment at that ACK")
+                  .within(0.00001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isnA} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc9937PrrBudgetWithSackOption compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+*.host1.app[0].sendBytes = 30000B
+*.host2.app[0].typename = "TcpTestApp"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9937PrrBudgetWithSackOption: PASS
