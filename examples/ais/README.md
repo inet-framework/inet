@@ -9,6 +9,20 @@ For moving vessels, see the [AIS vessel mobility showcase](../../showcases/ais/v
 
 `ShoreControl` sends a Message 16 position-rate assignment followed by a regional Message 22. The command payloads in the configuration are logical AIS bytes. The base station adds the link framing when it transmits.
 
+`BinaryBroadcast` sends single-slot Message 8 broadcasts from a Class A
+vessel at 132 s, a Class B SO vessel at 137 s and a shore station at 146 s.
+An application on the fourth vessel prints the source MMSI, frequency and
+payload bytes. The Class B CS vessel has no application. Use seed set 1 and
+run for the configured 155 simulated seconds.
+
+```sh
+inet --debug -u Cmdenv -c BinaryBroadcast --cmdenv-express-mode=false \
+    --cmdenv-log-level=warn '--**.app.cmdenv-log-level=info'
+```
+
+Result code 0 means the local MAC submitted the message to the radio.
+The receive lines show over-the-air delivery separately.
+
 `CongestedHarbor` places ships on opposite sides of the base station and offers two fleet sizes. Inspect radio reception and AIS report signals to compare the two runs. Propagation and interference follow the scalar radio model.
 
 Qtenv projects the simulated positions into the harbor rectangle and uses the

@@ -1,0 +1,36 @@
+%description:
+Check the production RATDMA cycle's rejection, loss and replenishment rules.
+
+%includes:
+#include "inet/linklayer/ais/AisRatdmaState.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+%activity:
+AisRatdmaState cycle;
+cycle.start({100, 110, 120, 130}, 149);
+ASSERT(cycle.getProbability() == 0.25 && cycle.getDeficit() == 0);
+cycle.rejectFirst();
+ASSERT(cycle.getProbability() == 0.5 && cycle.getDeficit() == 0);
+cycle.remove(120);
+ASSERT(cycle.getProbability() == 0.5 && cycle.getDeficit() == 1);
+cycle.insert(115);
+cycle.insert(115);
+cycle.insert(150);
+const std::vector<int64_t> expected{110, 115, 130};
+ASSERT(cycle.getCandidates() == expected && cycle.getEnd() == 149 && cycle.getDeficit() == 0);
+cycle.rejectFirst();
+ASSERT(cycle.getProbability() == 0.75 && cycle.getDeficit() == 0);
+cycle.rejectFirst();
+ASSERT(cycle.getProbability() == 1.0 && cycle.getDeficit() == 0);
+cycle.remove(130);
+ASSERT(cycle.getCandidates().empty() && cycle.getDeficit() == 1);
+cycle.clear();
+cycle.start({200}, 210);
+ASSERT(cycle.getProbability() == 1.0 && cycle.getEnd() == 210 && cycle.getDeficit() == 3);
+EV << "RATDMA state verified\n";
+
+%contains: stdout
+RATDMA state verified

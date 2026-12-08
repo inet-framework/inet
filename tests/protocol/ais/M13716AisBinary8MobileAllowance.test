@@ -1,0 +1,250 @@
+%description:
+Exercise the socket and RF path for the mobile allowance, shore access and multi-slot reception.
+
+%extraargs: -r 0..2
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/linklayer/ais/AisSocket.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class Binary8Probe : public cSimpleModule, public AisSocket::Callback
+{
+    AisSocket socket;
+    AisSocket competingSocket;
+    cMessage *timer = nullptr;
+    unsigned int successes = 0;
+    unsigned int received = 0;
+    bool limitObserved = false;
+    bool rebound = false;
+    bool longReceived = false;
+    uint64_t pendingId = 0;
+    simtime_t submittedAt;
+
+    void submit()
+    {
+        submittedAt = simTime();
+        pendingId = socket.broadcast(0, 1, {0xa5});
+    }
+
+    void initialize() override
+    {
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        competingSocket.setOutputGate(gate("socketOut"));
+        timer = new cMessage("Message 8 stimulus");
+        socket.bind();
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message != timer) {
+            if (competingSocket.belongsToSocket(message)) {
+                ASSERT(check_and_cast<AisServiceIndication *>(message)->getResult() == AIS_ALREADY_BOUND);
+                competingSocket.processMessage(message);
+            }
+            else
+                socket.processMessage(message);
+            return;
+        }
+        if (par("sender").boolValue())
+            submit();
+        else {
+            auto binary = makeShared<AisBinaryBroadcast>();
+            binary->setMmsi(250000009);
+            binary->setFi(5);
+            binary->setChunkLength(b(1008));
+            binary->setApplicationDataArraySize(119);
+            binary->setApplicationData(118, 0x5a);
+            const auto frame = encodeAisFrame(binary);
+            ASSERT(!fitsAisSlots(frame->getChunkLength(), 4, false) && fitsAisSlots(frame->getChunkLength(), 5, false));
+            auto packet = new Packet("Scripted five-slot Message 8", frame);
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            packet->addTag<SignalBandReq>()->setCenterFrequency(Hz(161975000));
+            packet->getTagForUpdate<SignalBandReq>()->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            auto radio = getParentModule()->getParentModule()->getSubmodule("scriptedRadio");
+            sendDirect(packet, radio->gate("transmitIn"));
+        }
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        if (!rebound)
+            competingSocket.bind();
+        if (par("sender").boolValue() && !rebound)
+            scheduleAt(SimTime(par("mobile").boolValue() ? 125 : 132), timer);
+        else if (rebound)
+            submit();
+        else if (par("injectLong").boolValue())
+            scheduleAt(SimTime(178), timer);
+    }
+
+    void socketClosed() override
+    {
+        rebound = true;
+        socket.bind();
+    }
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(id == pendingId);
+        if (!par("mobile").boolValue() && (result == AIS_NO_ACCESS || result == AIS_INTERRUPTED)) {
+            ASSERT(simTime() < SimTime(176));
+            scheduleAfter(SimTime(100, SIMTIME_MS), timer);
+            return;
+        }
+        if (result == AIS_ALLOWANCE_EXHAUSTED) {
+            ASSERT(successes == 20 && simTime() < SimTime(176));
+            if (!limitObserved) {
+                limitObserved = true;
+                socket.close();
+            }
+            else {
+                ASSERT(rebound);
+                scheduleAt(SimTime(179), timer);
+            }
+            return;
+        }
+        ASSERT(result == AIS_SUCCESS);
+        auto payload = makeShared<AisBinaryBroadcast>();
+        payload->setMmsi(getParentModule()->par("mmsi").intValue());
+        payload->setFi(1);
+        payload->setChunkLength(b(64));
+        payload->setApplicationDataArraySize(1);
+        payload->setApplicationData(0, 0xa5);
+        const auto duration = aisBitTime(8) + aisBitTime(encodeAisFrame(payload)->getChunkLength().get<b>());
+        ASSERT(simTime() + duration <= submittedAt + SimTime(4));
+        ++successes;
+        if (successes < 21)
+            submit();
+        else if (limitObserved)
+            ASSERT(simTime() >= SimTime(180));
+        else
+            ASSERT(simTime() < SimTime(180));
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast& binary, int frequency) override
+    {
+        if (binary.getMmsi() == 250000009) {
+            ASSERT(binary.getFi() == 5 && binary.getApplicationDataArraySize() == 119);
+            for (size_t i = 0; i < 118; ++i)
+                ASSERT(binary.getApplicationData(i) == 0);
+            ASSERT(binary.getApplicationData(118) == 0x5a);
+            longReceived = true;
+        }
+        else if (!par("sender").boolValue()) {
+            ASSERT(binary.getFi() == 1 && binary.getApplicationDataArraySize() == 1);
+            ASSERT(binary.getApplicationData(0) == 0xa5);
+            ASSERT(frequency == (received % 2 == 0 ? 161975000 : 162025000));
+            ++received;
+        }
+    }
+
+    void finish() override
+    {
+        if (par("sender").boolValue()) {
+            ASSERT(successes == 21 && limitObserved == par("mobile").boolValue());
+            ASSERT(longReceived);
+            EV_INFO << "Message 8 access verified\n";
+        }
+        else if (par("injectLong").boolValue())
+            ASSERT(received == 21);
+    }
+
+  public:
+    ~Binary8Probe() override { cancelAndDelete(timer); }
+};
+
+Define_Module(Binary8Probe);
+
+class Binary8Sink : public cSimpleModule
+{
+    void handleMessage(cMessage *message) override { delete message; }
+};
+
+Define_Module(Binary8Sink);
+
+%activity:
+EV << "Message 8 probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple Binary8Probe like IApp
+{
+    parameters:
+        bool sender = default(false);
+        bool mobile = default(false);
+        bool injectLong = default(false);
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple Binary8Sink
+{
+    gates:
+        input in[2];
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        ship: AisVessel { mmsi = 244001001; hasApp = true; }
+        shore: AisBaseStation { mmsi = 1234500; hasApp = true; }
+        receiver: AisVessel { mmsi = 244001002; hasApp = true; }
+        scriptedRadio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.receiver.mobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        sink: Binary8Sink;
+    connections allowunconnected:
+        for i=0..1 {
+            scriptedRadio.receiveOut[i] --> sink.in[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 187s
+seed-set = 1
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.receiver.mobility.initialX = 0m
+*.receiver.mobility.initialY = 500m
+*.receiver.reporting.navigationStatus = 5
+*.receiver.app.injectLong = true
+*.ship.mobility.initialX = 0m
+*.ship.mobility.initialY = 1000m
+*.ship.reporting.navigationStatus = 5
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+**.app.typename = "Binary8Probe"
+*.ship.profile = "${profile=classA,classBSo,classA}"
+*.ship.app.sender = ${mobile=true,true,false ! profile}
+*.ship.app.mobile = true
+*.shore.app.sender = !${mobile}
+
+%contains: stdout
+Message 8 access verified

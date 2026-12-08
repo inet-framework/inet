@@ -130,7 +130,7 @@ Depends on R02 and C01. Extract only the next legacy action and its planning bou
 
 ### C08 — `ais: add: bind applications and deliver Message 8 broadcasts`
 
-Depends on C04 and can run before C07. Add `AisSocket.{h,cc}` and `AisServiceMessage.msg` in the AIS link layer. Update `AisMac.{h,cc,ned}`, `AisVessel.ned` and `AisBaseStation.ned` with the local association, optional composition and receive delivery. Put the default-off Class B CS receive option on the MAC. Supply the submission entry point so association checks run at this stage. A bound submission receives a correlated unsupported-transmission outcome without entering the scheduler.
+Depends on C04 and can run before C07. Add `AisSocket.{h,cc}` and `AisServiceRequest.msg` in the AIS link layer. Update `AisMac.{h,cc,ned}`, `AisVessel.ned` and `AisBaseStation.ned` with the local association, optional composition and receive delivery. Put the default-off Class B CS receive option on the MAC. Supply the submission entry point so association checks run at this stage. A bound submission receives a correlated unsupported-transmission outcome without entering the scheduler.
 
 Add `tests/module/AisSocketAssociation_1.test`, `tests/protocol/ais/M13716AisBinary8ApplicationReception.test` and `tests/protocol/ais/binary8-application-reception.md`. The module case uses the ordinary gates to verify submission rejection while unbound or binding, acceptance of bind confirmation, preservation of the accepted association on a second bind attempt, refusal while closing, and termination by close confirmation. Confirm a bound submission is refused with its own request ID and starts no access attempt. In the protocol case, script a valid single-slot transmission received by ordinary Class A, Class B SO and shore stations with bound applications. Require an indication containing the expected MMSI, DAC, FI, data and actual receive frequency, with passive output still available. Compare Class B CS opt-in and default, no application, failed decoding, and a valid burst after close. The C04 parent offers passive output without an application association. C08 adds local delivery before transmission activation.
 
@@ -138,7 +138,7 @@ Add `tests/module/AisSocketAssociation_1.test`, `tests/protocol/ais/M13716AisBin
 
 ### C09 — `ais: add: transmit single-slot Class A Message 8 requests`
 
-Depends on R03, C07 and C08. Extend the request and outcome handling in `AisSocket.{h,cc}` and `AisServiceMessage.msg` as required, and add the FIFO, admission, deadline, allowance and RATDMA arbitration to `AisMac.{h,cc}`. This is the first application consumer of the corrected RATDMA. The parent offers bind and delivery but no application-originated RF. Use [the R02 fixture patterns](ais-ratdma.md#commit-series) and the existing radio taps. Add the four protocol cases below and `tests/protocol/ais/binary8-class-a-transmission.md`.
+Depends on R03, C07 and C08. Extend the request and outcome handling in `AisSocket.{h,cc}` and `AisServiceRequest.msg` as required, and add the FIFO, admission, deadline, allowance and RATDMA arbitration to `AisMac.{h,cc}`. This is the first application consumer of the corrected RATDMA. The parent offers bind and delivery but no application-originated RF. Use [the R02 fixture patterns](ais-ratdma.md#commit-series) and the existing radio taps. Add the four protocol cases below and `tests/protocol/ais/binary8-class-a-transmission.md`.
 
 | Proposed test under `tests/protocol/ais/` | Stimulus and required observation after C09 |
 |---|---|

@@ -4,6 +4,7 @@ package inet.node.ais;
 
 import inet.applications.ais.AisReporting;
 import inet.applications.ais.AisVesselTracker;
+import inet.applications.contract.IApp;
 import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.static.StationaryMobility;
@@ -14,6 +15,7 @@ module AisBaseStation
     parameters:
         int mmsi;
         bool enableTracker = default(false);
+        bool hasApp = default(false);
         string radioMediumModule = default("^.^.^.radioMedium");
         string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
         double utcEpoch @unit(s) = default(0s);
@@ -30,6 +32,7 @@ module AisBaseStation
                 utcEpoch = parent.utcEpoch;
         }
         tracker: AisVesselTracker if enableTracker;
+        app: <default("")> like IApp if hasApp;
         mac: AisMac {
             parameters:
                 profile = "shore";
@@ -41,6 +44,8 @@ module AisBaseStation
                 radioMediumModule = parent.radioMediumModule;
         }
     connections allowunconnected:
+        app.socketOut --> mac.appIn if hasApp;
+        mac.appOut --> app.socketIn if hasApp;
         mac.radioOut --> radio.transmitIn;
         mac.reportOut --> reporting.receiveIn;
         for i=0..1 {

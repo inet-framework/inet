@@ -12,6 +12,6 @@ module AisRadioMedium extends ScalarRadioMedium
         sameTransmissionStartTimeCheck = "ignore";
         analogModel.ignorePartialInterference = true;
         backgroundNoise.power = default(-117dBm);
-        mediumLimitCache.maxTransmissionDuration = 54ms;
+        mediumLimitCache.maxTransmissionDuration = default(134ms); // Five AIS slots at 9600 bit/s.
         mediumLimitCache.minInterferenceTime = 0s;
 }

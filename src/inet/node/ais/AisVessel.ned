@@ -4,6 +4,7 @@ package inet.node.ais;
 
 import inet.applications.ais.AisReporting;
 import inet.applications.ais.AisVesselTracker;
+import inet.applications.contract.IApp;
 import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.mobility.contract.IMobility;
@@ -15,6 +16,7 @@ module AisVessel
         string profile @enum("classA","classBSo","classBCs") = default("classA");
         int mmsi;
         bool enableTracker = default(false);
+        bool hasApp = default(false);
         string radioMediumModule = default("^.^.^.radioMedium");
         string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
         double utcEpoch @unit(s) = default(0s);
@@ -31,6 +33,7 @@ module AisVessel
                 utcEpoch = parent.utcEpoch;
         }
         tracker: AisVesselTracker if enableTracker;
+        app: <default("")> like IApp if hasApp;
         mac: AisMac {
             parameters:
                 profile = parent.profile;
@@ -43,6 +46,8 @@ module AisVessel
                 carrierSense = parent.profile == "classBCs";
         }
     connections allowunconnected:
+        app.socketOut --> mac.appIn if hasApp;
+        mac.appOut --> app.socketIn if hasApp;
         mac.radioOut --> radio.transmitIn;
         mac.reportOut --> reporting.receiveIn;
         for i=0..1 {

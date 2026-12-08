@@ -13,6 +13,8 @@
 #include "inet/applications/ais/AisReporting.h"
 #include "inet/common/lifecycle/OperationalBase.h"
 #include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/linklayer/ais/AisRatdmaState.h"
+#include "inet/linklayer/ais/AisServiceRequest_m.h"
 #include "inet/linklayer/ais/AisSlotMap.h"
 #include "inet/physicallayer/wireless/ais/AisTunableRadio.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
@@ -76,6 +78,35 @@ class INET_API AisMac : public OperationalBase, public cListener
         W power;
     };
 
+    struct ReportPlan {
+        Ptr<const AisMessage> command;
+        simtime_t due;
+        simtime_t offset;
+        int64_t retiring = -1;
+        int channel = 0;
+        int message = 0;
+        int part = 0;
+        bool update = false;
+        bool retirement = false;
+        simtime_t planningTime() const { return due - offset - aisBitTime(AIS_BITS_PER_SLOT); }
+    };
+
+    struct BroadcastRequest {
+        uint64_t id;
+        simtime_t due;
+        Ptr<const AisBinaryBroadcast> payload;
+        b encodedLength;
+    };
+
+    struct AdvertisedBlock {
+        int64_t start;
+        int64_t last;
+        int period;
+        int span;
+    };
+
+    struct Candidate;
+
     Profile profile = SCRIPTED;
     AisReporting *reporting = nullptr;
     std::array<physicallayer::AisTunableRadio *, 2> receivers{};
@@ -126,7 +157,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     int64_t pendingSlot = -1;
     int64_t announcedStaticSlot = -1;
     int64_t lastCongestionFrame = -1;
-    int64_t randomAccessEnd = -1;
+    AisRatdmaState ratdma;
     int assignedSlotIncrement = 0;
     int64_t firstAssignedSlot = -1;
     int assignedSlotFrames = 0;
@@ -156,8 +187,15 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool pendingAssignedSlot = false;
     bool sentFirstPosition = false;
     bool peerAdjustedClock = false;
-    double accessProbability = 0;
     uint32_t synchronizationPeer = 0;
+    std::optional<int> applicationSocket;
+    std::deque<BroadcastRequest> applicationRequests;
+    bool applicationAccess = false;
+    simtime_t applicationBoundary;
+    int broadcastChannel = 0;
+    int64_t allowanceFrame = -1;
+    unsigned int allowanceUsed = 0;
+    std::array<std::vector<AdvertisedBlock>, 2> advertisedBlocks;
     simsignal_t reportTransmittedSignal;
     simsignal_t frameRejectedSignal;
     simsignal_t carrierBusySignal;
@@ -170,12 +208,29 @@ class INET_API AisMac : public OperationalBase, public cListener
     void stop();
     void schedulePlan(simtime_t time);
     void scheduleReport();
+    ReportPlan getReportPlan(simtime_t now) const;
     void scheduleCandidate();
     void attemptRandomAccess();
+    bool refreshRandomAccess(bool reception = false);
+    void scheduleRandomAccess();
     void deferReport(simtime_t time);
     bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span);
-    void transmitReport();
+    void transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers = {});
     void receiveFrame(Packet *packet);
+    void handleApplicationRequest(AisServiceRequest *request);
+    void submitBroadcast(const AisServiceRequest& request);
+    AisServiceResult checkBroadcastAccess() const;
+    void expireApplicationRequests();
+    bool tryPlanApplication(simtime_t boundary);
+    bool isApplicationCandidate(int channel, int64_t slot, simtime_t boundary) const;
+    bool hasBroadcastAllowance(int64_t slot) const;
+    bool hasOwnReservation(int channel, int64_t slot) const;
+    void finishBroadcast(AisServiceResult result);
+    void resumeAfterBroadcast(AisServiceResult result);
+    void reconsiderApplicationAccess();
+    void transmitBroadcast(const Candidate& candidate);
+    void rememberShoreAdvertisement(const AisDataLinkManagement& advertisement, int channel, int64_t slot);
+    void indicate(int socketId, AisServiceOperation operation, AisServiceResult result, uint64_t requestId = 0);
     void observe(const Ptr<const AisMessage>& message, int channel, simtime_t arrival);
     void updateSynchronization(const Peer& peer, uint32_t mmsi, int timeout, int submessage, simtime_t arrival);
     void updateTiming();
@@ -184,6 +239,14 @@ class INET_API AisMac : public OperationalBase, public cListener
     void updateCongestion(int64_t slot);
     int64_t selectSlot(SelectionPurpose purpose, int channel, int64_t first, int64_t last, int span,
                        std::vector<int64_t> *candidateSlots = nullptr);
+    struct Candidate {
+        int64_t slot;
+        int priority = -1;
+        double distance = INFINITY;
+        std::vector<std::pair<uint32_t, int64_t>> peers;
+    };
+    Candidate classifyCandidate(int channel, int64_t slot, int span, const AisReporting::Motion& own, bool randomAccess) const;
+    void commitReuse(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers);
     bool isFree(int channel, int64_t slot, int span) const;
     uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
     Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;

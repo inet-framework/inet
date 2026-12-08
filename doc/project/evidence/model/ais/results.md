@@ -362,6 +362,47 @@ cases that previously failed to initialize. `LowLoadFingerprint` and
 Follow-up logs and result files are in
 `/opt/workspace-opt/inet-ais-comparison.9hVGyU/evidence`.
 
+## RATDMA and Message 8
+
+The implementation was verified against the AIS tree based on
+`9d2e05b801080d17ecd0368a27a19eb72ba04579`. The two seed-1 RATDMA radio
+cases ran against the original access code and the changed MAC. The
+original MAC supplemented the retained set with slot 4955 and sent in
+that slot. After a successful reuse at 4951 it also considered slot 7200.
+The changed MAC used an original free candidate in the first case and
+excluded 7200 while allowing the expiry slot 7201 in the second.
+
+| Selection | Observed result |
+|---|---|
+| INET builds | Debug and release passed. |
+| AIS protocol files | 42 passed in debug. Includes the independent Message 8 codec cases, RATDMA state and radio cases, and three socket and RF variants for the application service. |
+| `BinaryBroadcast`, seed set 1, 155 s | Class A, Class B SO and shore requests all committed. Bound receivers decoded the application bytes from MMSIs 244001001, 244001002 and 1234500 on 161.975 MHz. |
+| AIS fork statistical selections, run 0, release | Five passed against statistics revision `05a1623861b470dda80d246050c63d80f242fac0`. |
+| `LowLoadFingerprint`, run 0, 120 s, debug | The two packet fingerprints matched. The event fingerprint changed from `71d1-7617/tplx` to `6780-3c68/tplx`. |
+
+The only parameter changed in the fingerprint control was the medium's maximum
+transmission duration. With the former 54 ms limit, the same working tree
+reproduced `71d1-7617/tplx`. With 134 ms, the medium can retain transmissions
+long enough for five-slot reception. `RadioMedium` also adds that limit to
+the latest arrival end time when scheduling interference-cache cleanup,
+which changes the event fingerprint.
+The stored fingerprints remain as recorded.
+
+The AIS protocol selector was `-w '^tests/protocol/ais$' -f 'M13716Ais.*\.test$'`
+with `opp_run_protocol_tests --load . -p inet -m debug --no-build`.
+The fingerprint selector was `-w '^showcases/ais/trafficdensity$'
+-c '^LowLoadFingerprint$' -r 0` with
+`opp_run_fingerprint_tests --load . -p inet -m debug --no-build`.
+The statistical run used `opp_run_statistical_tests --load . -p inet -m release
+--no-build -w '^examples/ais$' -i '^omnetpp\.ini$'
+-c '^(ChartedMixedFleet|CongestedHarbor|GmskReception|MixedFleet|ShoreControl)$' -r 0`.
+
+The [RATDMA fixtures](../../../../../tests/protocol/ais/ratdma-candidate-maintenance.md)
+and [Message 8 service fixture](../../../../../tests/protocol/ais/binary8-application-reception.md)
+describe the checks exercised. More detailed boundary and cancellation variants
+remain in the [RATDMA](../../../../../plan/pending/ais-ratdma.md) and
+[Message 8](../../../../../plan/pending/ais-binary8.md) plans.
+
 ## First AIS statistical references
 
 The companion statistics branch records `ChartedMixedFleet`,

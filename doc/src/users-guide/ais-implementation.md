@@ -140,6 +140,19 @@ channel settings for an area. For an addressed command, the shore MAC uses the
 target's last-heard channel when known. A broadcast uses its configured
 channel. [Shore command configuration](../../../examples/ais/omnetpp.ini)
 
+## Binary broadcast applications
+
+Set `hasApp = true` on an `AisVessel` or `AisBaseStation` and select
+an `IApp` through `app.typename`. Use `AisSocket` to bind, wait for
+confirmation and submit DAC, FI and application octets. The local outcome
+identifies the request and reports whether the MAC submitted it to the radio.
+
+Single-slot RATDMA transmission is available to direct-UTC Class A, Class B SO
+and shore stations. Mobiles must finish network entry first and can commit
+at most twenty Message 8 slots per AIS frame. Annex 2 stations can receive
+bursts that fit up to five slots. Class B CS can opt into single-slot
+application delivery with `mac.receiveBinaryBroadcasts = true`.
+
 ## Runnable examples and showcases
 
 With the OMNeT++ and INET environments loaded, run the launcher from the

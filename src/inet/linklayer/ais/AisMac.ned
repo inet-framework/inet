@@ -11,6 +11,7 @@ simple AisMac extends SimpleModule
         string reportingModule = default("^.reporting");
         string radioPortModule = default("^.radio");
         bool directUtc = default(true);
+        bool receiveBinaryBroadcasts = default(false); // Enable optional Message 8 delivery for Class B CS.
         double initialPhase @unit(s) = default(0s);
         int initialSlot = default(0);
         double utcEpoch @unit(s) = default(0s);
@@ -47,6 +48,8 @@ simple AisMac extends SimpleModule
         @statistic[framesRejected](source=frameRejected; record=count);
         @statistic[busyCandidatePeriods](source=carrierBusy; record=count);
     gates:
+        input appIn;
+        output appOut;
         input scriptedIn;
         input receiveIn[2];
         output radioOut;

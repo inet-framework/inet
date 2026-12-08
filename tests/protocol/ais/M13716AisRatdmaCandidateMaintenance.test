@@ -1,0 +1,210 @@
+%description:
+Check retained RATDMA candidates and reuse after successful shore transmission.
+
+%extraargs: -r 0..2
+
+%includes:
+#include "AisTestSupport.h"
+#include "inet/linklayer/ais/AisMac.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+class RatdmaProbe : public inet::aistest::ObservationProbe
+{
+    struct Announcement {
+        int at;
+        int target;
+        int span;
+        bool reusable;
+    };
+    std::vector<Announcement> announcements;
+    size_t index = 0;
+    cMessage *timer = nullptr;
+    simsignal_t candidateSignal;
+    std::map<int64_t, std::map<int64_t, int>> candidates;
+
+    void fill(int& at, int first, int last, bool reusable)
+    {
+        for (auto slot = first; slot <= last; slot += 5, at += 3)
+            announcements.push_back({at, slot, std::min(last - slot + 1, 5), reusable});
+    }
+
+    void initialize() override
+    {
+        ObservationProbe::initialize();
+        candidateSignal = registerSignal("candidateSetEvaluated");
+        getParentModule()->getSubmodule("shore")->getSubmodule("mac")->subscribe(candidateSignal, this);
+        int at = 4700;
+        if (par("reuse").boolValue()) {
+            fill(at, 4951, 4951, true);
+            fill(at, 4952, 5100, false);
+            at = 6920;
+            fill(at, 7199, 7199, false);
+            fill(at, 7200, 7201, true);
+            fill(at, 7202, 7348, false);
+        }
+        else if (par("loss").boolValue()) {
+            fill(at, 4952, 4952, false);
+            fill(at, 4953, 4953, true);
+            fill(at, 4957, 5100, false);
+            at = 4952;
+            fill(at, 4954, 4954, false);
+        }
+        else {
+            fill(at, 4955, 4955, true);
+            fill(at, 4956, 5100, false);
+        }
+        timer = new cMessage("ITDMA announcement");
+        scheduleAt(aisBitTime(announcements.front().at * AIS_BITS_PER_SLOT), timer);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        const auto& a = announcements[index];
+        auto report = makeShared<AisClassAPositionReport>();
+        report->setMessageId(3);
+        report->setMmsi(a.reusable ? 250000001 : 250000002);
+        if (a.reusable) {
+            report->setLatitude(31300000);
+            report->setLongitude(2700000);
+        }
+        report->setCommunicationState(((a.target - a.at) << 4) | ((a.span - 1) << 1));
+        auto packet = new Packet("ITDMA announcement", report);
+        sendDirect(packet, getParentModule()->getSubmodule("peer")->getSubmodule("mac")->gate("scriptedIn"));
+        if (++index < announcements.size())
+            scheduleAt(aisBitTime(announcements[index].at * AIS_BITS_PER_SLOT), timer);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override
+    {
+        if (signal != candidateSignal) {
+            ObservationProbe::receiveSignal(source, signal, value, details);
+            return;
+        }
+        const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+        if (observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS) {
+            const auto slot = std::llround(simTime().dbl() * 37.5);
+            candidates.emplace(slot, observation->priorities);
+            EV_INFO << "RATDMA evaluation at " << slot << ":";
+            for (const auto& entry : observation->priorities)
+                EV_INFO << " " << entry.first << "=" << entry.second;
+            EV_INFO << "\n";
+        }
+    }
+
+    void verify() const override
+    {
+        const auto sends = select("shore", true, 16, 16);
+        const auto receptions = select("shore", false, 3, 3);
+        ASSERT(receptions.size() == announcements.size());
+        ASSERT(!sends.empty());
+        const auto firstSent = std::llround(sends.front().time.dbl() * 37.5);
+        EV_INFO << "First shore command sent at " << firstSent << "\n";
+        if (par("reuse").boolValue()) {
+            ASSERT(firstSent == 4951);
+            const std::map<int64_t, int> expected{{7201, 2}};
+            ASSERT(candidates.at(7197) == expected);
+            ASSERT(sends.size() == 2 && std::llround(sends.back().time.dbl() * 37.5) == 7201);
+        }
+        else if (par("loss").boolValue()) {
+            const std::map<int64_t, int> initial{{4951, 0}, {4954, 0}, {4955, 0}, {4956, 0}};
+            const std::map<int64_t, int> replenished{{4953, 2}, {4955, 0}, {4956, 0}};
+            ASSERT(candidates.begin()->second == initial);
+            const auto update = std::find_if(candidates.begin(), candidates.end(),
+                [&](const auto& entry) { return entry.second == replenished; });
+            ASSERT(update != candidates.end() && update->first <= 4953);
+            ASSERT(firstSent == 4953 || firstSent == 4955 || firstSent == 4956);
+        }
+        else {
+            const std::map<int64_t, int> expected{{4951, 0}, {4952, 0}, {4953, 0}, {4954, 0}};
+            ASSERT(candidates.begin()->second == expected);
+            ASSERT(firstSent > 4951 && firstSent <= 4954);
+            for (const auto& evaluation : candidates)
+                ASSERT(!evaluation.second.count(4955));
+        }
+    }
+
+  public:
+    ~RatdmaProbe() override { cancelAndDelete(timer); }
+};
+
+Define_Module(RatdmaProbe);
+
+%activity:
+EV << "RATDMA probe compiled\n";
+
+%file: test.ned
+import inet.applications.ais.AisReporting;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.linklayer.ais.AisMac;
+import inet.mobility.static.StationaryMobility;
+import inet.node.ais.AisBaseStation;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple RatdmaProbe
+{
+    parameters:
+        bool reuse;
+        bool loss;
+}
+
+module ScriptedPeer
+{
+    submodules:
+        mobility: StationaryMobility;
+        reporting: AisReporting {
+            parameters:
+                mobilityModule = "^.mobility";
+                geographicCoordinateSystemModule = "";
+                mmsi = 250000001;
+        }
+        mac: AisMac { profile = "scripted"; }
+        radio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.mobility";
+                radioMediumModule = "^.^.^.radioMedium";
+        }
+    connections allowunconnected:
+        mac.radioOut --> radio.transmitIn;
+        mac.reportOut --> reporting.receiveIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> mac.receiveIn[i];
+        }
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 1234500; }
+        peer: ScriptedPeer;
+        observer: RatdmaProbe;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 198s
+seed-set = 1
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialZ = 0m
+*.peer.mobility.initialX = 0m
+*.peer.mobility.initialY = 500m
+*.shore.mobility.initialX = 0m
+*.shore.mobility.initialY = 0m
+*.observer.reuse = ${reuse=false,true,false}
+*.observer.loss = ${loss=false,false,true ! reuse}
+*.shore.mac.shoreSlot = ${phase=0,15,0 ! reuse}
+*.shore.mac.shoreCommands = ${reuse} ? xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/><command time='191.946666666667s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>") : xml("<commands><command time='132s' channel='A' payload='40004b59103a2ca3a41e0000'/></commands>")
+
+%contains: stdout
+AIS protocol observations passed
