@@ -1235,10 +1235,18 @@ void TcpAlgorithmBase::rearmRexmitTimerOnRetransmission(uint32_t fromseq, uint32
     // come back (BD-87). A retransmission of that segment outside a timeout (a fast
     // retransmit, step (C), a retransmission of RACK, a probe) restarts the timer when it
     // would expire sooner; the timeout itself has set it already (5.6). Linux
-    // tcp_xmit_retransmit_queue() rearms the timer when it retransmits the head. While
-    // the probe timeout runs in its place (RFC 8985 section 8), the probe rearms it.
-    if (!seqLE(fromseq, state->snd_una) || !seqLess(state->snd_una, toseq) || tlpTimer->isScheduled())
+    // tcp_xmit_retransmit_queue() rearms the timer when it retransmits the head.
+    if (!seqLE(fromseq, state->snd_una) || !seqLess(state->snd_una, toseq))
         return;
+    // While the probe timeout runs in its place (RFC 8985 section 8), the probe rearms it.
+    // In a fast recovery there is no probe (section 7.2): a probe timeout that an ACK
+    // armed before the recovery gives its place back to the retransmission timer, as in
+    // Linux, where the two are one timer (BD-92).
+    if (tlpTimer->isScheduled()) {
+        if (!state->lossRecovery)
+            return;
+        cancelTimer(tlpTimer);
+    }
     if (rexmitTimer->isScheduled()) {
         if (rexmitTimer->getArrivalTime() >= simTime() + state->rexmit_timeout)
             return;
