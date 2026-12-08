@@ -45,7 +45,8 @@ class INET_API AisMac : public OperationalBase, public cListener
 
   private:
     enum Profile { SCRIPTED, CLASS_A, CLASS_B_SO, CLASS_B_CS, SHORE };
-    enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS };
+    enum Event { PLAN, SENSE, TRANSMIT, RANDOM_ACCESS, RESERVED_BROADCAST };
+    enum BroadcastAccess { NO_BROADCAST, BROADCAST_RATDMA, BROADCAST_FATDMA };
 
     struct Peer {
         int longitude = 108600000;
@@ -97,15 +98,22 @@ class INET_API AisMac : public OperationalBase, public cListener
         Ptr<const AisBinaryBroadcast> payload;
         b encodedLength;
         int span;
+        bool ratdmaOnly = false;
 
         simtime_t duration() const { return aisBitTime(8) + aisBitTime(encodedLength.get<b>()); }
     };
 
     struct AdvertisedBlock {
+        int frequency;
         int64_t start;
         int64_t last;
         int period;
         int span;
+        bool configured;
+        bool eligibleForFatdma;
+
+        bool startsAt(int64_t slot) const;
+        bool overlaps(int64_t first, int64_t end, std::optional<int64_t> exempt = std::nullopt) const;
     };
 
     struct Candidate;
@@ -193,12 +201,13 @@ class INET_API AisMac : public OperationalBase, public cListener
     uint32_t synchronizationPeer = 0;
     std::optional<int> applicationSocket;
     std::deque<BroadcastRequest> applicationRequests;
-    bool applicationAccess = false;
+    BroadcastAccess applicationAccess = NO_BROADCAST;
+    bool preferReservedBroadcastAccess = false;
     simtime_t applicationBoundary;
     int broadcastChannel = 0;
     int64_t allowanceFrame = -1;
     unsigned int allowanceUsed = 0;
-    std::array<std::vector<AdvertisedBlock>, 2> advertisedBlocks;
+    std::vector<AdvertisedBlock> advertisedBlocks;
     simsignal_t reportTransmittedSignal;
     simsignal_t frameRejectedSignal;
     simsignal_t carrierBusySignal;
@@ -225,9 +234,14 @@ class INET_API AisMac : public OperationalBase, public cListener
     AisServiceResult checkBroadcastAccess() const;
     void expireApplicationRequests();
     bool tryPlanApplication(simtime_t boundary);
+    int getBroadcastChannel() const { return txMode == 0 ? broadcastChannel : txMode - 1; }
+    bool tryPlanFatdma(int channel, simtime_t boundary);
+    bool isFatdmaCandidate(int channel, int64_t slot, simtime_t boundary) const;
+    bool isReservedBroadcastCandidate(int channel, int64_t slot, simtime_t boundary) const;
     bool isApplicationCandidate(int channel, int64_t slot, simtime_t boundary) const;
     bool hasBroadcastAllowance(int64_t slot, int span) const;
     bool hasOwnReservation(int channel, int64_t slot, int span) const;
+    bool hasShoreReservation(int channel, int64_t slot, int span) const;
     void finishBroadcast(AisServiceResult result);
     void resumeAfterBroadcast(AisServiceResult result);
     void reconsiderApplicationAccess();

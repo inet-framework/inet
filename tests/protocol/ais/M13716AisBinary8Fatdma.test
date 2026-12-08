@@ -1,0 +1,385 @@
+%description:
+Exercise socket-originated four- and five-slot Message 8 bursts in committed shore FATDMA blocks.
+
+%extraargs: -r 0..19
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
+#include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/ais/AisSocket.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class FatdmaProbe : public cSimpleModule, public cListener, public AisSocket::Callback
+{
+    struct Advertisement {
+        int frequency;
+        int64_t first;
+        int64_t expiry;
+        int period;
+        int span;
+        bool extra;
+        bool qualified;
+        int64_t origin;
+    };
+
+    AisSocket socket;
+    cMessage *timer = nullptr;
+    cMessage *rebind = nullptr;
+    cMessage *conflict = nullptr;
+    simsignal_t transmitted;
+    simsignal_t received;
+    simsignal_t candidateSignal;
+    uint64_t requestId = 0;
+    simtime_t submittedAt;
+    simtime_t transmittedAt;
+    bool seenPosition = false;
+    bool completed = false;
+    bool candidateChecked = false;
+    int64_t expiryTarget = -1;
+    int64_t expiryBlockEnd = -1;
+    unsigned bursts = 0;
+    unsigned deliveries = 0;
+    unsigned receptionWitnesses = 0;
+    std::vector<Advertisement> advertisements;
+
+    int variant() const { return par("variant").intValue(); }
+    bool sender() const { return par("sender").boolValue(); }
+    bool expectSuccess() const
+    {
+        return variant() == 0 || variant() == 1 || variant() == 9 ||
+            variant() == 10 || variant() == 11 || variant() == 12 ||
+            variant() == 13 || variant() == 14 || variant() == 16 || variant() >= 18;
+    }
+    bool usesRatdma() const { return variant() == 12 || variant() == 14 || variant() >= 18; }
+    size_t octets() const
+    {
+        return variant() >= 18 ? 14 : variant() == 12 || variant() == 14 ? 40 :
+            variant() == 1 || variant() == 3 || variant() == 6 ||
+            variant() == 10 || variant() == 11 || variant() == 13 || variant() >= 16 ? 119 : 100;
+    }
+    int span() const { return octets() == 14 ? 1 : octets() == 40 ? 2 : octets() == 100 ? 4 : 5; }
+    int encodedBits() const { return octets() == 14 ? 224 : octets() == 40 ? 432 : octets() == 100 ? 912 : 1065; }
+    simtime_t duration() const { return aisBitTime(8) + aisBitTime(encodedBits()); }
+    int64_t expectedSlot() const { return variant() == 10 || variant() == 11 || variant() == 16 ? 7028 : variant() == 13 ? 6782 : 5032; }
+
+    bool covers(const Advertisement& block, int64_t slot, int count) const
+    {
+        return block.frequency == 161975000 && block.qualified && slot >= block.first &&
+            slot < block.expiry && (slot - block.first) % block.period == 0 && count <= block.span;
+    }
+
+    void initialize() override
+    {
+        timer = new cMessage("Submit FATDMA broadcast");
+        rebind = new cMessage("Rebind after shore restart");
+        conflict = new cMessage("Invalidate reserved occurrence");
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        if (sender()) {
+            transmitted = registerSignal("reportTransmitted");
+            received = registerSignal("reportReceived");
+            candidateSignal = registerSignal("candidateSetEvaluated");
+            getParentModule()->getSubmodule("mac")->subscribe(transmitted, this);
+            getParentModule()->getSubmodule("mac")->subscribe(candidateSignal, this);
+            getParentModule()->getParentModule()->getSubmodule("vessel")->getSubmodule("reporting")->subscribe(received, this);
+        }
+        socket.bind();
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        if (!sender())
+            return;
+        if ((variant() == 11 || variant() >= 16) && simTime() == SIMTIME_ZERO)
+            scheduleAt(SimTime(variant() == 17 ? 245 : variant() >= 18 ? 195 : 185), rebind);
+        else if (variant() >= 18) {
+            int64_t latest = -1;
+            for (const auto& block : advertisements)
+                if (block.frequency == 161975000 && block.origin < 179.5 * 37.5)
+                    latest = std::max(latest, block.origin);
+            ASSERT(latest >= 0);
+            const auto offset = (25 - latest % AIS_SLOTS_PER_FRAME % 64 + 64) % 64;
+            const auto first = latest + (offset == 0 ? 64 : offset);
+            const auto expiry = latest + AIS_SLOTS_PER_FRAME;
+            const auto lastStart = first + (expiry - 1 - first) / 64 * 64;
+            expiryTarget = expiry + 1;
+            expiryBlockEnd = lastStart + 5;
+            ASSERT(lastStart < expiry && expiryTarget < expiryBlockEnd);
+            unsigned finalBlocks = 0;
+            for (const auto& block : advertisements) {
+                if (block.extra && block.origin == latest && block.frequency == 161975000) {
+                    ASSERT(block.qualified && block.period == 64 && block.span == 5 && block.expiry == expiry);
+                    ASSERT(block.first + (block.expiry - 1 - block.first) / block.period * block.period == lastStart);
+                    ++finalBlocks;
+                }
+            }
+            ASSERT(finalBlocks == unsigned(variant() == 18));
+            EV_INFO << "Expiry guard origin " << latest << ", last start " << lastStart << ", expiry " << expiry
+                << ", target " << expiryTarget << ", block end " << expiryBlockEnd << "\n";
+            scheduleAt(aisBitTime(expiry * AIS_BITS_PER_SLOT) + SimTime(1, SIMTIME_MS), timer);
+        }
+        else
+            scheduleAt(variant() == 4 ? SimTime(50, SIMTIME_MS) :
+                variant() == 10 || variant() == 11 || variant() == 16 ? SimTime(187.3) :
+                variant() == 17 ? SimTime(246.8) :
+                variant() == 13 ? SimTime(180.2) : SimTime(132), timer);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == timer) {
+            submittedAt = simTime();
+            if (variant() >= 18)
+                EV_INFO << "Submit expiry probe at " << simTime() << "\n";
+            if (variant() == 17) {
+                unsigned oldExtras = 0;
+                for (const auto& block : advertisements) {
+                    if (block.extra && block.frequency == 161975000 && block.qualified) {
+                        ++oldExtras;
+                        ASSERT(aisBitTime((block.expiry + block.span) * AIS_BITS_PER_SLOT) < simTime());
+                    }
+                }
+                ASSERT(oldExtras > 0);
+            }
+            requestId = socket.broadcast(0, 1, std::vector<uint8_t>(octets(), 0));
+            if (variant() == 14 || variant() == 15)
+                scheduleAt(aisBitTime(4970 * AIS_BITS_PER_SLOT), conflict);
+        }
+        else if (message == rebind) {
+            socket.destroy();
+            socket.bind();
+        }
+        else if (message == conflict) {
+            auto report = makeShared<AisClassAPositionReport>();
+            report->setMessageId(3);
+            report->setMmsi(250000009);
+            // This unavailable-position peer makes the announced slot nonreusable.
+            const auto slot = int64_t(std::llround(simTime().dbl() * 37.5));
+            report->setCommunicationState((5032 - slot) << 4);
+            auto packet = new Packet("Late ITDMA conflict", encodeAisFrame(report));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(161975000));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            auto radio = getParentModule()->getParentModule()->getSubmodule("scriptedRadio");
+            sendDirect(packet, radio->gate("transmitIn"));
+        }
+        else
+            socket.processMessage(message);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *value, cObject *) override
+    {
+        if (signal == candidateSignal) {
+            if (variant() >= 18 && requestId && !candidateChecked) {
+                const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+                ASSERT(observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS);
+                ASSERT(observation->frequency == 161975000 && observation->span == 1);
+                EV_INFO << "Expiry candidates " << observation->first << ".." << observation->last << " at " << simTime() << "\n";
+                ASSERT(observation->first <= expiryTarget && observation->last >= expiryBlockEnd);
+                for (auto slot = expiryTarget; slot < expiryBlockEnd; ++slot)
+                    ASSERT(bool(observation->priorities.count(slot)) == (variant() == 19));
+                ASSERT(observation->priorities.count(expiryBlockEnd));
+                candidateChecked = true;
+            }
+            return;
+        }
+        const auto packet = check_and_cast<const Packet *>(value);
+        const auto report = packet->peekAtFront<AisMessage>();
+        const auto frequency = int(packet->getTag<SignalBandInd>()->getCenterFrequency().get());
+        if (signal == received) {
+            if (report->getMessageId() == 8 && report->getMmsi() == 250000001) {
+                const auto timing = packet->getTag<SignalTimeInd>();
+                ASSERT(timing->getEndTime() - timing->getStartTime() == duration());
+                ASSERT(frequency == 161975000);
+                ++receptionWitnesses;
+            }
+            return;
+        }
+        if (report->getMessageId() == 4)
+            seenPosition = true;
+        else if (report->getMessageId() == 20) {
+            const auto decoded = dynamicPtrCast<const AisDataLinkManagement>(
+                decodeAisPayload(Packet("Message 20 wire payload", packet->peekDataAsBytes())));
+            ASSERT(decoded && decoded->getMmsi() == 250000001);
+            const auto slot = int64_t(std::llround(simTime().dbl() * 37.5));
+            for (size_t i = 0; i < decoded->getReservationsArraySize(); ++i) {
+                const auto& block = decoded->getReservations(i);
+                advertisements.push_back({frequency, slot + block.offset,
+                    slot + block.timeoutMinutes * AIS_SLOTS_PER_FRAME,
+                    block.increment == 0 ? AIS_SLOTS_PER_FRAME : int(block.increment),
+                    int(block.slotCount), i >= 2, seenPosition, slot});
+            }
+        }
+        else if (report->getMessageId() == 8) {
+            ASSERT(requestId && expectSuccess() && report->getMmsi() == 250000001);
+            ASSERT(frequency == 161975000);
+            const auto frame = encodeAisFrame(report);
+            ASSERT(frame->getChunkLength() == b(encodedBits()));
+            ASSERT(!fitsAisSlots(frame->getChunkLength(), span() - 1, false));
+            ASSERT(fitsAisSlots(frame->getChunkLength(), span(), false));
+            ASSERT(simTime() + duration() <= submittedAt + SimTime(4));
+            if (!usesRatdma()) {
+                const auto slot = int64_t(std::llround(simTime().dbl() * 37.5));
+                ASSERT(slot == expectedSlot());
+                unsigned supports = 0;
+                for (const auto& block : advertisements) {
+                    if (block.extra && covers(block, slot, span()))
+                        ++supports;
+                    if (!block.extra && block.frequency == frequency && block.qualified) {
+                        for (int i = 0; i < span(); ++i)
+                            ASSERT(!covers(block, slot + i, 1));
+                    }
+                }
+                ASSERT(supports >= 1);
+                if (variant() == 10 || variant() == 11 || variant() == 16)
+                    ASSERT(slot % 64 == 52 && slot % 64 != (6750 + 32) % 64);
+                if (variant() == 9)
+                    ASSERT(supports >= 2);
+            }
+            transmittedAt = simTime();
+            ++bursts;
+        }
+    }
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(id == requestId && !completed);
+        if (expectSuccess())
+            ASSERT(result == AIS_SUCCESS && bursts == 1 && simTime() == transmittedAt);
+        else if (variant() == 2 || variant() == 3)
+            ASSERT(result == AIS_FRAME_TOO_LONG);
+        else if (variant() == 4)
+            ASSERT(result == AIS_EXPIRED);
+        else
+            ASSERT(result == AIS_NO_ACCESS);
+        completed = true;
+        EV_INFO << "FATDMA variant " << variant() << " result " << result << " at " << simTime() << "\n";
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast& payload, int frequency) override
+    {
+        ASSERT(!sender() && expectSuccess());
+        ASSERT(payload.getMmsi() == 250000001 && payload.getDac() == 0 && payload.getFi() == 1);
+        ASSERT(payload.getApplicationDataArraySize() == octets() && frequency == 161975000);
+        for (size_t i = 0; i < octets(); ++i)
+            ASSERT(payload.getApplicationData(i) == 0);
+        ++deliveries;
+    }
+
+    void socketClosed() override {}
+    using cListener::finish;
+
+    void finish() override
+    {
+        if (sender()) {
+            ASSERT(completed && bursts == unsigned(expectSuccess()));
+            ASSERT(receptionWitnesses == unsigned(expectSuccess()));
+            if (variant() >= 18)
+                ASSERT(candidateChecked);
+            EV_INFO << "Message 8 FATDMA verified\n";
+        }
+        else
+            ASSERT(deliveries == unsigned(expectSuccess()));
+    }
+
+  public:
+    ~FatdmaProbe() override
+    {
+        cancelAndDelete(timer);
+        cancelAndDelete(rebind);
+        cancelAndDelete(conflict);
+    }
+};
+
+Define_Module(FatdmaProbe);
+
+class FatdmaSink : public cSimpleModule
+{
+    void handleMessage(cMessage *message) override { delete message; }
+};
+
+Define_Module(FatdmaSink);
+
+%activity:
+EV << "FATDMA probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.common.scenario.ScenarioManager;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple FatdmaProbe like IApp
+{
+    parameters:
+        int variant;
+        bool sender = default(false);
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple FatdmaSink
+{
+    gates:
+        input in[2];
+}
+
+network AisTestNet
+{
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        shore: AisBaseStation { mmsi = 250000001; hasApp = true; }
+        vessel: AisVessel { mmsi = 250000002; profile = "classA"; hasApp = true; }
+        scenarioManager: ScenarioManager;
+        scriptedRadio: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.vessel.mobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        sink: FatdmaSink;
+    connections allowunconnected:
+        for i=0..1 {
+            scriptedRadio.receiveOut[i] --> sink.in[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 255s
+seed-set = 1
+parameter-mutability-check = ${variant} < 16
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialY = 0m
+*.vessel.mobility.initialY = 500m
+*.vessel.reporting.navigationStatus = 5
+**.app.typename = "FatdmaProbe"
+**.app.variant = ${variant=0..19}
+*.shore.app.sender = true
+*.shore.mac.preferReservedBroadcastAccess = ${variant} != 2 && ${variant} != 3 && ${variant} < 18
+*.shore.mac.shoreReservations = ${variant} == 5 ? xml("<reservations><block channel='A' slot='32' count='3' increment='125' lifetime='7'/></reservations>") : ${variant} == 6 ? xml("<reservations><block channel='B' slot='32' count='5' increment='125' lifetime='7'/></reservations>") : ${variant} == 7 ? xml("<reservations><block channel='A' slot='32' count='2' increment='125' lifetime='7'/><block channel='A' slot='34' count='2' increment='125' lifetime='7'/></reservations>") : ${variant} == 8 ? xml("<reservations><block channel='A' slot='0' count='5' increment='125' lifetime='7'/></reservations>") : ${variant} == 10 || ${variant} == 11 ? xml("<reservations><block channel='A' slot='32' count='5' increment='64' lifetime='7'/></reservations>") : ${variant} == 18 ? xml("<reservations><block channel='A' slot='25' count='5' increment='64' lifetime='1'/></reservations>") : ${variant} == 19 ? xml("<reservations/>") : ${variant} >= 16 ? xml("<reservations><block channel='A' slot='32' count='5' increment='64' lifetime='1'/></reservations>") : ${variant} == 12 ? xml("<reservations/>") : ${variant} == 13 ? xml("<reservations><block channel='A' slot='32' count='5' increment='0' lifetime='7'/></reservations>") : xml("<reservations><block channel='A' slot='32' count='5' increment='125' lifetime='7'/></reservations>")
+*.scenarioManager.script = ${variant} >= 18 ? xml("<scenario><shutdown t='179.5s' module='shore'/><set-param t='179.6s' module='shore.mac' par='shoreReservations' value='&lt;reservations/&gt;'/><startup t='189.75s' module='shore'/></scenario>") : ${variant} >= 16 ? xml("<scenario><shutdown t='179.5s' module='shore'/><set-param t='179.6s' module='shore.mac' par='shoreReservations' value='&lt;reservations/&gt;'/><startup t='179.75s' module='shore'/></scenario>") : ${variant} == 11 ? xml("<scenario><shutdown t='179.5s' module='shore'/><startup t='179.75s' module='shore'/></scenario>") : xml("<scenario/>")
+
+%contains: stdout
+Message 8 FATDMA verified

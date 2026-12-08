@@ -94,6 +94,7 @@ void AisMac::initialize(int stage)
         for (int channel = 0; channel < 2; ++channel)
             receivers[channel] = check_and_cast<AisTunableRadio *>(port->getSubmodule("receiver", channel));
         directUtc = par("directUtc") && !isCarrierSense();
+        preferReservedBroadcastAccess = par("preferReservedBroadcastAccess").boolValue();
         scheduler = new cMessage("AIS access", PLAN);
         scheduler->setSchedulingPriority(10);
         radioRelease = new cMessage("AIS receive resume");
@@ -203,7 +204,7 @@ void AisMac::stop()
 {
     applicationSocket.reset();
     applicationRequests.clear();
-    applicationAccess = false;
+    applicationAccess = NO_BROADCAST;
     ratdma.clear();
     cancelEvent(scheduler);
     cancelEvent(radioRelease);
@@ -252,7 +253,7 @@ AisMac::Candidate AisMac::classifyCandidate(int channel, int64_t slot, int span,
     Candidate candidate{slot};
     if (atSlot(slot) < busyUntil || (channel != lastOwnChannel && std::abs(slot - lastOwnSlot) <= 1))
         return candidate;
-    if (randomAccess && applicationAccess && !isApplicationCandidate(channel, slot, applicationBoundary))
+    if (randomAccess && applicationAccess == BROADCAST_RATDMA && !isApplicationCandidate(channel, slot, applicationBoundary))
         return candidate;
     std::array<Use, 2> use{FREE, FREE};
     std::array<std::vector<std::pair<uint32_t, int64_t>>, 2> peersByBand;
@@ -284,7 +285,7 @@ AisMac::Candidate AisMac::classifyCandidate(int channel, int64_t slot, int span,
     // M.1371-6 A2-4.4.1 Rules 1–5, following slots free on both bands.
     static constexpr int priority[3][3] = {{0, 1, 4}, {2, 3, 5}, {-1, -1, -1}};
     candidate.priority = priority[use[channel]][use[1 - channel]];
-    if (randomAccess && applicationAccess && profile == CLASS_B_SO && candidate.priority != 0)
+    if (randomAccess && applicationAccess == BROADCAST_RATDMA && profile == CLASS_B_SO && candidate.priority != 0)
         candidate.priority = -1;
     if (candidate.priority > 0 && !hasPosition(own.longitude, own.latitude))
         candidate.priority = -1;
@@ -847,6 +848,11 @@ void AisMac::handleMessageWhenUp(cMessage *message)
                 break;
             }
             case TRANSMIT: transmitReport(); break;
+            case RESERVED_BROADCAST:
+                reconsiderApplicationAccess();
+                if (applicationAccess)
+                    transmitBroadcast({pendingSlot});
+                break;
         }
     }
     else if (message == radioRelease) {
@@ -936,7 +942,7 @@ void AisMac::handleApplicationRequest(AisServiceRequest *request)
     else if (applicationSocket == socketId) {
         if (operation == AIS_CLOSE) {
             if (applicationAccess) {
-                applicationAccess = false;
+                applicationAccess = NO_BROADCAST;
                 cancelEvent(scheduler);
                 schedulePlan(getReportPlan(simTime()).planningTime());
             }
@@ -982,10 +988,11 @@ void AisMac::submitBroadcast(const AisServiceRequest& request)
     for (size_t i = 0; i < count; ++i)
         payload->setApplicationData(i, request.getApplicationData(i));
     const auto length = encodeAisFrame(payload)->getChunkLength();
+    const auto limit = profile == SHORE && preferReservedBroadcastAccess ? 5 : 3;
     int span = 1;
-    while (span <= 3 && !fitsAisSlots(length, span, false))
+    while (span <= limit && !fitsAisSlots(length, span, false))
         ++span;
-    if (span > 3) {
+    if (span > limit) {
         indicate(*applicationSocket, AIS_BROADCAST, AIS_FRAME_TOO_LONG, id);
         return;
     }
@@ -1037,21 +1044,38 @@ bool AisMac::hasOwnReservation(int channel, int64_t slot, int span) const
             if (next <= last)
                 return true;
         }
-        if (profile == SHORE && (band == channel || span > 1))
-            for (const auto& block : advertisedBlocks[band])
-                for (auto current = first; current <= last; ++current)
-                    if (current >= block.start && current <= block.last && (current - block.start) % block.period < block.span)
-                        return true;
     }
-    if (profile == SHORE) {
-        for (auto current = slot; current < slot + span; ++current) {
-            for (const auto& block : shoreReservations[channel]) {
-                const auto period = block.increment == 0 ? AIS_SLOTS_PER_FRAME : int(block.increment);
-                for (unsigned int i = 0; i < block.slotCount; ++i)
-                    if (frameSlot(current - i) % period == int(block.offset) % period)
-                        return true;
-            }
-        }
+    return false;
+}
+
+bool AisMac::AdvertisedBlock::startsAt(int64_t slot) const
+{
+    return start <= slot && slot <= last - (span - 1) && (slot - start) % period == 0;
+}
+
+bool AisMac::AdvertisedBlock::overlaps(int64_t first, int64_t end, std::optional<int64_t> exempt) const
+{
+    const auto offset = std::max(int64_t(0), first - (span - 1) - start);
+    auto occurrence = start + (offset + period - 1) / period * period;
+    if (exempt == occurrence)
+        occurrence += period;
+    return occurrence < end && occurrence <= last - (span - 1);
+}
+
+bool AisMac::hasShoreReservation(int channel, int64_t slot, int span) const
+{
+    for (const auto& block : advertisedBlocks) {
+        if (block.frequency == frequencies[channel] && block.overlaps(slot, slot + span))
+            return true;
+        if (span > 1 && block.frequency == frequencies[1 - channel] && block.overlaps(slot - 1, slot + span + 1))
+            return true;
+    }
+    for (const auto& block : shoreReservations[channel]) {
+        const auto period = block.increment == 0 ? AIS_SLOTS_PER_FRAME : int(block.increment);
+        for (auto current = slot; current < slot + span; ++current)
+            for (unsigned int i = 0; i < block.slotCount; ++i)
+                if (frameSlot(current - i) % period == int(block.offset) % period)
+                    return true;
     }
     return false;
 }
@@ -1061,7 +1085,60 @@ bool AisMac::isApplicationCandidate(int channel, int64_t slot, simtime_t boundar
     const auto& request = applicationRequests.front();
     const auto end = atSlot(slot) + request.duration();
     return end <= std::min(request.due + SimTime(4), boundary) &&
-        hasBroadcastAllowance(slot, request.span) && !hasOwnReservation(channel, slot, request.span);
+        hasBroadcastAllowance(slot, request.span) && !hasOwnReservation(channel, slot, request.span) &&
+        (profile != SHORE || !hasShoreReservation(channel, slot, request.span));
+}
+
+bool AisMac::isReservedBroadcastCandidate(int channel, int64_t slot, simtime_t boundary) const
+{
+    const auto& request = applicationRequests.front();
+    const auto start = atSlot(slot);
+    return start >= simTime() && start >= busyUntil &&
+        start + request.duration() <= std::min(request.due + SimTime(4), boundary) &&
+        (channel == lastOwnChannel || std::abs(slot - lastOwnSlot) > 1) &&
+        !hasOwnReservation(channel, slot, request.span);
+}
+
+bool AisMac::isFatdmaCandidate(int channel, int64_t slot, simtime_t boundary) const
+{
+    if (!isReservedBroadcastCandidate(channel, slot, boundary))
+        return false;
+    const auto frequency = frequencies[channel];
+    const auto span = applicationRequests.front().span;
+    if (!isFree(channel, slot, span))
+        return false;
+    for (const auto& block : advertisedBlocks) {
+        if (!block.eligibleForFatdma || block.frequency != frequency || block.span < span || !block.startsAt(slot))
+            continue;
+        const bool overlap = std::any_of(advertisedBlocks.begin(), advertisedBlocks.end(), [&](const auto& other) {
+            if (other.frequency == frequency) {
+                const auto exempt = other.configured && other.span == block.span ? std::optional<int64_t>(slot) : std::nullopt;
+                return other.overlaps(slot, slot + span, exempt);
+            }
+            return other.frequency == frequencies[1 - channel] && other.overlaps(slot - 1, slot + span + 1);
+        });
+        if (!overlap)
+            return true;
+    }
+    return false;
+}
+
+bool AisMac::tryPlanFatdma(int channel, simtime_t boundary)
+{
+    const auto& request = applicationRequests.front();
+    const auto last = slotAt(std::min(boundary, request.due + SimTime(4)) - request.duration());
+    for (auto slot = slotAt(simTime()) + 1; slot <= last; ++slot) {
+        if (isFatdmaCandidate(channel, slot, boundary)) {
+            applicationAccess = BROADCAST_FATDMA;
+            pendingSlot = slot;
+            pendingChannel = channel;
+            pendingSpan = request.span;
+            scheduler->setKind(RESERVED_BROADCAST);
+            scheduleAt(atSlot(slot), scheduler);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool AisMac::tryPlanApplication(simtime_t boundary)
@@ -1069,10 +1146,9 @@ bool AisMac::tryPlanApplication(simtime_t boundary)
     const auto now = simTime();
     if (boundary <= now)
         return false;
-    for (auto& blocks : advertisedBlocks)
-        blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [&](const auto& block) {
-            return atSlot(block.last + 1) <= now;
-        }), blocks.end());
+    advertisedBlocks.erase(std::remove_if(advertisedBlocks.begin(), advertisedBlocks.end(), [&](const auto& block) {
+        return atSlot(block.last + 1) <= now;
+    }), advertisedBlocks.end());
     while (!applicationRequests.empty()) {
         const auto result = checkBroadcastAccess();
         if (result != AIS_SUCCESS) {
@@ -1080,12 +1156,19 @@ bool AisMac::tryPlanApplication(simtime_t boundary)
             continue;
         }
         const auto& request = applicationRequests.front();
+        const auto channel = getBroadcastChannel();
+        if (profile == SHORE && preferReservedBroadcastAccess && !request.ratdmaOnly && tryPlanFatdma(channel, boundary))
+            return true;
+        if (request.span > 3) {
+            finishBroadcast(AIS_NO_ACCESS);
+            continue;
+        }
         const auto first = std::max(slotAt(now), slotAt(request.due)) + 1;
         const auto last = std::min(slotAt(request.due) + 150 - (request.span - 1),
             slotAt(std::min(boundary, request.due + SimTime(4)) - request.duration()));
-        pendingChannel = txMode == 0 ? broadcastChannel : txMode - 1;
+        pendingChannel = channel;
         pendingSpan = request.span;
-        applicationAccess = true;
+        applicationAccess = BROADCAST_RATDMA;
         applicationBoundary = boundary;
         std::vector<int64_t> eligible;
         selectSlot(SelectionPurpose::RANDOM_ACCESS, pendingChannel, first, last, pendingSpan, &eligible);
@@ -1110,7 +1193,7 @@ void AisMac::finishBroadcast(AisServiceResult result)
 {
     const auto id = applicationRequests.front().id;
     applicationRequests.pop_front();
-    applicationAccess = false;
+    applicationAccess = NO_BROADCAST;
     if (applicationSocket)
         indicate(*applicationSocket, AIS_BROADCAST, result, id);
 }
@@ -1128,8 +1211,22 @@ void AisMac::reconsiderApplicationAccess()
     const auto access = checkBroadcastAccess();
     const auto now = simTime();
     const auto boundary = getReportPlan(now).planningTime();
+    const auto channel = getBroadcastChannel();
+    if (applicationAccess == BROADCAST_FATDMA) {
+        if (access != AIS_SUCCESS || channel != pendingChannel || !isFatdmaCandidate(channel, pendingSlot, boundary)) {
+            cancelEvent(scheduler);
+            auto& request = applicationRequests.front();
+            if (access == AIS_SUCCESS && request.span <= 3) {
+                request.ratdmaOnly = true;
+                applicationAccess = NO_BROADCAST;
+                schedulePlan(now);
+            }
+            else
+                resumeAfterBroadcast(access == AIS_SUCCESS ? AIS_NO_ACCESS : access);
+        }
+        return;
+    }
     const auto& candidates = ratdma.getCandidates();
-    const auto channel = txMode == 0 ? broadcastChannel : txMode - 1;
     if (access != AIS_SUCCESS || channel != pendingChannel ||
         (boundary < applicationBoundary && !isApplicationCandidate(channel, candidates.back(), boundary))) {
         cancelEvent(scheduler);
@@ -1139,30 +1236,32 @@ void AisMac::reconsiderApplicationAccess()
 
 void AisMac::transmitBroadcast(const Candidate& candidate)
 {
-    if (!tryTransmit(applicationRequests.front().payload, pendingChannel, pendingSpan, pendingSpan > 1)) {
+    const bool random = applicationAccess == BROADCAST_RATDMA;
+    if (!tryTransmit(applicationRequests.front().payload, pendingChannel, pendingSpan, !random || pendingSpan > 1)) {
         resumeAfterBroadcast(AIS_NO_ACCESS);
         return;
     }
-    commitReuse(candidate.peers);
-    if (txMode == 0)
-        broadcastChannel = 1 - pendingChannel;
-    if (isMobile()) {
-        const auto frame = candidate.slot - frameSlot(candidate.slot);
-        if (frame != allowanceFrame) {
-            allowanceFrame = frame;
-            allowanceUsed = 0;
+    if (random) {
+        commitReuse(candidate.peers);
+        if (txMode == 0)
+            broadcastChannel = 1 - pendingChannel;
+        if (isMobile()) {
+            const auto frame = candidate.slot - frameSlot(candidate.slot);
+            if (frame != allowanceFrame) {
+                allowanceFrame = frame;
+                allowanceUsed = 0;
+            }
+            allowanceUsed += pendingSpan;
         }
-        allowanceUsed += pendingSpan;
     }
     resumeAfterBroadcast(AIS_SUCCESS);
 }
 
 void AisMac::rememberShoreAdvertisement(const AisDataLinkManagement& advertisement, int channel, int64_t slot)
 {
-    auto& blocks = advertisedBlocks[channel];
-    blocks.erase(std::remove_if(blocks.begin(), blocks.end(), [&](const auto& block) {
+    advertisedBlocks.erase(std::remove_if(advertisedBlocks.begin(), advertisedBlocks.end(), [&](const auto& block) {
         return block.last < slot;
-    }), blocks.end());
+    }), advertisedBlocks.end());
     for (size_t i = 0; i < advertisement.getReservationsArraySize(); ++i) {
         const auto& entry = advertisement.getReservations(i);
         const auto start = slot + entry.offset;
@@ -1170,7 +1269,9 @@ void AisMac::rememberShoreAdvertisement(const AisDataLinkManagement& advertiseme
         const auto end = slot + entry.timeoutMinutes * AIS_SLOTS_PER_FRAME;
         if (start < end && entry.slotCount != 0) {
             const auto last = start + (end - 1 - start) / period * period + entry.slotCount - 1;
-            blocks.push_back({start, last, period, int(entry.slotCount)});
+            const bool configured = i >= 2;
+            advertisedBlocks.push_back({frequencies[channel], start, last, period, int(entry.slotCount), configured,
+                configured && sentFirstPosition});
         }
     }
 }
@@ -1224,6 +1325,8 @@ void AisMac::receiveFrame(Packet *packet)
             scheduleRandomAccess();
         }
     }
+    else if (affectsAllocations && scheduler->isScheduled() && scheduler->getKind() == RESERVED_BROADCAST)
+        reconsiderApplicationAccess();
     send(report, "reportOut");
     delete packet;
 }

@@ -12,6 +12,7 @@ simple AisMac extends SimpleModule
         string radioPortModule = default("^.radio");
         bool directUtc = default(true);
         bool receiveBinaryBroadcasts = default(false); // Enable optional Message 8 delivery for Class B CS.
+        bool preferReservedBroadcastAccess = default(false); // Enable Message 8 transmission in eligible shore FATDMA blocks.
         double initialPhase @unit(s) = default(0s);
         int initialSlot = default(0);
         double utcEpoch @unit(s) = default(0s);
