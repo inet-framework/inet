@@ -102,8 +102,11 @@ const IIeee80211Mode *QosRateSelection::computeResponseAckFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, dataOrMgmtHeader);
     ASSERT(modeSet->containsMode(mode));
-    if ((mode->getVhtMcsIndex() >= 0 && par("vhtSingleMpdu").boolValue()) ||
-            (mode->getHtMcsIndex() >= 0 && mode->getDataMode()->getBandwidth() == MHz(40)))
+    // IEEE Std 802.11-2024, 10.6.6.1: use the non-HT response format for these HT and VHT DATA profiles.
+    bool negotiatedVht = par("vhtSingleMpdu").boolValue();
+    if ((mode->getVhtMcsIndex() >= 0 && negotiatedVht) ||
+            (mode->getHtMcsIndex() >= 0 && (negotiatedVht || modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)") ||
+                    mode->getDataMode()->getBandwidth() == MHz(40))))
         return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseAckFrameMode) {
@@ -251,28 +254,31 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckReqMode(Packet 
     return selected;
 }
 
+const IIeee80211Mode *QosRateSelection::computePrimaryOfdmFrameMode(const IIeee80211Mode *configured) const
+{
+    const auto& basic = mib->getBssRateSet().basic;
+    const auto eligible = [&](const IIeee80211Mode *mode) {
+        return mode && mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+                mode->getDataMode()->getBandwidth() == MHz(20) &&
+                (basic.known && !basic.legacyRates.empty() ? basic.legacyRates.count(mode->getDataMode()->getNetBitrate()) != 0 :
+                 modeSet->getIsMandatory(mode));
+    };
+    if (eligible(configured))
+        return configured;
+    const IIeee80211Mode *best = nullptr;
+    for (auto mode : modeSet->getLegacyOperationalModes())
+        if (eligible(mode) && (!best || mode->getDataMode()->getNetBitrate() > best->getDataMode()->getNetBitrate()))
+            best = mode;
+    if (!best)
+        throw cRuntimeError("No primary-20 OFDM mode is available for the BSS");
+    return best;
+}
+
 const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader)
 {
     bool management = dynamicPtrCast<const Ieee80211MgmtHeader>(dataOrMgmtHeader) != nullptr;
-    if (mib && mib->isVhtOperationSupported() && (management || dataOrMgmtHeader->getReceiverAddress().isMulticast())) {
-        const auto& basic = mib->getBssRateSet().basic;
-        const auto eligible = [&](const IIeee80211Mode *mode) {
-            return mode && mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
-                    mode->getDataMode()->getBandwidth() == MHz(20) &&
-                    (basic.known && !basic.legacyRates.empty() ? basic.legacyRates.count(mode->getDataMode()->getNetBitrate()) != 0 :
-                     modeSet->getIsMandatory(mode));
-        };
-        auto configured = management ? mgmtFrameMode : dataFrameMode;
-        if (eligible(configured))
-            return configured;
-        const IIeee80211Mode *best = nullptr;
-        for (auto mode : modeSet->getLegacyOperationalModes())
-            if (eligible(mode) && (!best || mode->getDataMode()->getNetBitrate() > best->getDataMode()->getNetBitrate()))
-                best = mode;
-        if (best)
-            return best;
-        throw cRuntimeError("No primary-20 OFDM mode is available for VHT BSS management or group DATA");
-    }
+    if (mib && mib->isVhtOperationSupported() && (management || dataOrMgmtHeader->getReceiverAddress().isMulticast()))
+        return computePrimaryOfdmFrameMode(management ? mgmtFrameMode : dataFrameMode);
     // Per-receiver override for originated unicast data frames (see dataFrameBitratePerReceiver).
     // Wins over the interface-wide dataFrameMode / rate control; group-addressed and management
     // frames are left to the existing rules below.
@@ -331,6 +337,14 @@ const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<con
 const IIeee80211Mode *QosRateSelection::computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure)
 {
     ASSERT(!isControlResponseFrame(header, txopProcedure));
+    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: bandwidth-signaling RTS uses a non-HT PPDU and a BSS basic rate.
+    if (header->getType() == ST_RTS && mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue() &&
+            mib->findPeerVhtState(header->getReceiverAddress())) {
+        auto mode = computePrimaryOfdmFrameMode(controlFrameMode);
+        if (controlFrameMode && mode != controlFrameMode)
+            throw cRuntimeError("controlFrameBitrate is not a legal non-HT RTS rate for the VHT BSS");
+        return mode;
+    }
     if (controlFrameMode)
         return controlFrameMode;
     // This subclause describes the rate selection rules for control frames that initiate a TXOP and that are not carried

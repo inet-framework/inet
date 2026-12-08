@@ -106,6 +106,7 @@ simple TestQosRateSelection extends SimpleModule
     parameters:
         @class(TestQosRateSelection);
         string mibModule;
+        bool vhtSingleMpdu = default(false);
 }
 network TestNetwork
 {
