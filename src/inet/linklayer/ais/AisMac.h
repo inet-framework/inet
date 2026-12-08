@@ -96,6 +96,9 @@ class INET_API AisMac : public OperationalBase, public cListener
         simtime_t due;
         Ptr<const AisBinaryBroadcast> payload;
         b encodedLength;
+        int span;
+
+        simtime_t duration() const { return aisBitTime(8) + aisBitTime(encodedLength.get<b>()); }
     };
 
     struct AdvertisedBlock {
@@ -214,7 +217,7 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool refreshRandomAccess(bool reception = false);
     void scheduleRandomAccess();
     void deferReport(simtime_t time);
-    bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span);
+    bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span, bool exactRfEnd = false);
     void transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers = {});
     void receiveFrame(Packet *packet);
     void handleApplicationRequest(AisServiceRequest *request);
@@ -223,8 +226,8 @@ class INET_API AisMac : public OperationalBase, public cListener
     void expireApplicationRequests();
     bool tryPlanApplication(simtime_t boundary);
     bool isApplicationCandidate(int channel, int64_t slot, simtime_t boundary) const;
-    bool hasBroadcastAllowance(int64_t slot) const;
-    bool hasOwnReservation(int channel, int64_t slot) const;
+    bool hasBroadcastAllowance(int64_t slot, int span) const;
+    bool hasOwnReservation(int channel, int64_t slot, int span) const;
     void finishBroadcast(AisServiceResult result);
     void resumeAfterBroadcast(AisServiceResult result);
     void reconsiderApplicationAccess();

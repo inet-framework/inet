@@ -1,0 +1,482 @@
+%description:
+Exercise production Message 8 multi-slot RATDMA, deadlines, complete-span eligibility and the mobile slot allowance.
+
+%extraargs: -r 0..15
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/ais/AisSocket.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+using namespace inet::units::values;
+
+class MultiSlotCapture : public cSimpleModule
+{
+  public:
+    struct Burst {
+        simtime_t start;
+        simtime_t end;
+        int frequency;
+        int encodedBits;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Burst> bursts;
+
+  private:
+    void handleMessage(cMessage *message) override
+    {
+        auto packet = check_and_cast<Packet *>(message);
+        if (packet->getArrivalGate()->getIndex() >= 2) {
+            delete packet;
+            return;
+        }
+        const auto report = dynamicPtrCast<const AisBinaryBroadcast>(decodeAisFrame(*packet));
+        if (report && report->getMmsi() == 250000001) {
+            const auto time = packet->getTag<SignalTimeInd>();
+            const auto frequency = packet->getArrivalGate()->getIndex() == 0 ? 161975000 : 162025000;
+            std::vector<uint8_t> data;
+            for (size_t i = 0; i < report->getApplicationDataArraySize(); ++i)
+                data.push_back(report->getApplicationData(i));
+            bursts.push_back({time->getStartTime(), time->getEndTime(), frequency,
+                int(packet->getDataLength().get<b>()), std::move(data)});
+        }
+        delete packet;
+    }
+};
+
+Define_Module(MultiSlotCapture);
+
+class MultiSlotProbe : public cSimpleModule, public cListener, public AisSocket::Callback
+{
+    struct SubmittedBurst {
+        simtime_t start;
+        int frequency;
+        int bits;
+        int span;
+        std::vector<uint8_t> data;
+    };
+    AisSocket socket;
+    cMessage *timer = nullptr;
+    cMessage *announcement = nullptr;
+    simsignal_t candidateSignal;
+    simsignal_t transmissionSignal;
+    uint64_t requestId = 0;
+    simtime_t submittedAt;
+    std::vector<uint8_t> pendingData;
+    std::vector<SubmittedBurst> sent;
+    unsigned int successes = 0;
+    unsigned int refusals = 0;
+    unsigned int received = 0;
+    unsigned int phase = 0;
+    bool candidateChecked = false;
+    bool candidateLossChecked = false;
+    bool oppositeReservationSeen = false;
+    int announcementIndex = 0;
+
+    int variant() const { return par("variant").intValue(); }
+    bool sender() const { return par("sender").boolValue(); }
+    bool allowanceCase() const { return variant() == 11 || variant() == 12; }
+
+    Ptr<AisBinaryBroadcast> payload(const std::vector<uint8_t>& data) const
+    {
+        auto binary = makeShared<AisBinaryBroadcast>();
+        binary->setMmsi(250000001);
+        binary->setFi(1);
+        binary->setChunkLength(b(56 + 8 * data.size()));
+        binary->setApplicationDataArraySize(data.size());
+        for (size_t i = 0; i < data.size(); ++i)
+            binary->setApplicationData(i, data[i]);
+        return binary;
+    }
+
+    int encodedBits(const std::vector<uint8_t>& data) const
+    {
+        return encodeAisFrame(payload(data))->getChunkLength().get<b>();
+    }
+
+    simtime_t duration(const std::vector<uint8_t>& data) const
+    {
+        return aisBitTime(8) + aisBitTime(encodedBits(data));
+    }
+
+    void submit(const std::vector<uint8_t>& data)
+    {
+        ASSERT(!requestId);
+        pendingData = data;
+        submittedAt = simTime();
+        requestId = socket.broadcast(0, 1, data);
+    }
+
+    void initialize() override
+    {
+        socket.setCallback(this);
+        socket.setOutputGate(gate("socketOut"));
+        timer = new cMessage("Multi-slot socket request");
+        announcement = new cMessage("Constituent-slot reservation");
+        if (sender()) {
+            candidateSignal = registerSignal("candidateSetEvaluated");
+            transmissionSignal = registerSignal("reportTransmitted");
+            auto mac = getParentModule()->getSubmodule("mac");
+            mac->subscribe(candidateSignal, this);
+            mac->subscribe(transmissionSignal, this);
+            ASSERT(encodedBits(std::vector<uint8_t>(40)) == 432);
+            ASSERT(encodedBits(std::vector<uint8_t>(40, 0xff)) == 496);
+            ASSERT(encodedBits(std::vector<uint8_t>(70)) == 672);
+            ASSERT(encodedBits(std::vector<uint8_t>(70, 0xff)) == 784);
+            ASSERT(encodedBits(std::vector<uint8_t>(14, 0xff)) == 246);
+        }
+        socket.bind();
+    }
+
+    void socketBound(AisServiceResult result) override
+    {
+        ASSERT(result == AIS_SUCCESS);
+        if (!sender())
+            return;
+        if (variant() >= 3 && variant() <= 5)
+            scheduleAt(SimTime(132) + duration(std::vector<uint8_t>(40)) + SimTime::fromRaw(variant() - 4), timer);
+        else if (variant() == 6)
+            scheduleAt(SimTime(132026600, SIMTIME_US), timer);
+        else if (allowanceCase())
+            scheduleAt(SimTime(125), timer);
+        else if (variant() == 13 || variant() == 14)
+            scheduleAt(SimTime(179), timer);
+        else
+            scheduleAt(SimTime(132), timer);
+        if (variant() >= 7 && variant() <= 9)
+            scheduleAt(aisBitTime(4700 * AIS_BITS_PER_SLOT), announcement);
+        else if (variant() == 15)
+            scheduleAt(SimTime(132000001, SIMTIME_US), announcement);
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (message == announcement) {
+            const auto at = variant() == 15 ? 4950 : 4700 + 3 * announcementIndex;
+            const auto target = variant() == 15 ? 4955 : announcementIndex == 0 ? 4952 : 4957 + 5 * (announcementIndex - 1);
+            const auto span = announcementIndex == 0 ? 1 : std::min(5, 5101 - target);
+            auto report = makeShared<AisClassAPositionReport>();
+            report->setMessageId(3);
+            report->setMmsi(announcementIndex == 0 ? 250000009 : 250000010);
+            report->setSpeedOverGround(87);
+            report->setCourseOverGround(437);
+            report->setTrueHeading(165);
+            if ((variant() == 8 || variant() == 9) && announcementIndex == 0) {
+                report->setLatitude(31300000);
+                report->setLongitude(2700000);
+            }
+            report->setCommunicationState(((target - at) << 4) | ((span - 1) << 1));
+            auto packet = new Packet("Reserve last constituent slot", encodeAisFrame(report));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&aisFrameProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(161975000));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            auto radio = getParentModule()->getParentModule()->getSubmodule("injector");
+            sendDirect(packet, radio->gate("transmitIn"));
+            if ((variant() == 8 || variant() == 9) && target < 5097) {
+                ++announcementIndex;
+                scheduleAt(aisBitTime((4700 + 3 * announcementIndex) * AIS_BITS_PER_SLOT), announcement);
+            }
+        }
+        else if (message != timer)
+            socket.processMessage(message);
+        else if (allowanceCase())
+            submit(phase == 0 ? std::vector<uint8_t>{0xa5} : std::vector<uint8_t>(40));
+        else if (variant() == 6)
+            submit(std::vector<uint8_t>(14, 0xff));
+        else if (variant() < 3) {
+            if (phase == 0)
+                submit(std::vector<uint8_t>(40));
+            else if (phase == 1)
+                submit(std::vector<uint8_t>(40, 0xff));
+            else if (phase == 2)
+                submit(std::vector<uint8_t>(70));
+            else
+                submit(std::vector<uint8_t>(70, 0xff));
+        }
+        else
+            submit(std::vector<uint8_t>(40));
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *value, cObject *) override
+    {
+        if (signal == candidateSignal && requestId && ((variant() == 15 && !candidateLossChecked) || !candidateChecked)) {
+            const auto observation = check_and_cast<const AisMac::CandidateSetObservation *>(value);
+            ASSERT(observation->purpose == AisMac::SelectionPurpose::RANDOM_ACCESS);
+            const auto& candidates = observation->priorities;
+            EV_INFO << "Multi-slot candidates variant=" << variant() << " time=" << simTime()
+                << " first=" << observation->first << " last=" << observation->last
+                << " span=" << observation->span << " count=" << candidates.size() << "\n";
+            if (variant() == 15) {
+                if (!candidateChecked)
+                    ASSERT(candidates.count(4954) && candidates.count(4953));
+                else {
+                    ASSERT(!candidates.count(4954) && candidates.count(4953));
+                    candidateLossChecked = true;
+                }
+            }
+            else if (variant() >= 3 && variant() <= 5) {
+                ASSERT(observation->span == 2);
+                ASSERT(bool(candidates.count(5100)) == (variant() >= 4));
+            }
+            else if (variant() == 6) {
+                ASSERT(observation->span == 2 && observation->last == 5099);
+                ASSERT(candidates.count(5099) && !candidates.count(5100));
+            }
+            else if (variant() == 7 || variant() == 9)
+                ASSERT(!candidates.count(4951) && candidates.count(4953));
+            else if (variant() == 8) {
+                ASSERT(candidates.count(4951) && candidates.at(4951) > 0);
+                ASSERT(candidates.count(4953) && candidates.at(4953) == 0);
+            }
+            else if (variant() == 10) {
+                ASSERT(oppositeReservationSeen);
+                ASSERT(!candidates.count(4951) && candidates.count(4955));
+                ASSERT(aisBitTime(4951 * AIS_BITS_PER_SLOT) + duration(pendingData) < aisBitTime(4953 * AIS_BITS_PER_SLOT));
+            }
+            else if (variant() == 13 || variant() == 14 || (allowanceCase() && phase == 2))
+                ASSERT(!candidates.count(6749) && candidates.count(6750));
+            candidateChecked = true;
+        }
+        else if (signal == transmissionSignal) {
+            const auto packet = check_and_cast<const Packet *>(value);
+            const auto report = packet->peekAtFront<AisMessage>();
+            const auto frequency = int(packet->getTag<SignalBandInd>()->getCenterFrequency().get());
+            if (variant() == 10 && report->getMessageId() == 20 && frequency == 162025000) {
+                const auto management = dynamicPtrCast<const AisDataLinkManagement>(report);
+                const auto slot = std::llround(simTime().dbl() * 37.5);
+                for (size_t i = 2; i < management->getReservationsArraySize(); ++i) {
+                    const auto& block = management->getReservations(i);
+                    const auto first = slot + block.offset;
+                    const auto period = block.increment == 0 ? AIS_SLOTS_PER_FRAME : block.increment;
+                    if (first <= 4953 && (4953 - first) % period == 0 &&
+                        4953 < slot + block.timeoutMinutes * AIS_SLOTS_PER_FRAME)
+                        oppositeReservationSeen = true;
+                }
+            }
+            if (report->getMessageId() != 8)
+                return;
+            ASSERT(requestId && report->getMmsi() == 250000001);
+            const auto binary = dynamicPtrCast<const AisBinaryBroadcast>(report);
+            ASSERT(binary && binary->getApplicationDataArraySize() == pendingData.size());
+            for (size_t i = 0; i < pendingData.size(); ++i)
+                ASSERT(binary->getApplicationData(i) == pendingData[i]);
+            const auto bits = encodedBits(pendingData);
+            const auto span = (bits + 28 + AIS_BITS_PER_SLOT - 1) / AIS_BITS_PER_SLOT;
+            ASSERT(span >= 1 && span <= 3);
+            ASSERT(simTime() + duration(pendingData) <= submittedAt + SimTime(4));
+            const auto slot = std::llround(simTime().dbl() * 37.5);
+            ASSERT(slot / AIS_SLOTS_PER_FRAME == (slot + span - 1) / AIS_SLOTS_PER_FRAME);
+            ASSERT(frequency == (successes % 2 == 0 ? 161975000 : 162025000));
+            sent.push_back({simTime(), frequency, bits, int(span), pendingData});
+            EV_INFO << "Multi-slot transmit variant=" << variant() << " start=" << simTime()
+                << " end=" << simTime() + duration(pendingData) << " slot=" << slot
+                << " frequency=" << frequency << " bits=" << bits << " span=" << span << "\n";
+        }
+    }
+
+    void socketClosed() override {}
+
+    void broadcastCompleted(uint64_t id, AisServiceResult result) override
+    {
+        ASSERT(id == requestId);
+        requestId = 0;
+        EV_INFO << "Multi-slot outcome variant=" << variant() << " phase=" << phase
+            << " time=" << simTime() << " result=" << int(result) << "\n";
+        if (variant() == 9) {
+            ASSERT(result == AIS_NO_ACCESS);
+            ++refusals;
+            return;
+        }
+        if (variant() < 3 && phase == 3) {
+            ASSERT(result == AIS_FRAME_TOO_LONG);
+            ++refusals;
+            return;
+        }
+        if (allowanceCase()) {
+            if (phase == 0) {
+                ASSERT(result == AIS_SUCCESS);
+                ++successes;
+                if (successes < 19)
+                    submit({0xa5});
+                else {
+                    phase = 1;
+                    submit(std::vector<uint8_t>(40));
+                }
+            }
+            else if (phase == 1) {
+                ASSERT(result == AIS_ALLOWANCE_EXHAUSTED && simTime() < SimTime(179));
+                ++refusals;
+                phase = 2;
+                candidateChecked = false;
+                scheduleAt(SimTime(179), timer);
+            }
+            else if (phase == 2) {
+                ASSERT(result == AIS_SUCCESS && simTime() >= SimTime(180));
+                ++successes;
+                phase = 3;
+                submit(std::vector<uint8_t>(70));
+            }
+            else if (phase == 3) {
+                ASSERT(result == AIS_SUCCESS && simTime() >= SimTime(180) && simTime() < SimTime(240));
+                ++successes;
+                if (successes < 26)
+                    submit(std::vector<uint8_t>(70));
+                else {
+                    phase = 4;
+                    submit({0xa5});
+                }
+            }
+            else {
+                ASSERT(result == AIS_ALLOWANCE_EXHAUSTED);
+                ++refusals;
+            }
+            return;
+        }
+        ASSERT(result == AIS_SUCCESS);
+        ++successes;
+        if (variant() < 3 && ++phase <= 3)
+            scheduleAt(SimTime(132 + phase * 10), timer);
+    }
+
+    void broadcastReceived(const AisBinaryBroadcast& binary, int frequency) override
+    {
+        if (sender() || binary.getMmsi() != 250000001)
+            return;
+        auto network = getParentModule()->getParentModule();
+        auto station = network->getSubmodule(network->par("shoreCase").boolValue() ? "shore" : "vessel");
+        const auto source = check_and_cast<const MultiSlotProbe *>(station->getSubmodule("app"));
+        ASSERT(received < source->sent.size());
+        const auto& expected = source->sent[received];
+        ASSERT(binary.getFi() == 1 && binary.getDac() == 0);
+        ASSERT(frequency == expected.frequency && binary.getApplicationDataArraySize() == expected.data.size());
+        for (size_t i = 0; i < expected.data.size(); ++i)
+            ASSERT(binary.getApplicationData(i) == expected.data[i]);
+        ++received;
+    }
+
+    using cListener::finish;
+
+    void finish() override
+    {
+        if (!sender())
+            return;
+        const auto expectedSuccesses = allowanceCase() ? 26U : variant() < 3 ? 3U : variant() == 9 ? 0U : 1U;
+        const auto expectedRefusals = allowanceCase() ? 2U : variant() < 3 || variant() == 9 ? 1U : 0U;
+        ASSERT(!requestId && successes == expectedSuccesses && refusals == expectedRefusals);
+        ASSERT(candidateChecked && sent.size() == successes);
+        if (variant() == 15)
+            ASSERT(candidateLossChecked);
+        auto network = getParentModule()->getParentModule();
+        const auto capture = check_and_cast<const MultiSlotCapture *>(network->getSubmodule("capture"));
+        const auto receiver = check_and_cast<const MultiSlotProbe *>(network->getSubmodule("receiver")->getSubmodule("app"));
+        ASSERT(capture->bursts.size() == successes && receiver->received == successes);
+        for (size_t i = 0; i < sent.size(); ++i) {
+            const auto& rf = capture->bursts[i];
+            const auto& tx = sent[i];
+            ASSERT(rf.frequency == tx.frequency && rf.encodedBits == tx.bits && rf.data == tx.data);
+            ASSERT(rf.start >= tx.start && rf.start - tx.start < SimTime(10, SIMTIME_US));
+            ASSERT(std::abs((rf.end - rf.start - duration(tx.data)).raw()) <= 1);
+        }
+        EV_INFO << "Multi-slot RATDMA verified variant=" << variant() << " bursts=" << successes << " refusals=" << refusals << "\n";
+    }
+
+  public:
+    ~MultiSlotProbe() override
+    {
+        cancelAndDelete(timer);
+        cancelAndDelete(announcement);
+    }
+};
+
+Define_Module(MultiSlotProbe);
+
+%activity:
+EV << "Multi-slot RATDMA probe compiled\n";
+
+%file: test.ned
+import inet.applications.contract.IApp;
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.node.ais.AisBaseStation;
+import inet.node.ais.AisVessel;
+import inet.physicallayer.wireless.ais.AisRadioMedium;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+
+simple MultiSlotProbe like IApp
+{
+    parameters:
+        bool sender = default(false);
+        int variant;
+    gates:
+        input socketIn;
+        output socketOut;
+}
+
+simple MultiSlotCapture
+{
+    gates:
+        input in[4];
+}
+
+network AisTestNet
+{
+    parameters:
+        bool shoreCase;
+    submodules:
+        geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
+            parameters:
+                sceneLatitude = 52deg;
+                sceneLongitude = 4.5deg;
+        }
+        radioMedium: AisRadioMedium;
+        vessel: AisVessel if !shoreCase { mmsi = 250000001; hasApp = true; }
+        shore: AisBaseStation if shoreCase { mmsi = 250000001; hasApp = true; }
+        receiver: AisVessel { mmsi = 250000002; hasApp = true; }
+        observer: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.receiver.mobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        injector: AisRadioPort {
+            parameters:
+                mobilityModule = "^.^.^.receiver.mobility";
+                radioMediumModule = "^.^.radioMedium";
+        }
+        capture: MultiSlotCapture;
+    connections allowunconnected:
+        for i=0..1 {
+            observer.receiveOut[i] --> capture.in[i];
+            injector.receiveOut[i] --> capture.in[i+2];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AisTestNet
+sim-time-limit = 198s
+seed-set = 1
+cmdenv-express-mode = true
+cmdenv-log-finalization = true
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialZ = 0m
+*.vessel.mobility.initialY = 1000m
+*.shore.mobility.initialY = 1000m
+*.receiver.mobility.initialY = 500m
+*.vessel.reporting.navigationStatus = 5
+*.receiver.reporting.navigationStatus = 5
+*.vessel.profile = "${profile=classA,classBSo,classA,classA,classA,classA,classA,classA,classA,classBSo,classA,classA,classBSo,classA,classBSo,classA}"
+*.shoreCase = ${shore=false,false,true,false,false,false,false,false,false,false,true,false,false,false,false,false ! profile}
+*.shore.mac.shoreReservations = ${tail=false,false,false,false,false,false,false,false,false,false,true,false,false,false,false,false ! profile} ? xml("<reservations><block channel='B' slot='453' count='1' increment='0' lifetime='7'/></reservations>") : xml("<reservations/>")
+**.app.typename = "MultiSlotProbe"
+*.vessel.app.sender = true
+*.shore.app.sender = true
+**.app.variant = ${variant=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 ! profile}
+
+%contains: stdout
+Multi-slot RATDMA verified
