@@ -1,0 +1,3 @@
+Removal of the whole-signal corruption API
+
+Wireless receivers apply failed region decisions through IErrorModel::computeCorruptedPacket(packet, regions). The old computeCorruptedPacket(snir) overload and the whole-signal corruption helpers in ErrorModelBase have been removed.
