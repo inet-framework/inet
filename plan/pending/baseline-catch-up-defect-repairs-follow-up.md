@@ -425,6 +425,20 @@ gate A, repair, results, document, gates, gate B, landing through the merge queu
   and not measured:* the same question stands on master in `TcpConnection::processSegment1stThru8th()`
   (`TcpConnectionRcvSegment.cc:962`): with `autoRead = false`, an in-order segment sets `snd_sack` and `ack_now` while the
   application did not read the data before it, so the receiver sends an ACK at once, and the delayed ACK does not work.
+  **The re-record of the second set (2026-12-08, "I approve").** INET master moved to `1c7815c23f` (the speed tests
+  and a nightly build), so the branch was rebased first. The chain measures in the image of the CI (12 workers), in
+  the order BD-87, BD-86, BD-53 with BD-54, the refactor, BD-74 (b), BD-74 (DupThresh), BD-82, BD-84, BD-88, BD-89:
+  fingerprint runs that move 3, 4, 11, 0, 9, 0, 14, 0, 0 and 1, statistics files 1, 4, 45, 0, 8, 0, 14, 0, 0 and 1.
+  With the correction, the 18 runs that moved only in `~tND` at BD-53 no longer move; 34 of its 45 files change only
+  in the vector of `dupAcks` (N3) and by rounding. The timeouts in these files: 2 to 2, 8 to 5, 17 to 21, 9 to 16, 18
+  to 12, and 0 to 0; from master to the end of the set `bulktransfer` and `nclients` keep their counts (1 each, and
+  5), and `tcp_ppp_reconnect` goes from 2 to 4. Its received bytes fall by 7.07 % (5.80 % at BD-53, 1.35 % at BD-82):
+  until 2.1 s the client has 1.0 % fewer bytes at BD-53; then the script of the example slows the link of the client to 1 Mbps, the
+  upload ends at 3.247 s in place of 2.905 s, and the script cuts the link at 3.3 s. The six commits that move results
+  record them: BD-87 `56a494de16`, BD-86 `f9d6825394`, BD-53 `599d680a26`, BD-74 (b) `5e74114fa1`, BD-82 `f0762b703c`,
+  BD-89 `50f09e1a23`, with the statistics `3d3171b8`, `fbca2898`, `f14113db`, `4c2727a7`, `78d32795` and `4cea2696` on
+  `109521a3`; the refactor `c57e5f2f49`, BD-74 (DupThresh) `c1e2d985e6`, BD-84 `c4dc5517b5` and BD-88 `9cd3e4bb5a`
+  move nothing. `check-commits.sh` and `check-baselines.sh` pass. Next: the gates, then gate B.
 - [ ] **Step 6. Close.** The summary at the top of this plan, and the move to `plan/done/`.
 
 ## 7. Verification
