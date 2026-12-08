@@ -1,8 +1,9 @@
 name: "Test: speed"
 
-# Compares the number of CPU instructions of each showcase simulation with tests/speed/store.json, with a limit of 10 %.
+# Compares the number of CPU instructions of each showcase simulation with tests/speed/store.json, with a limit of 3 %
+# (max_relative_error in inet.opp).
 # The runners of GitHub have no instruction counter, so the job runs on a self-hosted runner of fw, whose administrator
-# permits perf_event_open in the containers (plan/pending/speed-tests-on-fw.md). Only the code of master and of a
+# permits perf_event_open in the containers (speed-tests-on-fw.md in plan). Only the code of master and of a
 # branch that a person with the role write selects runs there, never the code of a pull request, so this is not a
 # required check. A failed run names each simulation with its measured and its stored number; opp_update_speed_test_results
 # changes the stored numbers (tests/speed/README.txt).
