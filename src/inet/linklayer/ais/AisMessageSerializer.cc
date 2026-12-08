@@ -12,6 +12,7 @@ const Protocol aisProtocol("ais", "Automatic Identification System");
 Register_Serializer(AisClassAPositionReport, AisMessageSerializer);
 Register_Serializer(AisBaseStationReport, AisMessageSerializer);
 Register_Serializer(AisStaticVoyageReport, AisMessageSerializer);
+Register_Serializer(AisBinaryBroadcast, AisMessageSerializer);
 Register_Serializer(AisAssignment, AisMessageSerializer);
 Register_Serializer(AisClassBPositionReport, AisMessageSerializer);
 Register_Serializer(AisDataLinkManagement, AisMessageSerializer);
@@ -69,6 +70,32 @@ std::string readText(MemoryInputStream& stream, int count)
     while (!text.empty() && text.back() == '@')
         text.pop_back();
     return text;
+}
+
+void writeBody(MemoryOutputStream& stream, const AisBinaryBroadcast& message)
+{
+    const auto count = message.getApplicationDataArraySize();
+    if (count > 119 || message.getChunkLength() != b(56 + 8 * count))
+        throw cRuntimeError("Invalid AIS Message 8 length");
+    stream.writeBitRepeatedly(false, 2);
+    writeUnsigned(stream, message.getDac(), 10);
+    writeUnsigned(stream, message.getFi(), 6);
+    for (size_t i = 0; i < count; ++i)
+        writeUnsigned(stream, message.getApplicationData(i), 8);
+}
+
+void readBody(MemoryInputStream& stream, AisBinaryBroadcast& message)
+{
+    const auto remaining = stream.getRemainingLength().get<b>();
+    if (remaining < 18 || remaining > 18 + 119 * 8 || (remaining - 18) % 8 != 0)
+        throw cRuntimeError("Invalid AIS Message 8 length");
+    stream.readNBitsToUint64Be(2);
+    message.setDac(stream.readNBitsToUint64Be(10));
+    message.setFi(stream.readNBitsToUint64Be(6));
+    const size_t count = (remaining - 18) / 8;
+    message.setApplicationDataArraySize(count);
+    for (size_t i = 0; i < count; ++i)
+        message.setApplicationData(i, stream.readNBitsToUint64Be(8));
 }
 
 int reservationCount(b length)
@@ -482,6 +509,12 @@ void AisMessageSerializer::serializeFields(MemoryOutputStream& stream, const Ptr
         writeBody(stream, *typed);
         return;
     }
+    if (const auto *typed = dynamic_cast<const AisBinaryBroadcast *>(&message)) {
+        if (id != 8)
+            throw cRuntimeError("Invalid AIS payload type");
+        writeBody(stream, *typed);
+        return;
+    }
     if (const auto *typed = dynamic_cast<const AisAssignment *>(&message)) {
         if (id != 16)
             throw cRuntimeError("Invalid AIS payload type or length");
@@ -541,6 +574,8 @@ const Ptr<Chunk> AisMessageSerializer::deserializeFields(MemoryInputStream& stre
         return readMessage<AisBaseStationReport>(stream, 4, 168);
     if (typeInfo == typeid(AisStaticVoyageReport))
         return readMessage<AisStaticVoyageReport>(stream, 5, 424);
+    if (typeInfo == typeid(AisBinaryBroadcast))
+        return readMessage<AisBinaryBroadcast>(stream, 8, 0);
     if (typeInfo == typeid(AisAssignment))
         return readMessage<AisAssignment>(stream, 16, 0);
     if (typeInfo == typeid(AisClassBPositionReport))
@@ -574,6 +609,7 @@ Ptr<const AisMessage> decodeAisPayload(const Packet& packet)
             case 1: return packet.peekAtFront<AisClassAPositionReport>();
             case 4: return packet.peekAtFront<AisBaseStationReport>();
             case 5: return packet.peekAtFront<AisStaticVoyageReport>();
+            case 8: return packet.peekAtFront<AisBinaryBroadcast>();
             case 16: return packet.peekAtFront<AisAssignment>();
             case 18: return packet.peekAtFront<AisClassBPositionReport>();
             case 20: return packet.peekAtFront<AisDataLinkManagement>();

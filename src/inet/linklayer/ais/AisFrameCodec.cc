@@ -99,8 +99,9 @@ Ptr<BitsChunk> encodeAisFrame(const Ptr<const AisMessage>& message)
 
 Ptr<const AisMessage> decodeAisFrame(const Packet& frame)
 {
-    if (frame.hasBitError() || frame.getDataLength() < b(128) ||
-        frame.getDataLength() > b(2 * AIS_BITS_PER_SLOT))
+    // Training, two flags, FCS and the 56-bit minimum Message 8 payload.
+    if (frame.hasBitError() || frame.getDataLength() < b(112) ||
+        frame.getDataLength() > b(5 * AIS_BITS_PER_SLOT))
         return nullptr;
 
     auto bits = frame.peekDataAsBits()->getBits();
@@ -148,7 +149,11 @@ Ptr<const AisMessage> decodeAisFrame(const Packet& frame)
         return nullptr;
     bytes.resize(payloadLength);
     Packet payload("AIS payload", makeShared<BytesChunk>(bytes));
-    return decodeAisPayload(payload);
+    auto message = decodeAisPayload(payload);
+    if (frame.getDataLength() > b(2 * AIS_BITS_PER_SLOT) &&
+        (!dynamicPtrCast<const AisBinaryBroadcast>(message) || !fitsAisSlots(frame.getDataLength(), 5, false)))
+        return nullptr;
+    return message;
 }
 
 bool fitsAisSlots(b encodedLength, int slots, bool carrierSense)

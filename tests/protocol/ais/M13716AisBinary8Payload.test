@@ -1,0 +1,39 @@
+%description:
+Check the Annex 7 Message 8 payload independently of VHF framing.
+
+%includes:
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ais/AisMessageSerializer.h"
+
+%global:
+using namespace inet;
+using namespace inet::ais;
+
+%activity:
+const std::vector<uint8_t> expected{0x20, 0x3b, 0x9a, 0xca, 0x04, 0x00, 0x01, 0x92, 0xc3};
+auto input = expected;
+input[4] |= 3;
+Packet wire("Message 8", makeShared<BytesChunk>(input));
+const auto binary = dynamicPtrCast<const AisBinaryBroadcast>(decodeAisPayload(wire));
+ASSERT(binary && binary->getMmsi() == 250000001 && binary->getDac() == 0 && binary->getFi() == 1);
+ASSERT(binary->getChunkLength() == b(72) && binary->getApplicationDataArraySize() == 2);
+ASSERT(binary->getApplicationData(0) == 0x92 && binary->getApplicationData(1) == 0xc3);
+auto originated = makeShared<AisBinaryBroadcast>();
+originated->setMmsi(250000001);
+originated->setFi(1);
+originated->setChunkLength(b(72));
+originated->setApplicationDataArraySize(2);
+originated->setApplicationData(0, 0x92);
+originated->setApplicationData(1, 0xc3);
+Packet outgoing("Message 8", originated);
+ASSERT(outgoing.peekDataAsBytes()->getBytes() == expected);
+for (const size_t length : {6, 7, 126, 127}) {
+    auto bytes = expected;
+    bytes.resize(length);
+    Packet candidate("Message 8 length", makeShared<BytesChunk>(bytes));
+    ASSERT(bool(decodeAisPayload(candidate)) == (length == 7 || length == 126));
+}
+EV << "Message 8 payload verified\n";
+
+%contains: stdout
+Message 8 payload verified

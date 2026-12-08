@@ -93,6 +93,15 @@ class AisStaticVoyageReport extends AisMessage
     bool dteUnavailable = true;
 }
 
+class AisBinaryBroadcast extends AisMessage
+{
+    chunkLength = b(56);
+    messageId = 8;
+    uint32_t dac;
+    uint32_t fi;
+    uint8_t applicationData[];
+}
+
 class AisAssignment extends AisMessage
 {
     chunkLength = b(96);
