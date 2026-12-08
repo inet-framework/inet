@@ -1,6 +1,6 @@
 # RACK at the cumulative ACK: tests for "tcp: fix: RACK takes its reference from the cumulatively acknowledged segments too"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the third of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: RACK takes its reference from the cumulatively acknowledged segments too". The fault is BD-75 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the third of the four changes with which change F6 (Step 2b) lands, subject "tcp: fix: RACK takes its reference from the cumulatively acknowledged segments too". The fault is BD-75 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc8985RackCumulativeAck.test](rfc/Rfc8985RackCumulativeAck.test), program `Rfc8985RackCumulativeAck`

@@ -1,6 +1,6 @@
 # A new recovery at the ACK that ends a recovery: tests for "tcp: fix: the ACK that ends a loss recovery starts a new one for a loss of the next window"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the fifth change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the ACK that ends a loss recovery starts a new one for a loss of the next window". The fault is BD-82 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the fifth change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: the ACK that ends a loss recovery starts a new one for a loss of the next window". The fault is BD-82 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc5681NewRecoveryAtRecoveryEnd.test](rfc/Rfc5681NewRecoveryAtRecoveryEnd.test), program `Rfc5681NewRecoveryAtRecoveryEnd`

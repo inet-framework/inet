@@ -1,6 +1,6 @@
 # Karn's rule at each retransmission: tests for "tcp: fix: Karn's rule ends the RTT measurement at each retransmission"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the fourth commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: Karn's rule ends the RTT measurement at each retransmission". The fault is BD-76 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the fourth commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: Karn's rule ends the RTT measurement at each retransmission". The fault is BD-76 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc6298KarnsRuleFastRetransmit.test](rfc/Rfc6298KarnsRuleFastRetransmit.test), program `Rfc6298KarnsRuleFastRetransmit`

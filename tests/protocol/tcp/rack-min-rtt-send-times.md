@@ -1,6 +1,6 @@
 # The minimum RTT of RACK from the send times: tests for "tcp: fix: the minimum RTT of RACK comes from the send times"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second change of F8 (Step 5a), subject "tcp: fix: the minimum RTT of RACK comes from the send times". The fault is BD-81 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md); the windowed filter of Linux is BD-88, not in this change.
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second change of F8 (Step 5a), subject "tcp: fix: the minimum RTT of RACK comes from the send times". The fault is BD-81 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md); the windowed filter of Linux is BD-88, not in this change.
 Included test:
 
 - [Rfc8985RackMinRttSendTimes.test](rfc/Rfc8985RackMinRttSendTimes.test), program `Rfc8985RackMinRttSendTimes`

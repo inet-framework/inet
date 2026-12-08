@@ -1,6 +1,6 @@
 # The window and the SACK option of the sender: tests for "tcp: fix: the sender compares its window with a segment that has its SACK option"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the third change of F9 (gate A of F9), subject "tcp: fix: the sender compares its window with a segment that has its SACK option". The fault is BD-90 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the third change of F9 (gate A of F9), subject "tcp: fix: the sender compares its window with a segment that has its SACK option". The fault is BD-90 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc9937PrrBudgetWithSackOption.test](rfc/Rfc9937PrrBudgetWithSackOption.test), program `Rfc9937PrrBudgetWithSackOption`

@@ -1,6 +1,6 @@
 # The delayed ACK of a receiver that reads explicitly: tests for "tcp: fix: a receiver that reads explicitly delays its ACKs too"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the first change of F9 (gate A of F9), subject "tcp: fix: a receiver that reads explicitly delays its ACKs too". The fault is BD-91 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the first change of F9 (gate A of F9), subject "tcp: fix: a receiver that reads explicitly delays its ACKs too". The fault is BD-91 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc5681DelayedAckExplicitRead.test](rfc/Rfc5681DelayedAckExplicitRead.test), program `Rfc5681DelayedAckExplicitRead`

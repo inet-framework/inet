@@ -1,6 +1,6 @@
 # SACK blocks on data segments, and their duplicate ACKs: tests for "tcp: fix: SACK blocks go on each segment while out-of-order data stays, and a data segment with new SACK information is a duplicate ACK"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the third change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: SACK blocks go on each segment while out-of-order data stays, and a data segment with new SACK information is a duplicate ACK". The faults are BD-53 and BD-54, with its part N3, of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the third change of F8 after the set of six (the second gate A of F8), subject "tcp: fix: SACK blocks go on each segment while out-of-order data stays, and a data segment with new SACK information is a duplicate ACK". The faults are BD-53 and BD-54, with its part N3, of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
 - [Rfc6675DuplicateAckWithData.test](rfc/Rfc6675DuplicateAckWithData.test), program `Rfc6675DuplicateAckWithData`

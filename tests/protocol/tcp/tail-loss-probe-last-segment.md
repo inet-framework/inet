@@ -1,6 +1,6 @@
 # The probe of the last segment: tests for "tcp: fix: the tail loss probe retransmits the last segment as it was sent"
 
-Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/pending/baseline-catch-up-defect-repairs-follow-up.md), the second commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: the tail loss probe retransmits the last segment as it was sent". The fault is BD-77 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
+Plan and commit: [baseline-catch-up-defect-repairs-follow-up.md](../../../plan/done/baseline-catch-up-defect-repairs-follow-up.md), the second commit of the set of small changes of F8 (Step 5a), subject "tcp: fix: the tail loss probe retransmits the last segment as it was sent". The fault is BD-77 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included test:
 
 - [Rfc8985TailLossProbeLastSegment.test](rfc/Rfc8985TailLossProbeLastSegment.test), program `Rfc8985TailLossProbeLastSegment`
