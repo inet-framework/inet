@@ -1,0 +1,3 @@
+Preserve the actual AIS reception band in decoded reports
+
+Decoded reports carry the center frequency and bandwidth of the received burst. A channel management command retains the band it arrived on even if processing that command retunes the receiver.

@@ -1521,6 +1521,7 @@ void AisMac::receiveFrame(Packet *packet)
 {
     const auto channel = packet->getArrivalGate()->getIndex();
     const auto timing = packet->getTag<SignalTimeInd>();
+    const auto physicalBand = packet->findTag<SignalBandInd>();
     auto message = decodeAisFrame(*packet);
     if (!message) {
         emit(frameRejectedSignal, intval_t(0));
@@ -1531,7 +1532,14 @@ void AisMac::receiveFrame(Packet *packet)
         observe(message, channel, timing->getStartTime());
     auto report = new Packet("AIS report", message);
     report->addTag<PacketProtocolTag>()->setProtocol(&aisProtocol);
-    report->addTag<SignalBandInd>()->setCenterFrequency(Hz(frequencies[channel]));
+    auto reportBand = report->addTag<SignalBandInd>();
+    if (physicalBand && std::isfinite(physicalBand->getCenterFrequency().get()) && physicalBand->getCenterFrequency().get() > 0 &&
+        std::isfinite(physicalBand->getBandwidth().get()) && physicalBand->getBandwidth().get() > 0) {
+        reportBand->setCenterFrequency(physicalBand->getCenterFrequency());
+        reportBand->setBandwidth(physicalBand->getBandwidth());
+    }
+    else
+        reportBand->setCenterFrequency(Hz(frequencies[channel]));
     report->addTag<SignalTimeInd>()->setStartTime(timing->getStartTime());
     report->getTagForUpdate<SignalTimeInd>()->setEndTime(timing->getEndTime());
     if (message->getMessageId() == 8 && profile != SCRIPTED) {

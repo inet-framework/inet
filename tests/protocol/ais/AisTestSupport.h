@@ -18,6 +18,8 @@ class ObservationProbe : public cSimpleModule, public cListener
         simtime_t frameStart;
         int frequency;
         Ptr<const ais::AisMessage> report;
+        double bandwidth;
+        simtime_t frameEnd;
     };
 
     std::vector<Observation> observations;
@@ -39,7 +41,8 @@ class ObservationProbe : public cSimpleModule, public cListener
         const auto timing = packet->findTag<SignalTimeInd>();
         observations.push_back({source->getParentModule()->getFullName(), signal == transmitted,
             simTime(), timing ? timing->getStartTime() : simTime(),
-            int(band->getCenterFrequency().get()), packet->peekAtFront<ais::AisMessage>()});
+            int(band->getCenterFrequency().get()), packet->peekAtFront<ais::AisMessage>(),
+            band->getBandwidth().get(), timing ? timing->getEndTime() : simTime()});
     }
 
     std::vector<Observation> select(const char *station, bool transmit, int firstId, int lastId) const
