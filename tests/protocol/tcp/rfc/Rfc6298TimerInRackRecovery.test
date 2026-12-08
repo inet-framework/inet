@@ -1,0 +1,97 @@
+%description:
+
+RFC 6298 section 5 -- with RACK and the tail loss probe too, the retransmission timer does not send
+a segment again less than one RTO after its retransmission.
+
+RFC 6298 section 5: "An implementation MUST manage the retransmission timer(s) in such a way that a
+segment is never retransmitted too early, i.e., less than one RTO after the previous transmission of
+that segment." RFC 8985 section 8: the probe timer and the retransmission timer "are mutually
+exclusive and are used in different scenarios", and section 7.2 schedules no probe in a fast
+recovery. A probe timer that an ACK armed before the recovery kept an INET sender from the restart of
+the retransmission timer at the fast retransmission (BD-92 of the defect list); in the recovery the
+probe timer then expired without a probe and without a restart. Linux tcp_xmit_retransmit_queue()
+replaces the pending timer by the retransmission timer when it retransmits the head of the queue.
+
+Host A (SACK, RACK and the tail loss probe, the defaults; mss 1000, no timestamps, an initial window
+of ten segments) sends 10000 bytes at 0.2 s over a link with a round trip of 20 ms. The relay
+removes the second segment two times, and it holds the third to the tenth segment for 30 ms. So the
+SACK blocks come 30 ms after the ACK of the first segment, while the probe timer that this ACK
+armed (about 42 ms) still runs, and the retransmission of the second segment is lost too.
+
+Observation: the second segment leaves again by the timeout, and not before 1 s, the minimum of the
+RTO, after its fast retransmission. The last step requires that all 10000 bytes are acknowledged.
+
+Expected result: PASS.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6298TimerInRackRecovery")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment, the second time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 2000 && tcp.sequenceNo < {isn} + 1 + 10000 && ipv4.totalLengthField > 100B").delay(0.03)
+                       .describe("the third to the tenth segment, by 30 ms"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .nth(2)
+                  .describe("the fast retransmission of the second segment")
+                  .within(0.5))
+        .never(on("host1.tcp").signal("packetSentToLower")
+                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                   .filterEvent(carriesData)
+                   .describe("the second segment again, less than one RTO after its fast retransmission")
+                   .within(0.9999))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .filterEvent(carriesData)
+                  .first()
+                  .describe("the second segment again, by the timeout")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 10000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(1.0));
+}
+
+%activity:
+EV << "Rfc6298TimerInRackRecovery compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+*.linkDelay = 5ms
+**.host2.tcp.delayedAcksEnabled = false
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6298TimerInRackRecovery: PASS
