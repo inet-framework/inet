@@ -200,9 +200,29 @@ the largest gain, but it changes figures of the documentation.
   instead of 34.8 min together (−18 %), 3.8 to 6.8 instead of 4.1 to 7.4 min; the 3 module test phases took 4.1 to
   6.1 instead of 3.5 to 6.1 min (the module splits of the two groups hold other tests). The longest protocol split
   holds most of the IEEE 802.11 tests of step 5.
-- [ ] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl and
-  `inet.opp`), then the entries with long statistical runs, for example `examples/ospfv2/fulltest` (1000 s, 391 s),
-  `examples/mpls/net37` (500 s) and `examples/inet/tcpthroughput` (240 s). New statistical baselines with their pins.
+- [x] 4. The limits of the statistical tests: the aspect `sim_time_limits` of the statistical kind (opp_repl 693d245 and
+  `inet.opp`), and `tests/statistical/sim-time-limits.json` with 31 configs. The limits were approved by the user on
+  2026-12-08. The ini files do not change, so each example, tutorial and figure stays.
+  - The facts, from all 942 tests in release mode in the CI image on a machine with 32 threads. The simulations need
+    1361 s of CPU time and write 47 GB of vector files. The first limit was the Python process of opp_repl, which made
+    two data frames for each test. The second one was the disk: the 8 configs of `hierarchical99` wrote 25 GB, because
+    330 interfaces record their data rate each 0.1 s for 10000 s after the traffic ended.
+  - opp_repl compares the text of the two result files first (763e4da, on `main` and `github_ci`). About 140 tests still
+    need the data frames, because their baselines have an older number format.
+  - The 31 configs need 82 in place of 505 s of CPU time. Three commits hold them, by what the tests lose: 9 idle
+    configs (nothing), 6 OSPFv2 configs (only calls of `validateLSChecksum()`, which is not implemented) and 16 configs
+    with repeated traffic (the later repetitions).
+  - The check of 3.1, with the statistical map of f5977c59d5: only the 6 OSPFv2 configs lose functions, at most 4 each,
+    and other statistical tests run them. Each file of results has the same rows, and no statistic becomes empty.
+  - The order of the landing: a pull request tests with the opp_repl commit of its test map, and an older opp_repl runs
+    the 31 tests to the limits of the ini files, so they fail. So the limits land only after the first full statistical
+    map with opp_repl 693d245.
+  - Limits that were too short: `mpls/net37` loses `RsvpTe::processPSB_TIMEOUT` with 100 s, and
+    `streamfiltering/statistical` loses the drops of the queue with 0.2 s.
+  - Not changed: the 4 configs of `tsn/trafficshaping` (2 s would show a third of their load cycle of 6.3 s), `nclients`
+    basicHTTP (4 h would lose the rows of 71 % of its connections), `vectorrecovery` Wraparound (it needs the wrap of
+    the sequence number), `mrp` (a scenario until 2.5 s), and `hierarchical` Hosts1280 and Hosts256 (the setup takes the
+    time).
 - [ ] 5. Profiles of the entries of the ledger with step 5, which have a high cost for each event: a profile in
   release mode, and its top functions in this plan. A repair of the model goes on its own branch, and it must keep
   all fingerprints. If the profile shows that the network or the setup is the cost, the entry goes to step 2, 4 or 6.
@@ -246,7 +266,8 @@ the largest gain, but it changes figures of the documentation.
     least 34 of its 61 GB free.
   - The statistical tests were limited by the Python process of opp_repl, which converted the units of results that
     have no units. Without the conversion (opp_repl 4c698ad, on `main` and `github_ci`), all 942 tests as one job on a
-    machine with 32 threads take 176 instead of 411 s. The gain in a group is not measured yet.
+    machine with 32 threads take 176 instead of 411 s. The gain in a group is not measured yet. The next limits are in
+    step 4.
 - [ ] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
   chart entries of the ledger. For each config: the new limit or iteration values, the new figures, the text of the
   showcase, and the approval of the maintainer; new chart baselines with their pins.
