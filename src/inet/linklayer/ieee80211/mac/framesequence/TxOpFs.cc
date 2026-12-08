@@ -74,7 +74,7 @@ int TxOpFs::selectTxOpSequence(AlternativesFs *frameSequence, FrameSequenceConte
         if (context->getNumSteps() == 0)
             qos->zeroLimitBasicProtection = agreement && agreement->getIsAddbaResponseReceived() &&
                 context->usesZeroLimitBasicProtection(updatedHeader);
-        if (ackPolicy == AckPolicy::BLOCK_ACK)
+        if (ackPolicy == AckPolicy::BLOCK_ACK || ackPolicy == AckPolicy::NO_ACK)
             return 0;
         else if (ackPolicy == AckPolicy::NORMAL_ACK)
             return 1;
