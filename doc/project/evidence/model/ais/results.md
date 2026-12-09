@@ -594,3 +594,17 @@ Debug and release builds passed. A separate debug build disabled
 `inet::ais::` symbols. Both scoped module tests passed. The runner
 reports are in `/tmp/inet-ais-migration-close-*` and the disabled build
 is in `/opt/workspace-opt/inet-ais-migration-disabled.pUpoyC`.
+
+## First references for the maritime examples
+
+The combined maritime release build recorded run 0 at each configuration's
+declared seed and duration. The 43 new references cover five AIS examples,
+32 AIS showcase configurations, and six maritime propagation cases split
+between the showcase and the analytical validation scenario.
+
+The direct checks covered Message 8 payloads, NMEA decoding, received power,
+vessel mobility, decoded report counts and completed fleet observations.
+Independent statistical comparisons passed for 42 configurations.
+`HighLoadResearch` ran for 2,401 s. With a 600 s warm-up and a one-second
+drain, the shore decoded 13,452 of 85,147 eligible reports, compared with
+11,476 of 17,263 in `LowLoadResearch`.
