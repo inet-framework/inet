@@ -6,7 +6,7 @@ namespace inet::physicallayer {
 
 const VdesPhyMode& getVdesPhyMode(uint8_t linkId)
 {
-    // M.2092-2 Tables 7 and 8. Burst symbols include the ramps, training and Link ID.
+    // M.2092-2 Tables 7–11. Burst symbols include ramps and training.
     static const VdesPhyMode modes[] = {
         {1, units::values::Hz(16000), 48, 9600, 248, 1},
         {2, units::values::Hz(16000), 112, 9600, 504, 2},
@@ -17,6 +17,8 @@ const VdesPhyMode& getVdesPhyMode(uint8_t linkId)
         {11, units::values::Hz(25000), 54, 19200, 496, 1},
         {17, units::values::Hz(100000), 234, 76800, 1984, 1},
         {19, units::values::Hz(100000), 702, 76800, 1984, 1},
+        {20, units::values::Hz(50000), 12, 2100, 263, 5},
+        {32, units::values::Hz(50000), 39, 4200, 1645, 15},
     };
     for (const auto& mode : modes)
         if (linkId == mode.linkId)

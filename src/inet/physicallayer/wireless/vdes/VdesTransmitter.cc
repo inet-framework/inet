@@ -6,6 +6,7 @@
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/generic/GenericTransmission.h"
 #include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
+#include "inet/physicallayer/wireless/vdes/VdesModeReq_m.h"
 
 namespace inet::physicallayer {
 
@@ -13,11 +14,12 @@ Define_Module(VdesTransmitter);
 
 const ITransmission *VdesTransmitter::createTransmission(const IRadio *radio, const Packet *packet, simtime_t startTime) const
 {
-    const auto id = packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
+    const auto request = packet->findTag<VdesModeReq>();
+    const auto id = request ? request->getLinkId() : packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
     const auto& mode = getVdesPhyMode(id);
     const auto band = packet->getTag<SignalBandReq>();
     const auto power = packet->getTag<SignalPowerReq>();
-    if (packet->getDataLength() != B(1 + mode.informationBytes) || band->getBandwidth() != mode.bandwidth)
+    if (packet->getDataLength() != B(mode.informationBytes + (request ? 0 : 1)) || band->getBandwidth() != mode.bandwidth)
         throw cRuntimeError("Packet size or bandwidth does not match VDES Link ID %u", static_cast<unsigned>(id));
 
     const auto duration = mode.getDuration();

@@ -1,0 +1,26 @@
+%description:
+Exercise propagation on the pair A satellite VDES packet-level radio path.
+
+%includes:
+#include "VdeSatPhyTestSupport.h"
+
+%activity:
+EV << "VDE-SAT PHY fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatPhyFixture
+ned-path = ../../fixture
+sim-time-limit = 22s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "propagation"
+*.probe.variant = ${case=0,1}
+*.vessel.mobility.typename = "LinearMobility"
+*.vessel.mobility.speed = ${case} == 0 ? 0mps : 10mps
+*.vessel.mobility.initialMovementHeading = 90deg
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+VDE-SAT PHY observations passed

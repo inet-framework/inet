@@ -1,0 +1,27 @@
+%description:
+Exercise visibility on the pair A satellite VDES packet-level radio path.
+
+%includes:
+#include "VdeSatPhyTestSupport.h"
+
+%activity:
+EV << "VDE-SAT PHY fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatPhyFixture
+ned-path = ../../fixture
+sim-time-limit = 22s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "visibility"
+*.probe.variant = ${case=0,1,2,3}
+*.shipX = ${case} == 0 ? 5795813.202056328m : ${case} == 1 ? 5795395.19666022m : 6378137m
+*.shipY = ${case} == 0 ? 2662551.5802775677m : ${case} == 1 ? 2663461.3016330185m : 0m
+*.satellite.mobility.typename = "VdesSatelliteTrajectory"
+*.satellite.mobility.trajectory = ${case} < 2 ? xml("<trajectory><sample time='0' x='7178137' y='0' z='0'/></trajectory>") : ${case} == 2 ? xml("<trajectory><sample time='0' x='6978137' y='0' z='0'/><sample time='6' x='6368137' y='2600000' z='0'/></trajectory>") : xml("<trajectory><sample time='0' x='-6978137' y='0' z='0'/></trajectory>")
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+VDE-SAT PHY observations passed
