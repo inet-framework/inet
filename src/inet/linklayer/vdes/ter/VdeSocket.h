@@ -9,6 +9,8 @@
 
 namespace inet::vdes::ter {
 
+class VdeTerSegmentData;
+
 class INET_API VdeSocket : public SocketBase
 {
   public:
@@ -20,6 +22,7 @@ class INET_API VdeSocket : public SocketBase
         virtual void socketClosed() = 0;
         virtual void sendCompleted(uint64_t requestId, VdeServiceResult result) = 0;
         virtual void shortDataReceived(const VdeTerShortData& data) = 0;
+        virtual void segmentReceived(const VdeTerSegmentData&) {}
     };
 
   private:
@@ -29,6 +32,7 @@ class INET_API VdeSocket : public SocketBase
     Callback *callback = nullptr;
 
     void submit(VdeServiceRequest *request);
+    uint64_t sendData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode, simtime_t expiry);
 
   public:
     void setCallback(Callback *value) { callback = value; }
@@ -36,6 +40,7 @@ class INET_API VdeSocket : public SocketBase
     uint64_t sendShortData(uint32_t destination, const std::vector<uint8_t>& payload,
         VdeDeliveryMode mode = VDE_SHORT_UNACKNOWLEDGED, simtime_t expiry = SIMTIME_ZERO);
     uint64_t requestUplink(uint32_t controller, simtime_t expiry = SIMTIME_ZERO);
+    uint64_t sendSegment(uint32_t controller, const std::vector<uint8_t>& payload, simtime_t expiry = SIMTIME_ZERO);
     virtual bool isOpen() const override { return state == BOUND; }
     virtual void send(Packet *packet) override;
     virtual void close() override;

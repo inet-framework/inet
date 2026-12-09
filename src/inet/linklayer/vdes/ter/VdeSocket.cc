@@ -3,6 +3,7 @@
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 
 #include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 
 namespace inet::vdes::ter {
@@ -25,9 +26,14 @@ void VdeSocket::bind()
 uint64_t VdeSocket::sendShortData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode,
     simtime_t expiry)
 {
+    return sendData(destination, payload, mode, expiry);
+}
+
+uint64_t VdeSocket::sendData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode, simtime_t expiry)
+{
     if (state != BOUND)
-        throw cRuntimeError("VDE short data requires a bound socket");
-    auto request = new VdeServiceRequest("VDE short data");
+        throw cRuntimeError("VDE data requires a bound socket");
+    auto request = new VdeServiceRequest("VDE data");
     const auto id = ++nextRequestId;
     request->setOperation(VDE_SEND);
     request->setRequestId(id);
@@ -43,12 +49,17 @@ uint64_t VdeSocket::sendShortData(uint32_t destination, const std::vector<uint8_
 
 void VdeSocket::send(Packet *)
 {
-    throw cRuntimeError("Use VdeSocket::sendShortData() to submit VDE data");
+    throw cRuntimeError("Use VdeSocket::sendShortData() or VdeSocket::sendSegment() to submit VDE data");
 }
 
 uint64_t VdeSocket::requestUplink(uint32_t controller, simtime_t expiry)
 {
-    return sendShortData(controller, {}, VDE_ALLOCATE_UPLINK, expiry);
+    return sendData(controller, {}, VDE_ALLOCATE_UPLINK, expiry);
+}
+
+uint64_t VdeSocket::sendSegment(uint32_t controller, const std::vector<uint8_t>& payload, simtime_t expiry)
+{
+    return sendData(controller, payload, VDE_ALLOCATED_SEGMENT, expiry);
 }
 
 void VdeSocket::close()
@@ -95,8 +106,14 @@ void VdeSocket::processMessage(cMessage *message)
                 break;
         }
     }
-    else if (callback != nullptr && state == BOUND)
-        callback->shortDataReceived(*check_and_cast<Packet *>(message)->peekAtFront<VdeTerShortData>());
+    else if (callback != nullptr && state == BOUND) {
+        const auto packet = check_and_cast<Packet *>(message);
+        const auto chunk = packet->peekAtFront();
+        if (const auto segment = dynamicPtrCast<const VdeTerSegmentData>(chunk))
+            callback->segmentReceived(*segment);
+        else
+            callback->shortDataReceived(*packet->peekAtFront<VdeTerShortData>());
+    }
 }
 
 } // namespace inet::vdes::ter

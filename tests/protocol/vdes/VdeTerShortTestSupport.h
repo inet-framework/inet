@@ -3,11 +3,13 @@
 #ifndef __INET_VDETERSHORTTESTSUPPORT_H
 #define __INET_VDETERSHORTTESTSUPPORT_H
 
+#include "inet/applications/base/ApplicationBase.h"
 #include "inet/common/ModuleAccess.h"
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/common/SimpleModule.h"
 #include "inet/linklayer/ais/AisMac.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeTerMac.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
@@ -19,26 +21,25 @@ using namespace units::values;
 using namespace physicallayer;
 using namespace ter;
 
-class VdeTerSocketProbe : public SimpleModule, public VdeSocket::Callback
+class VdeTerSocketProbe : public ApplicationBase, public VdeSocket::Callback
 {
   private:
     VdeSocket socket;
 
   protected:
-    virtual int numInitStages() const override { return NUM_INIT_STAGES; }
-
     virtual void initialize(int stage) override
     {
-        SimpleModule::initialize(stage);
+        ApplicationBase::initialize(stage);
         if (stage == INITSTAGE_LOCAL) {
             socket.setOutputGate(gate("socketOut"));
             socket.setCallback(this);
         }
-        else if (stage == INITSTAGE_APPLICATION_LAYER)
-            socket.bind();
     }
 
-    virtual void handleMessage(cMessage *message) override { socket.processMessage(message); }
+    virtual void handleMessageWhenUp(cMessage *message) override { socket.processMessage(message); }
+    virtual void handleStartOperation(LifecycleOperation *) override { socket.bind(); }
+    virtual void handleStopOperation(LifecycleOperation *) override { socket.destroy(); }
+    virtual void handleCrashOperation(LifecycleOperation *) override { socket.destroy(); }
     virtual void socketBound(VdeServiceResult result) override
     {
         if (result != VDE_SUCCESS)
@@ -54,10 +55,15 @@ class VdeTerSocketProbe : public SimpleModule, public VdeSocket::Callback
     {
         received.push_back(staticPtrCast<const VdeTerShortData>(data.dupShared()));
     }
+    virtual void segmentReceived(const VdeTerSegmentData& data) override
+    {
+        segments.push_back(staticPtrCast<const VdeTerSegmentData>(data.dupShared()));
+    }
 
   public:
     std::map<uint64_t, std::pair<VdeServiceResult, simtime_t>> outcomes;
     std::vector<Ptr<const VdeTerShortData>> received;
+    std::vector<Ptr<const VdeTerSegmentData>> segments;
 
     uint64_t submit(uint32_t destination, size_t length, bool acknowledged, simtime_t expiry = SIMTIME_ZERO)
     {
@@ -70,6 +76,12 @@ class VdeTerSocketProbe : public SimpleModule, public VdeSocket::Callback
     {
         Enter_Method_Silent();
         return socket.requestUplink(destination, expiry);
+    }
+
+    uint64_t submitSegment(uint32_t destination, const std::vector<uint8_t>& payload, simtime_t expiry = SIMTIME_ZERO)
+    {
+        Enter_Method_Silent();
+        return socket.sendSegment(destination, payload, expiry);
     }
 };
 

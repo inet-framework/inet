@@ -2,6 +2,7 @@
 
 #include "inet/applications/base/ApplicationBase.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 
 namespace inet::vdes::ter {
 
@@ -18,7 +19,7 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
         if (stage == INITSTAGE_LOCAL) {
             socket.setOutputGate(gate("socketOut"));
             socket.setCallback(this);
-            sendTimer = new cMessage("Send VDE short data");
+            sendTimer = new cMessage("Send VDE data");
         }
     }
 
@@ -33,8 +34,10 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
         if (destination < 0 || static_cast<uint64_t>(destination) > UINT32_MAX)
             throw cRuntimeError("VDE destinationId must fit the 32-bit wire identifier");
         const auto mode = par("acknowledgment").boolValue() ? VDE_SHORT_ACKNOWLEDGED : VDE_SHORT_UNACKNOWLEDGED;
-        const auto request = socket.sendShortData(destination, std::vector<uint8_t>(text.begin(), text.end()), mode, par("expiry"));
-        EV_INFO << "Submitted VDE short request " << request << endl;
+        const std::vector<uint8_t> payload(text.begin(), text.end());
+        const auto request = par("allocated").boolValue() ?
+            socket.sendSegment(destination, payload, par("expiry")) : socket.sendShortData(destination, payload, mode, par("expiry"));
+        EV_INFO << "Submitted VDE request " << request << endl;
     }
 
     virtual void handleStartOperation(LifecycleOperation *) override { socket.bind(); }
@@ -50,7 +53,7 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
     virtual void socketBound(VdeServiceResult result) override
     {
         if (result != VDE_SUCCESS)
-            throw cRuntimeError("Could not bind VDE short data application");
+            throw cRuntimeError("Could not bind VDE application");
         const simtime_t sendTime = par("sendTime");
         if (sendTime >= simTime())
             scheduleAt(sendTime, sendTimer);
@@ -59,12 +62,17 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
     virtual void socketClosed() override {}
     virtual void sendCompleted(uint64_t id, VdeServiceResult result) override
     {
-        EV_INFO << "VDE short request " << id << " completed with result " << result << endl;
+        EV_INFO << "VDE request " << id << " completed with result " << result << endl;
     }
 
     virtual void shortDataReceived(const VdeTerShortData& data) override
     {
         EV_INFO << "Received VDE short data from " << data.getSourceId() << ", " << data.getPayloadArraySize() << " bytes" << endl;
+    }
+
+    virtual void segmentReceived(const VdeTerSegmentData& data) override
+    {
+        EV_INFO << "Received VDE segment from " << data.getSourceId() << ", " << data.getPayloadArraySize() << " bytes" << endl;
     }
 
   public:

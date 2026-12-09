@@ -13,6 +13,7 @@
 #include "inet/linklayer/vdes/VdesSlotClock.h"
 #include "inet/linklayer/vdes/ter/VdeTerBulletin.h"
 #include "inet/linklayer/vdes/ter/VdeTerAssignment.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataSession.h"
 #include "inet/linklayer/vdes/ter/VdeServiceRequest_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
@@ -34,6 +35,7 @@ namespace inet::vdes::ter {
 
 class VdeTerResourceRequest;
 class VdeTerResourceAllocation;
+class VdeTerDataFragment;
 
 class INET_API VdeTerMac : public OperationalBase, public cListener
 {
@@ -70,6 +72,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         bool acknowledged;
         std::vector<uint8_t> payload;
         bool resource = false;
+        bool transfer = false;
         unsigned accessRetries = 0;
         unsigned dataRetries = 0;
     };
@@ -109,6 +112,8 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     struct ResourceReply
     {
         uint32_t vessel;
+        uint32_t originalSource;
+        uint32_t originalDestination;
         simtime_t arrived;
         uint64_t sequence;
         int64_t next;
@@ -124,6 +129,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     cMessage *transmission = nullptr;
     cMessage *boardCheck = nullptr;
     cMessage *shortAccess = nullptr;
+    cMessage *dataSession = nullptr;
     uint32_t stationId = 0;
     const physicallayer::IRadio *dataReceiver = nullptr;
     units::values::W detectionPower;
@@ -138,6 +144,9 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::deque<ResourceReply> resourceReplies;
     std::vector<VdeTerAssignment> assignments;
     std::optional<VdeTerAssignment> uplink;
+    std::optional<VdeTerTransmitSession> transmitSession;
+    std::map<uint32_t, VdeTerReceiveSession> receiveSessions;
+    uint16_t nextSegmentSequence = 0;
     uint64_t resourceArrivalSequence = 0;
     unsigned allocationDelay = 1;
     int uplinkLanes = 5;
@@ -168,6 +177,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     bool isApplicable(const Board& board) const;
     simtime_t toSimulationTime(int64_t utcSeconds) const;
     bool sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, units::values::Hz frequency, const char *name);
+    bool sendFrames(const std::vector<Ptr<const VdeTerMessage>>& messages, uint8_t linkId, units::values::Hz frequency, const char *name);
     void applicationRequest(VdeServiceRequest *message);
     void indicate(VdeServiceOperation operation, VdeServiceResult result, int socket, uint64_t id = 0);
     void closeService(bool notify);
@@ -191,6 +201,21 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void processResourceRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived);
     void processAllocation(const VdeTerResourceAllocation& grant, int64_t slot);
     void processResourceReply(int64_t slot);
+    void startTransmitSession(ShortRequest&& request, const VdeTerAssignment& assignment);
+    void finishTransmitSession(VdeServiceResult result, bool notify);
+    bool prepareDataFrame(int64_t frame);
+    void sendDataPosition(VdeTerTransmitSession::Frame& frame);
+    simtime_t sessionResponseEnd(int64_t frame, int lane) const;
+    simtime_t transmitSessionWake() const;
+    void stepTransmitSession();
+    void processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal, int64_t slot);
+    void holdUsedAssignment(const VdeTerAssignment& assignment, int64_t frame);
+    void startReceiveSession(uint32_t peer, uint32_t originalSource, uint32_t originalDestination, int64_t frame);
+    void processFragment(const VdeTerDataFragment& fragment, int64_t slot);
+    void tryDeliverSegment(VdeTerReceiveSession& session, int capacity);
+    void sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& session, int64_t frame, VdeTerReceiveSession::Frame& received);
+    void processDataSession();
+    void scheduleDataSession();
 
   protected:
     using cListener::finish;

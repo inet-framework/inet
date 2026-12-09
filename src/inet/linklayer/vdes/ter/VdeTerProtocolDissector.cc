@@ -12,7 +12,7 @@ class VdeTerProtocolDissector : public ProtocolDissector
     virtual void dissect(Packet *packet, const Protocol *protocol, ICallback& callback) const override
     {
         callback.startProtocolDataUnit(protocol);
-        if (!decodeVdeTerFrame(*packet))
+        if (decodeVdeTerFrames(*packet).empty())
             callback.markIncorrect();
         if (packet->getDataLength() != b(0))
             callback.visitChunk(packet->popAtFront(packet->getDataLength()), protocol);

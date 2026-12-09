@@ -12,6 +12,7 @@ simple VdeTrafficApp extends SimpleModule like IApp
         double expiry @unit(s) = default(0s);
         int destinationId = default(0);
         bool acknowledgment = default(false);
+        bool allocated = default(false);
         string payload = default("");
         @class(vdes::ter::VdeTrafficApp);
     gates:

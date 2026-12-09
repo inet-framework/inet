@@ -48,7 +48,8 @@ void VdeTerMac::processResourceRequest(const VdeTerResourceRequest& request, int
     resourceReplies.erase(std::remove_if(resourceReplies.begin(), resourceReplies.end(), [peer](const ResourceReply& value) {
         return value.vessel == peer;
     }), resourceReplies.end());
-    resourceReplies.push_back({peer, arrived, resourceArrivalSequence++, slot + 1, slot + 1 + getRacInterval()});
+    resourceReplies.push_back({peer, request.getOriginalSourceId(), request.getOriginalDestinationId(), arrived,
+        resourceArrivalSequence++, slot + 1, slot + 1 + getRacInterval()});
     std::sort(resourceReplies.begin(), resourceReplies.end(), [](const ResourceReply& left, const ResourceReply& right) {
         return std::tie(left.arrived, left.vessel, left.sequence) < std::tie(right.arrived, right.vessel, right.sequence);
     });
@@ -86,15 +87,20 @@ void VdeTerMac::processAllocation(const VdeTerResourceAllocation& grant, int64_t
     });
     if (!duplicate)
         assignments.push_back(assignment);
-    if (grant.getDestinationId() != stationId || !awaitingGrant || grant.getSourceId() != awaitingGrant->request.destination ||
+    if (getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot).function != VdeTerSlotFunction::ASC ||
+        grant.getDestinationId() != stationId || !awaitingGrant || grant.getSourceId() != awaitingGrant->request.destination ||
         slot < awaitingGrant->first || slot >= awaitingGrant->end || simTime() > awaitingGrant->deadline ||
         (awaitingGrant->request.expiry != SIMTIME_ZERO && awaitingGrant->request.expiry < simTime()))
         return;
     if (uplink && uplink->expiry > frame && (uplink->controller != assignment.controller || uplink->tdmaChannel != lane))
         return;
     uplink = assignment;
-    indicate(VDE_SEND, VDE_SUCCESS, awaitingGrant->request.socket, awaitingGrant->request.id);
+    auto request = std::move(awaitingGrant->request);
     awaitingGrant.reset();
+    if (request.transfer)
+        startTransmitSession(std::move(request), assignment);
+    else
+        indicate(VDE_SEND, VDE_SUCCESS, request.socket, request.id);
     scheduleShortAccess();
 }
 
@@ -149,6 +155,7 @@ void VdeTerMac::processResourceReply(int64_t slot)
         if (sendFrame(grant, resourceMode, getVdeTerDataFrequency(VdeTerLeg::LOWER), "VDE-TER Message 4")) {
             assignments.push_back({stationId, peer, grant->getTransmitChannel(), grant->getReceiveChannel(),
                 resourceMode, lane, activation, expiry});
+            startReceiveSession(peer, it->originalSource, it->originalDestination, activation);
             resourceReplies.erase(it);
             return;
         }

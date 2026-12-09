@@ -16,6 +16,7 @@ enum VdeDeliveryMode
     VDE_SHORT_UNACKNOWLEDGED = 0;
     VDE_SHORT_ACKNOWLEDGED = 1;
     VDE_ALLOCATE_UPLINK = 2;
+    VDE_ALLOCATED_SEGMENT = 3;
 }
 
 enum VdeServiceResult

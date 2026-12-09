@@ -3,6 +3,7 @@
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 
 #include "inet/common/checksum/Checksum.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragmentSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerResourceMessageSerializer.h"
 #include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
@@ -19,22 +20,63 @@ constexpr int crcBytes = 4;
 bool supports(uint8_t linkId, uint8_t type)
 {
     return (linkId == 11 && type >= 20 && type <= 22) ||
-        (linkId == 17 && (type == 0 || type == 4 || type == 13 || type == 90 || type == 92 || type == 93));
+        (linkId == 17 && (type == 0 || type == 4 || type == 13 || (type >= 74 && type <= 76) ||
+            type == 90 || type == 92 || type == 93));
+}
+
+bool validOrder(const std::vector<Ptr<const VdeTerMessage>>& messages)
+{
+    return messages.size() == 1 || (messages.size() == 2 &&
+        messages[0]->getMessageType() == 13 && messages[1]->getMessageType() == 4);
+}
+
+Ptr<const VdeTerMessage> decodeMessage(MemoryInputStream& stream, uint8_t messageType)
+{
+    const VdeTerMessageSerializer messages;
+    const VdeTerResourceMessageSerializer resources;
+    const VdeTerDataFragmentSerializer fragments;
+    const FieldsChunkSerializer *serializer = &messages;
+    const std::type_info *type = nullptr;
+    switch (messageType) {
+        case 0: type = &typeid(VdeTerMacControl); break;
+        case 4: type = &typeid(VdeTerResourceAllocation); serializer = &resources; break;
+        case 13: type = &typeid(VdeTerAcknowledgment); break;
+        case 20: type = &typeid(VdeTerTbbStart); break;
+        case 21:
+        case 22: type = &typeid(VdeTerTbbContinuation); break;
+        case 74:
+        case 75:
+        case 76: type = &typeid(VdeTerDataFragment); serializer = &fragments; break;
+        case 90: type = &typeid(VdeTerResourceRequest); serializer = &resources; break;
+        case 92:
+        case 93: type = &typeid(VdeTerShortData); break;
+        default: return nullptr;
+    }
+    return staticPtrCast<VdeTerMessage>(serializer->deserialize(stream, *type));
 }
 
 } // namespace
 
 Ptr<BytesChunk> encodeVdeTerFrame(uint8_t linkId, const Ptr<const VdeTerMessage>& message)
 {
-    if (!supports(linkId, message->getMessageType()))
-        throw cRuntimeError("VDE-TER Link ID does not support this message");
+    return encodeVdeTerFrames(linkId, {message});
+}
+
+Ptr<BytesChunk> encodeVdeTerFrames(uint8_t linkId, const std::vector<Ptr<const VdeTerMessage>>& messages)
+{
+    if (!validOrder(messages))
+        throw cRuntimeError("Invalid VDE-TER message sequence");
     const auto& mode = physicallayer::getVdesPhyMode(linkId);
     const auto end = B(1 + mode.informationBytes - crcBytes);
-    if (message->getChunkLength() + B(1) > end)
-        throw cRuntimeError("VDE-TER message exceeds the information block");
     MemoryOutputStream stream;
     stream.writeByte(linkId);
-    Chunk::serialize(stream, message);
+    for (const auto& message : messages) {
+        if (!supports(linkId, message->getMessageType()))
+            throw cRuntimeError("VDE-TER Link ID does not support this message");
+        if (stream.getLength() + message->getChunkLength() > end)
+            throw cRuntimeError("VDE-TER messages exceed the information block");
+        Chunk::serialize(stream, message);
+    }
     stream.writeByteRepeatedly(padding, (end - stream.getLength()).get<B>());
     const auto& bytes = stream.getData();
     stream.writeUint32Be(crc32_mpeg2(bytes.data() + 1, bytes.size() - 1));
@@ -43,39 +85,43 @@ Ptr<BytesChunk> encodeVdeTerFrame(uint8_t linkId, const Ptr<const VdeTerMessage>
 
 Ptr<const VdeTerMessage> decodeVdeTerFrame(const Packet& packet)
 {
+    auto messages = decodeVdeTerFrames(packet);
+    return messages.size() == 1 ? messages.front() : nullptr;
+}
+
+std::vector<Ptr<const VdeTerMessage>> decodeVdeTerFrames(const Packet& packet)
+{
     if (packet.hasBitError() || packet.getDataLength() < B(2))
-        return nullptr;
+        return {};
     const auto chunk = packet.peekDataAsBytes(Chunk::PF_ALLOW_NULLPTR);
     if (!chunk || !chunk->isComplete() || !chunk->isProperlyRepresented())
-        return nullptr;
+        return {};
     const auto& bytes = chunk->getBytes();
     const auto linkId = bytes[0];
     if (!supports(linkId, bytes[1]))
-        return nullptr;
+        return {};
     const auto& mode = physicallayer::getVdesPhyMode(linkId);
     if (bytes.size() != static_cast<size_t>(1 + mode.informationBytes) || crc32_mpeg2(bytes.data() + 1, bytes.size() - 1) != 0)
-        return nullptr;
+        return {};
     MemoryInputStream stream(bytes, B(bytes.size() - crcBytes), B(1));
-    const VdeTerMessageSerializer messages;
-    const VdeTerResourceMessageSerializer resources;
-    const FieldsChunkSerializer *serializer = &messages;
-    const std::type_info *type = nullptr;
-    switch (bytes[1]) {
-        case 0: type = &typeid(VdeTerMacControl); break;
-        case 4: type = &typeid(VdeTerResourceAllocation); serializer = &resources; break;
-        case 13: type = &typeid(VdeTerAcknowledgment); break;
-        case 20: type = &typeid(VdeTerTbbStart); break;
-        case 21:
-        case 22: type = &typeid(VdeTerTbbContinuation); break;
-        case 90: type = &typeid(VdeTerResourceRequest); serializer = &resources; break;
-        case 92:
-        case 93: type = &typeid(VdeTerShortData); break;
-        default: return nullptr;
+    std::vector<Ptr<const VdeTerMessage>> messages;
+    while (stream.getRemainingLength() > B(0)) {
+        const auto position = stream.getPosition();
+        const auto type = stream.readByte();
+        if (type == padding) {
+            if (!stream.readByteRepeatedly(padding, stream.getRemainingLength().get<B>()))
+                return {};
+            break;
+        }
+        if (!supports(linkId, type) || messages.size() == 2)
+            return {};
+        stream.seek(position);
+        const auto message = decodeMessage(stream, type);
+        if (!message || !message->isCorrect() || stream.getPosition() <= position)
+            return {};
+        messages.push_back(message);
     }
-    const auto message = staticPtrCast<VdeTerMessage>(serializer->deserialize(stream, *type));
-    if (!message->isCorrect() || !stream.readByteRepeatedly(padding, stream.getRemainingLength().get<B>()))
-        return nullptr;
-    return message;
+    return validOrder(messages) ? messages : std::vector<Ptr<const VdeTerMessage>>{};
 }
 
 } // namespace inet::vdes::ter

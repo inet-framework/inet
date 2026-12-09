@@ -1,0 +1,32 @@
+%description:
+Stop or crash a vessel after actual data RF and before its acknowledgment. Restart and verify an independent transfer.
+
+%includes:
+#include "VdeTerSessionTestSupport.h"
+
+%activity:
+EV << "VDE-TER session fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerSessionFixture
+ned-path = ../../fixture
+sim-time-limit = 140s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "lifecycle"
+*.probe.variant = ${case=0,1}
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship[0].mobility.initialX = 200m
+*.ship[1].mobility.initialX = -200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER session observations passed

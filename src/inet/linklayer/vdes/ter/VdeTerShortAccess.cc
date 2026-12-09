@@ -52,16 +52,18 @@ void VdeTerMac::applicationRequest(VdeServiceRequest *message)
     const auto id = message->getRequestId();
     const auto mode = message->getMode();
     const bool acknowledged = mode == VDE_SHORT_ACKNOWLEDGED;
-    const bool resource = mode == VDE_ALLOCATE_UPLINK;
+    const bool transfer = mode == VDE_ALLOCATED_SEGMENT;
+    const bool resource = transfer || mode == VDE_ALLOCATE_UPLINK;
     const auto destination = message->getDestinationId();
     const auto expiry = message->getExpiry();
     const auto duplicate = (unacknowledgedOnAir && unacknowledgedOnAir->id == id) ||
         (awaitingGrant && awaitingGrant->request.id == id) ||
+        (transmitSession && transmitSession->requestId == id) ||
         std::any_of(shortQueue.begin(), shortQueue.end(), [id](const ShortRequest& request) { return request.id == id; }) ||
         std::any_of(awaitingAck.begin(), awaitingAck.end(), [id](const auto& entry) { return entry.second.request.id == id; });
     if (role != Role::SHIP || duplicate || destination == stationId ||
         ((acknowledged || resource) ? destination == 0 : mode != VDE_SHORT_UNACKNOWLEDGED) ||
-        (resource && message->getPayloadArraySize() != 0) || expiry < SIMTIME_ZERO) {
+        (mode == VDE_ALLOCATE_UPLINK && message->getPayloadArraySize() != 0) || expiry < SIMTIME_ZERO) {
         indicate(VDE_SEND, VDE_INVALID_DATA, socket, id);
         return;
     }
@@ -71,12 +73,14 @@ void VdeTerMac::applicationRequest(VdeServiceRequest *message)
     }
     const auto header = acknowledged ? VdeTerMessageSerializer::ACKNOWLEDGED_SHORT_HEADER_BYTES :
         VdeTerMessageSerializer::SHORT_DATA_HEADER_BYTES;
-    const auto capacity = physicallayer::getVdesPhyMode(shortLinkId).informationBytes - 4 - header;
+    const auto capacity = transfer ? VdeTerUnsignedSegment::MAX_PAYLOAD_BYTES :
+        physicallayer::getVdesPhyMode(shortLinkId).informationBytes - 4 - header;
     if (message->getPayloadArraySize() > static_cast<size_t>(capacity)) {
         indicate(VDE_SEND, VDE_FRAME_TOO_LONG, socket, id);
         return;
     }
-    ShortRequest request{id, socket, expiry, destination, acknowledged, {}, resource};
+    ShortRequest request{id, socket, expiry, destination, acknowledged, {}, resource, transfer};
+    request.payload.reserve(message->getPayloadArraySize());
     for (size_t i = 0; i < message->getPayloadArraySize(); i++)
         request.payload.push_back(message->getPayload(i));
     shortQueue.push_back(std::move(request));
@@ -113,9 +117,12 @@ void VdeTerMac::closeService(bool notify)
     awaitingAck.clear();
     awaitingGrant.reset();
     racAttempt.reset();
+    finishTransmitSession(VDE_INTERRUPTED, notify);
     socketId = -1;
-    if (notify)
+    if (notify) {
         scheduleShortAccess();
+        scheduleDataSession();
+    }
 }
 
 int64_t VdeTerMac::nextSlot() const
@@ -180,7 +187,8 @@ void VdeTerMac::completeRacAttempt(ShortRequest& request, int64_t next)
 bool VdeTerMac::canSearch(const ShortRequest& request) const
 {
     if (request.resource)
-        return !awaitingGrant && (!uplink || uplink->expiry <= VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame);
+        return !awaitingGrant && !transmitSession &&
+            (!uplink || uplink->expiry <= VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame);
     return !request.acknowledged || awaitingAck.count(request.destination) == 0;
 }
 
@@ -517,11 +525,18 @@ bool VdeTerMac::observesDataOccupancy(simtime_t start, simtime_t end) const
 
 bool VdeTerMac::protectsReply(simtime_t start, simtime_t end) const
 {
-    if (!isUp() || start >= end || (awaitingAck.empty() && !awaitingGrant))
+    if (!isUp() || start >= end)
         return false;
     const auto duration = physicallayer::getVdesPhyMode(shortLinkId).getDuration() + arrivalMargin;
     const auto lower = clock.slotAt(start - duration);
     const auto upper = clock.slotAt(end - SimTime::fromRaw(1));
+    if (transmitSession) {
+        for (const auto& item : transmitSession->frames) {
+            const auto reply = VdeTerSlot::toAbsoluteSlot(item.first, transmitSession->grant.tdmaChannel, 14);
+            if (!item.second.checked && reply >= lower && reply <= upper && clock.atSlot(reply) + duration > start)
+                return true;
+        }
+    }
     const auto protectedWindow = [&](const AckWait& pending) {
         for (auto slot = std::max(lower, pending.first); slot < std::min(upper + 1, pending.end); slot++)
             if (clock.atSlot(slot) + duration > start &&

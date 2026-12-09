@@ -13,6 +13,8 @@ extern INET_API const Protocol vdeTerProtocol;
 
 INET_API Ptr<BytesChunk> encodeVdeTerFrame(uint8_t linkId, const Ptr<const VdeTerMessage>& message);
 INET_API Ptr<const VdeTerMessage> decodeVdeTerFrame(const Packet& packet);
+INET_API Ptr<BytesChunk> encodeVdeTerFrames(uint8_t linkId, const std::vector<Ptr<const VdeTerMessage>>& messages);
+INET_API std::vector<Ptr<const VdeTerMessage>> decodeVdeTerFrames(const Packet& packet);
 
 } // namespace inet::vdes::ter
 

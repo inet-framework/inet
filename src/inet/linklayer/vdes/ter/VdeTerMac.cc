@@ -9,7 +9,9 @@
 #include "inet/common/lifecycle/ModuleOperations.h"
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
+#include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
@@ -68,6 +70,7 @@ VdeTerMac::~VdeTerMac()
     cancelAndDelete(transmission);
     cancelAndDelete(boardCheck);
     cancelAndDelete(shortAccess);
+    cancelAndDelete(dataSession);
 }
 
 void VdeTerMac::initialize(int stage)
@@ -107,6 +110,8 @@ void VdeTerMac::initialize(int stage)
         boardCheck->setSchedulingPriority(30);
         shortAccess = new cMessage("VDE-TER short access");
         shortAccess->setSchedulingPriority(30);
+        dataSession = new cMessage("VDE-TER data session");
+        dataSession->setSchedulingPriority(30);
     }
     else if (stage == INITSTAGE_LINK_LAYER && dataReceiver != nullptr) {
         auto medium = check_and_cast<cComponent *>(const_cast<physicallayer::IRadioMedium *>(dataReceiver->getMedium()));
@@ -178,6 +183,8 @@ void VdeTerMac::stop()
     macOverride.reset();
     observedDataSlots.clear();
     cancelEvent(shortAccess);
+    receiveSessions.clear();
+    cancelEvent(dataSession);
 }
 
 void VdeTerMac::handleMessageWhenUp(cMessage *message)
@@ -192,6 +199,10 @@ void VdeTerMac::handleMessageWhenUp(cMessage *message)
     }
     if (message == shortAccess) {
         processShortAccess();
+        return;
+    }
+    if (message == dataSession) {
+        processDataSession();
         return;
     }
     if (message->arrivedOn("appIn")) {
@@ -227,23 +238,43 @@ void VdeTerMac::transmitScripted(Packet *packet)
 void VdeTerMac::receiveFrame(Packet *packet)
 {
     const std::unique_ptr<Packet> owned(packet);
-    if (const auto message = decodeVdeTerFrame(*packet)) {
-        const auto band = packet->findTag<SignalBandInd>();
-        const auto mode = packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
-        if (band && validBand(mode, band->getCenterFrequency(), band->getBandwidth())) {
-            if (mode == 11 && role == Role::SHIP) {
-                const auto leg = band->getCenterFrequency() == getVdeTerBbscFrequency(VdeTerLeg::LOWER) ?
-                    VdeTerLeg::LOWER : VdeTerLeg::UPPER;
-                const auto timing = packet->getTag<SignalTimeInd>();
-                processBulletin(*message, leg, clock.slotAt(timing->getStartTime()));
-            }
-            if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::LOWER))
-                processServiceFrame(message, *packet);
-            if (gate("decodedOut")->isConnected()) {
-                auto indication = new Packet(packet->getName(), message);
-                indication->copyTags(*packet);
-                send(indication, "decodedOut");
-            }
+    const auto messages = decodeVdeTerFrames(*packet);
+    if (messages.empty())
+        return;
+    const auto band = packet->findTag<SignalBandInd>();
+    const auto mode = packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
+    if (!band || !validBand(mode, band->getCenterFrequency(), band->getBandwidth()))
+        return;
+    const auto& first = messages.front();
+    if (mode == 11 && role == Role::SHIP) {
+        const auto leg = band->getCenterFrequency() == getVdeTerBbscFrequency(VdeTerLeg::LOWER) ?
+            VdeTerLeg::LOWER : VdeTerLeg::UPPER;
+        const auto timing = packet->getTag<SignalTimeInd>();
+        processBulletin(*first, leg, clock.slotAt(timing->getStartTime()));
+    }
+    if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::LOWER)) {
+        const auto timing = packet->getTag<SignalTimeInd>();
+        const auto slot = clock.slotAt(timing->getStartTime());
+        const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+        if (role == Role::SHIP && opportunity.function == VdeTerSlotFunction::DSCH) {
+            const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(first);
+            const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
+            if (grant)
+                processAllocation(*grant, slot);
+            processSessionResponse(ack.get(), grant.get(), slot);
+        }
+        else if (role == Role::SHORE && opportunity.function == VdeTerSlotFunction::DC) {
+            if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(first))
+                processFragment(*fragment, slot);
+        }
+        else if (messages.size() == 1)
+            processServiceFrame(first, *packet);
+    }
+    if (gate("decodedOut")->isConnected()) {
+        for (const auto& message : messages) {
+            auto indication = new Packet(packet->getName(), message);
+            indication->copyTags(*packet);
+            send(indication, "decodedOut");
         }
     }
 }
@@ -329,8 +360,13 @@ void VdeTerMac::transmitBulletin()
 
 bool VdeTerMac::sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, Hz frequency, const char *name)
 {
+    return sendFrames({message}, linkId, frequency, name);
+}
+
+bool VdeTerMac::sendFrames(const std::vector<Ptr<const VdeTerMessage>>& messages, uint8_t linkId, Hz frequency, const char *name)
+{
     const auto& mode = physicallayer::getVdesPhyMode(linkId);
-    const auto wire = encodeVdeTerFrame(linkId, message);
+    const auto wire = encodeVdeTerFrames(linkId, messages);
     if (!coordinator->admit(VdesTransmissionCoordinator::Service::TER, simTime(), simTime() + mode.getDuration()))
         return false;
     auto packet = new Packet(name, wire);
@@ -408,6 +444,7 @@ void VdeTerMac::processBulletin(const VdeTerMessage& message, VdeTerLeg leg, int
     scheduleBoardCheck();
     updateMacOverride();
     scheduleShortAccess();
+    scheduleDataSession();
 }
 
 bool VdeTerMac::isApplicable(const Board& board) const
