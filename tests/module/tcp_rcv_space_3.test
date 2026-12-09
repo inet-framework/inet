@@ -43,7 +43,7 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tClose=-1s
 
 *.*_tcp.typename = "LinuxTcp"
-*.srv_app.statusRequestScript="1.5"
+*.srv_app.statusRequestScript="0.5,1.5"
 sim-time-limit = 3s
 
 %#--------------------------------------------------------------------------------------------------------------
@@ -58,6 +58,10 @@ sim-time-limit = 3s
 %contains: stdout
 []: Dynamic Right-Sizing: 28960 bytes read in one receive RTT
 []: Window auto-tuning: the receive buffer grows to 241300
+%# Before the transfer (the STATUS at 0.5 s), the buffer of the server is the default of Linux, tcp_rmem[1]
+%# ("sysctl_tcp_rmem[1] = 131072", tcp.c:5375); then Dynamic Right-Sizing grows it.
+%contains-regex: stdout
+\[\]: STATUS: skRcvbuf=131072\b
 %contains: stdout
 []: STATUS: skRcvbuf=8786678 sndbufLimited=0
 %#--------------------------------------------------------------------------------------------------------------
