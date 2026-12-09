@@ -1,5 +1,5 @@
 %description:
-Check the actual RF interval and decoded reception of Link ID 1.
+Check actual RF intervals and decoded capacity for the single-slot and multi-slot ASM modes.
 
 %includes:
 #include "AsmPhyTestSupport.h"
@@ -74,7 +74,7 @@ network AsmPhyTest
 
 [General]
 network = AsmPhyTest
-sim-time-limit = 0.3s
+sim-time-limit = 0.6s
 cmdenv-event-banners = false
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m

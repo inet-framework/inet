@@ -12,6 +12,8 @@ simple AsmTrafficApp extends SimpleModule like IApp
         int applicationId = default(0);
         int priority = default(0);
         bool requireDesignatedAccess = default(false);
+        bool scheduled = default(false);
+        bool coded = default(false);
         string applicationData = default("");
         @class(vdes::asm_::AsmTrafficApp);
     gates:

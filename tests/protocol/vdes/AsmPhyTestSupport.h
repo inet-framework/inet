@@ -40,12 +40,29 @@ class AsmPhyProbe : public cSimpleModule, public cListener
     int stepIndex = 0;
     bool timing = false;
 
-    void submit(const char *name, int sender, int channel)
+    static constexpr int testedModes[] = {1, 2, 3, 6, 7};
+    static constexpr int capacity[] = {296, 768, 1280, 544, 928};
+    static constexpr int symbols[] = {248, 504, 760, 504, 760};
+    static constexpr int informationBytes[] = {48, 112, 176, 84, 132};
+
+    void submit(const char *name, int sender, int channel, int modeIndex = 0)
     {
-        auto msg = makeShared<AsmBroadcastMessage>();
-        msg->setSourceId(244001001 + sender);
-        msg->setApplicationId(0x0123);
-        auto packet = new Packet(name, encodeAsmFrame(msg));
+        Ptr<const Chunk> chunk;
+        if (modeIndex == 0) {
+            auto message = makeShared<AsmBroadcastMessage>();
+            message->setSourceId(244001001 + sender);
+            message->setApplicationId(0x0123);
+            chunk = encodeAsmFrame(message);
+        }
+        else {
+            auto message = makeShared<AsmMitdmaMessage>();
+            message->setSourceId(244001001 + sender);
+            message->setBlockCounter(1);
+            message->setApplicationBitsArraySize(capacity[modeIndex]);
+            chunk = encodeAsmMitdmaFrame(testedModes[modeIndex], message);
+        }
+        ASSERT(chunk->getChunkLength() == B(1 + informationBytes[modeIndex]));
+        auto packet = new Packet(name, chunk);
         packet->addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
         auto band = packet->addTag<SignalBandReq>();
         band->setCenterFrequency(Hz(channel == 0 ? 161950000 : 162000000));
@@ -78,11 +95,15 @@ class AsmPhyProbe : public cSimpleModule, public cListener
         if (message != step) {
             auto packet = check_and_cast<Packet *>(message);
             receptions.push_back({packet->getArrivalGate()->getIndex(), packet->getName(),
-                decodeAsmFrame(*packet) != nullptr, packet->hasBitError()});
+                decodeAsmFrame(*packet) != nullptr || decodeAsmMitdmaFrame(*packet) != nullptr, packet->hasBitError()});
             delete packet;
         }
-        else if (timing)
-            submit("timing", 0, 0);
+        else if (timing) {
+            const auto modeIndex = stepIndex++;
+            submit(("timing " + std::to_string(testedModes[modeIndex])).c_str(), 0, 0, modeIndex);
+            if (stepIndex < 5)
+                scheduleAt(simTime() + SimTime(100, SIMTIME_MS), step);
+        }
         else {
             switch (stepIndex++) {
                 case 0:
@@ -119,13 +140,14 @@ class AsmPhyProbe : public cSimpleModule, public cListener
     virtual void finish() override
     {
         if (timing) {
-            ASSERT(transmissions.size() == 1);
-            const auto& burst = transmissions.front();
-            ASSERT(burst.start == SimTime(80, SIMTIME_MS));
-            ASSERT(burst.end - burst.start == SimTime(248) / 9600);
-            ASSERT(burst.end < SimTime(4 * 60) / 2250);
-            ASSERT(burst.frequency == Hz(161950000) && burst.bandwidth == Hz(16000));
-            ASSERT(count(0, "timing", true) == 1);
+            ASSERT(transmissions.size() == 5);
+            for (size_t i = 0; i < transmissions.size(); i++) {
+                const auto& burst = transmissions[i];
+                ASSERT(burst.start == SimTime(80 + 100 * i, SIMTIME_MS));
+                ASSERT(burst.end - burst.start == SimTime(symbols[i]) / 9600);
+                ASSERT(burst.frequency == Hz(161950000) && burst.bandwidth == Hz(16000));
+                ASSERT(count(0, ("timing " + std::to_string(testedModes[i])).c_str(), true) == 1);
+            }
             auto oversized = makeShared<AsmBroadcastMessage>();
             oversized->setPayloadBitsArraySize(281);
             oversized->setChunkLength(b(56 + 16 + 281));

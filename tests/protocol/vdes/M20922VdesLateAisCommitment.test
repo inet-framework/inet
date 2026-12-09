@@ -12,10 +12,15 @@ EV << "Equipment probe compiled\n";
 [General]
 network = VdesEquipmentFixture
 ned-path = ../../fixture
-sim-time-limit = 2s
+sim-time-limit = ${longAsm=false,true} ? 75s : 2s
 cmdenv-event-banners = false
 seed-set = 0
-*.probe.scenario = "late"
+*.probe.scenario = ${longAsm} ? "lateMitdma" : "late"
+*.first.hasAsmApp = ${longAsm}
+*.first.asmApp.typename = "AsmTrafficApp"
+*.first.asmApp.scheduled = true
+*.first.asmApp.sendTime = 61s
+*.first.asmApp.applicationData = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ9876543210"
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m

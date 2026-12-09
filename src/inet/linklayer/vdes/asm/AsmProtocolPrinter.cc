@@ -20,6 +20,11 @@ void AsmProtocolPrinter::print(const Ptr<const Chunk>& chunk, const Protocol *, 
         context.typeColumn << "FATDMA management";
         context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
     }
+    else if (const auto message = decodeAsmMitdmaFrame(frame)) {
+        context.typeColumn << "Scheduled broadcast";
+        context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId())
+                           << ", block " << static_cast<unsigned>(message->getBlockId());
+    }
     else
         context.infoColumn << "Invalid ASM frame";
 }

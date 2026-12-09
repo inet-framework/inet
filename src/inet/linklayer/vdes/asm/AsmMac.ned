@@ -15,6 +15,7 @@ simple AsmMac extends SimpleModule
         bool asm2Enabled = default(true);
         bool shore = default(false);
         xml fixedSchedule = default(xml("<schedule/>"));
+        int periodicIntervalSlots = default(0);
         double transmitPower @unit(W) = default(12.5W);
         @class(vdes::asm_::AsmMac);
     gates:

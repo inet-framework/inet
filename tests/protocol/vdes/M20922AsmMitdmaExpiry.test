@@ -1,0 +1,30 @@
+%description:
+Lose a chain continuation, check the announced span and reuse the same session ID in the next UTC frame.
+
+%includes:
+#include "AsmMitdmaTestSupport.h"
+
+%activity:
+EV << "ASM MITDMA fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = AsmMitdmaFixture
+ned-path = ../../fixture
+sim-time-limit = 124s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "expiry"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = 0m
+*.station[1].mobility.initialX = 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+ASM MITDMA observations passed

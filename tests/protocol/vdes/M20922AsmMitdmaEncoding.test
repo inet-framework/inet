@@ -1,0 +1,67 @@
+%description:
+Compare independent Table 20 and Table 27 vectors with differential MITDMA reservations.
+
+%includes:
+#include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::vdes::asm_;
+
+static std::vector<uint8_t> octets(const std::string& hex)
+{
+    std::vector<uint8_t> bytes;
+    for (size_t i = 0; i < hex.size(); i += 2)
+        bytes.push_back(std::stoul(hex.substr(i, 2), nullptr, 16));
+    return bytes;
+}
+
+%activity:
+// At 100, starts 130, 180 and 254 have increments 30, 50 and 74.
+const auto first = octets("01108891a2b3c01845ab960000000000000000000000000000000000000000000000000000000000501eccb4acffec502e");
+const Packet entry("Independent MITDMA entry", makeShared<BytesChunk>(first));
+const auto decoded = decodeAsmMitdmaFrame(entry);
+ASSERT(decoded && decoded->getBlockCounter() == 5 && decoded->getBlockId() == 0);
+ASSERT(decoded->getApplicationBitsArraySize() == 24);
+ASSERT(decoded->getReservations(0).increment == 30 && decoded->getReservations(1).increment == 50);
+ASSERT(decoded->getReservations(2).increment == 74 && decoded->getReservations(2).slots == 3);
+ASSERT(encodeAsmMitdmaFrame(1, decoded)->getBytes() == first);
+
+// At 130, starts 180, 254 and 280 move into the three fields.
+auto continued = octets("07108891a2b3c00857");
+continued.resize(124, 0);
+const auto tail = octets("4132d2b1a4ae50bdd4");
+continued.insert(continued.end(), tail.begin(), tail.end());
+const Packet next("Independent MITDMA continuation", makeShared<BytesChunk>(continued));
+const auto second = decodeAsmMitdmaFrame(next);
+ASSERT(second && second->getBlockCounter() == 4 && second->getBlockId() == 1);
+ASSERT(second->getApplicationBitsArraySize() == 8);
+ASSERT(second->getReservations(0).increment == 50 && second->getReservations(1).increment == 74);
+ASSERT(second->getReservations(2).increment == 26 && second->getReservations(2).slots == 1);
+ASSERT(encodeAsmMitdmaFrame(7, second)->getBytes() == continued);
+
+auto fields = staticPtrCast<AsmMitdmaMessage>(decoded->dupShared());
+AsmMitdmaReservation minimum;
+minimum.increment = 20;
+minimum.slots = 1;
+fields->setReservations(0, minimum);
+AsmMitdmaReservation maximum;
+maximum.increment = 255;
+maximum.slots = 3;
+fields->setReservations(2, maximum);
+const Packet bounds("MITDMA bounds", encodeAsmMitdmaFrame(5, fields));
+const auto bounded = decodeAsmMitdmaFrame(bounds);
+ASSERT(bounded && bounded->getReservations(0).increment == 20 && bounded->getReservations(2).increment == 255);
+minimum.increment--;
+fields->setReservations(0, minimum);
+try {
+    encodeAsmMitdmaFrame(1, fields);
+    throw cRuntimeError("Accepted invalid 19-slot MITDMA increment");
+}
+catch (const cRuntimeError& error) {
+    ASSERT(std::string(error.what()).find("Invalid ASM scheduled broadcast") != std::string::npos);
+}
+EV << "ASM MITDMA framing vectors passed\n";
+
+%contains: stdout
+ASM MITDMA framing vectors passed

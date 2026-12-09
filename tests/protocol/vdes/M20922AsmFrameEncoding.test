@@ -47,6 +47,34 @@ bytes = octets("01228891a2b3c01545abac000000000000000000000000000000000000000000
 ASSERT(!decodeAsmFrame(Packet("Nonzero padding with a correct CRC", makeShared<BytesChunk>(bytes))));
 packet.setBitError(true);
 ASSERT(!decodeAsmFrame(packet));
+
+// Independent Table 7 capacities and Table 27 frames. The complete logical
+// block is the shared header, zero-filled application field, state and CRC.
+struct ModeVector {
+    uint8_t linkId;
+    int informationBytes;
+    int appBits;
+    const char *suffix;
+};
+const ModeVector modes[] = {
+    {2, 112, 768, "10000000001e40a92d"},
+    {3, 176, 1280, "1000000000e539e761"},
+    {6, 84, 544, "10000000007dd53f6a"},
+    {7, 132, 928, "1000000000cbf34975"},
+};
+for (const auto& mode : modes) {
+    auto expected = octets("00108891a2b3c01045ab");
+    expected[0] = mode.linkId;
+    expected.resize(1 + mode.informationBytes - 9, 0);
+    const auto tail = octets(mode.suffix);
+    expected.insert(expected.end(), tail.begin(), tail.end());
+    const Packet multiSlot("Independent multi-slot ASM frame", makeShared<BytesChunk>(expected));
+    const auto decoded = decodeAsmMitdmaFrame(multiSlot);
+    ASSERT(decoded && decoded->getApplicationBitsArraySize() == 16);
+    ASSERT(decoded->getSourceId() == 0x12345678);
+    ASSERT(getAsmMitdmaCapacity(mode.linkId) == mode.appBits);
+    ASSERT(encodeAsmMitdmaFrame(mode.linkId, decoded)->getBytes() == expected);
+}
 EV << "ASM framing vectors passed\n";
 
 %contains: stdout

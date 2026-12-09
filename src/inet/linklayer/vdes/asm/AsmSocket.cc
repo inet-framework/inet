@@ -28,13 +28,31 @@ uint64_t AsmSocket::broadcast(uint16_t applicationId, const std::vector<uint8_t>
     if (!isOpen())
         throw cRuntimeError("ASM broadcast needs a bound socket");
     auto request = new AsmServiceRequest("ASM broadcast");
+    request->setMessageId(messageId);
+    request->setEncapsulatedMessageId(encapsulatedMessageId);
+    request->setRequireDesignatedAccess(requireDesignatedAccess);
+    return submitBroadcast(request, applicationId, data, priority, expiry);
+}
+
+uint64_t AsmSocket::scheduledBroadcast(uint16_t applicationId, const std::vector<uint8_t>& data, uint8_t priority,
+    simtime_t expiry, bool coded, bool recurring)
+{
+    if (!isOpen())
+        throw cRuntimeError("ASM broadcast needs a bound socket");
+    auto request = new AsmServiceRequest("ASM scheduled broadcast");
+    request->setMessageId(1);
+    request->setCoded(coded);
+    request->setRecurring(recurring);
+    return submitBroadcast(request, applicationId, data, priority, expiry);
+}
+
+uint64_t AsmSocket::submitBroadcast(AsmServiceRequest *request, uint16_t applicationId,
+    const std::vector<uint8_t>& data, uint8_t priority, simtime_t expiry)
+{
     const auto requestId = ++nextRequestId;
     request->setOperation(ASM_BROADCAST);
     request->setRequestId(requestId);
     request->setApplicationId(applicationId);
-    request->setMessageId(messageId);
-    request->setEncapsulatedMessageId(encapsulatedMessageId);
-    request->setRequireDesignatedAccess(requireDesignatedAccess);
     request->setPriority(priority);
     request->setExpiry(expiry);
     request->setApplicationDataArraySize(data.size());

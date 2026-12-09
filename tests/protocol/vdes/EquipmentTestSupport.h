@@ -44,6 +44,8 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
     int aisDenials = 0;
     int aisAdmissions = 0;
     simtime_t deniedAt;
+    simtime_t lateStart;
+    simtime_t recoveryStart;
 
     void submitAis(ais::AisMac *mac, bool announce = false)
     {
@@ -110,7 +112,8 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
         coordinator->subscribe("latePriorityConflict", this);
         parent->getSubmodule("first")->subscribe("coSiteDrop", this);
         step = new cMessage("equipment fixture");
-        scheduleAt(SimTime(1.6), step);
+        if (scenario != "lateMitdma")
+            scheduleAt(SimTime(1.6), step);
     }
 
     virtual void handleMessage(cMessage *) override
@@ -180,10 +183,16 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             else
                 ASSERT(coordinator->admit(VdesTransmissionCoordinator::Service::ASM, simTime(), simTime() + SimTime(0.005)));
         }
+        else if (scenario == "lateMitdma") {
+            submitAis(firstMac);
+            if (index == 0)
+                scheduleAt(recoveryStart, step);
+        }
     }
 
     virtual void receiveSignal(cComponent *, simsignal_t signal, cObject *value, cObject *) override
     {
+        Enter_Method_Silent();
         if (signal == IRadioMedium::signalAddedSignal) {
             const auto tx = check_and_cast<const ITransmission *>(value);
             const auto radio = medium->getRadio(tx->getTransmitterRadioId());
@@ -191,6 +200,16 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             const auto packet = tx->getPacket();
             bursts.push_back({node == nullptr ? "" : node->getName(), packet->getName(),
                 tx->getStartTime(), tx->getEndTime()});
+            if (scenario == "lateMitdma" && node && strcmp(node->getName(), "first") == 0 &&
+                strcmp(packet->getName(), "ASM Message 1") == 0 && lateStart == SIMTIME_ZERO &&
+                tx->getEndTime() - tx->getStartTime() > SimTime(50, SIMTIME_MS)) {
+                const VdesSlotClock clock;
+                const auto slot = clock.slotAt(tx->getStartTime());
+                lateStart = clock.atSlot(slot + 1);
+                recoveryStart = clock.atSlot(clock.slotAt(tx->getEndTime()) + 1);
+                ASSERT(lateStart < tx->getEndTime());
+                scheduleAt(lateStart, step);
+            }
         }
         else {
             const auto conflict = check_and_cast<const VdesTransmissionCoordinator::Conflict *>(value);
@@ -211,6 +230,11 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             ASSERT(hasBurst("first", SimTime(1.6), SimTime(1.601)) && lateConflicts == 0);
         else if (scenario == "late")
             ASSERT(!hasBurst("first", SimTime(1.6), SimTime(1.66)) && lateConflicts == 1);
+        else if (scenario == "lateMitdma") {
+            ASSERT(lateStart > SimTime(60) && lateConflicts == 1);
+            ASSERT(!hasBurst("first", lateStart, recoveryStart));
+            ASSERT(hasBurst("first", recoveryStart, recoveryStart + SimTime::fromRaw(1)));
+        }
         else if (scenario == "cosite")
             ASSERT(coSiteDrops == 1 && hasBurst("first", SimTime(1.6), SimTime(1.601)));
         else if (scenario == "noise")
