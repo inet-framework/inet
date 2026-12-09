@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "inet/applications/base/ApplicationBase.h"
+#include "inet/linklayer/vdes/sat/VdeSatFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 #include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 
@@ -19,6 +20,8 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
         if (stage == INITSTAGE_LOCAL) {
             socket.setOutputGate(gate("socketOut"));
             socket.setCallback(this);
+            if (par("satellite").boolValue())
+                socket.setServiceProtocol(sat::vdeSatProtocol);
             sendTimer = new cMessage("Send VDE data");
         }
     }
@@ -46,8 +49,12 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
                 for (size_t i = 0; i < payload.size(); i++)
                     payload[i] = text[i % text.size()];
         }
-        const auto request = par("allocated").boolValue() ?
-            socket.sendSegment(destination, payload, par("expiry")) : socket.sendShortData(destination, payload, mode, par("expiry"));
+        const auto source = par("sourceId").intValue();
+        if (source < 0 || static_cast<uint64_t>(source) > UINT32_MAX)
+            throw cRuntimeError("VDE sourceId must fit the 32-bit wire identifier");
+        const auto request = par("paging").boolValue() ? socket.page(destination, par("expiry")) :
+            par("allocated").boolValue() ? socket.sendSegment(destination, payload, par("expiry")) :
+            socket.sendShortData(destination, payload, mode, par("expiry"), source);
         EV_INFO << "Submitted VDE request " << request << " to " << destination << ", " << payload.size() << " bytes" << endl;
     }
 
@@ -84,6 +91,11 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
     virtual void segmentReceived(const VdeTerSegmentData& data) override
     {
         EV_INFO << "Received VDE segment from " << data.getSourceId() << ", " << data.getPayloadArraySize() << " bytes" << endl;
+    }
+
+    virtual void satelliteShortDataReceived(const sat::VdeSatShortDelivery& data) override
+    {
+        EV_INFO << "Received VDE-SAT short data from " << data.getSourceId() << ", " << data.getPayloadArraySize() << " bytes" << endl;
     }
 
   public:

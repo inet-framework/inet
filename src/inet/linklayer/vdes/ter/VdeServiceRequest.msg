@@ -17,6 +17,7 @@ enum VdeDeliveryMode
     VDE_SHORT_ACKNOWLEDGED = 1;
     VDE_ALLOCATE_UPLINK = 2;
     VDE_ALLOCATED_SEGMENT = 3;
+    VDE_SATELLITE_PAGE = 4;
 }
 
 enum VdeServiceResult
@@ -39,6 +40,7 @@ class VdeServiceRequest extends Request
     VdeDeliveryMode mode = VDE_SHORT_UNACKNOWLEDGED;
     uint64_t requestId;
     uint32_t destinationId;
+    uint32_t sourceId;
     uint8_t payload[];
     simtime_t expiry;
 }

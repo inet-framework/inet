@@ -2,11 +2,14 @@
 
 package inet.physicallayer.wireless.vdes;
 
+import inet.physicallayer.wireless.common.contract.packetlevel.IRadio;
+
 module VdeSatRadioPort
 {
     parameters:
         bool satellite;
         bool listen = default(true);
+        string receiverRadioType = default("VdesRadio");
         string mobilityModule;
         string radioMediumModule;
         double sensitivity @unit(dBm) = default(-109dBm);
@@ -23,8 +26,10 @@ module VdeSatRadioPort
             receiver.analogModel.defaultCenterFrequency = parent.satellite ? 161.9125MHz : 157.3125MHz;
             receiver.analogModel.defaultBandwidth = 50kHz;
         }
-        receiver: VdesRadio {
+        receiver: <receiverRadioType> like IRadio {
             initialRadioMode = parent.listen ? "receiver" : "sleep";
+            transmitter.typename = "VdesTransmitter";
+            receiver.typename = "VdesReceiver";
             receiver.analogModel.defaultCenterFrequency = parent.satellite ? 157.3125MHz : 161.9125MHz;
             receiver.analogModel.defaultBandwidth = 50kHz;
         }

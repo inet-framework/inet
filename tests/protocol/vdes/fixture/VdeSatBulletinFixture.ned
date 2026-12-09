@@ -8,11 +8,13 @@ simple VdeSatBulletinProbe
 {
     parameters:
         string scenario;
+        int variant = default(0);
         bool disrupt = default(false);
         @class(::inet::vdes::test::VdeSatBulletinProbe);
     gates:
         output uplink;
         output downlink;
+        output interfering;
 }
 
 network VdeSatBulletinFixture
@@ -34,6 +36,7 @@ network VdeSatBulletinFixture
             mmsi = 244001001;
             utcEpochSeconds = 946684800;
             enableSat = true;
+            aisProfile = default("scripted");
             enableTer = parent.terrestrial;
             hasTerApp = parent.terrestrial;
             terApp.typename = "VdeTrafficApp";
@@ -47,8 +50,15 @@ network VdeSatBulletinFixture
             radioMediumModule = "^.^.radioMedium";
             mobilityModule = "^.^.^.vessel.mobility";
         }
+        downlink: VdeSatRadioPort {
+            satellite = true;
+            listen = false;
+            radioMediumModule = "^.^.radioMedium";
+            mobilityModule = "^.^.^.satellite.mobility";
+        }
         probe: VdeSatBulletinProbe;
     connections allowunconnected:
         probe.uplink --> uplink.transmitIn;
         probe.downlink --> satellite.satIn;
+        probe.interfering --> downlink.transmitIn;
 }

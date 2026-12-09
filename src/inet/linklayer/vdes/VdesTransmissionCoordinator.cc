@@ -42,7 +42,9 @@ bool VdesTransmissionCoordinator::canAccess(Service service, simtime_t start, si
     if (service != Service::AIS && terMac != nullptr &&
         (terMac->protectsBbsc(start, end) || terMac->protectsReply(start, end)))
         return false;
-    if ((service == Service::ASM || service == Service::TER) && satMac != nullptr && satMac->protectsBulletin(start, end))
+    if (service != Service::AIS && satMac != nullptr && satMac->protectsBulletin(start, end))
+        return false;
+    if (service == Service::SAT && terMac != nullptr && terMac->hasEquipmentCommitment(start, end))
         return false;
     if (service > Service::ASM && asmMac != nullptr && asmMac->hasEquipmentCommitment(start, end))
         return false;

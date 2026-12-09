@@ -28,8 +28,9 @@ module VdesVessel
         bool enableTer = default(false);
         bool enableSat = default(false);
         bool hasTerApp = default(false);
+        bool hasSatApp = default(false);
         bool enableTracker = default(false);
-        string aisProfile @enum("classA","shore") = default("classA");
+        string aisProfile @enum("scripted","classA","shore") = default("classA");
         string aisReceptionModel @enum("threshold","gmsk") = default("threshold");
         string radioMediumModule = default("^.^.^.radioMedium");
         string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
@@ -42,6 +43,7 @@ module VdesVessel
             asmMacModule = default("^.asmMac");
             terMacModule = parent.enableTer ? "^.terMac" : "";
             satMacModule = parent.enableSat ? "^.satMac" : "";
+            historyRetention = default(parent.enableSat ? 2400ms : 134ms);
         }
         reporting: AisReporting {
             mobilityModule = "^.mobility";
@@ -53,6 +55,7 @@ module VdesVessel
         aisApp: <default("")> like IApp if hasAisApp;
         asmApp: <default("")> like IApp if hasAsmApp;
         terApp: <default("")> like IApp if enableTer && hasTerApp;
+        satApp: <default("")> like IApp if enableSat && hasSatApp;
         aisMac: AisMac {
             profile = parent.aisProfile;
             utcEpoch = parent.utcEpochSeconds * 1s;
@@ -84,12 +87,17 @@ module VdesVessel
         }
         satMac: VdeSatMac if enableSat {
             utcEpochSeconds = parent.utcEpochSeconds;
+            stationId = parent.mmsi;
             radioPortModule = "^.satRadio";
+            transmissionCoordinatorModule = "^.coordinator";
         }
         satRadio: VdeSatRadioPort if enableSat {
             satellite = false;
             mobilityModule = "^.^.^.mobility";
             radioMediumModule = parent.radioMediumModule;
+            receiverRadioType = "VdesCoSiteRadio";
+            receiver.transmissionCoordinatorModule = "^.^.coordinator";
+            receiver.vdesService = 3;
         }
         asmRadio: AsmRadioPort {
             mobilityModule = "^.^.^.mobility";
@@ -110,6 +118,8 @@ module VdesVessel
         asmMac.appOut --> asmApp.socketIn if hasAsmApp;
         terApp.socketOut --> terMac.appIn if enableTer && hasTerApp;
         terMac.appOut --> terApp.socketIn if enableTer && hasTerApp;
+        satApp.socketOut --> satMac.appIn if enableSat && hasSatApp;
+        satMac.appOut --> satApp.socketIn if enableSat && hasSatApp;
         aisMac.radioOut --> radio.transmitIn;
         aisMac.reportOut --> reporting.receiveIn;
         asmMac.transmitOut --> asmRadio.transmitIn;

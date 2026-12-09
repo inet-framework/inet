@@ -1,0 +1,29 @@
+%description:
+Exercise version on the production satellite VDES transmit and receive paths.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 256s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "version"
+*.probe.variant = ${case=0}
+*.vessel.hasSatApp = true
+*.vessel.satApp.typename = "VdeSatSocketProbe"
+*.satellite.hasSatApp = true
+*.satellite.satApp.typename = "VdeSatSocketProbe"
+*.satellite.satMac.bulletins = xml("<bulletins><board version='1' start='0' lifetime='10' advertiseAt='0'/><board version='2' start='150' lifetime='1' advertiseAt='100'/></bulletins>")
+*.satellite.satMac.accessControls = xml("<controls><control version='2' due='122' accessClass='255' selectionInterval='0' racLimit='1' fragmentRetries='3'/></controls>")
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite access passed

@@ -1,5 +1,5 @@
 %description:
-Exercise all nine local and peer AIS, ASM and TER pairs under both co-site isolation policies.
+Exercise all sixteen local and peer AIS, ASM, TER and SAT pairs under both co-site isolation policies.
 
 %includes:
 #include "EquipmentTestSupport.h"
@@ -12,24 +12,34 @@ EV << "Equipment probe compiled\n";
 [General]
 network = VdesEquipmentFixture
 ned-path = ../../fixture
-sim-time-limit = 1s
+sim-time-limit = ${local} == 3 ? 83s : 2s
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "cositeMatrix"
-*.probe.localService = ${local=0,1,2}
-*.probe.peerService = ${peer=0,1,2}
+*.probe.localService = ${local=0,1,2,3}
+*.probe.peerService = ${peer=0,1,2,3}
 *.probe.ideal = ${ideal=false,true}
-*.first.utcEpochSeconds = 946684800
+*.first.utcEpochSeconds = ${peer} == 3 && ${local} != 3 ? 946684812 : 946684800
 *.peer.utcEpochSeconds = 946684800
-*.first.aisProfile = ${local} == 2 ? "shore" : "classA"
-*.first.enableTer = true
+*.first.aisProfile = ${local} == 2 ? "shore" : ${local} == 3 ? "scripted" : "classA"
+*.first.enableTer = ${local} != 3 || ${peer} == 2
+*.first.enableSat = ${local} == 3 || ${peer} == 3
+*.first.hasSatApp = ${local} == 3
+*.first.satApp.typename = "VdeTrafficApp"
+*.first.satApp.satellite = true
+*.first.satApp.sendTime = 64s
+*.first.satApp.destinationId = 1
+*.first.satApp.payload = "S"
+*.satellitePresent = ${local} == 3
+*.satellite.satMac.accessControls = xml("<controls><control version='1' due='62' accessClass='0' selectionInterval='0' racLimit='3' fragmentRetries='3'/></controls>")
+*.radioMedium.mediumLimitCache.maxTransmissionDuration = 392ms
 *.first.coordinator.idealCrossServiceIsolation = ${ideal}
 *.first.hasAsmApp = ${local} == 1
 *.first.asmApp.typename = "AsmTrafficApp"
 *.first.asmApp.sendTime = 0.1s
 *.first.asmApp.applicationData = "local ASM"
 *.first.asmApp.requireDesignatedAccess = true
-*.first.asmMac.fixedSchedule = xml("<schedule><block channel='1' slot='20'/></schedule>")
+*.first.asmMac.fixedSchedule = ${peer} == 3 ? xml("<schedule><block channel='1' slot='470'/></schedule>") : xml("<schedule><block channel='1' slot='20'/></schedule>")
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m

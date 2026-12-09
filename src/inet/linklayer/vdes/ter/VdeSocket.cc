@@ -3,6 +3,7 @@
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 
 #include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/vdes/sat/VdeSatMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 
@@ -10,7 +11,7 @@ namespace inet::vdes::ter {
 
 void VdeSocket::submit(VdeServiceRequest *request)
 {
-    request->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+    request->addTag<PacketProtocolTag>()->setProtocol(serviceProtocol ? serviceProtocol : &vdeTerProtocol);
     sendOut(request);
 }
 
@@ -24,12 +25,12 @@ void VdeSocket::bind()
 }
 
 uint64_t VdeSocket::sendShortData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode,
-    simtime_t expiry)
+    simtime_t expiry, uint32_t source)
 {
-    return sendData(destination, payload, mode, expiry);
+    return sendData(destination, payload, mode, expiry, source);
 }
 
-uint64_t VdeSocket::sendData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode, simtime_t expiry)
+uint64_t VdeSocket::sendData(uint32_t destination, const std::vector<uint8_t>& payload, VdeDeliveryMode mode, simtime_t expiry, uint32_t source)
 {
     if (state != BOUND)
         throw cRuntimeError("VDE data requires a bound socket");
@@ -39,6 +40,7 @@ uint64_t VdeSocket::sendData(uint32_t destination, const std::vector<uint8_t>& p
     request->setRequestId(id);
     request->setMode(mode);
     request->setDestinationId(destination);
+    request->setSourceId(source);
     request->setExpiry(expiry);
     request->setPayloadArraySize(payload.size());
     for (size_t i = 0; i < payload.size(); i++)
@@ -55,6 +57,11 @@ void VdeSocket::send(Packet *)
 uint64_t VdeSocket::requestUplink(uint32_t controller, simtime_t expiry)
 {
     return sendData(controller, {}, VDE_ALLOCATE_UPLINK, expiry);
+}
+
+uint64_t VdeSocket::page(uint32_t ship, simtime_t expiry)
+{
+    return sendData(ship, {}, VDE_SATELLITE_PAGE, expiry);
 }
 
 uint64_t VdeSocket::sendSegment(uint32_t controller, const std::vector<uint8_t>& payload, simtime_t expiry)
@@ -111,6 +118,8 @@ void VdeSocket::processMessage(cMessage *message)
         const auto chunk = packet->peekAtFront();
         if (const auto segment = dynamicPtrCast<const VdeTerSegmentData>(chunk))
             callback->segmentReceived(*segment);
+        else if (const auto data = dynamicPtrCast<const sat::VdeSatShortDelivery>(chunk))
+            callback->satelliteShortDataReceived(*data);
         else
             callback->shortDataReceived(*packet->peekAtFront<VdeTerShortData>());
     }

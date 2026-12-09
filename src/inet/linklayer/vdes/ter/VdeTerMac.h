@@ -303,6 +303,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     const Board *getActiveBoard() const;
     bool permitsMobileTransmission() const;
     bool observesDataOccupancy(simtime_t start, simtime_t end) const;
+    bool hasEquipmentCommitment(simtime_t start, simtime_t end) const;
     const VdeTerAssignment *getUplinkAssignment(int64_t slot) const;
     bool observesUplinkAssignment(int logicalChannel, int64_t frame) const;
     bool permitsAssignedData(int64_t slot) const;

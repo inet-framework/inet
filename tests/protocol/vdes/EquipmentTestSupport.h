@@ -9,11 +9,13 @@
 #include "inet/linklayer/vdes/VdesSlotClock.h"
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
+#include "inet/linklayer/vdes/sat/VdeSatFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IBackgroundNoise.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/vdes/VdesModeReq_m.h"
 
 namespace inet::vdes::test {
 
@@ -82,7 +84,7 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             submitAis(peerMac);
         else if (peerService == 1)
             submitExternalAsm();
-        else {
+        else if (peerService == 2) {
             const auto body = makeShared<ter::VdeTerTbbStart>();
             body->setSourceId(244001003);
             body->setPayloadArraySize(1);
@@ -92,6 +94,21 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             auto band = packet->addTag<SignalBandReq>();
             band->setCenterFrequency(Hz(157200000));
             band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            send(packet, "externalAsmOut");
+        }
+        else {
+            const auto body = makeShared<sat::VdeSatShortDownlink>();
+            body->setSourceId(244001003);
+            body->setShipId(244001001);
+            body->setPayloadArraySize(1);
+            body->setChunkLength(B(13));
+            auto packet = new Packet("Scripted external SAT", sat::encodeVdeSatFrame(32, body));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&sat::vdeSatProtocol);
+            packet->addTag<VdesModeReq>()->setLinkId(32);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(161912500));
+            band->setBandwidth(Hz(50000));
             packet->addTag<SignalPowerReq>()->setPower(W(12.5));
             send(packet, "externalAsmOut");
         }
@@ -142,8 +159,10 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             localService = par("localService");
             peerService = par("peerService");
             ideal = par("ideal");
-            localStart = VdesSlotClock().atSlot(localService == 1 ? 20 : 12);
-            scheduleAt(localStart + SimTime(localService == 0 ? 0 : 1, SIMTIME_MS), step);
+            if (localService != 3) {
+                localStart = VdesSlotClock().atSlot(localService == 1 ? 20 : 12);
+                scheduleAt(localStart + SimTime(localService == 0 ? 0 : 1, SIMTIME_MS), step);
+            }
         }
         else if (scenario != "lateMitdma")
             scheduleAt(SimTime(1.6), step);
@@ -198,8 +217,9 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             }
             else {
                 submitWanted();
-                if (simTime() < localStart + SimTime(0.1))
-                    scheduleAt(localStart + SimTime(0.1), step);
+                const auto recovery = localStart + SimTime(localService == 3 || peerService == 3 ? 0.5 : 0.1);
+                if (simTime() < recovery)
+                    scheduleAt(recovery, step);
             }
         }
         else if (scenario == "noise") {
@@ -244,6 +264,11 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             const auto packet = tx->getPacket();
             bursts.push_back({node == nullptr ? "" : node->getName(), packet->getName(),
                 tx->getStartTime(), tx->getEndTime()});
+            if (scenario == "cositeMatrix" && localService == 3 && localStart == SIMTIME_ZERO &&
+                node && strcmp(node->getName(), "first") == 0 && strcmp(packet->getName(), "VDE-SAT RAC") == 0) {
+                localStart = tx->getStartTime();
+                scheduleAt(localStart + SimTime(1, SIMTIME_MS), step);
+            }
             if (scenario == "lateMitdma" && node && strcmp(node->getName(), "first") == 0 &&
                 strcmp(packet->getName(), "ASM Message 1") == 0 && lateStart == SIMTIME_ZERO &&
                 tx->getEndTime() - tx->getStartTime() > SimTime(50, SIMTIME_MS)) {
@@ -282,7 +307,7 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
         else if (scenario == "cosite")
             ASSERT(coSiteDrops == 1 && hasBurst("first", SimTime(1.6), SimTime(1.601)));
         else if (scenario == "cositeMatrix") {
-            static const char *names[] = {"AIS VHF burst", "ASM broadcast", "VDE-TER bulletin"};
+            static const char *names[] = {"AIS VHF burst", "ASM broadcast", "VDE-TER bulletin", "VDE-SAT RAC"};
             const auto expected = ideal && localService != peerService ? 0 : 1;
             if (coSiteDrops != expected ||
                 !hasBurst("first", localStart, localStart + SimTime::fromRaw(1), names[localService]))

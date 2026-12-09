@@ -2,6 +2,7 @@ import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
 import inet.common.scenario.ScenarioManager;
 import inet.mobility.static.StationaryMobility;
 import inet.node.vdes.VdesVessel;
+import inet.node.vdes.VdesSatellite;
 import inet.physicallayer.wireless.vdes.VdesRadio;
 import inet.physicallayer.wireless.vdes.VdesRadioMedium;
 
@@ -19,6 +20,8 @@ simple EquipmentProbe
 
 network VdesEquipmentFixture
 {
+    parameters:
+        bool satellitePresent = default(false);
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;
@@ -30,6 +33,11 @@ network VdesEquipmentFixture
         }
         peer: VdesVessel {
             mmsi = 244001002;
+        }
+        satellite: VdesSatellite if satellitePresent {
+            mobility.initialX = 600000m;
+            mobility.initialY = 0m;
+            mobility.initialZ = 0m;
         }
         scriptedMobility: StationaryMobility {
             subjectModule = "";

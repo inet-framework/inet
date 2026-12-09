@@ -21,7 +21,12 @@ uint16_t satelliteCrc16(const std::vector<uint8_t>& bytes)
 
 bool supports(uint8_t linkId, uint8_t messageType)
 {
-    return (linkId == 20 && messageType == 23) || (linkId == 32 && ((messageType >= 1 && messageType <= 6) || messageType == 10));
+    if (linkId == 20)
+        return messageType == 21 || messageType == 23 || messageType == 33 || messageType == 36;
+    if (linkId == 32)
+        return (messageType >= 1 && messageType <= 6) || messageType == 10 || messageType == 11 ||
+            messageType == 14 || messageType == 16 || messageType == 34;
+    return false;
 }
 
 const std::type_info& getMessageType(uint8_t type)
@@ -34,7 +39,14 @@ const std::type_info& getMessageType(uint8_t type)
         case 5:
         case 6: return typeid(VdeSatSbbSignature);
         case 10: return typeid(VdeSatMacControl);
-        case 23: return typeid(VdeSatShortUplink);
+        case 11: return typeid(VdeSatPage);
+        case 14:
+        case 16: return typeid(VdeSatShortDownlink);
+        case 21: return typeid(VdeSatPageResponse);
+        case 23:
+        case 33: return typeid(VdeSatShortUplink);
+        case 34:
+        case 36: return typeid(VdeSatShortAck);
         default: throw cRuntimeError("Unsupported VDE-SAT wire type");
     }
 }

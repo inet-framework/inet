@@ -311,4 +311,19 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
     scheduleDataSession();
 }
 
+bool VdeTerMac::hasEquipmentCommitment(simtime_t start, simtime_t end) const
+{
+    const auto overlaps = [&](int64_t slot) { return clock.atSlot(slot) < end && start < clock.atSlot(slot + 1); };
+    if (!isUp())
+        return false;
+    if (racAttempt && racAttempt->selected >= 0 && overlaps(racAttempt->selected))
+        return true;
+    for (const auto& entry : transmitSessions)
+        for (const auto& row : entry.second.frames)
+            for (size_t i = row.second.next; i < row.second.positions.size(); i++)
+                if (overlaps(row.second.positions[i].slot))
+                    return true;
+    return false;
+}
+
 } // namespace inet::vdes::ter

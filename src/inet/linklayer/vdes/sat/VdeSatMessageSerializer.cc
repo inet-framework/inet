@@ -11,6 +11,10 @@ Register_Serializer(VdeSatShortUplink, VdeSatMessageSerializer);
 Register_Serializer(VdeSatSbbChannels, VdeSatMessageSerializer);
 Register_Serializer(VdeSatSbbSignature, VdeSatMessageSerializer);
 Register_Serializer(VdeSatMacControl, VdeSatMessageSerializer);
+Register_Serializer(VdeSatPage, VdeSatMessageSerializer);
+Register_Serializer(VdeSatPageResponse, VdeSatMessageSerializer);
+Register_Serializer(VdeSatShortDownlink, VdeSatMessageSerializer);
+Register_Serializer(VdeSatShortAck, VdeSatMessageSerializer);
 
 namespace {
 
@@ -55,9 +59,10 @@ void VdeSatMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
             stream.writeByte(board->getCertificate(i));
     }
     else if (const auto data = dynamicPtrCast<const VdeSatShortUplink>(chunk)) {
-        if (data->getMessageType() != 23 || data->getSourceId() == 0 || data->getChunkLength() != B(shortBytes))
+        if ((data->getMessageType() != 23 && data->getMessageType() != 33) ||
+            data->getSourceId() == 0 || data->getChunkLength() != B(shortBytes))
             throw cRuntimeError("Invalid VDE-SAT short uplink");
-        stream.writeByte(23);
+        stream.writeByte(data->getMessageType());
         stream.writeUint32Be(data->getSourceId());
         stream.writeUint32Be(data->getDestinationId());
         stream.writeByte(data->getData());
@@ -94,6 +99,48 @@ void VdeSatMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
         stream.writeUint16Be(settings->getVersion());
         stream.writeByte(settings->getAdditionalRacModes());
     }
+    else if (const auto page = dynamicPtrCast<const VdeSatPage>(chunk)) {
+        if (page->getMessageType() != 11 || page->getChunkLength() != B(35))
+            throw cRuntimeError("Invalid VDE-SAT page");
+        stream.writeByte(11);
+        stream.writeUint16Be(32);
+        for (size_t i = 0; i < page->getShipsArraySize(); i++)
+            stream.writeUint32Be(page->getShips(i));
+    }
+    else if (const auto response = dynamicPtrCast<const VdeSatPageResponse>(chunk)) {
+        if (response->getMessageType() != 21 || response->getShipId() == 0 || response->getChunkLength() != B(7))
+            throw cRuntimeError("Invalid VDE-SAT paging response");
+        stream.writeByte(21);
+        stream.writeUint32Be(response->getShipId());
+        stream.writeByte(response->getCapabilities());
+        stream.writeByte(response->getDownlinkCqi());
+    }
+    else if (const auto data = dynamicPtrCast<const VdeSatShortDownlink>(chunk)) {
+        const auto size = data->getPayloadArraySize();
+        if ((data->getMessageType() != 14 && data->getMessageType() != 16) || data->getShipId() == 0 ||
+            data->getSourceId() == 0 || size > 23 || data->getChunkLength() != B(size + 12))
+            throw cRuntimeError("Invalid VDE-SAT short downlink");
+        stream.writeByte(data->getMessageType());
+        stream.writeUint16Be(9 + size);
+        stream.writeByte(data->getSatelliteId());
+        stream.writeUint32Be(data->getSourceId());
+        stream.writeUint32Be(data->getShipId());
+        for (size_t i = 0; i < size; i++)
+            stream.writeByte(data->getPayload(i));
+    }
+    else if (const auto ack = dynamicPtrCast<const VdeSatShortAck>(chunk)) {
+        const auto type = ack->getMessageType();
+        if ((type != 34 && type != 36) || ack->getChunkLength() != B(type == 34 ? 34 : 7))
+            throw cRuntimeError("Invalid VDE-SAT short acknowledgment");
+        stream.writeByte(type);
+        if (type == 34)
+            stream.writeUint16Be(31);
+        stream.writeByte(ack->getSatelliteId());
+        for (int i = 0; i < (type == 34 ? 6 : 1); i++) {
+            stream.writeUint32Be(ack->getShips(i));
+            stream.writeByte(ack->getNack(i));
+        }
+    }
     else
         throw cRuntimeError("Unsupported VDE-SAT message");
 }
@@ -125,14 +172,15 @@ const Ptr<Chunk> VdeSatMessageSerializer::deserializeFields(MemoryInputStream& s
     }
     if (typeInfo == typeid(VdeSatShortUplink)) {
         auto data = makeShared<VdeSatShortUplink>();
-        if (stream.getRemainingLength() < B(shortBytes) || stream.readByte() != 23) {
+        if (stream.getRemainingLength() < B(shortBytes)) {
             data->markIncorrect();
             return data;
         }
+        data->setMessageType(stream.readByte());
         data->setSourceId(stream.readUint32Be());
         data->setDestinationId(stream.readUint32Be());
         data->setData(stream.readByte());
-        if (data->getSourceId() == 0)
+        if ((data->getMessageType() != 23 && data->getMessageType() != 33) || data->getSourceId() == 0)
             data->markIncorrect();
         return data;
     }
@@ -182,6 +230,75 @@ const Ptr<Chunk> VdeSatMessageSerializer::deserializeFields(MemoryInputStream& s
         if ((retry & 15) != 0 || !valid(*settings))
             settings->markIncorrect();
         return settings;
+    }
+    if (typeInfo == typeid(VdeSatPage)) {
+        auto page = makeShared<VdeSatPage>();
+        if (stream.getRemainingLength() != B(35) || stream.readByte() != 11 || stream.readUint16Be() != 32) {
+            page->markIncorrect();
+            return page;
+        }
+        for (size_t i = 0; i < page->getShipsArraySize(); i++)
+            page->setShips(i, stream.readUint32Be());
+        return page;
+    }
+    if (typeInfo == typeid(VdeSatPageResponse)) {
+        auto response = makeShared<VdeSatPageResponse>();
+        if (stream.getRemainingLength() < B(7) || stream.readByte() != 21) {
+            response->markIncorrect();
+            return response;
+        }
+        response->setShipId(stream.readUint32Be());
+        response->setCapabilities(stream.readByte());
+        response->setDownlinkCqi(stream.readByte());
+        if (response->getShipId() == 0)
+            response->markIncorrect();
+        return response;
+    }
+    if (typeInfo == typeid(VdeSatShortDownlink)) {
+        auto data = makeShared<VdeSatShortDownlink>();
+        if (stream.getRemainingLength() < B(12)) {
+            data->markIncorrect();
+            return data;
+        }
+        data->setMessageType(stream.readByte());
+        const auto length = stream.readUint16Be();
+        if ((data->getMessageType() != 14 && data->getMessageType() != 16) || length < 9 || length > 32 ||
+            B(length) > stream.getRemainingLength()) {
+            data->markIncorrect();
+            return data;
+        }
+        data->setSatelliteId(stream.readByte());
+        data->setSourceId(stream.readUint32Be());
+        data->setShipId(stream.readUint32Be());
+        data->setPayloadArraySize(length - 9);
+        for (size_t i = 0; i < data->getPayloadArraySize(); i++)
+            data->setPayload(i, stream.readByte());
+        data->setChunkLength(B(length + 3));
+        if (data->getShipId() == 0 || data->getSourceId() == 0)
+            data->markIncorrect();
+        return data;
+    }
+    if (typeInfo == typeid(VdeSatShortAck)) {
+        auto ack = makeShared<VdeSatShortAck>();
+        const auto type = stream.readByte();
+        const auto entries = type == 34 ? 6 : 1;
+        if ((type != 34 && type != 36) || stream.getRemainingLength() < B(type == 34 ? 33 : 6) ||
+            (type == 34 && stream.readUint16Be() != 31)) {
+            ack->markIncorrect();
+            return ack;
+        }
+        ack->setMessageType(type);
+        ack->setChunkLength(B(type == 34 ? 34 : 7));
+        ack->setSatelliteId(stream.readByte());
+        for (int i = 0; i < entries; i++) {
+            const auto ship = stream.readUint32Be();
+            const auto nack = stream.readByte();
+            ack->setShips(i, ship);
+            ack->setNack(i, nack != 0);
+            if (nack > 1 || (ship == 0 && nack != 0))
+                ack->markIncorrect();
+        }
+        return ack;
     }
     throw cRuntimeError("Unsupported VDE-SAT message");
 }

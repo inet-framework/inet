@@ -126,4 +126,38 @@ bool VdeSatSlotMap::fits(int64_t first, int slots, VdeSatSlotFunction function) 
     return opportunity.function == function && slots > 0 && first + slots <= opportunity.first + opportunity.length;
 }
 
+std::optional<VdeSatOpportunity> VdeSatSlotMap::inSubframe(VdeSatSlotFunction function, int64_t subframe) const
+{
+    const auto offset = (subframe % subframes + subframes) % subframes;
+    const auto minute = (subframe - offset) / subframes;
+    for (const auto& candidate : opportunities)
+        if (candidate.function == function && candidate.subframe == offset)
+            return at(minute * slotsPerMinute + candidate.first);
+    return std::nullopt;
+}
+
+std::vector<int64_t> VdeSatSlotMap::racStarts(int64_t first, int intervals) const
+{
+    constexpr int stride = 5;
+    const auto count = 1u + 3u * intervals;
+    std::vector<int64_t> starts;
+    auto block = next(Function::RAC, first);
+    if (!block)
+        return starts;
+    // At least one RAC block in the map must fit a complete mode-20 burst.
+    if (std::none_of(opportunities.begin(), opportunities.end(), [](const auto& opportunity) {
+            return opportunity.function == Function::RAC && opportunity.length >= stride;
+        }))
+        return starts;
+    while (starts.size() < count) {
+        const auto limit = block->first + block->length;
+        const auto offset = std::max(int64_t(0), first - block->first);
+        for (auto slot = block->first + ((offset + stride - 1) / stride) * stride;
+             slot + stride <= limit && starts.size() < count; slot += stride)
+            starts.push_back(slot);
+        block = next(Function::RAC, limit);
+    }
+    return starts;
+}
+
 } // namespace inet::vdes::sat

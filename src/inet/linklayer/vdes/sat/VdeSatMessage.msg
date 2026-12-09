@@ -62,3 +62,45 @@ class VdeSatMacControl extends VdeSatMessage
     uint16_t version;
     uint8_t additionalRacModes;
 }
+
+class VdeSatPage extends VdeSatMessage
+{
+    messageType = 11;
+    chunkLength = B(35);
+    uint32_t ships[8];
+}
+
+class VdeSatPageResponse extends VdeSatMessage
+{
+    messageType = 21;
+    chunkLength = B(7);
+    uint32_t shipId;
+    uint8_t capabilities = 0x20;
+    uint8_t downlinkCqi;
+}
+
+class VdeSatShortDownlink extends VdeSatMessage
+{
+    messageType = 16;
+    chunkLength = B(12);
+    uint8_t satelliteId;
+    uint32_t sourceId;
+    uint32_t shipId;
+    uint8_t payload[];
+}
+
+class VdeSatShortAck extends VdeSatMessage
+{
+    uint8_t satelliteId;
+    uint32_t ships[6];
+    bool nack[6];
+}
+
+// Local application indication. These fields are extracted from logical messages.
+class VdeSatShortDelivery extends FieldsChunk
+{
+    uint32_t sourceId;
+    uint32_t destinationId;
+    uint8_t satelliteId;
+    uint8_t payload[];
+}

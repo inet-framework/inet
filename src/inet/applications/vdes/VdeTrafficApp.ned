@@ -13,6 +13,9 @@ simple VdeTrafficApp extends SimpleModule like IApp
         int destinationId = default(0);
         bool acknowledgment = default(false);
         bool allocated = default(false);
+        bool paging = default(false);
+        bool satellite = default(false);
+        int sourceId = default(0);
         string payload = default("");
         int payloadBytes = default(-1);
         @class(vdes::ter::VdeTrafficApp);
