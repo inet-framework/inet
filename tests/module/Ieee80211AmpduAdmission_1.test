@@ -15,6 +15,7 @@ deadline or exactly to it. The former defers the batch without source changes, a
 latter permits it when its exchange fits.
 Case 18 receives a slower CTS that exhausts a tight zero-limit reservation.
 The first grant preserves both queued sources, and the next grant uses the observed timing and delivers them.
+It runs with zero and 1 us of one-way propagation and checks complete Block Ack reception against the retry's RTS reservation.
 Cases 19 and 21 complete the exchange with a conservative and an exact-fit reservation.
 Case 20 uses HT20 short GI to decline A-MPDU and send both MSDUs in one standalone A-MSDU.
 Cases 22 through 24 queue three 1300-byte MSDUs at short GI. A 3839-byte peer
@@ -27,7 +28,7 @@ The campaign uses HT20 MCS0 and MCS7, long GI, both bands, scalar reception, and
 At MCS0, case 3 proves that the selected spacing needs no extra delimiter.
 At MCS7, case 3 proves that extra delimiters cross the RTS threshold.
 
-%extraargs: -r 0..63
+%extraargs: -r 0..64
 
 %file: AmpduAdmission.cc
 #include <iostream>
@@ -817,7 +818,7 @@ record-scalar-results = false
 **.wlan[0].radio.separateReceptionParts = true
 *.radioMedium.backgroundNoise.power = -110dBm
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = ${scenario} == 16 ? 250ns : (${scenario} == 17 || ${scenario} == 21 ? 500ns : 0s)
+*.radioMedium.propagation.propagationTime = ${longPropagation=false,true} ? 1us : (${scenario} == 16 ? 250ns : (${scenario} == 17 || ${scenario} == 21 ? 500ns : 0s))
 **.mobility.initFromDisplayString = false
 **.mobility.initialX = 10m
 **.mobility.initialY = 10m
@@ -828,10 +829,10 @@ record-scalar-results = false
 **.mobility.constraintAreaMaxX = 100m
 **.mobility.constraintAreaMaxY = 100m
 **.mobility.constraintAreaMaxZ = 0m
-constraint = $scenario < 13 || ($mcs == 7 && ($scenario >= 18 ? $band5 : !$band5))
+constraint = ($scenario < 13 || ($mcs == 7 && ($scenario >= 18 ? $band5 : !$band5))) && (!$longPropagation || $scenario == 18)
 
 %contains: stdout
 Aggregate admission assertions passed:
 
 %contains: stdout
-Run statistics: total 64, successful 64
+Run statistics: total 65, successful 65

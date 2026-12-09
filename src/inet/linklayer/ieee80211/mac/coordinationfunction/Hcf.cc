@@ -2233,17 +2233,23 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
         auto prepared = qos->preparedData.get();
         auto txop = qos->txopProcedure;
         if (prepared && prepared->batch && prepared->rtsMode && txop->getLimit() == 0 &&
-            txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
-            !canAdmitPreparedData(context, *prepared, modeSet->getSifsTime(), false))
+            txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION)
         {
-            // The next grant still owns the same uncommitted sources. Include the observed
-            // CTS airtime and round-trip propagation in its opening RTS reservation.
-            auto observed = simTime() - rtsStep->getPpduEnd() - modeSet->getSifsTime();
+            auto sifs = modeSet->getSifsTime();
+            auto elapsed = simTime() - rtsStep->getPpduEnd() - sifs;
             auto peer = lastTransmittedHeader->getReceiverAddress();
-            auto previous = aggregateCtsTimings.find(peer);
-            if (previous == aggregateCtsTimings.end() || previous->second.modeSet != modeSet ||
-                previous->second.airtimeWithPropagation < observed)
-                aggregateCtsTimings.insert_or_assign(peer, AggregateCtsTiming{modeSet, observed});
+            auto& timing = aggregateCtsTimings.try_emplace(peer, AggregateCtsTiming{modeSet, SIMTIME_ZERO, SIMTIME_ZERO}).first->second;
+            if (timing.modeSet != modeSet)
+                timing = {modeSet, SIMTIME_ZERO, SIMTIME_ZERO};
+            auto indication = packet->findTag<Ieee80211ModeInd>();
+            auto ctsMode = indication ? indication->getMode() : nullptr;
+            auto ctsAirtime = ctsMode ? ctsMode->getDuration(LENGTH_CTS) :
+                elapsed - std::max(timing.roundTrip, getMultipleProtectionResponseRoundTripTimeBound(true));
+            // Both exchanges traverse the same path. Learn propagation before checking the live reservation.
+            if (ctsMode)
+                timing.roundTrip = std::max(timing.roundTrip, elapsed - ctsAirtime);
+            if (!canAdmitPreparedData(context, *prepared, sifs, false))
+                timing.airtime = std::max(timing.airtime, ctsAirtime);
         }
         if (opening && opening->packet.get() == rtsStep->getProtectedFrame()) {
             if (auto selected = commitBasicOpeningData(context, true))
@@ -2457,13 +2463,14 @@ Hcf::ExchangeTiming Hcf::computeProtectedExchangeTiming(simtime_t rtsDuration, s
     return {dataStartOffset + dataExchangeDuration, dataStartOffset + dataDuration};
 }
 
-simtime_t Hcf::getMultipleProtectionResponseRoundTripTimeBound() const
+simtime_t Hcf::getMultipleProtectionResponseRoundTripTimeBound(bool zeroLimitProtectedAggregate) const
 {
     // INET modeling simplification: use a configured bound on propagation to and from any peer.
     simtime_t roundTrip = par("multipleProtectionResponseRoundTripTimeBound");
     if (roundTrip < SIMTIME_ZERO)
         throw cRuntimeError("multipleProtectionResponseRoundTripTimeBound must be nonnegative");
-    return roundTrip;
+    // INET modeling simplification: allow a nonzero round trip by default when reusing the RTS reservation.
+    return zeroLimitProtectedAggregate && roundTrip == SIMTIME_ZERO ? SimTime(1, SIMTIME_US) : roundTrip;
 }
 
 simtime_t Hcf::computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration)
@@ -2500,10 +2507,16 @@ Hcf::ExchangeTiming Hcf::computePreparedDataTiming(const PreparedDataTransmissio
     bool multipleProtection = txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION;
     bool zeroLimitProtectedAggregate = txop->getLimit() == 0 && multipleProtection && prepared.batch && prepared.rtsMode;
     auto roundTrip = multipleProtection && (txop->getLimit() > 0 || zeroLimitProtectedAggregate) ?
-        getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
-    // INET modeling simplification: allow a nonzero round trip by default when reusing the RTS reservation.
-    if (zeroLimitProtectedAggregate && roundTrip == SIMTIME_ZERO)
-        roundTrip = SimTime(1, SIMTIME_US);
+        getMultipleProtectionResponseRoundTripTimeBound(zeroLimitProtectedAggregate) : SIMTIME_ZERO;
+    simtime_t observedCtsAirtime;
+    if (zeroLimitProtectedAggregate) {
+        auto peer = prepared.rtsPrediction->peekAtFront<Ieee80211RtsFrame>()->getReceiverAddress();
+        auto observed = aggregateCtsTimings.find(peer);
+        if (observed != aggregateCtsTimings.end() && observed->second.modeSet == modeSet) {
+            roundTrip = std::max(roundTrip, observed->second.roundTrip);
+            observedCtsAirtime = observed->second.airtime;
+        }
+    }
     auto dataDuration = prepared.dataMode->getDuration(prepared.batch ? prepared.envelope->getDataLength() : prepared.frame->getDataLength());
     auto dataCost = dataDuration + (prepared.ackMode ? sifs + prepared.ackMode->getDuration(prepared.batch ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_ACK) + roundTrip : SIMTIME_ZERO);
     if (!protect)
@@ -2514,11 +2527,7 @@ Hcf::ExchangeTiming Hcf::computePreparedDataTiming(const PreparedDataTransmissio
         // The peer selects its own CTS rate. Budget for its legal OFDM modes or a configured bound.
         auto bound = computeMultipleProtectionResponseAirtimeBound(modeSet, LENGTH_CTS,
             par("multipleProtectionResponseAirtimeBound").doubleValue(), true);
-        ctsDuration = std::max(ctsDuration, bound);
-        auto peer = prepared.rtsPrediction->peekAtFront<Ieee80211RtsFrame>()->getReceiverAddress();
-        auto observed = aggregateCtsTimings.find(peer);
-        if (observed != aggregateCtsTimings.end() && observed->second.modeSet == modeSet)
-            ctsDuration = std::max(ctsDuration, observed->second.airtimeWithPropagation - roundTrip);
+        ctsDuration = std::max({ctsDuration, bound, observedCtsAirtime});
     }
     return computeProtectedExchangeTiming(rtsDuration, ctsDuration, roundTrip, dataDuration, dataCost);
 }
