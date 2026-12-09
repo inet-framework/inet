@@ -1,0 +1,344 @@
+# Repair of the TCP tests after the black-box review
+
+Status: **proposal**, 2026-12-09. The decisions of section 8 that are marked "open" need the user.
+The plan follows `plan/done/tcp-test-review.md` (the review) and its report in
+`audit/tcp-test-review/` of inet-master (`report.md`, `groups.md`, `findings.md`, `verdicts.csv`).
+
+## 1. Problem and goal
+
+The review examined the 860 TCP tests (all except packetdrill) against their sources. Only 395
+tests guard the correct behavior. 465 tests have a finding: 49 WRONG (the test guards a defect),
+207 WEAK, 52 SELF-REPORT, 14 MISLABEL, 97 CONFLICT, 39 OVERSPEC and 7 UNCLEAR. Also, 349 module
+tests check `LegacyTcp`, which the user calls obsolete.
+
+Goal: each of the 860 tests guards the correct TCP behavior of `Tcp`. A test that then fails on
+the model shows a model defect; the plan lists it for a model repair and does not soften the test.
+
+Not a goal: new tests for behavior that has no test, and the removal of `LegacyTcp` from `src/`.
+
+## 2. Facts (origin/master `781649630e`, 2026-12-09)
+
+- The review used master `9222030454`. origin/master has one more commit, and that commit changes
+  no TCP test and no TCP model file. So the 465 findings apply to the current master.
+- The 65 groups of the report (`groups.md`) give the cause, the source line and the repair of
+  each non-OK test. A `shared` group has one repair point; a `pattern` group needs one repair in
+  each test.
+- Module tests (`tests/module/tcp*.test`, 385): 308 include `tests/module/lib/defaults.ini`, which
+  selects `LegacyTcp` (`defaults.ini:51`); 42 include `tests/module/lib/tcp-legacy.ini`, which
+  also selects it; one of them selects `Tcp` before the include. So 349 tests run `LegacyTcp`.
+  11 tests select `LinuxTcp`, and 24 select no type (the default of their network).
+- The parameter, RFC and app tests do not select `LegacyTcp`. 66 parameter files name it only in
+  the text of a value class ("off (false; LegacyTcp)").
+- The defaults of `LegacyTcp.ned:30-52` and of `Tcp.ned` differ in 20 parameters:
+
+  | Parameter | LegacyTcp | Tcp |
+  |---|---|---|
+  | `sackSupport`, `timestampSupport`, `windowScalingSupport` | false | true |
+  | `delayedAcksEnabled` | false (`defaults.ini` sets true) | true |
+  | `limitedTransmitEnabled` | false | true |
+  | `advertisedWindow`, `mss` | 14 * mss, 536 (`defaults.ini` sets 16384, 1024) | 65535, -1 (auto) |
+  | `initialWindow` | `"rfc2001"` | `"rfc3390"` |
+  | `tcpAlgorithmClass` | `"TcpReno"` (`defaults.ini` sets it too) | `"TcpNewReno"` |
+  | `cwndLimitedCongestionAvoidance` | false | true |
+  | `bytesInFlightRule` | `"linux"` | `"rfc"` |
+  | `hystartEnabled` (of `TcpCubic`) | true | false (`TcpCubic.ned:23`, `Tcp.ned:314`) |
+  | `initialRto` | 3 s | 1 s |
+  | `lossDetectionMode`, `rackMinRttWindow` | `"dupthresh"`, -1 s | `"rack"`, 300 s |
+  | `prrEnabled`, `tlpEnabled` | false | true |
+  | `pushLastBufferedSegment` | false | true |
+  | `tcpEcnMode` | `"off"` | `"passive"` |
+  | `pmtudEnabled` | false | true |
+
+- With the `Tcp` defaults, each segment carries a timestamp option and each SYN carries SACK and
+  window-scale options. So a full switch changes almost every pinned dump line of the 349 tests.
+- The tester dump prints `MaxSegSize`, `WinScale` and `SackPermitted` without values
+  (`tests/module/lib/PacketDump.cc:606-612`), and no sequence number for a pure ACK or a bare RST.
+- `TcpTestClient` sends only `ByteCountChunk` payloads (`tests/module/lib/TcpTestClient.cc:453,
+  468, 474`), so a test cannot see the order or the content of the delivered bytes.
+- The module suite runs in debug mode only (`.github/workflows/module-tests.yml`): release builds
+  drop the `EV` lines that `%contains` expects.
+- Project rules that apply:
+  - A failing test is a finding: do not revert, skip or soften it.
+  - `%# expected-result: FAIL` is allowed only for an unimplemented feature, or for a defect whose
+    repair a documented limitation blocks (`doc/project/guide/derive-tests-from-a-standard.md`,
+    step 7). Any other failure stays a plain FAIL.
+  - The required checks of master must be green for a landing.
+  - A change to the model is a task that the user orders.
+- The review tools in `/var/tmp/claude-tcp-test-review/tools/` (primer, adjudicator, packet and
+  check scripts) can examine a changed test again. They cost about 9 k Opus tokens for each test
+  (measured in the review: 80 to 250 k tokens for a run of 10 to 25 tests).
+
+## 3. Design
+
+### 3.1 Rules of the repair
+
+1. **The source gives the expected value.** The order of the sources is the user's decision of
+   2026-12-09:
+   - D2-B: a default follows the current RFC. Where the RFC gives no answer or two RFCs disagree,
+     the source that is more generally accepted (D3) decides. Linux decides under D4.
+   - D2-A: an opt-in value may break an RFC rule if its NED comment names the rule. The test then
+     checks the NED claim.
+   - D3: for an algorithm without an RFC (Vegas), its paper; RFC 5681 for what the paper does not
+     give.
+   - D4: follow Linux if the model change is small; else document the INET difference in the NED
+     or `.msg` comment and remove the Linux claim.
+2. **A model output is only a candidate.** When a run gives a new dump line, the line enters a
+   test only with its cause and its source. The black-box review then examines the test.
+3. **A failing test stays.** A repaired test that fails on the model is a model finding. It gets
+   `expected-result: FAIL` only if the feature is not implemented, with a comment that says so.
+   A defect stays a plain FAIL; section 3.4 gives the way to land it.
+4. **No model behavior change in a test stage.** A test stage changes tests, test libraries, ini
+   files and NED or `.msg` comments. Model repairs are separate stages (S9) that the user orders.
+5. **Each changed test gets a black-box re-review** with the review tools. The target verdict is
+   OK. A test that fails on the model for a confirmed source reason also counts as done.
+
+### 3.2 The module tests select Tcp (D1)
+
+The user decided that the module tests do not check `LegacyTcp`. Two ways are possible:
+
+- **A. Scenario base (recommended).** The module tests select `Tcp`. One base file (the new
+  `defaults.ini`, which also replaces `tcp-legacy.ini`) sets only scenario values that every
+  source allows. A value that breaks a MUST or a SHOULD takes the `Tcp` default.
+  - Values that the rule lets stay: SACK, timestamps and window scaling off (optional features of
+    RFC 2018 and RFC 7323); `initialWindow = "rfc2001"` (one segment is below the upper bound of
+    RFC 5681 section 3.1); `TcpReno`, `mss = 1024`, `advertisedWindow = 16384`, delayed ACKs on.
+  - Values that go to the `Tcp` default: `pushLastBufferedSegment` (RFC 9293 MUST-61),
+    `bytesInFlightRule` (RFC 5681 MUST NOT, group `other-11`), `initialRto` (RFC 6298 (2.1)
+    SHOULD 1 s).
+  - Step S2a classifies the other values with a source line each: `limitedTransmitEnabled`,
+    `cwndLimitedCongestionAvoidance`, `lossDetectionMode`, `rackMinRttWindow`, `prrEnabled`,
+    `tlpEnabled`, `tcpEcnMode`, `pmtudEnabled`, `hystartEnabled`.
+  - A test that needs a feature (SACK, ECN, timestamps) turns it on in its own ini, as now.
+  - Effect: the dumps change only where a corrected value has an effect, for example `P` on the
+    last buffered segment, earlier timeouts, and other sends after a partial ACK.
+- **B. Full Tcp defaults.** The base file sets nothing. Almost every dump line changes (timestamp
+  options), and many scenarios stop at another place (RACK, TLP, a larger initial window). Each of
+  the 349 tests needs a new derivation and a re-review.
+
+Method of the switch (step S2): classify the values (S2a); change the base file; run the module
+suite; explain each changed dump line by one changed value (a cause table); add each new line with
+its cause; examine each changed test with the review tools. A changed line without a cause is a
+finding: examine it before any pin. If a test no longer reaches its case, set the needed value in
+its own ini only if every source allows that value (the same rule as the base file).
+
+### 3.3 Test tools
+
+- **Dump values.** `PacketDump.cc` prints the MSS value, the window-scale shift, and the sequence
+  number of a pure ACK and of a bare RST. This repairs `other-4` (5 tests) and the seq part of
+  `tcp_ack_seq_1`. It changes many pinned lines, but only by the added values. A script makes
+  this change in one commit, and a check proves that each changed line is the old line plus the
+  new values. Do this before S2, so that S2 has one kind of change only.
+- **Byte content.** `TcpTestClient` sends bytes with a known pattern, and the receiver checks the
+  order and the content (`weak-13`, 4 stress tests).
+- **Prefix match.** `opp_test` belongs to OMNeT++, so do not change it. Each test of `weak-10`
+  ends its block with the next line or adds a `%not-contains` (step S5).
+
+### 3.4 Landing
+
+A test-only change that passes lands at the end of its stage. A repaired test that fails on the
+model would make master red, and a red master blocks all landings. So a failing repaired test
+stays on the branch and lands together with its model repair (S9). Until then, master keeps the
+old test. A failing test lands as an expected FAIL only in the case of rule 3.
+
+Each landing goes through a pull request when the user asks for it, with the INET commit rules
+(reviewable commits, one group or a part of a large group in one commit).
+
+### 3.5 Cost control
+
+- Scripts do the mechanical work: the dump-format commit, the diff of each test after S2, the
+  cause table, the packets of the re-review, the checks.
+- Sonnet subagents do the mechanical edits and the runs. Opus does the source derivation, the
+  classification of S2a and the re-review, because Sonnet missed 40 % of the findings in the
+  review.
+- Each stage first repairs a pilot of about 10 tests and measures the cost. The full re-review of
+  about 700 changed tests needs about 6 M Opus tokens at the rate of the review.
+
+## 4. Scope by stage
+
+Each non-OK test of `verdicts.csv` is in one stage. A test can also change in another stage (for
+example the re-pin of S2), and its re-review then covers both changes.
+
+| Stage | Groups | Tests |
+|---|---|---|
+| S1 Test tools | `other-4`, `weak-13` | 9 |
+| S2 Tcp for the module tests | `wrong-1`, `other-11`, and the re-pin of the 349 tests | 27 |
+| S3 WRONG | `wrong-2` to `wrong-16` without `wrong-6` | 26 |
+| S4 SELF-REPORT | `other-1` to `other-3` | 47 |
+| S5 WEAK | `weak-1` to `weak-18` without `weak-13` | 203 |
+| S6 CONFLICT | `other-9` to `other-22` without `other-11` | 90 |
+| S7 MISLABEL and OVERSPEC | `other-5` to `other-8`, `other-23` to `other-28` | 53 |
+| S8 UNCLEAR and Vegas | `other-29` to `other-31`, `wrong-6` | 10 |
+| **All** | 65 groups | **465** |
+
+## 5. Steps
+
+Work folder: `/var/tmp/claude-tcp-test-review/` (the review tools). Worktree:
+`/home/levy/workspace/inet-tcp-test-repairs` on the local branch `topic/tcp-test-repairs`.
+
+- [ ] **S0 Setup.** Rebase `topic/tcp-test-review` onto origin/master; make the branch
+  `topic/tcp-test-repairs` from it, with its worktree. Build INET in debug mode. Run the module
+  suite (debug), the TCP protocol tests and the TCP unit tests, and record each result as the
+  baseline. Copy the review tools to a backup folder on disk. (Sonnet subagent for the build and
+  the runs.)
+- [ ] **S1 Test tools.** The dump-format commit of 3.3 with its check; the byte content of
+  `TcpTestClient`; then the repairs of `other-4` and `weak-13`. Re-review the 9 tests.
+- [ ] **S2 Tcp for the module tests.** After decision R1:
+  - S2a: classify each value of the base file with a source line (Opus).
+  - S2b: change the base file, run the suite, make the cause table of each changed dump line.
+  - S2c: pin the explained lines; examine each unexplained line; repair `wrong-1` and `other-11`.
+  - S2d: re-review each changed test, with the cause table as known points.
+- [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
+  test that then fails goes to the findings list of S9.
+- [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
+  log line. With the dump values of S1, some lines need no other change.
+- [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
+  parts). Observe the precondition, narrow the bounds, check each named effect.
+- [ ] **S6 CONFLICT.** 90 tests:
+  - D2-A (`other-9`, `other-14`, 40 tests): add the departed RFC rule to each NED comment that does
+    not name it. The tests stay.
+  - D2-B (`other-12`, `other-13`, `other-16` to `other-22`, 33 tests): decide the source of each
+    group with the rule. Where the rule changes a default of `Tcp`, the repaired tests fail: list
+    these groups for the user in the findings list.
+  - D4 (`other-10`, `other-15`, 17 tests): estimate the model change for each test (white box is
+    allowed now). Small: expect the Linux value, and the test goes to the findings list. Large:
+    document the INET difference and remove the Linux claim.
+- [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
+  regex; end blocks earlier. The tests still pass.
+- [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
+  13(8), 1995) into `/home/levy/workspace/standards/`. Decide `wrong-6`, `other-29` and
+  `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
+- [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
+  and the class "not implemented" or "defect". For each defect, a size estimate of the model
+  repair. Report the list to the user and wait for the user's choice. Then each ordered repair
+  lands with its tests (3.4).
+- [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
+  yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
+  findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
+
+After each stage: rebase, run the module suite and the TCP tests, compare with the S0 baseline,
+commit, and report to the user. A new failure that the stage did not plan is a defect of the
+stage: repair it before the next stage.
+
+## 6. Verification
+
+- Each non-OK test of `verdicts.csv` ends with the verdict OK, or as a failing test on the S9
+  list with its source reason.
+- Each pinned line that a stage adds has a cause and a source in the commit or in the test text.
+- The module suite and the TCP tests have no unplanned new failure against the S0 baseline.
+- No test selects `LegacyTcp` after S2 (`git grep` of the tests).
+- The dump-format commit changes only the added values (the check script of S1).
+
+## 7. Risks
+
+- **The model output enters a pin without a source.** Rule 3.1.2, the cause table of S2, and the
+  re-review of each changed test prevent this.
+- **The re-pin of S2 is large.** The scenario base keeps it small; the dump-format commit comes
+  first, so S2 has only behavior changes.
+- **Failing tests wait long on the branch.** S9 reports them early; the user decides the order of
+  the model repairs.
+- **Master changes TCP tests during the plan.** Each stage rebases. A new test from master is not
+  in the review; S10 reviews it if a stage changes it.
+- **`/var/tmp` loses the tools.** S0 copies them to a backup folder.
+
+## 8. Decisions
+
+Settled by the user on 2026-12-09:
+
+- **D1** The module tests do not check `LegacyTcp` ("LegacyTcp is obsolete basically, we should
+  not test it").
+- **D2-A** An opt-in value may break an RFC rule if its NED comment names the rule.
+- **D2-B** A default follows the current RFC, then the more generally accepted source, then D4.
+- **D3** The source that is more generally accepted.
+- **D4** Follow Linux if the model change is small; else document the difference ("Linux
+  constantly changes anyway, so there's no point in following it to the extreme").
+
+Open, with a recommendation:
+
+- **R1 Base of the module tests.** Recommended: A, the scenario base of 3.2 (only values that
+  every source allows). Other: B, the full `Tcp` defaults.
+- **R2 Dump values.** Recommended: yes, `PacketDump.cc` prints the option values and the sequence
+  numbers of pure ACKs and RSTs, in one mechanical commit before S2.
+- **R3 Landing of failing tests.** Recommended: 3.4 (a failing repaired test lands with its model
+  repair; test-only changes land at the end of each stage).
+- **R4 Model repairs.** Recommended: the user decides each one from the S9 list. Other: a general
+  go for small repairs of RFC MUST and SHOULD defects.
+- **R5 Vegas paper.** Recommended: download the public text of the paper into `standards/`.
+- **R6 LegacyTcp itself.** Recommended: out of scope; decide its removal after S2, when no test
+  uses it.
+
+## 9. Handover (state 2026-12-09)
+
+This section holds what an agent needs to continue the plan without the session that wrote it.
+
+### 9.1 State
+
+- The review is done (`plan/done/tcp-test-review.md`). This plan is a proposal: R1 to R6 of
+  section 8 are open, and no repair is started. No test and no model file has changed.
+- Branch `topic/tcp-test-review` (worktree `/home/levy/workspace/inet-tcp-test-review`) holds only
+  the commits of the two plans. It is on origin; it is not merged. S0 makes the repair branch.
+
+### 9.2 Data outside git
+
+Copy these folders before you rely on them: `/var/tmp` can be cleaned.
+
+- The report: `/home/levy/workspace/inet-master/audit/tcp-test-review/` (`audit/` is gitignored):
+  `report.md`, `groups.md` (the 65 groups with their tests), `findings.md` (the evidence of each
+  non-OK test), `verdicts.csv` (860 rows).
+- The work folder `/var/tmp/claude-tcp-test-review/` (336 MB):
+  - `tree/`: `git archive` of `9222030454` (`tests/`, `doc/project/evidence/`, `src/**/*.ned`,
+    `src/**/*.msg`). This is the view of the reviewers. Make it again from the commit under review
+    before a re-review.
+  - `linux/src/`: the TCP files of Linux 7.1.3 (stable tree, commit `199c9959d3`).
+  - `packets/`: the 53 batch packets; `results/`: the result files (`<batch>.md` Sonnet,
+    `<batch>.opus.md` Opus).
+  - `adjudication/`: `packets/` and `results/` of the 45 runs, `joined.csv`, `verdicts.csv`,
+    `findings-ordered.md`, `findings-<part>.md`, `groups-<part>.md`.
+  - `pilot/`: the pilot. Do not show `seed-key.md` to a reviewer.
+- The RFC texts: `/home/levy/workspace/standards/RFC/rfcNNNN.txt`.
+
+### 9.3 Review tools (`/var/tmp/claude-tcp-test-review/tools/`)
+
+| File | Use |
+|---|---|
+| `primer.md` | the rules of a reviewer: sources, black-box boundary, verdicts, library reference, result format |
+| `adjudicator.md` | the rules of an adjudicator (Part A: confirm or reject findings; Part B: review from scratch) |
+| `grouper.md` | the rules of a grouping agent |
+| `known-module.md` | points that a re-review must not report again (an example of a known-points file) |
+| `inventory.py`, `build_packets.py`, `expand_packet.py` | the inventory and the packets; `build_packets.py --only <file of test paths> --batch-id <id>` makes one packet for a subset |
+| `check_results.py` | checks result files against their packets |
+| `join_verdicts.py`, `build_adjudication.py`, `check_adjudication.py` | the adjudication: join, run packets, checks |
+| `build_recheck.py <kind> [known-file]` | packets with only a Part B, for a re-review of OK tests |
+| `merge_verdicts.py`, `split_findings.py`, `check_groups.py`, `build_report.py` | final verdicts, groups, report |
+
+Run each script with `python3 -I`. To examine changed tests again:
+
+1. Make `tree/` again from the commit under review (the `git archive` above).
+2. Write the paths of the changed tests into a file, and run `build_packets.py --only` for groups
+   of about 25 tests.
+3. Start one Opus subagent for each packet with this prompt: "You are a reviewer in a black-box
+   review of the TCP tests of the INET simulation framework. 1. Read the primer
+   `/var/tmp/claude-tcp-test-review/tools/primer.md` completely. 2. Review the batch `<id>`: the
+   packet is `/var/tmp/claude-tcp-test-review/packets/<id>.md`. 3. Write your result file to
+   `/var/tmp/claude-tcp-test-review/results/<id>.md`. Write the full file name of each test in the
+   `test` column. Reply with the one line of section 7 only." Run at most 5 agents at a time.
+4. Run `check_results.py` on the result files. Examine each non-OK row of a repaired test; for many
+   rows, use the adjudication tools.
+
+The reviewers must not read the TCP model code, the results ledgers, the test logs or the git
+history. The repair itself (S6 D4 estimates, S9) can read the model code.
+
+### 9.4 Build, runs and commits
+
+- Environment: `source /home/levy/workspace/omnetpp-6.x/setenv -q`, then `source setenv -q` in the
+  worktree, then `export INET_ROOT=<worktree>`. Build in debug mode: the module suite runs in debug
+  only.
+- Runs: `opp_run_module_tests -m debug` and `opp_run_protocol_tests -m debug -w tcp` (opp_repl;
+  the CI forms are in `.github/workflows/module-tests.yml:372` and `protocol-tests.yml:369`).
+- Commits of a plan: subject `plan: change: <what>` (or `plan: add:` for a new plan), and the
+  trailers `Plan: <plan path>` and `Change: plan | behavior.change | - | <plan name>`. A move to
+  `plan/done/` is its own commit, without other changes (rule PR-SPLIT-MOVE). Before each push,
+  run `doc/project/enforcement/check-commits.sh origin/master..HEAD` and
+  `doc/project/enforcement/check-classification.sh origin/master..HEAD`.
+- No `Co-Authored-By` trailer. Commit body: one line for each paragraph. Push only when the user
+  asks; work on a local branch, without a pull request until the user asks for one.
+- Report to the user after each stage and wait for the go.
