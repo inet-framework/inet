@@ -58,6 +58,11 @@ sim-time-limit = 3s
 \[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
 %contains-regex: stdout
 \[0\.003 B001\] A\.1000 < B\.2000: A S [0-9]+:[0-9]+\(0\) ack 1 win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
+%# Before its buffer grows, the server offers half of it, 65536 of 131072 bytes, as Linux tcp_win_from_space() with
+%# the default scaling ratio of 128/256 (tcp.h:1727-1731, 1756). With the shift 10 the window field is 64; a server
+%# that announces 10 but shifts by 1 writes 32768 there.
+%contains-regex: stdout
+B[0-9]+\] A\.1000 < B\.2000: A [0-9]+:[0-9]+\(0\) ack [0-9]+ win 64\b
 %# The window that the server offers grows above 131070 bytes, the largest window of a shift of 1: with the shift
 %# 10, a window field of 128 or more is a window of 131072 bytes or more ("SND.WND = SEG.WND << Snd.Wind.Shift",
 %# rfc7323.txt:489-493). The field is the window shifted right by 10 ("SEG.WND = RCV.WND >> Rcv.Wind.Shift",
