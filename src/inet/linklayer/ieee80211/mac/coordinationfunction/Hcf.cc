@@ -2692,7 +2692,8 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
             return false;
         // IEEE Std 802.11-2024, 9.2.5.2(b)(4): a rounded reservation can exceed the TXOP deadline.
         if (txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
-            txop->getReservationEnd() > txop->getStart() + txop->getLimit() && !initialOverrun)
+            txop->getReservationEnd() > txop->getStart() + txop->getLimit() && !initialOverrun &&
+            (!completingOpeningRts || prepared.batch))
             return false;
     }
     bool later = context->getNumSteps() > 0;
