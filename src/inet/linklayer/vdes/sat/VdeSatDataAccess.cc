@@ -73,7 +73,8 @@ void VdeSatMac::submitSegment(const VdeServiceRequest& message, int socket)
         session.key = {destination, *sessionId, true};
         session.request = std::move(request);
         session.retries = getAccessSettings().getFragmentRetries();
-        const auto capacity = physicallayer::getVdesPhyMode(downlinkMode).informationBytes - 19;
+        session.downlinkMode = preferSharedDownlink && mapForBand(true) ? 28 : downlinkMode;
+        const auto capacity = physicallayer::getVdesPhyMode(session.downlinkMode).informationBytes - 19;
         session.fragments.resize((session.request->segment.size() + capacity - 1) / capacity);
         auto& current = dataSessions.emplace(session.key, std::move(session)).first->second;
         const auto next = nextAsc(firstSlotAtOrAfter(simTime() + downlinkLead()));
@@ -159,16 +160,18 @@ std::optional<uint8_t> VdeSatMac::allocateSessionId(uint32_t ship, bool downlink
     return std::nullopt;
 }
 
-bool VdeSatMac::isDataChannelFree(uint32_t ship, int64_t subframe, int channel, bool downlink) const
+bool VdeSatMac::isDataChannelFree(uint32_t ship, const VdeSatOpportunity& opportunity, bool downlink) const
 {
     for (const auto& entry : dataSessions) {
         const auto& session = entry.second;
-        const auto row = session.rows.find(subframe);
+        const auto row = session.rows.find(opportunity.subframe);
         if (row == session.rows.end())
             continue;
-        const auto assigned = row->second.resource.logicalChannel;
-        if (session.ship() != ship && (assigned == channel ||
-                (session.downlink() != downlink && (downlink ? channel >= assigned : channel <= assigned))))
+        const auto& assigned = row->second.resource;
+        const auto overlaps = opportunity.first < assigned.first + assigned.length &&
+            assigned.first < opportunity.first + opportunity.length;
+        if (session.ship() != ship && (overlaps ||
+                (session.downlink() != downlink && (downlink ? opportunity.first >= assigned.first : opportunity.first <= assigned.first))))
             return false;
         if (session.ship() == ship && session.downlink() != downlink)
             return false;
@@ -179,17 +182,18 @@ bool VdeSatMac::isDataChannelFree(uint32_t ship, int64_t subframe, int channel, 
 bool VdeSatMac::queueAllocation(VdeSatDataSession& session, int64_t subframe)
 {
     const auto& map = getSlotMap();
-    const auto mode = session.downlink() ? downlinkMode : uplinkMode;
+    const auto mode = session.downlink() ? session.downlinkMode : uplinkMode;
     const auto slots = physicallayer::getVdesPhyMode(mode).slots;
     if (!map.inSubframe(Function::ASC, subframe))
         return false;
     const auto existing = session.rows.find(subframe);
+    const auto shared = session.downlink() ? mode == 28 : preferSharedUplink && mapForBand(true) != nullptr;
     for (auto index = firstDataChannel; index <= lastDataChannel; index++) {
-        const auto channel = session.downlink() ? index : lastDataChannel + firstDataChannel - index;
+        const auto channel = (session.downlink() ? index : lastDataChannel + firstDataChannel - index) + (shared ? 24 : 0);
         if (existing != session.rows.end() && existing->second.resource.logicalChannel != channel)
             continue;
-        const auto block = map.dataChannel(subframe, channel);
-        if (!block || block->length < slots || !isDataChannelFree(session.ship(), subframe, channel, session.downlink()))
+        const auto block = dataResource(subframe, channel);
+        if (!block || block->length < slots || !isDataChannelFree(session.ship(), *block, session.downlink()))
             continue;
         auto grant = makeShared<VdeSatAllocation>();
         grant->setShips(0, session.ship());
@@ -234,9 +238,9 @@ void VdeSatMac::dataControlSent(const VdeSatMessage& message, int64_t subframe)
         }
     }
     else if (const auto allocation = dynamic_cast<const VdeSatAllocation *>(&message)) {
-        const VdeSatDataSession::Key key{allocation->getShips(0), allocation->getSessions(0), allocation->getLinkIds(0) == downlinkMode};
+        const VdeSatDataSession::Key key{allocation->getShips(0), allocation->getSessions(0), isDownlinkMode(allocation->getLinkIds(0))};
         const auto session = dataSessions.find(key);
-        const auto block = getSlotMap().dataChannel(subframe, allocation->getChannels(0));
+        const auto block = dataResource(subframe, allocation->getChannels(0));
         if (session != dataSessions.end() && block)
             installDataRow(session->second, *block, allocation->getLinkIds(0), true);
     }
@@ -267,7 +271,7 @@ void VdeSatMac::dataControlSent(const VdeSatMessage& message, int64_t subframe)
         }
         else {
             for (int i = 0; i < ack->getRenewal(); i++) {
-                const auto block = getSlotMap().dataChannel(subframe + i, previous->second.resource.logicalChannel);
+                const auto block = dataResource(subframe + i, previous->second.resource.logicalChannel);
                 if (block)
                     installDataRow(session, *block, uplinkMode, true);
             }
@@ -336,10 +340,11 @@ bool VdeSatMac::handleDataControl(const Ptr<const VdeSatMessage>& message, const
             const auto id = grant->getSessions(i);
             const auto ship = grant->getShips(i);
             const auto channel = grant->getChannels(i);
-            if (id == 0 || (mode != uplinkMode && mode != downlinkMode))
+            if (id == 0 || (mode != uplinkMode && !isDownlinkMode(mode)) ||
+                (isDownlinkMode(mode) && (mode == 28) != isSharedChannel(channel)))
                 continue;
-            const auto downlink = mode == downlinkMode;
-            const auto block = getSlotMap().dataChannel(frame, channel);
+            const auto downlink = isDownlinkMode(mode);
+            const auto block = dataResource(frame, channel);
             if (!block || block->length < physicallayer::getVdesPhyMode(mode).slots)
                 continue;
             const VdeSatDataSession::Key key{ship, id, downlink};
@@ -361,6 +366,8 @@ bool VdeSatMac::handleDataControl(const Ptr<const VdeSatMessage>& message, const
                 VdeSatDataSession session{};
                 session.key = key;
                 session.retries = getAccessSettings().getFragmentRetries();
+                if (downlink)
+                    session.downlinkMode = mode;
                 if (!downlink) {
                     session.request = std::move(pendingUplink->request);
                     pendingUplink.reset();
@@ -370,7 +377,7 @@ bool VdeSatMac::handleDataControl(const Ptr<const VdeSatMessage>& message, const
                 current = dataSessions.emplace(key, std::move(session)).first;
             }
             auto& session = current->second;
-            if (!downlink && session.retired)
+            if ((!downlink && session.retired) || (downlink && session.downlinkMode != mode))
                 continue;
             if (const auto old = session.rows.find(frame); old != session.rows.end() && old->second.resource.logicalChannel != channel)
                 session.rows.erase(old);
@@ -389,7 +396,8 @@ bool VdeSatMac::handleDataControl(const Ptr<const VdeSatMessage>& message, const
             auto& session = entry.second;
             const auto row = session.rows.find(frame);
             if (session.ship() == ack->getShipId() && session.downlink() && session.request &&
-                row != session.rows.end() && row->second.advertised && slot == downlinkAckSlot(row->second)) {
+                row != session.rows.end() && row->second.advertised && slot == downlinkAckSlot(row->second) &&
+                isSharedChannel(row->second.resource.logicalChannel) == isSharedChannel(opportunity.logicalChannel)) {
                 applyDownlinkAck(session, *ack, frame);
                 break;
             }

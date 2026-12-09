@@ -52,8 +52,9 @@ void VdeSatMac::finishData(VdeSatDataSession& session, VdeServiceResult result)
 
 int64_t VdeSatMac::downlinkAckSlot(const VdeSatDataSession::Row& row) const
 {
-    const auto block = getSlotMap().inSubframe(Function::DSCH, row.resource.subframe);
-    const auto index = row.resource.logicalChannel - 2;
+    const auto map = mapForBand(isSharedChannel(row.resource.logicalChannel));
+    const auto block = map ? map->inSubframe(Function::DSCH, row.resource.subframe) : std::nullopt;
+    const auto index = baseChannel(row.resource.logicalChannel) - 2;
     return block && index >= 0 && (index + 1) * 5 <= block->length ? block->first + index * 5 : -1;
 }
 
@@ -195,7 +196,7 @@ simtime_t VdeSatMac::processData()
                             ack->setLoss(history, mask);
                         }
                         if (clock.atSlot(ackSlot) == now)
-                            transmitFrame(ack, 20, "VDE-SAT DSCH");
+                            transmitFrame(ack, 20, "VDE-SAT DSCH", isSharedChannel(row.resource.logicalChannel));
                     }
                 }
             }
@@ -309,7 +310,9 @@ void VdeSatMac::transmitDataPosition(VdeSatDataSession& session, VdeSatDataSessi
         value->setChunkLength(B(fragmentHeaderBytes + bytes));
         for (size_t i = 0; i < bytes; i++)
             value->setPayload(i, request.segment[offset + i]);
-        if (transmitFrame(value, row.mode, "VDE-SAT DC")) {
+        if (transmitFrame(value, row.mode, "VDE-SAT DC", isSharedChannel(row.resource.logicalChannel))) {
+            EV_INFO << "VDE-SAT session " << unsigned(session.id()) << " for ship " << session.ship() << " fragment " << index
+                    << " on LC " << row.resource.logicalChannel << ", transmission " << fragment->transmissions + 1 << endl;
             row.transmitted[ordinal] = index;
             if (!fragment->firstTransmission)
                 fragment->firstTransmission = subframe;
@@ -429,7 +432,6 @@ void VdeSatMac::deliverSegment(VdeSatDataSession& session)
 void VdeSatMac::queueUplinkAck(VdeSatDataSession& session, int64_t subframe)
 {
     const auto& row = session.rows.at(subframe);
-    const auto& map = getSlotMap();
     auto ack = makeShared<VdeSatUplinkAck>();
     ack->setSatelliteId(getActiveBoard()->value.start->getSatelliteId());
     ack->setShipId(session.ship());
@@ -452,8 +454,8 @@ void VdeSatMac::queueUplinkAck(VdeSatDataSession& session, int64_t subframe)
         auto missing = estimate > session.receivedFragments.size() ? estimate - session.receivedFragments.size() : 1;
         for (int count = 0; count < 255; count++) {
             const auto frame = subframe + 1 + count;
-            const auto block = map.dataChannel(frame, row.resource.logicalChannel);
-            if (!block || !isDataChannelFree(session.ship(), frame, row.resource.logicalChannel, false))
+            const auto block = dataResource(frame, row.resource.logicalChannel);
+            if (!block || !isDataChannelFree(session.ship(), *block, false))
                 break;
             ack->setRenewal(count + 1);
             const auto positions = static_cast<size_t>(block->length / physicallayer::getVdesPhyMode(row.mode).slots);
@@ -499,7 +501,7 @@ void VdeSatMac::applyUplinkAck(VdeSatDataSession& session, const VdeSatUplinkAck
     }
     else {
         for (int i = 0; i < ack.getRenewal(); i++) {
-            const auto block = getSlotMap().dataChannel(subframe + i, previous->second.resource.logicalChannel);
+            const auto block = dataResource(subframe + i, previous->second.resource.logicalChannel);
             if (block)
                 installDataRow(session, *block, previous->second.mode, true);
         }

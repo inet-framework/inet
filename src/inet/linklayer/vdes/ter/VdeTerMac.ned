@@ -29,6 +29,8 @@ simple VdeTerMac extends SimpleModule
         int bulletinShortDataLimit = default(8);
         bool bulletinMobileTransmit = default(true);
         bool duplex = default(false);
+        bool sharingSimplex = default(false);
+        bool monitorForSatelliteSharing = default(false);
         bool adaptiveMode = default(false);
         int bulletinUpperRacInterval = default(0);
         int bulletinUpperShortDataLimit = default(8);

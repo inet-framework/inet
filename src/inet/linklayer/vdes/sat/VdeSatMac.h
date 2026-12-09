@@ -34,6 +34,7 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
         VdeSatSlotMap slotMap;
         simtime_t start;
         simtime_t expiry;
+        std::optional<VdeSatSlotMap> sharedMap;
     };
 
   private:
@@ -101,9 +102,13 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
 
     bool satellite = false;
     bool enableBulletin = true;
+    bool enableSharing = false;
+    bool preferSharedUplink = false;
+    bool preferSharedDownlink = false;
     int64_t epochSeconds = 0;
     VdesSlotClock clock;
     physicallayer::IRadio *receiver = nullptr;
+    physicallayer::IRadio *sharedReceiver = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
     uint32_t stationId = 0;
     cMessage *bulletinTimer = nullptr;
@@ -149,7 +154,8 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
     void updateBoard();
     void scheduleBoardCheck();
     simtime_t utcTime(int64_t secondsSince2000) const;
-    bool transmitFrame(const Ptr<const VdeSatMessage>& message, uint8_t linkId, const char *name);
+    bool transmitFrame(const Ptr<const VdeSatMessage>& message, uint8_t linkId, const char *name, bool shared = false);
+    void setSatelliteReceivers(bool listening);
     void configureAccessControl();
     void handleApplication(ter::VdeServiceRequest *message);
     void indicate(ter::VdeServiceOperation operation, ter::VdeServiceResult result, int socket, uint64_t id = 0);
@@ -193,7 +199,12 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
     void transmitDataPosition(VdeSatDataSession& session, VdeSatDataSession::Row& row, int64_t subframe);
     void receiveFragment(VdeSatDataSession& session, VdeSatDataSession::Row& row, size_t position, const VdeSatFragment& fragment);
     void deliverSegment(VdeSatDataSession& session);
-    bool isDataChannelFree(uint32_t ship, int64_t subframe, int channel, bool downlink) const;
+    bool isDataChannelFree(uint32_t ship, const VdeSatOpportunity& opportunity, bool downlink) const;
+    static bool isDownlinkMode(int mode) { return mode == 25 || mode == 28; }
+    static bool isSharedChannel(int channel) { return channel >= 24; }
+    static int baseChannel(int channel) { return channel % 24; }
+    const VdeSatSlotMap *mapForBand(bool shared) const;
+    std::optional<VdeSatOpportunity> dataResource(int64_t subframe, int logicalChannel) const;
     int64_t downlinkAckSlot(const VdeSatDataSession::Row& row) const;
     simtime_t downstreamDeadline(const VdeSatDataSession::Row& row) const;
     simtime_t retirementDeadline(const VdeSatDataSession& session) const;

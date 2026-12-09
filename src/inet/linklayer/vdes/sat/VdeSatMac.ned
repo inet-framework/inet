@@ -9,6 +9,9 @@ simple VdeSatMac extends SimpleModule
     parameters:
         bool satellite = default(false);
         bool enableBulletin = default(true);
+        bool enableSharing = default(false);
+        bool preferSharedUplink = default(false);
+        bool preferSharedDownlink = default(enableSharing);
         int utcEpochSeconds = default(946684800);
         int satelliteId = default(1);
         int stationId = default(1);
@@ -28,6 +31,7 @@ simple VdeSatMac extends SimpleModule
         output appOut;
         input scriptedIn;
         input radioIn;
+        input sharedRadioIn;
         output radioOut;
         output rawOut;
 }

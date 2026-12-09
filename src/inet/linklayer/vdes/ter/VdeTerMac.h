@@ -151,6 +151,8 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     bool reuseFreeDataForRac = true;
     bool dataAccessInitialized = false;
     bool shoreDuplex = false;
+    bool shoreSharingSimplex = false;
+    bool monitorForSatelliteSharing = false;
     bool activeDuplex = false;
     bool adaptiveMode = false;
     std::optional<uint32_t> accessController;
@@ -190,6 +192,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         std::vector<std::pair<VdeTerBulletin, VdeTerBulletin>> coverage;
     };
     std::optional<OverlappingShore> overlap;
+    std::vector<std::pair<BoardKey, VdeTerAssignment>> sharingAssignments;
     std::optional<Board> localBoard;
     std::vector<Ptr<const VdeTerMessage>> advertisedFragments;
     VdeTerLeg broadcastLeg = VdeTerLeg::LOWER;
@@ -212,6 +215,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     bool isApplicable(const Board& board) const;
     bool isShoreAsc(int64_t slot) const;
     void updateOverlap(int64_t frame);
+    void observeSharedAllocation(const VdeTerResourceAllocation& grant, int64_t slot, bool incomingUpper, bool downlinkAnnouncement);
     const Board *getSelectedBoard() const;
     simtime_t toSimulationTime(int64_t utcSeconds) const;
     bool sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, units::values::Hz frequency, const char *name);
@@ -316,6 +320,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     bool permitsMobileTransmission() const;
     bool observesDataOccupancy(simtime_t start, simtime_t end) const;
     bool hasEquipmentCommitment(simtime_t start, simtime_t end) const;
+    bool protectsSharedSatelliteUplink(simtime_t start, simtime_t end) const;
     const VdeTerAssignment *getUplinkAssignment(int64_t slot) const;
     bool observesUplinkAssignment(int logicalChannel, int64_t frame) const;
     bool permitsAssignedData(int64_t slot) const;

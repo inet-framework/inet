@@ -96,6 +96,9 @@ void VdeSatMac::initialize(int stage)
     if (stage == INITSTAGE_LOCAL) {
         satellite = par("satellite");
         enableBulletin = par("enableBulletin");
+        enableSharing = par("enableSharing");
+        preferSharedUplink = par("preferSharedUplink");
+        preferSharedDownlink = par("preferSharedDownlink");
         epochSeconds = par("utcEpochSeconds").intValue();
         clock = VdesSlotClock(epochSeconds);
         const auto id = par("stationId").intValue();
@@ -116,6 +119,8 @@ void VdeSatMac::initialize(int stage)
         if (port == nullptr)
             throw cRuntimeError("VDE-SAT requires a radio port");
         receiver = check_and_cast<physicallayer::IRadio *>(port->getSubmodule("receiver"));
+        if (enableSharing)
+            sharedReceiver = check_and_cast<physicallayer::IRadio *>(port->getSubmodule("sharedReceiver"));
         detectionWatts = std::pow(10, (port->par("sensitivity").doubleValueInUnit("dBm") - 30) / 10);
         port->getSubmodule("transmitter")->subscribe(transmissionEnded, this);
     }
@@ -146,7 +151,7 @@ void VdeSatMac::start()
     rxBusyUntil = txBusyUntil = simTime();
     rfCompleted = true;
     if (satellite)
-        receiver->setRadioMode(physicallayer::IRadio::RADIO_MODE_RECEIVER);
+        setSatelliteReceivers(true);
     if (satellite && enableBulletin) {
         configureSatellite();
         configureAccessControl();
@@ -218,7 +223,8 @@ void VdeSatMac::configureSatellite()
         const auto begin = utcTime(start->getStartSeconds());
         const auto end = utcTime(int64_t(start->getStartSeconds()) + 60 * start->getLifetimeMinutes());
         const auto advertiseAt = utcTime(attribute(*element, "advertiseAt", 0, UINT32_MAX));
-        advertisements.push_back({{value, *VdeSatSlotMap::expand(value.pairs[0]), begin, end}, fragments, advertiseAt});
+        advertisements.push_back({{value, *VdeSatSlotMap::expand(value.pairs[0]), begin, end,
+            VdeSatSlotMap::expand(value.pairs[2])}, fragments, advertiseAt});
     }
     std::stable_sort(advertisements.begin(), advertisements.end(), [](const AdvertisedBoard& left, const AdvertisedBoard& right) {
         return left.advertiseAt < right.advertiseAt;
@@ -258,11 +264,22 @@ void VdeSatMac::transmitBulletin()
     scheduleBulletin(broadcastSlot + sbbSlots);
 }
 
-bool VdeSatMac::transmitFrame(const Ptr<const VdeSatMessage>& message, uint8_t linkId, const char *name)
+void VdeSatMac::setSatelliteReceivers(bool listening)
+{
+    const auto mode = listening ? physicallayer::IRadio::RADIO_MODE_RECEIVER : physicallayer::IRadio::RADIO_MODE_SLEEP;
+    receiver->setRadioMode(mode);
+    if (sharedReceiver)
+        sharedReceiver->setRadioMode(mode);
+}
+
+bool VdeSatMac::transmitFrame(const Ptr<const VdeSatMessage>& message, uint8_t linkId, const char *name, bool shared)
 {
     if (satellite && (simTime() < rxBusyUntil || simTime() < txBusyUntil))
         return false;
     const auto& mode = physicallayer::getVdesPhyMode(linkId);
+    if (shared && !satellite && coordinator && !coordinator->canUseSharedSatelliteUplink(simTime(),
+            clock.atSlot(clock.slotAt(simTime()) + mode.slots)))
+        return false;
     if (!satellite && coordinator && !coordinator->admit(physicallayer::IVdesOwnTransmissionState::Service::SAT,
             simTime(), simTime() + mode.getDuration()))
         return false;
@@ -270,13 +287,15 @@ bool VdeSatMac::transmitFrame(const Ptr<const VdeSatMessage>& message, uint8_t l
     packet->addTag<PacketProtocolTag>()->setProtocol(&vdeSatProtocol);
     packet->addTag<physicallayer::VdesModeReq>()->setLinkId(linkId);
     const auto band = packet->addTag<SignalBandReq>();
-    band->setCenterFrequency(Hz(satellite ? 161912500 : 157312500));
+    band->setCenterFrequency(Hz(shared ? (satellite ? 161837500 : 157262500) : (satellite ? 161912500 : 157312500)));
     band->setBandwidth(mode.bandwidth);
     packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
     txBusyUntil = simTime() + mode.getDuration();
     rfCompleted = false;
+    EV_INFO << "VDE-SAT RF message " << unsigned(message->getMessageType()) << " on pair " << (shared ? 'C' : 'A')
+            << " Link ID " << unsigned(linkId) << " until " << txBusyUntil << endl;
     if (satellite)
-        receiver->setRadioMode(physicallayer::IRadio::RADIO_MODE_SLEEP);
+        setSatelliteReceivers(false);
     send(packet, "radioOut");
     return true;
 }
@@ -304,7 +323,10 @@ void VdeSatMac::receivePacket(Packet *packet)
     if (output->isConnected() && output->getPathEndGate()->getOwnerModule()->isSimple())
         send(packet->dup(), output);
     const auto band = packet->findTag<SignalBandInd>();
-    if (!band || band->getCenterFrequency() != Hz(satellite ? 157312500 : 161912500) || band->getBandwidth() != Hz(50000))
+    const auto shared = packet->arrivedOn("sharedRadioIn");
+    const auto map = mapForBand(shared);
+    if (!map || !band || band->getCenterFrequency() != Hz(shared ? (satellite ? 157262500 : 161837500) :
+            (satellite ? 157312500 : 161912500)) || band->getBandwidth() != Hz(shared && !satellite ? 100000 : 50000))
         return;
     const auto time = packet->getTag<SignalTimeInd>()->getStartTime();
     const auto lead = satellite ? SIMTIME_ZERO : downlinkLead();
@@ -313,7 +335,9 @@ void VdeSatMac::receivePacket(Packet *packet)
     const auto lower = clock.atSlot(slot) - lead;
     if (time < lower || time > lower + maximumArrivalDelay())
         return;
-    const auto opportunity = getSlotMap().at(slot);
+    auto opportunity = map->at(slot);
+    if (shared && opportunity.logicalChannel >= 0)
+        opportunity.logicalChannel += 24;
     if (opportunity.function == Function::DC) {
         handleDataBurst(*packet, opportunity, slot);
         return;
@@ -369,7 +393,8 @@ void VdeSatMac::processBulletin(const Ptr<const VdeSatMessage>& message, const V
                 if (pair.downlinkChannel == 2226 && pair.uplinkChannel == 1226 &&
                     pair.downlinkBandwidth == 1 && pair.uplinkBandwidth == 1 &&
                     pair.functions.front() == Function::BBSC && pair.lengths.front() * slotsPerFragment == sbbSlots)
-                    boards.insert_or_assign(keyOf(start), Board{*value, *VdeSatSlotMap::expand(pair), utcTime(start.getStartSeconds()), expiry});
+                    boards.insert_or_assign(keyOf(start), Board{*value, *VdeSatSlotMap::expand(pair), utcTime(start.getStartSeconds()), expiry,
+                        VdeSatSlotMap::expand(value->pairs[2])});
             }
         }
         partial.reset();
@@ -449,6 +474,30 @@ const VdeSatSlotMap& VdeSatMac::getSlotMap() const
     return board ? board->slotMap : defaultMap();
 }
 
+const VdeSatSlotMap *VdeSatMac::mapForBand(bool shared) const
+{
+    if (!shared)
+        return &getSlotMap();
+    const auto board = getActiveBoard();
+    if (!enableSharing || !board || !board->sharedMap)
+        return nullptr;
+    const auto& pair = board->value.pairs[2];
+    return pair.downlinkChannel == 2284 && pair.uplinkChannel == 1225 && pair.downlinkBandwidth == 2 &&
+        pair.uplinkBandwidth == 1 ? &*board->sharedMap : nullptr;
+}
+
+std::optional<VdeSatOpportunity> VdeSatMac::dataResource(int64_t subframe, int logicalChannel) const
+{
+    if (logicalChannel < 0 || logicalChannel >= 48)
+        return std::nullopt;
+    const auto shared = isSharedChannel(logicalChannel);
+    const auto map = mapForBand(shared);
+    auto resource = map ? map->dataChannel(subframe, baseChannel(logicalChannel)) : std::nullopt;
+    if (resource && shared)
+        resource->logicalChannel += 24;
+    return resource;
+}
+
 const VdeSatMacControl& VdeSatMac::getAccessSettings() const
 {
     if (const auto board = getActiveBoard()) {
@@ -503,15 +552,17 @@ void VdeSatMac::receiveSignal(cComponent *, simsignal_t signal, cObject *value, 
     if (signal == transmissionEnded && isUp() && simTime() >= txBusyUntil) {
         rfCompleted = true;
         if (satellite)
-            receiver->setRadioMode(physicallayer::IRadio::RADIO_MODE_RECEIVER);
+            setSatelliteReceivers(true);
         if (completion)
             serviceChanged();
     }
     else if (signal == physicallayer::IRadioMedium::signalArrivalStartedSignal && isUp()) {
         const auto reception = check_and_cast<const physicallayer::IReception *>(value);
-        if (reception->getReceiverRadio() == receiver) {
+        const auto radio = reception->getReceiverRadio();
+        if (radio == receiver || radio == sharedReceiver) {
             const auto analog = dynamic_cast<const physicallayer::ScalarReceptionAnalogModel *>(reception->getAnalogModel());
-            if (analog && analog->getCenterFrequency() == Hz(157312500) && analog->getPower() >= W(detectionWatts))
+            if (analog && analog->getCenterFrequency() == Hz(radio == receiver ? 157312500 : 157262500) &&
+                analog->getPower() >= W(detectionWatts))
                 rxBusyUntil = std::max(rxBusyUntil, reception->getEndTime());
         }
     }

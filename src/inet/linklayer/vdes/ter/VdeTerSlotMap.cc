@@ -40,6 +40,11 @@ VdeTerOpportunity getVdeTerOpportunity(VdeTerMap map, int64_t absolute)
     if (slot.tdmaChannel == 0) {
         if (slot.frameSlot < 3)
             return {slot, leg, upper ? 12 : 0, VdeTerSlotFunction::BBSC, getVdeTerBbscFrequency(leg), Hz(25000)};
+        if (map == VdeTerMap::SHARING_SIMPLEX && slot.frameSlot >= 9) {
+            const auto function = slot.frameSlot == 9 ? VdeTerSlotFunction::ASC :
+                slot.frameSlot == 14 ? VdeTerSlotFunction::DSCH : VdeTerSlotFunction::DC;
+            return {slot, leg, static_cast<int>(function), function, getVdeTerDataFrequency(leg), Hz(100000)};
+        }
         const auto announcement = upper ? slot.frameSlot % 2 == 0 :
             map == VdeTerMap::CONTROLLED_SIMPLEX && slot.frameSlot >= 9;
         const auto firstRac = upper ? 13 : 1;
@@ -48,7 +53,7 @@ VdeTerOpportunity getVdeTerOpportunity(VdeTerMap map, int64_t absolute)
     }
 
     const auto signaling = slot.frameSlot == VdeTerSlot::FRAME_SLOTS_PER_CHANNEL - 1;
-    const auto firstData = upper ? 15 : (map == VdeTerMap::CONTROLLED_SIMPLEX ? 3 : 2);
+    const auto firstData = upper ? 15 : map == VdeTerMap::SHARING_SIMPLEX ? 5 : map == VdeTerMap::CONTROLLED_SIMPLEX ? 3 : 2;
     const auto channel = firstData + 2 * (slot.tdmaChannel - 1) + signaling;
     return {slot, leg, channel, signaling ? VdeTerSlotFunction::DSCH : VdeTerSlotFunction::DC,
         getVdeTerDataFrequency(leg), Hz(100000)};

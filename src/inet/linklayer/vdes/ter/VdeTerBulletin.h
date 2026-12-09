@@ -20,6 +20,7 @@ struct INET_API VdeTerBulletin
     static constexpr int64_t EPOCH = 946684800;
     static constexpr int WIRE_BYTES = 117;
     static constexpr int DUPLEX_WIRE_BYTES = 145;
+    static constexpr int SHARING_WIRE_BYTES = 120;
 
     uint32_t startSeconds = 0;
     uint16_t lifetimeMinutes = 0;
@@ -27,6 +28,7 @@ struct INET_API VdeTerBulletin
     uint8_t shortDataLimit = 8;
     bool mobileTransmit = true;
     bool duplex = false;
+    bool sharingSimplex = false;
     uint16_t upperRacInterval = 0;
     uint8_t upperShortDataLimit = 8;
     bool upperMobileTransmit = true;

@@ -27,6 +27,7 @@ module VdesVessel
         bool hasAsmApp = default(false);
         bool enableTer = default(false);
         bool enableSat = default(false);
+        bool enableSatSharing = default(false);
         bool hasTerApp = default(false);
         bool hasSatApp = default(false);
         bool enableTracker = default(false);
@@ -76,6 +77,7 @@ module VdesVessel
             reportingModule = "^.reporting";
             transmissionCoordinatorModule = "^.coordinator";
             radioPortModule = "^.terRadio";
+            monitorForSatelliteSharing = parent.enableSatSharing;
         }
         radio: AisRadioPort {
             mobilityModule = "^.^.^.mobility";
@@ -90,14 +92,18 @@ module VdesVessel
             stationId = parent.mmsi;
             radioPortModule = "^.satRadio";
             transmissionCoordinatorModule = "^.coordinator";
+            enableSharing = parent.enableSatSharing;
         }
         satRadio: VdeSatRadioPort if enableSat {
             satellite = false;
+            enableSharing = parent.enableSatSharing;
             mobilityModule = "^.^.^.mobility";
             radioMediumModule = parent.radioMediumModule;
             receiverRadioType = "VdesCoSiteRadio";
             receiver.transmissionCoordinatorModule = "^.^.coordinator";
             receiver.vdesService = 3;
+            sharedReceiver.transmissionCoordinatorModule = "^.^.coordinator";
+            sharedReceiver.vdesService = 3;
         }
         asmRadio: AsmRadioPort {
             mobilityModule = "^.^.^.mobility";
@@ -126,6 +132,7 @@ module VdesVessel
         terMac.radioOut --> terRadio.transmitIn if enableTer;
         satMac.radioOut --> satRadio.transmitIn if enableSat;
         satRadio.receiveOut --> satMac.radioIn if enableSat;
+        satRadio.sharedReceiveOut --> satMac.sharedRadioIn if enableSat && enableSatSharing;
         terRadio.receiveOut[2] --> terMac.radioIn++ if enableTer;
         terRadio.receiveOut[3] --> terMac.radioIn++ if enableTer;
         for i=0..1 {

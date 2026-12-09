@@ -14,6 +14,8 @@
 #include "inet/linklayer/vdes/sat/VdeSatMac.h"
 #include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
+#include "inet/linklayer/vdes/ter/VdeTerMac.h"
+#include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
@@ -150,6 +152,8 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
     std::vector<Transmission> uplinks;
     std::vector<simtime_t> terrestrial;
     int observedGuards = 0;
+    std::vector<simtime_t> sharedAcks;
+    std::vector<simtime_t> sharedData;
     VdeSatSocketProbe *shipApp = nullptr;
     VdeSatSocketProbe *satApp = nullptr;
     std::string scenario;
@@ -191,6 +195,18 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         band->setBandwidth(Hz(50000));
         packet->addTag<SignalPowerReq>()->setPower(W(12.5));
         send(packet, path ? path : uplink ? "uplink" : "downlink");
+    }
+
+    void transmitTer(const Ptr<const VdeTerMessage>& message, int frequency, const Ptr<const VdeTerMessage>& preceding = nullptr)
+    {
+        auto packet = new Packet("Scripted TER shared-band burst", preceding ?
+            encodeVdeTerFrames(17, {preceding, message}) : encodeVdeTerFrame(17, message));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+        const auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(Hz(frequency));
+        band->setBandwidth(Hz(100000));
+        packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+        send(packet, "terrestrialOut");
     }
 
     void expectSettings(int version, int accessClass, int interval = 13, int quota = 4) const
@@ -419,11 +435,89 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
                 EV_INFO << "Satellite segment passed\n";
             });
         }
+        else if (scenario == "shared" || scenario == "sharedInterference" || scenario == "sharedOutside") {
+            const auto outside = scenario == "sharedOutside";
+            const auto interference = scenario == "sharedInterference";
+            const auto destination = outside ? 10 : shipId;
+            const auto blocked = variant == 1 || variant == 2 || variant == 3;
+            auto sender = outside ? shipApp : satApp;
+            auto recipient = outside ? satApp : shipApp;
+            at(SimTime(100), [=] { sender->submitSegment(destination, 500); });
+            if (!outside && !interference && variant != 0) {
+                const auto announce = [this](bool renewal) {
+                    auto grant = makeShared<VdeTerResourceAllocation>();
+                    grant->setSourceId(244000002);
+                    grant->setDestinationId(244001010);
+                    grant->setLinkId(17);
+                    grant->setFrameDelay(1);
+                    grant->setTransmitChannel(13);
+                    grant->setReceiveChannel(14);
+                    auto acknowledgment = Ptr<VdeTerAcknowledgment>();
+                    if (renewal) {
+                        acknowledgment = makeShared<VdeTerAcknowledgment>();
+                        acknowledgment->setSourceId(grant->getSourceId());
+                        acknowledgment->setDestinationId(grant->getDestinationId());
+                    }
+                    transmitTer(grant, 157237500, acknowledgment);
+                };
+                at(SimTime(variant >= 3 ? 126240 : 133440, SIMTIME_MS), [announce] { announce(false); });
+                if (variant == 3)
+                    at(VdesSlotClock().atSlot(5039), [announce] { announce(true); });
+                if (variant == 2) {
+                    at(VdesSlotClock().atSlot(5105), [this] {
+                        auto ack = makeShared<VdeSatDownlinkAck>();
+                        ack->setSatelliteId(1);
+                        ack->setShipId(shipId);
+                        transmit(ack, 20);
+                    });
+                }
+            }
+            if (!outside && !interference) {
+                at(SimTime(136), [this, blocked] {
+                    const auto ter = check_and_cast<const VdeTerMac *>(getParentModule()->getSubmodule("vessel")->getSubmodule("terMac"));
+                    const auto board = ter->getActiveBoard();
+                    requireBulletin(board && board->value.sharingSimplex && std::get<0>(board->identity) == 244000001,
+                        "Shared-band fixture did not decode the selected shoreline map");
+                    const VdesSlotClock clock;
+                    requireBulletin(ter->protectsSharedSatelliteUplink(clock.atSlot(5105), clock.atSlot(5110)) == blocked,
+                        "Unselected-shore grant did not control protection of the shared acknowledgment");
+                    requireBulletin(ter->protectsSharedSatelliteUplink(clock.atSlot(5094), clock.atSlot(5095)),
+                        "The lower-only map did not protect advertised ASC");
+                });
+            }
+            at(SimTime(215), [=] {
+                expectResults(*sender, {VDE_SUCCESS});
+                requireBulletin(recipient->segments.size() == 1 && std::get<2>(recipient->segments.front()).size() == 500 &&
+                    !sharedData.empty(), "Shared pair C did not transfer a complete segment");
+                if (!outside) {
+                    requireBulletin(!sharedAcks.empty() && (!blocked ? sharedAcks.front() < SimTime(137) :
+                        sharedAcks.front() > SimTime(137)), "The shared DSCH admission did not match the terrestrial grant");
+                    if (interference) {
+                        const auto ack = std::find_if(uplinks.begin(), uplinks.end(), [](const auto& tx) { return tx.type == 29; });
+                        requireBulletin(sharedData.size() == 2 && count(uplinks, 29) == 2 &&
+                            staticPtrCast<const VdeSatDownlinkAck>(ack->message)->getLoss(2) == 255,
+                            "Exact-band terrestrial RF did not cause one missing fragment and one retry");
+                    }
+                }
+                else
+                    requireBulletin(!terrestrial.empty(), "Outside-coverage fixture omitted autonomous terrestrial RF");
+                EV_INFO << "Satellite sharing passed\n";
+            });
+        }
     }
 
     void intercept(const ITransmission& tx, const Ptr<const VdeSatMessage>& message, bool ship)
     {
         const auto type = message->getMessageType();
+        if (scenario == "sharedInterference" && type == 30 && lostControls++ == 0) {
+            auto data = makeShared<VdeTerAcknowledgment>();
+            data->setSourceId(244000005);
+            data->setDestinationId(244001009);
+            const auto arrivalOffset = SimTime(3, SIMTIME_MS);
+            for (int i = 0; i < 89; i++)
+                at(simTime() + arrivalOffset + SimTime(i * 2) / 75, [this, data] { transmitTer(data, 161837500); });
+            return;
+        }
         if (scenario == "rollover") {
             if (type == 13 && intercepted++ == 0) {
                 const VdesSlotClock clock(946684800);
@@ -587,12 +681,16 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         if (!protocol || protocol->getProtocol() != &vdeSatProtocol)
             return;
         const auto band = check_and_cast<const ScalarTransmissionAnalogModel *>(tx->getAnalogModel());
-        requireBulletin(band->getBandwidth() == Hz(50000), "Satellite pair A occupied the wrong bandwidth");
         const auto scripted = std::string(packet->getName()) == "Scripted satellite fixture burst";
-        const auto downlinkMode = packet->getDataLength() == B(597) ? 25 : 32;
+        const auto downlinkMode = packet->getDataLength() == B(2640) ? 28 : packet->getDataLength() == B(597) ? 25 : 32;
         const auto uplinkMode = packet->getDataLength() == B(92) ? 21 : 20;
         if (const auto downlink = decodeVdeSatFrame(downlinkMode, *packet)) {
-            requireBulletin(band->getCenterFrequency() == Hz(161912500), "Satellite bulletin used the wrong signaling band");
+            requireBulletin(band->getCenterFrequency() == Hz(downlinkMode == 28 ? 161837500 : 161912500) &&
+                band->getBandwidth() == Hz(downlinkMode == 28 ? 100000 : 50000), "Satellite downlink used the wrong signaling band");
+            if (downlinkMode == 28) {
+                requireBulletin(tx->getEndTime() - tx->getStartTime() == SimTime(2392, SIMTIME_MS), "Mode 28 RF duration differed");
+                sharedData.push_back(tx->getStartTime());
+            }
             if (!scripted || !satApp) {
                 downlinks.push_back({tx->getStartTime(), downlink->getMessageType(), downlink});
                 if (satApp)
@@ -600,11 +698,24 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
             }
         }
         else {
-            requireBulletin(band->getCenterFrequency() == Hz(157312500), "Satellite uplink used the wrong signaling band");
+            const auto shared = band->getCenterFrequency() == Hz(157262500);
+            requireBulletin((shared || band->getCenterFrequency() == Hz(157312500)) && band->getBandwidth() == Hz(50000),
+                "Satellite uplink used the wrong signaling band");
             if (!scripted && shipApp) {
                 const auto decoded = decodeVdeSatFrame(uplinkMode, *packet);
                 requireBulletin(decoded != nullptr, "Invalid VDE-SAT mode-20 frame was transmitted");
                 uplinks.push_back({tx->getStartTime(), decoded->getMessageType(), decoded});
+                if (shared && uplinkMode == 21)
+                    sharedData.push_back(tx->getStartTime());
+                if (shared && decoded->getMessageType() == 29) {
+                    const auto satellite = getParentModule()->getSubmodule("satellite");
+                    const auto receiver = check_and_cast<const IRadio *>(satellite->getSubmodule("satRadio")->getSubmodule("sharedReceiver"));
+                    const auto arrival = medium->getArrival(receiver, tx);
+                    const auto range = arrival->getStartPosition().distance(tx->getStartPosition());
+                    requireBulletin(std::abs((arrival->getStartTime() - tx->getStartTime()).dbl() - range / 299792458) < 1e-10,
+                        "Pair-C acknowledgment arrival did not follow one-way propagation");
+                    sharedAcks.push_back(tx->getStartTime());
+                }
                 intercept(*tx, decoded, true);
             }
             if (par("scenario").stdstringValue() == "guard") {

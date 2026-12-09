@@ -14,6 +14,7 @@ module VdesSatellite
         string radioMediumModule = default("^.^.^.radioMedium");
         int utcEpochSeconds = default(946684800);
         bool enableBulletin = default(true);
+        bool enableSharing = default(false);
         bool hasSatApp = default(false);
         @networkNode;
         @vdesSatellite;
@@ -28,11 +29,13 @@ module VdesSatellite
         satMac: VdeSatMac {
             satellite = true;
             enableBulletin = parent.enableBulletin;
+            enableSharing = parent.enableSharing;
             utcEpochSeconds = parent.utcEpochSeconds;
             radioPortModule = "^.satRadio";
         }
         satRadio: VdeSatRadioPort {
             satellite = true;
+            enableSharing = parent.enableSharing;
             mobilityModule = "^.^.^.mobility";
             radioMediumModule = parent.radioMediumModule;
         }
@@ -42,5 +45,6 @@ module VdesSatellite
         satIn --> satMac.scriptedIn;
         satMac.radioOut --> satRadio.transmitIn;
         satRadio.receiveOut --> satMac.radioIn;
+        satRadio.sharedReceiveOut --> satMac.sharedRadioIn if enableSharing;
         satMac.rawOut --> satOut;
 }

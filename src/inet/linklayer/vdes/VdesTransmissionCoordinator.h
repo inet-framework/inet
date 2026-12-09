@@ -67,6 +67,7 @@ class INET_API VdesTransmissionCoordinator : public SimpleModule, public ais::IA
 
   public:
     bool canAccess(Service service, simtime_t start, simtime_t end) const;
+    bool canUseSharedSatelliteUplink(simtime_t start, simtime_t end) const;
     bool hasNearbyAisBase(uint32_t mmsi) const;
     int getAsmCandidateTier(simtime_t start, simtime_t end, bool otherAsmFree) const;
     int getTerCandidateTier(simtime_t start, simtime_t end) const;

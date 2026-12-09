@@ -9,6 +9,7 @@ module VdeSatRadioPort
     parameters:
         bool satellite;
         bool listen = default(true);
+        bool enableSharing = default(false);
         string receiverRadioType = default("VdesRadio");
         string mobilityModule;
         string radioMediumModule;
@@ -20,6 +21,7 @@ module VdeSatRadioPort
     gates:
         input transmitIn;
         output receiveOut;
+        output sharedReceiveOut;
     submodules:
         transmitter: VdesRadio {
             initialRadioMode = "transmitter";
@@ -33,7 +35,15 @@ module VdeSatRadioPort
             receiver.analogModel.defaultCenterFrequency = parent.satellite ? 157.3125MHz : 161.9125MHz;
             receiver.analogModel.defaultBandwidth = 50kHz;
         }
+        sharedReceiver: <receiverRadioType> like IRadio if enableSharing {
+            initialRadioMode = parent.listen ? "receiver" : "sleep";
+            transmitter.typename = "VdesTransmitter";
+            receiver.typename = "VdesReceiver";
+            receiver.analogModel.defaultCenterFrequency = parent.satellite ? 157.2625MHz : 161.8375MHz;
+            receiver.analogModel.defaultBandwidth = parent.satellite ? 50kHz : 100kHz;
+        }
     connections allowunconnected:
         transmitIn --> transmitter.upperLayerIn;
         receiver.upperLayerOut --> receiveOut;
+        sharedReceiver.upperLayerOut --> sharedReceiveOut if enableSharing;
 }

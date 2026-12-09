@@ -21,6 +21,10 @@ constexpr std::array<LogicalChannel, 13> simplexChannels{{
     {0, 3}, {1, 6}, {2, 6}, {3, 14}, {4, 1}, {3, 14}, {4, 1},
     {3, 14}, {4, 1}, {3, 14}, {4, 1}, {3, 14}, {4, 1}
 }};
+constexpr std::array<LogicalChannel, 15> sharingChannels{{
+    {0, 3}, {1, 6}, {2, 1}, {3, 4}, {4, 1}, {3, 14}, {4, 1}, {3, 14},
+    {4, 1}, {3, 14}, {4, 1}, {3, 14}, {4, 1}, {3, 14}, {4, 1}
+}};
 constexpr std::array<LogicalChannel, 12> lowerChannels{{
     {0, 3}, {1, 12}, {3, 14}, {4, 1}, {3, 14}, {4, 1},
     {3, 14}, {4, 1}, {3, 14}, {4, 1}, {3, 14}, {4, 1}
@@ -39,7 +43,7 @@ bool valid(const VdeTerBulletin& bulletin)
         bulletin.east >= -antimeridian && bulletin.east <= antimeridian &&
         bulletin.west >= -antimeridian && bulletin.west <= antimeridian &&
         bulletin.north <= pole && bulletin.south >= -pole && bulletin.north >= bulletin.south &&
-        bulletin.priority <= 3;
+        bulletin.priority <= 3 && !(bulletin.duplex && bulletin.sharingSimplex);
 }
 
 void writeSigned(MemoryOutputStream& stream, int value, int bits)
@@ -137,6 +141,8 @@ std::vector<uint8_t> VdeTerBulletin::encode() const
         writePhysicalChannel(stream, 0, 1284, mobileTransmit, racInterval, shortDataLimit, lowerChannels);
         writePhysicalChannel(stream, 1, 2284, upperMobileTransmit, upperRacInterval, upperShortDataLimit, upperChannels);
     }
+    else if (sharingSimplex)
+        writePhysicalChannel(stream, 0, 1284, mobileTransmit, racInterval, shortDataLimit, sharingChannels);
     else
         writePhysicalChannel(stream, 0, 1284, mobileTransmit, racInterval, shortDataLimit, simplexChannels);
     stream.writeByte(0);
@@ -149,19 +155,20 @@ std::vector<uint8_t> VdeTerBulletin::encode() const
         stream.writeByte(byte);
     for (const auto byte : authentication)
         stream.writeByte(byte);
-    ASSERT(stream.getLength() == B(duplex ? DUPLEX_WIRE_BYTES : WIRE_BYTES));
+    ASSERT(stream.getLength() == B(duplex ? DUPLEX_WIRE_BYTES : sharingSimplex ? SHARING_WIRE_BYTES : WIRE_BYTES));
     return stream.getData();
 }
 
 std::optional<VdeTerBulletin> VdeTerBulletin::decode(const std::vector<uint8_t>& bytes)
 {
-    if (bytes.size() != WIRE_BYTES && bytes.size() != DUPLEX_WIRE_BYTES)
+    if (bytes.size() != WIRE_BYTES && bytes.size() != DUPLEX_WIRE_BYTES && bytes.size() != SHARING_WIRE_BYTES)
         return std::nullopt;
     MemoryInputStream stream(bytes);
     VdeTerBulletin bulletin;
     bulletin.startSeconds = stream.readUint32Be();
     bulletin.lifetimeMinutes = stream.readUint16Be();
     bulletin.duplex = bytes.size() == DUPLEX_WIRE_BYTES;
+    bulletin.sharingSimplex = bytes.size() == SHARING_WIRE_BYTES;
     if (stream.readByte() != 15 || stream.readByte() != (bulletin.duplex ? 2 : 1))
         return std::nullopt;
     if (bulletin.duplex) {
@@ -169,7 +176,9 @@ std::optional<VdeTerBulletin> VdeTerBulletin::decode(const std::vector<uint8_t>&
             !readPhysicalChannel(stream, 1, 2284, bulletin.upperMobileTransmit, bulletin.upperRacInterval, bulletin.upperShortDataLimit, upperChannels))
             return std::nullopt;
     }
-    else if (!readPhysicalChannel(stream, 0, 1284, bulletin.mobileTransmit, bulletin.racInterval, bulletin.shortDataLimit, simplexChannels))
+    else if (bulletin.sharingSimplex ?
+        !readPhysicalChannel(stream, 0, 1284, bulletin.mobileTransmit, bulletin.racInterval, bulletin.shortDataLimit, sharingChannels) :
+        !readPhysicalChannel(stream, 0, 1284, bulletin.mobileTransmit, bulletin.racInterval, bulletin.shortDataLimit, simplexChannels))
         return std::nullopt;
     if (stream.readByte() != 0)
         return std::nullopt;

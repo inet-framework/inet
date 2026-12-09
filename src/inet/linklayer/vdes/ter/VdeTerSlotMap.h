@@ -9,7 +9,7 @@ namespace inet::vdes::ter {
 
 enum class VdeTerLeg { LOWER, UPPER };
 enum class VdeTerSlotFunction { BBSC, RAC, ASC, DC, DSCH };
-enum class VdeTerMap { DEFAULT_LOWER, DEFAULT_UPPER, CONTROLLED_SIMPLEX };
+enum class VdeTerMap { DEFAULT_LOWER, DEFAULT_UPPER, CONTROLLED_SIMPLEX, SHARING_SIMPLEX };
 
 struct INET_API VdeTerSlot
 {

@@ -11,7 +11,9 @@ bool VdeTerMac::usesDuplexAccess() const
 
 VdeTerMap VdeTerMac::ascMap() const
 {
-    return usesDuplexAccess() ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::CONTROLLED_SIMPLEX;
+    const auto data = dataMap();
+    return usesDuplexAccess() ? VdeTerMap::DEFAULT_UPPER :
+        data == VdeTerMap::SHARING_SIMPLEX ? data : VdeTerMap::CONTROLLED_SIMPLEX;
 }
 
 VdeTerMap VdeTerMac::racMap(uint32_t peer) const

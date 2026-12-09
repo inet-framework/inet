@@ -11,7 +11,8 @@ using namespace inet::vdes::sat;
 for (const auto& [link, size, capacity, symbols, rate, slots] :
     std::vector<std::tuple<int, int, int, int, int, int>>{{21, 92, 73, 627, 33600, 1}, {25, 597, 578, 10046, 4200, 90}}) {
     const auto& mode = physicallayer::getVdesPhyMode(link);
-    ASSERT(mode.informationBytes == size && mode.getDuration() == SimTime(symbols) / rate && mode.slots == slots);
+    if (mode.informationBytes != size || mode.getDuration() != SimTime(symbols) / rate || mode.slots != slots)
+        throw cRuntimeError("Satellite data mode differs from the independent PHY dimensions");
     auto fragment = makeShared<VdeSatFragment>();
     fragment->setMessageType(30);
     fragment->setSourceId(244001001);
@@ -20,10 +21,28 @@ for (const auto& [link, size, capacity, symbols, rate, slots] :
     fragment->setPayloadArraySize(capacity);
     fragment->setChunkLength(B(15 + capacity));
     auto bytes = encodeVdeSatFrame(link, fragment);
-    ASSERT(bytes->getChunkLength() == B(size));
+    if (bytes->getChunkLength() != B(size))
+        throw cRuntimeError("Satellite block has the wrong length");
     const Packet packet("Allocated satellite PHY block", bytes);
-    ASSERT(dynamicPtrCast<const VdeSatFragment>(decodeVdeSatFrame(link, packet))->getPayloadArraySize() == static_cast<size_t>(capacity));
+    const auto decoded = dynamicPtrCast<const VdeSatFragment>(decodeVdeSatFrame(link, packet));
+    if (!decoded || decoded->getPayloadArraySize() != static_cast<size_t>(capacity))
+        throw cRuntimeError("Satellite fragment did not recover its full payload");
 }
+std::vector<uint8_t> expected{0x1e, 0x0a, 0x49, 0x10, 0x20, 0x30, 0x40, 0x01, 0x07, 0x50, 0x60, 0x70, 0x80, 0, 0};
+expected.resize(2636, 0xa5);
+expected.insert(expected.end(), {0xc7, 0xd3, 0xdd, 0x5f});
+auto fragment = makeShared<VdeSatFragment>();
+fragment->setMessageType(30);
+fragment->setSourceId(0x10203040);
+fragment->setSatelliteId(1);
+fragment->setSessionId(7);
+fragment->setDestinationId(0x50607080);
+fragment->setPayloadArraySize(2621);
+fragment->setChunkLength(B(2636));
+for (size_t i = 0; i < 2621; i++)
+    fragment->setPayload(i, 0xa5);
+if (encodeVdeSatFrame(28, fragment)->getBytes() != expected)
+    throw cRuntimeError("Mode 28 differs from the independent 4 by 660 byte vector");
 EV << "Allocated satellite modes passed\n";
 
 %contains: stdout

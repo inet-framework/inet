@@ -26,7 +26,7 @@ bool supports(uint8_t linkId, uint8_t messageType)
     if (linkId == 32)
         return (messageType >= 1 && messageType <= 6) || (messageType >= 10 && messageType <= 14) ||
             messageType == 16 || messageType == 34;
-    if (linkId == 21 || linkId == 25)
+    if (linkId == 21 || linkId == 25 || linkId == 28)
         return messageType >= 30 && messageType <= 32;
     return false;
 }
@@ -82,7 +82,7 @@ Ptr<BytesChunk> encodeVdeSatFrame(uint8_t linkId, const Ptr<const VdeSatMessage>
 
 Ptr<const VdeSatMessage> decodeVdeSatFrame(uint8_t linkId, const Packet& packet)
 {
-    if (linkId != 20 && linkId != 21 && linkId != 25 && linkId != 32)
+    if (linkId != 20 && linkId != 21 && linkId != 25 && linkId != 28 && linkId != 32)
         return nullptr;
     const auto& mode = physicallayer::getVdesPhyMode(linkId);
     if (packet.hasBitError() || packet.getDataLength() != B(mode.informationBytes))

@@ -1,0 +1,32 @@
+%description:
+Verify actual satellite pair C resources, reception and terrestrial sharing.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite sharing fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 216s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "sharedInterference"
+*.probe.variant = ${case=0}
+*.sharing = true
+*.altitude = 1200000m
+*.shoreCount = 0
+*.terrestrial = false
+*.vessel.hasSatApp = true
+*.vessel.satApp.typename = "VdeSatSocketProbe"
+*.satellite.hasSatApp = true
+*.satellite.satApp.typename = "VdeSatSocketProbe"
+*.satellite.satMac.accessControls = xml("<controls><control version='1' due='62' accessClass='0' selectionInterval='0' racLimit='3' fragmentRetries='3'/></controls>")
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite sharing passed

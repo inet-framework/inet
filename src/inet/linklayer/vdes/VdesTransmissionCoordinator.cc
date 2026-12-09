@@ -56,6 +56,11 @@ bool VdesTransmissionCoordinator::hasNearbyAisBase(uint32_t mmsi) const
     return aisMac != nullptr && aisMac->hasNearbyEquipmentBase(mmsi);
 }
 
+bool VdesTransmissionCoordinator::canUseSharedSatelliteUplink(simtime_t start, simtime_t end) const
+{
+    return canAccess(Service::SAT, start, end) && (!terMac || !terMac->protectsSharedSatelliteUplink(start, end));
+}
+
 int VdesTransmissionCoordinator::getAsmCandidateTier(simtime_t start, simtime_t end, bool otherAsmFree) const
 {
     if (!canAccess(Service::ASM, start, end))

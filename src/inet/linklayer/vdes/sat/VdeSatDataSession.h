@@ -57,6 +57,7 @@ struct VdeSatDataSession
 
     Key key;
     unsigned retries;
+    uint8_t downlinkMode = 25;
     std::optional<VdeSatSegmentRequest> request;
     std::map<int64_t, Row> rows;
     std::vector<Fragment> fragments;

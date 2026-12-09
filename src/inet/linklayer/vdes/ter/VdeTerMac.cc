@@ -84,6 +84,8 @@ void VdeTerMac::initialize(int stage)
         protectBbsc = par("protectBbsc");
         reuseFreeDataForRac = par("reuseFreeDataForRac");
         shoreDuplex = par("duplex");
+        shoreSharingSimplex = par("sharingSimplex");
+        monitorForSatelliteSharing = par("monitorForSatelliteSharing");
         adaptiveMode = par("adaptiveMode");
         const auto delay = par("allocationDelay").intValue();
         const auto lanes = par("uplinkLanes").intValue();
@@ -189,6 +191,7 @@ void VdeTerMac::stop()
     boards.clear();
     active.reset();
     overlap.reset();
+    sharingAssignments.clear();
     dataAccessInitialized = false;
     localBoard.reset();
     advertisedFragments.clear();
@@ -272,6 +275,12 @@ void VdeTerMac::receiveFrame(Packet *packet)
         processBulletin(*first, leg, clock.slotAt(timing->getStartTime()));
     }
     const auto incomingUpper = band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::UPPER);
+    if (monitorForSatelliteSharing && role == Role::SHIP && (mode == 17 || mode == 19)) {
+        const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
+        if (grant)
+            observeSharedAllocation(*grant, clock.slotAt(packet->getTag<SignalTimeInd>()->getStartTime()), incomingUpper,
+                dynamicPtrCast<const VdeTerResourceRequest>(first) != nullptr);
+    }
     const auto map = usesDuplexAccess() ? (incomingUpper ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::DEFAULT_LOWER) : dataMap();
     if ((mode == 17 || (mode == 19 && adaptiveMode)) && role != Role::FIXTURE &&
         (usesDuplexAccess() ? (role == Role::SHIP || !incomingUpper) : band->getCenterFrequency() == dataFrequency())) {
@@ -356,6 +365,7 @@ void VdeTerMac::configureShore()
     bulletin.shortDataLimit = field("bulletinShortDataLimit", 0, 127);
     bulletin.mobileTransmit = par("bulletinMobileTransmit");
     bulletin.duplex = shoreDuplex;
+    bulletin.sharingSimplex = shoreSharingSimplex;
     bulletin.upperMobileTransmit = par("bulletinUpperMobileTransmit");
     bulletin.upperRacInterval = field("bulletinUpperRacInterval", 0, 511);
     bulletin.upperShortDataLimit = field("bulletinUpperShortDataLimit", 0, 127);
@@ -467,7 +477,9 @@ void VdeTerMac::processBulletin(const VdeTerMessage& message, VdeTerLeg leg, int
             current.expiry <= simTime())
             return;
         const auto final = current.nextFragment == fragmentCount - 1;
-        const auto wireBytes = current.bytes[7] == 2 ? VdeTerBulletin::DUPLEX_WIRE_BYTES : VdeTerBulletin::WIRE_BYTES;
+        auto wireBytes = current.bytes[7] == 2 ? VdeTerBulletin::DUPLEX_WIRE_BYTES : VdeTerBulletin::WIRE_BYTES;
+        if (final && current.bytes[7] == 1 && current.bytes.size() + follow->getPayloadArraySize() == VdeTerBulletin::SHARING_WIRE_BYTES)
+            wireBytes = VdeTerBulletin::SHARING_WIRE_BYTES;
         const auto size = final ? wireBytes - startCapacity - (fragmentCount - 2) * continuationCapacity :
             continuationCapacity;
         if (message.getMessageType() != (final ? 22 : 21) || follow->getPayloadArraySize() != static_cast<size_t>(size))
@@ -566,6 +578,9 @@ void VdeTerMac::checkBoards()
         it = it->second.expiry <= now ? boards.erase(it) : std::next(it);
 
     const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(now)).frame;
+    sharingAssignments.erase(std::remove_if(sharingAssignments.begin(), sharingAssignments.end(), [&](const auto& entry) {
+        return entry.second.expiry <= frame || !boards.count(entry.first);
+    }), sharingAssignments.end());
     if (now == clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame, 0, 0))) {
         if (role == Role::SHIP)
             updateOverlap(frame);

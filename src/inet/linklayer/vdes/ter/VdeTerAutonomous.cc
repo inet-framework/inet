@@ -39,6 +39,9 @@ bool VdeTerMac::canUseDataAccess(VdeTerMap map) const
 
 VdeTerMap VdeTerMac::dataMap() const
 {
+    const auto board = getSelectedBoard();
+    if (role == Role::SHORE ? shoreSharingSimplex : board && board->value.sharingSimplex)
+        return VdeTerMap::SHARING_SIMPLEX;
     return usesAutonomousAccess() ? VdeTerMap::DEFAULT_UPPER :
         usesDuplexAccess() ? VdeTerMap::DEFAULT_LOWER : VdeTerMap::CONTROLLED_SIMPLEX;
 }
@@ -65,8 +68,8 @@ void VdeTerMac::updateDataAccess()
         const auto applyMode = [](physicallayer::IRadio *radio, bool receive) {
             radio->setRadioMode(receive ? physicallayer::IRadio::RADIO_MODE_RECEIVER : physicallayer::IRadio::RADIO_MODE_SLEEP);
         };
-        applyMode(dataReceivers[0], controller.has_value());
-        applyMode(dataReceivers[1], !controller || duplex);
+        applyMode(dataReceivers[0], monitorForSatelliteSharing || controller.has_value());
+        applyMode(dataReceivers[1], monitorForSatelliteSharing || !controller || duplex);
         for (auto& slots : observedDataSlots)
             slots.clear();
     }
