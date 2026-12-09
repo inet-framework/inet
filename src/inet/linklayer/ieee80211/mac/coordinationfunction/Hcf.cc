@@ -1243,15 +1243,22 @@ void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
             return originatorAckPolicy->isBlockAckPolicyEligibleFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
         };
         preview = prepareBasicSizedData(queue, true, header, fits, eligible);
+        // The complete MPDU can require protection or a different rate than the queue head used to size it.
+        while (preview && preview->aggregate) {
+            auto packet = preview->packet.get();
+            if (originatorAckPolicy->computeAckPolicy(packet, packet->peekAtFront<Ieee80211DataHeader>(), agreement) == BLOCK_ACK &&
+                qos->basicOpeningFits(packet))
+                break;
+            auto rejectedLength = packet->getDataLength();
+            auto shorterFits = [&](b length) { return length < rejectedLength && fits(length); };
+            preview = prepareBasicSizedData(queue, true, header, shorterFits, eligible);
+            if (!preview || (preview->aggregate && preview->packet->getDataLength() >= rejectedLength)) {
+                preview = service->prepareFrame(queue, false);
+                break;
+            }
+        }
         if (!preview)
             return;
-        if (preview->aggregate && (originatorAckPolicy->computeAckPolicy(preview->packet.get(), preview->packet->peekAtFront<Ieee80211DataHeader>(), agreement) != BLOCK_ACK ||
-                !qos->basicOpeningFits(preview->packet.get()))) {
-            // The Normal Ack path needs an owned MPDU. Leave the rest of this prefix queued.
-            preview = service->prepareFrame(queue, false);
-            if (!preview)
-                return;
-        }
     }
     if ((preview->aggregate || retry) && context->isRtsNeededForBasicBlockAckOpening(preview->packet.get(), preview->packet->peekAtFront<Ieee80211DataHeader>())) {
         qos->openingBasicData = std::move(preview);
