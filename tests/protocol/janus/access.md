@@ -1,6 +1,6 @@
 # JANUS abstract PHY and channel access checks
 
-The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through 36 scenarios in a single fixture. The pinned base lacked these JANUS paths.
+The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through 40 scenarios in a single fixture. The pinned base lacked these JANUS paths.
 
 | Run | Stimulus | Production evidence |
 | --- | --- | --- |
@@ -30,6 +30,10 @@ The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel
 | 33 | End a 3 pW interferer and start a 6 pW interferer at the observation boundary at 2.2 s. | The window ending at the first start measures 1 pW, the window ending at 2.2 s measures 4 pW, and the next window measures 7 pW. |
 | 34 | Send the repeat announcement from run 6 and acquire an ordinary packet at 19 s. | The packet departs at 21.2 s, when a second prediction would overlap. The original prediction blocks the earlier candidate in run 6. |
 | 35 | Repeat run 5 with the interfering signal removed. | The MAC delivers the reservation. Every ordinary observation is access-busy with idle energy. The ordinary packet cannot depart at 4.5 s. |
+| 36 | Shift the 100 pW interferer from run 5 to end 1 ns before the wanted arrival at 1.1 s. | The local radio observes the interferer ending as scheduled. The wanted packet arrives with minimum SNIR 100 and no bit errors. The MAC delivers its reservation and holds ordinary access past 4.5 s. |
+| 37 | Move the last busy endpoint in run 11 from 2.0 s to 1.0 s. | All four busy windows occur by 1.0 s. The guard has expired by 2.2 s, when the MAC departs without a contention draw. |
+| 38 | Push an ordinary baseline with distinct application data synchronously during the first switch to TX at 2.2 s. | The first frame has been committed and the radio has yet to start it. The MAC pulls packets at 0 and 3.3 s, transmits them in order at 2.2 and 5.5 s, and restores RX at 3.3 and 6.6 s. The second observation starts with the window ending at 3.4 s. |
+| 39 | Repeat run 2 with the schedule bit clear and a valid CRC, retaining the reservation index bits. | Both runs deliver at 2.2 s, ahead of the same-time access observation. The final window measures 1.5 pW in each run. With scheduling disabled, the MAC departs at 2.2 s without a contention draw. |
 
 The fixture uses 1 pW integrated background power and 4160 Hz listening bands. This yields exactly 1.0 minimum SNIR for the 1 pW equality stimulus. Runs 13–24 passed in debug mode against `891e32abe8`. The expanded cases use the production implementation at `8642d6b175`.
 
@@ -40,12 +44,34 @@ sequenceDiagram
     participant R as Local radio
     participant M as Local MAC
     participant A as Application
-    Note over R,M: Reservation arrives during [1.1, 2.2)
+    Note over R,M: CRC-valid announcement arrives during [1.1, 2.2)
     R->>M: Deliver received baseline at 2.2 s
-    M->>M: Verify CRC and record interval [2.2, 12.2)
+    M->>M: Verify CRC and record interval if schedule bit is set
     M->>A: Deliver the valid message
     M->>M: Run the initial ordinary-access decision at 2.2 s
-    Note over M: [2.2, 3.3) intersects the reservation
+    alt Schedule enabled
+        Note over M: [2.2, 3.3) intersects the reservation
+    else Schedule disabled
+        M->>R: Transmit the queued baseline
+    end
+```
+
+```mermaid
+sequenceDiagram
+    participant P as Test probe
+    participant Q as Packet queue
+    participant M as Local MAC
+    participant R as Local radio
+    M->>R: 2.2 s Switch to TX after committing first packet
+    R->>P: Notify TX mode synchronously
+    P->>Q: Enqueue the next ordinary packet
+    Q->>M: Notify packet availability
+    Note over Q,M: Leave the new packet queued
+    M->>R: Send the committed packet
+    R->>M: 3.3 s Transmission completed
+    M->>R: Restore RX
+    M->>Q: Pull the next packet
+    M->>R: 5.5 s Transmit after a fresh observation period
 ```
 
 The fixture uses the selected ANEP-87 timing and fields. Fixed background, threshold reception, first contention slot alignment, and receiver-local occupancy are model choices. The tests do not establish adaptive estimation, an on-air modem implementation or preemption. The [node module test](../../module/JanusNode_1.test) separately observes successful delivery through a 150 m vertical acoustic path with real generated application traffic.
