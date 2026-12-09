@@ -1,0 +1,4 @@
+Packet-level maritime AIS and ASM coexistence
+
+The VDES research model adds direct-UTC AIS and ASM vessels and shore stations. The ASM service supports ordinary, fixed, recurring, scheduled, addressed and geographical transmissions.
+The model accounts for RF occupancy, shared-equipment admission, selected co-site reception loss and ASM congestion control. The examples demonstrate mixed fleets and comparable AIS Message 8 and ASM workloads.

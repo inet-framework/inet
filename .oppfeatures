@@ -106,6 +106,19 @@
         linkerFlags = ""
         />
     <feature
+        id = "VdesExamples"
+        name = "VDES examples"
+        description = "Maritime AIS and VDES coexistence examples."
+        initiallyEnabled = "true"
+        requires = "Vdes"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.examples.vdes"
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "VdesTests"
         name = "VDES protocol tests"
         description = "Focused maritime VDES protocol tests."

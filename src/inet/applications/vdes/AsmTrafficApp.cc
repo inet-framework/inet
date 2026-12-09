@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include <sstream>
+
 #include "inet/applications/base/ApplicationBase.h"
+#include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
 #include "inet/linklayer/vdes/asm/AsmSocket.h"
 
 namespace inet::vdes::asm_ {
@@ -27,12 +30,12 @@ class AsmTrafficApp : public ApplicationBase, public AsmSocket::Callback
         if (message == transmit) {
             const std::string payload = par("applicationData").stdstringValue();
             const std::vector<uint8_t> bytes(payload.begin(), payload.end());
-            if (par("scheduled").boolValue())
-                socket.scheduledBroadcast(par("applicationId").intValue(), bytes,
-                    par("priority").intValue(), SIMTIME_ZERO, par("coded").boolValue());
-            else
-                socket.broadcast(par("applicationId").intValue(), bytes, par("priority").intValue(),
-                    SIMTIME_ZERO, 2, 8, par("requireDesignatedAccess").boolValue());
+            const auto identifier = par("applicationId").intValue();
+            const auto priority = par("priority").intValue();
+            const auto id = par("scheduled").boolValue() ?
+                socket.scheduledBroadcast(identifier, bytes, priority, SIMTIME_ZERO, par("coded").boolValue()) :
+                socket.broadcast(identifier, bytes, priority, SIMTIME_ZERO, 2, 8, par("requireDesignatedAccess").boolValue());
+            EV_INFO << "Submitted ASM request " << id << endl;
         }
         else
             socket.processMessage(message);
@@ -70,7 +73,28 @@ class AsmTrafficApp : public ApplicationBase, public AsmSocket::Callback
 
     virtual void broadcastReceived(const Packet& packet) override
     {
-        EV_INFO << "Received ASM broadcast " << packet.getName() << endl;
+        const auto payload = packet.peekData();
+        if (const auto broadcast = dynamicPtrCast<const AsmBroadcastMessage>(payload))
+            logBroadcast(packet.getName(), *broadcast);
+        else if (const auto scheduled = dynamicPtrCast<const AsmScheduledBroadcastData>(payload))
+            logBroadcast(packet.getName(), *scheduled);
+        else
+            EV_INFO << "Received ASM " << packet.getName() << endl;
+    }
+
+    template<typename Message>
+    void logBroadcast(const char *name, const Message& message) const
+    {
+        std::ostringstream data;
+        data << std::hex;
+        for (size_t i = 0; i < message.getPayloadBitsArraySize(); i += 4) {
+            unsigned nibble = 0;
+            for (size_t j = 0; j < 4; j++)
+                nibble = (nibble << 1) | (i + j < message.getPayloadBitsArraySize() && message.getPayloadBits(i + j));
+            data << nibble;
+        }
+        EV_INFO << "Received " << name << " from " << message.getSourceId() << ", application "
+                << message.getApplicationId() << ", data " << data.str() << endl;
     }
 
   public:

@@ -12,4 +12,5 @@ simple VdesTransmissionCoordinator extends SimpleModule
         bool idealCrossServiceIsolation = default(false);
         @class(vdes::VdesTransmissionCoordinator);
         @signal[latePriorityConflict];
+        @statistic[latePriorityConflicts](source=latePriorityConflict; record=count);
 }
