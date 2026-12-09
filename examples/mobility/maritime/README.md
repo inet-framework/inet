@@ -13,6 +13,8 @@ inet --debug -u Cmdenv -c SyntheticTraffic
 
 The `-i images` argument adds the local chart directory to the image search path. The INET environment supplies the shared node icons. In Qtenv, zoom out to view the chart, then zoom into the vessels northwest of A Coruña to watch their icons rotate and their trails grow. The cargo ship heads northwest and the tanker southeast. Both move at about 10.6 knots until 540 s, then dwell until 720 s. The moving legs were sampled along their great-circle arcs and fall on open-water pixels in the chart. The coast station and buoy remain fixed.
 
+The scalar file records the last and mean ECEF position of each vessel in meters as `positionX`, `positionY`, and `positionZ`. The mean is over the position samples, including the final dwell. Add `'--**.position*.result-recording-modes=default,+vector'` to the Cmdenv command to inspect the tracks sample by sample.
+
 ## AIS playback
 
 For communication research, `prepare_ais_tracks.py --mode research` accepts
