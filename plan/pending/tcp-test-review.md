@@ -224,7 +224,10 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
 - **D4 Reviewer model.** Recommended: Sonnet for the first pass, Opus for the adjudication; after
   the pilot, Opus for a kind if Sonnet misses seeded defects in that kind.
   After the pilot (2026-12-09) the user chose: Sonnet for all 53 batches, and Opus as a second
-  reviewer of the 11 RFC batches (`results/<batch>.opus.md`).
+  reviewer of the 11 RFC batches (`results/<batch>.opus.md`). After S6 the user chose Opus as a
+  second reviewer of the other 42 batches too (module, parameter, unit; about 6.5 M Opus tokens),
+  because on the RFC tests Opus found 25 non-OK rows that Sonnet gave OK. S7 starts when these
+  runs are done, and it merges the findings of both reviewers.
 - **D5 Orchestration.** Recommended: Agent tool in waves. A Workflow script can also run the
   batches, but only if the user asks for it.
 - **D6 OVERSPEC.** Recommended: report it, with the lowest priority.
