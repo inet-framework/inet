@@ -22,7 +22,7 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 {
   public:
     std::vector<int> sentSubtypes;
-    std::vector<Ieee80211ReasonCode> sentDeauthReasons;
+    std::vector<Ieee80211StatusCode> associationResponseStatuses;
 
   protected:
     virtual void start() override
@@ -36,10 +36,10 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
             int subtype, const MacAddress& destAddr, uint64_t transactionId = 0) override
     {
         sentSubtypes.push_back(subtype);
-        if (subtype == ST_DEAUTHENTICATION) {
-            auto deauth = dynamicPtrCast<const Ieee80211DeauthenticationFrame>(body);
-            if (deauth != nullptr)
-                sentDeauthReasons.push_back(deauth->getReasonCode());
+        if (subtype == ST_ASSOCIATIONRESPONSE) {
+            auto response = dynamicPtrCast<const Ieee80211AssociationResponseFrame>(body);
+            if (response != nullptr)
+                associationResponseStatuses.push_back(response->getStatusCode());
         }
     }
 
@@ -176,16 +176,16 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(!mgmt->hasPeerHtState(staAddress));
 
         // 4. Former station attempts to associate directly WITHOUT authenticating first
-        size_t deauthCountBefore = mgmt->sentDeauthReasons.size();
+        size_t responseCountBefore = mgmt->associationResponseStatuses.size();
         mgmt->submitAssociationRequest(staAddress);
 
-        // AP must reject unauthenticated association request with Deauthentication (RC_NONAUTH_ASS_REQUEST)
-        ASSERT(mgmt->sentDeauthReasons.size() == deauthCountBefore + 1);
-        ASSERT(mgmt->sentDeauthReasons.back() == RC_NONAUTH_ASS_REQUEST);
+        // IEEE 802.11-2024 11.3.5.3(a)-(b) requires an Association Response refusing State 1.
+        ASSERT(mgmt->associationResponseStatuses.size() == responseCountBefore + 1);
+        ASSERT(mgmt->associationResponseStatuses.back() != SC_SUCCESSFUL);
         ASSERT(!mgmt->hasStation(staAddress) || mgmt->getStationStatus(staAddress) != Ieee80211Mib::ASSOCIATED);
         ASSERT(!mgmt->hasCommittedAid(staAddress));
         ASSERT(!mgmt->hasPeerHtState(staAddress));
-        std::cout << "Former station unauthenticated association request correctly rejected with deauthentication.\n";
+        std::cout << "Former station unauthenticated association request refused.\n";
 
         // 5. Former station authenticates again
         mgmt->submitAuthenticationRequest(staAddress);
@@ -290,7 +290,7 @@ Station successfully associated before AP shutdown.
 AP lifecycle teardown cleared all station, AID, and peer HT states.
 
 %contains: stdout
-Former station unauthenticated association request correctly rejected with deauthentication.
+Former station unauthenticated association request refused.
 
 %contains: stdout
 Former station successfully re-authenticated and re-associated after AP restart.

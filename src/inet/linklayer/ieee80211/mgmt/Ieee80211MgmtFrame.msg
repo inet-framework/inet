@@ -88,6 +88,7 @@ enum Ieee80211StatusCode
 
     SC_SUCCESSFUL = 0;
     SC_UNSPECIFIED = 1;
+    SC_NOT_AUTHENTICATED = 9;
     SC_UNSUP_CAP = 10;
     SC_REASS_DENIED = 11;
     SC_ASS_DENIED_UNKNOWN = 12;
@@ -118,6 +119,7 @@ struct Ieee80211SupportedRatesElement
 {
     short numRates; // number of rates (1..8)
     double rate[8]; // in Mbit/s; should be multiple of 500 kbit/s
+    short membershipSelector[8]; // zero for a rate, otherwise the 7-bit selector value
     bool basicRate[8]; // BSS membership/basic-rate bit
 }
 
@@ -126,6 +128,7 @@ struct Ieee80211ExtendedSupportedRatesElement
 {
     short numRates; // number of rates (1..255)
     double rate[255]; // in Mbit/s; should be multiple of 500 kbit/s
+    short membershipSelector[255]; // zero for a rate, otherwise the 7-bit selector value
     bool basicRate[255]; // BSS membership/basic-rate bit
 }
 

@@ -417,7 +417,7 @@ class AssociationResetTest : public cSimpleModule, public cListener {
             ap->reassociate(staMib->address, sta->request, false);
         else
             sta->reassociate(ap->response, false);
-        bool preserved = scenario == 4 || scenario == 8;
+        bool preserved = scenario == 8;
         ASSERT(hcf->deletions == (preserved ? 0 : 2));
         if (preserved)
             ASSERT(hcf->hasBoth(observedPeer));

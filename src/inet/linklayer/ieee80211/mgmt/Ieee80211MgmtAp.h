@@ -38,6 +38,7 @@ class INET_API Ieee80211MgmtAp : public Ieee80211MgmtApBase
         MacAddress address;
         int authSeqExpected; // when NOT_AUTHENTICATED: transaction sequence number of next expected auth frame
         bool pendingAssociationSuccessful = false;
+        bool pendingPeerContextReset = false;
         uint64_t pendingAssociationTransactionId = 0;
         Ieee80211RateSetState pendingPeerRateSet;
         bool pendingHtStateAvailable = false;

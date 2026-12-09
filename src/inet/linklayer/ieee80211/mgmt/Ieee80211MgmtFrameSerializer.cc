@@ -42,7 +42,6 @@ static constexpr uint8_t EXTENDED_SUPPORTED_RATES_ELEMENT_ID = 50;
 static constexpr uint8_t MAX_SUPPORTED_RATES = 8;
 static constexpr uint16_t MAX_EXTENDED_SUPPORTED_RATES = 255;
 static constexpr double SUPPORTED_RATE_UNIT = 0.5;
-static constexpr double MAX_SUPPORTED_RATE_UNITS = 127;
 static constexpr uint16_t ASSOCIATION_ID_MARKER = 0xC000;
 static constexpr uint16_t ASSOCIATION_ID_MASK = 0x3FFF;
 static constexpr int MAX_LOGICAL_ASSOCIATION_ID = 2007;
@@ -136,14 +135,19 @@ static void validateExtendedSupportedRatesCount(int numRates)
         throw cRuntimeError("Malformed Extended Supported Rates element length: %d", numRates);
 }
 
-static uint8_t encodeSupportedRate(double rate, bool basicRate)
+static uint8_t encodeSupportedRate(double rate, bool basicRate, int membershipSelector)
 {
+    if (membershipSelector != 0) {
+        if (membershipSelector < 122 || membershipSelector > 127 || rate != 0)
+            throw cRuntimeError("Unsupported BSS membership selector: %d", membershipSelector);
+        return membershipSelector | (basicRate ? 0x80 : 0);
+    }
     const double rateUnits = std::ceil(rate / SUPPORTED_RATE_UNIT);
     // IEEE Std 802.11-2024, 9.4.2.3 and 11.1.4.6: a legacy rate is
-    // represented in 500 kb/s units, rounded up when necessary, up to
-    // 63.5 Mb/s. Bit 7 identifies a basic rate.
+    // represented in 500 kb/s units, rounded up when necessary. Values
+    // 122 through 127 identify membership selectors.
     if (!std::isfinite(rate) || rate <= 0 || !std::isfinite(rateUnits) ||
-            rateUnits < 1 || rateUnits > MAX_SUPPORTED_RATE_UNITS)
+            rateUnits < 1 || rateUnits >= 122)
         throw cRuntimeError("Unsupported Supported Rate value: %g Mb/s", rate);
     return static_cast<uint8_t>(rateUnits) | (basicRate ? 0x80 : 0);
 }
@@ -154,7 +158,7 @@ static void writeSupportedRatesElement(MemoryOutputStream& stream, const Ieee802
     stream.writeByte(SUPPORTED_RATES_ELEMENT_ID);
     stream.writeByte(supportedRates.numRates);
     for (int i = 0; i < supportedRates.numRates; i++)
-        stream.writeByte(encodeSupportedRate(supportedRates.rate[i], supportedRates.basicRate[i]));
+        stream.writeByte(encodeSupportedRate(supportedRates.rate[i], supportedRates.basicRate[i], supportedRates.membershipSelector[i]));
 }
 
 static void writeExtendedSupportedRatesElement(MemoryOutputStream& stream, const Ieee80211ExtendedSupportedRatesElement& supportedRates)
@@ -163,7 +167,7 @@ static void writeExtendedSupportedRatesElement(MemoryOutputStream& stream, const
     stream.writeByte(EXTENDED_SUPPORTED_RATES_ELEMENT_ID);
     stream.writeByte(supportedRates.numRates);
     for (int i = 0; i < supportedRates.numRates; i++)
-        stream.writeByte(encodeSupportedRate(supportedRates.rate[i], supportedRates.basicRate[i]));
+        stream.writeByte(encodeSupportedRate(supportedRates.rate[i], supportedRates.basicRate[i], supportedRates.membershipSelector[i]));
 }
 
 template<typename Frame>
@@ -202,7 +206,10 @@ static void readExtendedSupportedRatesElement(MemoryInputStream& stream, int len
         if ((encodedRate & 0x7F) == 0)
             frame->markIncorrect();
         supportedRates.basicRate[i] = (encodedRate & 0x80) != 0;
-        supportedRates.rate[i] = (double)(encodedRate & 0x7F) * SUPPORTED_RATE_UNIT;
+        if ((encodedRate & 0x7F) >= 122)
+            supportedRates.membershipSelector[i] = encodedRate & 0x7F;
+        else
+            supportedRates.rate[i] = (double)(encodedRate & 0x7F) * SUPPORTED_RATE_UNIT;
     }
     frame->setExtendedSupportedRatesPresent(true);
     frame->setExtendedSupportedRates(supportedRates);
@@ -595,7 +602,10 @@ static void deserializeSupportedRates(MemoryInputStream& stream, Ieee80211MgmtFr
         if ((encodedRate & 0x7F) == 0)
             frame.markIncorrect();
         supportedRates.basicRate[i] = (encodedRate & 0x80) != 0;
-        supportedRates.rate[i] = (double)(encodedRate & 0x7F) * SUPPORTED_RATE_UNIT;
+        if ((encodedRate & 0x7F) >= 122)
+            supportedRates.membershipSelector[i] = encodedRate & 0x7F;
+        else
+            supportedRates.rate[i] = (double)(encodedRate & 0x7F) * SUPPORTED_RATE_UNIT;
     }
 }
 

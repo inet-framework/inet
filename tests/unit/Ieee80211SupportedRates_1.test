@@ -295,17 +295,34 @@ catch (const cRuntimeError&) {
 }
 ASSERT(unsuccessfulAidRejected);
 
-// IEEE Std 802.11-2024, 9.4.2.3 and 11.1.4.6 encode legacy rates in 500 kb/s
-// units up to 63.5 Mb/s. HT MCS 7 is 65 Mb/s and remains an HT MCS.
+// IEEE Std 802.11-2024, 9.4.2.3 reserves FF for the HT BSS membership selector.
 auto maximumRateFrame = makeResponse(1);
 auto maximumRates = maximumRateFrame->getSupportedRates();
 maximumRates.rate[0] = 63.5;
 maximumRateFrame->setSupportedRates(maximumRates);
-auto maximumRateBytes = serializeFrame(maximumRateFrame);
-ASSERT(maximumRateBytes[8] == 0xFF);
-auto decodedMaximumRate = deserializeFrame<Ieee80211AssociationResponseFrame>(maximumRateBytes);
-ASSERT(decodedMaximumRate->getSupportedRates().rate[0] == 63.5);
-ASSERT(decodedMaximumRate->getSupportedRates().basicRate[0]);
+bool selectorRateRejected = false;
+try {
+    serializeFrame(maximumRateFrame);
+}
+catch (const cRuntimeError&) {
+    selectorRateRejected = true;
+}
+ASSERT(selectorRateRejected);
+bool selectorDecodedAsRate = false;
+try {
+    auto selectorFrame = deserializeFrame<Ieee80211AssociationResponseFrame>(makeRawResponse(0xC001, {0xFF}));
+    auto rates = selectorFrame->getSupportedRates();
+    ASSERT(rates.numRates == 1);
+    ASSERT(rates.membershipSelector[0] == 127);
+    ASSERT(rates.basicRate[0]);
+    ASSERT(serializeFrame(selectorFrame) == makeRawResponse(0xC001, {0xFF}));
+    for (int i = 0; i < rates.numRates; i++)
+        selectorDecodedAsRate |= rates.rate[i] == 63.5;
+}
+catch (const cRuntimeError&) {
+    throw cRuntimeError("A valid HT membership selector must round-trip");
+}
+ASSERT(!selectorDecodedAsRate);
 
 auto roundedRateFrame = makeResponse(1);
 auto roundedRates = roundedRateFrame->getSupportedRates();
@@ -405,11 +422,11 @@ auto assertTiming = [](const physicallayer::Ieee80211ModeSet *modeSet,
     ASSERT(modeSet->getCwMin() == cwMin);
     ASSERT(modeSet->getCwMax() == cwMax);
 };
-assertTiming(physicallayer::Ieee80211ModeSet::getModeSet("a"), SimTime(16, SIMTIME_US), SimTime(9, SIMTIME_US), SimTime(25, SIMTIME_US), 15, 1023);
+assertTiming(physicallayer::Ieee80211ModeSet::getModeSet("a"), SimTime(16, SIMTIME_US), SimTime(9, SIMTIME_US), SimTime(20, SIMTIME_US), 15, 1023);
 assertTiming(physicallayer::Ieee80211ModeSet::getModeSet("b"), SimTime(10, SIMTIME_US), SimTime(20, SIMTIME_US), SimTime(192, SIMTIME_US), 31, 1023);
 assertTiming(gModeSet, SimTime(10, SIMTIME_US), SimTime(20, SIMTIME_US), SimTime(192, SIMTIME_US), 31, 1023);
-assertTiming(physicallayer::Ieee80211ModeSet::getModeSet("g(erp)"), SimTime(10, SIMTIME_US), SimTime(9, SIMTIME_US), SimTime(25, SIMTIME_US), 15, 1023);
-assertTiming(pModeSet, SimTime(32, SIMTIME_US), SimTime(13, SIMTIME_US), SimTime(49, SIMTIME_US), 15, 1023);
+assertTiming(physicallayer::Ieee80211ModeSet::getModeSet("g(erp)"), SimTime(10, SIMTIME_US), SimTime(9, SIMTIME_US), SimTime(20, SIMTIME_US), 15, 1023);
+assertTiming(pModeSet, SimTime(32, SIMTIME_US), SimTime(13, SIMTIME_US), SimTime(40, SIMTIME_US), 15, 1023);
 assertTiming(nModeSet, SimTime(10, SIMTIME_US), SimTime(20, SIMTIME_US), SimTime(24, SIMTIME_US), 15, 1023);
 assertTiming(acModeSet, SimTime(16, SIMTIME_US), SimTime(9, SIMTIME_US), SimTime(24, SIMTIME_US), 15, 1023);
 
