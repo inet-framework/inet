@@ -323,9 +323,10 @@ void Ieee80211Radio::startTransmission(Packet *macFrame, IRadioSignal::SignalPar
 
 bool Ieee80211Radio::isReceiverMode(IRadio::RadioMode radioMode) const
 {
-    // Transceiver mode keeps both directions available between half-duplex exchanges.
+    // Grouped CCA runs before the base radio publishes the new transmission state.
     return FlatRadioBase::isReceiverMode(radioMode) &&
-           (radioMode != RADIO_MODE_TRANSCEIVER || transmissionState != TRANSMISSION_STATE_TRANSMITTING);
+           (radioMode != RADIO_MODE_TRANSCEIVER || std::none_of(transmissionTimers.begin(), transmissionTimers.end(),
+                [](const cMessage *timer) { return timer->isScheduled(); }));
 }
 
 void Ieee80211Radio::setModeSet(const Ieee80211ModeSet *modeSet)

@@ -1,7 +1,8 @@
 %description:
 Observe secondary-only energy during and after a 20 MHz transmission in an 80 MHz operating channel.
+Check that a transceiver restores wide-channel eligibility after its own transmission on a quiet channel.
 
-%extraargs: -r 0..47
+%extraargs: -r 0..48
 
 %file: test.cc
 #include "inet/common/ProtocolTag_m.h"
@@ -37,9 +38,11 @@ class BondedCcaDriver : public cSimpleModule, public cListener
         }
     }
     virtual void initialize() override {
-        getModuleByPath("^.receiver.radio")->subscribe(Ieee80211Radio::channelCcaChangedSignal, this);
+        if (!par("selfTransmission").boolValue()) {
+            getModuleByPath("^.receiver.radio")->subscribe(Ieee80211Radio::channelCcaChangedSignal, this);
+            scheduleAt(SimTime(1010, SIMTIME_US), new cMessage("busy"));
+        }
         scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("send"));
-        scheduleAt(SimTime(1010, SIMTIME_US), new cMessage("busy"));
         scheduleAt(SimTime(2, SIMTIME_MS), new cMessage("idle"));
     }
     virtual void handleMessage(cMessage *msg) override {
@@ -49,6 +52,8 @@ class BondedCcaDriver : public cSimpleModule, public cListener
         if (action == "send") {
             auto modes = Ieee80211ModeSet::getNegotiatedVhtModeSet();
             auto sender = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.sender.radio"));
+            if (par("selfTransmission").boolValue())
+                ASSERT(sender->hasSecondaryChannelsBeenIdle(MHz(80), SimTime(25, SIMTIME_US)));
             sender->setModeSet(modes);
             receiver->setModeSet(modes);
             for (int i = 0; i < modes->getNumModes(); i++) {
@@ -95,6 +100,12 @@ class BondedCcaDriver : public cSimpleModule, public cListener
                 std::cout << "exactly PIFS\n";
             }
         }
+        else if (par("selfTransmission").boolValue()) {
+            auto sender = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.sender.radio"));
+            ASSERT(sender->getTransmissionState() == IRadio::TRANSMISSION_STATE_IDLE);
+            ASSERT(sender->hasSecondaryChannelsBeenIdle(MHz(80), SimTime(25, SIMTIME_US)));
+            std::cout << "wide channel idle after own transmission\n";
+        }
         else {
             ASSERT(checkedExact);
             ASSERT(receiver->hasSecondaryChannelsBeenIdle(MHz(par("probeWidth").intValue()), SimTime(25, SIMTIME_US)));
@@ -125,7 +136,7 @@ import inet.mobility.static.StationaryMobility;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
 import inet.physicallayer.wireless.apsk.packetlevel.ApskDimensionalRadio;
-simple BondedCcaDriver { parameters: @class(::BondedCcaDriver); int probeWidth; bool pulse; bool weak; bool unclassified; bool combine; gates: output out; output energyOut; output energyOut2; }
+simple BondedCcaDriver { parameters: @class(::BondedCcaDriver); int probeWidth; bool pulse; bool weak; bool unclassified; bool combine; bool selfTransmission; gates: output out; output energyOut; output energyOut2; }
 module BondedCcaNode {
     parameters: @networkNode;
     gates: input upperIn; input radioIn @directIn;
@@ -153,7 +164,8 @@ network Test {
 [General]
 network = Test
 sim-time-limit = 3ms
-*.sender.radio.channelNumber = ${channel=1,2,3}
+*.sender.radio.channelNumber = ${selfTransmission=false,true} ? 0 : ${channel=1,2,3}
+*.driver.selfTransmission = ${selfTransmission}
 *.driver.pulse = ${pulse=false,true}
 *.driver.unclassified = ${unclassified=false,true}
 *.driver.weak = ${level=0,1,2,3} == 2
@@ -161,10 +173,10 @@ sim-time-limit = 3ms
 *.sender.radio.transmitter.power = ${level} == 0 || ${level} == 3 ? 20mW : ${level} == 1 ? 3.1uW : 2.9uW
 *.driver.probeWidth = ${channel} == 1 ? 40 : 80
 *.receiver.radio.channelNumber = 0
-*.sender.radio.channelWidth = "20MHz"
+*.sender.radio.channelWidth = ${selfTransmission} ? "80MHz" : "20MHz"
 *.receiver.radio.channelWidth = "80MHz"
-*.sender.radio.initialRadioMode = "transmitter"
-*.receiver.radio.initialRadioMode = "receiver"
+*.sender.radio.initialRadioMode = ${selfTransmission} ? "transceiver" : "transmitter"
+*.receiver.radio.initialRadioMode = ${selfTransmission} ? "off" : "receiver"
 *.energy.radio.bandwidth = 20MHz
 *.energy.radio.transmitter.bitrate = 2Mbps
 *.energy2.radio.bandwidth = 20MHz
@@ -201,6 +213,7 @@ sim-time-limit = 3ms
 **.mobility.initialZ = 0m
 *.radioMedium.backgroundNoise.power = -110dBm
 *.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+constraint = !$selfTransmission || ($channel == 1 && !$pulse && !$unclassified && $level == 0)
 
 %contains: stdout
 secondary busy, primary idle
@@ -219,3 +232,6 @@ below secondary detection threshold
 
 %contains: stdout
 secondary idle for PIFS
+
+%contains: stdout
+wide channel idle after own transmission
