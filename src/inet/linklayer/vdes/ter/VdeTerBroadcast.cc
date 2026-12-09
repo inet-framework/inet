@@ -15,7 +15,7 @@ void VdeTerMac::observeBroadcastRequest(const VdeTerResourceRequest& request, in
         return;
     for (auto it = broadcastRequests.begin(); it != broadcastRequests.end();)
         it = it->second.end <= slot ? broadcastRequests.erase(it) : std::next(it);
-    broadcastRequests.insert_or_assign(source, BroadcastRequest{request.getDestinationId(), slot + 1, slot + 1 + getRacInterval()});
+    broadcastRequests.insert_or_assign(source, BroadcastRequest{request.getDestinationId(), slot + 1, slot + 1 + getRacInterval(dataMap())});
 }
 
 bool VdeTerMac::observeBroadcastGrant(const VdeTerResourceAllocation& grant, int64_t slot)

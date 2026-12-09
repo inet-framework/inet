@@ -25,6 +25,10 @@ simple VdeTerMac extends SimpleModule
         int bulletinRacInterval = default(0);
         int bulletinShortDataLimit = default(8);
         bool bulletinMobileTransmit = default(true);
+        bool duplex = default(false);
+        int bulletinUpperRacInterval = default(0);
+        int bulletinUpperShortDataLimit = default(8);
+        bool bulletinUpperMobileTransmit = default(true);
         int bulletinWest = default(-108000);
         int bulletinEast = default(108000);
         int bulletinSouth = default(-54000);

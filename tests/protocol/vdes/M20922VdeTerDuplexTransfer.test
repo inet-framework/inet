@@ -1,0 +1,35 @@
+%description:
+Exercise the advertised terrestrial duplex arrangement with actual directional data and signaling RF.
+
+%includes:
+#include "VdeTerAutonomousTestSupport.h"
+
+%activity:
+EV << "VDE-TER duplex fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerAutonomousFixture
+ned-path = ../../fixture
+sim-time-limit = 140s
+cmdenv-event-banners = false
+seed-set = 0
+*.controlled = true
+*.duplex = true
+*.probe.scenario = "duplex"
+*.probe.variant = 1
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship[0].mobility.initialX = 200m
+*.ship[1].mobility.initialX = -200m
+*.ship[2].mobility.initialX = 400m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = -200m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER autonomous observations passed

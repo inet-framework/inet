@@ -20,6 +20,7 @@ network VdeTerAutonomousFixture
 {
     parameters:
         bool controlled = default(false);
+        bool duplex = default(false);
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;
@@ -32,7 +33,8 @@ network VdeTerAutonomousFixture
             enableTer = parent.controlled;
             hasTerApp = parent.controlled;
             terApp.typename = "VdeTerSocketProbe";
-            terMac.bulletinLifetimeMinutes = 1;
+            terMac.bulletinLifetimeMinutes = parent.duplex ? 5 : 1;
+            terMac.duplex = parent.duplex;
         }
         ship[3]: VdesVessel {
             mmsi = 244001001 + index;

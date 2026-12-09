@@ -106,6 +106,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         int64_t end;
         simtime_t deadline;
         VdeTerSlotFunction responseFunction;
+        VdeTerMap responseMap;
     };
 
     struct AckReply
@@ -114,6 +115,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         int64_t first;
         int64_t end;
         int64_t target;
+        VdeTerMap map;
     };
 
     struct ResourceReply
@@ -148,6 +150,8 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::array<physicallayer::IRadio *, 2> dataReceivers{};
     bool reuseFreeDataForRac = true;
     bool dataAccessInitialized = false;
+    bool shoreDuplex = false;
+    bool activeDuplex = false;
     std::optional<uint32_t> accessController;
     units::values::W detectionPower;
     int socketId = -1;
@@ -168,8 +172,8 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     uint64_t resourceArrivalSequence = 0;
     unsigned allocationDelay = 1;
     int uplinkLanes = 5;
-    std::set<int64_t> observedDataSlots;
-    std::map<int64_t, unsigned> racTxCount;
+    std::array<std::set<int64_t>, 2> observedDataSlots;
+    std::array<std::map<int64_t, unsigned>, 2> racTxCount;
     int64_t nextSearchSlot = 0;
     int64_t nextDownlinkSlot = 0;
     int64_t nextShoreShortSlot = 0;
@@ -202,30 +206,30 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void applicationRequest(VdeServiceRequest *message);
     void indicate(VdeServiceOperation operation, VdeServiceResult result, int socket, uint64_t id = 0);
     void closeService(bool notify);
-    void processServiceFrame(const Ptr<const VdeTerMessage>& message, const Packet& packet);
+    void processServiceFrame(const Ptr<const VdeTerMessage>& message, const Packet& packet, VdeTerMap map);
     void processShortData(const Ptr<const VdeTerShortData>& message, const Packet& packet, int64_t slot);
-    void processAck(const VdeTerAcknowledgment& message, int64_t slot);
+    void processAck(const VdeTerAcknowledgment& message, int64_t slot, VdeTerMap map);
     void processOverride(const VdeTerMacControl& message);
     void processShortAccess();
     void scheduleShortAccess();
     void updateMacOverride();
     void processShortRac(int64_t slot);
     Ptr<VdeTerShortData> makeShortData(const ShortRequest& request) const;
-    void completeShortTransmission(std::deque<ShortRequest>::iterator it, int64_t slot, uint32_t responder, VdeTerSlotFunction responseFunction);
+    void completeShortTransmission(std::deque<ShortRequest>::iterator it, int64_t slot, uint32_t responder, VdeTerSlotFunction responseFunction, VdeTerMap responseMap);
     void processShoreShort(int64_t slot);
     simtime_t shoreShortWake() const;
-    int64_t selectRacReply(int64_t first, int64_t end);
+    int64_t selectRacReply(int64_t first, int64_t end, VdeTerMap map);
     void processAckReply(int64_t slot);
     void completeRacAttempt(ShortRequest& request, int64_t next);
-    int getRacCandidateTier(int64_t slot, bool requireShortDataQuota) const;
-    int getRacInterval() const;
-    int getShortDataLimit() const;
-    bool hasRacAllowance(int64_t slot) const;
+    int getRacCandidateTier(int64_t slot, bool requireShortDataQuota, VdeTerMap map) const;
+    int getRacInterval(VdeTerMap map) const;
+    int getShortDataLimit(VdeTerMap map) const;
+    bool hasRacAllowance(int64_t slot, VdeTerMap map) const;
     int64_t nextSlot() const;
     void observeTerArrival(const physicallayer::IReception& reception);
     bool canSearch(const ShortRequest& request) const;
     void processResourceRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived);
-    void processAllocation(const VdeTerResourceAllocation& grant, int64_t slot);
+    void processAllocation(const VdeTerResourceAllocation& grant, int64_t slot, VdeTerMap map);
     void processResourceReply(int64_t slot);
     std::optional<VdeTerAssignment> decodeAssignment(const VdeTerResourceAllocation& grant, int64_t slot, bool downlink) const;
     void observeAssignment(const VdeTerAssignment& assignment, int64_t frame);
@@ -234,12 +238,21 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void processDownlinkAccess(int64_t slot);
     bool processDownlinkGrant(const VdeTerResourceRequest *announcement, const VdeTerResourceAllocation& grant, int64_t slot);
     bool usesAutonomousAccess() const;
+    bool usesDuplexAccess() const;
     bool canUseDataAccess() const;
+    bool canUseDataAccess(VdeTerMap map) const;
     VdeTerMap dataMap() const;
+    VdeTerMap ascMap() const;
+    VdeTerMap racMap(uint32_t peer) const;
+    VdeTerMap sessionDataMap(bool downlink) const;
+    VdeTerMap sessionReplyMap(bool downlink) const;
+    static int bandIndex(VdeTerMap map) { return map == VdeTerMap::DEFAULT_UPPER ? 1 : 0; }
+    static units::values::Hz frequencyOf(VdeTerMap map);
     units::values::Hz dataFrequency() const;
     void updateDataAccess();
-    bool isRacOpportunity(int64_t slot) const;
-    bool matchesReplyResource(int64_t slot, VdeTerSlotFunction function) const;
+    bool isRacOpportunity(int64_t slot, VdeTerMap map) const;
+    bool matchesReplyResource(int64_t slot, VdeTerSlotFunction function, VdeTerMap map) const;
+    bool observesAssignment(int logicalChannel, int64_t frame, VdeTerMap map) const;
     std::optional<VdeTerAssignment> selectAutonomousAssignment(uint32_t peer, int64_t slot, bool broadcast);
     Ptr<VdeTerResourceAllocation> makeAutonomousGrant(const VdeTerAssignment& assignment) const;
     void processAutonomousRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived);
@@ -254,10 +267,10 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     simtime_t sessionResponseEnd(int64_t frame, int lane) const;
     simtime_t transmitSessionWake(const VdeTerTransmitSession& session) const;
     void stepTransmitSession(VdeTerTransmitSession& session);
-    void processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal, int64_t slot);
+    void processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal, int64_t slot, VdeTerMap map);
     void holdUsedAssignment(const VdeTerAssignment& assignment, int64_t frame);
     void startReceiveSession(uint32_t peer, uint32_t originalSource, uint32_t originalDestination, int64_t frame);
-    void processFragment(const VdeTerDataFragment& fragment, int64_t slot);
+    void processFragment(const VdeTerDataFragment& fragment, int64_t slot, VdeTerMap map);
     void tryDeliverSegment(VdeTerReceiveSession& session, int capacity, int64_t replySlot);
     void queueRelay(const VdeTerSegmentData& segment, int64_t replySlot);
     void reportRelayOutcome(uint32_t source, uint32_t destination, VdeServiceResult result);

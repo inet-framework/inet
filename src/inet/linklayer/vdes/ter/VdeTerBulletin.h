@@ -12,19 +12,24 @@
 namespace inet::vdes::ter {
 
 /**
- * Decoded M.2092-2 Table 43 value for the controlled lower-leg simplex profile.
+ * Decoded M.2092-2 Table 43 value for the controlled terrestrial profiles.
  * The two authentication fields are opaque under scenario trust.
  */
 struct INET_API VdeTerBulletin
 {
     static constexpr int64_t EPOCH = 946684800;
     static constexpr int WIRE_BYTES = 117;
+    static constexpr int DUPLEX_WIRE_BYTES = 145;
 
     uint32_t startSeconds = 0;
     uint16_t lifetimeMinutes = 0;
     uint16_t racInterval = 0;
     uint8_t shortDataLimit = 8;
     bool mobileTransmit = true;
+    bool duplex = false;
+    uint16_t upperRacInterval = 0;
+    uint8_t upperShortDataLimit = 8;
+    bool upperMobileTransmit = true;
     int32_t east = 108000;
     int32_t north = 54000;
     int32_t west = -108000;

@@ -83,6 +83,7 @@ void VdeTerMac::initialize(int stage)
         arrivalMargin = par("maximumArrivalMargin");
         protectBbsc = par("protectBbsc");
         reuseFreeDataForRac = par("reuseFreeDataForRac");
+        shoreDuplex = par("duplex");
         const auto delay = par("allocationDelay").intValue();
         const auto lanes = par("uplinkLanes").intValue();
         if (delay < 1 || delay > UINT8_MAX || lanes < 0 || lanes >= VdeTerSlot::TDMA_CHANNELS)
@@ -191,7 +192,8 @@ void VdeTerMac::stop()
     assignments.clear();
     uplink.reset();
     macOverride.reset();
-    observedDataSlots.clear();
+    for (auto& slots : observedDataSlots)
+        slots.clear();
     cancelEvent(shortAccess);
     receiveSessions.clear();
     cancelEvent(dataSession);
@@ -262,32 +264,35 @@ void VdeTerMac::receiveFrame(Packet *packet)
         const auto timing = packet->getTag<SignalTimeInd>();
         processBulletin(*first, leg, clock.slotAt(timing->getStartTime()));
     }
-    if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == dataFrequency()) {
+    const auto incomingUpper = band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::UPPER);
+    const auto map = usesDuplexAccess() ? (incomingUpper ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::DEFAULT_LOWER) : dataMap();
+    if (mode == 17 && role != Role::FIXTURE &&
+        (usesDuplexAccess() ? (role == Role::SHIP || !incomingUpper) : band->getCenterFrequency() == dataFrequency())) {
         const auto timing = packet->getTag<SignalTimeInd>();
         const auto slot = clock.slotAt(timing->getStartTime());
-        const auto opportunity = getVdeTerOpportunity(dataMap(), slot);
+        const auto opportunity = getVdeTerOpportunity(map, slot);
         if (opportunity.function == VdeTerSlotFunction::DSCH) {
             const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(first);
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
             if (grant && role == Role::SHIP)
-                processAllocation(*grant, slot);
-            processSessionResponse(ack.get(), grant.get(), slot);
+                processAllocation(*grant, slot, map);
+            processSessionResponse(ack.get(), grant.get(), slot, map);
         }
         else if (opportunity.function == VdeTerSlotFunction::DC && dynamicPtrCast<const VdeTerDataFragment>(first)) {
-            processFragment(*staticPtrCast<const VdeTerDataFragment>(first), slot);
+            processFragment(*staticPtrCast<const VdeTerDataFragment>(first), slot, map);
         }
         else if (role == Role::SHIP && messages.size() == 2) {
             const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(first);
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
             if (announcement && grant) {
-                if (usesAutonomousAccess() && isRacOpportunity(slot))
+                if (usesAutonomousAccess() && isRacOpportunity(slot, map))
                     processAutonomousBroadcast(*announcement, *grant, slot);
-                else if (!usesAutonomousAccess() && opportunity.function == VdeTerSlotFunction::ASC)
+                else if (!usesAutonomousAccess() && map == ascMap() && opportunity.function == VdeTerSlotFunction::ASC)
                     processDownlinkGrant(announcement.get(), *grant, slot);
             }
         }
         else if (messages.size() == 1)
-            processServiceFrame(first, *packet);
+            processServiceFrame(first, *packet, map);
     }
     if (gate("decodedOut")->isConnected()) {
         for (const auto& message : messages) {
@@ -332,6 +337,10 @@ void VdeTerMac::configureShore()
     bulletin.racInterval = field("bulletinRacInterval", 0, 511);
     bulletin.shortDataLimit = field("bulletinShortDataLimit", 0, 127);
     bulletin.mobileTransmit = par("bulletinMobileTransmit");
+    bulletin.duplex = shoreDuplex;
+    bulletin.upperMobileTransmit = par("bulletinUpperMobileTransmit");
+    bulletin.upperRacInterval = field("bulletinUpperRacInterval", 0, 511);
+    bulletin.upperShortDataLimit = field("bulletinUpperShortDataLimit", 0, 127);
     bulletin.west = field("bulletinWest", -108000, 108000);
     bulletin.east = field("bulletinEast", -108000, 108000);
     bulletin.south = field("bulletinSouth", -54000, 54000);
@@ -440,7 +449,8 @@ void VdeTerMac::processBulletin(const VdeTerMessage& message, VdeTerLeg leg, int
             current.expiry <= simTime())
             return;
         const auto final = current.nextFragment == fragmentCount - 1;
-        const auto size = final ? VdeTerBulletin::WIRE_BYTES - startCapacity - (fragmentCount - 2) * continuationCapacity :
+        const auto wireBytes = current.bytes[7] == 2 ? VdeTerBulletin::DUPLEX_WIRE_BYTES : VdeTerBulletin::WIRE_BYTES;
+        const auto size = final ? wireBytes - startCapacity - (fragmentCount - 2) * continuationCapacity :
             continuationCapacity;
         if (message.getMessageType() != (final ? 22 : 21) || follow->getPayloadArraySize() != static_cast<size_t>(size))
             return;

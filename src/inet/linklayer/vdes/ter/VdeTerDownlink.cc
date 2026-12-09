@@ -13,10 +13,10 @@ namespace {
 constexpr int holdFrames = 3;
 constexpr uint8_t downlinkMode = 17;
 
-int64_t firstAsc(int64_t slot)
+int64_t firstAsc(int64_t slot, VdeTerMap map)
 {
     auto candidate = slot;
-    while (getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function != VdeTerSlotFunction::ASC)
+    while (getVdeTerOpportunity(map, candidate).function != VdeTerSlotFunction::ASC)
         candidate++;
     return candidate;
 }
@@ -50,24 +50,24 @@ simtime_t VdeTerMac::downlinkAccessWake() const
     for (const auto& entry : transmitSessions) {
         const auto& session = entry.second;
         if (session.renewalSlot)
-            wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), *session.renewalSlot))));
+            wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), *session.renewalSlot), ascMap())));
     }
     for (const auto& request : shortQueue)
         if (request.transfer && !transmitSessions.count(request.destination))
-            wake = std::min(wake, clock.atSlot(firstAsc(std::max({nextSlot(), nextDownlinkSlot, request.earliestSlot}))));
+            wake = std::min(wake, clock.atSlot(firstAsc(std::max({nextSlot(), nextDownlinkSlot, request.earliestSlot}), ascMap())));
     return wake;
 }
 
 void VdeTerMac::processDownlinkAccess(int64_t slot)
 {
-    const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+    const auto opportunity = getVdeTerOpportunity(ascMap(), slot);
     if (opportunity.function != VdeTerSlotFunction::ASC)
         return;
     const auto frame = opportunity.slot.frame;
     assignments.erase(std::remove_if(assignments.begin(), assignments.end(), [frame](const VdeTerAssignment& entry) {
         return entry.expiry <= frame;
     }), assignments.end());
-    const auto frequency = getVdeTerDataFrequency(VdeTerLeg::LOWER);
+    const auto frequency = frequencyOf(ascMap());
 
     for (auto& entry : transmitSessions) {
         auto& session = entry.second;
@@ -117,10 +117,13 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
         }
         if (lane > uplinkLanes)
             return;
-        const auto dc = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
-        const auto dsch = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
+        const auto data = sessionDataMap(true);
+        const auto reply = sessionReplyMap(true);
+        const auto dc = getVdeTerOpportunity(data, VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
+        const auto dsch = getVdeTerOpportunity(reply, VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
         const VdeTerAssignment assignment{stationId, peer, static_cast<uint8_t>(dc.logicalChannel),
-            static_cast<uint8_t>(dsch.logicalChannel), downlinkMode, lane, activation, activation + holdFrames, true, peer == 0};
+            static_cast<uint8_t>(dsch.logicalChannel), downlinkMode, lane, activation, activation + holdFrames,
+            true, peer == 0, false, data, reply};
         auto announcement = makeShared<VdeTerResourceRequest>();
         announcement->setSourceId(stationId);
         announcement->setDestinationId(peer);

@@ -4,6 +4,7 @@
 #define __INET_VDETERASSIGNMENT_H
 
 #include "inet/common/INETDefs.h"
+#include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
 
 namespace inet::vdes::ter {
 
@@ -20,6 +21,8 @@ struct VdeTerAssignment
     bool downlink = false;
     bool broadcast = false;
     bool autonomous = false;
+    VdeTerMap dataMap = VdeTerMap::CONTROLLED_SIMPLEX;
+    VdeTerMap replyMap = VdeTerMap::CONTROLLED_SIMPLEX;
 
     bool isActive(int64_t frame) const { return activation <= frame && frame < expiry; }
     bool overlaps(int64_t first, int64_t end) const { return activation < end && first < expiry; }

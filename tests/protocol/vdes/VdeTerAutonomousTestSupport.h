@@ -49,6 +49,16 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
     bool oldBandAttempted = false;
     std::set<std::string> switchDecoded;
     bool sawReusedDc = false;
+    bool sawAisRf = false;
+    bool sawAsmRf = false;
+    bool sawDuplexBoard = false;
+    bool sawBandOverlap = false;
+    bool scriptedWrongBand = false;
+    int duplexDownlinkFragments = 0;
+    int duplexUplinkAcks = 0;
+    int duplexDownlinkAcks = 0;
+    int duplexShortReplies = 0;
+    simtime_t upperBurstEnd;
     std::optional<Grant> firstGrant;
     std::map<std::pair<uint32_t, int64_t>, Grant> grants;
     std::map<uint32_t, std::vector<int64_t>> shortFrames;
@@ -160,6 +170,20 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
                 ack->setDestinationId(first);
                 content = ack;
             }
+            else if (scenario == "duplex") {
+                if (variant == 1) {
+                    auto ack = makeShared<VdeTerAcknowledgment>();
+                    ack->setSourceId(first);
+                    ack->setDestinationId(controller);
+                    content = ack;
+                }
+                else {
+                    auto data = makeShared<VdeTerShortData>();
+                    data->setSourceId(controller);
+                    data->setDestinationId(second);
+                    content = data;
+                }
+            }
             else {
                 auto interferer = makeShared<VdeTerShortData>();
                 interferer->setSourceId(absent);
@@ -168,7 +192,8 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             auto packet = new Packet("Scripted autonomous fixture RF", encodeVdeTerFrame(17, content));
             packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
             const auto band = packet->addTag<SignalBandReq>();
-            band->setCenterFrequency(getVdeTerDataFrequency(scenario == "short" ? VdeTerLeg::LOWER : VdeTerLeg::UPPER));
+            const auto lower = scenario == "short" || (scenario == "duplex" && variant == 2);
+            band->setCenterFrequency(getVdeTerDataFrequency(lower ? VdeTerLeg::LOWER : VdeTerLeg::UPPER));
             band->setBandwidth(Hz(100000));
             packet->addTag<SignalPowerReq>()->setPower(W(50));
             send(packet, "scriptedOut", 0);
@@ -185,7 +210,28 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
                 apps[2]->submit(0, 7, false);
             return;
         }
-        if (scenario == "broadcast") {
+        if (scenario == "duplex") {
+            auto shoreApp = check_and_cast<VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
+            if (step == 0) {
+                const auto board = macs[0]->getActiveBoard();
+                sawDuplexBoard = board != nullptr && board->value.duplex && board->value.encode().size() == 145 &&
+                    board->value.encode().at(7) == 2;
+                submit(0, controller, 5000);
+                scheduleAt(SimTime(36), action);
+            }
+            else if (step == 1) {
+                shoreApp->submitSegment(second, payload(4900));
+                scheduleAt(SimTime(62), action);
+            }
+            else if (step == 2) {
+                shoreApp->submit(first, 17, true);
+                scheduleAt(SimTime(85), action);
+            }
+            else
+                apps[0]->submit(second, 19, true);
+            step++;
+        }
+        else if (scenario == "broadcast") {
             submit(0, 0, 500);
             submit(0, 0, 3007);
         }
@@ -212,6 +258,10 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
         Enter_Method_Silent();
         const auto tx = check_and_cast<const ITransmission *>(value);
         const auto packet = tx->getPacket();
+        if (strcmp(packet->getName(), "AIS VHF burst") == 0)
+            sawAisRf = true;
+        if (strstr(packet->getName(), "ASM broadcast") != nullptr)
+            sawAsmRf = true;
         if (scenario == "transition" && variant == 1)
             return;
         const auto messages = decodeVdeTerFrames(*packet);
@@ -220,7 +270,9 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
         const auto analog = check_and_cast<const ScalarTransmissionAnalogModel *>(tx->getAnalogModel());
         const auto upper = analog->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::UPPER);
         const auto slot = clock.slotAt(tx->getStartTime());
-        const auto opportunity = getVdeTerOpportunity(upper ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::CONTROLLED_SIMPLEX, slot);
+        const auto duplex = scenario == "duplex";
+        const auto opportunity = getVdeTerOpportunity(upper ? VdeTerMap::DEFAULT_UPPER :
+            duplex ? VdeTerMap::DEFAULT_LOWER : VdeTerMap::CONTROLLED_SIMPLEX, slot);
         const auto frame = opportunity.slot.frame;
         if (!upper && scenario == "short") {
             require(messages.front()->getMessageType() == 13 && messages.front()->getSourceId() == absent,
@@ -228,12 +280,23 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             wrongBandAcks++;
             return;
         }
-        if (!upper && !(scenario == "reuse" && variant == 1))
+        if (!upper && !duplex && !(scenario == "reuse" && variant == 1))
             require(scenario == "transition" && simTime() < SimTime(60), "Controlled RF survived the band transition");
         const auto signaling = opportunity.function == VdeTerSlotFunction::RAC || opportunity.function == VdeTerSlotFunction::DC;
+        if (duplex && strcmp(packet->getName(), "Scripted autonomous fixture RF") == 0) {
+            if (upper)
+                wrongBandAcks++;
+            else
+                sawBandOverlap = tx->getStartTime() < upperBurstEnd;
+            return;
+        }
         for (const auto& message : messages) {
             if (const auto request = dynamicPtrCast<const VdeTerResourceRequest>(message)) {
-                require(signaling, "Peer request did not use a RAC opportunity");
+                if (duplex && request->getSourceId() == controller)
+                    require(upper && opportunity.function == VdeTerSlotFunction::ASC &&
+                        messages.size() == 2 && messages[1]->getMessageType() == 4, "Shore announcement must use the upper ASC");
+                else
+                    require(signaling && (!duplex || !upper), "Resource request did not use its RAC opportunity");
                 if (request->getDestinationId() == 0) {
                     require(upper && messages.size() == 2, "Autonomous broadcast needs both control messages in its RAC burst");
                     announcements++;
@@ -244,9 +307,21 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
                 const auto activation = frame + grant->getFrameDelay();
                 const auto channel = grant->getTransmitChannel();
-                const auto lane = (channel - (upper ? 15 : 3)) / 2 + 1;
-                const Grant observed{lane, activation, channel, upper, tx->getEndTime()};
+                const auto txUpper = duplex ? channel >= 15 : upper;
+                const auto lane = (channel - (txUpper ? 15 : duplex ? 2 : 3)) / 2 + 1;
+                const Grant observed{lane, activation, channel, txUpper, tx->getEndTime()};
                 grants[{grant->getDestinationId(), activation}] = observed;
+                if (duplex) {
+                    require(upper && (opportunity.function == VdeTerSlotFunction::ASC ||
+                        (opportunity.function == VdeTerSlotFunction::DSCH && !txUpper)) &&
+                        grant->getReceiveChannel() == (txUpper ? 3 : 16) + 2 * (lane - 1),
+                        "Duplex grant advertised the wrong physical and logical channel pair");
+                    if (variant == 2 && txUpper && !scriptedWrongBand) {
+                        upperBurstEnd = tx->getEndTime();
+                        scheduleAt(simTime() + SimTime::fromRaw(1), script);
+                        scriptedWrongBand = true;
+                    }
+                }
                 if (scenario == "reuse" && !firstGrant) {
                     firstGrant = observed;
                     scheduleAt(tx->getEndTime() + SimTime(1, SIMTIME_MS), check);
@@ -255,7 +330,8 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
                     scheduleAt(simTime() + SimTime::fromRaw(1), script);
             }
             if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(message)) {
-                const auto key = std::make_pair(fragment->getDestinationId() == 0 ? 0u : fragment->getSourceId(), frame);
+                const auto key = std::make_pair(duplex && fragment->getSourceId() == controller ? fragment->getDestinationId() :
+                    fragment->getDestinationId() == 0 ? 0u : fragment->getSourceId(), frame);
                 const auto& assigned = grants.at(key);
                 require(opportunity.function == VdeTerSlotFunction::DC &&
                     assigned.channel == opportunity.logicalChannel && assigned.upper == upper,
@@ -263,20 +339,43 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
                 dataFragments++;
                 if (!upper)
                     lowerFragments++;
+                else if (duplex)
+                    duplexDownlinkFragments++;
             }
             if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message)) {
-                if (opportunity.function == VdeTerSlotFunction::DSCH)
+                if (opportunity.function == VdeTerSlotFunction::DSCH) {
                     dataAcks++;
+                    if (duplex) {
+                        require(upper == (ack->getSourceId() == controller), "DSCH acknowledgment used the data leg");
+                        if (upper)
+                            duplexUplinkAcks++;
+                        else
+                            duplexDownlinkAcks++;
+                    }
+                }
                 else {
-                    require(upper && signaling, "Short ACK used the wrong band or opportunity");
+                    require(signaling && (duplex ? upper == (ack->getSourceId() == second) : upper),
+                        "Short ACK used the wrong band or opportunity");
                     shortAcks++;
+                    if (duplex)
+                        duplexShortReplies++;
                 }
             }
             if (const auto data = dynamicPtrCast<const VdeTerShortData>(message)) {
                 if (data->getSourceId() == absent)
                     continue;
-                require((upper || (scenario == "reuse" && variant == 1)) && signaling,
-                    "Short data used the wrong band or opportunity");
+                if (duplex) {
+                    require(upper && (data->getSourceId() == controller ?
+                        opportunity.function == VdeTerSlotFunction::ASC : signaling), "Short data used the wrong duplex signaling opportunity");
+                    if (variant == 1 && data->getSourceId() == controller && !scriptedWrongBand) {
+                        script->setSchedulingPriority(0);
+                        scheduleAt(tx->getEndTime() + SimTime(1, SIMTIME_MS), script);
+                        scriptedWrongBand = true;
+                    }
+                }
+                else
+                    require((upper || (scenario == "reuse" && variant == 1)) && signaling,
+                        "Short data used the wrong band or opportunity");
                 shortFrames[data->getSourceId()].push_back(frame);
                 if (scenario == "reuse" && opportunity.function == VdeTerSlotFunction::DC) {
                     sawReusedDc = true;
@@ -303,7 +402,24 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
     virtual void finish() override
     {
         const auto& outcomes = apps[0]->outcomes;
-        if (scenario == "broadcast") {
+        if (scenario == "duplex") {
+            const auto shoreApp = check_and_cast<const VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
+            require(sawDuplexBoard && lowerFragments > 14 && duplexDownlinkFragments > 14 &&
+                duplexUplinkAcks >= 2 && duplexDownlinkAcks >= 2 && duplexShortReplies == 2,
+                "The decoded duplex arrangement did not carry both link directions");
+            require(outcomes.at(1).first == VDE_SUCCESS && outcomes.at(2).first == VDE_SUCCESS &&
+                shoreApp->outcomes.at(1).first == VDE_SUCCESS && shoreApp->outcomes.at(2).first == VDE_SUCCESS,
+                "A duplex sender failed to receive the mapped acknowledgment");
+            verify(shoreApp->segments, first, controller, 5000);
+            verify(apps[1]->segments, controller, second, 4900);
+            require(apps[0]->received.size() == 1 && apps[1]->received.size() == 1 && apps[2]->received.empty(),
+                "Duplex short data was delivered outside its intended peer");
+            if (variant == 1)
+                require(wrongBandAcks == 1, "The fixture did not send the wrong-leg ACK");
+            if (variant == 2)
+                require(sawAisRf && sawAsmRf && sawBandOverlap, "The coexistence fixture did not produce both services and simultaneous leg use");
+        }
+        else if (scenario == "broadcast") {
             require(announcements == 1 && dataFragments == 3 && dataAcks == 0 &&
                 outcomes.at(1).first == VDE_SUCCESS && outcomes.at(2).first == VDE_FRAME_TOO_LONG,
                 "Autonomous broadcast RF, completion or oversize behavior disagreed");

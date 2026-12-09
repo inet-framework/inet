@@ -23,13 +23,24 @@ bool VdeTerMac::usesAutonomousAccess() const
 
 bool VdeTerMac::canUseDataAccess() const
 {
+    return canUseDataAccess(dataMap()) || (usesDuplexAccess() && canUseDataAccess(VdeTerMap::DEFAULT_UPPER));
+}
+
+bool VdeTerMac::canUseDataAccess(VdeTerMap map) const
+{
     const auto board = getSelectedBoard();
-    return role == Role::SHIP && (usesAutonomousAccess() || (board != nullptr && board->value.mobileTransmit));
+    if (role != Role::SHIP)
+        return false;
+    if (usesAutonomousAccess())
+        return map == VdeTerMap::DEFAULT_UPPER;
+    return board != nullptr && (usesDuplexAccess() && map == VdeTerMap::DEFAULT_UPPER ?
+        board->value.upperMobileTransmit : board->value.mobileTransmit);
 }
 
 VdeTerMap VdeTerMac::dataMap() const
 {
-    return usesAutonomousAccess() ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::CONTROLLED_SIMPLEX;
+    return usesAutonomousAccess() ? VdeTerMap::DEFAULT_UPPER :
+        usesDuplexAccess() ? VdeTerMap::DEFAULT_LOWER : VdeTerMap::CONTROLLED_SIMPLEX;
 }
 
 units::values::Hz VdeTerMac::dataFrequency() const
@@ -43,17 +54,21 @@ void VdeTerMac::updateDataAccess()
         return;
     const auto board = getSelectedBoard();
     const auto controller = board == nullptr ? std::nullopt : std::optional<uint32_t>(std::get<0>(board->identity));
-    if (dataAccessInitialized && accessController == controller)
+    const auto duplex = board != nullptr && board->value.duplex;
+    if (dataAccessInitialized && accessController == controller && activeDuplex == duplex)
         return;
-    const auto bandChanged = !dataAccessInitialized || controller.has_value() != accessController.has_value();
+    const auto bandChanged = !dataAccessInitialized || controller.has_value() != accessController.has_value() || activeDuplex != duplex;
     accessController = controller;
+    activeDuplex = duplex;
     dataAccessInitialized = true;
     if (bandChanged) {
-        const auto enabled = controller ? dataReceivers[0] : dataReceivers[1];
-        const auto disabled = controller ? dataReceivers[1] : dataReceivers[0];
-        disabled->setRadioMode(physicallayer::IRadio::RADIO_MODE_SLEEP);
-        enabled->setRadioMode(physicallayer::IRadio::RADIO_MODE_RECEIVER);
-        observedDataSlots.clear();
+        const auto applyMode = [](physicallayer::IRadio *radio, bool receive) {
+            radio->setRadioMode(receive ? physicallayer::IRadio::RADIO_MODE_RECEIVER : physicallayer::IRadio::RADIO_MODE_SLEEP);
+        };
+        applyMode(dataReceivers[0], controller.has_value());
+        applyMode(dataReceivers[1], !controller || duplex);
+        for (auto& slots : observedDataSlots)
+            slots.clear();
     }
 
     racAttempt.reset();
@@ -80,21 +95,21 @@ void VdeTerMac::updateDataAccess()
     scheduleShortAccess();
 }
 
-bool VdeTerMac::isRacOpportunity(int64_t slot) const
+bool VdeTerMac::isRacOpportunity(int64_t slot, VdeTerMap map) const
 {
-    const auto opportunity = getVdeTerOpportunity(dataMap(), slot);
+    const auto opportunity = getVdeTerOpportunity(map, slot);
     if (opportunity.function == VdeTerSlotFunction::RAC)
         return true;
     if (!reuseFreeDataForRac || opportunity.function != VdeTerSlotFunction::DC)
         return false;
     const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame;
-    return frame == opportunity.slot.frame && !observesUplinkAssignment(opportunity.logicalChannel, frame);
+    return frame == opportunity.slot.frame && !observesAssignment(opportunity.logicalChannel, frame, map);
 }
 
-bool VdeTerMac::matchesReplyResource(int64_t slot, VdeTerSlotFunction function) const
+bool VdeTerMac::matchesReplyResource(int64_t slot, VdeTerSlotFunction function, VdeTerMap map) const
 {
-    return function == VdeTerSlotFunction::RAC ? isRacOpportunity(slot) :
-        getVdeTerOpportunity(dataMap(), slot).function == function;
+    return function == VdeTerSlotFunction::RAC ? isRacOpportunity(slot, map) :
+        getVdeTerOpportunity(map, slot).function == function;
 }
 
 std::optional<VdeTerAssignment> VdeTerMac::selectAutonomousAssignment(uint32_t peer, int64_t slot, bool broadcast)
@@ -114,7 +129,7 @@ std::optional<VdeTerAssignment> VdeTerMac::selectAutonomousAssignment(uint32_t p
     const auto dc = getVdeTerOpportunity(dataMap(), VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
     const auto dsch = getVdeTerOpportunity(dataMap(), VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
     return VdeTerAssignment{stationId, peer, static_cast<uint8_t>(dc.logicalChannel), static_cast<uint8_t>(dsch.logicalChannel),
-        autonomousMode, lane, activation, activation + holdFrames, broadcast, broadcast, true};
+        autonomousMode, lane, activation, activation + holdFrames, broadcast, broadcast, true, dataMap(), dataMap()};
 }
 
 Ptr<VdeTerResourceAllocation> VdeTerMac::makeAutonomousGrant(const VdeTerAssignment& assignment) const
@@ -138,8 +153,8 @@ void VdeTerMac::processAutonomousRequest(const VdeTerResourceRequest& request, i
     const auto existing = receiveSessions.find(peer);
     if (hasActiveReceiveSession() && (existing == receiveSessions.end() || !existing->second.frames.empty()))
         return;
-    const auto end = slot + 1 + getRacInterval();
-    const auto target = selectRacReply(std::max(nextSlot(), slot + 1), end);
+    const auto end = slot + 1 + getRacInterval(dataMap());
+    const auto target = selectRacReply(std::max(nextSlot(), slot + 1), end, dataMap());
     resourceReplies.erase(std::remove_if(resourceReplies.begin(), resourceReplies.end(), [peer](const ResourceReply& value) {
         return value.vessel == peer;
     }), resourceReplies.end());
@@ -160,7 +175,8 @@ void VdeTerMac::processAutonomousGrantReply(int64_t slot)
         }
         const auto existing = receiveSessions.find(it->vessel);
         const auto canReceive = !hasActiveReceiveSession() || (existing != receiveSessions.end() && existing->second.frames.empty());
-        if (canReceive && !awaitingGrant && transmitSessions.empty() && isRacOpportunity(slot) && getRacCandidateTier(slot, false) != 0) {
+        if (canReceive && !awaitingGrant && transmitSessions.empty() &&
+            isRacOpportunity(slot, dataMap()) && getRacCandidateTier(slot, false, dataMap()) != 0) {
             const auto assignment = selectAutonomousAssignment(it->vessel, slot, false);
             if (assignment && sendFrame(makeAutonomousGrant(*assignment), autonomousMode, dataFrequency(), "VDE-TER autonomous Message 4")) {
                 observeAssignment(*assignment, VdeTerSlot::fromAbsoluteSlot(slot).frame);
@@ -172,7 +188,7 @@ void VdeTerMac::processAutonomousGrantReply(int64_t slot)
                 return;
             }
         }
-        it->next = selectRacReply(slot + 1, it->end);
+        it->next = selectRacReply(slot + 1, it->end, dataMap());
         ++it;
     }
 }

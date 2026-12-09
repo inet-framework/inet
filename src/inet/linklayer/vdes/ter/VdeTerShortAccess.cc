@@ -142,23 +142,25 @@ int64_t VdeTerMac::nextSlot() const
     return slot + (clock.atSlot(slot) < simTime());
 }
 
-int VdeTerMac::getRacInterval() const
+int VdeTerMac::getRacInterval(VdeTerMap map) const
 {
     const auto board = getActiveBoard();
-    const auto configured = board == nullptr ? 0 : board->value.racInterval;
-    const auto override = macOverride && macOverride->expiry > simTime() ? macOverride->selectionHexslots : 0;
+    const auto upper = usesDuplexAccess() && map == VdeTerMap::DEFAULT_UPPER;
+    const auto configured = board == nullptr ? 0 : upper ? board->value.upperRacInterval : board->value.racInterval;
+    const auto override = !upper && macOverride && macOverride->expiry > simTime() ? macOverride->selectionHexslots : 0;
     const auto interval = override == 0 ? configured : override;
     return interval == 0 ? defaultInterval : interval * VdeTerSlot::TDMA_CHANNELS;
 }
 
-int VdeTerMac::getShortDataLimit() const
+int VdeTerMac::getShortDataLimit(VdeTerMap map) const
 {
     if (usesAutonomousAccess())
         return 1;
-    if (macOverride && macOverride->expiry > simTime())
+    const auto upper = usesDuplexAccess() && map == VdeTerMap::DEFAULT_UPPER;
+    if (!upper && macOverride && macOverride->expiry > simTime())
         return macOverride->shortDataLimit;
     const auto board = getActiveBoard();
-    return board == nullptr ? 0 : board->value.shortDataLimit;
+    return board == nullptr ? 0 : upper ? board->value.upperShortDataLimit : board->value.shortDataLimit;
 }
 
 void VdeTerMac::updateMacOverride()
@@ -169,18 +171,19 @@ void VdeTerMac::updateMacOverride()
         macOverride.reset();
 }
 
-bool VdeTerMac::hasRacAllowance(int64_t slot) const
+bool VdeTerMac::hasRacAllowance(int64_t slot, VdeTerMap map) const
 {
     const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
-    const auto sent = racTxCount.find(frame);
-    const auto used = sent == racTxCount.end() ? 0u : sent->second;
-    return used < static_cast<unsigned>(getShortDataLimit());
+    const auto& count = racTxCount[bandIndex(map)];
+    const auto sent = count.find(frame);
+    const auto used = sent == count.end() ? 0u : sent->second;
+    return used < static_cast<unsigned>(getShortDataLimit(map));
 }
 
-int VdeTerMac::getRacCandidateTier(int64_t slot, bool requireShortDataQuota) const
+int VdeTerMac::getRacCandidateTier(int64_t slot, bool requireShortDataQuota, VdeTerMap map) const
 {
-    if (!isRacOpportunity(slot) ||
-        (requireShortDataQuota && !hasRacAllowance(slot)) || observedDataSlots.count(slot))
+    if (!canUseDataAccess(map) || !isRacOpportunity(slot, map) ||
+        (requireShortDataQuota && !hasRacAllowance(slot, map)) || observedDataSlots[bandIndex(map)].count(slot))
         return 0;
     return coordinator->getTerCandidateTier(clock.atSlot(slot), clock.atSlot(slot + 1));
 }
@@ -199,6 +202,8 @@ void VdeTerMac::completeRacAttempt(ShortRequest& request, int64_t next)
 
 bool VdeTerMac::canSearch(const ShortRequest& request) const
 {
+    if (role == Role::SHIP && !canUseDataAccess(request.resource ? dataMap() : racMap(request.destination)))
+        return false;
     if (request.resource)
         return !awaitingGrant && transmitSessions.empty() && !hasActiveReceiveSession() &&
             (!uplink || uplink->expiry <= VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame);
@@ -222,6 +227,7 @@ void VdeTerMac::processShortRac(int64_t slot)
     const auto autonomous = usesAutonomousAccess();
     const auto identity = board == nullptr ? BoardKey{} : board->identity;
     const auto controller = std::get<0>(identity);
+    const auto map = selected->resource ? dataMap() : racMap(selected->destination);
     if (!autonomous && selected->resource && !selected->transfer && selected->destination != controller) {
         indicate(VDE_SEND, VDE_INVALID_DATA, selected->socket, selected->id);
         shortQueue.erase(selected);
@@ -232,11 +238,11 @@ void VdeTerMac::processShortRac(int64_t slot)
         racAttempt.reset();
     const auto earliest = std::max(slot, nextSearchSlot);
     if (!racAttempt) {
-        const auto end = earliest + getRacInterval();
+        const auto end = earliest + getRacInterval(map);
         std::array<std::vector<int64_t>, 6> tiers;
         for (auto possible = earliest; possible < end; possible++)
             if (board == nullptr || clock.atSlot(possible) < board->expiry)
-                tiers[getRacCandidateTier(possible, !selected->resource)].push_back(possible);
+                tiers[getRacCandidateTier(possible, !selected->resource, map)].push_back(possible);
         std::vector<int64_t> candidates;
         for (size_t tier = 1; tier < tiers.size() && candidates.size() < minCandidates; tier++)
             candidates.insert(candidates.end(), tiers[tier].begin(), tiers[tier].end());
@@ -251,7 +257,7 @@ void VdeTerMac::processShortRac(int64_t slot)
     if (clock.atSlot(racAttempt->selected) > simTime())
         return;
     const auto finish = racAttempt->end;
-    if (slot != racAttempt->selected || clock.atSlot(slot) != simTime() || getRacCandidateTier(slot, !selected->resource) == 0) {
+    if (slot != racAttempt->selected || clock.atSlot(slot) != simTime() || getRacCandidateTier(slot, !selected->resource, map) == 0) {
         completeRacAttempt(*selected, std::max(slot + 1, finish));
         return;
     }
@@ -285,15 +291,16 @@ void VdeTerMac::processShortRac(int64_t slot)
         message = makeShortData(*selected);
         name = selected->acknowledged ? "VDE-TER Message 92" : "VDE-TER Message 93";
     }
-    if (!sendFrame(message, shortLinkId, dataFrequency(), name)) {
+    if (!sendFrame(message, shortLinkId, frequencyOf(map), name)) {
         completeRacAttempt(*selected, std::max(slot + 1, finish));
         return;
     }
     if (!selected->resource)
-        racTxCount[VdeTerSlot::fromAbsoluteSlot(slot).frame]++;
+        racTxCount[bandIndex(map)][VdeTerSlot::fromAbsoluteSlot(slot).frame]++;
     const auto responder = selected->resource && !autonomous ? controller : selected->destination;
-    completeShortTransmission(selected, slot, responder,
-        !autonomous && responder == controller ? VdeTerSlotFunction::ASC : VdeTerSlotFunction::RAC);
+    const auto viaAsc = !autonomous && responder == controller;
+    completeShortTransmission(selected, slot, responder, viaAsc ? VdeTerSlotFunction::ASC : VdeTerSlotFunction::RAC,
+        viaAsc ? ascMap() : map);
     racAttempt.reset();
     nextSearchSlot = slot + 1;
 }
@@ -306,23 +313,23 @@ void VdeTerMac::processAckReply(int64_t slot)
             it = ackReplies.erase(it);
             continue;
         }
-        if (slot < it->first || !matchesReplyResource(slot, fromShip ? VdeTerSlotFunction::RAC : VdeTerSlotFunction::ASC) ||
+        if (slot < it->first || !matchesReplyResource(slot, fromShip ? VdeTerSlotFunction::RAC : VdeTerSlotFunction::ASC, it->map) ||
             (fromShip && slot != it->target)) {
             ++it;
             continue;
         }
         it->first = slot + 1;
-        if (!observedDataSlots.count(slot) && (!fromShip || getRacCandidateTier(slot, false) != 0)) {
+        if (!observedDataSlots[bandIndex(it->map)].count(slot) && (!fromShip || getRacCandidateTier(slot, false, it->map) != 0)) {
             auto ack = makeShared<VdeTerAcknowledgment>();
             ack->setSourceId(stationId);
             ack->setDestinationId(it->destination);
-            if (sendFrame(ack, shortLinkId, dataFrequency(), "VDE-TER Message 13")) {
+            if (sendFrame(ack, shortLinkId, frequencyOf(it->map), "VDE-TER Message 13")) {
                 ackReplies.erase(it);
                 break;
             }
         }
         if (fromShip)
-            it->target = selectRacReply(it->first, it->end);
+            it->target = selectRacReply(it->first, it->end, it->map);
         ++it;
     }
 }
@@ -332,7 +339,8 @@ void VdeTerMac::processShortAccess()
     const auto now = simTime();
     const auto slot = clock.slotAt(now);
     const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
-    racTxCount.erase(racTxCount.begin(), racTxCount.lower_bound(frame));
+    for (auto& count : racTxCount)
+        count.erase(count.begin(), count.lower_bound(frame));
     const auto expired = [now](const ShortRequest& request) { return request.expiry != SIMTIME_ZERO && request.expiry <= now; };
     for (auto it = shortQueue.begin(); it != shortQueue.end();) {
         if (expired(*it)) {
@@ -437,7 +445,7 @@ void VdeTerMac::scheduleShortAccess()
         for (const auto& reply : ackReplies) {
             auto candidate = std::max(nextSlot(), reply.first);
             while (candidate < reply.end &&
-                getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function != VdeTerSlotFunction::ASC)
+                getVdeTerOpportunity(ascMap(), candidate).function != VdeTerSlotFunction::ASC)
                 candidate++;
             next = std::min(next, clock.atSlot(candidate));
         }
@@ -452,7 +460,7 @@ void VdeTerMac::scheduleShortAccess()
         for (const auto& reply : resourceReplies) {
             auto candidate = std::max(nextSlot(), reply.next);
             while (candidate < reply.end &&
-                getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function != VdeTerSlotFunction::ASC)
+                getVdeTerOpportunity(ascMap(), candidate).function != VdeTerSlotFunction::ASC)
                 candidate++;
             next = std::min(next, clock.atSlot(candidate));
         }
@@ -462,45 +470,46 @@ void VdeTerMac::scheduleShortAccess()
         rescheduleAt(std::max(next, simTime()), shortAccess);
 }
 
-void VdeTerMac::processServiceFrame(const Ptr<const VdeTerMessage>& message, const Packet& packet)
+void VdeTerMac::processServiceFrame(const Ptr<const VdeTerMessage>& message, const Packet& packet, VdeTerMap map)
 {
     const auto timing = packet.getTag<SignalTimeInd>();
     const auto slot = clock.slotAt(timing->getStartTime());
-    const auto function = getVdeTerOpportunity(dataMap(), slot).function;
-    if (isRacOpportunity(slot) && role == Role::SHORE) {
+    const auto function = getVdeTerOpportunity(map, slot).function;
+    if (isRacOpportunity(slot, map) && role == Role::SHORE) {
         if (const auto data = dynamicPtrCast<const VdeTerShortData>(message))
             processShortData(data, packet, slot);
         else if (const auto request = dynamicPtrCast<const VdeTerResourceRequest>(message))
             processResourceRequest(*request, slot, timing->getStartTime());
         else if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message))
-            processAck(*ack, slot);
+            processAck(*ack, slot, map);
     }
-    else if (isRacOpportunity(slot) && role == Role::SHIP) {
+    else if (isRacOpportunity(slot, map) && role == Role::SHIP) {
         if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(message)) {
             if (usesAutonomousAccess())
                 processAutonomousRequest(*announcement, slot, timing->getStartTime());
-            else
+            else if (map == dataMap())
                 observeBroadcastRequest(*announcement, slot);
         }
         else if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
             if (usesAutonomousAccess())
-                processAllocation(*grant, slot);
+                processAllocation(*grant, slot, map);
         }
         else if (const auto data = dynamicPtrCast<const VdeTerShortData>(message)) {
-            if (data->getDestinationId() == stationId || (usesAutonomousAccess() && data->getDestinationId() == 0))
+            if ((usesAutonomousAccess() || data->getSourceId() != accessController) && map == racMap(data->getSourceId()) &&
+                (data->getDestinationId() == stationId || (usesAutonomousAccess() && data->getDestinationId() == 0)))
                 processShortData(data, packet, slot);
         }
         else if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message))
-            processAck(*ack, slot);
+            processAck(*ack, slot, map);
     }
-    else if (function == VdeTerSlotFunction::ASC && role == Role::SHIP) {
+    else if (function == VdeTerSlotFunction::ASC && role == Role::SHIP && map == ascMap() && !usesAutonomousAccess()) {
         if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message))
-            processAck(*ack, slot);
+            processAck(*ack, slot, map);
         else if (const auto control = dynamicPtrCast<const VdeTerMacControl>(message))
             processOverride(*control);
         else if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
             if (!observeBroadcastGrant(*grant, slot) && !processDownlinkGrant(nullptr, *grant, slot))
-                processAllocation(*grant, slot);
+                processAllocation(*grant, slot, map);
         }
         else if (const auto data = dynamicPtrCast<const VdeTerShortData>(message)) {
             const auto board = getActiveBoard();
@@ -523,20 +532,22 @@ void VdeTerMac::processShortData(const Ptr<const VdeTerShortData>& message, cons
     }
     if (message->getMessageType() == 92) {
         const auto first = std::max(nextSlot(), slot + 1);
-        const auto end = slot + 1 + getRacInterval();
+        const auto fromShip = role == Role::SHIP;
+        const auto map = fromShip ? racMap(message->getSourceId()) : ascMap();
+        const auto end = slot + 1 + getRacInterval(fromShip ? map : dataMap());
         if (first < end)
-            ackReplies.push_back({message->getSourceId(), first, end, role == Role::SHIP ? selectRacReply(first, end) : -1});
+            ackReplies.push_back({message->getSourceId(), first, end, fromShip ? selectRacReply(first, end, map) : -1, map});
         scheduleShortAccess();
     }
 }
 
-void VdeTerMac::processAck(const VdeTerAcknowledgment& message, int64_t slot)
+void VdeTerMac::processAck(const VdeTerAcknowledgment& message, int64_t slot, VdeTerMap map)
 {
     const auto entry = awaitingAck.find(message.getSourceId());
     if (entry == awaitingAck.end() || message.getDestinationId() != stationId)
         return;
     const auto& pending = entry->second;
-    if (!matchesReplyResource(slot, pending.responseFunction) ||
+    if (map != pending.responseMap || !matchesReplyResource(slot, pending.responseFunction, map) ||
         slot < pending.first || slot >= pending.end || simTime() > pending.deadline ||
         (pending.request.expiry != SIMTIME_ZERO && simTime() > pending.request.expiry))
         return;
@@ -565,25 +576,30 @@ void VdeTerMac::processOverride(const VdeTerMacControl& message)
 
 void VdeTerMac::observeTerArrival(const physicallayer::IReception& reception)
 {
-    if (reception.getReceiverRadio() != dataReceivers[usesAutonomousAccess() ? 1 : 0])
+    const auto receiver = reception.getReceiverRadio();
+    const auto index = receiver == dataReceivers[0] ? 0 : receiver == dataReceivers[1] ? 1 : -1;
+    if (index < 0 || (!usesDuplexAccess() && index != bandIndex(dataMap())))
         return;
     const auto analog = dynamic_cast<const physicallayer::ScalarReceptionAnalogModel *>(reception.getAnalogModel());
-    if (analog == nullptr || analog->getCenterFrequency() != dataFrequency() ||
+    if (analog == nullptr || analog->getCenterFrequency() != getVdeTerDataFrequency(index == 0 ? VdeTerLeg::LOWER : VdeTerLeg::UPPER) ||
         analog->getBandwidth() != units::values::Hz(100000) || analog->getPower() < detectionPower)
         return;
     const auto first = clock.slotAt(reception.getStartTime());
     const auto last = clock.slotAt(reception.getEndTime() - SimTime::fromRaw(1));
-    observedDataSlots.erase(observedDataSlots.begin(), observedDataSlots.lower_bound(first - VdeTerSlot::FRAME_SLOTS));
+    auto& observed = observedDataSlots[index];
+    observed.erase(observed.begin(), observed.lower_bound(first - VdeTerSlot::FRAME_SLOTS));
     for (auto slot = first; slot <= last; slot++)
-        observedDataSlots.insert(slot);
+        observed.insert(slot);
 }
 
 bool VdeTerMac::observesDataOccupancy(simtime_t start, simtime_t end) const
 {
     if (!isUp() || start >= end)
         return false;
-    const auto slot = observedDataSlots.lower_bound(clock.slotAt(start));
-    return slot != observedDataSlots.end() && *slot <= clock.slotAt(end - SimTime::fromRaw(1));
+    return std::any_of(observedDataSlots.begin(), observedDataSlots.end(), [&](const auto& observed) {
+        const auto slot = observed.lower_bound(clock.slotAt(start));
+        return slot != observed.end() && *slot <= clock.slotAt(end - SimTime::fromRaw(1));
+    });
 }
 
 bool VdeTerMac::protectsReply(simtime_t start, simtime_t end) const
@@ -605,7 +621,7 @@ bool VdeTerMac::protectsReply(simtime_t start, simtime_t end) const
     const auto protectedWindow = [&](const AckWait& pending) {
         for (auto slot = std::max(lower, pending.first); slot < std::min(upper + 1, pending.end); slot++)
             if (clock.atSlot(slot) + duration > start &&
-                matchesReplyResource(slot, pending.responseFunction))
+                matchesReplyResource(slot, pending.responseFunction, pending.responseMap))
                 return true;
         return false;
     };

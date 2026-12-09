@@ -125,7 +125,7 @@ void VdeTerMac::sendDataPosition(VdeTerTransmitSession& session, VdeTerTransmitS
     const auto frameIndex = VdeTerSlot::fromAbsoluteSlot(next.slot).frame;
     if (clock.atSlot(next.slot) == simTime() &&
         (session.grant.downlink ? frameIndex == session.grant.activation : permitsAssignedData(next.slot)) &&
-        sendFrame(fragment, session.grant.linkId, dataFrequency(), "VDE-TER data fragment")) {
+        sendFrame(fragment, session.grant.linkId, frequencyOf(session.grant.dataMap), "VDE-TER data fragment")) {
         next.sent = true;
         holdUsedAssignment(session.grant, frameIndex);
     }
@@ -232,7 +232,8 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
     session.frames.erase(session.frames.begin(), session.frames.lower_bound(std::min(currentFrame - historyFrames, activation)));
 }
 
-void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal, int64_t slot)
+void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal,
+    int64_t slot, VdeTerMap map)
 {
     if (transmitSessions.empty())
         return;
@@ -244,11 +245,11 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
     const auto& grant = session.grant;
     if (grant.broadcast)
         return;
-    const auto opportunity = getVdeTerOpportunity(dataMap(), slot);
+    const auto opportunity = getVdeTerOpportunity(map, slot);
     const auto frame = opportunity.slot.frame;
     const auto current = session.frames.find(frame);
     if (current == session.frames.end() || current->second.checked || opportunity.function != VdeTerSlotFunction::DSCH ||
-        opportunity.logicalChannel != grant.receiveChannel)
+        opportunity.logicalChannel != grant.receiveChannel || map != grant.replyMap)
         return;
 
     const auto acceptsRenewal = !grant.downlink && renewal != nullptr && renewal->getSourceId() == grant.controller &&
