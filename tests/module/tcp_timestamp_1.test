@@ -94,18 +94,18 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A 1:501(500) ack 501 win 5000   Option(s): NOP NOP TS(1000,2)
-[1.203 B002] A.1000 < B.2000: A ack 501 win 5000   Option(s): NOP NOP TS(1202,1000)
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000   Option(s): NOP NOP TS(1202,1000)
 [1.205 A004] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000   Option(s): NOP NOP TS(1204,1202)
 [1.205 A005] A.1000 > B.2000: A 1001:1501(500) ack 501 win 5000   Option(s): NOP NOP TS(1204,1202)
-[1.207 B003] A.1000 < B.2000: A ack 1501 win 5000   Option(s): NOP NOP TS(1206,1204)
+[1.207 B003] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP TS(1206,1204)
 [1.209 A006] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000   Option(s): NOP NOP TS(1208,1206)
 [1.209 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000   Option(s): NOP NOP TS(1208,1206)
 [1.209 A008] A.1000 > B.2000: A 2501:3001(500) ack 501 win 5000   Option(s): NOP NOP TS(1208,1206)
-[1.211 B004] A.1000 < B.2000: A ack 2501 win 5000   Option(s): NOP NOP TS(1210,1208)
+[1.211 B004] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000   Option(s): NOP NOP TS(1210,1208)
 [1.213 A009] A.1000 > B.2000: A 3001:3501(500) ack 501 win 5000   Option(s): NOP NOP TS(1212,1210)
 [1.213 A010] A.1000 > B.2000: A 3501:4001(500) ack 501 win 5000   Option(s): NOP NOP TS(1212,1210)
-[1.215 B005] A.1000 < B.2000: A ack 3501 win 5000   Option(s): NOP NOP TS(1214,1208)
-[1.415 B006] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP TS(1414,1212)
+[1.215 B005] A.1000 < B.2000: A 501:501(0) ack 3501 win 5000   Option(s): NOP NOP TS(1214,1208)
+[1.415 B006] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP TS(1414,1212)
 [1.416] tcpdump finished, A:10 B:6 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

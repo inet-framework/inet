@@ -39,18 +39,18 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384 ECT(0)   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384 ECT(0)   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S N 500:500(0) ack 1 win 16384 ECT(0)   Option(s): MaxSegSize
+[0.003 B001] A.1000 < B.2000: A S N 500:500(0) ack 1 win 16384 ECT(0)   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A N ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A N 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A E N 1:1025(1024) ack 501 win 16384 ECT(0) 
-[1.203 B002] A.1000 < B.2000: A E N ack 1025 win 16384 
+[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1025 win 16384 
 [1.205 A004] A.1000 > B.2000: A E N 1025:2049(1024) ack 501 win 16384 CE # marking CE
-[1.207 B003] A.1000 < B.2000: A W N ack 2049 win 16384 
+[1.207 B003] A.1000 < B.2000: A W N 501:501(0) ack 2049 win 16384 
 [1.209 A005] A.1000 > B.2000: A E N 2049:3001(952) ack 501 win 16384 ECT(0) 
-[1.211 B004] A.1000 < B.2000: A W N ack 3001 win 16384 
+[1.211 B004] A.1000 < B.2000: A W N 501:501(0) ack 3001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 DCTCP: 1024 bytes newly marked (AccECN ACE field), 1024 bytes marked in this window

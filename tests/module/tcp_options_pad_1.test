@@ -28,7 +28,7 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize SackPermitted
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) SackPermitted
 
 %contains: stdout
 Option type 0 (EOL), length 1

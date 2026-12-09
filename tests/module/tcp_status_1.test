@@ -28,7 +28,7 @@ include ../../lib/defaults.ini
 STATUS: caState=[^\n]*
 
 %contains: stdout
-[1.203 B002] A.1000 < B.2000: A ack 1025 win 16384
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

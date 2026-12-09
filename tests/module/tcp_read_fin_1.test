@@ -29,7 +29,7 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[1.501 A004] A.1000 > B.2000: A F ack 501 win 16384
+[1.501 A004] A.1000 > B.2000: A F 501:501(0) ack 501 win 16384
 
 %# the READ after the FIN gets the rest of the data
 %contains: stdout

@@ -48,24 +48,24 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 cli_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
 srv_tcp: INIT --> LISTEN  (on OPEN_PASSIVE)
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[3.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
-[3.005 A003] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[9.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
-[9.005 A004] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[21.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
-[21.005 A005] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[45.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
-[45.005 A006] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[93.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
-[93.005 A007] A.1000 > B.2000: A ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[3.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[3.005 A003] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[9.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[9.005 A004] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[21.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[21.005 A005] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[45.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[45.005 A006] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[93.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[93.005 A007] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [100.001 A008] A.1000 > B.2000: A 1:101(100) ack 501 win 16384 
-[100.203 B007] A.1000 < B.2000: A ack 101 win 16384 
+[100.203 B007] A.1000 < B.2000: A 501:501(0) ack 101 win 16384 
 [100.204] tcpdump finished, A:8 B:7 segments
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

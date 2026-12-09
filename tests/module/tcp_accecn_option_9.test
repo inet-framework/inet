@@ -37,12 +37,12 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[1.431 B015] A.1000 < B.2000: A E N ack 26613 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=26613)# deleting
-[1.431 B016] A.1000 < B.2000: A W N ack 28661 win 16384   Option(s): AccECN0(e0b=27637,ceb=1024)# deleting
-[1.431 B017] A.1000 < B.2000: A W N ack 30709 win 16384   Option(s): AccECN0(e0b=29685,ceb=1024)# deleting
-[1.431 B018] A.1000 < B.2000: A W N ack 32757 win 16384   Option(s): AccECN0(e0b=31733,ceb=1024)# deleting
-[1.431 B019] A.1000 < B.2000: A W N ack 34805 win 16384   Option(s): AccECN0(e0b=33781,ceb=1024)
-[1.431 B020] A.1000 < B.2000: A W N ack 36853 win 16384   Option(s): AccECN0(e0b=35829,ceb=1024)
+[1.431 B015] A.1000 < B.2000: A E N 501:501(0) ack 26613 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=26613)# deleting
+[1.431 B016] A.1000 < B.2000: A W N 501:501(0) ack 28661 win 16384   Option(s): AccECN0(e0b=27637,ceb=1024)# deleting
+[1.431 B017] A.1000 < B.2000: A W N 501:501(0) ack 30709 win 16384   Option(s): AccECN0(e0b=29685,ceb=1024)# deleting
+[1.431 B018] A.1000 < B.2000: A W N 501:501(0) ack 32757 win 16384   Option(s): AccECN0(e0b=31733,ceb=1024)# deleting
+[1.431 B019] A.1000 < B.2000: A W N 501:501(0) ack 34805 win 16384   Option(s): AccECN0(e0b=33781,ceb=1024)
+[1.431 B020] A.1000 < B.2000: A W N 501:501(0) ack 36853 win 16384   Option(s): AccECN0(e0b=35829,ceb=1024)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 AccECN option: delivered bytes ECT(0)=33780, CE=1024, ECT(1)=0

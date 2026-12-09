@@ -57,7 +57,7 @@ include ../../lib/tcp-legacy.ini
 
 %# the D-SACK of the needless retransmission arrives on a duplicate ACK...
 %contains: stdout
-[2.007 B007] A.1000 < B.2000: A ack 2501 win 5000   Option(s): NOP NOP SACK[501,1001)
+[2.007 B007] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000   Option(s): NOP NOP SACK[501,1001)
 
 %# ...and the next ACK of new data undoes the reduction
 %contains: stdout

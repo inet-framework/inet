@@ -29,7 +29,7 @@ STATUS: caState=0 backoff=4294967295 lost=4294967295 probes=4294967295 bytesRece
 
 %# the connection opens afterwards
 %contains: stdout
-[1.703 B002] A.1000 < B.2000: A ack 250101 win 16384
+[1.703 B002] A.1000 < B.2000: A 250501:250501(0) ack 250101 win 16384
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

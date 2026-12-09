@@ -50,8 +50,8 @@ while($sor = <FILE>)
 [1.005 A008] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # removing original
 [4.004 A008] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000 # introducing copy
 [4.005 A009] A.1000 > B.2000: A 1:501(500) ack 501 win 5000 
-[4.006 B005] A.1000 < B.2000: A ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
-[4.007 B006] A.1000 < B.2000: A ack 2501 win 5000 
+[4.006 B005] A.1000 < B.2000: A 501:501(0) ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
+[4.007 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 No new loss recovery before the RecoveryPoint of the RTO (RFC 6675 section 5.1)

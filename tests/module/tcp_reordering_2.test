@@ -60,7 +60,7 @@ include ../../lib/tcp-legacy.ini
 %# four later segments are SACKed, then the delayed one arrives...
 %# one ACK acknowledges the third segment and SACKs the sixth...
 %contains: stdout
-[1.003 B003] A.1000 < B.2000: A ack 1501 win 4500   Option(s): NOP NOP SACK[2501,3001)
+[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1501 win 4500   Option(s): NOP NOP SACK[2501,3001)
 
 %# ...and the reordering degree does not change
 %not-contains: stdout

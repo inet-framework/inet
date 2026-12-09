@@ -40,9 +40,9 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[30.005 A003] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[35.005 A004] A.1000 > B.2000: A ack 501 win 16384 # deleting
-[40.005 A005] A.1000 > B.2000: A ack 501 win 16384 # deleting
+[30.005 A003] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 # deleting
+[35.005 A004] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 # deleting
+[40.005 A005] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 # deleting
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Keepalive: no answer to 3 probes, aborting connection

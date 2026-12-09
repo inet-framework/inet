@@ -63,12 +63,12 @@ reordering degree updated to 6
 
 %# five duplicate ACKs in the burst at t=3...
 %contains: stdout
-[testing]: [3.003 B011] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5001)
-[testing]: [3.003 B012] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5501)
-[testing]: [3.003 B013] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6001)
-[testing]: [3.003 B014] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6501)
-[testing]: [3.003 B015] A.1000 < B.2000: A ack 4001 win 5000   Option(s): NOP NOP SACK[4501,7001)
-[testing]: [3.003 B016] A.1000 < B.2000: A ack 7001 win 5000 
+[testing]: [3.003 B011] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5001)
+[testing]: [3.003 B012] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5501)
+[testing]: [3.003 B013] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6001)
+[testing]: [3.003 B014] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6501)
+[testing]: [3.003 B015] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,7001)
+[testing]: [3.003 B016] A.1000 < B.2000: A 501:501(0) ack 7001 win 5000 
 
 %# ...and no retransmission
 %contains: stdout

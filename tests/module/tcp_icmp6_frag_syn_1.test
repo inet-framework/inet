@@ -43,8 +43,8 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize# answering with an ICMP error
-[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
+[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1340)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 PMTUD: reducing snd_mss from 1460 to 1340 (reported MTU=1400)

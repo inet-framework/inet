@@ -55,7 +55,7 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/tcp-legacy.ini
 
 %contains: stdout
-[4.003 B004] A.1000 < B.2000: A ack 1501 win 5000
+[4.003 B004] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000
 
 %contains: stdout
 F-RTO: the first new ACK after the timeout acknowledges no data that was sent once, the loss is real

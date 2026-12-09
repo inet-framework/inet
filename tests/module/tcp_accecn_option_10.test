@@ -36,16 +36,16 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize NOP AccECN0(e0b=0,ceb=0,e1b=0)# zeroing the AccECN option
+[0.003 B001] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP AccECN0(e0b=0,ceb=0,e1b=0)# zeroing the AccECN option
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A W ack 501 win 16384   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
+[0.005 A002] A.1000 > B.2000: A W 1:1(0) ack 501 win 16384   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A E N 1:1013(1012) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
-[1.203 B002] A.1000 < B.2000: A E N ack 1013 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1013)
+[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1013 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1013)
 [1.205 A004] A.1000 > B.2000: A E N 1013:2037(1024) ack 501 win 16384 ECT(0) 
-[1.407 B003] A.1000 < B.2000: A E N ack 2037 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=2037)
+[1.407 B003] A.1000 < B.2000: A E N 501:501(0) ack 2037 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=2037)
 [1.409 A005] A.1000 > B.2000: A E N 2037:3001(964) ack 501 win 16384 ECT(0) 
-[1.611 B004] A.1000 < B.2000: A E N ack 3001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=3001)
+[1.611 B004] A.1000 < B.2000: A E N 501:501(0) ack 3001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=3001)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 AccECN option with a zeroed EE0B or EE1B field: the AccECN options are ignored

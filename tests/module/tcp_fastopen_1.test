@@ -48,14 +48,14 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize NOP NOP FastOpen(cookieLen=0)
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=0)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize NOP NOP FastOpen(cookieLen=8)
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.501 A003] A.1001 > B.2000: S 125000:125200(200) win 16384   Option(s): MaxSegSize NOP NOP FastOpen(cookieLen=8)
+[0.501 A003] A.1001 > B.2000: S 125000:125200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16384   Option(s): MaxSegSize
+[0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16384   Option(s): MaxSegSize(1024)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.srv_app: received 200 bytes in 1 packets

@@ -19,7 +19,7 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384
 
 %not-contains: stdout

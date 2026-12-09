@@ -54,7 +54,7 @@ cmdenv-log-prefix="[%c]: "
 %# The sender reacted to the ECN-Echo: cwnd halved and ssthresh pulled down with it.
 %# the delayed ACK of the CE segment and the next one has ECE...
 %contains: stdout
-[0.503 B002] A.1000 < B.2000: A E ack 2001 win 20000
+[0.503 B002] A.1000 < B.2000: A E 501:501(0) ack 2001 win 20000
 %# ...and the client reacts
 %contains: stdout
 cwnd = cwnd / 2: received ECN-Echo ACK... new cwnd = 2000

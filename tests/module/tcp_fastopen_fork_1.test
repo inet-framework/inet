@@ -50,10 +50,10 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 srv_app: TCP_I_AVAILABLE
 srv_app: TCP_I_ESTABLISHED
 srv_app: TCP_I_DATA, 200 bytes
-[0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16184   Option(s): MaxSegSize
+[0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16184   Option(s): MaxSegSize(1024)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.505 A004] A.1001 > B.2000: A ack 125501 win 16384 
+[0.505 A004] A.1001 > B.2000: A 125201:125201(0) ack 125501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [0.506] tcpdump finished, A:4 B:2 segments
 %#--------------------------------------------------------------------------------------------------------------

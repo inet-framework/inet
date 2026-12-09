@@ -62,7 +62,7 @@ F-RTO: no detection, the timeout comes during a loss recovery
 
 %# the SACK of the segment that was sent once does not undo the reduction
 %contains: stdout
-[4.006 B005] A.1000 < B.2000: A ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
+[4.006 B005] A.1000 < B.2000: A 501:501(0) ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
 
 %not-contains: stdout
 F-RTO: spurious

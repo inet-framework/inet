@@ -31,10 +31,10 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[3.703 B007] A.1000 < B.2000: A ack 6145 win 16384
+[3.703 B007] A.1000 < B.2000: A 501:501(0) ack 6145 win 16384
 [4.001 A009] A.1000 > B.2000: A 6145:7169(1024) ack 501 win 16384
 [4.001 A010] A.1000 > B.2000: A 7169:8193(1024) ack 501 win 16384
-[4.003 B008] A.1000 < B.2000: A ack 8193 win 16384
+[4.003 B008] A.1000 < B.2000: A 501:501(0) ack 8193 win 16384
 
 %contains: stdout
 [4.020] tcpdump finished, A:28 B:17 segments
