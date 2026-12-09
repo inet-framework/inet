@@ -33,7 +33,7 @@ class GroupRateSelection : public IQosRateSelection {
 };
 class GroupMechanism : public SingleProtectionMechanism {
   public:
-    void configure(physicallayer::Ieee80211ModeSet *modes, IQosRateSelection *selection) { modeSet = modes; rateSelection = selection; }
+    void configure(const physicallayer::Ieee80211ModeSet *modes, IQosRateSelection *selection) { modeSet = modes; rateSelection = selection; }
 };
 class GroupMac : public Ieee80211Mac {
   public:
