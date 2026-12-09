@@ -396,20 +396,24 @@ const IIeee80211Mode *QosRateSelection::computeMode(Packet *packet, const Ptr<co
     if (auto dataOrMgmtHeader = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header))
         return computeDataOrMgmtFrameMode(dataOrMgmtHeader);
     else if (auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(header))
-        return computeRtsMode(packet, rts, txopProcedure, false);
+        return computeRtsMode(packet, rts, txopProcedure, Hz(NaN));
     else
         return getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
 }
 
 const IIeee80211Mode *QosRateSelection::computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
-        TxopProcedure *txopProcedure, bool primaryOfdm)
+        TxopProcedure *txopProcedure, Hz exchangeWidth, bool aggregateProtection)
 {
     // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: bandwidth-signaling RTS uses a primary non-HT rate.
     bool negotiatedVht = mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue();
     bool bandwidthSignaling = negotiatedVht && mib->findPeerVhtState(header->getReceiverAddress());
     bool bondedProfile = negotiatedVht || modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
-    if (!mib || !(bandwidthSignaling || (primaryOfdm && bondedProfile)))
-        return getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+    if (!(bandwidthSignaling || (mib && bondedProfile && (aggregateProtection || exchangeWidth > MHz(20))))) {
+        auto mode = getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+        if (mib && exchangeWidth >= MHz(20) && mode->getDataMode()->getBandwidth() > exchangeWidth)
+            return computePrimaryOfdmFrameMode(nullptr);
+        return mode;
+    }
     auto configured = getPeerCompatibleMode(header->getReceiverAddress(), controlFrameMode);
     auto mode = computePrimaryOfdmFrameMode(configured);
     if (configured && mode != configured)

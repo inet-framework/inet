@@ -40,4 +40,8 @@ sequenceDiagram
     end
 ```
 
-Run the [fixture](common/WifiNegotiatedAmpduExchange.test) in debug or release with `opp_run_protocol_tests --load . -p inet -m debug -w '^tests/protocol/wifi$' -f 'WifiNegotiatedAmpduExchange\.test$'`. The post-run check requires 23 passing protocol verdicts. The two added runs exercise a failed middle delimiter before EOF in the typed chunk corruption mode.
+## RTS width during secondary-channel interference
+
+General run 18 uses an 80 MHz VHT AP and an HT40 station. The AP selects primary-20 DATA and leaves the RTS rate at its default. A pulse occupies the adjacent 20 MHz segment while the AP forwards one UDP datagram. The test checks the outgoing RTS width, the received RTS, CTS, and DATA waveforms, and delivery before the pulse ends. On the parent, the AP submits an HT40 RTS and fails the first assertion. The HT40 aggregate control still exercises default-rate non-HT protection.
+
+Run the [fixture](common/WifiNegotiatedAmpduExchange.test) in debug or release with `opp_run_protocol_tests --load . -p inet -m debug -w '^tests/protocol/wifi$' -f 'WifiNegotiatedAmpduExchange\.test$'`. The post-run check requires 25 passing protocol verdicts.
