@@ -17,18 +17,23 @@ cmdenv-express-mode=false
 
 *.tcptester.pdelete=0.05
 
+# the client sends a byte stream with content, and the server checks the order and the content of each byte
+*.cli_app.dataTransferMode = "bytestream"
+*.srv_app.checkContent = true
+
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%# RFC 9293 section 2.2: "TCP provides a reliable, in-order, byte-stream service to applications" (rfc9293.txt:243-244).
+%# So the server gets all 655360 bytes that the client sends, each at its offset. The number of packets of the
+%# delivery and the segment counts follow from free choices (the receive chunking, the ACK frequency, the RTO), so
+%# the test does not pin them.
 %contains: stdout
-Calling finish() at end of Run #0...
-TcpTestNet2.cli_app: received 0 bytes in 0 packets
 TcpTestNet2.cli_tcp: finishing with 1 connections open.
 TcpTestNet2.srv_tcp: finishing with 1 connections open.
-TcpTestNet2.srv_app: received 655360 bytes in 549 packets
-[23.068] tcpdump finished, A:682 B:388 segments
-
-End.
+%contains-regex: stdout
+TcpTestNet2\.srv_app: received 655360 bytes in \d+ packets
+TcpTestNet2\.srv_app: checked the content of 655360 bytes, 0 wrong
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

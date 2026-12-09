@@ -1,8 +1,12 @@
 %description:
-Test TCPMsgBasedSendQueue/TCPMsgBasedRcvQueue using a long transmission
-and lossy channel (TCPRandomTester).
+Test a long transmission over a lossy channel (TCPRandomTester), with SENDs
+of different sizes (1 to 64000 bytes, sendScript), and check that the server
+gets each byte in order and with its content.
 Here: packet loss (5%), packet delays (20%, by mean=1s), packet duplication
-(20%, original packet is lost, mean=3 copies created with delay mean=1s)
+(20%, original packet is lost, mean=3 copies created with delay mean=1s).
+The name comes from the message-based send and receive queues of old INET
+versions. TCP delivers a byte stream (RFC 9293 section 2.2), so the test
+checks the byte stream.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,20 +29,23 @@ cmdenv-express-mode=false
 *.tcptester.numCopies=int(exponential(3))
 *.tcptester.delayValue=exponential(1)
 
-*.tcp*.dataTransferMode="object"
+# the client sends a byte stream with content, and the server checks the order and the content of each byte
+*.cli_app.dataTransferMode = "bytestream"
+*.srv_app.checkContent = true
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%# RFC 9293 section 2.2: "TCP provides a reliable, in-order, byte-stream service to applications" (rfc9293.txt:243-244).
+%# So the server gets all 252372 bytes that the client sends, each at its offset. The number of packets of the
+%# delivery and the segment counts follow from free choices (the receive chunking, the ACK frequency, the RTO), so
+%# the test does not pin them.
 %contains: stdout
-Calling finish() at end of Run #0...
-TcpTestNet2.cli_app: received 0 bytes in 0 packets
 TcpTestNet2.cli_tcp: finishing with 1 connections open.
 TcpTestNet2.srv_tcp: finishing with 1 connections open.
-TcpTestNet2.srv_app: received 252372 bytes in 142 packets
-[132.735] tcpdump finished, A:305 B:366 segments
-
-End.
+%contains-regex: stdout
+TcpTestNet2\.srv_app: received 252372 bytes in \d+ packets
+TcpTestNet2\.srv_app: checked the content of 252372 bytes, 0 wrong
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
