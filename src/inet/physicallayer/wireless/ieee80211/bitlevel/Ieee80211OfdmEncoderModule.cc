@@ -33,6 +33,11 @@ const ITransmissionBitModel *Ieee80211OfdmEncoderModule::encode(const ITransmiss
     return encoder->encode(packetModel);
 }
 
+const ITransmissionBitModel *Ieee80211OfdmEncoderModule::encodeData(const ITransmissionPacketModel *packetModel, B psduLength) const
+{
+    return encoder->encodeData(packetModel, psduLength);
+}
+
 Ieee80211OfdmEncoderModule::~Ieee80211OfdmEncoderModule()
 {
     delete code;

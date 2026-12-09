@@ -162,12 +162,24 @@ void Ieee80211LayeredOfdmTransmitter::encodeAndModulate(const ITransmissionPacke
         fieldPacketModel = createDataFieldPacketModel(packetModel);
     if (levelOfDetail >= BIT_DOMAIN) {
         if (fieldPacketModel) {
-            if (encoder) // non-compliant mode
-                fieldBitModel = encoder->encode(fieldPacketModel);
+            if (encoder) { // non-compliant mode
+                auto ofdmEncoder = dynamic_cast<const Ieee80211OfdmEncoderModule *>(encoder);
+                if (!isSignalField && ofdmEncoder) {
+                    auto phyHeader = packetModel->getPacket()->peekAtFront<Ieee80211PhyHeader>();
+                    fieldBitModel = ofdmEncoder->encodeData(fieldPacketModel, phyHeader->getLengthField());
+                }
+                else
+                    fieldBitModel = encoder->encode(fieldPacketModel);
+            }
             else { // compliant mode
                 const Ieee80211OfdmCode *code = isSignalField ? mode->getSignalMode()->getCode() : mode->getDataMode()->getCode();
                 const Ieee80211OfdmEncoder encoder(code);
-                fieldBitModel = encoder.encode(fieldPacketModel);
+                if (isSignalField)
+                    fieldBitModel = encoder.encode(fieldPacketModel);
+                else {
+                    auto phyHeader = packetModel->getPacket()->peekAtFront<Ieee80211PhyHeader>();
+                    fieldBitModel = encoder.encodeData(fieldPacketModel, phyHeader->getLengthField());
+                }
             }
         }
         else

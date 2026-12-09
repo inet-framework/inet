@@ -36,6 +36,11 @@ std::ostream& Ieee80211OfdmEncoder::printToStream(std::ostream& stream, int leve
 
 const ITransmissionBitModel *Ieee80211OfdmEncoder::encode(const ITransmissionPacketModel *packetModel) const
 {
+    return encodeData(packetModel, B(-1));
+}
+
+const ITransmissionBitModel *Ieee80211OfdmEncoder::encodeData(const ITransmissionPacketModel *packetModel, B psduLength) const
+{
     auto packet = packetModel->getPacket();
     auto length = packet->getDataLength();
     BitVector *encodedBits;
@@ -54,6 +59,16 @@ const ITransmissionBitModel *Ieee80211OfdmEncoder::encode(const ITransmissionPac
         *encodedBits = scrambler->scramble(*encodedBits);
         scrambling = scrambler->getScrambling();
         EV_DEBUG << "Scrambled bits are: " << *encodedBits << endl;
+    }
+    if (scrambler && convolutionalCoder && psduLength >= B(0)) {
+        // IEEE 802.11-2024 17.3.5.3 places the BCC tail after SERVICE and PSDU.
+        auto tailStart = PPDU_SERVICE_FIELD_BITS_LENGTH + b(psduLength).get();
+        if (tailStart + PPDU_TAIL_BITS_LENGTH > encodedBits->getSize()) {
+            delete encodedBits;
+            throw cRuntimeError("OFDM DATA field is too short for the PSDU and BCC tail");
+        }
+        for (int i = 0; i < PPDU_TAIL_BITS_LENGTH; i++)
+            encodedBits->setBit(tailStart + i, false);
     }
     const IForwardErrorCorrection *forwardErrorCorrection = nullptr;
     if (convolutionalCoder) {

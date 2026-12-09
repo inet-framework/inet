@@ -1,5 +1,6 @@
 %description:
-802.11n HT PHY mode on transmitted QoS data frame. [Required]
+Check that INET applies an explicitly configured 6.5 Mbps HT data rate to a
+QoS data frame. HT peers may also use supported legacy rates.
 
 %file: N_HtPhy.cc
 
@@ -15,8 +16,10 @@ Define_ProtocolTest(wifi_11n_ht_phy)
     return ProtocolTest("wifi_11n_ht_phy")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isHt(c.event, 1); })
-                  .describe("a QoS data frame in HT mode").within(2.5));
+                  .assertEvent([](const MatchContext& c) {
+                      return isHt(c.event, 1) && txNetBitrateMbps(c.event) == 6.5;
+                  })
+                  .describe("a QoS data frame uses the configured HT rate").within(2.5));
 }
 
 } // namespace protocoltest
@@ -26,6 +29,7 @@ Define_ProtocolTest(wifi_11n_ht_phy)
 
 [General]
 *.tester.testName = "wifi_11n_ht_phy"
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 

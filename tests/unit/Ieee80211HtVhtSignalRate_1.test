@@ -1,7 +1,6 @@
 %description:
-Check that HT-SIG and VHT-SIG use the long symbol interval for their modeled
-bitrates, independent of the DATA guard interval (IEEE Std 802.11-2024,
-19.3.11.11.6 and Table 21-5).
+Check HT-SIG and VHT-SIG-A bitrates independently of the DATA guard interval
+(IEEE Std 802.11-2024, 19.3.9.4.3, 19.3.11.11.6 and Table 21-5).
 
 %includes:
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
@@ -12,7 +11,7 @@ using namespace inet::physicallayer;
 
 %activity:
 auto check = [this](const char *family, bool shortGi, const IIeee80211HeaderMode *header) {
-    if (header->getGrossBitrate() != Mbps(13) || header->getNetBitrate() != Mbps(6.5))
+    if (header->getGrossBitrate() != Mbps(12) || header->getNetBitrate() != Mbps(6))
         EV << "mismatch: " << family << " short DATA GI " << shortGi << ", gross SIGNAL rate "
            << header->getGrossBitrate() << ", net SIGNAL rate " << header->getNetBitrate() << "\n";
 };

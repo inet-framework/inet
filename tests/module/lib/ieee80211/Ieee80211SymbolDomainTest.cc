@@ -7,6 +7,7 @@
 
 #include "Ieee80211SymbolDomainTest.h"
 #include "inet/common/ModuleAccess.h"
+#include "inet/physicallayer/wireless/ieee80211/bitlevel/Ieee80211OfdmDefs.h"
 #include "inet/physicallayer/wireless/ieee80211/bitlevel/Ieee80211OfdmSymbol.h"
 #include <fstream>
 
@@ -65,7 +66,10 @@ void Ieee80211SymbolDomainTest::test() const
     TransmissionPacketModel signalPacketModel(signalPacket, bps(NaN), bps(NaN));
     TransmissionPacketModel dataPacketModel(dataPacket, bps(NaN), bps(NaN));
     const ITransmissionBitModel *signalBitModel = ieee80211OFDMSignalEncoder->encode(&signalPacketModel);
-    const ITransmissionBitModel *dataBitModel = ieee80211OFDMDataEncoder->encode(&dataPacketModel);
+    unsigned int psduLength = 0;
+    for (int i = SIGNAL_LENGTH_FIELD_START; i <= SIGNAL_LENGTH_FIELD_END; i++)
+        psduLength |= input.getBit(i) << (i - SIGNAL_LENGTH_FIELD_START);
+    const ITransmissionBitModel *dataBitModel = ieee80211OFDMDataEncoder->encodeData(&dataPacketModel, B(psduLength));
     const ITransmissionSymbolModel *transmissionSignalSymbolModel = ieee80211OFDMSignalModulator->modulate(signalBitModel);
     const ITransmissionSymbolModel *transmissionDataSymbolModel = ieee80211OFDMDataModulator->modulate(dataBitModel);
     auto receptionSignalSymbols = new std::vector<const ISymbol *>();

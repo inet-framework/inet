@@ -257,7 +257,8 @@ const simtime_t Ieee80211VhtPreambleMode::getDuration() const
 
 bps Ieee80211VhtSignalMode::computeGrossBitrate() const
 {
-    unsigned int numberOfCodedBitsPerSymbol = modulation->getSubcarrierModulation()->getCodeWordSize() * getNumberOfDataSubcarriers();
+    // VHT-SIG-A uses 48 legacy data subcarriers in each 20 MHz segment.
+    unsigned int numberOfCodedBitsPerSymbol = modulation->getSubcarrierModulation()->getCodeWordSize() * 48;
     // IEEE Std 802.11-2024, Table 21-5: VHT signaling uses the long symbol interval.
     return bps(numberOfCodedBitsPerSymbol / getSymbolInterval());
 }
