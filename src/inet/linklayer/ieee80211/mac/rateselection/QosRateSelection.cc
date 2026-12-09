@@ -337,15 +337,6 @@ const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<con
 const IIeee80211Mode *QosRateSelection::computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure)
 {
     ASSERT(!isControlResponseFrame(header, txopProcedure));
-    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: use a primary non-HT RTS for bonded operation.
-    if (header->getType() == ST_RTS && mib &&
-            ((mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue()) ||
-             modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)"))) {
-        auto mode = computePrimaryOfdmFrameMode(controlFrameMode);
-        if (controlFrameMode && mode != controlFrameMode)
-            throw cRuntimeError("controlFrameBitrate is not a legal primary non-HT RTS rate for the BSS");
-        return mode;
-    }
     if (controlFrameMode)
         return controlFrameMode;
     // This subclause describes the rate selection rules for control frames that initiate a TXOP and that are not carried
@@ -404,8 +395,26 @@ const IIeee80211Mode *QosRateSelection::computeMode(Packet *packet, const Ptr<co
 {
     if (auto dataOrMgmtHeader = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header))
         return computeDataOrMgmtFrameMode(dataOrMgmtHeader);
+    else if (auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(header))
+        return computeRtsMode(packet, rts, txopProcedure, false);
     else
         return getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+}
+
+const IIeee80211Mode *QosRateSelection::computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+        TxopProcedure *txopProcedure, bool primaryOfdm)
+{
+    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: bandwidth-signaling RTS uses a primary non-HT rate.
+    bool negotiatedVht = mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue();
+    bool bandwidthSignaling = negotiatedVht && mib->findPeerVhtState(header->getReceiverAddress());
+    bool bondedProfile = negotiatedVht || modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
+    if (!mib || !(bandwidthSignaling || (primaryOfdm && bondedProfile)))
+        return getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+    auto configured = getPeerCompatibleMode(header->getReceiverAddress(), controlFrameMode);
+    auto mode = computePrimaryOfdmFrameMode(configured);
+    if (configured && mode != configured)
+        throw cRuntimeError("controlFrameBitrate does not resolve to a legal primary non-HT RTS rate for the BSS");
+    return mode;
 }
 
 

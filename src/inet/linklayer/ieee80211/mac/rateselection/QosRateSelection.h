@@ -89,6 +89,8 @@ class INET_API QosRateSelection : public IQosRateSelection, public ModeSetModule
             const Ptr<const Ieee80211CompressedBlockAckReq>& blockAckReq, bool startsTxop) override;
 
     virtual const physicallayer::IIeee80211Mode *computeMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure) override;
+    virtual const physicallayer::IIeee80211Mode *computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+            TxopProcedure *txopProcedure, bool primaryOfdm) override;
 
     virtual void frameTransmitted(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
 };

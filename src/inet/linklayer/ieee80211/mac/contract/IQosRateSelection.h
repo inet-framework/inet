@@ -38,6 +38,12 @@ class INET_API IQosRateSelection
             const Ptr<const Ieee80211CompressedBlockAckReq>& blockAckReq, bool startsTxop) = 0;
 
     virtual const physicallayer::IIeee80211Mode *computeMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure) = 0;
+    // The protected exchange determines whether primary non-HT OFDM is required.
+    virtual const physicallayer::IIeee80211Mode *computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+            TxopProcedure *txopProcedure, bool primaryOfdm)
+    {
+        return computeMode(packet, header, txopProcedure);
+    }
 };
 
 } // namespace ieee80211

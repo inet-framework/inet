@@ -1353,7 +1353,8 @@ void Hcf::startFrameSequence(AccessCategory ac)
         qos->basicOpeningFits = [this, context, txop = qos->txopProcedure](Packet *packet) {
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
             auto mode = rateSelection->computeMode(packet, header, txop);
-            return computeMpduDuration(mode, packet->getDataLength()) <= computeBasicOpeningDataBudget(context, header);
+            return computeMpduDuration(mode, packet->getDataLength()) <=
+                computeBasicOpeningDataBudget(context, header, mode->getDataMode()->getBandwidth());
         };
         if (!qos->openingBasicBarRetry.request &&
             !originatorAckPolicy->isBlockAckReqNeeded(context->getInProgressFrames(), qos->txopProcedure, originatorBlockAckAgreementHandler))
@@ -1362,13 +1363,13 @@ void Hcf::startFrameSequence(AccessCategory ac)
     frameSequenceHandler->startFrameSequence(new HcfFs(), context, this);
 }
 
-simtime_t Hcf::computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data)
+simtime_t Hcf::computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data, Hz dataWidth)
 {
     auto txop = context->getQoSContext()->txopProcedure;
     Packet request("forecast-RTS", rtsProcedure->buildRtsFrame(data));
     request.insertAtBack(makeShared<Ieee80211MacTrailer>());
     auto rts = request.peekAtFront<Ieee80211RtsFrame>();
-    auto mode = rateSelection->computeMode(&request, rts, txop);
+    auto mode = rateSelection->computeRtsMode(&request, rts, txop, dataWidth > MHz(20));
     setFrameMode(&request, rts, mode);
     auto ctsMode = rateSelection->computeResponseCtsFrameMode(&request, rts, ResponseQueryRole::PREDICT);
     auto reservation = std::min(SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US),
@@ -1432,7 +1433,7 @@ void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
         return;
     }
     auto mode = rateSelection->computeMode(candidate, header, qos->txopProcedure);
-    auto budget = computeBasicOpeningDataBudget(context, header);
+    auto budget = computeBasicOpeningDataBudget(context, header, mode->getDataMode()->getBandwidth());
     auto minimum = mode->getDuration(candidate->getDataLength());
     budget = leaveBasicFeedbackAirtime(context, candidate, budget, minimum, simTime() + minimum, nullptr);
     auto fits = [mode, budget](b length) {
@@ -2945,7 +2946,6 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
     else if (!prepareQueuedData(!tryAmpdu))
         return DataPreparationResult::DEFERRED;
     auto txop = context->getQoSContext()->txopProcedure;
-    const IIeee80211Mode *selectedRtsMode = nullptr;
     for (;;) {
         auto packet = prepared->frame;
         auto selected = packet->peekAtFront<Ieee80211DataHeader>();
@@ -2992,10 +2992,9 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
             prepared->setRtsPrediction(new Packet("prepared-RTS", rtsProcedure->buildRtsFrame(updated)));
             prepared->rtsPrediction->insertAtBack(makeShared<Ieee80211MacTrailer>());
             auto rts = prepared->rtsPrediction->peekAtFront<Ieee80211RtsFrame>();
-            if (!selectedRtsMode)
-                selectedRtsMode = rateSelection->computeMode(prepared->rtsPrediction.get(), rts, txop);
-            prepared->rtsMode = selectedRtsMode;
-            setFrameMode(prepared->rtsPrediction.get(), rts, selectedRtsMode);
+            prepared->rtsMode = rateSelection->computeRtsMode(prepared->rtsPrediction.get(), rts, txop,
+                prepared->dataMode->getDataMode()->getBandwidth() > MHz(20));
+            setFrameMode(prepared->rtsPrediction.get(), rts, prepared->rtsMode);
             prepared->ctsMode = rateSelection->computeResponseCtsFrameMode(prepared->rtsPrediction.get(), rts, ResponseQueryRole::PREDICT);
         }
         if (validatePreparedData(*prepared, simTime() + context->getIfs()) &&
@@ -3079,7 +3078,8 @@ bool Hcf::prepareAggregateData(FrameSequenceContext *context, const PreparedData
             prepared->rtsPrediction->insertAtBack(makeShared<Ieee80211MacTrailer>());
             auto rts = prepared->rtsPrediction->peekAtFront<Ieee80211RtsFrame>();
             if (!rtsMode)
-                rtsMode = rateSelection->computeMode(prepared->rtsPrediction.get(), rts, context->getQoSContext()->txopProcedure);
+                rtsMode = rateSelection->computeRtsMode(prepared->rtsPrediction.get(), rts,
+                    context->getQoSContext()->txopProcedure, true);
             prepared->rtsMode = rtsMode;
             setFrameMode(prepared->rtsPrediction.get(), rts, rtsMode);
             prepared->ctsMode = rateSelection->computeResponseCtsFrameMode(prepared->rtsPrediction.get(), rts, ResponseQueryRole::PREDICT);
@@ -3254,7 +3254,7 @@ Hcf::PendingExchangeTiming Hcf::estimatePendingExchange(std::unique_ptr<Packet> 
         Packet rts("forecast-RTS", rtsProcedure->buildRtsFrame(nextHeader));
         rts.insertAtBack(makeShared<Ieee80211MacTrailer>());
         auto rtsHeader = rts.peekAtFront<Ieee80211RtsFrame>();
-        auto rtsMode = rateSelection->computeMode(&rts, rtsHeader, txop);
+        auto rtsMode = rateSelection->computeRtsMode(&rts, rtsHeader, txop, dataMode->getDataMode()->getBandwidth() > MHz(20));
         setFrameMode(&rts, rtsHeader, rtsMode);
         auto rtsDuration = rtsMode->getDuration(rts.getDataLength());
         auto ctsDuration = estimateCtsAirtime(&rts, rtsHeader, bound);
@@ -3706,6 +3706,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto compressedBar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(header);
         auto mode = preparedStep ? (rtsStep ? prepared->rtsMode : prepared->dataMode) :
             compressedBar ? rateSelection->computeCompressedBlockAckReqMode(packet, compressedBar, context->getNumSteps() == 1) :
+            rtsStep ? rateSelection->computeRtsMode(packet, staticPtrCast<const Ieee80211RtsFrame>(header), txop, qos->exchangeWidth > MHz(20)) :
             dataAfterCts && (scopedSingle || scopedMultiple || basicContinuation || basicOpening || zeroLimitBasicProtection) ? packet->getTag<Ieee80211ModeReq>()->getMode() :
             rateSelection->computeMode(packet, header, txop);
         if (!std::isnan(qos->exchangeWidth.get()) && exchangeHeader) {
