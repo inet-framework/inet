@@ -84,3 +84,12 @@ The source seal and commit gates passed. Scoped VDES documentation links resolve
 Individual protocol fixtures and unverified variants are tracked in the [assigned satellite sessions evidence](../../../../../tests/protocol/vdes/vde-sat-sessions.md), [shore coordination evidence](../../../../../tests/protocol/vdes/vde-ter-shore-coordination.md) and [shared resource evidence](../../../../../tests/protocol/vdes/vdes-sharing.md).
 
 Earlier open cases are documented with the [AIS and ASM integration evidence](../../../../../tests/protocol/vdes/ais-asm-coexistence.md), [ASM scheduling and delivery evidence](../../../../../tests/protocol/vdes/asm-mitdma.md) and [terrestrial access and session evidence](../../../../../tests/protocol/vdes/vde-ter-rac.md).
+
+## First statistical references
+
+The combined maritime release build recorded run 0 with seed set 1 for
+13 example and five showcase configurations. All 18 passed fresh
+statistical comparisons against their first references. Live application
+logs independently confirmed the configured payload deliveries and request
+outcomes, including the interrupted controlled upload and successful
+autonomous follow-up in the terrestrial coverage case.
