@@ -19,6 +19,13 @@ class INET_API AsmMessageSerializer : public FieldsChunkSerializer
     virtual const Ptr<Chunk> deserializeFields(MemoryInputStream& stream, const std::type_info& typeInfo) const override;
 };
 
+class INET_API AsmFatdmaMessageSerializer : public FieldsChunkSerializer
+{
+  public:
+    virtual void serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const override;
+    virtual const Ptr<Chunk> deserializeFields(MemoryInputStream& stream, const std::type_info& typeInfo) const override;
+};
+
 } // namespace inet::vdes::asm_
 
 #endif

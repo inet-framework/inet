@@ -61,6 +61,8 @@ class INET_API AisMac : public OperationalBase, public cListener
         simtime_t last;
         simtime_t previous;
         bool base = false;
+        int baseLongitude = 108600000;
+        int baseLatitude = 54600000;
         bool classB = false;
         bool carrierSense = false;
     };
@@ -369,6 +371,7 @@ class INET_API AisMac : public OperationalBase, public cListener
 
   public:
     bool hasEquipmentCommitment(simtime_t start, simtime_t end) const;
+    bool hasNearbyEquipmentBase(uint32_t mmsi) const;
     EquipmentSlotState getEquipmentSlotState(int channel, simtime_t start, simtime_t end) const;
     virtual ~AisMac();
 };

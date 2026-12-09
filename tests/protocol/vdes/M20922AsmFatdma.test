@@ -1,0 +1,34 @@
+%description:
+Exercise shore Message 7 production RF, fixed data RF, mobile reservation bounds, refresh, expiry and distance gating.
+
+%includes:
+#include "FixedAccessTestSupport.h"
+
+%activity:
+EV << "ASM fixed access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesFixedAccessFixture
+ned-path = ../../fixture
+sim-time-limit = 70s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "fatdma"
+*.probe.variant = ${variant=0,1,2}
+*.first.aisProfile = "shore"
+*.first.aisMac.shoreSlot = 100
+*.first.hasAsmApp = true
+*.first.asmApp.typename = "AsmTrafficApp"
+*.first.asmApp.sendTime = 9s
+*.first.asmApp.applicationData = "shore data"
+*.first.asmMac.fixedSchedule = ${variant} == 1 ? xml("<schedule endFrame='2'><advertisement channel='1' slot='300' timeout='1'/><block channel='2' slot='400' span='2'/></schedule>") : xml("<schedule><advertisement channel='1' slot='300' timeout='1'/><block channel='2' slot='400' span='2'/></schedule>")
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.first.mobility.initialX = 0m
+*.peer.mobility.initialX = ${variant} == 2 ? 240000m : 200m
+
+%contains: stdout
+ASM fixed access observations passed

@@ -33,7 +33,8 @@ class INET_API AsmSocket : public SocketBase
     void setCallback(Callback *value) { callback = value; }
     void bind();
     uint64_t broadcast(uint16_t applicationId, const std::vector<uint8_t>& data, uint8_t priority = 0,
-        simtime_t expiry = SIMTIME_ZERO, uint8_t messageId = 2, uint8_t encapsulatedMessageId = 8);
+        simtime_t expiry = SIMTIME_ZERO, uint8_t messageId = 2, uint8_t encapsulatedMessageId = 8,
+        bool requireDesignatedAccess = false);
     virtual bool isOpen() const override { return state == BOUND; }
     virtual void send(Packet *packet) override;
     virtual void close() override;

@@ -14,6 +14,8 @@ extern INET_API const Protocol asmProtocol;
 // The first octet represents the decoded PHY Link ID. The remaining bytes are the information block.
 INET_API Ptr<BytesChunk> encodeAsmFrame(const Ptr<const AsmBroadcastMessage>& message);
 INET_API Ptr<const AsmBroadcastMessage> decodeAsmFrame(const Packet& packet);
+INET_API Ptr<BytesChunk> encodeAsmFatdmaFrame(const Ptr<const AsmFatdmaMessage>& message);
+INET_API Ptr<const AsmFatdmaMessage> decodeAsmFatdmaFrame(const Packet& packet);
 
 } // namespace inet::vdes::asm_
 

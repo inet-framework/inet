@@ -12,6 +12,7 @@
 #include "inet/common/lifecycle/OperationalBase.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/vdes/VdesSlotClock.h"
+#include "inet/linklayer/vdes/asm/AsmMessage_m.h"
 #include "inet/linklayer/vdes/asm/AsmServiceRequest_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 
@@ -31,6 +32,26 @@ class INET_API AsmMac : public OperationalBase, public cListener
         uint8_t priority;
         simtime_t expiry;
         Ptr<const BytesChunk> frame;
+        bool fixed;
+    };
+
+    struct FixedBlock
+    {
+        int channel;
+        int phase;
+        int span;
+        int incrementCode;
+    };
+
+    struct RemoteBlock
+    {
+        uint32_t source;
+        int channel;
+        int64_t first;
+        int64_t expiry;
+        int span;
+        int step;
+        bool qualified;
     };
 
     static constexpr int WINDOW_SLOTS = VdesSlotClock::SLOTS_PER_MINUTE;
@@ -40,6 +61,7 @@ class INET_API AsmMac : public OperationalBase, public cListener
 
     VdesSlotClock clock;
     cMessage *scheduler = nullptr;
+    cMessage *fixedScheduler = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
     const physicallayer::IRadio *transmitter = nullptr;
     std::array<const physicallayer::IRadio *, 2> receivers{};
@@ -49,6 +71,13 @@ class INET_API AsmMac : public OperationalBase, public cListener
     std::array<std::deque<int64_t>, 2> transmittedSlots;
     std::deque<Submission> queue;
     std::optional<Submission> transmitting;
+    std::vector<FixedBlock> fixedBlocks;
+    std::vector<RemoteBlock> remoteBlocks;
+    std::optional<FixedBlock> advertisement;
+    int advertisementTimeout = 0;
+    int64_t fixedStart = 0;
+    int64_t fixedEnd = INT64_MAX;
+    bool shore = false;
     int socketId = -1;
     uint32_t sourceId = 0;
     uint8_t nextSessionId = 0;
@@ -70,6 +99,11 @@ class INET_API AsmMac : public OperationalBase, public cListener
     void stop(bool notify);
     void handleRequest(AsmServiceRequest *request);
     void receiveFrame(Packet *packet);
+    void observeFatdma(const AsmFatdmaMessage& frame, int64_t slot);
+    void loadFixedSchedule();
+    bool hasFixedOpportunity(int64_t slot) const;
+    void scheduleFixed(int64_t earliest);
+    void handleFixedTimer();
     void indicate(int socket, AsmServiceOperation operation, AsmServiceResult result, uint64_t requestId = 0);
     void interruptSocket(int socket, bool notify);
     void scheduleNext(simtime_t earliest);
@@ -78,7 +112,8 @@ class INET_API AsmMac : public OperationalBase, public cListener
     void replenish(int64_t first);
     int getCandidateTier(int64_t slot) const;
     void resetAttempt();
-    bool transmit(std::deque<Submission>::iterator request, int64_t slot);
+    bool transmit(std::deque<Submission>::iterator request, int channel, int64_t slot);
+    bool startTransmission(const Ptr<const BytesChunk>& frame, int channel, int64_t slot);
     void completeTransmission();
     void applyQuietTime(int channel, simtime_t end);
     void recordArrival(const physicallayer::IReception& reception);
@@ -97,12 +132,14 @@ class INET_API AsmMac : public OperationalBase, public cListener
     virtual void handleCrashOperation(LifecycleOperation *operation) override;
     virtual void handleMessageWhenUp(cMessage *message) override;
     virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override;
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, intval_t value, cObject *details) override;
 
     virtual double drawAccessProbability();
     virtual bool isCandidateFree(int channel, int64_t slot) const;
 
   public:
     virtual ~AsmMac();
+    bool isFatdmaExcluded(int64_t slot) const;
 };
 
 } // namespace inet::vdes::asm_

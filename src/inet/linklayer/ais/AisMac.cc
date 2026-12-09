@@ -36,6 +36,7 @@ const simsignal_t occupancyFrequencyASignal = cComponent::registerSignal("occupa
 const simsignal_t occupancyFrequencyBSignal = cComponent::registerSignal("occupancyFrequencyB");
 const simsignal_t knownOccupiedSlotCountSignal = cComponent::registerSignal("knownOccupiedSlotCount");
 const simsignal_t congestionStateChangedSignal = cComponent::registerSignal("congestionStateChanged");
+const simsignal_t baseStationObservedSignal = cComponent::registerSignal("aisBaseStationObserved");
 
 int frameSlot(int64_t slot)
 {
@@ -1304,6 +1305,15 @@ bool AisMac::hasEquipmentCommitment(simtime_t start, simtime_t end) const
     return false;
 }
 
+bool AisMac::hasNearbyEquipmentBase(uint32_t mmsi) const
+{
+    const auto peer = peers.find(mmsi);
+    if (peer == peers.end() || !peer->second.base || reporting == nullptr)
+        return false;
+    const auto own = reporting->getMotion();
+    return distanceNm(own.longitude, own.latitude, peer->second.baseLongitude, peer->second.baseLatitude) <= 120;
+}
+
 AisMac::EquipmentSlotState AisMac::getEquipmentSlotState(int channel, simtime_t start, simtime_t end) const
 {
     const auto own = reporting == nullptr ? AisReporting::Motion{} : reporting->getMotion();
@@ -1708,8 +1718,12 @@ void AisMac::observe(const Ptr<const AisMessage>& message, int channel, simtime_
     else if (const auto report = dynamicPtrCast<const AisBaseStationReport>(message)) {
         peer.longitude = report->getLongitude();
         peer.latitude = report->getLatitude();
+        peer.baseLongitude = peer.longitude;
+        peer.baseLatitude = peer.latitude;
         state = report->getCommunicationState();
         peer.base = true;
+        if (transmissionCoordinator != nullptr)
+            emit(baseStationObservedSignal, intval_t(message->getMmsi()));
     }
     else if (const auto report = dynamicPtrCast<const AisClassBPositionReport>(message)) {
         peer.longitude = report->getLongitude();

@@ -29,6 +29,7 @@ class AsmServiceRequest extends Request
     uint8_t priority;
     uint8_t messageId = 2;
     uint8_t encapsulatedMessageId = 8;
+    bool requireDesignatedAccess;
     uint16_t applicationId;
     uint8_t applicationData[];
     simtime_t expiry;

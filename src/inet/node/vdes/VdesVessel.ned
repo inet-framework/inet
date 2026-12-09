@@ -48,6 +48,7 @@ module VdesVessel
         }
         asmMac: AsmMac {
             sourceId = parent.mmsi;
+            shore = parent.aisProfile == "shore";
             utcEpochSeconds = parent.utcEpochSeconds;
             radioPortModule = "^.asmRadio";
             transmissionCoordinatorModule = "^.coordinator";

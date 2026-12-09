@@ -23,7 +23,7 @@ void AsmSocket::bind()
 }
 
 uint64_t AsmSocket::broadcast(uint16_t applicationId, const std::vector<uint8_t>& data, uint8_t priority,
-    simtime_t expiry, uint8_t messageId, uint8_t encapsulatedMessageId)
+    simtime_t expiry, uint8_t messageId, uint8_t encapsulatedMessageId, bool requireDesignatedAccess)
 {
     if (!isOpen())
         throw cRuntimeError("ASM broadcast needs a bound socket");
@@ -34,6 +34,7 @@ uint64_t AsmSocket::broadcast(uint16_t applicationId, const std::vector<uint8_t>
     request->setApplicationId(applicationId);
     request->setMessageId(messageId);
     request->setEncapsulatedMessageId(encapsulatedMessageId);
+    request->setRequireDesignatedAccess(requireDesignatedAccess);
     request->setPriority(priority);
     request->setExpiry(expiry);
     request->setApplicationDataArraySize(data.size());

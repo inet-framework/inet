@@ -30,6 +30,11 @@ bool VdesTransmissionCoordinator::canAccess(Service service, simtime_t start, si
     return service == Service::AIS || aisMac == nullptr || !aisMac->hasEquipmentCommitment(start, end);
 }
 
+bool VdesTransmissionCoordinator::hasNearbyAisBase(uint32_t mmsi) const
+{
+    return aisMac != nullptr && aisMac->hasNearbyEquipmentBase(mmsi);
+}
+
 int VdesTransmissionCoordinator::getAsmCandidateTier(simtime_t start, simtime_t end, bool otherAsmFree) const
 {
     if (!canAccess(Service::ASM, start, end))

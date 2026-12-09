@@ -16,6 +16,10 @@ void AsmProtocolPrinter::print(const Ptr<const Chunk>& chunk, const Protocol *, 
         context.typeColumn << (message->getMessageId() == 0 ? "Encapsulated AIS" : "Broadcast");
         context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
     }
+    else if (const auto message = decodeAsmFatdmaFrame(frame)) {
+        context.typeColumn << "FATDMA management";
+        context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
+    }
     else
         context.infoColumn << "Invalid ASM frame";
 }

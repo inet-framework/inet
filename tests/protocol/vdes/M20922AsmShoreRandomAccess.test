@@ -1,0 +1,35 @@
+%description:
+Exercise shore RATDMA without a fixed schedule, including avoidance of decoded AIS Message 20 blocks.
+
+%includes:
+#include "FixedAccessTestSupport.h"
+
+%activity:
+EV << "ASM fixed access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesFixedAccessFixture
+ned-path = ../../fixture
+sim-time-limit = 65s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "shoreRandom"
+*.probe.variant = ${variant=0,1}
+*.first.aisProfile = "shore"
+*.first.aisMac.shoreSlot = 120
+*.first.hasAsmApp = true
+*.first.asmApp.typename = "AsmTrafficApp"
+*.first.asmApp.sendTime = 60s
+*.peer.aisProfile = "shore"
+*.peer.aisMac.shoreSlot = 100
+*.peer.aisMac.shoreReservations = ${variant} == 1 ? xml("<reservations><block channel='A' slot='20' count='5' lifetime='2' increment='10'/><block channel='B' slot='20' count='5' lifetime='2' increment='10'/></reservations>") : xml("<reservations/>")
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.first.mobility.initialX = 0m
+*.peer.mobility.initialX = 200m
+
+%contains: stdout
+ASM fixed access observations passed

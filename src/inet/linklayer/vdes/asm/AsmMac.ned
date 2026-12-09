@@ -13,6 +13,8 @@ simple AsmMac extends SimpleModule
         string transmissionCoordinatorModule = default("");
         bool asm1Enabled = default(true);
         bool asm2Enabled = default(true);
+        bool shore = default(false);
+        xml fixedSchedule = default(xml("<schedule/>"));
         double transmitPower @unit(W) = default(12.5W);
         @class(vdes::asm_::AsmMac);
     gates:

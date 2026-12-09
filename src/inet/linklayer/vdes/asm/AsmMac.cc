@@ -27,12 +27,35 @@ namespace {
 
 const std::array<Hz, 2> frequencies{Hz(161950000), Hz(162000000)};
 const simsignal_t transmissionEndedSignal = cComponent::registerSignal("transmissionEnded");
+const simsignal_t baseStationObservedSignal = cComponent::registerSignal("aisBaseStationObserved");
+
+// M.2092-2 Table 33. A zero code means one block per UTC frame.
+constexpr std::array<int, 14> fixedSteps{2250, 30, 45, 50, 75, 90, 125, 150, 225, 250, 375, 450, 750, 1125};
+
+int64_t nextFixedSlot(int64_t earliest, int phase, int step, int span)
+{
+    const auto offset = ((earliest - phase) % step + step) % step;
+    return offset < span ? earliest : earliest + step - offset;
+}
+
+int readScheduleField(const cXMLElement& element, const char *name, int min, int max, int fallback = -1)
+{
+    const auto text = element.getAttribute(name);
+    if (text == nullptr && fallback >= 0)
+        return fallback;
+    char *end = nullptr;
+    const auto value = text == nullptr ? -1 : strtol(text, &end, 10);
+    if (text == nullptr || text == end || *end != '\0' || value < min || value > max)
+        throw cRuntimeError("Invalid ASM fixed schedule attribute '%s' at %s", name, element.getSourceLocation());
+    return value;
+}
 
 } // namespace
 
 AsmMac::~AsmMac()
 {
     cancelAndDelete(scheduler);
+    cancelAndDelete(fixedScheduler);
 }
 
 void AsmMac::initialize(int stage)
@@ -46,12 +69,16 @@ void AsmMac::initialize(int stage)
         channelEnabled = {par("asm1Enabled").boolValue(), par("asm2Enabled").boolValue()};
         if (!channelEnabled[0] && !channelEnabled[1])
             throw cRuntimeError("At least one ASM channel must be enabled");
+        shore = par("shore").boolValue();
+        loadFixedSchedule();
         auto port = getModuleByPath(par("radioPortModule"));
         if (port == nullptr)
             throw cRuntimeError("Missing ASM radio port");
         const auto coordinatorPath = par("transmissionCoordinatorModule").stdstringValue();
-        if (!coordinatorPath.empty())
+        if (!coordinatorPath.empty()) {
             coordinator = check_and_cast<VdesTransmissionCoordinator *>(getModuleByPath(coordinatorPath.c_str()));
+            getParentModule()->subscribe(baseStationObservedSignal, this);
+        }
         auto tx = port->getSubmodule("transmitter");
         transmitter = check_and_cast<IRadio *>(tx);
         tx->subscribe(transmissionEndedSignal, this);
@@ -60,6 +87,8 @@ void AsmMac::initialize(int stage)
         detectionPower = W(std::pow(10, (port->par("sensitivity").doubleValueInUnit("dBm") - 30) / 10));
         scheduler = new cMessage("ASM access");
         scheduler->setSchedulingPriority(20);
+        fixedScheduler = new cMessage("ASM fixed access");
+        fixedScheduler->setSchedulingPriority(20);
     }
     else if (stage == INITSTAGE_LINK_LAYER)
         check_and_cast<cComponent *>(const_cast<IRadioMedium *>(transmitter->getMedium()))->subscribe(IRadioMedium::signalArrivalStartedSignal, this);
@@ -105,11 +134,14 @@ void AsmMac::start()
         slots.clear();
     for (auto& peers : observedPeers)
         peers.clear();
+    remoteBlocks.clear();
+    scheduleFixed(clock.slotAt(simTime()));
 }
 
 void AsmMac::stop(bool notify)
 {
     cancelEvent(scheduler);
+    cancelEvent(fixedScheduler);
     interruptSocket(socketId, notify);
     socketId = -1;
     if (occupiedChannel != -1) {
@@ -121,7 +153,9 @@ void AsmMac::stop(bool notify)
 
 void AsmMac::handleMessageWhenUp(cMessage *message)
 {
-    if (message == scheduler)
+    if (message == fixedScheduler)
+        handleFixedTimer();
+    else if (message == scheduler)
         handleAccessTimer();
     else if (message->arrivedOn("appIn"))
         handleRequest(check_and_cast<AsmServiceRequest *>(message));
@@ -175,6 +209,7 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
         resetAttempt();
         socketId = -1;
         cancelEvent(scheduler);
+        scheduleFixed(clock.slotAt(simTime()));
         indicate(socket, ASM_CLOSE, ASM_SUCCESS);
         return;
     }
@@ -189,6 +224,13 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
     }
     if (expiry != SIMTIME_ZERO && expiry <= simTime()) {
         indicate(socket, ASM_BROADCAST, ASM_EXPIRED, requestId);
+        return;
+    }
+    const auto nowSlot = clock.slotAt(simTime());
+    const bool fixed = type == 2 && (nowSlot >= fixedStart || message->getRequireDesignatedAccess()) &&
+                       hasFixedOpportunity(nowSlot);
+    if (message->getRequireDesignatedAccess() && !fixed) {
+        indicate(socket, ASM_BROADCAST, ASM_INVALID_DATA, requestId);
         return;
     }
 
@@ -227,13 +269,20 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
         for (size_t i = 0; i < bits.size(); i++)
             frame->setPayloadBits(i, bits[i]);
     }
-    queue.push_back({socket, requestId, message->getPriority(), expiry, encodeAsmFrame(frame)});
+    queue.push_back({socket, requestId, message->getPriority(), expiry, encodeAsmFrame(frame), fixed});
     scheduleNext(simTime());
+    if (fixed)
+        scheduleFixed(clock.slotAt(simTime()));
 }
 
 void AsmMac::receiveFrame(Packet *packet)
 {
     const std::unique_ptr<Packet> owned(packet);
+    if (const auto management = decodeAsmFatdmaFrame(*packet)) {
+        if (management->getSourceId() != sourceId && coordinator != nullptr)
+            observeFatdma(*management, clock.slotAt(packet->getTag<SignalTimeInd>()->getStartTime()));
+        return;
+    }
     const auto frame = decodeAsmFrame(*packet);
     if (!frame || frame->getSourceId() == sourceId)
         return;
@@ -264,14 +313,170 @@ void AsmMac::receiveFrame(Packet *packet)
     send(indication, "appOut");
 }
 
+void AsmMac::observeFatdma(const AsmFatdmaMessage& frame, int64_t slot)
+{
+    const auto source = frame.getSourceId();
+    const auto qualified = coordinator->hasNearbyAisBase(source);
+    remoteBlocks.erase(std::remove_if(remoteBlocks.begin(), remoteBlocks.end(),
+        [slot](const RemoteBlock& block) { return block.expiry + block.span - 1 <= slot; }), remoteBlocks.end());
+    for (size_t i = 0; i < frame.getBlocksArraySize(); i++) {
+        const auto& wire = frame.getBlocks(i);
+        if (wire.channel == 3)
+            continue;
+        const auto first = slot + wire.offset;
+        const auto expiry = slot + wire.timeout * WINDOW_SLOTS;
+        const auto step = fixedSteps[wire.increment];
+        if (first >= expiry)
+            continue;
+        remoteBlocks.erase(std::remove_if(remoteBlocks.begin(), remoteBlocks.end(), [&](const RemoteBlock& block) {
+            return block.source == source && block.channel == wire.channel && block.step == step &&
+                   (first - block.first) % step == 0 && (qualified || !block.qualified);
+        }), remoteBlocks.end());
+        remoteBlocks.push_back({source, wire.channel, first, expiry, wire.span, step, qualified});
+    }
+}
+
+bool AsmMac::isFatdmaExcluded(int64_t slot) const
+{
+    return std::any_of(remoteBlocks.begin(), remoteBlocks.end(), [slot](const RemoteBlock& block) {
+        if (!block.qualified || slot < block.first || slot >= block.expiry + block.span - 1)
+            return false;
+        const auto offset = (slot - block.first) % block.step;
+        return offset < block.span && slot - offset < block.expiry;
+    });
+}
+
+void AsmMac::loadFixedSchedule()
+{
+    const auto schedule = par("fixedSchedule").xmlValue();
+    if (strcmp(schedule->getTagName(), "schedule") != 0)
+        throw cRuntimeError("Expected <schedule> for ASM fixedSchedule");
+    const auto firstFrame = readScheduleField(*schedule, "firstFrame", 0, INT_MAX, 0);
+    fixedStart = int64_t(firstFrame) * WINDOW_SLOTS;
+    if (schedule->getAttribute("endFrame") != nullptr) {
+        const auto endFrame = readScheduleField(*schedule, "endFrame", 1, INT_MAX);
+        if (endFrame <= firstFrame)
+            throw cRuntimeError("ASM fixed schedule endFrame must follow firstFrame");
+        fixedEnd = int64_t(endFrame) * WINDOW_SLOTS;
+    }
+    for (const auto element : schedule->getChildren()) {
+        const auto channel = readScheduleField(*element, "channel", 1, 2) - 1;
+        const auto phase = readScheduleField(*element, "slot", 0, WINDOW_SLOTS - 1);
+        if (!channelEnabled[channel])
+            throw cRuntimeError("ASM fixed schedule uses a disabled channel");
+        if (strcmp(element->getTagName(), "block") == 0) {
+            const auto span = readScheduleField(*element, "span", 1, 15, 1);
+            const auto increment = readScheduleField(*element, "incrementCode", 0, 13, 0);
+            if (phase % fixedSteps[increment] + span > fixedSteps[increment])
+                throw cRuntimeError("ASM fixed block crosses the end of its configured period");
+            fixedBlocks.push_back({channel, phase, span, increment});
+        }
+        else if (strcmp(element->getTagName(), "advertisement") == 0 && shore && !advertisement) {
+            advertisement = FixedBlock{channel, phase, 1, 0};
+            advertisementTimeout = readScheduleField(*element, "timeout", 1, 15);
+        }
+        else
+            throw cRuntimeError("ASM fixed schedule expects blocks and at most one shore advertisement");
+    }
+    if (fixedBlocks.size() > 8 || (advertisement && fixedBlocks.empty()))
+        throw cRuntimeError("ASM fixed schedule supports up to eight blocks and advertises at least one");
+    for (int slot = 0; slot < WINDOW_SLOTS; slot++) {
+        const auto matching = std::count_if(fixedBlocks.begin(), fixedBlocks.end(), [slot](const FixedBlock& block) {
+            return nextFixedSlot(slot, block.phase, fixedSteps[block.incrementCode], block.span) == slot;
+        });
+        if (matching + (advertisement && slot == advertisement->phase) > 1)
+            throw cRuntimeError("ASM fixed schedule has overlapping transmit slots");
+    }
+}
+
+bool AsmMac::hasFixedOpportunity(int64_t slot) const
+{
+    const auto first = std::max(slot, fixedStart);
+    return std::any_of(fixedBlocks.begin(), fixedBlocks.end(), [this, first](const FixedBlock& block) {
+        return nextFixedSlot(first, block.phase, fixedSteps[block.incrementCode], block.span) < fixedEnd;
+    });
+}
+
+void AsmMac::scheduleFixed(int64_t earliest)
+{
+    const auto available = std::max({simTime(), quietUntil, occupiedUntil});
+    auto first = std::max({earliest, fixedStart, clock.slotAt(available)});
+    if (clock.atSlot(first) < available)
+        first++;
+    auto next = fixedEnd;
+    if (advertisement)
+        next = std::min(next, nextFixedSlot(first, advertisement->phase, WINDOW_SLOTS, 1));
+    if (std::any_of(queue.begin(), queue.end(), [](const Submission& request) { return request.fixed; }))
+        for (const auto& block : fixedBlocks)
+            next = std::min(next, nextFixedSlot(first, block.phase, fixedSteps[block.incrementCode], block.span));
+    if (next < fixedEnd)
+        rescheduleAt(clock.atSlot(next), fixedScheduler);
+    else
+        cancelEvent(fixedScheduler);
+}
+
+void AsmMac::handleFixedTimer()
+{
+    const auto slot = clock.slotAt(simTime());
+    const auto access = [&](int channel) {
+        ageSlots(channel, slot);
+        return simTime() >= std::max(quietUntil, occupiedUntil) && isCandidateFree(channel, slot) &&
+               !isFatdmaExcluded(slot) && (shore || transmittedSlots[channel].size() < MAX_ORDINARY_SLOTS) &&
+               (coordinator == nullptr || coordinator->getAsmCandidateTier(simTime(), clock.atSlot(slot + 1), true) != 0);
+    };
+    if (advertisement && slot % WINDOW_SLOTS == advertisement->phase && access(advertisement->channel)) {
+        auto message = makeShared<AsmFatdmaMessage>();
+        message->setSourceId(sourceId);
+        message->setSessionId(nextSessionId % 64);
+        const auto expiry = std::min(fixedEnd, slot + advertisementTimeout * WINDOW_SLOTS);
+        // A whole-minute timeout must stay within the local schedule's validity.
+        const auto timeout = (expiry - slot) / WINDOW_SLOTS;
+        if (timeout > 0) {
+            for (size_t i = 0; i < fixedBlocks.size(); i++) {
+                const auto& block = fixedBlocks[i];
+                const auto first = nextFixedSlot(slot + 1, block.phase, fixedSteps[block.incrementCode], 1);
+                AsmFatdmaBlock wire;
+                wire.channel = block.channel;
+                wire.offset = first - slot;
+                wire.span = block.span;
+                wire.timeout = timeout;
+                wire.increment = block.incrementCode;
+                message->setBlocks(i, wire);
+            }
+            if (startTransmission(encodeAsmFatdmaFrame(message), advertisement->channel, slot))
+                nextSessionId++;
+        }
+    }
+    else {
+        auto request = queue.end();
+        for (auto it = queue.begin(); it != queue.end(); it++)
+            if (it->fixed && (it->expiry == SIMTIME_ZERO || it->expiry > simTime()) &&
+                (request == queue.end() || it->priority > request->priority))
+                request = it;
+        if (request != queue.end())
+            for (const auto& block : fixedBlocks)
+                if (nextFixedSlot(slot, block.phase, fixedSteps[block.incrementCode], block.span) == slot && access(block.channel)) {
+                    transmit(request, block.channel, slot);
+                    break;
+                }
+    }
+    scheduleFixed(slot + 1);
+}
+
 void AsmMac::scheduleNext(simtime_t earliest)
 {
     if (queue.empty())
         return;
-    auto wake = std::max({simTime(), earliest, readyTime, quietUntil, occupiedUntil});
-    for (const auto& request : queue)
+    auto wake = std::any_of(queue.begin(), queue.end(), [](const Submission& request) { return !request.fixed; }) ?
+        std::max({simTime(), earliest, readyTime, quietUntil, occupiedUntil}) : SimTime::getMaxTime();
+    for (const auto& request : queue) {
         if (request.expiry != SIMTIME_ZERO)
             wake = std::min(wake, request.expiry);
+        if (request.fixed && fixedEnd != INT64_MAX)
+            wake = std::min(wake, clock.atSlot(fixedEnd));
+    }
+    if (wake == SimTime::getMaxTime())
+        return;
     wake = std::max(simTime(), wake);
     if (!scheduler->isScheduled() || scheduler->getArrivalTime() > wake)
         rescheduleAt(wake, scheduler);
@@ -310,7 +515,7 @@ void AsmMac::replenish(int64_t first)
 
 int AsmMac::getCandidateTier(int64_t slot) const
 {
-    if (!isCandidateFree(attemptChannel, slot))
+    if (!isCandidateFree(attemptChannel, slot) || isFatdmaExcluded(slot))
         return 0;
     const bool otherFree = !channelEnabled[1 - attemptChannel] || isCandidateFree(1 - attemptChannel, slot);
     return coordinator == nullptr ? (otherFree ? 1 : 3) :
@@ -320,7 +525,8 @@ int AsmMac::getCandidateTier(int64_t slot) const
 void AsmMac::handleAccessTimer()
 {
     for (auto it = queue.begin(); it != queue.end();) {
-        if (it->expiry != SIMTIME_ZERO && it->expiry <= simTime()) {
+        if ((it->expiry != SIMTIME_ZERO && it->expiry <= simTime()) ||
+            (it->fixed && clock.slotAt(simTime()) >= fixedEnd)) {
             indicate(it->socketId, ASM_BROADCAST, ASM_EXPIRED, it->id);
             it = queue.erase(it);
         }
@@ -336,7 +542,13 @@ void AsmMac::handleAccessTimer()
         return;
     }
     auto request = std::max_element(queue.begin(), queue.end(),
-        [](const Submission& a, const Submission& b) { return a.priority < b.priority; });
+        [](const Submission& a, const Submission& b) {
+            return a.fixed != b.fixed ? a.fixed : a.priority < b.priority;
+        });
+    if (request->fixed) {
+        scheduleNext(simTime());
+        return;
+    }
     auto slot = clock.slotAt(simTime());
     if (clock.atSlot(slot) < simTime())
         slot++;
@@ -352,10 +564,10 @@ void AsmMac::handleAccessTimer()
             if (candidates.size() + declined < MIN_CANDIDATES)
                 replenish(slot + 1);
         }
-        else if (transmittedSlots[attemptChannel].size() >= MAX_ORDINARY_SLOTS)
+        else if (!shore && transmittedSlots[attemptChannel].size() >= MAX_ORDINARY_SLOTS)
             candidates.erase(slot);
         else if (drawAccessProbability() <= probability) {
-            if (transmit(request, slot))
+            if (transmit(request, attemptChannel, slot))
                 return;
             candidates.erase(slot);
             if (candidates.size() + declined < MIN_CANDIDATES)
@@ -371,25 +583,34 @@ void AsmMac::handleAccessTimer()
     scheduleNext(clock.atSlot(candidates.empty() ? selectionEnd : *candidates.begin()));
 }
 
-bool AsmMac::transmit(std::deque<Submission>::iterator request, int64_t slot)
+bool AsmMac::transmit(std::deque<Submission>::iterator request, int channel, int64_t slot)
 {
-    const auto rfEnd = simTime() + getVdesPhyMode(1).getDuration();
-    if (coordinator != nullptr && !coordinator->admit(VdesTransmissionCoordinator::Service::ASM, simTime(), rfEnd))
+    if (!startTransmission(request->frame, channel, slot))
         return false;
-    auto packet = new Packet("ASM broadcast", request->frame);
-    packet->addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
-    const auto band = packet->addTag<SignalBandReq>();
-    band->setCenterFrequency(frequencies[attemptChannel]);
-    band->setBandwidth(getVdesPhyMode(1).bandwidth);
-    packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
     transmitting = *request;
     queue.erase(request);
-    occupiedChannel = attemptChannel;
+    resetAttempt();
+    return true;
+}
+
+bool AsmMac::startTransmission(const Ptr<const BytesChunk>& frame, int channel, int64_t slot)
+{
+    const auto& mode = getVdesPhyMode(frame->getByte(0));
+    const auto rfEnd = simTime() + mode.getDuration();
+    if (coordinator != nullptr && !coordinator->admit(VdesTransmissionCoordinator::Service::ASM, simTime(), rfEnd))
+        return false;
+    auto packet = new Packet(mode.linkId == 5 ? "ASM Message 7" : "ASM broadcast", frame);
+    packet->addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
+    const auto band = packet->addTag<SignalBandReq>();
+    band->setCenterFrequency(frequencies[channel]);
+    band->setBandwidth(mode.bandwidth);
+    packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
+    occupiedChannel = channel;
     occupiedUntil = rfEnd;
-    transmittedSlots[occupiedChannel].push_back(slot);
+    if (!shore)
+        transmittedSlots[occupiedChannel].push_back(slot);
     resetAttempt();
     send(packet, "transmitOut");
-    scheduleNext(occupiedUntil);
     return true;
 }
 
@@ -405,6 +626,7 @@ void AsmMac::completeTransmission()
         transmitting.reset();
     }
     scheduleNext(quietUntil);
+    scheduleFixed(clock.slotAt(quietUntil));
 }
 
 void AsmMac::applyQuietTime(int channel, simtime_t end)
@@ -458,6 +680,15 @@ void AsmMac::receiveSignal(cComponent *, simsignal_t signal, cObject *value, cOb
         completeTransmission();
     else if (signal == IRadioMedium::signalArrivalStartedSignal)
         recordArrival(*check_and_cast<const IReception *>(value));
+}
+
+void AsmMac::receiveSignal(cComponent *, simsignal_t signal, intval_t value, cObject *)
+{
+    Enter_Method_Silent();
+    if (isUp() && signal == baseStationObservedSignal && coordinator->hasNearbyAisBase(value))
+        for (auto& block : remoteBlocks)
+            if (block.source == value)
+                block.qualified = true;
 }
 
 double AsmMac::drawAccessProbability()

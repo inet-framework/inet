@@ -1,0 +1,32 @@
+%description:
+Send an explicit designated broadcast at its configured slot and reject an expired designation.
+
+%includes:
+#include "FixedAccessTestSupport.h"
+
+%activity:
+EV << "ASM fixed access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesFixedAccessFixture
+ned-path = ../../fixture
+sim-time-limit = 75s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "designated"
+*.probe.variant = ${variant=0,1}
+*.first.hasAsmApp = true
+*.first.asmApp.typename = "AsmTrafficApp"
+*.first.asmApp.requireDesignatedAccess = true
+*.first.asmApp.sendTime = ${variant} == 0 ? 2s : 61s
+*.first.asmMac.fixedSchedule = xml("<schedule endFrame='1'><block channel='2' slot='250'/></schedule>")
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.first.mobility.initialX = 0m
+*.peer.mobility.initialX = 200m
+
+%contains: stdout
+ASM fixed access observations passed

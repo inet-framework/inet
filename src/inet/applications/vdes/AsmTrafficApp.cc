@@ -27,7 +27,8 @@ class AsmTrafficApp : public ApplicationBase, public AsmSocket::Callback
         if (message == transmit) {
             const std::string payload = par("applicationData").stdstringValue();
             socket.broadcast(par("applicationId").intValue(),
-                std::vector<uint8_t>(payload.begin(), payload.end()), par("priority").intValue());
+                std::vector<uint8_t>(payload.begin(), payload.end()), par("priority").intValue(),
+                SIMTIME_ZERO, 2, 8, par("requireDesignatedAccess").boolValue());
         }
         else
             socket.processMessage(message);
