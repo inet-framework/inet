@@ -1,6 +1,6 @@
 # Black-box review of the TCP tests
 
-Status: **approved** on 2026-12-09: the user accepted each recommendation of section 8.
+Status: **done** on 2026-12-09 (approved the same day: the user accepted each recommendation of section 8). The report is in `audit/tcp-test-review/` of inet-master; the repairs need a new plan.
 Branch `topic/tcp-test-review`, worktree `/home/levy/workspace/inet-tcp-test-review`. The plan
 commits go to this branch; the review changes no other INET file.
 
@@ -227,10 +227,20 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   SELF-REPORT 52, OVERSPEC 39, MISLABEL 14, CONFLICT 97, UNCLEAR 7. By kind, not OK: module 245
   of 385, parameter 156 of 357, RFC 58 of 101, unit 6 of 17. The only expected-FAIL test
   (`Rfc9293ChecksumDefault`) is WEAK, so no WRONG verdict is on an expected-FAIL test.
-- [ ] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
+- [x] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
   WRONG on a passing test (the test guards a defect), WRONG on an expected-FAIL test (a false
   model finding), WEAK, SELF-REPORT, MISLABEL, CONFLICT, OVERSPEC. Then a proposal for a repair
   plan.
+  Done (2026-12-09): the 465 non-OK tests are in 65 groups by cause (WRONG 16, grouped in the main
+  session; WEAK 18 and the other verdicts 31, grouped by two Opus agents with
+  `tools/grouper.md`); `tools/check_groups.py` checks that each non-OK test is in exactly one
+  group with its final verdict. `tools/build_report.py` writes `audit/tcp-test-review/` of
+  inet-master from `tools/report-template.md`: `report.md` (summary, six systemic findings, the
+  group tables, the WRONG groups in full, method and reliability, a repair plan of 4 decisions
+  and 8 stages), `groups.md`, `findings.md` and `verdicts.csv` (860 rows, the set of
+  `inventory.csv`). No WRONG verdict is on an expected-FAIL test. Reliability: of the 465
+  non-OK tests Sonnet found 60 %, Opus 89 %, both together 95 %; the re-examination of 344
+  both-OK tests found the other 24 (7 %).
 
 ## 6. Verification
 
