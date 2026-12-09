@@ -47,7 +47,7 @@ void VdeTerMac::holdUsedAssignment(const VdeTerAssignment& assignment, int64_t f
     for (auto& observed : assignments)
         if (observed.vessel == assignment.vessel && observed.controller == assignment.controller &&
             observed.transmitChannel == assignment.transmitChannel && observed.activation == assignment.activation &&
-            observed.downlink == assignment.downlink) {
+            observed.downlink == assignment.downlink && observed.autonomous == assignment.autonomous) {
             observed.expiry = std::max(observed.expiry, hold);
             return;
         }
@@ -67,7 +67,7 @@ void VdeTerMac::startReceiveSession(uint32_t peer, uint32_t originalSource, uint
 void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot)
 {
     const auto peer = fragment.getSourceId();
-    const auto resource = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+    const auto resource = getVdeTerOpportunity(dataMap(), slot);
     const auto frame = resource.slot.frame;
     const auto entry = receiveSessions.find(peer);
     if (entry == receiveSessions.end() || (role == Role::SHIP && !transmitSessions.empty()))
@@ -81,7 +81,8 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
     const auto controller = receiveGrant != nullptr ? receiveGrant->controller : stationId;
     const auto vessel = receiveGrant != nullptr ? receiveGrant->vessel : peer;
     const auto assigned = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& item) {
-        return item.downlink == downlink && item.broadcast == session.broadcast && item.vessel == vessel && item.controller == controller &&
+        return item.downlink == downlink && item.autonomous == usesAutonomousAccess() && item.broadcast == session.broadcast &&
+            item.vessel == vessel && item.controller == controller &&
             item.activation == frame && item.transmitChannel == resource.logicalChannel &&
             (receiveGrant == nullptr || (receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
     });
@@ -182,12 +183,13 @@ void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity, i
 void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& session, int64_t frame,
     VdeTerReceiveSession::Frame& received)
 {
-    const auto downlink = role == Role::SHIP;
+    const auto downlink = session.receiveGrant && session.receiveGrant->downlink;
+    const auto autonomous = usesAutonomousAccess();
     const auto controller = downlink ? peer : stationId;
     const auto vessel = downlink ? stationId : peer;
     const auto assignment = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& item) {
-        return item.downlink == downlink && item.vessel == vessel && item.controller == controller && item.activation == frame &&
-            (!downlink || (session.receiveGrant && session.receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
+        return item.downlink == downlink && item.autonomous == autonomous && item.vessel == vessel && item.controller == controller &&
+            item.activation == frame && (!downlink || (session.receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
     });
     if (assignment == assignments.end())
         return;
@@ -203,13 +205,13 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
             mask = missing(entry->second);
         else if (std::any_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& assigned) {
             return assigned.vessel == vessel && assigned.controller == controller && assigned.activation == prior &&
-                assigned.downlink == downlink && (!downlink || session.receiveGrantFrames.count(prior));
+                assigned.downlink == downlink && assigned.autonomous == autonomous && (!downlink || session.receiveGrantFrames.count(prior));
         }))
             mask = unknownFrameMask;
         ack->setNackMask(i, mask);
     }
 
-    const auto frequency = getVdeTerDataFrequency(VdeTerLeg::LOWER);
+    const auto frequency = dataFrequency();
     if (downlink) {
         if (permitsMobileTransmission() && transmitSessions.empty())
             sendFrame(ack, old.linkId, frequency, "VDE-TER downlink acknowledgment");
@@ -219,7 +221,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
     const auto wanted = !session.delivered || received.continuation || missing(received) != 0;
     const auto canRetry = missing(received) == 0 || session.requestedRetries[session.firstMissing] < maxRetries;
     const auto conflict = std::any_of(assignments.begin(), assignments.end(), [peer, frame, &old](const VdeTerAssignment& item) {
-        return (item.vessel != peer || item.downlink) && item.tdmaChannel == old.tdmaChannel &&
+        return (item.vessel != peer || item.downlink) && item.autonomous == old.autonomous && item.tdmaChannel == old.tdmaChannel &&
             item.overlaps(frame + 1, frame + 1 + historyFrames);
     });
     Ptr<VdeTerResourceAllocation> renewal;
@@ -239,7 +241,9 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
         sendFrame(ack, old.linkId, frequency, "VDE-TER data acknowledgment");
     if (sent && renewal) {
         assignments.push_back({stationId, peer, old.transmitChannel, old.receiveChannel, old.linkId,
-            old.tdmaChannel, frame + 1, frame + 1 + historyFrames});
+            old.tdmaChannel, frame + 1, frame + 1 + historyFrames, false, false, autonomous});
+        if (autonomous)
+            session.receiveGrantFrames.insert(frame + 1);
         if (missing(received) != 0)
             session.requestedRetries[session.firstMissing]++;
     }

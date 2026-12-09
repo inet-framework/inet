@@ -32,6 +32,7 @@ simple VdeTerMac extends SimpleModule
         int bulletinPriority = default(0);
         int allocationDelay = default(1);
         int uplinkLanes = default(5);
+        bool reuseFreeDataForRac = default(true);
         double transmitPower @unit(W) = default(12.5W);
         @signal[relayOutcome](type=long);
         @class(vdes::ter::VdeTerMac);

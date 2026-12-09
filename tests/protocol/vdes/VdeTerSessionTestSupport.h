@@ -328,7 +328,7 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             if (scenario == "concurrency")
                 submit(1, initialLength + 1, 23);
             if (scenario == "ack" || scenario == "lifecycle")
-                scheduleAt(SimTime(75), action);
+                scheduleAt(SimTime(scenario == "lifecycle" ? 126 : 75), action);
         }
         else if (scenario == "downlink")
             shore->submitSegment(firstVessel, payload(700, 41));
@@ -439,7 +439,7 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                 if (scenario == "lifecycle" && !stopped && !stop->isScheduled())
                     scheduleAt(tx->getEndTime() + SimTime(1, SIMTIME_US), stop);
                 if (scenario == "lifecycle" && stopped)
-                    require(simTime() > SimTime(75), "A stopped session sent stale fragments");
+                    require(simTime() > SimTime(126), "A stopped session sent stale fragments");
                 if (scenario == "fragmentation" && variant == 3 && fragment->getFragmentNumber() == 255 && !interferenceCount)
                     jam(frame);
                 if (scenario == "downlink" && variant <= 1 && !interferenceCount &&

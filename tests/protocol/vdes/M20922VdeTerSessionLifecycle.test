@@ -12,7 +12,7 @@ EV << "VDE-TER session fixture compiled\n";
 [General]
 network = VdeTerSessionFixture
 ned-path = ../../fixture
-sim-time-limit = 140s
+sim-time-limit = 160s
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "lifecycle"

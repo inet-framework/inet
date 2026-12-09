@@ -1,0 +1,34 @@
+%description:
+Exercise broadcast on the production terrestrial VDES access and packet-level radio paths.
+
+%includes:
+#include "VdeTerAutonomousTestSupport.h"
+
+%activity:
+EV << "VDE-TER autonomous fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerAutonomousFixture
+ned-path = ../../fixture
+sim-time-limit = 140s
+cmdenv-event-banners = false
+seed-set = 0
+*.controlled = false
+*.probe.scenario = "broadcast"
+*.probe.variant = ${case=0}
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship[0].mobility.initialX = 200m
+*.ship[1].mobility.initialX = -200m
+*.ship[2].mobility.initialX = 400m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = -200m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER autonomous observations passed

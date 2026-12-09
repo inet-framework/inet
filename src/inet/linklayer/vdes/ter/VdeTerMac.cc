@@ -82,6 +82,7 @@ void VdeTerMac::initialize(int stage)
         clock = VdesSlotClock(epochSeconds);
         arrivalMargin = par("maximumArrivalMargin");
         protectBbsc = par("protectBbsc");
+        reuseFreeDataForRac = par("reuseFreeDataForRac");
         const auto delay = par("allocationDelay").intValue();
         const auto lanes = par("uplinkLanes").intValue();
         if (delay < 1 || delay > UINT8_MAX || lanes < 0 || lanes >= VdeTerSlot::TDMA_CHANNELS)
@@ -101,7 +102,8 @@ void VdeTerMac::initialize(int stage)
             if (port == nullptr)
                 throw cRuntimeError("VDE-TER requires a radio port");
             port->getSubmodule("transmitter")->subscribe("transmissionEnded", this);
-            dataReceiver = check_and_cast<physicallayer::IRadio *>(port->getSubmodule("receiver", 2));
+            for (size_t i = 0; i < dataReceivers.size(); i++)
+                dataReceivers[i] = check_and_cast<physicallayer::IRadio *>(port->getSubmodule("receiver", 2 + i));
             detectionPower = W(std::pow(10, (port->par("sensitivity").doubleValueInUnit("dBm") - 30) / 10));
         }
         transmission = new cMessage("VDE-TER bulletin transmission");
@@ -113,8 +115,8 @@ void VdeTerMac::initialize(int stage)
         dataSession = new cMessage("VDE-TER data session");
         dataSession->setSchedulingPriority(30);
     }
-    else if (stage == INITSTAGE_LINK_LAYER && dataReceiver != nullptr) {
-        auto medium = check_and_cast<cComponent *>(const_cast<physicallayer::IRadioMedium *>(dataReceiver->getMedium()));
+    else if (stage == INITSTAGE_LINK_LAYER && dataReceivers[0] != nullptr) {
+        auto medium = check_and_cast<cComponent *>(const_cast<physicallayer::IRadioMedium *>(dataReceivers[0]->getMedium()));
         medium->subscribe(physicallayer::IRadioMedium::signalArrivalStartedSignal, this);
     }
     OperationalBase::initialize(stage);
@@ -155,6 +157,10 @@ void VdeTerMac::start()
     nextSearchSlot = nextSlot();
     nextDownlinkSlot = nextSearchSlot;
     nextShoreShortSlot = nextSearchSlot;
+    if (role == Role::SHIP) {
+        updateDataAccess();
+        return;
+    }
     if (role != Role::SHORE)
         return;
     configureShore();
@@ -175,6 +181,7 @@ void VdeTerMac::stop()
     partialBoards.clear();
     boards.clear();
     active.reset();
+    dataAccessInitialized = false;
     localBoard.reset();
     advertisedFragments.clear();
     closeService(false);
@@ -255,10 +262,10 @@ void VdeTerMac::receiveFrame(Packet *packet)
         const auto timing = packet->getTag<SignalTimeInd>();
         processBulletin(*first, leg, clock.slotAt(timing->getStartTime()));
     }
-    if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::LOWER)) {
+    if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == dataFrequency()) {
         const auto timing = packet->getTag<SignalTimeInd>();
         const auto slot = clock.slotAt(timing->getStartTime());
-        const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+        const auto opportunity = getVdeTerOpportunity(dataMap(), slot);
         if (opportunity.function == VdeTerSlotFunction::DSCH) {
             const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(first);
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
@@ -266,15 +273,18 @@ void VdeTerMac::receiveFrame(Packet *packet)
                 processAllocation(*grant, slot);
             processSessionResponse(ack.get(), grant.get(), slot);
         }
-        else if (opportunity.function == VdeTerSlotFunction::DC) {
-            if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(first))
-                processFragment(*fragment, slot);
+        else if (opportunity.function == VdeTerSlotFunction::DC && dynamicPtrCast<const VdeTerDataFragment>(first)) {
+            processFragment(*staticPtrCast<const VdeTerDataFragment>(first), slot);
         }
-        else if (role == Role::SHIP && opportunity.function == VdeTerSlotFunction::ASC && messages.size() == 2) {
+        else if (role == Role::SHIP && messages.size() == 2) {
             const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(first);
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
-            if (announcement && grant)
-                processDownlinkGrant(announcement.get(), *grant, slot);
+            if (announcement && grant) {
+                if (usesAutonomousAccess() && isRacOpportunity(slot))
+                    processAutonomousBroadcast(*announcement, *grant, slot);
+                else if (!usesAutonomousAccess() && opportunity.function == VdeTerSlotFunction::ASC)
+                    processDownlinkGrant(announcement.get(), *grant, slot);
+            }
         }
         else if (messages.size() == 1)
             processServiceFrame(first, *packet);
@@ -462,7 +472,7 @@ bool VdeTerMac::isApplicable(const Board& board) const
     return board.value.contains(motion.longitude, motion.latitude);
 }
 
-const VdeTerMac::Board *VdeTerMac::getActiveBoard() const
+const VdeTerMac::Board *VdeTerMac::getSelectedBoard() const
 {
     if (!isUp())
         return nullptr;
@@ -471,8 +481,14 @@ const VdeTerMac::Board *VdeTerMac::getActiveBoard() const
     if (!active)
         return nullptr;
     const auto found = boards.find(*active);
-    return found != boards.end() && found->second.expiry > simTime() && isApplicable(found->second) ?
+    return found != boards.end() && found->second.expiry > simTime() ?
         &found->second : nullptr;
+}
+
+const VdeTerMac::Board *VdeTerMac::getActiveBoard() const
+{
+    const auto board = getSelectedBoard();
+    return board != nullptr && (role == Role::SHORE || isApplicable(*board)) ? board : nullptr;
 }
 
 bool VdeTerMac::permitsMobileTransmission() const
@@ -509,6 +525,7 @@ void VdeTerMac::checkBoards()
     }
     scheduleBoardCheck();
     updateMacOverride();
+    updateDataAccess();
     scheduleShortAccess();
 }
 

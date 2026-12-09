@@ -145,7 +145,10 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     cMessage *shortAccess = nullptr;
     cMessage *dataSession = nullptr;
     uint32_t stationId = 0;
-    const physicallayer::IRadio *dataReceiver = nullptr;
+    std::array<physicallayer::IRadio *, 2> dataReceivers{};
+    bool reuseFreeDataForRac = true;
+    bool dataAccessInitialized = false;
+    std::optional<uint32_t> accessController;
     units::values::W detectionPower;
     int socketId = -1;
     std::deque<ShortRequest> shortQueue;
@@ -192,6 +195,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void checkBoards();
     void scheduleBoardCheck();
     bool isApplicable(const Board& board) const;
+    const Board *getSelectedBoard() const;
     simtime_t toSimulationTime(int64_t utcSeconds) const;
     bool sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, units::values::Hz frequency, const char *name);
     bool sendFrames(const std::vector<Ptr<const VdeTerMessage>>& messages, uint8_t linkId, units::values::Hz frequency, const char *name);
@@ -229,6 +233,18 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     simtime_t downlinkAccessWake() const;
     void processDownlinkAccess(int64_t slot);
     bool processDownlinkGrant(const VdeTerResourceRequest *announcement, const VdeTerResourceAllocation& grant, int64_t slot);
+    bool usesAutonomousAccess() const;
+    bool canUseDataAccess() const;
+    VdeTerMap dataMap() const;
+    units::values::Hz dataFrequency() const;
+    void updateDataAccess();
+    bool isRacOpportunity(int64_t slot) const;
+    bool matchesReplyResource(int64_t slot, VdeTerSlotFunction function) const;
+    std::optional<VdeTerAssignment> selectAutonomousAssignment(uint32_t peer, int64_t slot, bool broadcast);
+    Ptr<VdeTerResourceAllocation> makeAutonomousGrant(const VdeTerAssignment& assignment) const;
+    void processAutonomousRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived);
+    void processAutonomousGrantReply(int64_t slot);
+    void processAutonomousBroadcast(const VdeTerResourceRequest& announcement, const VdeTerResourceAllocation& grant, int64_t slot);
     void observeBroadcastRequest(const VdeTerResourceRequest& request, int64_t slot);
     bool observeBroadcastGrant(const VdeTerResourceAllocation& grant, int64_t slot);
     void startTransmitSession(ShortRequest&& request, const VdeTerAssignment& assignment);

@@ -125,7 +125,7 @@ void VdeTerMac::sendDataPosition(VdeTerTransmitSession& session, VdeTerTransmitS
     const auto frameIndex = VdeTerSlot::fromAbsoluteSlot(next.slot).frame;
     if (clock.atSlot(next.slot) == simTime() &&
         (session.grant.downlink ? frameIndex == session.grant.activation : permitsAssignedData(next.slot)) &&
-        sendFrame(fragment, session.grant.linkId, getVdeTerDataFrequency(VdeTerLeg::LOWER), "VDE-TER data fragment")) {
+        sendFrame(fragment, session.grant.linkId, dataFrequency(), "VDE-TER data fragment")) {
         next.sent = true;
         holdUsedAssignment(session.grant, frameIndex);
     }
@@ -142,9 +142,10 @@ simtime_t VdeTerMac::sessionResponseEnd(int64_t frame, int lane) const
 simtime_t VdeTerMac::transmitSessionWake(const VdeTerTransmitSession& session) const
 {
     auto wake = session.expiry == SIMTIME_ZERO ? SimTime::getMaxTime() : session.expiry;
-    const auto board = getActiveBoard();
-    if (board == nullptr || (!session.grant.downlink && !board->value.mobileTransmit) ||
-        std::get<0>(board->identity) != session.grant.controller)
+    const auto board = getSelectedBoard();
+    if (session.grant.autonomous != usesAutonomousAccess() || (!session.grant.autonomous &&
+        (board == nullptr || (!session.grant.downlink && !board->value.mobileTransmit) ||
+            std::get<0>(board->identity) != session.grant.controller)))
         return simTime();
     const auto activation = session.grant.activation;
     const auto lane = session.grant.tdmaChannel;
@@ -177,9 +178,10 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
         finishTransmitSession(session.peer(), VDE_EXPIRED, true);
         return;
     }
-    const auto board = getActiveBoard();
-    if (board == nullptr || (!session.grant.downlink && !board->value.mobileTransmit) ||
-        std::get<0>(board->identity) != session.grant.controller) {
+    const auto board = getSelectedBoard();
+    if (session.grant.autonomous != usesAutonomousAccess() || (!session.grant.autonomous &&
+        (board == nullptr || (!session.grant.downlink && !board->value.mobileTransmit) ||
+            std::get<0>(board->identity) != session.grant.controller))) {
         finishTransmitSession(session.peer(), VDE_NO_ACCESS, true);
         return;
     }
@@ -242,7 +244,7 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
     const auto& grant = session.grant;
     if (grant.broadcast)
         return;
-    const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+    const auto opportunity = getVdeTerOpportunity(dataMap(), slot);
     const auto frame = opportunity.slot.frame;
     const auto current = session.frames.find(frame);
     if (current == session.frames.end() || current->second.checked || opportunity.function != VdeTerSlotFunction::DSCH ||
@@ -251,7 +253,8 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
 
     const auto acceptsRenewal = !grant.downlink && renewal != nullptr && renewal->getSourceId() == grant.controller &&
         renewal->getDestinationId() == stationId && renewal->getTransmitChannel() == grant.transmitChannel &&
-        renewal->getReceiveChannel() == grant.receiveChannel && renewal->getLinkId() == grant.linkId;
+        renewal->getReceiveChannel() == grant.receiveChannel && renewal->getLinkId() == grant.linkId &&
+        (ack == nullptr || (ack->getSourceId() == renewal->getSourceId() && ack->getDestinationId() == renewal->getDestinationId()));
     if (acceptsRenewal) {
         session.grant.activation = frame + renewal->getFrameDelay();
         session.grant.expiry = session.grant.activation + historyFrames;

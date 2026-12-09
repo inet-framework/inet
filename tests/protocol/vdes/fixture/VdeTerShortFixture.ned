@@ -28,6 +28,8 @@ simple VdeTerShortProbe
 
 network VdeTerShortFixture
 {
+    parameters:
+        **.terMac.reuseFreeDataForRac = false;
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;

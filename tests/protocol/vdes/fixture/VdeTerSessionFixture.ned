@@ -22,6 +22,8 @@ simple VdeTerSessionProbe
 
 network VdeTerSessionFixture
 {
+    parameters:
+        **.terMac.reuseFreeDataForRac = false;
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;

@@ -17,6 +17,8 @@ simple VdeTerAllocationProbe
 
 network VdeTerAllocationFixture
 {
+    parameters:
+        **.terMac.reuseFreeDataForRac = false;
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;

@@ -102,6 +102,7 @@ module VdesVessel
         asmMac.transmitOut --> asmRadio.transmitIn;
         terMac.radioOut --> terRadio.transmitIn if enableTer;
         terRadio.receiveOut[2] --> terMac.radioIn++ if enableTer;
+        terRadio.receiveOut[3] --> terMac.radioIn++ if enableTer;
         for i=0..1 {
             radio.receiveOut[i] --> aisMac.receiveIn[i];
             asmRadio.receiveOut[i] --> asmMac.receiveIn[i];
