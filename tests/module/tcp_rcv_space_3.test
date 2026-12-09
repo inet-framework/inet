@@ -47,10 +47,14 @@ cmdenv-log-prefix="[%c]: "
 sim-time-limit = 3s
 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-[]: Tcp Header Option WS(=10) sent, WS (ws_enabled) is set to 0
-%contains: stdout
-[]: Tcp Header Option WS(=10) sent, WS (ws_enabled) is set to 1
+%# The shift of a window-scale option is the receiver's choice ("shift.cnt = R, where R is the value that the TCP
+%# would like to use for its receive window", rfc7323.txt:480-482). LinuxTcp follows Linux
+%# tcp_select_initial_window(): the shift of the largest buffer, ilog2(space) - 15 (tcp_output.c:263-269), 10 for
+%# receiveBufferMax, 32 MiB.
+%contains-regex: stdout
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
+%contains-regex: stdout
+\[0\.003 B001\] A\.1000 < B\.2000: A S [0-9]+:[0-9]+\(0\) ack 1 win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
 %contains: stdout
 []: Dynamic Right-Sizing: 28960 bytes read in one receive RTT
 []: Window auto-tuning: the receive buffer grows to 241300

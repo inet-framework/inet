@@ -39,6 +39,9 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A007 is the RST of the ABORT in ESTABLISHED: "<SEQ=SND.NXT><CTL=RST>" (rfc9293.txt:3207-3209), and SND.NXT is
+%# 3001 after the three segments. It equals RCV.NXT of the server (the ack 3001 of B004), so the RST is valid: "A
+%# reset is valid if its sequence number exactly matches the next expected sequence number" (rfc5961.txt:413-415).
 %contains: postrun-command(1).out
 [1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
 [1.001 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384 
