@@ -142,7 +142,7 @@ void VdeTerMac::processResourceReply(int64_t slot)
         return value.end <= slot;
     }), resourceReplies.end());
     if (resourceReplies.empty() ||
-        getVdeTerOpportunity(ascMap(), slot).function != VdeTerSlotFunction::ASC)
+        !isShoreAsc(slot))
         return;
     if (observedDataSlots[bandIndex(ascMap())].count(slot)) {
         for (auto& pending : resourceReplies)
@@ -165,7 +165,7 @@ void VdeTerMac::processResourceReply(int64_t slot)
         const auto existing = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& available) {
             return available.vessel == peer && !available.downlink && available.expiry > frame;
         });
-        const auto first = existing == assignments.end() ? 1 : existing->tdmaChannel;
+        const auto first = existing == assignments.end() ? firstAllocationLane : existing->tdmaChannel;
         const auto last = existing == assignments.end() ? uplinkLanes : existing->tdmaChannel;
         for (int candidate = first; candidate <= last && lane == 0; candidate++) {
             const auto occupied = std::any_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& available) {

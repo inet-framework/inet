@@ -18,7 +18,7 @@ constexpr uint8_t autonomousMode = 17;
 
 bool VdeTerMac::usesAutonomousAccess() const
 {
-    return role == Role::SHIP && !accessController;
+    return role == Role::SHIP && !accessController && !overlap;
 }
 
 bool VdeTerMac::canUseDataAccess() const

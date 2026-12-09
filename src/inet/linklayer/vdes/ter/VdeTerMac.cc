@@ -171,6 +171,11 @@ void VdeTerMac::start()
     auto opportunity = VdeTerSlot::toAbsoluteSlot(broadcastFrame, 0, broadcastFrameSlot);
     if (clock.atSlot(opportunity) < simTime())
         opportunity = VdeTerSlot::toAbsoluteSlot(++broadcastFrame, 0, broadcastFrameSlot);
+    if (broadcastFrameOffset >= 0) {
+        const auto offset = (broadcastFrame % broadcastIntervalFrames + broadcastIntervalFrames) % broadcastIntervalFrames;
+        broadcastFrame += (broadcastFrameOffset - offset + broadcastIntervalFrames) % broadcastIntervalFrames;
+        opportunity = VdeTerSlot::toAbsoluteSlot(broadcastFrame, 0, broadcastFrameSlot);
+    }
     fragmentIndex = 0;
     if (clock.atSlot(opportunity) < localBoard->expiry)
         scheduleAt(clock.atSlot(opportunity), transmission);
@@ -183,6 +188,7 @@ void VdeTerMac::stop()
     partialBoards.clear();
     boards.clear();
     active.reset();
+    overlap.reset();
     dataAccessInitialized = false;
     localBoard.reset();
     advertisedFragments.clear();
@@ -327,8 +333,17 @@ void VdeTerMac::configureShore()
     const auto controller = field("controllerId", 0, UINT8_MAX);
     const auto version = field("bulletinVersion", 0, UINT16_MAX);
     broadcastIntervalFrames = field("bulletinIntervalFrames", 2, INT_MAX);
+    broadcastFrameOffset = field("bulletinFrameOffset", -1, broadcastIntervalFrames - 1);
     broadcastFrameSlot = field("bulletinFirstPosition", 0, 2);
     broadcastLeg = par("bulletinLeg").stdstringValue() == "lower" ? VdeTerLeg::LOWER : VdeTerLeg::UPPER;
+    firstAllocationLane = field("firstAllocationLane", 1, uplinkLanes);
+    firstAscPosition = field("firstAscPosition", 3, 14);
+    lastAscPosition = field("lastAscPosition", firstAscPosition, 14);
+    bool hasAsc = false;
+    for (int position = firstAscPosition; position <= lastAscPosition; position++)
+        hasAsc |= isShoreAsc(VdeTerSlot::toAbsoluteSlot(0, 0, position));
+    if (!hasAsc)
+        throw cRuntimeError("VDE-TER shore ASC limits exclude all announced opportunities");
     auto startSeconds = field("bulletinStartSeconds", -1, UINT32_MAX);
     if (startSeconds == -1)
         startSeconds = epochSeconds + simTime().inUnit(SIMTIME_S) - VdeTerBulletin::EPOCH;
@@ -485,6 +500,35 @@ bool VdeTerMac::isApplicable(const Board& board) const
     return board.value.contains(motion.longitude, motion.latitude);
 }
 
+bool VdeTerMac::isShoreAsc(int64_t slot) const
+{
+    const auto opportunity = getVdeTerOpportunity(ascMap(), slot);
+    return opportunity.function == VdeTerSlotFunction::ASC &&
+        (role != Role::SHORE || (firstAscPosition <= opportunity.slot.frameSlot && opportunity.slot.frameSlot <= lastAscPosition));
+}
+
+void VdeTerMac::updateOverlap(int64_t frame)
+{
+    const auto motion = reporting->getMotion();
+    const auto contains = [&](const VdeTerBulletin& value) { return value.contains(motion.longitude, motion.latitude); };
+    if (overlap && std::none_of(overlap->coverage.begin(), overlap->coverage.end(), [&](const auto& pair) {
+            return contains(pair.first) && contains(pair.second);
+        }))
+        overlap.reset();
+    const auto identity = [](const Board& board) { return std::make_pair(std::get<0>(board.identity), std::get<1>(board.identity)); };
+    const auto selected = getActiveBoard();
+    if (!selected || (overlap && overlap->shore != identity(*selected)))
+        return;
+    std::vector<std::pair<VdeTerBulletin, VdeTerBulletin>> covering;
+    for (const auto& entry : boards) {
+        const auto& board = entry.second;
+        if (board.eligibleFrame <= frame && board.expiry > simTime() && identity(board) != identity(*selected) && contains(board.value))
+            covering.emplace_back(selected->value, board.value);
+    }
+    if (!covering.empty())
+        overlap = OverlappingShore{identity(*selected), std::move(covering)};
+}
+
 const VdeTerMac::Board *VdeTerMac::getSelectedBoard() const
 {
     if (!isUp())
@@ -523,10 +567,14 @@ void VdeTerMac::checkBoards()
 
     const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(now)).frame;
     if (now == clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame, 0, 0))) {
+        if (role == Role::SHIP)
+            updateOverlap(frame);
         const Board *choice = nullptr;
         for (const auto& entry : boards) {
             const auto& board = entry.second;
             if (board.eligibleFrame > frame || !isApplicable(board))
+                continue;
+            if (overlap && overlap->shore != std::make_pair(std::get<0>(board.identity), std::get<1>(board.identity)))
                 continue;
             if (choice == nullptr || board.value.priority < choice->value.priority ||
                 (board.value.priority == choice->value.priority &&
@@ -535,6 +583,8 @@ void VdeTerMac::checkBoards()
                 choice = &board;
         }
         active = choice == nullptr ? std::nullopt : std::optional<BoardKey>(choice->identity);
+        if (role == Role::SHIP)
+            updateOverlap(frame);
     }
     scheduleBoardCheck();
     updateMacOverride();
@@ -549,7 +599,7 @@ void VdeTerMac::scheduleBoardCheck()
         const auto& value = entry.second;
         next = std::min({next, value.expiry, clock.atSlot(value.nextSlot + 1) + arrivalMargin});
     }
-    if (!boards.empty()) {
+    if (!boards.empty() || overlap) {
         const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame;
         next = std::min(next, clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame + 1, 0, 0)));
         for (const auto& entry : boards)

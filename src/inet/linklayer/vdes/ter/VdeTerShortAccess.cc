@@ -314,7 +314,7 @@ void VdeTerMac::processAckReply(int64_t slot)
             continue;
         }
         if (slot < it->first || !matchesReplyResource(slot, fromShip ? VdeTerSlotFunction::RAC : VdeTerSlotFunction::ASC, it->map) ||
-            (fromShip && slot != it->target)) {
+            (fromShip ? slot != it->target : !isShoreAsc(slot))) {
             ++it;
             continue;
         }
@@ -445,7 +445,7 @@ void VdeTerMac::scheduleShortAccess()
         for (const auto& reply : ackReplies) {
             auto candidate = std::max(nextSlot(), reply.first);
             while (candidate < reply.end &&
-                getVdeTerOpportunity(ascMap(), candidate).function != VdeTerSlotFunction::ASC)
+                !isShoreAsc(candidate))
                 candidate++;
             next = std::min(next, clock.atSlot(candidate));
         }
@@ -460,7 +460,7 @@ void VdeTerMac::scheduleShortAccess()
         for (const auto& reply : resourceReplies) {
             auto candidate = std::max(nextSlot(), reply.next);
             while (candidate < reply.end &&
-                getVdeTerOpportunity(ascMap(), candidate).function != VdeTerSlotFunction::ASC)
+                !isShoreAsc(candidate))
                 candidate++;
             next = std::min(next, clock.atSlot(candidate));
         }

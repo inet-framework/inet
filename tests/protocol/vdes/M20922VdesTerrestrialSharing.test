@@ -1,0 +1,24 @@
+%description:
+Verify shore selection and disjoint actual terrestrial allocations in an overlapping service area.
+
+%includes:
+#include "VdeTerShoreSharingTestSupport.h"
+
+%activity:
+EV << "Terrestrial shore sharing fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerShoreSharingFixture
+ned-path = ../../fixture
+sim-time-limit = 56s
+cmdenv-event-banners = false
+seed-set = 0
+*.expire = false
+*.vessel[0].mobility.trajectory = xml("<trajectory><sample time='0' x='-600' y='0' z='0'/><sample time='20' x='0' y='0' z='0'/><sample time='80' x='0' y='0' z='0'/><sample time='90' x='600' y='0' z='0'/></trajectory>")
+*.vessel[1].mobility.trajectory = xml("<trajectory><sample time='0' x='600' y='50' z='0'/><sample time='20' x='0' y='50' z='0'/><sample time='80' x='0' y='50' z='0'/><sample time='90' x='-600' y='50' z='0'/></trajectory>")
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Terrestrial shore sharing passed

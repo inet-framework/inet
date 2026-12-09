@@ -50,7 +50,7 @@ void VdeTerMac::completeShortTransmission(std::deque<ShortRequest>::iterator it,
 
 void VdeTerMac::processShoreShort(int64_t slot)
 {
-    if (getVdeTerOpportunity(ascMap(), slot).function != VdeTerSlotFunction::ASC || slot < nextShoreShortSlot)
+    if (!isShoreAsc(slot) || slot < nextShoreShortSlot)
         return;
     nextShoreShortSlot = slot + 1;
     if (observedDataSlots[bandIndex(ascMap())].count(slot))
@@ -74,7 +74,7 @@ simtime_t VdeTerMac::shoreShortWake() const
         }))
         return SimTime::getMaxTime();
     auto slot = std::max(nextSlot(), nextShoreShortSlot);
-    while (getVdeTerOpportunity(ascMap(), slot).function != VdeTerSlotFunction::ASC)
+    while (!isShoreAsc(slot))
         slot++;
     return clock.atSlot(slot);
 }

@@ -17,7 +17,10 @@ simple VdeTerMac extends SimpleModule
         bool protectBbsc = default(true);
         string bulletinLeg @enum("lower", "upper") = default("lower");
         int bulletinIntervalFrames = default(25);
+        int bulletinFrameOffset = default(-1);
         int bulletinFirstPosition = default(2);
+        int firstAscPosition = default(3);
+        int lastAscPosition = default(14);
         int controllerId = default(1);
         int bulletinVersion = default(1);
         int bulletinStartSeconds = default(-1);
@@ -37,6 +40,7 @@ simple VdeTerMac extends SimpleModule
         int bulletinPriority = default(0);
         int allocationDelay = default(1);
         int uplinkLanes = default(5);
+        int firstAllocationLane = default(1);
         bool reuseFreeDataForRac = default(true);
         double transmitPower @unit(W) @mutable = default(12.5W);
         @signal[relayOutcome](type=long);

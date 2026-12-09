@@ -173,6 +173,9 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     uint64_t resourceArrivalSequence = 0;
     unsigned allocationDelay = 1;
     int uplinkLanes = 5;
+    int firstAllocationLane = 1;
+    int firstAscPosition = 3;
+    int lastAscPosition = 14;
     std::array<std::set<int64_t>, 2> observedDataSlots;
     std::array<std::map<int64_t, unsigned>, 2> racTxCount;
     int64_t nextSearchSlot = 0;
@@ -181,10 +184,17 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::map<BoardKey, PartialBoard> partialBoards;
     std::map<BoardKey, Board> boards;
     std::optional<BoardKey> active;
+    struct OverlappingShore
+    {
+        std::pair<uint32_t, uint8_t> shore;
+        std::vector<std::pair<VdeTerBulletin, VdeTerBulletin>> coverage;
+    };
+    std::optional<OverlappingShore> overlap;
     std::optional<Board> localBoard;
     std::vector<Ptr<const VdeTerMessage>> advertisedFragments;
     VdeTerLeg broadcastLeg = VdeTerLeg::LOWER;
     int broadcastIntervalFrames = 0;
+    int broadcastFrameOffset = -1;
     int broadcastFrameSlot = 0;
     int fragmentIndex = 0;
     int64_t broadcastFrame = 0;
@@ -200,6 +210,8 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void checkBoards();
     void scheduleBoardCheck();
     bool isApplicable(const Board& board) const;
+    bool isShoreAsc(int64_t slot) const;
+    void updateOverlap(int64_t frame);
     const Board *getSelectedBoard() const;
     simtime_t toSimulationTime(int64_t utcSeconds) const;
     bool sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, units::values::Hz frequency, const char *name);

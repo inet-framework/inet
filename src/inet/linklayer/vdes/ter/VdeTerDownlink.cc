@@ -13,14 +13,6 @@ namespace {
 constexpr int holdFrames = 3;
 constexpr uint8_t downlinkMode = 17;
 
-int64_t firstAsc(int64_t slot, VdeTerMap map)
-{
-    auto candidate = slot;
-    while (getVdeTerOpportunity(map, candidate).function != VdeTerSlotFunction::ASC)
-        candidate++;
-    return candidate;
-}
-
 Ptr<VdeTerResourceAllocation> makeDownlinkGrant(const VdeTerAssignment& assignment, unsigned delay)
 {
     auto grant = makeShared<VdeTerResourceAllocation>();
@@ -46,22 +38,27 @@ simtime_t VdeTerMac::downlinkAccessWake() const
 {
     if (role != Role::SHORE || getActiveBoard() == nullptr)
         return SimTime::getMaxTime();
+    const auto firstAsc = [this](int64_t slot) {
+        while (!isShoreAsc(slot))
+            slot++;
+        return clock.atSlot(slot);
+    };
     auto wake = SimTime::getMaxTime();
     for (const auto& entry : transmitSessions) {
         const auto& session = entry.second;
         if (session.renewalSlot)
-            wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), *session.renewalSlot), ascMap())));
+            wake = std::min(wake, firstAsc(std::max(nextSlot(), *session.renewalSlot)));
     }
     for (const auto& request : shortQueue)
         if (request.transfer && !transmitSessions.count(request.destination))
-            wake = std::min(wake, clock.atSlot(firstAsc(std::max({nextSlot(), nextDownlinkSlot, request.earliestSlot}), ascMap())));
+            wake = std::min(wake, firstAsc(std::max({nextSlot(), nextDownlinkSlot, request.earliestSlot})));
     return wake;
 }
 
 void VdeTerMac::processDownlinkAccess(int64_t slot)
 {
     const auto opportunity = getVdeTerOpportunity(ascMap(), slot);
-    if (opportunity.function != VdeTerSlotFunction::ASC)
+    if (!isShoreAsc(slot))
         return;
     const auto frame = opportunity.slot.frame;
     assignments.erase(std::remove_if(assignments.begin(), assignments.end(), [frame](const VdeTerAssignment& entry) {
@@ -115,7 +112,7 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
         const auto inbound = receiveSessions.find(peer);
         if (inbound != receiveSessions.end() && !inbound->second.delivered)
             continue;
-        int lane = 1;
+        int lane = firstAllocationLane;
         for (; lane <= uplinkLanes; lane++) {
             if (std::none_of(assignments.begin(), assignments.end(), [lane, activation](const VdeTerAssignment& item) {
                 return item.tdmaChannel == lane && item.overlaps(activation, activation + holdFrames);
