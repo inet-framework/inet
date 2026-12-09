@@ -87,7 +87,8 @@ class MigrationObserver : public inet::aistest::ObservationProbe
             // is much shorter than a slot, so use the nearest slot to RF start.
             const auto time = event.frameStart;
             const auto slot = absoluteSlot(time);
-            ASSERT(reports.emplace(Slot(event.frequency, slot), Report{itdma, state}).second);
+            if (!reports.emplace(Slot(event.frequency, slot), Report{itdma, state}).second)
+                throw cRuntimeError("Duplicate AIS report in a frequency and slot");
             if (time >= transition && time < nextChange)
                 ++after;
             else if (time >= transition - SimTime(60) && time < transition && !itdma) {

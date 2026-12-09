@@ -84,7 +84,8 @@ class Observer : public GmskObservationProbe
             const auto band = analog->getCenterFrequency();
             const auto rx = radio("ship", band == Hz(AIS2) ? 1 : 0);
             const auto arrival = rx->getMedium()->getArrival(rx, tx);
-            ASSERT(bursts.emplace(tx->getStartTime(), Burst{tx->getId(), arrival->getStartTime(), arrival->getEndTime(), band}).second);
+            if (!bursts.emplace(tx->getStartTime(), Burst{tx->getId(), arrival->getStartTime(), arrival->getEndTime(), band}).second)
+                throw cRuntimeError("Duplicate AIS burst start");
         }
         else if (signal == registerSignal("receptionStarted") || signal == registerSignal("receptionEnded")) {
             const auto reception = check_and_cast<const IReception *>(value);
