@@ -55,7 +55,7 @@ Weak link
 received power near −114 dBm. This is below the threshold receiver's −107 dBm
 eligibility setting. The GMSK receiver attempts the same bursts and predicts
 about 16% packet error for the first base-station report. In the 300-second
-run, the monitor decodes 35 of 43 reports in GMSK mode. The threshold
+run, the monitor decodes 41 of 48 reports in GMSK mode. The threshold
 receiver's decoded count is zero.
 
 Same-channel overlap
@@ -114,9 +114,9 @@ Results for seed set 1
      - Decoded with threshold
      - Decoded with GMSK
    * - ``WeakLink``
-     - 43
+     - 48
      - 0
-     - 35
+     - 41
    * - ``TrainingOverlap``
      - 2
      - 0
