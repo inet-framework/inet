@@ -1,6 +1,6 @@
 # Repair of the TCP tests after the black-box review
 
-Status: **proposal**, 2026-12-09. The decisions of section 8 that are marked "open" need the user.
+Status: **in work**, 2026-12-09. The user settled all decisions of section 8. S0 is done.
 The plan follows `plan/done/tcp-test-review.md` (the review) and its report in
 `audit/tcp-test-review/` of inet-master (`report.md`, `groups.md`, `findings.md`, `verdicts.csv`).
 
@@ -14,7 +14,8 @@ tests check `LegacyTcp`, which the user calls obsolete.
 Goal: each of the 860 tests guards the correct TCP behavior of `Tcp`. A test that then fails on
 the model shows a model defect; the plan lists it for a model repair and does not soften the test.
 
-Not a goal: new tests for behavior that has no test, and the removal of `LegacyTcp` from `src/`.
+Not a goal: new tests for behavior that has no test, and the removal of `LegacyTcp` from `src/`
+(it stays for the users who still need it, R6).
 
 ## 2. Facts (origin/master `781649630e`, 2026-12-09)
 
@@ -229,8 +230,9 @@ The second session (from 2026-12-09) works on another machine, with other places
   `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
 - [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
   and the class "not implemented" or "defect". For each defect, a size estimate of the model
-  repair. Report the list to the user and wait for the user's choice. Then each ordered repair
-  lands with its tests (3.4).
+  repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
+  diffs of the test and of the proposed repair. Report the list to the user and wait for the
+  user's choice. Then each ordered repair lands with its tests (3.4).
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
@@ -271,20 +273,27 @@ Settled by the user on 2026-12-09:
 - **D3** The source that is more generally accepted.
 - **D4** Follow Linux if the model change is small; else document the difference ("Linux
   constantly changes anyway, so there's no point in following it to the extreme").
+- **R2 Dump values** (2026-12-09, "yes"): `PacketDump.cc` prints the option values and the
+  sequence numbers of pure ACKs and RSTs, in one mechanical commit before S2. At S0, 116 test
+  files pin an MSS, window-scale or SACK-permitted option (324 places), about 600 pinned lines
+  are pure ACKs, and 7 files pin a bare RST.
+- **R1 Base of the module tests** (2026-12-09, "Yes"): A, the scenario base of 3.2 (only values
+  that every source allows).
+- **R3 Landing of failing tests** (2026-12-09, "Agreed"): 3.4 (a failing repaired test lands with
+  its model repair; test-only changes land at the end of each stage).
 
-Open, with a recommendation:
+- **R4 Model repairs** (2026-12-09, "Yes, and I need evidence, date, plots, diffs, etc"): the
+  user decides each one from the S9 list. Each item of the list comes with its evidence: the data
+  of the runs (the dump lines, the values and their source lines), plots of the effect (such as
+  a time-sequence or a cwnd plot, before and after), and the diffs of the test and of the proposed
+  model repair.
+- **R5 Vegas paper** (2026-12-09, "Yes"): download a public text of the paper into the folder
+  `standards/` of the evidence folder. If the JSAC 1995 text is not public, use the public
+  SIGCOMM 1994 paper of the same authors, and name it here.
+- **R6 LegacyTcp itself** (2026-12-09, "It stays for users who still need it"): `LegacyTcp`
+  stays in INET. This plan does not remove it, and no removal question follows S2.
 
-- **R1 Base of the module tests.** Recommended: A, the scenario base of 3.2 (only values that
-  every source allows). Other: B, the full `Tcp` defaults.
-- **R2 Dump values.** Recommended: yes, `PacketDump.cc` prints the option values and the sequence
-  numbers of pure ACKs and RSTs, in one mechanical commit before S2.
-- **R3 Landing of failing tests.** Recommended: 3.4 (a failing repaired test lands with its model
-  repair; test-only changes land at the end of each stage).
-- **R4 Model repairs.** Recommended: the user decides each one from the S9 list. Other: a general
-  go for small repairs of RFC MUST and SHOULD defects.
-- **R5 Vegas paper.** Recommended: download the public text of the paper into `standards/`.
-- **R6 LegacyTcp itself.** Recommended: out of scope; decide its removal after S2, when no test
-  uses it.
+No decision is open.
 
 ## 9. Handover (state 2026-12-09)
 
@@ -292,8 +301,10 @@ This section holds what an agent needs to continue the plan without the session 
 
 ### 9.1 State
 
-- The review is done (`plan/done/tcp-test-review.md`). This plan is a proposal: R1 to R6 of
-  section 8 are open, and no repair is started. No test and no model file has changed.
+- The review is done (`plan/done/tcp-test-review.md`). When this handover was written, the plan
+  was a proposal: R1 to R6 of section 8 were open, and no repair was started. No test and no model
+  file had changed. Since then, the second session did S0 and the user settled R1 to R6 (section
+  8).
 - Branch `topic/tcp-test-review` (worktree `/home/levy/workspace/inet-tcp-test-review`) holds only
   the commits of the two plans. It is on origin; it is not merged. S0 makes the repair branch.
 
