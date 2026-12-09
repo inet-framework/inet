@@ -1,8 +1,8 @@
 %description:
 Select Block Ack from an initial Normal Ack DATA header through production HCF.
 Check DATA and RTS Duration/ID with fixed 6 Mbit/s modes. At zero TXOP limit,
-an accepted agreement requires RTS/CTS and reserves the due Basic feedback.
-Without an agreement, the custom policy selects Normal Ack and uses the configured RTS threshold.
+an accepted agreement requires RTS/CTS. Without an agreement, the custom policy
+selects Normal Ack and still uses the configured RTS threshold.
 The custom policy must select ACK policy exactly once for the opening DATA.
 
 %extraargs: -r 0..4
@@ -53,10 +53,9 @@ class HeaderMac : public Ieee80211Mac {
             auto normalAckDuration = SimTime(60, SIMTIME_US); // SIFS plus ACK at 6 Mbit/s.
             if (header->getType() == ST_RTS) {
                 rts++;
-                // CTS (44 us), DATA (100 us), and two SIFS intervals (32 us).
-                auto openingDuration = SimTime(176, SIMTIME_US);
-                ASSERT(header->getDurationField() == openingDuration +
-                    (zeroLimitProtection ? feedbackDuration : negotiated ? SIMTIME_ZERO : normalAckDuration));
+                // CTS, DATA, and spacing, plus ACK and SIFS for Normal Ack DATA.
+                auto openingDuration = SimTime(negotiated ? 176 : 236, SIMTIME_US);
+                ASSERT(header->getDurationField() == openingDuration);
             }
             else if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
                 data++;

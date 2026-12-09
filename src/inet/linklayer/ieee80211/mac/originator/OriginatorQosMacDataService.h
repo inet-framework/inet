@@ -50,6 +50,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     std::function<bool(const Packet *)> extractionEligible;
     std::function<bool(Packet *)> aMsduPermitted;
     std::function<bool(Packet *)> fragmentationPermitted;
+    std::function<bool(Packet *)> fragmentationFit;
     int64_t nextDataAllocationIndex = 0;
 
   protected:
@@ -57,6 +58,8 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
 
     virtual void assignSequenceNumber(const Ptr<Ieee80211DataOrMgmtHeader>& header);
     virtual std::vector<Packet *> *fragmentIfNeeded(Packet *frame);
+    std::vector<int> computeTxopFragmentSizes(Packet *frame);
+    std::vector<Packet *> *fragmentFrame(Packet *frame, const std::vector<int>& fragmentSizes);
     std::unique_ptr<std::vector<Packet *>> selectAggregate(queueing::IPacketQueue *queue, Packet *selected);
     std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) override;
     virtual Packet *aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected);
@@ -64,6 +67,8 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
 
   public:
     virtual void setFragmentationPermission(std::function<bool(Packet *)> permission) override { fragmentationPermitted = permission; }
+    // The predicate borrows a scratch MPDU and tests it against a complete TXOP.
+    void setFragmentationFit(std::function<bool(Packet *)> fits) { fragmentationFit = std::move(fits); }
     void setEligibility(std::function<bool(const Packet *)> eligible, std::function<bool(Packet *)> permission) {
         extractionEligible = eligible;
         aMsduPermitted = permission;

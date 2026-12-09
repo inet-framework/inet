@@ -1,6 +1,8 @@
 %description:
 Check successive RTS-protected QoS DATA transmissions and Compressed Block
 Ack feedback after ADDBA, including completion of a reserved opening exchange.
+The overrun case uses a conservative propagation budget for a single fresh MSDU.
+Its reservation can cover that exchange under IEEE 802.11-2024 10.23.2.9.
 
 %extraargs: -r 0..4
 
@@ -22,10 +24,20 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
         return check_and_cast<TxopProcedure *>(event.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
     };
     auto test = ProtocolTest(testName)
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02));
+        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.packet->peekAtFront<Ieee80211AddbaResponse>()->getStatusCode() == 0;
+            }).within(1.02));
     for (int i = 0; i < (checkSuccessor ? 2 : 1); i++) {
         test.once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
+            .assertEvent([=](const MatchContext& c) {
+                return !checkOpeningOverrun || txop(c.event)->getStart() == c.event.time;
+            })
             .capture("grant", [=](const PacketEvent& event) { return cValue(txop(event)->getStart().dbl()); })
+            .capture("rtsEnd", [](const PacketEvent& event) {
+                auto mode = event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                return cValue((event.time + mode->getDuration(event.packet->getDataLength())).dbl());
+            })
             .capture("rtsReservationEnd", [](const PacketEvent& event) {
                 auto mode = event.packet->getTag<Ieee80211ModeReq>()->getMode();
                 auto rts = event.packet->peekAtFront<Ieee80211RtsFrame>();
@@ -34,6 +46,10 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
             .describe("RTS starts a grant for Block Ack DATA").within(0.01));
         test.once(on(sender).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
             .capture("ctsArrival", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .capture("ctsAirtime", [](const PacketEvent& event) {
+                auto mode = event.packet->getTag<Ieee80211ModeInd>()->getMode();
+                return cValue(mode->getDuration(LENGTH_CTS).dbl());
+            })
             .describe("the station receives CTS").within(0.001));
         test.once(on(sender).signal("packetSentToLower")
             .filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
@@ -45,26 +61,40 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
                     event.time != SimTime(c.get("ctsArrival").doubleValue()) + mode->getSifsTime())
                     return false;
                 simtime_t roundTrip = event.node->getModuleByPath(".wlan[0].mac.hcf")->par("multipleProtectionResponseRoundTripTimeBound");
-                auto dataEnd = event.time + mode->getDuration(event.packet->getDataLength());
+                auto dataAirtime = mode->getDuration(event.packet->getDataLength());
+                auto dataEnd = event.time + dataAirtime;
                 auto deadline = txop(event)->getStart() + txop(event)->getLimit();
                 auto rtsEnd = SimTime(c.get("rtsReservationEnd").doubleValue());
                 if (dataEnd > deadline || (roundTrip > 0 && dataEnd > rtsEnd))
                     return false;
-                if (checkOpeningOverrun && (rtsEnd != deadline + SimTime(6, SIMTIME_US) ||
-                    dataEnd + frame->getDurationField() != rtsEnd))
-                    return false;
-                return i == 0 || frame->getSequenceNumber() == SequenceNumberCyclic(c.get("sequence").intValue()) + 1;
+                if (checkOpeningOverrun) {
+                    if (frame->getAMsduPresent() || frame->getMoreFragments() || frame->getFragmentNumber() != 0)
+                        return false;
+                    auto forecastEnd = SimTime(c.get("rtsEnd").doubleValue()) + 2 * mode->getSifsTime() +
+                        SimTime(c.get("ctsAirtime").doubleValue()) + roundTrip + dataAirtime;
+                    // Duration/ID rounds up to whole microseconds.
+                    auto dataReservationEnd = dataEnd + frame->getDurationField();
+                    auto upper = std::max(deadline, forecastEnd) + SimTime(1, SIMTIME_US);
+                    if (rtsEnd > upper || dataReservationEnd < rtsEnd || dataReservationEnd > upper)
+                        return false;
+                }
+                return true;
             })
             .capture("sequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
-            .describe("DATA follows CTS in the same grant and uses the next sequence number").within(0.001));
+            .describe("DATA follows CTS in the same grant").within(0.001));
         test.once(on(receiver).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([](const MatchContext& c) {
                 return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == c.get("sequence").intValue();
             })
             .describe("the AP receives that DATA").within(0.003));
     }
+    if (checkOpeningOverrun)
+        test.never(on(sender).signal("packetSentToLower").filterEvent([=](const MatchContext& c) {
+            return txop(c.event)->getStart() == SimTime(c.get("grant").doubleValue()) &&
+                dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+        }).describe("a second DATA or management frame in the opening grant").within(0.01));
     if (!checkSuccessor)
         return test;
     return test.once(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211CompressedBlockAckReq)")

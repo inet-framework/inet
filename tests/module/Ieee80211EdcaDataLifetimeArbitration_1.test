@@ -5,6 +5,7 @@ Scenario 1 omits the voice request.
 Both cases must transmit video DATA without an internal collision.
 Scenario 2 retains valid voice DATA and must preserve the genuine collision.
 All runs use seed 0, zero contention windows, and native AIFS values.
+The prompt submission checks INET's arbitration policy at the first opportunity.
 
 %extraargs: -r 0..2
 

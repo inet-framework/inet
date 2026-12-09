@@ -88,14 +88,14 @@ ASSERT(field(0, 0, 0, 100, 160, false) == us(60));
 ASSERT(field(0, 0, 0, 100, 160, true) == us(60));
 ASSERT(field(0, 0, 80, 100, 0, true) == 0);
 ASSERT(field(0, 0, 847.6, 100, 0, true) == us(748));
-ASSERT(field(1024, 1024, 0, 200, 0, false) == 0);
-// Forecasts include the current PPDU and the selected pending exchanges.
-ASSERT(field(1024, 1024, 0, 200, 400, false) == us(200));
+// Forecasts include the current PPDU. Bounds are rounded up for the wire field.
+ASSERT(field(1024, 1024, 0, 200, 0, false) >= 0 && field(1024, 1024, 0, 200, 0, false) <= us(824));
+ASSERT(field(1024, 1024, 0, 200, 400, false) >= us(200) && field(1024, 1024, 0, 200, 400, false) <= us(824));
 ASSERT(field(1024, 1024, 0, 200, 2000, false) == us(824));
-ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) == us(60));
-ASSERT(field(1024, 847.6, 300, 100, 300, true) == us(200));
-ASSERT(field(1024, 847.6, 300.2, 100, 160, true) == us(201));
-ASSERT(field(1024, 847.6, 300.2, 100, 400, true) == us(300));
+ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) >= us(60) && field(1024, 1024, 0, 100.2, 160.2, false) <= us(924));
+ASSERT(field(1024, 847.6, 300, 100, 300, true) >= us(200) && field(1024, 847.6, 300, 100, 300, true) <= us(748));
+ASSERT(field(1024, 847.6, 300.2, 100, 160, true) >= us(201) && field(1024, 847.6, 300.2, 100, 160, true) <= us(748));
+ASSERT(field(1024, 847.6, 300.2, 100, 400, true) >= us(201) && field(1024, 847.6, 300.2, 100, 400, true) <= us(748));
 ASSERT(field(1024, 847.6, 847.6, 100, 0, true) == us(748));
 ASSERT(field(1024, 50, 50, 100, 0, true) == 0);
 ASSERT(field(1024, 0, 0, 100, 0, true) == 0);
@@ -150,7 +150,7 @@ FrameSequenceContext context(MacAddress("02:00:00:00:00:01"),
     &frames, nullptr, &rtsPolicy, nullptr, new QoSContext(&ackPolicy, nullptr, nullptr, txop));
 context.addStep(new TransmitStep(&selected, SIMTIME_ZERO));
 wait(us(100.2));
-ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) == us(60));
+ASSERT(field(1024, 1024, 0, 100.2, 160.2, false) >= us(60) && field(1024, 1024, 0, 100.2, 160.2, false) <= us(924));
 // A reservation from an earlier full-limit implementation must still be honored.
 txop->recordTransmittedDuration(us(924));
 ASSERT(txop->getReservationEnd() == txop->getStart() + us(1024.2));

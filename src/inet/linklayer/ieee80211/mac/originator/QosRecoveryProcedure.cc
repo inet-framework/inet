@@ -59,13 +59,6 @@ void QosRecoveryProcedure::edcaTransmissionFailed()
     cwCalculator->incrementCw();
 }
 
-//
-// This SRC shall be reset when a MAC frame of length less than or equal
-// to dot11RTSThreshold succeeds for that MPDU of type Data or MMPDU.
-
-// This LRC shall be reset when a MAC frame of length greater than dot11RTSThreshold
-// succeeds for that MPDU of type Data or MMPDU.
-//
 void QosRecoveryProcedure::ackFrameReceived(Packet *packet, const Ptr<const Ieee80211DataHeader>& ackedHeader)
 {
     dropFrame(ackedHeader);
@@ -89,25 +82,16 @@ void QosRecoveryProcedure::dropFrame(const Ptr<const Ieee80211DataHeader>& heade
 
 void QosRecoveryProcedure::clearRetryCounters(const RetryKey& id)
 {
-    // RTS failure can leave an SRC entry even when the protected DATA uses an LRC entry.
+    // Resolve all retry state for this DATA identity.
     shortRetryCounter.erase(id);
     longRetryCounter.erase(id);
 }
 
-//
-// The SRC for an MPDU of type Data or MMPDU shall be incremented every
-// time transmission of a MAC frame of length less than or equal to dot11RTSThreshold
-// fails for that MPDU of type Data or MMPDU.
-
-// The LRC for an MPDU of type Data or MMPDU shall be incremented every time
-// transmission of a MAC frame of length greater than dot11RTSThreshold fails for that MPDU
-// of type Data or MMPDU.
-//
 void QosRecoveryProcedure::dataFrameTransmissionFailed(Packet *packet, const Ptr<const Ieee80211DataHeader>& failedHeader)
 {
     edcaTransmissionFailed();
-    auto& retries = packet->getByteLength() >= rtsThreshold ? longRetryCounter : shortRetryCounter;
-    incrementCounter(failedHeader, retries);
+    // EDCA counts DATA failures and associated RTS failures for the same MSDU.
+    incrementCounter(failedHeader, shortRetryCounter);
 }
 
 //
@@ -120,29 +104,22 @@ void QosRecoveryProcedure::rtsFrameTransmissionFailed(const Ptr<const Ieee80211D
 }
 
 //
-// Retries for failed transmission attempts shall continue until the SRC for the MPDU of type
-// Data or MMPDU is equal to dot11ShortRetryLimit or until the LRC for the MPDU of type Data
-// or MMPDU is equal to dot11LongRetryLimit. When either of these limits is reached, retry attempts
-// shall cease, and the MPDU of type Data (and any MSDU of which it is a part) or MMPDU shall be discarded.
+// The EDCA frame retry count uses dot11ShortRetryLimit regardless of frame length.
 //
 bool QosRecoveryProcedure::isRetryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& failedHeader)
 {
-    if (packet->getByteLength() >= rtsThreshold)
-        return getRc(packet, failedHeader, longRetryCounter) >= longRetryLimit;
-    else
-        return getRc(packet, failedHeader, shortRetryCounter) >= shortRetryLimit;
+    return getRc(packet, failedHeader, shortRetryCounter) >= shortRetryLimit;
 }
 
 int QosRecoveryProcedure::getRetryCount(Packet *packet, const Ptr<const Ieee80211DataHeader>& header)
 {
-    return getRc(packet, header, packet->getByteLength() >= rtsThreshold ? longRetryCounter : shortRetryCounter);
+    return getRc(packet, header, shortRetryCounter);
 }
 
 int QosRecoveryProcedure::getRetryCountOrZero(Packet *packet, const Ptr<const Ieee80211DataHeader>& header) const
 {
-    const auto& counters = packet->getByteLength() >= rtsThreshold ? longRetryCounter : shortRetryCounter;
-    auto it = counters.find(getRetryKey(header));
-    return it == counters.end() ? 0 : it->second;
+    auto it = shortRetryCounter.find(getRetryKey(header));
+    return it == shortRetryCounter.end() ? 0 : it->second;
 }
 
 bool QosRecoveryProcedure::isRtsFrameRetryLimitReached(Packet *packet, const Ptr<const Ieee80211DataHeader>& protectedHeader)

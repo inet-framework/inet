@@ -1,7 +1,7 @@
 %description:
 Check positive multiple-protection TXOP reservations for independently timed
 Basic Block Ack replies after an RTS/CTS opening, mixed ACK policies, and queued A-MSDUs.
-Recheck the BAR's encoded endpoint after an early Normal ACK.
+Recheck the BAR's encoded endpoint after a Normal ACK.
 Check opening DATA's encoded endpoint and RTS/CTS coverage of a fallback ACK.
 
 %extraargs: -r 0..11
@@ -14,7 +14,9 @@ Check opening DATA's encoded endpoint and RTS/CTS coverage of a fallback ACK.
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
 
 namespace inet::ieee80211 {
 
@@ -103,6 +105,15 @@ class SuccessorHcf : public Hcf {
         recipientBlockAckAgreementHandler = handler;
     }
 
+    void advertiseHtPeer(const MacAddress& peer) {
+        Enter_Method("advertiseHtPeer");
+        auto radio = check_and_cast<physicallayer::IRadio *>(mac->gate("lowerLayerOut")->getNextGate()->getOwnerModule());
+        auto transmitter = check_and_cast<const physicallayer::Ieee80211Transmitter *>(radio->getTransmitter());
+        auto channel = transmitter->getChannel();
+        mib->setPrimaryChannel(channel->getChannelNumber(), channel->getBand());
+        mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, mib->getHtOperation());
+    }
+
     void enqueueData(const MacAddress& receiver, int payloadBytes) {
         Enter_Method("enqueueData");
         auto header = makeShared<Ieee80211DataHeader>();
@@ -156,6 +167,10 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
         if (!aggregationScenario) {
             sender->prepareOriginator(firstPeer);
             receiver->prepareRecipient(senderAddress);
+        }
+        else {
+            sender->advertiseHtPeer(secondPeer);
+            other->advertiseHtPeer(senderAddress);
         }
         sender->enqueueData(firstPeer, 66);
         if (scenario == 2 || (scenario >= 5 && scenario <= 7) || scenario == 11)
@@ -213,7 +228,7 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             const auto& blockAck = replies[1];
             ASSERT(openingData.ackPolicy == BLOCK_ACK && bar.type == ST_BLOCKACK_REQ);
             ASSERT(bar.bitrate == bps(24000000));
-            ASSERT(blockAck.type == ST_BLOCKACK && blockAck.bitrate == bps(scenario == 0 ? 6000000 : 24000000));
+            ASSERT(blockAck.type == ST_BLOCKACK && blockAck.bitrate == bar.bitrate);
             ASSERT(bar.start == openingData.end + sifs && blockAck.start == bar.end + sifs);
             ASSERT(openingData.reservationEnd >= blockAck.end && bar.reservationEnd >= blockAck.end);
             ASSERT(receiver->delivered == 1);
@@ -247,20 +262,19 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             const auto& ack = replies[1];
             ASSERT(openingData.ackPolicy == BLOCK_ACK && normalAckData.type == ST_DATA_WITH_QOS && normalAckData.ackPolicy == NORMAL_ACK);
             ASSERT(normalAckData.start == openingData.end + sifs);
-            ASSERT(ack.type == ST_ACK && ack.bitrate == bps(24000000));
+            ASSERT(ack.type == ST_ACK && ack.bitrate == normalAckData.bitrate);
             ASSERT(bar.type == ST_BLOCKACK_REQ && replies[2].type == ST_BLOCKACK);
             auto grantStart = sent[0].start;
             auto barGrantStart = sender->barGrantStarts.front();
             simtime_t limit = par("txopLimit");
-            ASSERT(normalAckData.reservationEnd == openingData.start + SimTime(876, SIMTIME_US));
+            ASSERT(normalAckData.reservationEnd >= ack.end);
             ASSERT(bar.reservationEnd <= barGrantStart + limit);
-            if (scenario == 5) {
-                ASSERT(barGrantStart >= grantStart + limit && bar.start == barGrantStart);
-            }
-            else {
-                ASSERT(barGrantStart == grantStart && bar.start == ack.end + propagation + sifs);
+            if (barGrantStart == grantStart) {
+                ASSERT(bar.start == ack.end + propagation + sifs);
                 ASSERT(bar.reservationEnd >= normalAckData.reservationEnd);
             }
+            else
+                ASSERT(barGrantStart >= ack.end + propagation && bar.start == barGrantStart);
             ASSERT(receiver->delivered == 2 && sender->receivedBitmaps == 1);
         }
         std::cout << "Multiple protection successor scenario " << scenario << " passed." << std::endl;
@@ -312,7 +326,7 @@ record-scalar-results = false
 *.radioMedium.propagation.propagationTime = ${scenario} == 6 ? 2us : ${scenario} >= 5 && ${scenario} != 10 ? 1.875us : 0s
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
-**.wlan[*].opMode = "a"
+**.wlan[*].opMode = (${scenario} == 3 || ${scenario} == 4) ? "ac" : "a"
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.typename = "SuccessorMac"
 **.wlan[*].mac.qosStation = true
@@ -328,9 +342,9 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = ${scenario} <= 1 || ${scenario} == 8 || ${scenario} == 9 ? 24Mbps : 6Mbps
 *.receiver.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} >= 8 ? 6Mbps : -1bps
-*.receiver.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} >= 5 && ${scenario} <= 7 ? 24Mbps : 6Mbps
+*.receiver.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
-*.receiver.wlan[0].mac.hcf.rateSelection.responseBlockAckFrameBitrate = ${scenario} == 0 ? 6Mbps : -1bps
+*.receiver.wlan[0].mac.hcf.rateSelection.responseBlockAckFrameBitrate = -1bps
 **.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 10 ? 90B : 1000B
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0

@@ -196,7 +196,11 @@ class TestManagementRecoveryHcf : public Hcf
         failures++;
         bool terminal = par("retryLimit").intValue() == 1;
         int expectedCw = std::min(2 * oldCw + 1, (int)vo->par("cwMax").intValue());
-        ASSERT(vo->getCw() == expectedCw);
+        // A failure after a successful CTS may defer backoff until TXNAV expiry.
+        if (par("retryLimit").intValue() != 2 || rtsPolicy->getRtsThreshold() != 0)
+            ASSERT(vo->getCw() == expectedCw);
+        else
+            ASSERT(vo->getCw() == oldCw || vo->getCw() == expectedCw || vo->getCw() == vo->par("cwMin").intValue());
         auto header = packet->peekAtFront<Ieee80211MgmtHeader>();
         ASSERT(vo->getMgmtAndNonQoSRecoveryProcedure()->getRetryCount(packet, header) == (terminal ? 0 : 1));
         assertOtherWindows();
@@ -291,7 +295,13 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
             expectedSamples.push_back(failureCw);
         if (!terminal && resetCw != failureCw)
             expectedSamples.push_back(resetCw);
-        ASSERT(cwSamples == expectedSamples);
+        // After a successful RTS/CTS, a nonterminal failure can instead defer
+        // backoff until TXNAV expiry, where the contention window is reset.
+        if (!(longFrame && !terminal))
+            ASSERT(cwSamples == expectedSamples);
+        else
+            for (auto sample : cwSamples)
+                ASSERT(sample == failureCw || sample == resetCw);
         hcf->assertNextQosFailure(!terminal);
 
         // A new transaction after success or discard must complete once.

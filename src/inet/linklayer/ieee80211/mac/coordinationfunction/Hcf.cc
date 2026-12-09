@@ -150,9 +150,51 @@ void Hcf::initialize(int stage)
         lifetimeHandler->setDeadlineChangedCallback([this]() { scheduleDataLifetimeTimer(); });
         check_and_cast<OriginatorQosMacDataService *>(originatorDataService)->setLifetimeHandler(
             lifetimeHandler, [this]() { expireDataFrames(); });
-        check_and_cast<OriginatorQosMacDataService *>(originatorDataService)->setEligibility(
+        auto qosDataService = check_and_cast<OriginatorQosMacDataService *>(originatorDataService);
+        qosDataService->setEligibility(
             [this](const Packet *packet) { return isFrameEligible(packet, false); },
             [this](Packet *packet) { return isAMsduPermitted(packet); });
+        // IEEE Std 802.11-2024, 10.4 and 10.23.2.9: size fragments for the full TXOP.
+        qosDataService->setFragmentationFit([this](Packet *packet) {
+            auto data = packet->peekAtFront<Ieee80211DataHeader>();
+            if (data->getReceiverAddress().isMulticast())
+                return true;
+            auto ac = edca->classifyFrame(data);
+            auto txop = edca->getEdcaf(ac)->getTxopProcedure();
+            auto limit = txop->getFullLimit(ac);
+            if (limit <= SIMTIME_ZERO)
+                return true;
+            auto agreement = originatorBlockAckAgreementHandler && data->getType() == ST_DATA_WITH_QOS ?
+                originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid()) : nullptr;
+            if (agreement && agreement->getIsAddbaResponseReceived() && !data->getAMsduPresent())
+                return true;
+            // Estimate against a full grant. The queued source remains untouched.
+            std::unique_ptr<Packet> forecast(packet->dup());
+            auto header = forecast->removeAtFront<Ieee80211DataHeader>();
+            header->setAckPolicy(NORMAL_ACK);
+            forecast->insertAtFront(header);
+            auto mode = rateSelection->computeMode(forecast.get(), header, txop);
+            setFrameMode(forecast.get(), header, mode);
+            bool useBound = txop->getConfiguredProtectionMechanism(ac) == TxopProcedure::MULTIPLE_PROTECTION &&
+                (!par("isBlockAckSupported").boolValue() ||
+                 (blockAckVariant == BlockAckVariant::COMPRESSED && recipientAckPolicy->isAckNeeded(header)));
+            auto bound = useBound ?
+                std::optional<simtime_t>(par("multipleProtectionResponseAirtimeBound").doubleValue()) : std::nullopt;
+            auto roundTrip = bound ? getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
+            auto dataDuration = mode->getDuration(forecast->getDataLength());
+            auto cost = estimateDataExchange(forecast.get(), header, dataDuration, bound, roundTrip).completeDuration;
+            if (rtsPolicy->isRtsNeeded(forecast.get(), header)) {
+                Packet request("fragment-RTS", rtsProcedure->buildRtsFrame(header));
+                request.insertAtBack(makeShared<Ieee80211MacTrailer>());
+                auto rts = request.peekAtFront<Ieee80211RtsFrame>();
+                auto rtsMode = rateSelection->computeMode(&request, rts, txop);
+                setFrameMode(&request, rts, rtsMode);
+                auto ctsDuration = estimateCtsAirtime(&request, rts, bound);
+                cost = computeProtectedExchangeTiming(rtsMode->getDuration(request.getDataLength()),
+                    ctsDuration, roundTrip, dataDuration, cost).completeDuration;
+            }
+            return cost <= limit;
+        });
         check_and_cast<IOriginatorQosMacDataService *>(originatorDataService)->setFragmentationPermission([this](Packet *packet) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
             if (blockAckVariant != BlockAckVariant::COMPRESSED || !data || data->getType() != ST_DATA_WITH_QOS || !originatorBlockAckAgreementHandler)
@@ -373,7 +415,7 @@ void Hcf::processUpperFrame(Packet *packet, const Ptr<const Ieee80211DataOrMgmtH
         throw cRuntimeError("Unknown message type");
     EV_INFO << "The upper frame has been classified as a " << printAccessCategory(ac) << " frame." << endl;
     auto pendingQueue = edca->getEdcaf(ac)->getPendingQueue();
-    if (header->getType() == ST_DATA_WITH_QOS)
+    if (dynamicPtrCast<const Ieee80211DataHeader>(header))
         edca->getLifetimeHandler()->registerFrame(packet, ac);
     pendingQueue->enqueuePacket(packet);
     if (!basicBlockAckIdleDeadlines.empty() && header->getType() == ST_DATA_WITH_QOS) {
@@ -527,7 +569,13 @@ bool Hcf::isFrameEligible(const Packet *packet, bool numbered) const
 bool Hcf::isAMsduPermitted(Packet *packet) const
 {
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
-    if (!data || !originatorBlockAckAgreementHandler)
+    if (!data)
+        return true;
+    // IEEE Std 802.11-2024, 10.11: A-MSDU transmission requires local and peer HT capabilities.
+    auto peer = mib->findPeerHtState(data->getReceiverAddress());
+    if (!mib->isHtOperationSupported() || !peer || !peer->valid)
+        return false;
+    if (!originatorBlockAckAgreementHandler)
         return true;
     auto agreement = originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid());
     return !agreement || !agreement->getIsAddbaResponseReceived() || agreement->isAMsduPermitted();
@@ -1041,12 +1089,10 @@ void Hcf::processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>&
     if (edcaf && frameSequenceHandler->isSequenceRunning()) {
         // TODO always call processResponse?
         if ((!isForUs(header) && !startRxTimer->isScheduled()) || isForUs(header)) {
-            frameSequenceHandler->processResponse(packet);
-            // Only cancel RxTimer when the current running sequence has been handled by frameSequenceHandler->processResponse().
-            // If the received frame is not for us, we are still waiting to receive our ACK. In that case, don't cancel the timer.
-            // Otherwise, current frame sequence stucks in RX step and runs longer than intendeed, preventing sequence from
-            // another access category (AC) to start running (RuntimeError("Channel access granted while a frame sequence is running")).
+            // End the old response wait before the callback advances the sequence.
+            // The callback can synchronously start a new wait or refuse its next frame.
             cancelEvent(startRxTimer);
+            frameSequenceHandler->processResponse(packet);
         }
         else {
             EV_INFO << "This frame is not for us" << std::endl;
@@ -1369,6 +1415,7 @@ void Hcf::handleInternalCollision(std::vector<Edcaf *> internallyCollidedEdcafs)
         auto frames = edcaf->getInProgressFrames();
         Packet *internallyCollidedFrame = nullptr;
         bool scopedQueuedData = false;
+        bool collisionCharged = false;
         if (blockAckVariant == BlockAckVariant::COMPRESSED && originatorBlockAckAgreementHandler) {
             auto candidate = frames->peekFrameToTransmit();
             auto data = candidate ? dynamicPtrCast<const Ieee80211DataHeader>(candidate->peekAtFront<Ieee80211MacHeader>()) : nullptr;
@@ -1381,8 +1428,49 @@ void Hcf::handleInternalCollision(std::vector<Edcaf *> internallyCollidedEdcafs)
                 auto prepared = service->prepareFrame(edcaf->getPendingQueue(), false);
                 if (prepared) {
                     auto selected = prepared->packet->peekAtFront<Ieee80211DataHeader>();
+                    if (selected->getReceiverAddress() == data->getReceiverAddress() && selected->getTid() == data->getTid() &&
+                            service->isPreparationValid(*prepared, simTime()) &&
+                            dataRecoveryProcedure->getShortRetryLimit() == 1 &&
+                            dataRecoveryProcedure->getRetryCountOrZero(prepared->packet.get(), selected) == 0) {
+                        // A terminal virtual collision has not transmitted or allocated
+                        // the first MPDU of the agreement. Keep that sequence for the
+                        // next queued MSDU while charging the failed channel access.
+                        dataRecoveryProcedure->dataFrameTransmissionFailed(prepared->packet.get(), selected);
+                        collisionCharged = true;
+                        if (dataRecoveryProcedure->isRetryLimitReached(prepared->packet.get(), selected)) {
+                            auto queue = edcaf->getPendingQueue();
+                            Packet *source = nullptr;
+                            for (int i = 0; i < queue->getNumPackets(); i++) {
+                                if (queue->getPacket(i)->getId() == prepared->sourceIds.front()) {
+                                    source = queue->getPacket(i);
+                                    break;
+                                }
+                            }
+                            if (source) {
+                                queue->removePacket(source);
+                                take(source);
+                                edca->getLifetimeHandler()->forgetFrame(source->getId());
+                                dataRecoveryProcedure->retryLimitReached(source, selected);
+                                PacketDropDetails details;
+                                details.setReason(RETRY_LIMIT_REACHED);
+                                details.setLimit(-1);
+                                emit(packetDroppedSignal, source, &details);
+                                emit(linkBrokenSignal, source);
+                                delete source;
+                                if (hasFrameToTransmit(ac))
+                                    edcaf->requestChannel(this);
+                                continue;
+                            }
+                            dataRecoveryProcedure->dropFrame(selected);
+                            continue;
+                        }
+                    }
                     if (selected->getReceiverAddress() == data->getReceiverAddress() && selected->getTid() == data->getTid())
                         internallyCollidedFrame = service->commitPreparedFrame(*prepared);
+                    if (!internallyCollidedFrame && collisionCharged) {
+                        dataRecoveryProcedure->dropFrame(selected);
+                        continue;
+                    }
                 }
                 if (internallyCollidedFrame)
                     frames->adoptPreparedFrame(internallyCollidedFrame);
@@ -1396,7 +1484,8 @@ void Hcf::handleInternalCollision(std::vector<Edcaf *> internallyCollidedEdcafs)
         EV_INFO << printAccessCategory(ac) << " (" << internallyCollidedFrame->getName() << ")" << endl;
         bool retryLimitReached = false;
         if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(internallyCollidedHeader)) { // TODO QoSDataFrame
-            dataRecoveryProcedure->dataFrameTransmissionFailed(internallyCollidedFrame, dataHeader);
+            if (!collisionCharged)
+                dataRecoveryProcedure->dataFrameTransmissionFailed(internallyCollidedFrame, dataHeader);
             retryLimitReached = dataRecoveryProcedure->isRetryLimitReached(internallyCollidedFrame, dataHeader);
         }
         else if (auto mgmtHeader = dynamicPtrCast<const Ieee80211MgmtHeader>(internallyCollidedHeader)) {
@@ -1503,7 +1592,7 @@ void Hcf::recipientProcessReceivedFrame(Packet *packet, const Ptr<const Ieee8021
                 delete packet;
                 return;
             }
-            if (agreement && blockAckVariant == BlockAckVariant::COMPRESSED &&
+            if (agreement && data->getAckPolicy() == BLOCK_ACK && blockAckVariant == BlockAckVariant::COMPRESSED &&
                 (data->getFragmentNumber() != 0 || data->getMoreFragments())) {
                 delete packet;
                 return;
@@ -2558,6 +2647,11 @@ simtime_t Hcf::forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const
     if (!candidate || candidate->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress().isMulticast())
         return SIMTIME_ZERO;
     auto timing = estimatePendingExchange(std::unique_ptr<Packet>(candidate->dup()), txop, nullptr);
+    // A following RTS would reserve only its CTS. HCF requires the complete
+    // protected exchange to fit the holder's NAV before starting that RTS.
+    if (timing.protectedPpduEndOffset != SIMTIME_ZERO &&
+        timing.completeDuration >= timing.firstFrameExchangeDuration)
+        return SIMTIME_ZERO;
     return completionTime + modeSet->getSifsTime() + timing.completeDuration <= txop->getStart() + txop->getLimit() ?
         timing.firstFrameExchangeDuration : SIMTIME_ZERO;
 }
@@ -2867,7 +2961,7 @@ void Hcf::commitPostBarData(const FrameSequenceContext *context, const Ptr<const
         auto candidateId = candidate->getId();
         auto queue = edca->getChannelOwner()->getPendingQueue();
         auto mode = rateSelection->computeMode(candidate, candidateHeader, qos->txopProcedure);
-        auto fits = [this, mode, ifs, budget](b length) {
+        auto fits = [mode, ifs, budget](b length) {
             return encodeDuration(ifs + mode->getDuration(length), false) <= budget;
         };
         auto eligible = [&](Packet *packet) {
@@ -3149,8 +3243,9 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                     continuations.pop_back();
                     continuations.push_back(first);
                 }
-                duration = opening + fragments + forecastZeroLimitBasicBar(context, last, dataEnd + fragments,
-                    maxDuration - opening - fragments, continuations);
+                duration = singleProtection ? opening :
+                    opening + fragments + forecastZeroLimitBasicBar(context, last, dataEnd + fragments,
+                        maxDuration - opening - fragments, continuations);
             }
             else {
                 auto agreement = qos->blockAckAgreementHandler->getAgreement(protectedData->getReceiverAddress(), protectedData->getTid());
@@ -3164,10 +3259,11 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
                 setFrameMode(packet, header, mode);
                 auto completion = simTime() + ifs + airtime;
                 if (singleProtection) {
-                    auto budget = (remaining - ifs - airtime).trunc(SIMTIME_US);
+                    auto budget = maxDuration;
                     duration = forecastBasicFragments(context, packet, completion, budget);
                     if (duration == 0)
                         duration = forecastZeroLimitBasicBar(context, packet, completion, budget);
+                    qos->zeroLimitBasicReservationEnd = completion + encodeDuration(duration, true);
                 }
                 else {
                     // IEEE Std 802.11-2024, 9.2.5.2(b)(2): keep the established multiple-protection NAV.
@@ -3255,13 +3351,16 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             simtime_t duration = SIMTIME_ZERO;
             if (bar) {
                 auto airtime = mode->getDuration(packet->getDataLength());
-                auto reply = computeBlockAckExchangeDuration(packet, bar, airtime) - airtime;
-                auto budget = std::min(SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US) - reply,
-                    txop->getRemaining() - ifs - airtime - reply);
-                if (txop->getLimit() > 0)
-                    qos->plannedPostBarDuration = reserveBasicDataContinuation(context, context->getInProgressFrames()->peekFrameToTransmit(),
-                        bar->getReceiverAddress(), bar->getTidInfo(), budget, dataEnd + reply + modeSet->getSifsTime(), nullptr);
-                duration = encodeDuration(reply + qos->plannedPostBarDuration, false);
+                auto reply = encodeDuration(computeBlockAckExchangeDuration(packet, bar, airtime) - airtime, true);
+                // IEEE Std 802.11e-2005, 7.2.1.7: Basic BAR may protect a follow-on exchange in the same TXOP.
+                if (!zeroLimit) {
+                    auto budget = std::min(SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US) - reply,
+                        txop->getRemaining() - ifs - airtime - reply);
+                    qos->plannedPostBarDuration = reserveBasicDataContinuation(context,
+                        context->getInProgressFrames()->peekFrameToTransmit(), bar->getReceiverAddress(),
+                        bar->getTidInfo(), budget, dataEnd + reply + modeSet->getSifsTime(), nullptr);
+                }
+                duration = reply + qos->plannedPostBarDuration;
             }
             else if (tid != -1) {
                 // IEEE Std 802.11-2024, 9.2.5.2(a)(9): protect the following request and its immediate response.

@@ -1,9 +1,9 @@
 %description:
-A retry BAR opens a fresh TXOP after the first Block Ack is lost. A successful
+A retry BAR opens a fresh multiple-protection TXOP after the first Block Ack is lost. A successful
 reply leaves a reservation for queued DATA. The DATA reaches the feedback
 threshold again and the next BAR and Block Ack complete in that same grant.
-The short-reservation control removes half a SIFS from the sender's local
-TXNAV before the second BAR. Its feedback must acquire another grant.
+The short-reservation control sets the sender's local TXNAV below the predicted
+BAR and Block Ack airtime before the second BAR. Feedback must acquire another grant.
 
 %extraargs: -r 0..1
 
@@ -31,10 +31,16 @@ class BasicFeedbackReservationHcf : public BlockAckLifecycleHcf
                 dynamicPtrCast<const Ieee80211DataHeader>(precedingData->getFrameToTransmit()->peekAtFront<Ieee80211MacHeader>())) {
                 auto end = precedingData->getPpduEnd();
                 auto remaining = rx->getTxnavRemaining();
-                ASSERT(remaining > ifs && end == simTime());
-                rx->successfulFrameTransmitted(end, remaining - ifs / 2);
-                if (remaining - rx->getTxnavRemaining() != ifs / 2)
-                    throw cRuntimeError("The control must shorten the live DATA reservation by half an interframe space");
+                std::unique_ptr<Packet> forecast(packet->dup());
+                auto bar = forecast->peekAtFront<Ieee80211BasicBlockAckReq>();
+                auto txop = edca->getChannelOwner()->getTxopProcedure();
+                auto mode = rateSelection->computeMode(forecast.get(), bar, txop);
+                setFrameMode(forecast.get(), bar, mode);
+                auto responseMode = rateSelection->computeResponseBlockAckFrameMode(forecast.get(), bar, ResponseQueryRole::PREDICT);
+                auto cost = mode->getDuration(forecast->getDataLength()) + ifs + responseMode->getDuration(LENGTH_BASIC_BLOCKACK);
+                auto shortenedDuration = cost - ifs / 2;
+                ASSERT(end == simTime() && shortenedDuration > SIMTIME_ZERO && remaining > shortenedDuration);
+                rx->successfulFrameTransmitted(end, shortenedDuration);
                 shortened = true;
             }
         }
@@ -126,6 +132,7 @@ module BasicFeedbackReservationHcf extends BlockAckLifecycleHcf
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.003s
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 4ms
+**.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
 **.hcf.basicBlockAckReqRetryLimit = 1
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 1
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
