@@ -92,7 +92,11 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     int actionIndex = 0;
     int announcements = 0;
     int broadcastRequests = 0;
+    int relayRequests = 0;
     simtime_t lastDataEnd;
+    simtime_t lastInitialUplinkEnd;
+    std::vector<std::pair<VdeServiceResult, simtime_t>> relayOutcomes;
+    std::deque<int64_t> blockedAsc;
     bool stopped = false;
 
     static void require(bool test, const char *description)
@@ -191,6 +195,10 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             initialLength = variant == 0 ? 5000 : 800;
         else if (scenario == "shoreBroadcast" || scenario == "shipBroadcast")
             initialLength = scenario == "shoreBroadcast" ? (variant == 0 ? 3006 : 0) : (variant == 3 ? 3006 : 500);
+        else if (scenario == "relay") {
+            initialLength = 500;
+            network->getSubmodule("shore")->getSubmodule("terMac")->subscribe("relayOutcome", this);
+        }
         else if (scenario == "loss" && variant == 3)
             initialLength = 8000;
         scheduleAt(SimTime(5), action);
@@ -199,11 +207,18 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     virtual void handleMessage(cMessage *message) override
     {
         if (message == aisConflict) {
+            const auto blockRelay = scenario == "relay";
             auto report = makeShared<ais::AisClassAPositionReport>();
-            report->setMmsi(firstVessel);
+            report->setMmsi(blockRelay ? controller : firstVessel);
             report->setLatitude(31200000);
             report->setLongitude(2700000);
-            sendDirect(new Packet("Competing ship AIS", report), getParentModule()->getSubmodule("ship", 0)->getSubmodule("aisMac")->gate("scriptedIn"));
+            auto node = blockRelay ? getParentModule()->getSubmodule("shore") : getParentModule()->getSubmodule("ship", 0);
+            sendDirect(new Packet("Competing AIS", report), node->getSubmodule("aisMac")->gate("scriptedIn"));
+            if (blockRelay) {
+                blockedAsc.pop_front();
+                if (!blockedAsc.empty())
+                    scheduleAt(clock.atSlot(blockedAsc.front()), aisConflict);
+            }
             return;
         }
         if (message == stop || message == restart) {
@@ -233,6 +248,12 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             return;
         }
         if (actionIndex++ == 0) {
+            if (scenario == "relay") {
+                ships[0]->submitSegment(firstVessel + 1, payload(initialLength, 17));
+                if (variant != 0)
+                    scheduleAt(SimTime(75), action);
+                return;
+            }
             if (scenario == "shoreBroadcast" || scenario == "shipBroadcast") {
                 auto sender = scenario == "shoreBroadcast" ? shore : ships[0];
                 sender->submitSegment(0, payload(initialLength, 17));
@@ -255,6 +276,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
         }
         else if (scenario == "downlink")
             shore->submitSegment(firstVessel, payload(700, 41));
+        else if (scenario == "relay")
+            ships[0]->submitSegment(firstVessel + 1, payload(700, 41));
         else
             submit(0, 700, 41);
     }
@@ -271,6 +294,25 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
         const auto frame = opportunity.slot.frame;
         const auto downlink = scenario == "downlink" || scenario == "shoreBroadcast";
         for (const auto& message : messages) {
+            if (scenario == "relay") {
+                if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(message)) {
+                    if (opportunity.function == VdeTerSlotFunction::RAC) {
+                        require(announcement->getSourceId() == firstVessel && announcement->getDestinationId() == controller &&
+                            announcement->getOriginalSourceId() == firstVessel && announcement->getOriginalDestinationId() == firstVessel + 1,
+                            "Wrong immediate or original identity on relay solicitation");
+                        relayRequests++;
+                    }
+                    else {
+                        require(opportunity.function == VdeTerSlotFunction::ASC && messages.size() == 2 &&
+                            announcement->getSourceId() == controller && announcement->getDestinationId() == firstVessel + 1 &&
+                            announcement->getOriginalSourceId() == firstVessel && announcement->getOriginalDestinationId() == firstVessel + 1,
+                            "Wrong immediate or original identities on relay downlink");
+                        announcements++;
+                        if (variant == 2 && announcements == 1)
+                            jam(frame);
+                    }
+                }
+            }
             if (scenario == "shipBroadcast") {
                 if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(message)) {
                     require(opportunity.function == VdeTerSlotFunction::RAC &&
@@ -297,7 +339,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             }
             if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(message)) {
                 lastDataEnd = tx->getEndTime();
-                const auto key = std::make_pair(downlink ? fragment->getDestinationId() : fragment->getSourceId(), frame);
+                const auto relayed = scenario == "relay" && fragment->getSourceId() == controller;
+                const auto key = std::make_pair(downlink || relayed ? fragment->getDestinationId() : fragment->getSourceId(), frame);
                 require(opportunity.function == VdeTerSlotFunction::DC && grants.at(key) == opportunity.logicalChannel,
                     "Data was sent outside decoded frame and logical channel");
                 const auto position = fragment->getFramePosition();
@@ -313,6 +356,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                 for (size_t i = 1 + 15 + length; i < bytes.size() - 4; i++)
                     require(bytes[i] == 81, "Wrong data padding");
                 ordinals[key.first].push_back(fragment->getFragmentNumber());
+                if (scenario == "relay" && !relayed && simTime() < SimTime(75))
+                    lastInitialUplinkEnd = tx->getEndTime();
                 if (scenario == "lifecycle" && !stopped && !stop->isScheduled())
                     scheduleAt(tx->getEndTime() + SimTime(1, SIMTIME_US), stop);
                 if (scenario == "lifecycle" && stopped)
@@ -338,11 +383,18 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             }
             if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message)) {
                 require(opportunity.function == VdeTerSlotFunction::DSCH, "Data ACK was sent outside DSCH");
-                const auto peer = downlink ? ack->getSourceId() : ack->getDestinationId();
+                const auto peer = (downlink || (scenario == "relay" && ack->getDestinationId() == controller)) ?
+                    ack->getSourceId() : ack->getDestinationId();
                 feedback[{peer, frame}] = ack->getNackMask(2);
                 previousFeedback[{peer, frame}] = ack->getNackMask(1);
                 feedbackSlot[{peer, frame}] = clock.slotAt(tx->getStartTime());
                 adaptations[{peer, frame}] = ack->getAdaptation();
+                if (scenario == "relay" && variant == 1 && feedback.size() == 1) {
+                    for (auto block = frame + 1; block <= frame + 3; block++)
+                        for (auto position = 9; position < VdeTerSlot::FRAME_SLOTS_PER_CHANNEL; position++)
+                            blockedAsc.push_back(VdeTerSlot::toAbsoluteSlot(block, 0, position));
+                    scheduleAt(clock.atSlot(blockedAsc.front()), aisConflict);
+                }
                 if (scenario == "downlink" && (variant == 2 || variant == 3) && interferenceCount < variant - 1)
                     jam(frame);
                 if (scenario == "ack") {
@@ -358,10 +410,35 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
         }
     }
 
+    virtual void receiveSignal(cComponent *, simsignal_t, intval_t result, cObject *) override
+    {
+        relayOutcomes.emplace_back(static_cast<VdeServiceResult>(result), simTime());
+    }
+
     virtual void finish() override
     {
         const auto& results = ships[0]->outcomes;
-        if (scenario == "shoreBroadcast" || scenario == "shipBroadcast") {
+        if (scenario == "relay") {
+            require(results.at(1).first == VDE_SUCCESS && shore->segments.empty() && ships[0]->segments.empty(),
+                "The first hop failed or reached the wrong application");
+            if (variant == 0) {
+                require(announcements == 1 && relayRequests == 1 && feedback.size() == 2 && relayOutcomes.size() == 1 &&
+                    relayOutcomes.front().first == VDE_SUCCESS, "The relay did not complete both independent exchanges");
+                verifyDeliveryAt(ships[1], firstVessel + 1, firstVessel, initialLength, 17);
+            }
+            else {
+                require(announcements == variant && relayRequests == 2 && relayOutcomes.size() == 2 && results.at(2).first == VDE_SUCCESS &&
+                    relayOutcomes.front().first == (variant == 1 ? VDE_EXPIRED : VDE_NO_ACK) &&
+                    relayOutcomes.back().first == VDE_SUCCESS && ships[1]->segments.size() == 1,
+                    "The first buffered relay did not expire or the fresh relay could not complete");
+                if (variant == 1)
+                    require(relayOutcomes.front().second >= lastInitialUplinkEnd + SimTime(7200, SIMTIME_MS) &&
+                        relayOutcomes.front().second < lastInitialUplinkEnd + SimTime(7201, SIMTIME_MS),
+                        "A buffered relay expired outside the first reassembly timer");
+                verifyDeliveryAt(ships[1], firstVessel + 1, firstVessel, 700, 41);
+            }
+        }
+        else if (scenario == "shoreBroadcast" || scenario == "shipBroadcast") {
             const auto fromShore = scenario == "shoreBroadcast";
             const auto& outcomes = fromShore ? shore->outcomes : results;
             if (!fromShore && variant == 3) {

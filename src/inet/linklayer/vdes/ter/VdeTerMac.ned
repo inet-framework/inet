@@ -33,6 +33,7 @@ simple VdeTerMac extends SimpleModule
         int allocationDelay = default(1);
         int uplinkLanes = default(5);
         double transmitPower @unit(W) = default(12.5W);
+        @signal[relayOutcome](type=long);
         @class(vdes::ter::VdeTerMac);
     gates:
         input appIn;

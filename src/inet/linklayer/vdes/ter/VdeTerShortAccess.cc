@@ -110,19 +110,25 @@ void VdeTerMac::closeService(bool notify)
         if (unacknowledgedOnAir)
             indicate(VDE_SEND, VDE_INTERRUPTED, unacknowledgedOnAir->socket, unacknowledgedOnAir->id);
         for (const auto& pending : shortQueue)
-            indicate(VDE_SEND, VDE_INTERRUPTED, pending.socket, pending.id);
+            if (pending.socket >= 0)
+                indicate(VDE_SEND, VDE_INTERRUPTED, pending.socket, pending.id);
         for (const auto& entry : awaitingAck)
             indicate(VDE_SEND, VDE_INTERRUPTED, entry.second.request.socket, entry.second.request.id);
         if (awaitingGrant)
             indicate(VDE_SEND, VDE_INTERRUPTED, awaitingGrant->request.socket, awaitingGrant->request.id);
     }
     unacknowledgedOnAir.reset();
-    shortQueue.clear();
+    shortQueue.erase(std::remove_if(shortQueue.begin(), shortQueue.end(), [notify](const ShortRequest& request) {
+        return !notify || request.socket >= 0;
+    }), shortQueue.end());
     awaitingAck.clear();
     awaitingGrant.reset();
     racAttempt.reset();
-    while (!transmitSessions.empty())
-        finishTransmitSession(transmitSessions.begin()->first, VDE_INTERRUPTED, notify);
+    for (auto it = transmitSessions.begin(); it != transmitSessions.end();) {
+        const auto current = it++;
+        if (!notify || current->second.socket >= 0)
+            finishTransmitSession(current->first, VDE_INTERRUPTED, notify);
+    }
     socketId = -1;
     if (notify) {
         scheduleShortAccess();
@@ -212,7 +218,7 @@ void VdeTerMac::processShortRac(int64_t slot)
         return;
     }
     const auto controller = std::get<0>(board->identity);
-    if (selected->destination != 0 && selected->destination != controller) {
+    if (!selected->transfer && selected->destination != 0 && selected->destination != controller) {
         indicate(VDE_SEND, VDE_INVALID_DATA, selected->socket, selected->id);
         shortQueue.erase(selected);
         racAttempt.reset();
@@ -280,7 +286,8 @@ void VdeTerMac::processShortRac(int64_t slot)
         racTxCount[VdeTerSlot::fromAbsoluteSlot(slot).frame]++;
     if (selected->resource || selected->acknowledged) {
         const auto end = slot + 1 + getRacInterval();
-        AckWait pending{std::move(*selected), slot + 1, end, clock.atSlot(end) + 2 * arrivalMargin};
+        const auto responder = selected->resource ? controller : selected->destination;
+        AckWait pending{std::move(*selected), responder, slot + 1, end, clock.atSlot(end) + 2 * arrivalMargin};
         if (pending.request.resource)
             awaitingGrant = std::move(pending);
         else
@@ -329,7 +336,10 @@ void VdeTerMac::processShortAccess()
     const auto expired = [now](const ShortRequest& request) { return request.expiry != SIMTIME_ZERO && request.expiry <= now; };
     for (auto it = shortQueue.begin(); it != shortQueue.end();) {
         if (expired(*it)) {
-            indicate(VDE_SEND, VDE_EXPIRED, it->socket, it->id);
+            if (it->originalSource != 0)
+                reportRelayOutcome(it->originalSource, it->destination, VDE_EXPIRED);
+            else
+                indicate(VDE_SEND, VDE_EXPIRED, it->socket, it->id);
             if (racAttempt && racAttempt->requestId == it->id)
                 racAttempt.reset();
             it = shortQueue.erase(it);

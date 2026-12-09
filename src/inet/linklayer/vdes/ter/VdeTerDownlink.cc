@@ -52,10 +52,9 @@ simtime_t VdeTerMac::downlinkAccessWake() const
         if (session.renewalSlot)
             wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), *session.renewalSlot))));
     }
-    if (std::any_of(shortQueue.begin(), shortQueue.end(), [this](const ShortRequest& request) {
-        return request.transfer && !transmitSessions.count(request.destination);
-    }))
-        wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), nextDownlinkSlot))));
+    for (const auto& request : shortQueue)
+        if (request.transfer && !transmitSessions.count(request.destination))
+            wake = std::min(wake, clock.atSlot(firstAsc(std::max({nextSlot(), nextDownlinkSlot, request.earliestSlot}))));
     return wake;
 }
 
@@ -104,7 +103,7 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
     const auto activation = frame + allocationDelay;
     for (auto it = shortQueue.begin(); it != shortQueue.end(); ++it) {
         const auto peer = it->destination;
-        if (!it->transfer || transmitSessions.count(peer))
+        if (!it->transfer || slot < it->earliestSlot || transmitSessions.count(peer))
             continue;
         const auto inbound = receiveSessions.find(peer);
         if (inbound != receiveSessions.end() && !inbound->second.delivered)
@@ -125,13 +124,15 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
         auto announcement = makeShared<VdeTerResourceRequest>();
         announcement->setSourceId(stationId);
         announcement->setDestinationId(peer);
-        announcement->setOriginalSourceId(stationId);
+        announcement->setOriginalSourceId(it->originalSource == 0 ? stationId : it->originalSource);
         announcement->setOriginalDestinationId(peer);
         const auto grant = makeDownlinkGrant(assignment, allocationDelay);
         if (sendFrames({announcement, grant}, downlinkMode, frequency, "VDE-TER Message 90 and 4")) {
             assignments.push_back(assignment);
             auto request = std::move(*it);
             shortQueue.erase(it);
+            if (request.originalSource != 0)
+                request.expiry = SIMTIME_ZERO;
             startTransmitSession(std::move(request), assignment);
         }
         return;
@@ -144,7 +145,8 @@ bool VdeTerMac::processDownlinkGrant(const VdeTerResourceRequest *announcement, 
     const auto peer = grant.getDestinationId();
     if (announcement != nullptr) {
         if (announcement->getSourceId() != source || announcement->getDestinationId() != peer ||
-            announcement->getOriginalSourceId() != source || announcement->getOriginalDestinationId() != peer)
+            announcement->getOriginalSourceId() == peer || announcement->getOriginalDestinationId() != peer ||
+            (peer == 0 && announcement->getOriginalSourceId() != source))
             return true;
     }
     else if (awaitingGrant && peer == stationId)

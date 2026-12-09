@@ -42,7 +42,7 @@ bool VdeTerMac::permitsAssignedData(int64_t slot) const
 void VdeTerMac::processResourceRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived)
 {
     if (getActiveBoard() == nullptr || request.getDestinationId() != stationId ||
-        (request.getOriginalDestinationId() != stationId && request.getOriginalDestinationId() != 0) ||
+        request.getOriginalDestinationId() == request.getSourceId() ||
         request.getOriginalSourceId() != request.getSourceId())
         return;
     const auto peer = request.getSourceId();
@@ -104,7 +104,7 @@ void VdeTerMac::processAllocation(const VdeTerResourceAllocation& grant, int64_t
     observeAssignment(assignment, frame);
     if (getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot).function != VdeTerSlotFunction::ASC ||
         grant.getDestinationId() != stationId || !awaitingGrant ||
-        (awaitingGrant->request.destination != 0 && grant.getSourceId() != awaitingGrant->request.destination) ||
+        grant.getSourceId() != awaitingGrant->responder ||
         slot < awaitingGrant->first || slot >= awaitingGrant->end || simTime() > awaitingGrant->deadline ||
         (awaitingGrant->request.expiry != SIMTIME_ZERO && awaitingGrant->request.expiry < simTime()))
         return;

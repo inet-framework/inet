@@ -142,11 +142,11 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
     while (session.fragments.count(session.firstMissing))
         session.firstMissing++;
     holdUsedAssignment(assignment, frame);
-    tryDeliverSegment(session, capacity);
+    tryDeliverSegment(session, capacity, reply);
     scheduleDataSession();
 }
 
-void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity)
+void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity, int64_t replySlot)
 {
     if (session.delivered || !session.header)
         return;
@@ -169,7 +169,9 @@ void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity)
             indication->setPayload(written++, fragment[i]);
     }
     session.delivered = true;
-    if (socketId >= 0 && gate("appOut")->isConnected()) {
+    if (role == Role::SHORE && !session.broadcast && session.originalDestination != stationId)
+        queueRelay(*indication, replySlot);
+    else if (socketId >= 0 && gate("appOut")->isConnected()) {
         auto packet = new Packet("VDE-TER unsigned segment", indication);
         packet->addTag<SocketInd>()->setSocketId(socketId);
         packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);

@@ -36,6 +36,7 @@ namespace inet::vdes::ter {
 class VdeTerResourceRequest;
 class VdeTerResourceAllocation;
 class VdeTerDataFragment;
+class VdeTerSegmentData;
 
 class INET_API VdeTerMac : public OperationalBase, public cListener
 {
@@ -75,6 +76,9 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         bool transfer = false;
         unsigned accessRetries = 0;
         unsigned dataRetries = 0;
+        uint32_t originalSource = 0;
+        std::optional<uint16_t> segmentSequence;
+        int64_t earliestSlot = 0;
     };
 
     struct RacAttempt
@@ -97,6 +101,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     struct AckWait
     {
         ShortRequest request;
+        uint32_t responder;
         int64_t first;
         int64_t end;
         simtime_t deadline;
@@ -229,7 +234,9 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void holdUsedAssignment(const VdeTerAssignment& assignment, int64_t frame);
     void startReceiveSession(uint32_t peer, uint32_t originalSource, uint32_t originalDestination, int64_t frame);
     void processFragment(const VdeTerDataFragment& fragment, int64_t slot);
-    void tryDeliverSegment(VdeTerReceiveSession& session, int capacity);
+    void tryDeliverSegment(VdeTerReceiveSession& session, int capacity, int64_t replySlot);
+    void queueRelay(const VdeTerSegmentData& segment, int64_t replySlot);
+    void reportRelayOutcome(uint32_t source, uint32_t destination, VdeServiceResult result);
     void sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& session, int64_t frame, VdeTerReceiveSession::Frame& received);
     void processDataSession();
     void scheduleDataSession();

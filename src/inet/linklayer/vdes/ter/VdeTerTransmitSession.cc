@@ -35,11 +35,12 @@ void VdeTerMac::startTransmitSession(ShortRequest&& request, const VdeTerAssignm
     if ((role == Role::SHIP && !transmitSessions.empty()) || transmitSessions.count(peer))
         throw cRuntimeError("A VDE-TER data association is already active");
     const auto capacity = getFragmentCapacity(assignment.linkId);
-    auto segment = VdeTerUnsignedSegment::encode(nextSegmentSequence, request.payload);
-    nextSegmentSequence = (nextSegmentSequence + 1) % VdeTerUnsignedSegment::SEQUENCE_SPACE;
+    auto segment = VdeTerUnsignedSegment::encode(request.segmentSequence.value_or(nextSegmentSequence), request.payload);
+    if (!request.segmentSequence)
+        nextSegmentSequence = (nextSegmentSequence + 1) % VdeTerUnsignedSegment::SEQUENCE_SPACE;
     const auto count = (segment.size() + capacity - 1) / capacity;
     transmitSessions.emplace(peer, VdeTerTransmitSession{request.id, request.socket, request.expiry,
-        assignment, std::move(segment), std::vector<VdeTerTransmitSession::Fragment>(count), {}, {}, {}, {}});
+        assignment, std::move(segment), std::vector<VdeTerTransmitSession::Fragment>(count), {}, {}, {}, {}, request.originalSource});
     scheduleDataSession();
 }
 
@@ -48,8 +49,12 @@ void VdeTerMac::finishTransmitSession(uint32_t peer, VdeServiceResult result, bo
     const auto item = transmitSessions.find(peer);
     if (item == transmitSessions.end())
         return;
-    if (notify)
-        indicate(VDE_SEND, result, item->second.socket, item->second.requestId);
+    if (notify) {
+        if (item->second.originalSource != 0)
+            reportRelayOutcome(item->second.originalSource, peer, result);
+        else
+            indicate(VDE_SEND, result, item->second.socket, item->second.requestId);
+    }
     if (!item->second.grant.downlink)
         uplink.reset();
     transmitSessions.erase(item);

@@ -50,6 +50,7 @@ struct VdeTerTransmitSession
     std::optional<int64_t> missedSince;
     std::optional<int64_t> missingRenewal;
     std::optional<int64_t> renewalSlot;
+    uint32_t originalSource = 0;
 
     uint32_t peer() const { return grant.downlink ? grant.vessel : grant.controller; }
 };
