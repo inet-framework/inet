@@ -1,11 +1,14 @@
 %description:
 Check positive multiple-protection TXOP reservations for independently timed
-Basic Block Ack replies, mixed ACK policies, and queued A-MSDUs.
+Basic Block Ack replies after an RTS/CTS opening, mixed ACK policies, and queued A-MSDUs.
 Recheck the BAR's encoded endpoint after an early Normal ACK.
+Check opening DATA's encoded endpoint and RTS/CTS coverage of a fallback ACK.
 
-%extraargs: -r 0..7
+%extraargs: -r 0..11
 
 %file: MultipleProtectionSuccessor.cc
+#include <algorithm>
+
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
@@ -155,7 +158,7 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             receiver->prepareRecipient(senderAddress);
         }
         sender->enqueueData(firstPeer, 66);
-        if (scenario == 2 || scenario >= 5)
+        if (scenario == 2 || (scenario >= 5 && scenario <= 7) || scenario == 11)
             sender->enqueueData(firstPeer, 200);
         if (aggregationScenario) {
             sender->enqueueData(secondPeer, 66);
@@ -163,22 +166,68 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
         }
         wait(SimTime(5, SIMTIME_MS));
         auto sifs = SimTime(16, SIMTIME_US);
+        auto propagation = SimTime(scenario == 6 ? 2000 : scenario >= 5 && scenario != 10 ? 1875 : 0, SIMTIME_NS);
+        if (scenario >= 8) {
+            ASSERT(!sent.empty() && !replies.empty());
+            simtime_t limit = par("txopLimit");
+            auto deadline = sent.front().start + limit;
+            auto firstData = std::find_if(sent.begin(), sent.end(), [](const auto& frame) { return frame.type == ST_DATA_WITH_QOS; });
+            ASSERT(firstData != sent.end() && !firstData->retry);
+            ASSERT(firstData->reservationEnd <= deadline);
+            if (scenario == 8) {
+                // The RTS reservation cannot leave room for Duration/ID rounding after the early CTS.
+                ASSERT(firstData == sent.begin() && firstData->ackPolicy == NORMAL_ACK && replies[0].type == ST_ACK);
+            }
+            else {
+                ASSERT(sent[0].type == ST_RTS && replies[0].type == ST_CTS && firstData == sent.begin() + 1);
+                ASSERT(replies[0].start == sent[0].end + propagation + sifs);
+                ASSERT(firstData->start == replies[0].end + propagation + sifs);
+                ASSERT(sent[0].reservationEnd <= deadline);
+                if (scenario == 9 || scenario == 11) {
+                    ASSERT(firstData->ackPolicy == BLOCK_ACK);
+                    ASSERT(sent[0].reservationEnd < deadline);
+                    ASSERT(firstData->reservationEnd >= sent[0].reservationEnd);
+                    ASSERT(sender->receivedBitmaps == 1);
+                }
+                else {
+                    ASSERT(firstData->ackPolicy == NORMAL_ACK && replies.size() >= 2 && replies[1].type == ST_ACK);
+                    ASSERT(replies[1].start == firstData->end + sifs);
+                    ASSERT(sent[0].reservationEnd >= replies[1].end && replies[0].reservationEnd >= replies[1].end);
+                }
+            }
+            ASSERT(receiver->delivered == (scenario == 11 ? 2 : 1));
+            std::cout << "Multiple protection successor scenario " << scenario << " passed." << std::endl;
+            return;
+        }
         ASSERT(sent.size() >= 2 && !replies.empty());
-        ASSERT(sent[0].type == ST_DATA_WITH_QOS && !sent[0].retry);
+        const auto& openingData = sent[aggregationScenario ? 0 : 1];
+        ASSERT(openingData.type == ST_DATA_WITH_QOS && !openingData.retry);
+        if (!aggregationScenario) {
+            ASSERT(sent[0].type == ST_RTS && replies[0].type == ST_CTS);
+            ASSERT(replies[0].start == sent[0].end + propagation + sifs);
+            ASSERT(openingData.start == replies[0].end + propagation + sifs);
+        }
         if (scenario <= 1) {
-            ASSERT(sent[0].ackPolicy == BLOCK_ACK && sent[1].type == ST_BLOCKACK_REQ);
-            ASSERT(sent[1].bitrate == bps(24000000));
-            ASSERT(replies[0].type == ST_BLOCKACK && replies[0].bitrate == bps(scenario == 0 ? 6000000 : 24000000));
-            ASSERT(sent[1].start == sent[0].end + sifs && replies[0].start == sent[1].end + sifs);
-            ASSERT(sent[0].reservationEnd >= replies[0].end && sent[1].reservationEnd >= replies[0].end);
+            ASSERT(sent.size() >= 3 && replies.size() >= 2);
+            const auto& bar = sent[2];
+            const auto& blockAck = replies[1];
+            ASSERT(openingData.ackPolicy == BLOCK_ACK && bar.type == ST_BLOCKACK_REQ);
+            ASSERT(bar.bitrate == bps(24000000));
+            ASSERT(blockAck.type == ST_BLOCKACK && blockAck.bitrate == bps(scenario == 0 ? 6000000 : 24000000));
+            ASSERT(bar.start == openingData.end + sifs && blockAck.start == bar.end + sifs);
+            ASSERT(openingData.reservationEnd >= blockAck.end && bar.reservationEnd >= blockAck.end);
             ASSERT(receiver->delivered == 1);
         }
         else if (scenario == 2) {
-            ASSERT(sent.size() >= 3 && replies.size() >= 2);
-            ASSERT(sent[0].ackPolicy == BLOCK_ACK && sent[1].type == ST_DATA_WITH_QOS && sent[1].ackPolicy == NORMAL_ACK);
-            ASSERT(sent[1].start == sent[0].end + sifs && replies[0].type == ST_ACK);
-            ASSERT(sent[2].type == ST_BLOCKACK_REQ && sent[2].start == replies[0].end + sifs);
-            ASSERT(replies[1].type == ST_BLOCKACK && sent[1].reservationEnd >= replies[1].end);
+            ASSERT(sent.size() >= 4 && replies.size() >= 3);
+            const auto& normalAckData = sent[2];
+            const auto& bar = sent[3];
+            const auto& ack = replies[1];
+            const auto& blockAck = replies[2];
+            ASSERT(openingData.ackPolicy == BLOCK_ACK && normalAckData.type == ST_DATA_WITH_QOS && normalAckData.ackPolicy == NORMAL_ACK);
+            ASSERT(normalAckData.start == openingData.end + sifs && ack.type == ST_ACK);
+            ASSERT(bar.type == ST_BLOCKACK_REQ && bar.start == ack.end + sifs);
+            ASSERT(blockAck.type == ST_BLOCKACK && normalAckData.reservationEnd >= blockAck.end);
             ASSERT(receiver->delivered == 2);
         }
         else if (aggregationScenario) {
@@ -192,23 +241,25 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(receiver->delivered == 1 && other->delivered == 2);
         }
         else {
-            ASSERT(sent.size() >= 3 && replies.size() >= 2 && sender->barGrantStarts.size() == 1);
-            ASSERT(sent[0].ackPolicy == BLOCK_ACK && sent[1].type == ST_DATA_WITH_QOS && sent[1].ackPolicy == NORMAL_ACK);
-            ASSERT(sent[1].start == sent[0].end + sifs);
-            ASSERT(replies[0].type == ST_ACK && replies[0].bitrate == bps(24000000));
-            ASSERT(sent[2].type == ST_BLOCKACK_REQ && replies[1].type == ST_BLOCKACK);
+            ASSERT(sent.size() >= 4 && replies.size() >= 3 && sender->barGrantStarts.size() == 1);
+            const auto& normalAckData = sent[2];
+            const auto& bar = sent[3];
+            const auto& ack = replies[1];
+            ASSERT(openingData.ackPolicy == BLOCK_ACK && normalAckData.type == ST_DATA_WITH_QOS && normalAckData.ackPolicy == NORMAL_ACK);
+            ASSERT(normalAckData.start == openingData.end + sifs);
+            ASSERT(ack.type == ST_ACK && ack.bitrate == bps(24000000));
+            ASSERT(bar.type == ST_BLOCKACK_REQ && replies[2].type == ST_BLOCKACK);
             auto grantStart = sent[0].start;
             auto barGrantStart = sender->barGrantStarts.front();
-            auto limit = SimTime(scenario == 7 ? 877 : 876, SIMTIME_US);
-            ASSERT(sent[1].reservationEnd == grantStart + SimTime(876, SIMTIME_US));
-            ASSERT(sent[2].reservationEnd <= barGrantStart + limit);
+            simtime_t limit = par("txopLimit");
+            ASSERT(normalAckData.reservationEnd == openingData.start + SimTime(876, SIMTIME_US));
+            ASSERT(bar.reservationEnd <= barGrantStart + limit);
             if (scenario == 5) {
-                ASSERT(barGrantStart >= grantStart + limit && sent[2].start == barGrantStart);
+                ASSERT(barGrantStart >= grantStart + limit && bar.start == barGrantStart);
             }
             else {
-                auto propagation = SimTime(scenario == 6 ? 2000 : 1875, SIMTIME_NS);
-                ASSERT(barGrantStart == grantStart && sent[2].start == replies[0].end + propagation + sifs);
-                ASSERT(sent[2].reservationEnd >= sent[1].reservationEnd);
+                ASSERT(barGrantStart == grantStart && bar.start == ack.end + propagation + sifs);
+                ASSERT(bar.reservationEnd >= normalAckData.reservationEnd);
             }
             ASSERT(receiver->delivered == 2 && sender->receivedBitmaps == 1);
         }
@@ -233,6 +284,7 @@ module SuccessorHcf extends Hcf {
 }
 simple MultipleProtectionSuccessorTest {
     int scenario;
+    double txopLimit @unit(s);
     @class(::inet::ieee80211::MultipleProtectionSuccessorTest);
 }
 network MultipleProtectionSuccessorNetwork {
@@ -253,9 +305,11 @@ seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
-*.test.scenario = ${scenario=0..7}
+*.test.scenario = ${scenario=0..11}
+# Include 128 us for RTS, CTS, and two SIFS, plus up to 4 us round-trip propagation in the tight TXOPs.
+*.test.txopLimit = ${txopLimit=5ms,5ms,5ms,5ms,5ms,1008us,1008us,1009us,260us,261us,352us,692us ! scenario}
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = ${scenario} == 6 ? 2us : ${scenario} >= 5 ? 1.875us : 0s
+*.radioMedium.propagation.propagationTime = ${scenario} == 6 ? 2us : ${scenario} >= 5 && ${scenario} != 10 ? 1.875us : 0s
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "a"
@@ -265,21 +319,24 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.typename = "SuccessorHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} <= 2 || ${scenario} >= 5
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
-**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ${agg="","","","BasicMsduAggregationPolicy","","","","" ! scenario}
+**.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ${agg="","","","BasicMsduAggregationPolicy","","","","","","","","" ! scenario}
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 100
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = ${scenario} == 2 || ${scenario} >= 5 ? 5 : 1
 **.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 150B
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
-**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = ${scenario} <= 1 ? 24Mbps : 6Mbps
-*.receiver.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} >= 5 ? 24Mbps : 6Mbps
+**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = ${scenario} <= 1 || ${scenario} == 8 || ${scenario} == 9 ? 24Mbps : 6Mbps
+*.receiver.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} >= 8 ? 6Mbps : -1bps
+*.receiver.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} >= 5 && ${scenario} <= 7 ? 24Mbps : 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
 *.receiver.wlan[0].mac.hcf.rateSelection.responseBlockAckFrameBitrate = ${scenario} == 0 ? 6Mbps : -1bps
-**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 1000B
+**.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 10 ? 90B : 1000B
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
-*.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 7 ? 877us : ${scenario} >= 5 ? 876us : 5ms
+*.sender.wlan[0].mac.hcf.multipleProtectionResponseAirtimeBound = ${scenario} == 10 ? 120us : 0s
+*.sender.wlan[0].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${scenario} == 6 || ${scenario} == 8 || ${scenario} == 9 || ${scenario} == 11 ? 4us : ${scenario} >= 5 && ${scenario} <= 7 ? 3.75us : 0s
+*.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${txopLimit}
 *.sender.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
 *.sender.wlan[0].address = "02:00:00:00:00:01"
 *.receiver.wlan[0].address = "02:00:00:00:00:02"
@@ -300,4 +357,4 @@ record-scalar-results = false
 **.wlan[*].radio.receiver.snirThreshold = 4dB
 
 %contains: stdout
-Multiple protection successor scenario 7 passed.
+Multiple protection successor scenario 11 passed.
