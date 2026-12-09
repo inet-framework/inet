@@ -337,12 +337,13 @@ const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<con
 const IIeee80211Mode *QosRateSelection::computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure)
 {
     ASSERT(!isControlResponseFrame(header, txopProcedure));
-    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: bandwidth-signaling RTS uses a non-HT PPDU and a BSS basic rate.
-    if (header->getType() == ST_RTS && mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue() &&
-            mib->findPeerVhtState(header->getReceiverAddress())) {
+    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: use a primary non-HT RTS for bonded operation.
+    if (header->getType() == ST_RTS && mib &&
+            ((mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue()) ||
+             modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)"))) {
         auto mode = computePrimaryOfdmFrameMode(controlFrameMode);
         if (controlFrameMode && mode != controlFrameMode)
-            throw cRuntimeError("controlFrameBitrate is not a legal non-HT RTS rate for the VHT BSS");
+            throw cRuntimeError("controlFrameBitrate is not a legal primary non-HT RTS rate for the BSS");
         return mode;
     }
     if (controlFrameMode)

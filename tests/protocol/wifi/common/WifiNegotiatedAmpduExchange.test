@@ -2,8 +2,9 @@
 Check negotiated VHT20/VHT80 aggregates and fallback HT20/HT40 aggregates.
 Repeat with damage to the second MPDU and with failure of the first aggregate's SIG field.
 On the VHT links, also damage only the second delimiter and check recovery of the third MPDU.
+Check primary non-HT RTS protection on an HT40 downlink with the default control rate.
 
-%extraargs: -r 0..22
+%extraargs: -r 0..23
 %postrun-command: python3 check-runs.py
 
 %file: WifiNegotiatedAmpduExchange.cc
@@ -298,6 +299,17 @@ Define_ProtocolTest(wifi_negotiated_ampdu_exchange)
                     return readMacAggregate(c.event).size() >= 2 && c.event.time < pulseEnd;
                 }).describe("uplink aggregate received on primary 20 MHz during the pulse").within(1.1));
     }
+    if (root->getModuleByPath("ap.wlan[0].mac.hcf.rtsPolicy")->par("rtsThreshold").intValue() == 2346) {
+        sequence.once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                .filterEvent([station](const MatchContext& c) {
+                    auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(c.event.packet->peekAtFront<Chunk>());
+                    return rts && rts->getReceiverAddress() == station->address;
+                }).assertEvent([](const MatchContext& c) {
+                    auto mode = c.event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                    return mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+                        mode->getDataMode()->getBandwidth() == MHz(20);
+                }).describe("primary non-HT RTS to the HT40 station").within(1.2));
+    }
     sequence.once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([readMacAggregate](const MatchContext& c) {
                       return readMacAggregate(c.event).size() >= 2;
@@ -503,7 +515,7 @@ network VhtAggregateNetwork extends WifiInfraNetwork
 %inifile: test.ini
 [General]
 network = VhtAggregateNetwork
-constraint = ($fault != 3 || ($jam == 0 && $link < 2)) && ($probeApp == "UdpSink") == ($jam == 6) && ($jam == 0 || ($jam == 6 && $fault == 1 && $link >= 2) || ($jam == 7 && $fault == 1 && $link == 1) || ($jam == 8 && $fault == 2 && $link == 3) || ($fault == 0 && ((($jam == 1 || $jam == 2 || $jam == 4) && $link == 1) || ($jam == 3 && $link == 3) || ($jam == 5 && $link == 0))))
+constraint = (!$protectHt || ($link == 3 && $jam == 0 && $fault == 0)) && ($fault != 3 || ($jam == 0 && $link < 2)) && ($probeApp == "UdpSink") == ($jam == 6) && ($jam == 0 || ($jam == 6 && $fault == 1 && $link >= 2) || ($jam == 7 && $fault == 1 && $link == 1) || ($jam == 8 && $fault == 2 && $link == 3) || ($fault == 0 && ((($jam == 1 || $jam == 2 || $jam == 4) && $link == 1) || ($jam == 3 && $link == 3) || ($jam == 5 && $link == 0))))
 *.pulse.scenario = ${jam=0..8} >= 7 ? 0 : ${jam} == 0 && ${link} == 1 && ${fault} == 2 ? 7 : ${jam}
 *.tester.testName = "wifi_negotiated_ampdu_exchange"
 *.ap.wlan[*].mac.typename = "RecoveryProbeMac"
@@ -548,6 +560,7 @@ constraint = ($fault != 3 || ($jam == 0 && $link < 2)) && ($probeApp == "UdpSink
 **.wlan[*].mac.fcsMode = "computed"
 **.checksumMode = "computed"
 **.txopProcedure.txopLimit = 0s
+*.ap.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${protectHt=false,true} ? 2346B : 10000B
 **.rtsPolicy.rtsThreshold = 10000B
 *.sta2.wlan[*].radio.receiver.errorModel.typename = "NegotiatedAmpduErrorModel"
 *.sta2.wlan[*].radio.receiver.errorModel.fault = ${fault=0,1,2,3}
@@ -587,4 +600,4 @@ PROTOCOLTEST wifi_negotiated_ampdu_exchange: PASS
 from pathlib import Path
 
 text = Path("test.out").read_text()
-assert text.count("PROTOCOLTEST wifi_negotiated_ampdu_exchange: PASS") == 23, text
+assert text.count("PROTOCOLTEST wifi_negotiated_ampdu_exchange: PASS") == 24, text
