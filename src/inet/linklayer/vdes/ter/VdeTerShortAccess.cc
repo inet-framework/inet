@@ -58,10 +58,10 @@ void VdeTerMac::applicationRequest(VdeServiceRequest *message)
     const auto expiry = message->getExpiry();
     const auto duplicate = (unacknowledgedOnAir && unacknowledgedOnAir->id == id) ||
         (awaitingGrant && awaitingGrant->request.id == id) ||
-        (transmitSession && transmitSession->requestId == id) ||
+        std::any_of(transmitSessions.begin(), transmitSessions.end(), [id](const auto& entry) { return entry.second.requestId == id; }) ||
         std::any_of(shortQueue.begin(), shortQueue.end(), [id](const ShortRequest& request) { return request.id == id; }) ||
         std::any_of(awaitingAck.begin(), awaitingAck.end(), [id](const auto& entry) { return entry.second.request.id == id; });
-    if (role != Role::SHIP || duplicate || destination == stationId ||
+    if ((role != Role::SHIP && !(role == Role::SHORE && transfer)) || duplicate || destination == stationId ||
         ((acknowledged || resource) ? destination == 0 : mode != VDE_SHORT_UNACKNOWLEDGED) ||
         (mode == VDE_ALLOCATE_UPLINK && message->getPayloadArraySize() != 0) || expiry < SIMTIME_ZERO) {
         indicate(VDE_SEND, VDE_INVALID_DATA, socket, id);
@@ -117,7 +117,8 @@ void VdeTerMac::closeService(bool notify)
     awaitingAck.clear();
     awaitingGrant.reset();
     racAttempt.reset();
-    finishTransmitSession(VDE_INTERRUPTED, notify);
+    while (!transmitSessions.empty())
+        finishTransmitSession(transmitSessions.begin()->first, VDE_INTERRUPTED, notify);
     socketId = -1;
     if (notify) {
         scheduleShortAccess();
@@ -187,7 +188,7 @@ void VdeTerMac::completeRacAttempt(ShortRequest& request, int64_t next)
 bool VdeTerMac::canSearch(const ShortRequest& request) const
 {
     if (request.resource)
-        return !awaitingGrant && !transmitSession &&
+        return !awaitingGrant && transmitSessions.empty() && !hasActiveDownlink() &&
             (!uplink || uplink->expiry <= VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame);
     return !request.acknowledged || awaitingAck.count(request.destination) == 0;
 }
@@ -368,6 +369,7 @@ void VdeTerMac::processShortAccess()
     else if (role == Role::SHORE && getActiveBoard() != nullptr && clock.atSlot(slot) == now) {
         processAckReply(slot);
         processResourceReply(slot);
+        processDownlinkAccess(slot);
     }
     else if (role == Role::SHORE && getActiveBoard() == nullptr) {
         ackReplies.clear();
@@ -378,7 +380,7 @@ void VdeTerMac::processShortAccess()
 
 void VdeTerMac::scheduleShortAccess()
 {
-    auto next = SimTime::getMaxTime();
+    auto next = downlinkAccessWake();
     for (const auto& request : shortQueue)
         if (request.expiry != SIMTIME_ZERO)
             next = std::min(next, request.expiry);
@@ -447,8 +449,10 @@ void VdeTerMac::processServiceFrame(const Ptr<const VdeTerMessage>& message, con
             processAck(*ack, slot);
         else if (const auto control = dynamicPtrCast<const VdeTerMacControl>(message))
             processOverride(*control);
-        else if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message))
-            processAllocation(*grant, slot);
+        else if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
+            if (!processDownlinkGrant(nullptr, *grant, slot))
+                processAllocation(*grant, slot);
+        }
     }
 }
 
@@ -530,9 +534,9 @@ bool VdeTerMac::protectsReply(simtime_t start, simtime_t end) const
     const auto duration = physicallayer::getVdesPhyMode(shortLinkId).getDuration() + arrivalMargin;
     const auto lower = clock.slotAt(start - duration);
     const auto upper = clock.slotAt(end - SimTime::fromRaw(1));
-    if (transmitSession) {
-        for (const auto& item : transmitSession->frames) {
-            const auto reply = VdeTerSlot::toAbsoluteSlot(item.first, transmitSession->grant.tdmaChannel, 14);
+    for (const auto& session : transmitSessions) {
+        for (const auto& item : session.second.frames) {
+            const auto reply = VdeTerSlot::toAbsoluteSlot(item.first, session.second.grant.tdmaChannel, 14);
             if (!item.second.checked && reply >= lower && reply <= upper && clock.atSlot(reply) + duration > start)
                 return true;
         }

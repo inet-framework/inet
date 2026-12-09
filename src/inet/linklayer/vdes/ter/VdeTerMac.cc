@@ -153,6 +153,7 @@ void VdeTerMac::handleCrashOperation(LifecycleOperation *)
 void VdeTerMac::start()
 {
     nextSearchSlot = nextSlot();
+    nextDownlinkSlot = nextSearchSlot;
     if (role != Role::SHORE)
         return;
     configureShore();
@@ -256,16 +257,22 @@ void VdeTerMac::receiveFrame(Packet *packet)
         const auto timing = packet->getTag<SignalTimeInd>();
         const auto slot = clock.slotAt(timing->getStartTime());
         const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
-        if (role == Role::SHIP && opportunity.function == VdeTerSlotFunction::DSCH) {
+        if (opportunity.function == VdeTerSlotFunction::DSCH) {
             const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(first);
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
-            if (grant)
+            if (grant && role == Role::SHIP)
                 processAllocation(*grant, slot);
             processSessionResponse(ack.get(), grant.get(), slot);
         }
-        else if (role == Role::SHORE && opportunity.function == VdeTerSlotFunction::DC) {
+        else if (opportunity.function == VdeTerSlotFunction::DC) {
             if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(first))
                 processFragment(*fragment, slot);
+        }
+        else if (role == Role::SHIP && opportunity.function == VdeTerSlotFunction::ASC && messages.size() == 2) {
+            const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(first);
+            const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
+            if (announcement && grant)
+                processDownlinkGrant(announcement.get(), *grant, slot);
         }
         else if (messages.size() == 1)
             processServiceFrame(first, *packet);

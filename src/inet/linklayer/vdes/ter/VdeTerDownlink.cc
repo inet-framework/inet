@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include "inet/linklayer/vdes/ter/VdeTerMac.h"
+
+#include <algorithm>
+
+#include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
+
+namespace inet::vdes::ter {
+
+namespace {
+
+constexpr int holdFrames = 3;
+constexpr uint8_t downlinkMode = 17;
+
+int64_t firstAsc(int64_t slot)
+{
+    auto candidate = slot;
+    while (getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function != VdeTerSlotFunction::ASC)
+        candidate++;
+    return candidate;
+}
+
+Ptr<VdeTerResourceAllocation> makeDownlinkGrant(const VdeTerAssignment& assignment, unsigned delay)
+{
+    auto grant = makeShared<VdeTerResourceAllocation>();
+    grant->setSourceId(assignment.controller);
+    grant->setDestinationId(assignment.vessel);
+    grant->setTransmitChannel(assignment.transmitChannel);
+    grant->setReceiveChannel(assignment.receiveChannel);
+    grant->setLinkId(assignment.linkId);
+    grant->setFrameDelay(delay);
+    return grant;
+}
+
+} // namespace
+
+bool VdeTerMac::hasActiveDownlink() const
+{
+    return role == Role::SHIP && std::any_of(receiveSessions.begin(), receiveSessions.end(), [](const auto& entry) {
+        return !entry.second.delivered;
+    });
+}
+
+simtime_t VdeTerMac::downlinkAccessWake() const
+{
+    if (role != Role::SHORE || getActiveBoard() == nullptr)
+        return SimTime::getMaxTime();
+    auto wake = SimTime::getMaxTime();
+    for (const auto& entry : transmitSessions) {
+        const auto& session = entry.second;
+        if (session.renewalSlot)
+            wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), *session.renewalSlot))));
+    }
+    if (std::any_of(shortQueue.begin(), shortQueue.end(), [this](const ShortRequest& request) {
+        return request.transfer && !transmitSessions.count(request.destination);
+    }))
+        wake = std::min(wake, clock.atSlot(firstAsc(std::max(nextSlot(), nextDownlinkSlot))));
+    return wake;
+}
+
+void VdeTerMac::processDownlinkAccess(int64_t slot)
+{
+    const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+    if (opportunity.function != VdeTerSlotFunction::ASC)
+        return;
+    const auto frame = opportunity.slot.frame;
+    assignments.erase(std::remove_if(assignments.begin(), assignments.end(), [frame](const VdeTerAssignment& entry) {
+        return entry.expiry <= frame;
+    }), assignments.end());
+    const auto frequency = getVdeTerDataFrequency(VdeTerLeg::LOWER);
+
+    for (auto& entry : transmitSessions) {
+        auto& session = entry.second;
+        if (!session.renewalSlot || slot < *session.renewalSlot)
+            continue;
+        session.renewalSlot = slot + 1;
+        if ((session.missedSince && frame + 1 >= *session.missedSince + holdFrames) ||
+            (session.missingRenewal && frame + 1 >= *session.missingRenewal + holdFrames)) {
+            session.renewalSlot.reset();
+            continue;
+        }
+        const auto& current = session.grant;
+        if (std::any_of(assignments.begin(), assignments.end(), [&current, frame](const VdeTerAssignment& item) {
+            return item.tdmaChannel == current.tdmaChannel && (!item.downlink || item.vessel != current.vessel) &&
+                item.overlaps(frame + 1, frame + 1 + holdFrames);
+        }))
+            continue;
+        const auto grant = makeDownlinkGrant(current, 1);
+        if (sendFrame(grant, current.linkId, frequency, "VDE-TER downlink renewal")) {
+            session.grant.activation = frame + 1;
+            session.grant.expiry = frame + 1 + holdFrames;
+            assignments.push_back(session.grant);
+            session.renewalSlot.reset();
+            session.missingRenewal.reset();
+            scheduleDataSession();
+            return;
+        }
+    }
+
+    if (slot < nextDownlinkSlot)
+        return;
+    nextDownlinkSlot = slot + 1;
+    const auto activation = frame + allocationDelay;
+    for (auto it = shortQueue.begin(); it != shortQueue.end(); ++it) {
+        const auto peer = it->destination;
+        if (!it->transfer || transmitSessions.count(peer))
+            continue;
+        const auto inbound = receiveSessions.find(peer);
+        if (inbound != receiveSessions.end() && !inbound->second.delivered)
+            continue;
+        int lane = 1;
+        for (; lane <= uplinkLanes; lane++) {
+            if (std::none_of(assignments.begin(), assignments.end(), [lane, activation](const VdeTerAssignment& item) {
+                return item.tdmaChannel == lane && item.overlaps(activation, activation + holdFrames);
+            }))
+                break;
+        }
+        if (lane > uplinkLanes)
+            return;
+        const auto dc = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
+        const auto dsch = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
+        const VdeTerAssignment assignment{stationId, peer, static_cast<uint8_t>(dc.logicalChannel),
+            static_cast<uint8_t>(dsch.logicalChannel), downlinkMode, lane, activation, activation + holdFrames, true};
+        auto announcement = makeShared<VdeTerResourceRequest>();
+        announcement->setSourceId(stationId);
+        announcement->setDestinationId(peer);
+        announcement->setOriginalSourceId(stationId);
+        announcement->setOriginalDestinationId(peer);
+        const auto grant = makeDownlinkGrant(assignment, allocationDelay);
+        if (sendFrames({announcement, grant}, downlinkMode, frequency, "VDE-TER Message 90 and 4")) {
+            assignments.push_back(assignment);
+            auto request = std::move(*it);
+            shortQueue.erase(it);
+            startTransmitSession(std::move(request), assignment);
+        }
+        return;
+    }
+}
+
+bool VdeTerMac::processDownlinkGrant(const VdeTerResourceRequest *announcement, const VdeTerResourceAllocation& grant, int64_t slot)
+{
+    const auto source = grant.getSourceId();
+    const auto peer = grant.getDestinationId();
+    if (announcement != nullptr) {
+        if (announcement->getSourceId() != source || announcement->getDestinationId() != peer ||
+            announcement->getOriginalSourceId() != source || announcement->getOriginalDestinationId() != peer)
+            return true;
+    }
+    else if (awaitingGrant && peer == stationId)
+        return false;
+
+    const auto decoded = decodeAssignment(grant, slot, true);
+    if (!decoded)
+        return announcement != nullptr;
+    const auto& assignment = *decoded;
+    if (announcement == nullptr && std::none_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& known) {
+        return known.downlink && known.controller == source && known.vessel == peer && known.tdmaChannel == assignment.tdmaChannel &&
+            known.expiry > VdeTerSlot::fromAbsoluteSlot(slot).frame;
+    }))
+        return false;
+    observeAssignment(assignment, VdeTerSlot::fromAbsoluteSlot(slot).frame);
+    if (peer != stationId || !transmitSessions.empty() || awaitingGrant)
+        return true;
+    if (announcement != nullptr) {
+        if (hasActiveDownlink())
+            return true;
+        startReceiveSession(source, announcement->getOriginalSourceId(), announcement->getOriginalDestinationId(), assignment.activation);
+        auto& session = receiveSessions.at(source);
+        session.downlink = assignment;
+        session.downlinkFrames.insert(assignment.activation);
+    }
+    else {
+        const auto existing = receiveSessions.find(source);
+        if (existing == receiveSessions.end())
+            return true;
+        auto& session = existing->second;
+        if (!session.downlink || session.downlink->tdmaChannel != assignment.tdmaChannel ||
+            session.downlink->linkId != assignment.linkId)
+            return true;
+        session.downlink = assignment;
+        session.downlinkFrames.insert(assignment.activation);
+        session.latestFrame = std::max(session.latestFrame, assignment.activation);
+        scheduleDataSession();
+    }
+    return true;
+}
+
+} // namespace inet::vdes::ter

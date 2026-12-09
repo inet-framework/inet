@@ -17,6 +17,7 @@ struct VdeTerAssignment
     int tdmaChannel;
     int64_t activation;
     int64_t expiry;
+    bool downlink = false;
 
     bool isActive(int64_t frame) const { return activation <= frame && frame < expiry; }
     bool overlaps(int64_t first, int64_t end) const { return activation < end && first < expiry; }

@@ -27,7 +27,8 @@ bool supports(uint8_t linkId, uint8_t type)
 bool validOrder(const std::vector<Ptr<const VdeTerMessage>>& messages)
 {
     return messages.size() == 1 || (messages.size() == 2 &&
-        messages[0]->getMessageType() == 13 && messages[1]->getMessageType() == 4);
+        (messages[0]->getMessageType() == 13 || messages[0]->getMessageType() == 90) &&
+        messages[1]->getMessageType() == 4);
 }
 
 Ptr<const VdeTerMessage> decodeMessage(MemoryInputStream& stream, uint8_t messageType)

@@ -6,6 +6,7 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "inet/linklayer/vdes/ter/VdeTerAssignment.h"
@@ -48,6 +49,9 @@ struct VdeTerTransmitSession
     std::map<int64_t, Frame> frames;
     std::optional<int64_t> missedSince;
     std::optional<int64_t> missingRenewal;
+    std::optional<int64_t> renewalSlot;
+
+    uint32_t peer() const { return grant.downlink ? grant.vessel : grant.controller; }
 };
 
 struct VdeTerReceiveSession
@@ -73,6 +77,8 @@ struct VdeTerReceiveSession
     std::map<int, std::vector<uint8_t>> fragments;
     std::map<int64_t, Frame> frames;
     std::map<int, unsigned> requestedRetries;
+    std::optional<VdeTerAssignment> downlink;
+    std::set<int64_t> downlinkFrames;
 };
 
 } // namespace inet::vdes::ter
