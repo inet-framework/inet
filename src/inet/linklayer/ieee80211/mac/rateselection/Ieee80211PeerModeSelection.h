@@ -43,6 +43,19 @@ INET_API const physicallayer::IIeee80211Mode *selectPeerCompatibleResponseMode(
         const MacAddress& peerAddress,
         ResponseQueryRole role);
 
+/** Select a legacy fallback supported by the peer when its rates are known. */
+INET_API const physicallayer::IIeee80211Mode *selectPeerLegacyMode(
+        const physicallayer::Ieee80211ModeSet *modeSet, const Ieee80211Mib *mib,
+        const physicallayer::IIeee80211Mode *mode, const MacAddress& peerAddress);
+
+/** Select the ordinary ACK or CTS response using the eliciting PPDU. */
+INET_API const physicallayer::IIeee80211Mode *selectAckCtsResponseMode(
+        const physicallayer::Ieee80211ModeSet *modeSet, const Ieee80211Mib *mib,
+        const physicallayer::IIeee80211Mode *elicitingMode,
+        const physicallayer::IIeee80211Mode *configuredMode,
+        bool cts, const MacAddress& peerAddress, ResponseQueryRole role,
+        units::values::b responseLength = units::values::B(14));
+
 } // namespace ieee80211
 } // namespace inet
 

@@ -98,40 +98,14 @@ bool QosRateSelection::isControlResponseFrame(const Ptr<const Ieee80211MacHeader
 //
 const IIeee80211Mode *QosRateSelection::computeResponseAckFrameMode(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader, ResponseQueryRole role)
 {
-    // TODO BSSBasicRateSet, alternate rate
-    auto mode = getMode(packet, dataOrMgmtHeader);
-    ASSERT(modeSet->containsMode(mode));
-    const IIeee80211Mode *responseMode;
-    if (!responseAckFrameMode) {
-        if (modeSet->getIsMandatory(mode))
-            responseMode = mode;
-        else if (auto slowerMode = modeSet->getSlowerMandatoryMode(mode))
-            responseMode = slowerMode;
-        else
-            throw cRuntimeError("Mandatory mode not found");
-    }
-    else
-        responseMode = responseAckFrameMode;
-    return getPeerCompatibleResponseMode(dataOrMgmtHeader, responseMode, role);
+    auto peer = role == ResponseQueryRole::PREDICT ? dataOrMgmtHeader->getReceiverAddress() : dataOrMgmtHeader->getTransmitterAddress();
+    return selectAckCtsResponseMode(modeSet, mib, getMode(packet, dataOrMgmtHeader), responseAckFrameMode, false, peer, role);
 }
 
 const IIeee80211Mode *QosRateSelection::computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& rtsFrame, ResponseQueryRole role)
 {
-    // TODO BSSBasicRateSet, alternate rate
-    auto mode = getMode(packet, rtsFrame);
-    ASSERT(modeSet->containsMode(mode));
-    const IIeee80211Mode *responseMode;
-    if (!responseCtsFrameMode) {
-        if (modeSet->getIsMandatory(mode))
-            responseMode = mode;
-        else if (auto slowerMode = modeSet->getSlowerMandatoryMode(mode))
-            responseMode = slowerMode;
-        else
-            throw cRuntimeError("Mandatory mode not found");
-    }
-    else
-        responseMode = responseCtsFrameMode;
-    return getPeerCompatibleResponseMode(rtsFrame, responseMode, role);
+    auto peer = role == ResponseQueryRole::PREDICT ? rtsFrame->getReceiverAddress() : rtsFrame->getTransmitterAddress();
+    return selectAckCtsResponseMode(modeSet, mib, getMode(packet, rtsFrame), responseCtsFrameMode, true, peer, role);
 }
 
 //
@@ -143,8 +117,14 @@ const IIeee80211Mode *QosRateSelection::computeResponseCtsFrameMode(Packet *pack
 const IIeee80211Mode *QosRateSelection::computeResponseBlockAckFrameMode(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& blockAckReq, ResponseQueryRole role)
 {
     if (dynamicPtrCast<const Ieee80211BasicBlockAckReq>(blockAckReq)) {
-        auto mode = responseBlockAckFrameMode ? responseBlockAckFrameMode : getMode(packet, blockAckReq);
-        return getPeerCompatibleResponseMode(blockAckReq, mode, role);
+        auto received = getMode(packet, blockAckReq);
+        auto modulation = received->getModulationClass();
+        if (modulation != IIeee80211Mode::ModulationClass::HT && modulation != IIeee80211Mode::ModulationClass::VHT)
+            return received;
+        // IEEE Std 802.11-2024, 10.6.6.1 and 10.6.6.5.2: an ordinary
+        // response to an HT/VHT BAR uses a non-HT primary or alternate rate.
+        auto peer = role == ResponseQueryRole::PREDICT ? blockAckReq->getReceiverAddress() : blockAckReq->getTransmitterAddress();
+        return selectAckCtsResponseMode(modeSet, mib, received, responseBlockAckFrameMode, false, peer, role, LENGTH_BASIC_BLOCKACK);
     }
     else if (dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(blockAckReq)) {
         auto received = getMode(packet, blockAckReq);
@@ -290,6 +270,13 @@ const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<con
 const IIeee80211Mode *QosRateSelection::computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure)
 {
     ASSERT(!isControlResponseFrame(header, txopProcedure));
+    auto rtsMode = controlFrameMode ? controlFrameMode : fastestMandatoryMode;
+    if (dynamicPtrCast<const Ieee80211RtsFrame>(header) &&
+            (rtsMode->getModulationClass() == IIeee80211Mode::ModulationClass::HT ||
+             rtsMode->getModulationClass() == IIeee80211Mode::ModulationClass::VHT))
+        // IEEE Std 802.11-2024, 10.6.6.1 and 10.6.6.2: an ordinary RTS
+        // starts in a non-HT PPDU at a BSS basic or mandatory rate.
+        return selectAckCtsResponseMode(modeSet, mib, rtsMode, nullptr, false, header->getReceiverAddress(), ResponseQueryRole::PREDICT);
     if (controlFrameMode)
         return controlFrameMode;
     // This subclause describes the rate selection rules for control frames that initiate a TXOP and that are not carried
@@ -379,9 +366,18 @@ const IIeee80211Mode *QosRateSelection::getPeerCompatibleResponseMode(const Ptr<
 
 const IIeee80211Mode *QosRateSelection::getPeerCompatibleMode(const MacAddress& peerAddress, const IIeee80211Mode *mode) const
 {
-    if (mode == nullptr || peerAddress.isMulticast() || !mib || mode->getHtMcsIndex() < 0)
+    if (mode == nullptr || peerAddress.isMulticast() || !mib)
         return mode;
-    return selectPeerCompatibleMode(modeSet, mib->findPeerHtState(peerAddress), mode, peerAddress);
+    if (mode->getHtMcsIndex() < 0) {
+        auto modulation = mode->getModulationClass();
+        if (modulation == IIeee80211Mode::ModulationClass::DSSS_HRDSSS ||
+                modulation == IIeee80211Mode::ModulationClass::OFDM ||
+                modulation == IIeee80211Mode::ModulationClass::ERP_OFDM)
+            return selectPeerLegacyMode(modeSet, mib, mode, peerAddress);
+        return mode;
+    }
+    auto selected = selectPeerCompatibleMode(modeSet, mib->findPeerHtState(peerAddress), mode, peerAddress);
+    return selected->getHtMcsIndex() < 0 ? selectPeerLegacyMode(modeSet, mib, selected, peerAddress) : selected;
 }
 
 } /* namespace ieee80211 */

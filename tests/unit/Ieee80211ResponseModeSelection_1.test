@@ -1,9 +1,8 @@
 %description:
 Verify directional HT response selection through both production selectors.
-Compatible n and ac peers agree for ACK, CTS, and QoS Basic Block Ack queries.
-Receiver GI capability controls each response direction. Unknown advertised Tx
-support retains valid peer state but limits prediction to legacy fallback.
-These queries do not establish complete exchanges or control-format compliance.
+Check ACK and CTS formats and rates for long-GI HT and VHT inputs, alongside
+directional Basic Block Ack prediction and peer-state preservation. These
+queries do not establish complete exchanges.
 
 %includes:
 // Author: Miguel González-López
@@ -33,6 +32,7 @@ class TestRateSelection : public RateSelection
         modeSet = catalog;
         responseAckFrameMode = responseCtsFrameMode = responseOverride;
     }
+    void setDefaultControlMode(const IIeee80211Mode *mode) { fastestMandatoryMode = mode; }
 };
 Define_Module(TestRateSelection);
 
@@ -50,6 +50,7 @@ class TestQosRateSelection : public QosRateSelection
         modeSet = catalog;
         responseAckFrameMode = responseCtsFrameMode = responseBlockAckFrameMode = responseOverride;
     }
+    void setDefaultControlMode(const IIeee80211Mode *mode) { fastestMandatoryMode = mode; }
 };
 Define_Module(TestQosRateSelection);
 
@@ -180,7 +181,7 @@ auto configure = [&](const IIeee80211Mode *responseOverride) {
 
 // Each packet pair represents one frame at its originator and recipient.
 auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
-        const IIeee80211Mode *predicted, const IIeee80211Mode *actual, bool checkBlockAck = true) {
+        const IIeee80211Mode *ackMode, const IIeee80211Mode *ctsMode, bool checkBlockAck = true) {
     auto senderMib = reverse ? bMib : aMib;
     auto recipientMib = reverse ? aMib : bMib;
     auto senderDcf = reverse ? bDcf : aDcf;
@@ -213,23 +214,26 @@ auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
     bar->setReceiverAddress(recipientAddress);
     ASSERT(rts->getTransmitterAddress().isUnspecified());
     ASSERT(bar->getTransmitterAddress().isUnspecified());
-    auto checkPair = [&](const IIeee80211Mode *forecast, const IIeee80211Mode *response, units::values::b length) {
-        ASSERT(forecast == predicted);
-        ASSERT(response == actual);
-        if (predicted == actual)
+    auto checkPair = [&](const IIeee80211Mode *forecast, const IIeee80211Mode *response,
+            const IIeee80211Mode *expectedForecast, const IIeee80211Mode *expectedResponse, units::values::b length) {
+        ASSERT(forecast == expectedForecast);
+        ASSERT(response == expectedResponse);
+        if (expectedForecast == expectedResponse)
             ASSERT(forecast->getDuration(length) == response->getDuration(length));
     };
     checkPair(senderDcf->computeResponseAckFrameMode(&outgoing, data, ResponseQueryRole::PREDICT),
-            recipientDcf->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), B(14));
+            recipientDcf->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, ackMode, B(14));
     checkPair(senderDcf->computeResponseCtsFrameMode(&outgoing, rts, ResponseQueryRole::PREDICT),
-            recipientDcf->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), B(14));
+            recipientDcf->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, ctsMode, B(14));
     checkPair(senderQos->computeResponseAckFrameMode(&outgoing, data, ResponseQueryRole::PREDICT),
-            recipientQos->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), B(14));
+            recipientQos->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, ackMode, B(14));
     checkPair(senderQos->computeResponseCtsFrameMode(&outgoing, rts, ResponseQueryRole::PREDICT),
-            recipientQos->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), B(14));
+            recipientQos->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, ctsMode, B(14));
+    // IEEE 802.11-2024 10.6.6.1 and 10.6.6.5.2: an ordinary Basic BA
+    // to this HT BAR uses a non-HT response at the primary reference rate.
     if (checkBlockAck)
         checkPair(senderQos->computeResponseBlockAckFrameMode(&outgoing, bar, ResponseQueryRole::PREDICT),
-                recipientQos->computeResponseBlockAckFrameMode(&received, receivedBar, ResponseQueryRole::RESPOND), B(152));
+                recipientQos->computeResponseBlockAckFrameMode(&received, receivedBar, ResponseQueryRole::RESPOND), ackMode, ackMode, B(152));
     if (senderPeer)
         assertPeerUnchanged(senderBefore, *senderMib->findPeerHtState(recipientAddress));
     if (recipientPeer)
@@ -240,8 +244,17 @@ auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
 
 install();
 configure(nullptr);
-checkExchange(false, mcs1Long, mcs1Long, mcs1Long);
-checkExchange(true, mcs1Long, mcs1Long, mcs1Long);
+// Even if the catalog's fastest mandatory mode is HT, an ordinary RTS
+// uses a non-HT PPDU (IEEE 802.11-2024 10.6.6.1).
+aDcf->setDefaultControlMode(mcs1Long);
+aQos->setDefaultControlMode(mcs1Long);
+Packet rtsPacket("rts");
+auto ordinaryRts = makeShared<Ieee80211RtsFrame>();
+ordinaryRts->setReceiverAddress(b);
+ASSERT(aDcf->computeMode(&rtsPacket, ordinaryRts) == legacy12);
+ASSERT(aQos->computeMode(&rtsPacket, ordinaryRts, nullptr) == legacy12);
+checkExchange(false, mcs1Long, legacy12, mcs1Long);
+checkExchange(true, mcs1Long, legacy12, mcs1Long);
 if (catalogName[0] == 'a') {
     const IIeee80211Mode *vhtInput = nullptr;
     for (int index = 0; index < catalog->getNumModes(); index++) {
@@ -253,10 +266,10 @@ if (catalogName[0] == 'a') {
             vhtInput = mode;
     }
     ASSERT(vhtInput != nullptr);
-    checkExchange(false, vhtInput, mcs1Long, mcs1Long, false);
-    checkExchange(true, vhtInput, mcs1Long, mcs1Long, false);
+    checkExchange(false, vhtInput, legacy6, legacy6, false);
+    checkExchange(true, vhtInput, legacy6, legacy6, false);
     bMib->removePeerHtCapabilities(a);
-    checkExchange(false, vhtInput, mcs1Long, legacy12, false);
+    checkExchange(false, vhtInput, legacy6, legacy6, false);
     install();
 }
 
@@ -265,8 +278,8 @@ aCapabilities.shortGi20 = true;
 bCapabilities.shortGi20 = false;
 install();
 configure(mcs0Short);
-checkExchange(false, mcs0Long, mcs0Short, mcs0Short);
-checkExchange(true, mcs0Long, mcs0Long, mcs0Long);
+checkExchange(false, mcs0Long, legacy6, mcs0Long);
+checkExchange(true, mcs0Long, legacy6, mcs0Long);
 
 // Both unknown advertisements preserve association and the responder's private Tx map.
 for (bool undefined : {true, false}) {
@@ -276,7 +289,7 @@ for (bool undefined : {true, false}) {
     ASSERT(aMib->findPeerHtState(b)->negotiatedCapabilities.localRxPeerTx.valid);
     ASSERT(!aMib->findPeerHtState(b)->negotiatedCapabilities.localRxPeerTx.supportedMcs[0]);
     ASSERT(bMib->findPeerHtState(a)->negotiatedCapabilities.localTxPeerRx.supportedMcs[0]);
-    checkExchange(false, mcs0Long, legacy6, mcs0Short);
+    checkExchange(false, mcs0Long, legacy6, mcs0Long);
 }
 bCapabilities.txMcsSetDefined = true;
 bCapabilities.txRxMcsSetNotEqual = false;
@@ -286,14 +299,14 @@ aMib->removePeerHtCapabilities(b);
 checkExchange(false, mcs1Long, legacy12, mcs1Long);
 install();
 bMib->removePeerHtCapabilities(a);
-checkExchange(false, mcs1Long, mcs1Long, legacy12);
+checkExchange(false, mcs1Long, legacy12, mcs1Long);
 aMib->removePeerHtCapabilities(b);
-checkExchange(false, mcs1Long, legacy12, legacy12);
+checkExchange(false, mcs1Long, legacy12, mcs1Long);
 checkExchange(false, legacy6, legacy6, legacy6);
 install();
 checkExchange(false, legacy6, legacy6, legacy6);
 
-// Basic Block Ack retains the compatible HT BAR candidate without an override.
+// The Basic BA remains non-HT even when the HT BAR uses short GI.
 aCapabilities.shortGi20 = bCapabilities.shortGi20 = true;
 install();
 configure(nullptr);
@@ -307,8 +320,8 @@ receivedHeader->setTransmitterAddress(a);
 receivedHeader->setReceiverAddress(b);
 const auto aBefore = *aMib->findPeerHtState(b);
 const auto bBefore = *bMib->findPeerHtState(a);
-ASSERT(aQos->computeResponseBlockAckFrameMode(&outgoingBar, outgoingHeader, ResponseQueryRole::PREDICT) == mcs0Short);
-ASSERT(bQos->computeResponseBlockAckFrameMode(&receivedBarPacket, receivedHeader, ResponseQueryRole::RESPOND) == mcs0Short);
+ASSERT(aQos->computeResponseBlockAckFrameMode(&outgoingBar, outgoingHeader, ResponseQueryRole::PREDICT) == legacy6);
+ASSERT(bQos->computeResponseBlockAckFrameMode(&receivedBarPacket, receivedHeader, ResponseQueryRole::RESPOND) == legacy6);
 assertPeerUnchanged(aBefore, *aMib->findPeerHtState(b));
 assertPeerUnchanged(bBefore, *bMib->findPeerHtState(a));
 }
