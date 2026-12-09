@@ -1,0 +1,32 @@
+%description:
+Resolve the primary-aligned 20, 40, and 80 MHz centers for each primary.
+
+%includes:
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+const auto *band = Ieee80211CompliantBands::getBand("5 GHz (mapped 20 MHz)");
+for (int index = 0; index < 4; index++) {
+    Ieee80211Channel channel(band, index);
+    ASSERT(channel.getCenterFrequencyForBandwidth(MHz(20), MHz(20)) == MHz(5180 + 20 * index));
+    ASSERT(channel.getCenterFrequencyForBandwidth(MHz(80), MHz(20)) == MHz(5180 + 20 * index));
+    ASSERT(channel.getCenterFrequencyForBandwidth(MHz(80), MHz(40)) == MHz(index < 2 ? 5190 : 5230));
+    ASSERT(channel.getCenterFrequencyForBandwidth(MHz(40), MHz(40)) == MHz(index < 2 ? 5190 : 5230));
+    ASSERT(channel.getCenterFrequencyForBandwidth(MHz(80), MHz(80)) == MHz(5210));
+    bool rejected = false;
+    try { channel.getCenterFrequencyForBandwidth(MHz(40), MHz(80)); }
+    catch (const cRuntimeError&) { rejected = true; }
+    ASSERT(rejected);
+}
+Ieee80211EnumeratedBand incomplete("incomplete", {MHz(5180), MHz(5200)}, {36, 40}, {{36, 40}});
+Ieee80211Channel incompleteChannel(&incomplete, 0);
+bool rejected = false;
+try { incompleteChannel.getCenterFrequencyForBandwidth(MHz(80), MHz(20)); }
+catch (const cRuntimeError&) { rejected = true; }
+ASSERT(rejected);
+std::cout << "bonded channel geometry passed\n";
+
+%contains: stdout
+bonded channel geometry passed

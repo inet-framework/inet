@@ -1,29 +1,64 @@
 %description:
 802.11g DCF RTS/CTS exchange followed by data and ACK. [Required]
+On a single-channel mixed-mode link, a QoS station can protect ERP-OFDM DATA with DSSS RTS/CTS.
+
+%extraargs: -r 0..1
+%postrun-command: python3 check-runs.py
 
 %file: G_RtsCts.cc
 
 #include "ProtocolTest.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace protocoltest {
 
-// 27=RTS, 28=CTS, 32=Data (non-QoS DCF), 29=ACK.
 Define_ProtocolTest(wifi_11g_rts_cts)
 {
-    return ProtocolTest("wifi_11g_rts_cts")
+    using namespace physicallayer;
+    using namespace units::values;
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    bool qos = root->getModuleByPath("sta1.wlan[0].mac")->par("qosStation").boolValue();
+    auto test = ProtocolTest("wifi_11g_rts_cts")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 27")
+                  .assertEvent([qos](const MatchContext& c) {
+                      if (!qos)
+                          return true;
+                      auto mode = c.event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                      return mode->getModulationClass() == IIeee80211Mode::ModulationClass::DSSS_HRDSSS &&
+                          mode->getDataMode()->getNetBitrate() == Mbps(2) &&
+                          mode->getDataMode()->getBandwidth() == MHz(22);
+                  })
                   .describe("an RTS frame from sta1").within(2.5))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 28")
+                  .assertEvent([qos](const MatchContext& c) {
+                      if (!qos)
+                          return true;
+                      auto mode = c.event.packet->getTag<Ieee80211ModeInd>()->getMode();
+                      return mode->getModulationClass() == IIeee80211Mode::ModulationClass::DSSS_HRDSSS &&
+                          mode->getDataMode()->getNetBitrate() == Mbps(2);
+                  })
                   .describe("a CTS response").within(0.02))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32")
+                  .filterPacket(qos ? "ieee80211mac.type == 32 || ieee80211mac.type == 40" : "ieee80211mac.type == 32")
+                  .assertEvent([qos](const MatchContext& c) {
+                      if (!qos)
+                          return true;
+                      auto mode = c.event.packet->getTag<Ieee80211ModeReq>()->getMode();
+                      return mode->getModulationClass() == IIeee80211Mode::ModulationClass::ERP_OFDM &&
+                          mode->getDataMode()->getNetBitrate() == Mbps(54) &&
+                          mode->getDataMode()->getBandwidth() == MHz(20);
+                  })
                   .describe("the data frame").within(0.02))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 29")
                   .describe("the ACK").within(0.02));
+    if (qos)
+        test.once(on("sta2.udp").signal("packetSentToUpper").describe("delivery of the protected datagram").within(0.1));
+    return test;
 }
 
 } // namespace protocoltest
@@ -33,9 +68,21 @@ Define_ProtocolTest(wifi_11g_rts_cts)
 
 [General]
 *.tester.testName = "wifi_11g_rts_cts"
+*.sta1.wlan[*].mac.qosStation = ${qos=false,true}
+*.sta*.wlan[*].opMode = ${qos} ? "g(mixed)" : "g(erp)"
+*.ap.wlan[*].opMode = ${qos} ? "g(mixed)" : "g(erp)"
+*.sta1.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = 2Mbps
+*.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 54Mbps
+*.sta1.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 100B
 **.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 100B
 include ../../ini/_g.ini
 include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_11g_rts_cts: PASS
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_11g_rts_cts: PASS") == 2, text

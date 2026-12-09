@@ -1,0 +1,93 @@
+%description:
+Preserve the VHT delimiter tag and high length bits in typed and serialized packets.
+Reject invalid CRC and signature octets.
+
+%includes:
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduAggregation.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+%global:
+static void appendDelimiter(Packet& packet, int length, bool eofTag)
+{
+    auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
+    delimiter->setLength(length);
+    delimiter->setEofTag(eofTag);
+    packet.insertAtBack(delimiter);
+}
+
+%activity:
+const std::vector<uint8_t> expected = {0xC9, 0xAB, 0xCB, 0x4E};
+auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
+delimiter->setLength(0xABC);
+delimiter->setLengthHigh(2);
+delimiter->setEofTag(true);
+Packet transmitted("delimiter", delimiter);
+ASSERT(transmitted.peekAllAsBytes()->getBytes() == expected);
+
+Packet received("delimiter-bytes", makeShared<BytesChunk>(expected));
+auto decoded = received.popAtFront<Ieee80211MpduSubframeHeader>(B(4));
+ASSERT(decoded->getLength() == 0xABC && decoded->getLengthHigh() == 2 && decoded->getEofTag());
+for (int octet : {2, 3}) {
+    auto corrupt = expected;
+    corrupt[octet] ^= 1;
+    Packet damaged("bad-delimiter", makeShared<BytesChunk>(corrupt));
+    ASSERT(damaged.popAtFront<Ieee80211MpduSubframeHeader>(B(4), Chunk::PF_ALLOW_INCORRECT)->isIncorrect());
+}
+
+Packet single("tagged-single");
+appendDelimiter(single, 7, true);
+single.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(8, 0))); // MPDU and alignment
+appendDelimiter(single, 0, true);
+single.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(3, 0)));
+Packet singleBytes("tagged-single-bytes", single.peekAllAsBytes());
+for (const Packet *packet : {&single, &singleBytes}) {
+    int members = 0;
+    auto visitDelimiter = [](const auto&, B, bool valid) { ASSERT(valid); };
+    auto visitMpdu = [&](const auto& member, B offset) {
+        ASSERT(member->getChunkLength() == B(7) && offset == B(4));
+        members++;
+    };
+    auto length = B(packet->getDataLength());
+    ASSERT(MpduDeaggregation::visitSubframes(packet, B(0), length, visitDelimiter, visitMpdu, true));
+    ASSERT(members == 1);
+    ASSERT(!MpduDeaggregation::visitSubframes(packet, B(0), length + B(1), visitDelimiter, visitMpdu, true));
+}
+Packet malformed("tagged-with-extra-member");
+appendDelimiter(malformed, 4, true);
+malformed.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(4, 0)));
+appendDelimiter(malformed, 9, false);
+malformed.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(9, 0)));
+ASSERT(!MpduDeaggregation::visitSubframes(&malformed, B(0), B(malformed.getDataLength()),
+        [](const auto&, B, bool) {}, [](const auto&, B) {}, true));
+
+auto mode = Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1,
+        Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
+        Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG);
+Packet mpdu("complete-mpdu", makeShared<BytesChunk>(std::vector<uint8_t>(100, 0x5A)));
+std::unique_ptr<Packet> envelope(MpduAggregation::buildVhtSingleMpdu(&mpdu, *mode->getDataMode()));
+ASSERT(envelope->getDataLength() == B(127));
+int eofCount = 0;
+ASSERT(MpduDeaggregation::visitSubframes(envelope.get(), B(0), B(127),
+        [&](const auto& delimiter, B offset, bool valid) {
+            ASSERT(valid && delimiter->getEofTag());
+            if (offset > B(0)) {
+                ASSERT(delimiter->getLength() == 0);
+                eofCount++;
+            }
+        },
+        [&](const auto& member, B offset) {
+            ASSERT(offset == B(4) && member->getChunkLength() == B(100));
+        }, true));
+ASSERT(eofCount == 5 && mpdu.getDataLength() == B(100));
+EV << "VHT MPDU delimiter wire checks passed.\n";
+
+%contains: stdout
+VHT MPDU delimiter wire checks passed.

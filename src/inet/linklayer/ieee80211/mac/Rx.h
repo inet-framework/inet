@@ -41,6 +41,7 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
     std::vector<IContention *> contentions;
 
     MacAddress address;
+    MacAddress navHolder;
     cMessage *endNavTimer = nullptr;
     cMessage *endTxnavTimer = nullptr;
     physicallayer::IRadio::ReceptionState receptionState = physicallayer::IRadio::RECEPTION_STATE_UNDEFINED;
@@ -49,6 +50,7 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
     bool mediumFree = true; // cached state
     bool contentionFree = true;
     bool contentionBlocked = false;
+    Hz primaryCenterFrequency = Hz(NaN);
 
     struct PrecedingFrame {
         simtime_t end;
@@ -85,8 +87,10 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
     virtual void initialize(int stage) override;
     virtual void handleMessage(cMessage *msg) override;
     virtual void setOrExtendNav(simtime_t navInterval);
+    void setOrExtendNav(simtime_t navInterval, const MacAddress& holder);
     virtual bool isFcsOk(Packet *packet) const;
     virtual void recomputeMediumFree();
+    bool isNavRelevant(const Packet *packet) const;
     std::string getRxStatusTxt() const;
     void invalidateFutureInterframeHistory();
     void discardExpiredReception();
@@ -106,6 +110,9 @@ class INET_API Rx : public ModeSetModuleBase, public cListener, public IRx
 
     virtual bool isReceptionInProgress() const override;
     virtual bool isMediumFree() const override { return mediumFree; }
+    virtual bool permitsCtsFor(const MacAddress& holder) const override;
+    virtual bool requiresSecondaryChannelCheck() const override;
+    virtual bool secondaryChannelsIdle(Hz width, simtime_t interval) const override;
     virtual void receptionStateChanged(physicallayer::IRadio::ReceptionState newReceptionState) override;
     virtual void transmissionStateChanged(physicallayer::IRadio::TransmissionState transmissionState) override;
     virtual void receivedSignalPartChanged(physicallayer::IRadioSignal::SignalPart part) override;

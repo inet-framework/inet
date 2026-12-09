@@ -80,12 +80,13 @@ module Ieee80211Mac extends MacProtocolBase like IIeee80211Mac, IIeee80211MacCon
 {
     parameters:
         string mibModule;
-        string modeSet @enum("a","b","g(erp)","g(mixed)","n(mixed-2.4Ghz)","p","ac") = default("g(mixed)");
+        string modeSet @enum("a","b","g(erp)","g(mixed)","n(mixed-2.4Ghz)", "n(mixed-5Ghz)","p","ac", "ac-negotiated") = default("g(mixed)");
         string fcsMode @enum("declared","computed") = default("declared");
         string initialRadioMode @enum("off","sleep","receiver","transmitter","transceiver") = default("receiver");
 
         int mtu @unit(B) = default(2304B);
         bool qosStation = default(false);
+        bool negotiatedVht = default(false); // Propagated from Ieee80211Interface.
 
         **.modeSetModule = default(absPath("."));
         *.mibModule = default(absPath(this.mibModule));

@@ -1,0 +1,3 @@
+Negotiated VHT and bonded 5 GHz channels
+
+The IEEE 802.11 interface can opt into infrastructure VHT negotiation and contiguous 20, 40 and 80 MHz operation with a dimensional radio. The AP can also exchange HT20 or HT40 DATA with HT-only stations. Wide exchanges use static secondary-channel sensing, and negotiated VHT supports single MPDUs and aggregates with immediate Compressed Block Ack.

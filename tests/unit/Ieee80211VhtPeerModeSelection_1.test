@@ -1,0 +1,83 @@
+%description:
+Verify directional VHT MCS eligibility, including the optional long-GI
+rate ceiling and fallback to HT under the requested width and rate.
+
+%includes:
+#include "inet/linklayer/ieee80211/mac/rateselection/Ieee80211PeerModeSelection.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+%global:
+class VhtFixtureModes : public Ieee80211ModeSet
+{
+  public:
+    VhtFixtureModes(const IIeee80211Mode *legacy, const IIeee80211Mode *ht,
+            const IIeee80211Mode *vht20Mcs7, const IIeee80211Mode *vht20Mcs8,
+            const IIeee80211Mode *vht80Mcs7, const IIeee80211Mode *vht80Mcs8) :
+        Ieee80211ModeSet("VHT-selector-test", {{true, legacy, true}, {true, ht},
+            {true, vht20Mcs7}, {false, vht20Mcs8}, {true, vht80Mcs7}, {false, vht80Mcs8}}, legacy, PhyType::VHT)
+    {
+    }
+};
+
+%activity:
+auto ac = Ieee80211ModeSet::getModeSet("ac");
+auto legacy = ac->getMode(Mbps(24));
+const IIeee80211Mode *ht = nullptr;
+for (int i = 0; i < ac->getNumModes(); i++) {
+    auto mode = ac->getMode(i);
+    if (mode->getHtMcsIndex() == 0 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+            !mode->isHtShortGuardInterval())
+        ht = mode;
+}
+ASSERT(ht != nullptr);
+auto getVht = [](const auto *mcs) {
+    return Ieee80211VhtCompliantModes::getCompliantMode(mcs,
+            Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
+            Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG);
+};
+auto vht20 = getVht(&Ieee80211VhtmcsTable::vhtMcs8BW20MHzNss1);
+auto vht20Mcs7 = getVht(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1);
+auto vht80Mcs7 = getVht(&Ieee80211VhtmcsTable::vhtMcs7BW80MHzNss1);
+auto vht80Mcs8 = getVht(&Ieee80211VhtmcsTable::vhtMcs8BW80MHzNss1);
+VhtFixtureModes modes(legacy, ht, vht20Mcs7, vht20, vht80Mcs7, vht80Mcs8);
+Ieee80211VhtCapabilities local;
+local.txMaxMcs[0] = 8;
+local.rxMaxMcs[0] = 8;
+Ieee80211VhtOperation operation;
+operation.channelWidth = MHz(80);
+Ieee80211Mib::PeerVhtState peer{local, operation};
+peer.advertisedCapabilities.rxHighestLongGiRateMbps = 292;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht80Mcs8) == vht80Mcs7);
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht20) == vht20);
+local.txMaxMcs[0] = 7;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht20) == vht20Mcs7);
+local.txMaxMcs[0] = 8;
+peer.advertisedCapabilities.rxMaxMcs[0] = 7;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht20) == vht20Mcs7);
+peer.advertisedCapabilities.rxMaxMcs[0] = 8;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht20) == vht20);
+peer.advertisedCapabilities.rxHighestLongGiRateMbps = 0;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht80Mcs8) == vht80Mcs8);
+local.txMaxMcs[0] = 7;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, &peer, vht80Mcs8) == vht80Mcs7);
+
+Ieee80211Mib::PeerHtState htPeer;
+htPeer.valid = true;
+auto negotiated = Ieee80211NegotiatedHtCapabilities();
+auto& agreed = negotiated.localTxPeerRx;
+agreed.valid = true;
+agreed.supportedMcs[0] = true;
+agreed.supportedChannelWidths.insert(MHz(20));
+htPeer.negotiatedCapabilities = std::make_shared<const Ieee80211NegotiatedHtCapabilities>(negotiated);
+Ieee80211HtOperation htOperation;
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, nullptr, vht80Mcs8, &htPeer, MacAddress::UNSPECIFIED_ADDRESS, &htOperation) == ht);
+ASSERT(selectPeerCompatibleVhtMode(&modes, local, operation, nullptr, vht80Mcs8) == legacy);
+EV << "VHT peer mode selection verified.\n";
+
+%contains: stdout
+VHT peer mode selection verified.

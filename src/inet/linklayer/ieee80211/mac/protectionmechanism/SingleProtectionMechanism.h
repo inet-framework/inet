@@ -33,6 +33,7 @@ class INET_API SingleProtectionMechanism : public ModeSetModuleBase
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
     virtual void initialize(int stage) override;
 
+    simtime_t computePendingFrameDuration(const physicallayer::IIeee80211Mode *mode, b length, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const;
     virtual simtime_t computeRtsDurationField(Packet *rtsPacket, const Ptr<const Ieee80211RtsFrame>& rtsFrame, Packet *pendingPacket, const Ptr<const Ieee80211DataOrMgmtHeader>& pendingHeader, TxopProcedure *txop, IRecipientQosAckPolicy *ackPolicy);
     virtual simtime_t computeCtsDurationField(const Ptr<const Ieee80211CtsFrame>& ctsFrame);
     virtual simtime_t computeBlockAckReqDurationField(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& blockAckReq);

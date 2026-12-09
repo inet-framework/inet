@@ -52,6 +52,7 @@ class INET_API IOriginatorQosMacDataService : public IOriginatorMacDataService
     virtual SequenceNumberCyclic getNextSequenceNumber(MacAddress peer, Tid tid) const = 0;
     virtual bool hasAMsduAggregation() const = 0;
     virtual bool hasAMpduAggregation() const = 0;
+    virtual bool supportsVhtAggregation() const = 0;
     virtual std::unique_ptr<PreparedQosBatch> prepareBatch(queueing::IPacketQueue *queue,
             const std::vector<Packet *>& retained, const MpduAggregationLimits& limits) = 0;
     virtual bool isBatchValid(const PreparedQosBatch& batch, simtime_t start) const = 0;

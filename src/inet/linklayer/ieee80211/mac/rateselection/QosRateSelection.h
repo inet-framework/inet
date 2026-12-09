@@ -66,6 +66,7 @@ class INET_API QosRateSelection : public IQosRateSelection, public ModeSetModule
     virtual const physicallayer::IIeee80211Mode *getMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
     virtual const physicallayer::IIeee80211Mode *computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure);
     virtual const physicallayer::IIeee80211Mode *computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader);
+    const physicallayer::IIeee80211Mode *computePrimaryOfdmFrameMode(const physicallayer::IIeee80211Mode *configured) const;
     virtual const physicallayer::IIeee80211Mode *getPeerCompatibleMode(const MacAddress& peerAddress,
             const physicallayer::IIeee80211Mode *mode) const;
     const physicallayer::IIeee80211Mode *getPeerCompatibleResponseMode(const Ptr<const Ieee80211TwoAddressHeader>& header,
@@ -74,6 +75,7 @@ class INET_API QosRateSelection : public IQosRateSelection, public ModeSetModule
     virtual bool isControlResponseFrame(const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure);
 
   public:
+    const physicallayer::IIeee80211Mode *computePrimaryNonHtResponseMode(const physicallayer::IIeee80211Mode *elicitingMode) const;
     const physicallayer::IIeee80211Mode *computeCompressedBlockAckResponseMode(const physicallayer::IIeee80211Mode *elicitingMode) override;
     // A control response frame is a control frame that is transmitted as a response to the reception of a frame a SIFS
     // time after the PPDU containing the frame that elicited the response, e.g. a CTS in response to an RTS
@@ -87,6 +89,8 @@ class INET_API QosRateSelection : public IQosRateSelection, public ModeSetModule
             const Ptr<const Ieee80211CompressedBlockAckReq>& blockAckReq, bool startsTxop) override;
 
     virtual const physicallayer::IIeee80211Mode *computeMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure) override;
+    virtual const physicallayer::IIeee80211Mode *computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+            TxopProcedure *txopProcedure, Hz exchangeWidth, bool aggregateProtection = false) override;
 
     virtual void frameTransmitted(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
 };

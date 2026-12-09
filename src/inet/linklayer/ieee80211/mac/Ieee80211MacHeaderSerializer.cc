@@ -144,11 +144,14 @@ const Ptr<Chunk> Ieee80211MsduSubframeHeaderSerializer::deserializeFields(Memory
 void Ieee80211MpduSubframeHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     auto mpduSubframe = dynamicPtrCast<const Ieee80211MpduSubframeHeader>(chunk);
-    // IEEE Std 802.11-2024, 9.7.1, Figures 9-1329/9-1330: HT length occupies B4-B15.
+    // IEEE Std 802.11-2024, 9.7.1, Figures 9-1329/9-1330.
     int length = mpduSubframe->getLength();
     if (length < 0 || length > 0xFFF)
-        throw cRuntimeError("HT MPDU delimiter length is outside the 12-bit range: %d", length);
-    uint16_t delimiter = length << 4;
+        throw cRuntimeError("MPDU delimiter low length is outside the 12-bit range: %d", length);
+    auto lengthHigh = mpduSubframe->getLengthHigh();
+    if (lengthHigh > 3)
+        throw cRuntimeError("MPDU delimiter high length is outside the two-bit range: %u", unsigned(lengthHigh));
+    uint16_t delimiter = (length << 4) | (lengthHigh << 2) | mpduSubframe->getEofTag();
     stream.writeUint16Le(delimiter);
     stream.writeByte(computeMpduDelimiterCrc(delimiter));
     stream.writeByte(0x4E);
@@ -159,6 +162,8 @@ const Ptr<Chunk> Ieee80211MpduSubframeHeaderSerializer::deserializeFields(Memory
     auto mpduSubframe = makeShared<Ieee80211MpduSubframeHeader>();
     auto delimiter = stream.readUint16Le();
     mpduSubframe->setLength(delimiter >> 4);
+    mpduSubframe->setLengthHigh((delimiter >> 2) & 3);
+    mpduSubframe->setEofTag((delimiter & 1) != 0);
     auto crc = stream.readByte();
     auto signature = stream.readByte();
     if (crc != computeMpduDelimiterCrc(delimiter) || signature != 0x4E)

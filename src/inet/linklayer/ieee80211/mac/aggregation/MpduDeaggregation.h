@@ -25,12 +25,14 @@ class INET_API MpduDeaggregation : public IMpduDeaggregation, public cObject
      * Offsets are relative to the PSDU, without the PHY header or PHY padding.
      * Delimiter validity includes chunk flags and member bounds. It does not
      * establish MPDU FCS acceptance. Returns false if a delimiter, bounds, or
-     * alignment check fails.
-     * After an invalid delimiter, the search continues at four-octet intervals.
+     * alignment check fails. For VHT, EOF padding and the final padding octets
+     * are included in length. Callers must check the return value before
+     * accepting a tagged single MPDU.
+     * Delimiter recovery searches at four-octet intervals, before EOF in VHT.
      */
     static bool visitSubframes(const Packet *packet, B offset, B length,
             const std::function<void(const Ptr<const Ieee80211MpduSubframeHeader>&, B, bool)>& visitDelimiter,
-            const std::function<void(const Ptr<const Chunk>&, B)>& visitMpdu);
+            const std::function<void(const Ptr<const Chunk>&, B)>& visitMpdu, bool vht = false);
 
     virtual std::vector<Packet *> *deaggregateFrame(Packet *frame) override;
 };

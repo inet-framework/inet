@@ -16,6 +16,9 @@ class NavRx : public IRx {
     simtime_t lastDuration;
     bool isReceptionInProgress() const override { return false; }
     bool isMediumFree() const override { return true; }
+    bool permitsCtsFor(const MacAddress&) const override { return true; }
+    bool requiresSecondaryChannelCheck() const override { return false; }
+    bool secondaryChannelsIdle(Hz, simtime_t) const override { return true; }
     simtime_t getTxnavRemaining() const override { return SIMTIME_ZERO; }
     void successfulFrameTransmitted(simtime_t, simtime_t) override {}
     void setContentionBlocked(bool) override {}

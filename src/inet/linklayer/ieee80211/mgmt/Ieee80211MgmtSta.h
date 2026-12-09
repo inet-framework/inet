@@ -11,6 +11,7 @@
 #define __INET_IEEE80211MGMTSTA_H
 
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtBase.h"
+#include "inet/linklayer/ieee80211/mgmt/IIeee80211AssociationTuning.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211Primitives_m.h"
 
 namespace inet {
@@ -24,7 +25,7 @@ namespace ieee80211 {
  * a station (STA). See corresponding NED file for a detailed description.
  *
  */
-class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
+class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase, public IIeee80211AssociationTuning
 {
   public:
     enum class HtAssociationResponseStatus {
@@ -82,6 +83,10 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
         Ieee80211ExtendedSupportedRatesElement extendedSupportedRates;
         bool htCapabilitiesPresent = false;
         Ieee80211HtCapabilities htCapabilities;
+        bool vhtAdvertisementValid = false;
+        bool vhtJoinEligible = true;
+        Ieee80211VhtCapabilities vhtCapabilities;
+        Ieee80211VhtOperation vhtOperation;
         bool htOperationPresent = false;
         Ieee80211HtOperation htOperation;
         simtime_t beaconInterval;
@@ -105,6 +110,8 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
     // Associated AP, plus data associated with the association with the associated AP
     //
     struct AssociatedApInfo : public ApInfo {
+        int operatingChannel = -1;
+        Hz operatingWidth = Hz(0);
         int receiveSequence;
         cMessage *beaconTimeoutMsg;
 
@@ -130,6 +137,9 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
     AccessPointList apList;
 
     // associated Access Point
+    uint64_t pendingVhtGeneration = 0;
+    bool pendingVhtOperationValid = false;
+    Ieee80211VhtOperation pendingVhtOperation;
     cMessage *assocTimeoutMsg; // if non-nullptr: association is in progress
     bool reassociationInProgress = false;
     AssociatedApInfo assocAP;
@@ -139,6 +149,7 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
     virtual ~Ieee80211MgmtSta();
 
     virtual const ApInfo *getAssociatedAp() { return &assocAP; }
+    virtual bool getAssociatedOperatingChannel(int& channel, Hz& width) const override;
 
   protected:
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
@@ -168,6 +179,7 @@ class INET_API Ieee80211MgmtSta : public Ieee80211MgmtBase
 
     /** Utility function: switches to the given radio channel. */
     virtual void changeChannel(int channelNum);
+    void changeChannel(int channelNum, Hz operatingWidth);
 
     /** Stores AP info received in a beacon or probe response */
     virtual bool storeAPInfo(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header, const Ptr<const Ieee80211BeaconFrame>& body);

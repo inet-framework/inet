@@ -13,7 +13,10 @@
 #include "inet/linklayer/common/MacAddressTag_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduAggregation.h"
 #include "inet/linklayer/ieee80211/mac/contract/IRx.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -103,7 +106,17 @@ bool Tx::startPendingTransmission(int64_t requestId)
     }
     else
         txCallback->transmissionStarted(*frame);
-    mac->sendDownFrame(frame->dup());
+    auto vhtPsdu = frame->findTag<physicallayer::Ieee80211VhtPsduReq>();
+    if (vhtPsdu && !aggregateCallback) {
+        auto mode = frame->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+        auto dataMode = check_and_cast<const physicallayer::Ieee80211VhtDataMode *>(mode->getDataMode());
+        auto envelope = MpduAggregation::buildVhtSingleMpdu(frame, *dataMode);
+        envelope->copyTags(*frame);
+        ASSERT(envelope->getDataLength() == vhtPsdu->getPsduLength());
+        mac->sendDownFrame(envelope);
+    }
+    else
+        mac->sendDownFrame(frame->dup());
     return true;
 }
 
@@ -140,8 +153,11 @@ void Tx::finalizeMpdu(Packet *packet)
         macAddressInd->setDestAddress(oneAddressHeader->getReceiverAddress());
     }
     if (auto twoAddressHeader = dynamicPtrCast<Ieee80211TwoAddressHeader>(updatedHeader)) {
-        twoAddressHeader->setTransmitterAddress(mac->getAddress());
-        macAddressInd->setSrcAddress(twoAddressHeader->getTransmitterAddress());
+        auto transmitter = mac->getAddress();
+        macAddressInd->setSrcAddress(transmitter);
+        if (updatedHeader->getType() == ST_RTS && packet->findTag<physicallayer::Ieee80211BandwidthSignalingReq>())
+            transmitter.setAddressByte(0, transmitter.getAddressByte(0) | 0x01);
+        twoAddressHeader->setTransmitterAddress(transmitter);
     }
     packet->insertAtFront(updatedHeader);
     const auto& updatedTrailer = packet->removeAtBack<Ieee80211MacTrailer>(B(4));

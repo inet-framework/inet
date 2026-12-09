@@ -23,6 +23,7 @@ struct INET_API MpduAggregationLimits
     SequenceNumberCyclic windowStart;
     int windowSize = 0;
     B maxLength = B(0);
+    B maxMemberLength = B(4095);
     int minimumMpduStartSpacing = 0; // Encoded peer receiver limit, 0..7.
     const physicallayer::IIeee80211Mode *mode = nullptr;
 };
@@ -34,6 +35,7 @@ class INET_API IMpduAggregationPolicy
 
     virtual std::vector<Packet *> *computeAggregateFrames(std::vector<Packet *> *frames) = 0;
     virtual bool isEnabled() const = 0;
+    virtual bool supportsVht() const = 0;
     // The result borrows an eligible prefix of the supplied candidates. No source state changes.
     virtual std::vector<Packet *> selectFrames(const std::vector<Packet *>& candidates, const MpduAggregationLimits& limits) const = 0;
 };

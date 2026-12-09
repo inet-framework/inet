@@ -16,7 +16,9 @@
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211InterframeInd_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/IIeee80211ChannelAccess.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/contract/IContention.h"
@@ -40,7 +42,8 @@ Rx::~Rx()
     if (radio) {
         auto radioModule = check_and_cast<cModule *>(radio.get());
         for (auto signal : {receptionStartedSignal, receptionEndedSignal, transmissionStartedSignal,
-                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal})
+                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal,
+                Ieee80211Radio::channelCcaChangedSignal, Ieee80211Radio::radioChannelChangedSignal})
             radioModule->unsubscribe(signal, this);
     }
     cancelAndDelete(endNavTimer);
@@ -57,7 +60,8 @@ void Rx::initialize(int stage)
         auto radioModule = getConnectedGate<IRadio>(mac->gate("lowerLayerOut"))->getOwnerModule();
         radio = check_and_cast<IRadio *>(radioModule);
         for (auto signal : {receptionStartedSignal, receptionEndedSignal, transmissionStartedSignal,
-                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal})
+                transmissionEndedSignal, FlatRadioBase::listeningChangedSignal, IRadio::radioModeChangedSignal,
+                Ieee80211Radio::channelCcaChangedSignal, Ieee80211Radio::radioChannelChangedSignal})
             radioModule->subscribe(signal, this);
         endNavTimer = new cMessage("NAV");
         endTxnavTimer = new cMessage("endTxnavTimer");
@@ -112,6 +116,7 @@ std::string Rx::getRxStatusTxt() const
 void Rx::handleMessage(cMessage *msg)
 {
     if (msg == endNavTimer) {
+        navHolder = MacAddress::UNSPECIFIED_ADDRESS;
         EV_INFO << "The radio channel has become free according to the NAV" << std::endl;
         emit(navChangedSignal, SimTime::ZERO);
         recomputeMediumFree();
@@ -137,8 +142,26 @@ bool Rx::lowerFrameReceived(Packet *packet)
     if (isFrameOk) {
         EV_INFO << "Received frame from PHY: " << packet << endl;
         const auto& header = packet->peekAtFront<Ieee80211MacHeader>();
-        if (header->getReceiverAddress() != address)
-            setOrExtendNav(header->getDurationField());
+        if (header->getReceiverAddress() != address && isNavRelevant(packet)) {
+            MacAddress holder;
+            auto relation = packet->findTag<Ieee80211InterframeInd>();
+            if (requiresSecondaryChannelCheck()) {
+                if (header->getType() == ST_CTS) {
+                    if (relation && relation->getRelated() && navHolder == header->getReceiverAddress() && endNavTimer->isScheduled())
+                        holder = navHolder;
+                    else if (relation && !relation->getRelated() && !endNavTimer->isScheduled())
+                        holder = header->getReceiverAddress();
+                }
+                else if (auto addressed = dynamicPtrCast<const Ieee80211TwoAddressHeader>(header)) {
+                    holder = addressed->getTransmitterAddress();
+                    if (header->getType() == ST_RTS && packet->findTag<Ieee80211BandwidthSignalingInd>())
+                        holder.setAddressByte(0, holder.getAddressByte(0) & 0xFE);
+                }
+                if (holder.isMulticast() || !mib->findPeerRateSet(holder))
+                    holder = MacAddress::UNSPECIFIED_ADDRESS;
+            }
+            setOrExtendNav(header->getDurationField(), holder);
+        }
         return true;
     }
     else {
@@ -159,6 +182,8 @@ AmpduReception Rx::lowerAggregateReceived(Packet *packet)
     take(packet);
     AmpduReception result;
     auto indication = packet->findTag<Ieee80211AmpduInd>();
+    auto mode = packet->findTag<Ieee80211ModeInd>();
+    bool vht = mode && mode->getMode()->getVhtMcsIndex() >= 0;
     auto topology = std::make_shared<AmpduTopology>();
     result.topology = topology;
     if (indication && indication->getHeaderSuccessful() && indication->getAggregation() && indication->getContentComplete()) {
@@ -194,14 +219,14 @@ AmpduReception Rx::lowerAggregateReceived(Packet *packet)
                     }
                     result.anyCorrect = true;
                     const auto& header = member->peekAtFront<Ieee80211MacHeader>();
-                    if (header->getReceiverAddress() != address)
+                    if (header->getReceiverAddress() != address && isNavRelevant(packet))
                         setOrExtendNav(header->getDurationField());
                     if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
                         if (data->getSequenceNumber().isSpecified())
                             topology->members.back().sequence = data->getSequenceNumber();
                     }
                     result.members.push_back({std::move(member), offset});
-                });
+                }, vht);
         if (!complete && parsedEnd < topology->length)
             topology->delimiters.push_back({parsedEnd, false});
     }
@@ -271,7 +296,10 @@ void Rx::recomputeMediumFree()
     // Mode changes are published before the matching reception and transmission states.
     bool receptive = (radioMode == IRadio::RADIO_MODE_RECEIVER && transmissionState == IRadio::TRANSMISSION_STATE_UNDEFINED) ||
                      (radioMode == IRadio::RADIO_MODE_TRANSCEIVER && transmissionState == IRadio::TRANSMISSION_STATE_IDLE);
-    mediumFree = receptionState == IRadio::RECEPTION_STATE_IDLE && receptive && !endNavTimer->isScheduled();
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    bool physicalIdle = channelAccess && channelAccess->hasGroupedCca() ? !channelAccess->isPrimaryCcaBusy() :
+            receptionState == IRadio::RECEPTION_STATE_IDLE;
+    mediumFree = physicalIdle && receptive && !endNavTimer->isScheduled();
     // IEEE Std 802.11-2024, 10.23.2.2: active TXNAV excludes local contention.
     contentionFree = mediumFree && getTxnavRemaining() == 0 && !contentionBlocked;
     if (contentionFree != oldContentionFree) {
@@ -280,6 +308,20 @@ void Rx::recomputeMediumFree()
     }
     if (mediumFree && !oldMediumFree)
         mac->sendDownPendingRadioConfigMsg();
+}
+
+bool Rx::requiresSecondaryChannelCheck() const
+{
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    return channelAccess && channelAccess->hasBondedChannel();
+}
+
+bool Rx::secondaryChannelsIdle(Hz width, simtime_t interval) const
+{
+    if (width <= MHz(20))
+        return true;
+    auto channelAccess = dynamic_cast<const IIeee80211ChannelAccess *>(radio.getNullable());
+    return !channelAccess || !channelAccess->hasBondedChannel() || channelAccess->hasSecondaryChannelsBeenIdle(width, interval);
 }
 
 void Rx::receptionStateChanged(IRadio::ReceptionState state)
@@ -312,6 +354,32 @@ void Rx::transmissionStateChanged(IRadio::TransmissionState state)
 
 void Rx::setOrExtendNav(simtime_t navInterval)
 {
+    setOrExtendNav(navInterval, MacAddress::UNSPECIFIED_ADDRESS);
+}
+
+bool Rx::isNavRelevant(const Packet *packet) const
+{
+    // IEEE Std 802.11-2024, 11.38.5: primary NAV excludes a PPDU wholly outside the primary channel.
+    if (!requiresSecondaryChannelCheck())
+        return true;
+    auto band = packet->findTag<SignalBandInd>();
+    if (!band || !std::isfinite(band->getCenterFrequency().get()) || band->getCenterFrequency() <= Hz(0) ||
+            !std::isfinite(band->getBandwidth().get()) || band->getBandwidth() <= Hz(0))
+        return true;
+    if (!std::isfinite(primaryCenterFrequency.get()))
+        return true;
+    auto low = band->getCenterFrequency() - band->getBandwidth() / 2;
+    auto high = band->getCenterFrequency() + band->getBandwidth() / 2;
+    return low < primaryCenterFrequency + MHz(10) && high > primaryCenterFrequency - MHz(10);
+}
+
+bool Rx::permitsCtsFor(const MacAddress& holder) const
+{
+    return !endNavTimer->isScheduled() || (!holder.isUnspecified() && holder == navHolder);
+}
+
+void Rx::setOrExtendNav(simtime_t navInterval, const MacAddress& holder)
+{
     ASSERT(navInterval >= 0);
     if (navInterval > 0) {
         simtime_t endNav = simTime() + navInterval;
@@ -324,6 +392,7 @@ void Rx::setOrExtendNav(simtime_t navInterval)
         }
         else
             emit(navChangedSignal, SimTime::ZERO);
+        navHolder = holder;
         EV_INFO << "Setting NAV to " << navInterval << std::endl;
         scheduleAt(endNav, endNavTimer);
         emit(navChangedSignal, endNav - simTime());
@@ -560,7 +629,14 @@ void Rx::receiveSignal(cComponent *source, simsignal_t signalID, intval_t value,
     discardExpiredReception();
     if (dynamic_cast<IRadio *>(source) != radio.getNullable())
         return;
-    if (signalID == FlatRadioBase::listeningChangedSignal)
+    if (signalID == Ieee80211Radio::radioChannelChangedSignal) {
+        auto channel = dynamic_cast<const Ieee80211RadioChannelChangedDetails *>(details);
+        auto band = channel ? channel->getBand() : nullptr;
+        primaryCenterFrequency = band && value >= 0 && value < band->getNumChannels() ? band->getCenterFrequency(value) : Hz(NaN);
+    }
+    else if (signalID == Ieee80211Radio::channelCcaChangedSignal)
+        recomputeMediumFree();
+    else if (signalID == FlatRadioBase::listeningChangedSignal)
         invalidateFutureInterframeHistory();
     else if (signalID == IRadio::radioModeChangedSignal) {
         if (value == IRadio::RADIO_MODE_OFF)

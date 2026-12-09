@@ -24,8 +24,9 @@ class INET_API IMpduAggregation
 
     virtual Packet *aggregateFrames(std::vector<Packet *> *frames) = 0;
 
-    // These HT operations borrow the sources. Zero length or nullptr means refusal without source changes.
-    // Spacing is the receiver's encoded value (0..7). The byte limit includes delimiters and padding.
+    // These operations borrow the sources. Zero length or nullptr means refusal without source changes.
+    // Spacing is the receiver's encoded value (0..7). Lengths include delimiters and inter-member
+    // padding, and exclude VHT EOF padding.
     virtual B computeAggregateLength(const std::vector<Packet *>& frames, const physicallayer::IIeee80211Mode *mode,
             int minimumMpduStartSpacing) const = 0;
     virtual Packet *aggregateFrames(const std::vector<Packet *>& frames, const physicallayer::IIeee80211Mode *mode,

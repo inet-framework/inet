@@ -27,6 +27,7 @@ class INET_API Ieee80211Transmitter : public FlatTransmitterBase, public IIeee80
     const IIeee80211Mode *mode = nullptr;
     const IIeee80211Band *band = nullptr;
     const Ieee80211Channel *channel = nullptr;
+    bool bondedWidthSupport = false;
 
   protected:
     virtual void initialize(int stage) override;
@@ -45,6 +46,7 @@ class INET_API Ieee80211Transmitter : public FlatTransmitterBase, public IIeee80
     virtual void setBand(const IIeee80211Band *band);
     virtual void setChannel(const Ieee80211Channel *channel);
     virtual void setChannelNumber(int channelNumber);
+    void setBondedWidthSupport(bool enabled) { bondedWidthSupport = enabled; }
 
     virtual const Ieee80211Channel *getChannel() const { return channel; }
     virtual bool isHtChannelWidthSupported(Hz channelWidth) const override;

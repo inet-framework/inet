@@ -4,6 +4,10 @@ The source sends sixty UDP payloads through an AP to a second station.
 The fixture checks actual member FCS, shared addresses and Duration, policy bits, and implicit responses.
 The matrix varies scalar or dimensional PHY, NIST or Yans, protection, and TXOP limit.
 All cases use seed zero and fixed HT20 long-GI DATA rates.
+An additional VHT20 case removes received region tags from a two-member aggregate,
+damages its second member, and verifies a Compressed Block Ack with only the first member set.
+Protected VHT80 cases check encoded Duration/ID against tight TXOP limits with fractional propagation,
+including CTS arriving before the configured propagation bound.
 
 %extraargs: -r 0..15
 
@@ -23,10 +27,52 @@ All cases use seed zero and fixed HT20 long-GI DATA rates.
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/errormodel/Ieee80211NistErrorModel.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ISnir.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IReception.h"
 
 using namespace inet;
 using namespace inet::ieee80211;
 using namespace inet::physicallayer;
+
+struct UntaggedVhtObservation
+{
+    bool partialReceived = false;
+    bool bitmapSent = false;
+    int firstSequence = -1;
+    int secondSequence = -1;
+};
+
+static UntaggedVhtObservation untaggedVht;
+
+class UntaggedVhtMac : public Ieee80211Mac
+{
+  protected:
+    void handleLowerPacket(Packet *packet) override {
+        auto indication = packet->findTag<Ieee80211AmpduInd>();
+        auto mode = packet->findTag<Ieee80211ModeInd>();
+        if (indication && indication->getAggregation() && mode && mode->getMode()->getVhtMcsIndex() >= 0) {
+            packet->clearRegionTags();
+            ASSERT(packet->getNumRegionTags() == 0);
+            if (!untaggedVht.partialReceived) {
+                std::vector<std::pair<int, bool>> members;
+                bool complete = MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
+                        [](const auto&, B, bool valid) { ASSERT(valid); },
+                        [&](const Ptr<const Chunk>& content, B) {
+                            Packet member("member", content);
+                            auto header = member.peekAtFront<Ieee80211DataHeader>(b(-1), Chunk::PF_ALLOW_INCORRECT);
+                            members.emplace_back(header->getSequenceNumber().get(), content->isCorrect());
+                        }, true);
+                if (complete && members.size() == 2 && members[0].second && !members[1].second) {
+                    untaggedVht.firstSequence = members[0].first;
+                    untaggedVht.secondSequence = members[1].first;
+                    untaggedVht.partialReceived = true;
+                }
+            }
+        }
+        Ieee80211Mac::handleLowerPacket(packet);
+    }
+};
+Define_Module(UntaggedVhtMac);
 
 class AmpduExchangeLossModel : public Ieee80211NistErrorModel
 {
@@ -35,8 +81,13 @@ class AmpduExchangeLossModel : public Ieee80211NistErrorModel
     mutable int probeResponses = 0;
     mutable int partialTransmission = -1;
     mutable int partialMembers = 0;
+    mutable int vhtTransmission = -1;
+    mutable simtime_t vhtMemberStart;
+    mutable simtime_t vhtMemberEnd;
   public:
     double computePacketErrorRate(const ISnir *snir, IRadioSignal::SignalPart part) const override {
+        if (par("lossMode").intValue() == 4)
+            return 0;
         auto transmission = snir->getReception()->getTransmission();
         auto packet = transmission->getPacket();
         auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
@@ -56,7 +107,38 @@ class AmpduExchangeLossModel : public Ieee80211NistErrorModel
         }
         return found->second ? 1 : 0;
     }
-    double computePacketErrorRate(const ISnir *snir, IRadioSignal::SignalPart part, b bitLength, simtime_t, simtime_t) const override {
+    double computePacketErrorRate(const ISnir *snir, IRadioSignal::SignalPart part, b bitLength, simtime_t start, simtime_t end) const override {
+        if (par("lossMode").intValue() == 4) {
+            auto reception = snir->getReception();
+            auto transmission = dynamic_cast<const Ieee80211Transmission *>(reception->getTransmission());
+            if (!transmission || transmission->getVhtPsduLength() == B(0))
+                return 0;
+            if (vhtTransmission == -1) {
+                auto packet = transmission->getPacket();
+                auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+                std::vector<std::pair<B, B>> members;
+                MacAddress destination;
+                bool complete = MpduDeaggregation::visitSubframes(packet, B(phy->getChunkLength()), transmission->getVhtPsduLength(),
+                        [](const auto&, B, bool) {},
+                        [&](const auto& member, B offset) {
+                            Packet frame("member", member);
+                            destination = frame.peekAtFront<Ieee80211DataHeader>()->getReceiverAddress();
+                            members.emplace_back(offset, B(member->getChunkLength()));
+                        }, true);
+                auto iface = getParentModule()->getParentModule()->getParentModule();
+                auto mib = check_and_cast<const Ieee80211Mib *>(iface->getSubmodule("mib"));
+                if (!complete || members.size() != 2 || destination != mib->address)
+                    return 0;
+                vhtTransmission = transmission->getId();
+                auto dataStart = reception->getStartTime(IRadioSignal::SIGNAL_PART_DATA);
+                auto dataDuration = reception->getEndTime(IRadioSignal::SIGNAL_PART_DATA) - dataStart;
+                double length = transmission->getVhtPsduLength().get<B>();
+                vhtMemberStart = dataStart + dataDuration * (members[1].first.get<B>() / length);
+                vhtMemberEnd = dataStart + dataDuration * ((members[1].first + members[1].second).get<B>() / length);
+            }
+            return transmission->getId() == vhtTransmission && part == IRadioSignal::SIGNAL_PART_DATA &&
+                    start < vhtMemberEnd && end > vhtMemberStart;
+        }
         if (part != IRadioSignal::SIGNAL_PART_DATA)
             return computePacketErrorRate(snir, part);
         auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(snir->getReception()->getTransmission()->getPacket());
@@ -91,6 +173,7 @@ class AmpduExchangeHcf : public Hcf
     int attemptOutcomes = 0;
     int retryBatches = 0;
     int mixedBatches = 0;
+    int checkedTxopGrids = 0;
     std::map<int64_t, simtime_t> deadlines;
     static bool isAggregate(Packet *packet) {
         return dynamicPtrCast<const Ieee80211MpduSubframeHeader>(packet->peekAtFront<Chunk>()) != nullptr;
@@ -144,8 +227,14 @@ class AmpduExchangeHcf : public Hcf
                 dataAfterProbe++;
             barsSinceData = 0;
             auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
-            ASSERT(mode->getHtMcsIndex() >= 0 && !mode->isHtShortGuardInterval());
-            ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
+            ASSERT((mode->getHtMcsIndex() >= 0 && !mode->isHtShortGuardInterval()) ||
+                    (mode->getVhtMcsIndex() >= 0 && !mode->isVhtShortGuardInterval()));
+            if (par("checkVhtTxopGrid").boolValue()) {
+                if (mode->getVhtMcsIndex() != 7 || mode->getDataMode()->getBandwidth() != MHz(80) || !prepared->rtsMode)
+                    throw cRuntimeError("TXOP grid check requires RTS-protected VHT80 MCS 7");
+            }
+            else
+                ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
             MacAddress receiver, transmitter;
             Tid tid = -1;
             simtime_t duration = -1;
@@ -170,10 +259,16 @@ class AmpduExchangeHcf : public Hcf
                 auto bytes = member.peekAllAsBytes()->getBytes();
                 ASSERT(ethernetFcs(bytes.data(), bytes.size()) == trailer->getFcs());
                 count++;
-            });
+            }, mode->getVhtMcsIndex() >= 0);
             ASSERT(complete);
             ASSERT(count > 0 && count <= 64);
             ASSERT(mib->findPeerHtState(receiver) && mib->findPeerHtState(receiver)->valid);
+            if (par("checkVhtTxopGrid").boolValue()) {
+                auto txop = edca->getChannelOwner()->getTxopProcedure();
+                if (simTime() + duration > txop->getStart() + txop->getLimit())
+                    throw cRuntimeError("Aggregate Duration/ID advertises past the TXOP deadline");
+                checkedTxopGrids++;
+            }
             aggregates++;
             members += count;
         }
@@ -205,6 +300,18 @@ class AmpduExchangeHcf : public Hcf
     }
     void recipientProcessTransmittedControlResponseFrame(Packet *packet,
             const Ptr<const Ieee80211MacHeader>& header) override {
+        if (untaggedVht.partialReceived && !untaggedVht.bitmapSent &&
+                getFullPath().find("sta2.") != std::string::npos) {
+            auto bitmap = dynamicPtrCast<const Ieee80211CompressedBlockAck>(header);
+            ASSERT(bitmap);
+            int start = bitmap->getStartingSequenceNumber().get();
+            int first = (untaggedVht.firstSequence - start + 4096) % 4096;
+            int second = (untaggedVht.secondSequence - start + 4096) % 4096;
+            ASSERT(first < 64 && second < 64);
+            ASSERT(bitmap->getBlockAckBitmap().getBit(first));
+            ASSERT(!bitmap->getBlockAckBitmap().getBit(second));
+            untaggedVht.bitmapSent = true;
+        }
         if (dynamicPtrCast<const Ieee80211CompressedBlockAck>(header)) {
             auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
             ASSERT(mode->getHtMcsIndex() < 0);
@@ -234,9 +341,17 @@ class AmpduExchangeTest : public cSimpleModule, public cListener
             return;
         }
         delete message;
-        ASSERT(delivered == 60 && bytes == 72000);
+        if (par("untaggedVht").boolValue())
+            std::cout << "Untagged VHT delivery count=" << delivered << " bytes=" << bytes
+                      << " partial=" << untaggedVht.partialReceived << " bitmap=" << untaggedVht.bitmapSent << "\n";
+        ASSERT(delivered == 60 && bytes == (par("untaggedVht").boolValue() ? 210000 : 72000));
+        if (par("untaggedVht").boolValue())
+            ASSERT(untaggedVht.partialReceived && untaggedVht.bitmapSent);
         for (const char *path : {"^.sta1.wlan[0].mac.hcf", "^.ap.wlan[0].mac.hcf"}) {
             auto hcf = check_and_cast<AmpduExchangeHcf *>(getModuleByPath(path));
+            if (hcf->par("checkVhtTxopGrid").boolValue() &&
+                (delivered != 60 || hcf->checkedTxopGrids == 0 || hcf->responses == 0))
+                throw cRuntimeError("TXOP grid check requires completed protected aggregates and delivery of all payloads");
             std::cout << "Aggregate exchange: node=" << path << " aggregates=" << hcf->aggregates
                 << " members=" << hcf->members << " responses=" << hcf->responses
                 << " positive=" << hcf->positive << " probes=" << hcf->probes
@@ -271,9 +386,16 @@ import inet.node.wireless.AccessPoint;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.physicallayer.wireless.common.contract.packetlevel.IRadioMedium;
 import inet.physicallayer.wireless.ieee80211.packetlevel.errormodel.Ieee80211NistErrorModel;
-module AmpduExchangeHcf extends Hcf { parameters: bool requireFreshProbe = default(false); @class(::AmpduExchangeHcf); }
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+module AmpduExchangeHcf extends Hcf {
+    parameters:
+        bool requireFreshProbe = default(false);
+        bool checkVhtTxopGrid = default(false);
+        @class(::AmpduExchangeHcf);
+}
 module AmpduExchangeLossModel extends Ieee80211NistErrorModel { parameters: int lossMode = default(0); @class(::AmpduExchangeLossModel); }
-simple AmpduExchangeTest { parameters: bool recovery = default(false); @class(::AmpduExchangeTest); }
+module UntaggedVhtMac extends Ieee80211Mac { parameters: @class(::UntaggedVhtMac); }
+simple AmpduExchangeTest { parameters: bool recovery = default(false); bool untaggedVht = default(false); @class(::AmpduExchangeTest); }
 network AmpduExchangeNetwork {
     submodules:
         configurator: Ipv4NetworkConfigurator;
@@ -357,6 +479,46 @@ constraint = $medium == "Ieee80211ScalarRadioMedium" && $model == "Ieee80211Nist
 **.txopProcedure.txopLimit = 0s
 **.txopProcedure.protectionMechanism = "multiple"
 
+[Config VhtInfrastructure]
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.backgroundNoise.power = nan dBm
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+**.wlan[*].opMode = "ac"
+**.wlan[*].negotiatedVht = true
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.antenna.numAntennas = 1
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+**.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
+**.wlan[*].mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
+
+[Config VhtUntagged]
+extends = VhtInfrastructure
+constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee80211NistErrorModel" && $protection == "single" && $limit == 0s
+*.test.untaggedVht = true
+*.sta1.app[0].messageLength = 3500B
+**.fragmentationThreshold = 3900B
+**.wlan[*].mac.mtu = 3900B
+*.sta2.wlan[0].mac.typename = "UntaggedVhtMac"
+*.sta2.wlan[0].radio.receiver.errorModel.typename = "AmpduExchangeLossModel"
+*.sta2.wlan[0].radio.receiver.errorModel.lossMode = 4
+**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
+**.rtsPolicy.rtsThreshold = 10000B
+**.txopProcedure.txopLimit = 0s
+
+[Config VhtTxopGrid]
+extends = VhtInfrastructure
+constraint = $medium == "Ieee80211DimensionalRadioMedium" && $model == "Ieee80211NistErrorModel" && $protection == "multiple" && $limit == 0s
+*.radioMedium.propagation.propagationTime = ${gridPropagation=1.875us,1.875us,1.475us ! gridLimit}
+**.wlan[*].radio.channelWidth = "80MHz"
+**.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 292.5Mbps
+**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 80MHz
+**.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = 3.75us
+**.wlan[*].mac.hcf.checkVhtTxopGrid = true
+**.txopProcedure.txopLimit = ${gridLimit=436us,437us,436.75us}
+
 %file: check-exchange.py
 from pathlib import Path
 import os
@@ -374,6 +536,21 @@ assert result.returncode == 0, result.stdout
 assert "Run statistics: total 3, successful 3" in result.stdout
 assert "Warning:" not in result.stdout
 print("Sixteen infrastructure cases and three response-loss recovery cases passed.")
+command[command.index("Recovery")] = "VhtUntagged"
+command[command.index("0..2")] = "0"
+result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+Path("vht-untagged.out").write_text(result.stdout)
+assert result.returncode == 0, result.stdout
+assert "Untagged VHT delivery count=60 bytes=210000 partial=1 bitmap=1" in result.stdout
+assert "Warning:" not in result.stdout
+print("VHT untagged partial aggregate exchange passed.")
+command[command.index("VhtUntagged")] = "VhtTxopGrid"
+command[-1] = "0..2"
+result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+Path("vht-txop-grid.out").write_text(result.stdout)
+assert result.returncode == 0, result.stdout
+assert "Run statistics: total 3, successful 3" in result.stdout
+assert "Warning:" not in result.stdout
 
 %contains: stdout
 Implicit aggregate exchange assertions passed.

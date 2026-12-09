@@ -1,0 +1,44 @@
+%description:
+The negotiated catalog contains every single-stream long-GI MCS 0-7 at 20, 40 and 80 MHz.
+
+%includes:
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+const auto *base = Ieee80211ModeSet::getModeSet("ac");
+const auto *profile = Ieee80211ModeSet::getNegotiatedVhtModeSet();
+ASSERT(Ieee80211ModeSet::getModeSet("ac-negotiated") == profile);
+const auto *ht5 = Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
+ASSERT(ht5->getHtSupportedChannelWidths().count(MHz(40)) != 0);
+ASSERT(ht5->getReferenceMode()->getSifsTime() == SimTime(16, SIMTIME_US));
+ASSERT(ht5->getReferenceMode()->getSlotTime() == SimTime(9, SIMTIME_US));
+ASSERT(base != profile);
+int vhtCount = 0;
+for (int index = 0; index < profile->getNumModes(); index++) {
+    const auto *mode = profile->getMode(index);
+    if (mode->getVhtMcsIndex() >= 0) {
+        ASSERT(mode->getVhtMcsIndex() <= 7 && !mode->isVhtShortGuardInterval());
+        ASSERT(mode->getDataMode()->getNumberOfSpatialStreams() == 1);
+        vhtCount++;
+    }
+}
+ASSERT(vhtCount == 24);
+for (int width : {20, 40, 80}) {
+    for (int mcs = 0; mcs < 8; mcs++) {
+        bool found = false;
+        for (int index = 0; index < profile->getNumModes(); index++) {
+            const auto *mode = profile->getMode(index);
+            if (mode->getVhtMcsIndex() == mcs && !mode->isVhtShortGuardInterval() &&
+                    mode->getDataMode()->getBandwidth() == MHz(width) &&
+                    mode->getDataMode()->getNumberOfSpatialStreams() == 1)
+                found = true;
+        }
+        ASSERT(found);
+    }
+}
+std::cout << "negotiated VHT mode set passed\n";
+
+%contains: stdout
+negotiated VHT mode set passed

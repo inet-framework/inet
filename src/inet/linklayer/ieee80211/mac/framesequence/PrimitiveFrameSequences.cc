@@ -8,6 +8,7 @@
 
 
 #include "inet/linklayer/ieee80211/mac/framesequence/PrimitiveFrameSequences.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -118,6 +119,13 @@ IFrameSequenceStep *CtsFs::prepareStep(FrameSequenceContext *context)
     }
 }
 
+static bool ctsMatchesRtsBandwidth(const Packet *rts, const Packet *cts)
+{
+    auto request = rts->findTag<physicallayer::Ieee80211BandwidthSignalingReq>();
+    auto indication = cts->findTag<physicallayer::Ieee80211BandwidthSignalingInd>();
+    return !request || (indication && indication->getBandwidth() == request->getBandwidth());
+}
+
 bool CtsFs::completeStep(FrameSequenceContext *context)
 {
     switch (step) {
@@ -126,7 +134,9 @@ bool CtsFs::completeStep(FrameSequenceContext *context)
             step++;
             auto receivedPacket = receiveStep->getReceivedFrame();
             const auto& receivedHeader = receivedPacket->peekAtFront<Ieee80211MacHeader>();
-            return context->isForUs(receivedHeader) && receivedHeader->getType() == ST_CTS;
+            auto rts = check_and_cast<ITransmitStep *>(context->getStep(firstStep - 1))->getFrameToTransmit();
+            return context->isForUs(receivedHeader) && receivedHeader->getType() == ST_CTS &&
+                    ctsMatchesRtsBandwidth(rts, receivedPacket);
         }
         default:
             throw cRuntimeError("Unknown step");
@@ -339,7 +349,9 @@ bool RtsCtsFs::completeStep(FrameSequenceContext *context)
             step++;
             auto receivedPacket = receiveStep->getReceivedFrame();
             const auto& receivedHeader = receivedPacket->peekAtFront<Ieee80211MacHeader>();
-            return context->isForUs(receivedHeader) && receivedHeader->getType() == ST_CTS;
+            auto rts = check_and_cast<ITransmitStep *>(context->getStep(firstStep))->getFrameToTransmit();
+            return context->isForUs(receivedHeader) && receivedHeader->getType() == ST_CTS &&
+                    ctsMatchesRtsBandwidth(rts, receivedPacket);
         }
         default:
             throw cRuntimeError("Unknown step");

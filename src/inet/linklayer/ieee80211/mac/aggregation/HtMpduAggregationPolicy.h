@@ -13,6 +13,7 @@ class INET_API HtMpduAggregationPolicy : public SimpleModule, public IMpduAggreg
 {
   public:
     virtual bool isEnabled() const override { return true; }
+    virtual bool supportsVht() const override { return true; }
     // The legacy consuming path has no negotiated context and cannot enable HT aggregation.
     virtual std::vector<Packet *> *computeAggregateFrames(std::vector<Packet *> *frames) override { return nullptr; }
     virtual std::vector<Packet *> selectFrames(const std::vector<Packet *>& candidates, const MpduAggregationLimits& limits) const override;

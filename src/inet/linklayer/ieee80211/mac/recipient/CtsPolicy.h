@@ -30,6 +30,9 @@ class INET_API CtsPolicy : public ModeSetModuleBase, public ICtsPolicy
 
   public:
     virtual bool isCtsNeeded(const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
+    virtual bool isCtsNeeded(const Packet *, const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override {
+        return isCtsNeeded(rtsFrame);
+    }
     virtual simtime_t computeCtsDurationField(Packet *packet, const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
 };
 

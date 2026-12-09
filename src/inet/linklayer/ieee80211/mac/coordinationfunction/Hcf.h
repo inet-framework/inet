@@ -88,6 +88,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     static simsignal_t blockAckAgreementDeletedSignal;
 
   protected:
+    Hz openingBondedExchangeWidth = Hz(NaN);
     Ieee80211Mac *mac = nullptr;
     Ieee80211Mib *mib = nullptr;
     IRateControl *dataAndMgmtRateControl = nullptr;
@@ -184,6 +185,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     static simtime_t encodeDuration(simtime_t duration, bool holder);
     static simtime_t computeEncodedReservationEnd(simtime_t ppduEnd, simtime_t requiredEnd, bool holder);
     simtime_t computeImmediateResponseDuration(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header);
+    simtime_t computeMpduDuration(const physicallayer::IIeee80211Mode *mode, b length) const;
     bool usesMultipleProtectionResponseBounds(const TxopProcedure *txop, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const;
     simtime_t computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration);
     DataPreparationResult prepareDataTransmission(FrameSequenceContext *context);
@@ -212,7 +214,8 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     simtime_t reserveBasicDataContinuation(const FrameSequenceContext *context, Packet *candidate,
             const MacAddress& peer, Tid tid, simtime_t budget, simtime_t start, Packet *precedingData);
     void commitPostBarData(const FrameSequenceContext *context, const Ptr<const Ieee80211BasicBlockAck>& response);
-    simtime_t computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data);
+    Hz getBondedRtsWidthLimit(Hz dataWidth) const;
+    simtime_t computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data, Hz dataWidth);
     std::unique_ptr<PreparedQosData> prepareBasicSizedData(queueing::IPacketQueue *queue, bool allowAggregation,
             const Ptr<const Ieee80211DataHeader>& header, const std::function<bool(b)>& fits,
             const std::function<bool(Packet *)>& eligible);

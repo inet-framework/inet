@@ -77,11 +77,26 @@ void Dcf::handleMessage(cMessage *msg)
         throw cRuntimeError("Unknown msg type");
 }
 
-void Dcf::channelGranted(IChannelAccess *channelAccess)
+void Dcf::channelGranted(IChannelAccess *access)
 {
     Enter_Method("channelGranted");
-    ASSERT(this->channelAccess == channelAccess);
+    ASSERT(channelAccess == access);
     if (!frameSequenceHandler->isSequenceRunning()) {
+        if (rx->requiresSecondaryChannelCheck()) {
+            auto candidate = channelAccess->getInProgressFrames()->peekInProgressFrameToTransmitExcluding(nullptr, simTime());
+            auto queue = channelAccess->getPendingQueue();
+            if (!candidate && !queue->isEmpty())
+                candidate = queue->getPacket(0);
+            if (candidate) {
+                auto header = candidate->peekAtFront<Ieee80211MacHeader>();
+                auto mode = rateSelection->computeMode(candidate, header);
+                if (!rx->secondaryChannelsIdle(mode->getDataMode()->getBandwidth(), modeSet->getSifsTime() + modeSet->getSlotTime())) {
+                    channelAccess->releaseChannel(this);
+                    channelAccess->requestChannel(this);
+                    return;
+                }
+            }
+        }
         frameSequenceHandler->startFrameSequence(new DcfFs(), buildContext(), this);
     }
 }

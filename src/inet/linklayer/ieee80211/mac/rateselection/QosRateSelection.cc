@@ -102,6 +102,12 @@ const IIeee80211Mode *QosRateSelection::computeResponseAckFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, dataOrMgmtHeader);
     ASSERT(modeSet->containsMode(mode));
+    // IEEE Std 802.11-2024, 10.6.6.1: use the non-HT response format for these HT and VHT DATA profiles.
+    bool negotiatedVht = par("vhtSingleMpdu").boolValue();
+    if ((mode->getVhtMcsIndex() >= 0 && negotiatedVht) ||
+            (mode->getHtMcsIndex() >= 0 && (negotiatedVht || modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)") ||
+                    mode->getDataMode()->getBandwidth() == MHz(40))))
+        return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseAckFrameMode) {
         if (modeSet->getIsMandatory(mode))
@@ -121,6 +127,11 @@ const IIeee80211Mode *QosRateSelection::computeResponseCtsFrameMode(Packet *pack
     // TODO BSSBasicRateSet, alternate rate
     auto mode = getMode(packet, rtsFrame);
     ASSERT(modeSet->containsMode(mode));
+    if (mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue() &&
+            mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+            (role == ResponseQueryRole::PREDICT ? mib->findPeerVhtState(rtsFrame->getReceiverAddress()) != nullptr :
+             rtsFrame->getTransmitterAddress().isMulticast() && packet->findTag<Ieee80211BandwidthSignalingInd>()))
+        return computePrimaryNonHtResponseMode(mode);
     const IIeee80211Mode *responseMode;
     if (!responseCtsFrameMode) {
         if (modeSet->getIsMandatory(mode))
@@ -154,13 +165,13 @@ const IIeee80211Mode *QosRateSelection::computeResponseBlockAckFrameMode(Packet 
         throw cRuntimeError("Unknown BlockAckReq frame type");
 }
 
-const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(const IIeee80211Mode *received)
+const IIeee80211Mode *QosRateSelection::computePrimaryNonHtResponseMode(const IIeee80211Mode *received) const
 {
     auto referenceRate = received->getNonHtReferenceRate();
     auto receivedClass = received->getModulationClass();
     bool highThroughput = receivedClass == IIeee80211Mode::ModulationClass::HT || receivedClass == IIeee80211Mode::ModulationClass::VHT;
     if (!std::isfinite(referenceRate.get()))
-        throw cRuntimeError("Compressed Block Ack has no non-HT reference rate for the BAR mode");
+        throw cRuntimeError("No non-HT reference rate for the eliciting mode");
     const Ieee80211RateSet *basic = mib ? &mib->getBssRateSet().basic : nullptr;
     auto matchesClass = [received, receivedClass, highThroughput](const IIeee80211Mode *candidate) {
         auto modulation = candidate->getModulationClass();
@@ -184,14 +195,22 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(co
             break;
     }
     if (!primary)
-        throw cRuntimeError("Compressed Block Ack has no legal non-HT response mode");
+        throw cRuntimeError("No legal primary non-HT response mode");
+    return primary;
+}
+
+const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckResponseMode(const IIeee80211Mode *received)
+{
+    auto primary = computePrimaryNonHtResponseMode(received);
     if (!responseBlockAckFrameMode || responseBlockAckFrameMode == primary)
         return primary;
     auto alternate = responseBlockAckFrameMode;
     auto rate = alternate->getDataMode()->getNetBitrate();
+    const Ieee80211RateSet *basic = mib ? &mib->getBssRateSet().basic : nullptr;
     bool basicOrMandatory = (basic && basic->known && basic->legacyRates.count(rate)) || modeSet->getIsMandatory(alternate);
     // IEEE Std 802.11-2024, 10.6.6.5.4: an alternate preserves modulation and actual response duration.
-    if (!matchesClass(alternate) || alternate->getModulationClass() != primary->getModulationClass() || !basicOrMandatory ||
+    if (alternate->getModulationClass() != primary->getModulationClass() ||
+        alternate->getLegacyPreambleType() != primary->getLegacyPreambleType() || !basicOrMandatory ||
         alternate->getDuration(LENGTH_COMPRESSED_BLOCKACK) != primary->getDuration(LENGTH_COMPRESSED_BLOCKACK))
         throw cRuntimeError("responseBlockAckFrameBitrate is not a legal alternate Compressed Block Ack response rate");
     return alternate;
@@ -235,8 +254,31 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckReqMode(Packet 
     return selected;
 }
 
+const IIeee80211Mode *QosRateSelection::computePrimaryOfdmFrameMode(const IIeee80211Mode *configured) const
+{
+    const auto& basic = mib->getBssRateSet().basic;
+    const auto eligible = [&](const IIeee80211Mode *mode) {
+        return mode && mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+                mode->getDataMode()->getBandwidth() == MHz(20) &&
+                (basic.known && !basic.legacyRates.empty() ? basic.legacyRates.count(mode->getDataMode()->getNetBitrate()) != 0 :
+                 modeSet->getIsMandatory(mode));
+    };
+    if (eligible(configured))
+        return configured;
+    const IIeee80211Mode *best = nullptr;
+    for (auto mode : modeSet->getLegacyOperationalModes())
+        if (eligible(mode) && (!best || mode->getDataMode()->getNetBitrate() > best->getDataMode()->getNetBitrate()))
+            best = mode;
+    if (!best)
+        throw cRuntimeError("No primary-20 OFDM mode is available for the BSS");
+    return best;
+}
+
 const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader)
 {
+    bool management = dynamicPtrCast<const Ieee80211MgmtHeader>(dataOrMgmtHeader) != nullptr;
+    if (mib && mib->isVhtOperationSupported() && (management || dataOrMgmtHeader->getReceiverAddress().isMulticast()))
+        return computePrimaryOfdmFrameMode(management ? mgmtFrameMode : dataFrameMode);
     // Per-receiver override for originated unicast data frames (see dataFrameBitratePerReceiver).
     // Wins over the interface-wide dataFrameMode / rate control; group-addressed and management
     // frames are left to the existing rules below.
@@ -353,8 +395,30 @@ const IIeee80211Mode *QosRateSelection::computeMode(Packet *packet, const Ptr<co
 {
     if (auto dataOrMgmtHeader = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header))
         return computeDataOrMgmtFrameMode(dataOrMgmtHeader);
+    else if (auto rts = dynamicPtrCast<const Ieee80211RtsFrame>(header))
+        return computeRtsMode(packet, rts, txopProcedure, Hz(NaN));
     else
         return getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+}
+
+const IIeee80211Mode *QosRateSelection::computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
+        TxopProcedure *txopProcedure, Hz exchangeWidth, bool aggregateProtection)
+{
+    // IEEE Std 802.11-2024, 10.3.2.9 and 10.6.6.2: bandwidth-signaling RTS uses a primary non-HT rate.
+    bool negotiatedVht = mib && mib->isVhtOperationSupported() && par("vhtSingleMpdu").boolValue();
+    bool bandwidthSignaling = negotiatedVht && mib->findPeerVhtState(header->getReceiverAddress());
+    bool bondedProfile = negotiatedVht || modeSet == Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
+    if (!(bandwidthSignaling || (mib && bondedProfile && (aggregateProtection || exchangeWidth > MHz(20))))) {
+        auto mode = getPeerCompatibleMode(header->getReceiverAddress(), computeControlFrameMode(header, txopProcedure));
+        if (mib && exchangeWidth >= MHz(20) && mode->getDataMode()->getBandwidth() > exchangeWidth)
+            return computePrimaryOfdmFrameMode(nullptr);
+        return mode;
+    }
+    auto configured = getPeerCompatibleMode(header->getReceiverAddress(), controlFrameMode);
+    auto mode = computePrimaryOfdmFrameMode(configured);
+    if (configured && mode != configured)
+        throw cRuntimeError("controlFrameBitrate does not resolve to a legal primary non-HT RTS rate for the BSS");
+    return mode;
 }
 
 
@@ -376,7 +440,13 @@ const IIeee80211Mode *QosRateSelection::getPeerCompatibleResponseMode(const Ptr<
 
 const IIeee80211Mode *QosRateSelection::getPeerCompatibleMode(const MacAddress& peerAddress, const IIeee80211Mode *mode) const
 {
-    if (mode == nullptr || peerAddress.isMulticast() || !mib || mode->getHtMcsIndex() < 0)
+    if (mode == nullptr || peerAddress.isMulticast() || !mib)
+        return mode;
+    if (mode->getVhtMcsIndex() >= 0 && mib->isVhtOperationSupported())
+        return selectPeerCompatibleVhtMode(modeSet, mib->getLocalVhtCapabilities(), mib->getLocalVhtOperation(),
+                mib->findPeerVhtState(peerAddress), mode, mib->findPeerHtState(peerAddress), peerAddress,
+                mib->hasHtOperation() ? &mib->getHtOperation() : nullptr);
+    if (mode->getHtMcsIndex() < 0)
         return mode;
     return selectPeerCompatibleMode(modeSet, mib->findPeerCapabilities(peerAddress), mode, peerAddress,
             mib->hasHtOperation() ? &mib->getHtOperation() : nullptr, mib->relationshipAllowsHt(peerAddress));

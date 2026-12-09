@@ -22,5 +22,6 @@ simple SingleProtectionMechanism extends SimpleModule
         string modeSetModule = default(""); // Required catalog provider; supplied by the enclosing MAC // Configured MAC catalog provider
         @class(SingleProtectionMechanism);
         string rateSelectionModule;
+        bool vhtSingleMpdu = default(false); // Include VHT single-MPDU framing in pending DATA airtime.
         @display("i=block/encrypt");
 }

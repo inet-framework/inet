@@ -9,8 +9,10 @@
 #include "inet/linklayer/ieee80211/mac/protectionmechanism/SingleProtectionMechanism.h"
 
 #include "inet/common/ModuleAccess.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduAggregation.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/RateSelection.h"
 #include "inet/linklayer/ieee80211/mac/recipient/RecipientAckProcedure.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -24,6 +26,14 @@ void SingleProtectionMechanism::initialize(int stage)
     }
 }
 
+simtime_t SingleProtectionMechanism::computePendingFrameDuration(const physicallayer::IIeee80211Mode *mode, b length, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const
+{
+    auto vhtMode = dynamic_cast<const physicallayer::Ieee80211VhtMode *>(mode);
+    if (vhtMode && dynamicPtrCast<const Ieee80211DataHeader>(header) && par("vhtSingleMpdu").boolValue())
+        return mode->getDuration(MpduAggregation::getVhtSingleMpduPsduLength(B(length), *vhtMode->getDataMode()));
+    return mode->getDuration(length);
+}
+
 //
 // For an RTS that is not part of a dual clear-to-send (CTS) exchange, the Duration/ID field is set
 // to the estimated time, in microseconds, required to transmit the pending frame, plus one CTS
@@ -34,7 +44,7 @@ simtime_t SingleProtectionMechanism::computeRtsDurationField(Packet *rtsPacket, 
 {
     // TODO We assume that the RTS frame is not part of a dual clear-to-send
     auto pendingFrameMode = rateSelection->computeMode(pendingPacket, pendingHeader, txop);
-    simtime_t pendingFrameDuration = pendingFrameMode->getDuration(pendingPacket->getDataLength());
+    simtime_t pendingFrameDuration = computePendingFrameDuration(pendingFrameMode, pendingPacket->getDataLength(), pendingHeader);
     simtime_t ctsFrameDuration = rateSelection->computeResponseCtsFrameMode(rtsPacket, rtsFrame, ResponseQueryRole::PREDICT)->getDuration(LENGTH_CTS);
     simtime_t durationId = ctsFrameDuration + modeSet->getSifsTime() + pendingFrameDuration + modeSet->getSifsTime();
     if (auto dataOrMgmtHeader = dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(pendingHeader)) {
@@ -134,7 +144,7 @@ simtime_t SingleProtectionMechanism::computeDataOrMgmtFrameDurationField(Packet 
             simtime_t duration = ackFrameDuration + modeSet->getSifsTime();
             if (pendingHeader) {
                 auto pendingFrameMode = rateSelection->computeMode(pendingPacket, pendingHeader, txop);
-                simtime_t pendingFrameDuration = pendingFrameMode->getDuration(pendingPacket->getDataLength());
+                simtime_t pendingFrameDuration = computePendingFrameDuration(pendingFrameMode, pendingPacket->getDataLength(), pendingHeader);
                 duration += pendingFrameDuration + modeSet->getSifsTime();
                 if (ackPolicy->isAckNeeded(pendingHeader)) {
                     RateSelection::setFrameMode(pendingPacket, pendingHeader, pendingFrameMode); // KLUDGE
@@ -152,7 +162,7 @@ simtime_t SingleProtectionMechanism::computeDataOrMgmtFrameDurationField(Packet 
             simtime_t duration = 0;
             if (pendingHeader) {
                 auto pendingFrameMode = rateSelection->computeMode(pendingPacket, pendingHeader, txop);
-                simtime_t pendingFrameDuration = pendingFrameMode->getDuration(pendingPacket->getDataLength());
+                simtime_t pendingFrameDuration = computePendingFrameDuration(pendingFrameMode, pendingPacket->getDataLength(), pendingHeader);
                 duration = pendingFrameDuration + modeSet->getSifsTime();
                 if (ackPolicy->isAckNeeded(pendingHeader)) {
                     RateSelection::setFrameMode(pendingPacket, pendingHeader, pendingFrameMode); // KLUDGE

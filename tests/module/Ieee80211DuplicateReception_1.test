@@ -1,0 +1,122 @@
+%description:
+Receive a non-HT duplicate at four 20 MHz listeners, with and without interference on one copy.
+
+%extraargs: -r 0..1
+
+%file: DuplicateReception.cc
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+class DuplicateReceptionDriver : public cSimpleModule
+{
+  protected:
+    int receivedMask = 0;
+    virtual void initialize() override {
+        if (par("jammed").boolValue())
+            scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("jam"));
+        scheduleAt(SimTime(1020, SIMTIME_US), new cMessage("send"));
+        scheduleAt(SimTime(4, SIMTIME_MS), new cMessage("verify"));
+    }
+    virtual void handleMessage(cMessage *message) override {
+        if (message->isSelfMessage()) {
+            std::string action = message->getName();
+            delete message;
+            if (action == "verify") {
+                ASSERT(receivedMask == (par("jammed").boolValue() ? 11 : 15));
+                std::cout << "duplicate reception assertions passed\n";
+                endSimulation();
+                return;
+            }
+            bool jam = action == "jam";
+            auto packet = new Packet(jam ? "interference" : "duplicate", makeShared<BytesChunk>(std::vector<uint8_t>(jam ? 1000 : 100, 0)));
+            packet->addTag<Ieee80211ModeReq>()->setMode(Ieee80211ModeSet::getModeSet("ac")->getMode(bps(Mbps(6)), Hz(MHz(20)), 1));
+            if (!jam)
+                packet->addTag<SignalBandReq>()->setBandwidth(MHz(80));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+            send(packet, jam ? "jamOut" : "out");
+        }
+        else {
+            if (message->isName("duplicate"))
+                receivedMask |= 1 << message->getArrivalGate()->getIndex();
+            delete message;
+        }
+    }
+};
+Define_Module(DuplicateReceptionDriver);
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+simple DuplicateReceptionDriver {
+    parameters: @class(::DuplicateReceptionDriver); bool jammed;
+    gates: input in[4]; output out; output jamOut;
+}
+module DuplicateReceptionNode {
+    parameters: @networkNode;
+    gates: input upperIn; output upperOut; input radioIn @directIn;
+    submodules:
+        mobility: StationaryMobility;
+        radio: Ieee80211DimensionalRadio;
+    connections allowunconnected:
+        upperIn --> radio.upperLayerIn;
+        radio.upperLayerOut --> upperOut;
+        radioIn --> radio.radioIn;
+}
+network Test {
+    submodules:
+        radioMedium: Ieee80211DimensionalRadioMedium;
+        driver: DuplicateReceptionDriver;
+        sender: DuplicateReceptionNode;
+        jammer: DuplicateReceptionNode;
+        receiver[4]: DuplicateReceptionNode;
+    connections allowunconnected:
+        driver.out --> sender.upperIn;
+        driver.jamOut --> jammer.upperIn;
+        for i=0..3 {
+            receiver[i].upperOut --> driver.in[i];
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 5ms
+*.driver.jammed = ${jammed=false,true}
+*.sender.radio.bondedChannel = true
+*.sender.radio.channelWidth = "80MHz"
+*.sender.radio.channelNumber = 0
+*.sender.radio.initialRadioMode = "transmitter"
+*.jammer.radio.channelNumber = 2
+*.jammer.radio.initialRadioMode = "transmitter"
+*.receiver[0].radio.channelNumber = 0
+*.receiver[1].radio.channelNumber = 1
+*.receiver[2].radio.channelNumber = 2
+*.receiver[3].radio.channelNumber = 3
+*.receiver[*].radio.initialRadioMode = "receiver"
+**.radio.opMode = "ac"
+**.radio.bandName = "5 GHz (mapped 20 MHz)"
+**.radio.bandwidth = 20MHz
+**.radio.receiver.bandwidth = 20MHz
+**.radio.transmitter.bitrate = -1bps
+**.radio.antenna.mobilityModule = "^.^.mobility"
+**.mobility.initFromDisplayString = false
+*.receiver[*].mobility.initialX = 11m
+**.mobility.initialX = 10m
+**.mobility.initialY = 10m
+**.mobility.initialZ = 0m
+*.radioMedium.backgroundNoise.power = -110dBm
+*.radioMedium.listeningFilter = false
+*.radioMedium.macAddressFilter = false
+
+%contains: stdout
+duplicate reception assertions passed
+%contains: stdout
+Run statistics: total 2, successful 2

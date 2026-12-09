@@ -110,6 +110,7 @@ class INET_API Ieee80211ModeSet : public IPrintableObject, public cObject
 
     static const Ieee80211ModeSet *findModeSet(const char *mode);
     static const Ieee80211ModeSet *getModeSet(const char *mode);
+    static const Ieee80211ModeSet *getNegotiatedVhtModeSet();
 
     // PHY timing and contention policy remain anchored to the explicitly
     // configured reference mode, independent of bitrate sorting.

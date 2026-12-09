@@ -8,6 +8,7 @@
 
 
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
 
 #include <algorithm>
 
@@ -28,9 +29,13 @@
 #include "inet/linklayer/ieee80211/mac/contract/IContention.h"
 #include "inet/linklayer/ieee80211/mac/contract/IRx.h"
 #include "inet/linklayer/ieee80211/mac/contract/ITx.h"
+#include "inet/linklayer/ieee80211/mac/contract/IOriginatorQosMacDataService.h"
 #include "inet/networklayer/contract/IInterfaceTable.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211ControlInfo_m.h"
 #include "inet/physicallayer/wireless/ieee80211/contract/IIeee80211ReceiverCapabilities.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/contract/IIeee80211TransmitterCapabilities.h"
 
@@ -78,6 +83,7 @@ void Ieee80211Mac::initialize(int stage)
         radioModule->subscribe(IRadio::transmissionStateChangedSignal, this);
         radioModule->subscribe(IRadio::receivedSignalPartChangedSignal, this);
         radioModule->subscribe(packetSentToUpperSignal, this);
+        radioModule->subscribe(Ieee80211Radio::radioChannelChangedSignal, this);
         radio = check_and_cast<IRadio *>(radioModule);
         ds = check_and_cast<IDs *>(getSubmodule("ds"));
         rx = check_and_cast<IRx *>(getSubmodule("rx"));
@@ -98,11 +104,73 @@ void Ieee80211Mac::initialize(int stage)
     }
 }
 
+void Ieee80211Mac::updateLocalVhtCapabilities()
+{
+    if (par("negotiatedVht").boolValue()) {
+        auto interfaceModule = getParentModule();
+        auto radioModule = interfaceModule->getSubmodule("radio");
+        auto qosMac = getSubmodule("hcf");
+        auto dataService = qosMac ? dynamic_cast<const IOriginatorQosMacDataService *>(qosMac->getSubmodule("originatorMacDataService")) : nullptr;
+        if (!mib->infrastructureManagementExchangesFrames || mib->mode != Ieee80211Mib::INFRASTRUCTURE)
+            throw cRuntimeError("negotiatedVht requires full infrastructure AP or STA management");
+        if (modeSet != Ieee80211ModeSet::getNegotiatedVhtModeSet() || !mib->par("vhtSupported").boolValue() ||
+                !radioModule || !radioModule->hasPar("opMode") || strcmp(radioModule->par("opMode").stringValue(), "ac"))
+            throw cRuntimeError("negotiatedVht requires opMode=ac and the negotiated VHT mode set");
+        if (!radioModule->hasPar("negotiatedVht") || !radioModule->par("negotiatedVht").boolValue())
+            throw cRuntimeError("negotiatedVht requires a dimensional IEEE 802.11 radio supporting HT40 and VHT80");
+        if (!mib->qos || !qosMac || !qosMac->par("vhtSingleMpdu").boolValue() || !qosMac->par("isBlockAckSupported").boolValue() ||
+                strcmp(qosMac->par("blockAckVariant").stringValue(), "compressed") || !dataService || !dataService->supportsVhtAggregation())
+            throw cRuntimeError("negotiatedVht requires QoS, Compressed Block Ack and a VHT aggregate policy");
+    }
+    Ieee80211VhtCapabilities localVhtCapabilities;
+    bool supported = modeSet != nullptr && modeSet->getPhyType() == Ieee80211ModeSet::PhyType::VHT && mib->par("vhtSupported");
+    if (!supported) {
+        mib->installLocalVhtCapabilities(localVhtCapabilities, false);
+        return;
+    }
+    auto *configuredRadio = check_and_cast<IRadio *>(getConnectedGate<IRadio>(gate("lowerLayerOut"))->getOwnerModule());
+    int spatialStreamLimit = std::min(configuredRadio->getAntenna()->getNumAntennas(), modeSet->getMaximumNumberOfSpatialStreams());
+    // Advertised maps are bounded by the actual long-GI primary-20 catalog,
+    // as well as the configured directional and antenna limits.
+    std::array<std::array<bool, 10>, 8> catalogMcs = {};
+    for (int i = 0; i < modeSet->getNumModes(); i++) {
+        auto mode = modeSet->getMode(i);
+        auto data = mode->getDataMode();
+        int mcs = mode->getVhtMcsIndex();
+        int nss = data->getNumberOfSpatialStreams();
+        if (mcs >= 0 && mcs <= 9 && nss >= 1 && nss <= 8 && data->getBandwidth() == MHz(20) &&
+                !mode->isVhtShortGuardInterval())
+            catalogMcs[nss - 1][mcs] = true;
+    }
+    auto readMap = [&](const char *parameter, std::array<int, 8>& map) {
+        auto values = check_and_cast<cValueArray *>(mib->par(parameter).objectValue());
+        if (values->size() != 8)
+            throw cRuntimeError("%s requires eight per-NSS MCS maxima", parameter);
+        for (int i = 0; i < 8; i++) {
+            int value = values->get(i).intValue();
+            if (value != -1 && value != 7 && value != 8 && value != 9)
+                throw cRuntimeError("%s entries must be -1, 7, 8 or 9", parameter);
+            int maximum = -1;
+            for (int mcs = 0; mcs <= value && catalogMcs[i][mcs]; mcs++)
+                if (mcs >= 7)
+                    maximum = mcs;
+            map[i] = i < spatialStreamLimit ? maximum : -1;
+        }
+        if (!isValidVhtMcsMap(map))
+            throw cRuntimeError("%s and the VHT catalog must support MCS 0 through 7 at one spatial stream", parameter);
+    };
+    readMap("vhtRxMcsMap", localVhtCapabilities.rxMaxMcs);
+    readMap("vhtTxMcsMap", localVhtCapabilities.txMaxMcs);
+    // The negotiated VHT catalog uses long GI at every supported width.
+    mib->installLocalVhtCapabilities(localVhtCapabilities, true);
+}
+
 void Ieee80211Mac::prepareLocalCapabilities()
 {
     Enter_Method("prepareLocalCapabilities");
     if (mib->hasPreparedLocalCapabilities())
         return;
+    updateLocalVhtCapabilities();
     if (!modeSet->isHtOperationSupported()) {
         mib->installLocalHtCapabilities(Ieee80211HtCapabilities(), false);
         return;
@@ -273,6 +341,33 @@ void Ieee80211Mac::handleUpperPacket(Packet *packet)
 void Ieee80211Mac::handleLowerPacket(Packet *packet)
 {
     auto aggregate = packet->findTag<Ieee80211AmpduInd>();
+    auto receptionMode = packet->findTag<Ieee80211ModeInd>();
+    if (aggregate && aggregate->getHeaderSuccessful() && aggregate->getContentComplete() &&
+            aggregate->getAggregation() && receptionMode && receptionMode->getMode()->getVhtMcsIndex() >= 0 &&
+            packet->getDataLength() >= B(4)) {
+        int flags = Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE |
+                Chunk::PF_ALLOW_IMPROPERLY_REPRESENTED | Chunk::PF_ALLOW_REINTERPRETATION;
+        auto first = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4), flags);
+        if (first->getEofTag()) {
+            std::unique_ptr<Packet> mpdu;
+            bool complete = MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
+                    [](const auto&, B, bool) {},
+                    [&](const Ptr<const Chunk>& content, B offset) {
+                        mpdu = std::make_unique<Packet>(packet->getName(), content);
+                        mpdu->copyTags(*packet);
+                        mpdu->copyRegionTags(*packet, packet->getFrontOffset() + offset, B(0), content->getChunkLength());
+                        mpdu->removeTagIfPresent<Ieee80211AmpduInd>();
+                    }, true);
+            if (complete && mpdu && !mpdu->hasBitError() && !packet->cPacket::hasBitError()) {
+                delete packet;
+                packet = mpdu.release();
+                take(packet);
+                aggregate = nullptr;
+            }
+            else
+                packet->setBitError(true);
+        }
+    }
     if (aggregate && !packet->cPacket::hasBitError() && aggregate->getHeaderSuccessful() && aggregate->getContentComplete() && aggregate->getAggregation()) {
         auto reception = rx->lowerAggregateReceived(packet);
         take(packet);
@@ -314,6 +409,7 @@ void Ieee80211Mac::handleUpperCommand(cMessage *msg)
             if (newConfigureCommand->getChannelNumber() == -1 && oldConfigureCommand->getChannelNumber() != -1) {
                 newConfigureCommand->setChannelNumber(oldConfigureCommand->getChannelNumber());
                 newConfigureCommand->setPassiveScan(oldConfigureCommand->getPassiveScan());
+                newConfigureCommand->setOperatingWidth(oldConfigureCommand->getOperatingWidth());
             }
             if (std::isnan(newConfigureCommand->getBitrate().get<bps>()) && !std::isnan(oldConfigureCommand->getBitrate().get<bps>()))
                 newConfigureCommand->setBitrate(oldConfigureCommand->getBitrate());
@@ -428,6 +524,11 @@ void Ieee80211Mac::receiveSignal(cComponent *source, simsignal_t signalID, intva
     else if (signalID == IRadio::receivedSignalPartChangedSignal) {
         rx->receivedSignalPartChanged(static_cast<IRadioSignal::SignalPart>(value));
     }
+    else if (signalID == Ieee80211Radio::radioChannelChangedSignal && mib->getBssStationData().stationType == Ieee80211Mib::STATION) {
+        auto channel = dynamic_cast<const Ieee80211RadioChannelChangedDetails *>(details);
+        if (channel && channel->getOperatingWidth() != Hz(0) && channel->hasChannelChanged())
+            mib->radioOperatingChannelChanged();
+    }
 }
 
 void Ieee80211Mac::receiveSignal(cComponent *source, simsignal_t signalID, cObject *object, cObject *details)
@@ -488,6 +589,23 @@ void Ieee80211Mac::sendDownFrame(Packet *frame)
 {
     Enter_Method("sendDownFrame(\"%s\")", frame->getName());
     take(frame);
+    if (auto configuration = frame->findTagForUpdate<Ieee80211VhtPsduReq>()) {
+        // IEEE Std 802.11-2024, Table 10-13 and Equation (10-13).
+        auto receiver = frame->peekDataAt<Ieee80211MacHeader>(B(4))->getReceiverAddress();
+        const auto& bssid = mib->getBssData().bssid;
+        const auto& station = mib->getBssStationData();
+        auto lastByte = bssid.getAddressByte(5);
+        if (station.stationType == Ieee80211Mib::STATION && station.isAssociated && receiver == bssid) {
+            configuration->setGroupId(0);
+            configuration->setPartialAid((lastByte << 1) | (bssid.getAddressByte(4) >> 7));
+        }
+        else if (station.stationType == Ieee80211Mib::ACCESS_POINT) {
+            const auto& assigned = mib->getBssAccessPointData().associationIds;
+            auto aid = assigned.find(receiver);
+            if (aid != assigned.end())
+                configuration->setPartialAid((aid->second + (((lastByte >> 4) ^ (lastByte & 15)) << 5)) & 511);
+        }
+    }
     if (radio->getRadioMode() != IRadio::RADIO_MODE_TRANSCEIVER)
         configureRadioMode(IRadio::RADIO_MODE_TRANSMITTER);
     frame->addTagIfAbsent<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);

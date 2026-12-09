@@ -22,6 +22,7 @@ simple QosRateSelection extends SimpleModule
 {
     parameters:
         string modeSetModule = default(""); // Required catalog provider; supplied by the enclosing MAC // Configured MAC catalog provider
+        bool vhtSingleMpdu = default(false);
         @class(QosRateSelection);
         string rateControlModule;
         string mibModule = default("^.^.^.mib");

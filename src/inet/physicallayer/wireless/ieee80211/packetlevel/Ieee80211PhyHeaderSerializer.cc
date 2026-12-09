@@ -228,15 +228,61 @@ const Ptr<Chunk> Ieee80211HtPhyHeaderSerializer::deserializeFields(MemoryInputSt
 /**
  * VHT
  */
+static uint8_t computeVhtSignalCrc(uint64_t bits)
+{
+    // IEEE Std 802.11-2024, 21.3.8.3.3 and 19.3.9.4.4.
+    uint8_t remainder = 0xFF;
+    for (int bit = 0; bit < 34; bit++) {
+        bool feedback = ((remainder >> 7) ^ (bits >> bit)) & 1;
+        remainder <<= 1;
+        if (feedback)
+            remainder ^= 0x07;
+    }
+    uint8_t crc = 0;
+    for (int bit = 0; bit < 8; bit++)
+        crc |= (((remainder >> (7 - bit)) & 1) ^ 1) << bit;
+    return crc;
+}
+
 void Ieee80211VhtPhyHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
-    auto vhtPhyHeader = dynamicPtrCast<const Ieee80211VhtPhyHeader>(chunk);
+    const auto& header = staticPtrCast<const Ieee80211VhtPhyHeader>(chunk);
+    auto streams = header->getNumSpaceTimeStreams();
+    auto groupId = header->getGroupId();
+    if (header->getChannelWidth() > 3 || (groupId != 0 && groupId != 63) ||
+            streams < 1 || streams > 8 || header->getPartialAid() > 511 || header->getMcs() > 9 ||
+            (header->getShortGiDisambiguation() && !header->getShortGi()))
+        throw cRuntimeError("Invalid VHT SU SIG-A fields");
+    // SU BCC, with TXOP power save disabled, no STBC and no beamforming.
+    constexpr uint64_t fixedBits = (uint64_t(1) << 2) | (uint64_t(3) << 22) | (uint64_t(1) << 33);
+    uint64_t bits = fixedBits | header->getChannelWidth() | (uint64_t(groupId) << 4) |
+            (uint64_t(streams - 1) << 10) | (uint64_t(header->getPartialAid()) << 13) |
+            (uint64_t(header->getShortGi()) << 24) | (uint64_t(header->getShortGiDisambiguation()) << 25) |
+            (uint64_t(header->getMcs()) << 28);
+    bits |= uint64_t(computeVhtSignalCrc(bits)) << 34;
+    for (int octet = 0; octet < 6; octet++)
+        stream.writeByte((bits >> (8 * octet)) & 0xFF);
 }
 
 const Ptr<Chunk> Ieee80211VhtPhyHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
 {
-    auto vhtPhyHeader = makeShared<Ieee80211VhtPhyHeader>();
-    return vhtPhyHeader;
+    uint64_t bits = 0;
+    for (int octet = 0; octet < 6; octet++)
+        bits |= uint64_t(stream.readByte()) << (8 * octet);
+    auto header = makeShared<Ieee80211VhtPhyHeader>();
+    header->setLengthField(B(0));
+    header->setChannelWidth(bits & 3);
+    header->setGroupId((bits >> 4) & 63);
+    header->setNumSpaceTimeStreams(((bits >> 10) & 7) + 1);
+    header->setPartialAid((bits >> 13) & 511);
+    header->setShortGi((bits >> 24) & 1);
+    header->setShortGiDisambiguation((bits >> 25) & 1);
+    header->setMcs((bits >> 28) & 15);
+    if (((bits >> 34) & 0xFF) != computeVhtSignalCrc(bits) || bits >> 42 ||
+            (header->getGroupId() != 0 && header->getGroupId() != 63) || header->getMcs() > 9 ||
+            (header->getShortGiDisambiguation() && !header->getShortGi()))
+        header->markIncorrect();
+    return header;
 }
 
 } // namespace physicallayer

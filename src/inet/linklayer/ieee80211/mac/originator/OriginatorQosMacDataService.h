@@ -49,6 +49,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     std::function<void()> expireFrames;
     std::function<bool(const Packet *)> extractionEligible;
     std::function<bool(Packet *)> aMsduPermitted;
+    std::function<B(const Packet *)> mpduLengthLimit;
     std::function<bool(Packet *)> fragmentationPermitted;
     int64_t nextDataAllocationIndex = 0;
 
@@ -58,6 +59,8 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     virtual void assignSequenceNumber(const Ptr<Ieee80211DataOrMgmtHeader>& header);
     virtual std::vector<Packet *> *fragmentIfNeeded(Packet *frame);
     std::unique_ptr<std::vector<Packet *>> selectAggregate(queueing::IPacketQueue *queue, Packet *selected);
+    std::unique_ptr<std::vector<Packet *>> proposeAggregate(queueing::IPacketQueue *queue, Packet *selected,
+            const std::function<bool(b)> *fits = nullptr);
     std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) override;
     virtual Packet *aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected);
     virtual Packet *aMpduAggregateIfNeeded(std::vector<Packet *> *fragments);
@@ -66,9 +69,11 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
 
   public:
     virtual void setFragmentationPermission(std::function<bool(Packet *)> permission) override { fragmentationPermitted = permission; }
-    void setEligibility(std::function<bool(const Packet *)> eligible, std::function<bool(Packet *)> permission) {
+    void setEligibility(std::function<bool(const Packet *)> eligible, std::function<bool(Packet *)> permission,
+            std::function<B(const Packet *)> lengthLimit = {}) {
         extractionEligible = eligible;
         aMsduPermitted = permission;
+        mpduLengthLimit = lengthLimit;
     }
     virtual Packet *peekEligibleFrame(queueing::IPacketQueue *queue) const override;
     virtual std::unique_ptr<Packet> previewAggregate(queueing::IPacketQueue *queue, Packet *selected, simtime_t start) override;
@@ -77,6 +82,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     virtual std::unique_ptr<Packet> previewBasicFirstMpdu(Packet *packet) override;
     virtual std::unique_ptr<std::vector<Packet *>> commitBasicFrames(PreparedQosData& preparation) override;
     virtual bool hasAMpduAggregation() const override { return aMpduAggregationPolicy && aMpduAggregationPolicy->isEnabled(); }
+    virtual bool supportsVhtAggregation() const override { return hasAMpduAggregation() && aMpduAggregationPolicy->supportsVht(); }
     virtual std::unique_ptr<PreparedQosBatch> prepareBatch(queueing::IPacketQueue *queue,
             const std::vector<Packet *>& retained, const MpduAggregationLimits& limits) override;
     virtual bool isBatchValid(const PreparedQosBatch& batch, simtime_t start) const override;

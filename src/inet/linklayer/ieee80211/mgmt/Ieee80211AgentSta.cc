@@ -248,7 +248,7 @@ const Ieee80211Prim_BssDescription *Ieee80211AgentSta::chooseBSS(const std::vect
 
     std::vector<const Ieee80211Prim_BssDescription*> filteredBssList;
     for (const auto& bss : bssList)
-        if (acceptedSsids.empty() || contains(acceptedSsids, bss->getSSID()))
+        if (bss->getJoinEligible() && (acceptedSsids.empty() || contains(acceptedSsids, bss->getSSID())))
             filteredBssList.push_back(bss);
 
     // here, just choose the one with the greatest receive power

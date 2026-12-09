@@ -1,0 +1,553 @@
+%description:
+Exercise inconsistent VHT association responses and operation changes in beacons
+through production infrastructure management and the bonded radio.
+
+%extraargs: -r 0..3
+
+%file: VhtOperationLifecycle.cc
+#include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/linklayer/ieee80211/mac/framesequence/FrameSequenceContext.h"
+#include "inet/linklayer/ieee80211/mac/contract/IFrameSequenceHandler.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtSta.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+static void updatePeerVht(Ieee80211Mib *mib, const MacAddress& address,
+        const Ieee80211VhtCapabilities& capabilities, const Ieee80211VhtOperation& operation)
+{
+    auto htState = mib->findPeerHtState(address);
+    auto rates = mib->findPeerRateSet(address);
+    if (!htState || !rates)
+        throw cRuntimeError("A VHT peer requires its committed HT and rate state");
+    auto htCapabilities = htState->advertisedCapabilities;
+    auto peerRates = *rates;
+    auto bssRates = mib->getBssRateSet();
+    mib->installBssAndPeerState(bssRates, address, peerRates, &htCapabilities, &capabilities, &operation);
+    mib->publishStateChange();
+}
+
+class LifecycleModes : public Ieee80211ModeSet
+{
+    static std::vector<Entry> makeEntries()
+    {
+        auto base = getNegotiatedVhtModeSet();
+        std::vector<Entry> result;
+        for (int i = 0; i < base->getNumModes(); i++) {
+            auto mode = base->getMode(i);
+            const auto& legacy = base->getLegacyOperationalModes();
+            result.push_back({base->isMandatory(i), mode, std::find(legacy.begin(), legacy.end(), mode) != legacy.end()});
+        }
+        result.push_back({false, Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs8BW20MHzNss1,
+                Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED,
+                Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG), false});
+        return result;
+    }
+  public:
+    LifecycleModes() : Ieee80211ModeSet("lifecycle-test", makeEntries(),
+            getNegotiatedVhtModeSet()->getReferenceMode(), PhyType::VHT, true) {}
+};
+
+class LifecycleRateControl : public AarfRateControl
+{
+  public:
+    const IIeee80211Mode *getRate(const MacAddress&) override
+    {
+        for (int i = 0; i < modeSet->getNumModes(); i++) {
+            auto mode = modeSet->getMode(i);
+            if (mode->getVhtMcsIndex() == 8 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+                    mode->getDataMode()->getNumberOfSpatialStreams() == 1 && !mode->isVhtShortGuardInterval())
+                return mode;
+        }
+        return modeSet->getFastestMode();
+    }
+};
+Define_Module(LifecycleRateControl);
+
+class LifecycleHcf : public Hcf
+{
+  public:
+    const PreparedDataTransmission *getPrepared() const
+    {
+        auto context = frameSequenceHandler ? frameSequenceHandler->getContext() : nullptr;
+        return context && context->getQoSContext() ? context->getQoSContext()->preparedData.get() : nullptr;
+    }
+};
+Define_Module(LifecycleHcf);
+
+class LifecycleAp : public Ieee80211MgmtAp
+{
+  public:
+    mutable int alteredResponses = 0;
+    mutable int alteredBeacons = 0;
+  protected:
+    void addVhtOperation(const Ptr<Ieee80211MgmtFrame>& frame) const override
+    {
+        Ieee80211MgmtAp::addVhtOperation(frame);
+        bool response = par("invalidResponse").boolValue() &&
+                dynamicPtrCast<Ieee80211AssociationResponseFrame>(frame) != nullptr;
+        bool beacon = par("changedBeacon").boolValue() && simTime() >= SimTime(40, SIMTIME_MS) &&
+                dynamicPtrCast<Ieee80211BeaconFrame>(frame) != nullptr;
+        if (response || beacon) {
+            auto operation = frame->getVhtOperation();
+            operation.channelWidth = 0;
+            operation.centerFrequencySegment0 = 38;
+            frame->setVhtOperation(operation);
+            if (response)
+                alteredResponses++;
+            else
+                alteredBeacons++;
+        }
+    }
+};
+Define_Module(LifecycleAp);
+
+class LifecycleAgent : public Ieee80211AgentSta
+{
+  public:
+    int scans = 0;
+    int associationFailures = 0;
+    int reassociationFailures = 0;
+    bool targetAuthentication = false;
+  protected:
+    void sendScanRequest() override
+    {
+        scans++;
+        Ieee80211AgentSta::sendScanRequest();
+    }
+    void processAssociateConfirm(Ieee80211Prim_AssociateConfirm *response) override
+    {
+        if (response->getResultCode() != PRC_SUCCESS)
+            associationFailures++;
+        Ieee80211AgentSta::processAssociateConfirm(response);
+        if (par("reassociate").boolValue() && response->getResultCode() == PRC_SUCCESS && !targetAuthentication) {
+            targetAuthentication = true;
+            auto mac = check_and_cast<Ieee80211Mac *>(getParentModule()->getSubmodule("mac"));
+            auto packet = new Packet("old-peer-data");
+            auto header = makeShared<Ieee80211DataHeader>();
+            header->setType(ST_DATA_WITH_QOS);
+            header->setChunkLength(DATAFRAME_HEADER_MINLENGTH + QOSCONTROL_PART_LENGTH);
+            header->setTid(7);
+            header->setToDS(true);
+            header->setReceiverAddress(MacAddress("02:00:00:00:00:01"));
+            header->setTransmitterAddress(mib->address);
+            header->setAddress3(MacAddress("02:00:00:00:00:01"));
+            packet->insertAtBack(header);
+            packet->insertAtBack(makeShared<ByteCountChunk>(B(100)));
+            auto trailer = makeShared<Ieee80211MacTrailer>();
+            trailer->setFcsMode(FCS_DECLARED_CORRECT);
+            packet->insertAtBack(trailer);
+            mac->processUpperFrame(packet, header);
+            sendAuthenticateRequest(MacAddress("02:00:00:00:00:02"));
+        }
+    }
+    void processAuthenticateConfirm(Ieee80211Prim_AuthenticateConfirm *response) override
+    {
+        if (targetAuthentication) {
+            ASSERT(response->getResultCode() == PRC_SUCCESS);
+            sendReassociateRequest(response->getAddress());
+        }
+        else
+            Ieee80211AgentSta::processAuthenticateConfirm(response);
+    }
+    void processReassociateConfirm(Ieee80211Prim_ReassociateConfirm *response) override
+    {
+        if (response->getResultCode() != PRC_SUCCESS)
+            reassociationFailures++;
+        Ieee80211AgentSta::processReassociateConfirm(response);
+    }
+};
+Define_Module(LifecycleAgent);
+
+class LifecycleSta : public Ieee80211MgmtSta
+{
+  public:
+    int beaconLosses = 0;
+    bool associatedAtLoss = true;
+    bool hadPeerAtLoss = true;
+  protected:
+    void addVhtCapabilities(const Ptr<Ieee80211MgmtFrame>& frame) const override
+    {
+        Ieee80211MgmtSta::addVhtCapabilities(frame);
+        if (par("rejectReassociation").boolValue() && dynamicPtrCast<Ieee80211ReassociationRequestFrame>(frame)) {
+            auto capabilities = frame->getVhtCapabilities();
+            capabilities.rxMaxMcs[0] = -1;
+            frame->setVhtCapabilities(capabilities);
+        }
+    }
+    void beaconLost() override
+    {
+        beaconLosses++;
+        associatedAtLoss = mib->getBssStationData().isAssociated;
+        hadPeerAtLoss = mib->findPeerVhtState(MacAddress("02:00:00:00:00:01")) != nullptr;
+        Ieee80211MgmtSta::beaconLost();
+    }
+};
+Define_Module(LifecycleSta);
+
+class LifecycleApMac : public Ieee80211Mac
+{
+  public:
+    int delivered = 0;
+    int dataAtEightAfterChange = 0;
+    int dataAtSevenAfterChange = 0;
+    bool reducedPeer = false;
+    const Ieee80211ModeSet *getConfiguredModeSet() const override
+    {
+        if (!par("fixtureModes").boolValue())
+            return Ieee80211Mac::getConfiguredModeSet();
+        static LifecycleModes modes;
+        return &modes;
+    }
+
+    void enableFixtureMcs()
+    {
+        Enter_Method("enableFixtureMcs");
+        auto local = mib->getLocalVhtCapabilities();
+        local.rxMaxMcs[0] = 8;
+        local.txMaxMcs[0] = 8;
+        mib->installLocalVhtCapabilities(local, true);
+        mib->publishStateChange();
+    }
+  protected:
+    void initialize(int stage) override
+    {
+        Ieee80211Mac::initialize(stage);
+        if (stage == INITSTAGE_LAST && par("fixtureModes").boolValue())
+            check_and_cast<Ieee80211Radio *>(getParentModule()->getSubmodule("radio"))->setModeSet(getConfiguredModeSet());
+    }
+
+    void sendDownFrame(Packet *packet) override
+    {
+        auto header = dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>());
+        if (par("staleTest").boolValue() && header && header->getType() == ST_RTS && !reducedPeer) {
+            auto hcf = check_and_cast<LifecycleHcf *>(getSubmodule("hcf"));
+            auto prepared = hcf->getPrepared();
+            if (prepared && prepared->dataMode->getVhtMcsIndex() == 8) {
+                auto address = header->getReceiverAddress();
+                auto peer = mib->findPeerVhtState(address);
+                ASSERT(peer && peer->advertisedCapabilities.rxMaxMcs[0] == 8);
+                auto capabilities = peer->advertisedCapabilities;
+                auto operation = peer->operation;
+                capabilities.rxMaxMcs[0] = 7;
+                updatePeerVht(mib, address, capabilities, operation);
+                reducedPeer = true;
+            }
+        }
+        if (reducedPeer && packet->findTag<Ieee80211VhtPsduReq>()) {
+            auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
+            dataAtEightAfterChange += mode->getVhtMcsIndex() == 8;
+            dataAtSevenAfterChange += mode->getVhtMcsIndex() == 7;
+        }
+        Ieee80211Mac::sendDownFrame(packet);
+    }
+    void sendUpFrame(Packet *packet) override
+    {
+        if (packet->isName("old-peer-data") || std::string(packet->getName()).find("stale-mode-") == 0) {
+            Enter_Method("sendUpFrame");
+            take(packet);
+            delivered++;
+            delete packet;
+        }
+        else
+            Ieee80211Mac::sendUpFrame(packet);
+    }
+};
+Define_Module(LifecycleApMac);
+
+class VhtOperationLifecycleTest : public cSimpleModule, public cListener
+{
+    int receivedResponses = 0;
+    int responseAcks = 0;
+    bool waitingForAck = false;
+    bool saw80 = false;
+    bool saw40 = false;
+    int oldDataOnTarget = 0;
+    int oldDataOnOriginal = 0;
+    int reassociationRequests = 0;
+    int phase = 0;
+    cMessage *timer = nullptr;
+    Ieee80211Mib *mib() const { return check_and_cast<Ieee80211Mib *>(getModuleByPath("^.sta.wlan[0].mib")); }
+    void verifyAssociatedTuning(LifecycleSta *sta) const
+    {
+        int channelNumber = -1;
+        Hz width = Hz(0);
+        auto radio = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.sta.wlan[0].radio"));
+        auto transmitter = check_and_cast<const Ieee80211Transmitter *>(radio->getTransmitter());
+        auto channel = transmitter->getChannel();
+        if (!sta->getAssociatedOperatingChannel(channelNumber, width) || !channel ||
+            channel->getChannelNumber() != channelNumber || channel->getOperatingWidth() != width ||
+            !mib()->isAssociatedOperatingChannelApplied() || mib()->getLocalVhtOperation().channelWidth != width)
+            throw cRuntimeError("Associated operation does not match the radio's applied channel");
+    }
+    void queueData(LifecycleApMac *sender, const MacAddress& receiver, int number)
+    {
+        auto packet = new Packet((std::string("stale-mode-") + std::to_string(number)).c_str());
+        auto header = makeShared<Ieee80211DataHeader>();
+        header->setType(ST_DATA_WITH_QOS);
+        header->setChunkLength(DATAFRAME_HEADER_MINLENGTH + QOSCONTROL_PART_LENGTH);
+        header->setTid(0);
+        header->setFromDS(true);
+        header->setReceiverAddress(receiver);
+        header->setTransmitterAddress(sender->getAddress());
+        header->setAddress3(sender->getAddress());
+        packet->insertAtBack(header);
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(1200)));
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        packet->insertAtBack(trailer);
+        sender->processUpperFrame(packet, header);
+    }
+  protected:
+    void initialize() override
+    {
+        auto mac = getModuleByPath("^.sta.wlan[0].mac");
+        mac->subscribe(packetReceivedFromLowerSignal, this);
+        mac->subscribe(packetSentToLowerSignal, this);
+        getModuleByPath("^.sta.wlan[0].radio")->subscribe(Ieee80211Radio::radioChannelChangedSignal, this);
+        timer = new cMessage("check lifecycle");
+        scheduleAt(SimTime(35, SIMTIME_MS), timer);
+    }
+    void receiveSignal(cComponent *, simsignal_t id, intval_t, cObject *details) override
+    {
+        if (id == Ieee80211Radio::radioChannelChangedSignal) {
+            auto channel = check_and_cast<Ieee80211RadioChannelChangedDetails *>(details);
+            saw80 = saw80 || channel->getOperatingWidth() == MHz(80);
+            saw40 = saw40 || channel->getOperatingWidth() == MHz(40);
+        }
+    }
+    void receiveSignal(cComponent *, simsignal_t id, cObject *object, cObject *) override
+    {
+        auto packet = dynamic_cast<Packet *>(object);
+        if (!packet || packet->getDataLength() < B(2))
+            return;
+        if (id == packetSentToLowerSignal && packet->isName("old-peer-data")) {
+            auto radio = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.sta.wlan[0].radio"));
+            auto transmitter = check_and_cast<const Ieee80211Transmitter *>(radio->getTransmitter());
+            if (transmitter->getChannel()->getChannelNumber() == 0) {
+                auto agent = check_and_cast<LifecycleAgent *>(getModuleByPath("^.sta.wlan[0].agent"));
+                ASSERT(reassociationRequests > 0 && agent->reassociationFailures > 0);
+                ASSERT(transmitter->getChannel()->getOperatingWidth() == MHz(80));
+                oldDataOnOriginal++;
+            }
+            else
+                oldDataOnTarget++;
+        }
+        auto header = dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>());
+        if (!header)
+            return;
+        if (id == packetReceivedFromLowerSignal && header->getType() == ST_ASSOCIATIONRESPONSE) {
+            receivedResponses++;
+            waitingForAck = true;
+            auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+            ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
+        }
+        else if (id == packetSentToLowerSignal && header->getType() == ST_REASSOCIATIONREQUEST)
+            reassociationRequests++;
+        else if (id == packetSentToLowerSignal && waitingForAck && header->getType() == ST_ACK) {
+            auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
+            ASSERT(mode->getDataMode()->getBandwidth() == MHz(20));
+            responseAcks++;
+            waitingForAck = false;
+        }
+    }
+    void handleMessage(cMessage *) override
+    {
+        auto ap = check_and_cast<LifecycleAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
+        auto sta = check_and_cast<LifecycleSta *>(getModuleByPath("^.sta.wlan[0].mgmt"));
+        auto agent = check_and_cast<LifecycleAgent *>(getModuleByPath("^.sta.wlan[0].agent"));
+        if (par("staleTest")) {
+            auto apMac = check_and_cast<LifecycleApMac *>(getModuleByPath("^.ap.wlan[0].mac"));
+            auto staMac = check_and_cast<LifecycleApMac *>(getModuleByPath("^.sta.wlan[0].mac"));
+            if (phase++ == 0) {
+                ASSERT(mib()->getBssStationData().isAssociated);
+                auto apMib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.ap.wlan[0].mib"));
+                auto apPeer = apMib->findPeerVhtState(mib()->address);
+                auto staPeer = mib()->findPeerVhtState(apMib->address);
+                ASSERT(apPeer && staPeer);
+                auto apCapabilities = apPeer->advertisedCapabilities;
+                auto apOperation = apPeer->operation;
+                auto staCapabilities = staPeer->advertisedCapabilities;
+                auto staOperation = staPeer->operation;
+                apMac->enableFixtureMcs();
+                staMac->enableFixtureMcs();
+                apCapabilities.rxMaxMcs[0] = 8;
+                staCapabilities.txMaxMcs[0] = 8;
+                updatePeerVht(apMib, mib()->address, apCapabilities, apOperation);
+                updatePeerVht(mib(), apMib->address, staCapabilities, staOperation);
+                for (int i = 0; i < 8; i++)
+                    queueData(apMac, mib()->address, i);
+                scheduleAt(SimTime(85, SIMTIME_MS), timer);
+            }
+            else {
+                ASSERT(apMac->reducedPeer && apMac->dataAtEightAfterChange == 0 && apMac->dataAtSevenAfterChange > 0);
+                ASSERT(staMac->delivered == 8 && mib()->getBssStationData().isAssociated);
+                std::cout << "prepared MCS 8 rejected after peer capability reduction\n";
+                endSimulation();
+            }
+            return;
+        }
+        if (par("reassociate")) {
+            auto apMac = check_and_cast<LifecycleApMac *>(getModuleByPath("^.ap.wlan[0].mac"));
+            ASSERT(agent->reassociationFailures == 1 && reassociationRequests > 0);
+            ASSERT(mib()->getBssStationData().isAssociated && mib()->isAssociatedOperatingChannelApplied());
+            verifyAssociatedTuning(sta);
+            ASSERT(saw80 && oldDataOnTarget == 0 && oldDataOnOriginal == 1 && apMac->delivered == 1);
+            ASSERT(mib()->findPeerVhtState(MacAddress("02:00:00:00:00:01")) != nullptr);
+            std::cout << "refused reassociation restored queued old-peer data\n";
+            endSimulation();
+            return;
+        }
+        if (par("invalidResponse")) {
+            ASSERT(ap->alteredResponses > 0 && receivedResponses > 0 && responseAcks > 0);
+            ASSERT(agent->associationFailures > 0 && !mib()->getBssStationData().isAssociated);
+            ASSERT(mib()->findPeerVhtState(MacAddress("02:00:00:00:00:01")) == nullptr);
+            ASSERT(!saw80 && !saw40);
+            int channel;
+            Hz width;
+            if (sta->getAssociatedOperatingChannel(channel, width))
+                throw cRuntimeError("A rejected association retained an operating channel");
+            std::cout << "invalid response rejected after primary ACK\n";
+            endSimulation();
+        }
+        else if (phase++ == 0) {
+            ASSERT(mib()->getBssStationData().isAssociated && mib()->isAssociatedOperatingChannelApplied());
+            verifyAssociatedTuning(sta);
+            auto peer = mib()->findPeerVhtState(MacAddress("02:00:00:00:00:01"));
+            ASSERT(peer && peer->operation.channelWidth == MHz(80));
+            ASSERT(saw80 && !saw40);
+            scheduleAt(SimTime(65, SIMTIME_MS), timer);
+        }
+        else {
+            ASSERT(ap->alteredBeacons > 0 && sta->beaconLosses > 0 && agent->scans > 1);
+            ASSERT(!sta->associatedAtLoss && !sta->hadPeerAtLoss);
+            ASSERT(!saw40);
+            int channel;
+            Hz width;
+            if (sta->getAssociatedOperatingChannel(channel, width))
+                throw cRuntimeError("Association loss retained an operating channel");
+            std::cout << "changed beacon discarded association and restarted scan\n";
+            endSimulation();
+        }
+    }
+  public:
+    ~VhtOperationLifecycleTest() { cancelAndDelete(timer); }
+};
+Define_Module(VhtOperationLifecycleTest);
+
+%file: test.ned
+import inet.node.inet.WirelessHost;
+import inet.node.wireless.AccessPoint;
+import inet.linklayer.ieee80211.mgmt.Ieee80211AgentSta;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtSta;
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+simple LifecycleAp extends Ieee80211MgmtAp { parameters: bool invalidResponse; bool changedBeacon; @class(::LifecycleAp); }
+simple LifecycleSta extends Ieee80211MgmtSta { parameters: bool rejectReassociation; @class(::LifecycleSta); }
+simple LifecycleAgent extends Ieee80211AgentSta { parameters: bool reassociate; @class(::LifecycleAgent); }
+module LifecycleApMac extends Ieee80211Mac { parameters: bool staleTest = default(false); bool fixtureModes = default(false); @class(::LifecycleApMac); }
+module LifecycleHcf extends Hcf { parameters: @class(::LifecycleHcf); }
+simple LifecycleRateControl extends AarfRateControl { parameters: @class(::LifecycleRateControl); }
+simple VhtOperationLifecycleTest { parameters: bool invalidResponse; bool reassociate; bool staleTest; @class(::VhtOperationLifecycleTest); }
+network VhtOperationLifecycleNetwork
+{
+    submodules:
+        radioMedium: Ieee80211DimensionalRadioMedium;
+        ap: AccessPoint;
+        ap2: AccessPoint;
+        sta: WirelessHost;
+        test: VhtOperationLifecycleTest;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = VhtOperationLifecycleNetwork
+ned-path = .;../../../../src;../../lib
+sim-time-limit = 100ms
+seed-set = 0
+cmdenv-express-mode = true
+record-vector-results = false
+record-scalar-results = false
+*.test.invalidResponse = ${scenario=0..3} == 0
+*.test.reassociate = ${scenario} == 2
+*.test.staleTest = ${scenario} == 3
+*.ap.wlan[*].mgmt.invalidResponse = ${scenario} == 0
+*.ap.wlan[*].mgmt.changedBeacon = ${scenario} == 1
+*.sta.wlan[*].mgmt.rejectReassociation = ${scenario} == 2
+*.sta.wlan[*].agent.reassociate = ${scenario} == 2
+*.ap.wlan[*].mgmt.typename = "LifecycleAp"
+*.ap.wlan[*].mac.typename = "LifecycleApMac"
+*.sta.wlan[*].mac.typename = "LifecycleApMac"
+*.ap.wlan[*].mac.staleTest = ${scenario} == 3
+*.ap.wlan[*].mac.fixtureModes = ${scenario} == 3
+*.sta.wlan[*].mac.fixtureModes = ${scenario} == 3
+**.wlan[*].mac.hcf.typename = "LifecycleHcf"
+**.wlan[*].mac.hcf.rateControl.typename = "LifecycleRateControl"
+*.sta.wlan[*].mgmt.typename = "LifecycleSta"
+*.sta.wlan[*].agent.typename = "LifecycleAgent"
+*.ap.wlan[*].address = "02:00:00:00:00:01"
+*.ap2.wlan[*].address = "02:00:00:00:00:02"
+*.ap2.wlan[*].radio.channelNumber = 2
+*.ap2.wlan[*].radio.channelWidth = "80MHz"
+*.ap2.wlan[*].mgmt.ssid = "target"
+*.sta.wlan[*].agent.defaultSsid = "original"
+*.ap.wlan[*].mgmt.ssid = "original"
+*.ap.wlan[*].mgmt.beaconInterval = 10ms
+**.mobility.initFromDisplayString = false
+*.ap.mobility.initialX = 10m
+*.ap2.mobility.initialX = 12m
+*.sta.mobility.initialX = 11m
+**.mobility.initialY = 10m
+**.mobility.initialZ = 0m
+*.radioMedium.backgroundNoise.power = nan dBm
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+**.wlan[*].opMode = "ac"
+**.wlan[*].negotiatedVht = true
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+**.wlan[*].radio.antenna.numAntennas = 1
+*.ap.wlan[*].radio.channelWidth = ${scenario} == 3 ? "20MHz" : "80MHz"
+**.wlan[*].radio.transmitter.power = 100mW
+**.wlan[*].mac.qosStation = true
+**.wlan[*].mac.hcf.isBlockAckSupported = true
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
+**.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
+**.wlan[*].mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = 24Mbps
+**.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
+**.wlan[*].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
+**.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
+**.rtsPolicy.rtsThreshold = ${scenario} == 3 ? 500B : 2346B
+**.txopProcedure.txopLimit = 0s
+*.sta.wlan[*].agent.startingTime = 0s
+*.sta.wlan[*].agent.channelsToScan = ${scenario} == 2 ? "0 2" : "0"
+*.sta.wlan[*].agent.probeDelay = 1ms
+*.sta.wlan[*].agent.minChannelTime = 5ms
+*.sta.wlan[*].agent.maxChannelTime = 5ms
+*.sta.wlan[*].agent.authenticationTimeout = 20ms
+*.sta.wlan[*].agent.associationTimeout = 20ms
+
+%file: check.py
+from pathlib import Path
+text = Path('test.out').read_text()
+assert text.count('invalid response rejected after primary ACK') == 1
+assert text.count('changed beacon discarded association and restarted scan') == 1
+assert text.count('refused reassociation restored queued old-peer data') == 1
+assert text.count('prepared MCS 8 rejected after peer capability reduction') == 1
+%postrun-command: python3 check.py

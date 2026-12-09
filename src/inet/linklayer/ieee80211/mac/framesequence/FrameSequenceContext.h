@@ -77,6 +77,9 @@ class INET_API QoSContext
     TxopProcedure *txopProcedure = nullptr;
     const BlockAckVariant blockAckVariant;
     std::function<DataPreparationResult(FrameSequenceContext *)> prepareData;
+    // Checks a queued DATA candidate before a continuation consumes it.
+    std::function<bool(Packet *)> continuationWidthAllowed;
+    Hz exchangeWidth = Hz(NaN);
     std::shared_ptr<PreparedDataTransmission> preparedData;
     BasicBarRetry openingBasicBarRetry;
     std::unique_ptr<PreparedQosData> openingBasicData;

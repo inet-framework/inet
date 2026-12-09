@@ -102,11 +102,7 @@ std::unique_ptr<PreparedQosData> OriginatorQosMacDataService::prepareFrame(queue
     auto module = dynamic_cast<cModule *>(queue);
     auto head = queue->canPullPacket(module ? module->gate("out") : nullptr);
     if (allowAggregation && selected == head && aMsduAggregationPolicy && (!aMsduPermitted || aMsduPermitted(selected))) {
-        std::unique_ptr<std::vector<Packet *>> proposed;
-        if (!budget.previous)
-            proposed.reset(aMsduAggregationPolicy->computeAggregateFrames(queue));
-        else if (auto sizedPolicy = dynamic_cast<ISizedMsduAggregationPolicy *>(aMsduAggregationPolicy))
-            proposed.reset(sizedPolicy->computeAggregateFrames(queue, *budget.previous));
+        auto proposed = proposeAggregate(queue, selected, budget.previous);
         bool valid = proposed && !proposed->empty() && proposed->front() == selected;
         std::set<Packet *> unique;
         if (proposed) {
@@ -345,10 +341,24 @@ Packet *OriginatorQosMacDataService::buildAggregate(const PreparedQosBatch& batc
             limits.minimumMpduStartSpacing, limits.maxLength) : nullptr;
 }
 
+std::unique_ptr<std::vector<Packet *>> OriginatorQosMacDataService::proposeAggregate(queueing::IPacketQueue *queue, Packet *selected,
+        const std::function<bool(b)> *fits)
+{
+    B limit = mpduLengthLimit ? mpduLengthLimit(selected) : B(0);
+    if (!fits && limit == B(0))
+        return std::unique_ptr<std::vector<Packet *>>(aMsduAggregationPolicy->computeAggregateFrames(queue));
+    auto sizedPolicy = dynamic_cast<ISizedMsduAggregationPolicy *>(aMsduAggregationPolicy);
+    if (!sizedPolicy)
+        return nullptr;
+    return std::unique_ptr<std::vector<Packet *>>(sizedPolicy->computeAggregateFrames(queue, [&](b length) {
+        return (limit == B(0) || length <= limit) && (!fits || (*fits)(length));
+    }));
+}
+
 std::unique_ptr<std::vector<Packet *>> OriginatorQosMacDataService::selectAggregate(queueing::IPacketQueue *pendingQueue,
         Packet *selected)
 {
-    std::unique_ptr<std::vector<Packet *>> subframes(aMsduAggregationPolicy->computeAggregateFrames(pendingQueue));
+    auto subframes = proposeAggregate(pendingQueue, selected);
     if (subframes) {
         bool valid = !subframes->empty() && subframes->front() == selected;
         std::set<Packet *> unique;

@@ -1,7 +1,5 @@
-%# expected-result: FAIL
 %description:
-Observe a Beacon containing VHT Operation (element ID 192) in its management body.
-This checks element presence, not VHT Capabilities or the completeness of VHT negotiation.
+Observe VHT Capabilities and VHT Operation in a Beacon received by an infrastructure station.
 
 %file: Ac_VhtIe.cc
 
@@ -13,10 +11,12 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_11ac_vht_ie)
 {
     return ProtocolTest("wifi_11ac_vht_ie")
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 8")
-                  .filterEvent([](const MatchContext& c) { return hasManagementElement(c.event, 192); })
-                  .describe("a Beacon frame containing VHT Operation IE").within(2.5));
+                  .assertEvent([](const MatchContext& c) {
+                      auto beacon = managementBody<ieee80211::Ieee80211BeaconFrame>(c.event);
+                      return beacon && beacon->getVhtCapabilitiesPresent() && beacon->getVhtOperationPresent();
+                  }).describe("a received Beacon containing both VHT elements").within(2.5));
 }
 
 } // namespace protocoltest
@@ -26,6 +26,9 @@ Define_ProtocolTest(wifi_11ac_vht_ie)
 
 [General]
 *.tester.testName = "wifi_11ac_vht_ie"
+**.wlan[*].mib.vhtSupported = true
+**.wlan[*].radio.antenna.numAntennas = 1
+*.sta1.wlan[*].agent.channelsToScan = "0"
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 

@@ -1,0 +1,35 @@
+%description:
+Check static non-HT bandwidth signaling in the scrambled SERVICE bits.
+Serialize each width and decode the resulting typed OFDM PHY header.
+
+%includes:
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211OfdmSignalField.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+%activity:
+// IEEE Std 802.11-2024 Tables 17-7, 17-8 and 17-12 transmit B0 first.
+for (int code = 0; code < 3; code++) {
+    auto header = makeShared<Ieee80211OfdmPhyHeader>();
+    header->setService(encodeIeee80211StaticBandwidthService(code));
+    Packet original("original", header);
+    auto bytes = original.peekAllAsBytes()->getBytes();
+    if (bytes.size() != 5 || bytes[3] != uint8_t(1 | (code << 5)) || bytes[4] != 0)
+        throw cRuntimeError("Incorrect serialized static bandwidth bits");
+    Packet received("received", makeShared<BytesChunk>(bytes));
+    auto decoded = received.popAtFront<Ieee80211OfdmPhyHeader>(B(5));
+    if (decodeIeee80211StaticBandwidthService(decoded->getService()) != code)
+        throw cRuntimeError("Incorrect decoded static bandwidth");
+}
+if (decodeIeee80211StaticBandwidthService(0) != -1 ||
+    decodeIeee80211StaticBandwidthService(0x10) != -1 ||
+    decodeIeee80211StaticBandwidthService(0x61) != -1)
+    throw cRuntimeError("Unexpected static bandwidth for an unsupported value");
+EV << "Static bandwidth SERVICE checks passed.\n";
+
+%contains: stdout
+Static bandwidth SERVICE checks passed.

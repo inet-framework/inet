@@ -29,6 +29,7 @@ module Hcf extends Module like IHcf
 {
     parameters:
         string modeSetModule = default(""); // Required catalog provider; supplied by the enclosing MAC // Configured MAC catalog provider
+        bool vhtSingleMpdu = default(false); // Enable the VHT single-MPDU framing path.
         bool isBlockAckSupported = default(false);
         string blockAckVariant = default("compressed"); // Compressed requires usable HT state. Select Basic explicitly for historical compatibility.
         int basicBlockAckReqRetryLimit = default(2); // Maximum retransmissions of an unanswered Basic BAR in fresh TXOPs.
@@ -111,10 +112,12 @@ module Hcf extends Module like IHcf
         }
         singleProtectionMechanism: SingleProtectionMechanism {
             parameters:
+                vhtSingleMpdu = parent.vhtSingleMpdu;
                 @display("p=150,500");
         }
         rateSelection: QosRateSelection {
             parameters:
+                vhtSingleMpdu = default(parent.vhtSingleMpdu);
                 rateControlModule = "^.rateControl";
                 @display("p=350,100");
         }

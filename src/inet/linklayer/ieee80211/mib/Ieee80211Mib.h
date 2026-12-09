@@ -16,6 +16,7 @@
 #include "inet/linklayer/common/MacAddress.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211HtCapabilities.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211RateSet.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211VhtCapabilities.h"
 
 namespace inet {
 
@@ -76,10 +77,16 @@ class INET_API Ieee80211Mib : public SimpleModule
         std::shared_ptr<const Ieee80211NegotiatedHtCapabilities> negotiatedCapabilities;
     };
 
+    struct PeerVhtState {
+        Ieee80211VhtCapabilities advertisedCapabilities;
+        Ieee80211VhtOperation operation;
+    };
+
   public:
     MacAddress address;
     Mode mode = static_cast<Mode>(-1);
     bool qos = false;
+    bool infrastructureManagementExchangesFrames = false;
 
   private:
     BssData bssData;
@@ -89,6 +96,10 @@ class INET_API Ieee80211Mib : public SimpleModule
     // This is a deliberately model-backed subset, not a full Annex C HT MIB implementation.
     bool localHtCapabilitiesValid = false;
     Ieee80211HtCapabilities localHtCapabilities;
+    uint64_t vhtCapabilityGeneration = 0;
+    bool localVhtCapabilitiesValid = false;
+    Ieee80211VhtCapabilities localVhtCapabilities;
+    Ieee80211VhtOperation localVhtOperation;
 
   private:
     Ieee80211HtOperation htOperation;
@@ -109,6 +120,11 @@ class INET_API Ieee80211Mib : public SimpleModule
     std::map<MacAddress, Ieee80211RateSetState> peerRateSets;
     bool updateBssAndPeerRateSets(const Ieee80211RateSetState& bssRateSet,
             const MacAddress& peerAddress, const Ieee80211RateSetState& peerRateSet);
+    std::map<MacAddress, PeerVhtState> peerVhtStates;
+    void setPeerVhtCapabilities(const MacAddress& address, const Ieee80211VhtCapabilities& capabilities,
+            const Ieee80211VhtOperation& operation);
+    void removePeerVhtCapabilities(const MacAddress& address);
+    void clearPeerCapabilities();
 
   protected:
     virtual void initialize(int stage) override;
@@ -140,13 +156,16 @@ class INET_API Ieee80211Mib : public SimpleModule
     bool hasHtOperation() const { return bssActive && htOperationPresent; }
     const physicallayer::IIeee80211Band *getOperationBand() const { return operationBand; }
     void commitBss(const std::string& ssid, const MacAddress& bssid, const physicallayer::IIeee80211Band *band,
-            int channel, const Ieee80211HtOperation *operation);
+            int channel, const Ieee80211HtOperation *operation, Hz operatingWidth = Hz(0));
     void clearBss();
     // Management publishes only after its required transaction/timer bookkeeping.
     // Synchronous observers may query state; nested mutation is rejected.
     void publishStateChange();
     bool hasPrimaryChannel() const { return primaryChannelAvailable; }
     int requirePrimaryChannel() const;
+    void radioOperatingChannelChanged();
+    bool isBondedTuningApplied() const;
+    bool isAssociatedOperatingChannelApplied() const;
     const Ieee80211HtOperation& getHtOperation() const;
     bool relationshipAllowsHt(const MacAddress& address) const;
     const PeerHtState *findPeerCapabilities(const MacAddress& address) const;
@@ -166,7 +185,8 @@ class INET_API Ieee80211Mib : public SimpleModule
     // Commit HT and rate state before notification. Null capabilities remove peer HT state.
     void installBssAndPeerState(const Ieee80211RateSetState& bssRateSet,
             const MacAddress& peerAddress, const Ieee80211RateSetState& peerRateSet,
-            const Ieee80211HtCapabilities *capabilities);
+            const Ieee80211HtCapabilities *capabilities, const Ieee80211VhtCapabilities *vhtCapabilities = nullptr,
+            const Ieee80211VhtOperation *vhtOperation = nullptr);
     // Clear BSS rates and the selected peer's HT and rate state before notification.
     void clearBssAndPeerState(const MacAddress& peerAddress);
     // Clear BSS rates and all peer HT and rate state before notification.
@@ -176,6 +196,13 @@ class INET_API Ieee80211Mib : public SimpleModule
     void clearBssRateSet();
     void removePeerRateSet(const MacAddress& address);
     void clearPeerRateSets();
+    void installLocalVhtCapabilities(const Ieee80211VhtCapabilities& capabilities, bool supported);
+    const Ieee80211VhtCapabilities& getLocalVhtCapabilities() const { return localVhtCapabilities; }
+    Ieee80211VhtOperation getLocalVhtOperation() const;
+    uint64_t getVhtCapabilityGeneration() const { return vhtCapabilityGeneration; }
+    bool isVhtOperationSupported() const { return localVhtCapabilitiesValid; }
+    const PeerVhtState *findPeerVhtState(const MacAddress& address) const;
+    void removePeerCapabilities(const MacAddress& address);
 };
 
 } // namespace ieee80211

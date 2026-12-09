@@ -1,0 +1,411 @@
+%description:
+Check a negotiated VHT20 single MPDU with Normal Ack and No Ack.
+Check typed and raw-byte transmission with the production NIST error model.
+Check that RTS and CTS reserve through the Normal Ack at a VHT symbol boundary.
+
+%extraargs: -r 0..11
+%postrun-command: python3 check-runs.py
+
+%file: WifiVhtSingleMpdu.cc
+#include "WifiTestSupport.h"
+#include "inet/common/checksum/Checksum.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IReception.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ISnir.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/errormodel/Ieee80211NistErrorModel.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+using namespace inet::protocoltest;
+
+class SingleMpduAckPolicy : public OriginatorQosAckPolicy
+{
+  public:
+    AckPolicy computeAckPolicy(Packet *packet, const Ptr<const Ieee80211DataHeader>& header,
+            OriginatorBlockAckAgreement *agreement) const override {
+        return par("noAck").boolValue() ? NO_ACK : OriginatorQosAckPolicy::computeAckPolicy(packet, header, agreement);
+    }
+};
+Define_Module(SingleMpduAckPolicy);
+
+class SingleMpduErrorModel : public Ieee80211NistErrorModel
+{
+  public:
+    using Ieee80211NistErrorModel::computePacketErrorRate;
+    double computePacketErrorRate(const ISnir *snir, IRadioSignal::SignalPart part, b length,
+            simtime_t start, simtime_t end) const override {
+        auto transmission = dynamic_cast<const Ieee80211Transmission *>(snir->getReception()->getTransmission());
+        if (par("failHeader").boolValue() && transmission && transmission->getVhtPsduLength() > B(0) &&
+                part == IRadioSignal::SIGNAL_PART_HEADER) {
+            ASSERT(start - snir->getReception()->getStartTime() == SimTime(20, SIMTIME_US));
+            ASSERT(end - snir->getReception()->getStartTime() == SimTime(28, SIMTIME_US));
+            return 1;
+        }
+        return Ieee80211NistErrorModel::computePacketErrorRate(snir, part, length, start, end);
+    }
+};
+Define_Module(SingleMpduErrorModel);
+
+class SingleMpduProbeMac : public Ieee80211Mac
+{
+    int dataTransmissions = 0;
+  public:
+    std::vector<simtime_t> grantStarts;
+    void sendDownFrame(Packet *packet) override {
+        if (packet->findTag<Ieee80211VhtPsduReq>() && par("tightGrant").boolValue()) {
+            auto txop = check_and_cast<TxopProcedure *>(getSubmodule("hcf")->getSubmodule("edca")
+                    ->getSubmodule("edcaf", 3)->getSubmodule("txopProcedure"));
+            grantStarts.push_back(txop->getStart());
+        }
+        if (packet->findTag<Ieee80211VhtPsduReq>() && ++dataTransmissions >= 2 && par("malformed").boolValue()) {
+            // Replace EOF padding with a second member without changing PSDU length.
+            ASSERT(packet->getDataLength() == B(127));
+            packet->eraseAtBack(B(23));
+            auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
+            delimiter->setLength(4);
+            packet->insertAtBack(delimiter);
+            packet->insertAtBack(makeShared<ByteCountChunk>(B(19), 0));
+        }
+        Ieee80211Mac::sendDownFrame(packet);
+    }
+};
+Define_Module(SingleMpduProbeMac);
+
+class SingleMpduBasicRates : public cSimpleModule
+{
+    void initialize() override { scheduleAt(SimTime(900, SIMTIME_MS), new cMessage("configure basic rates")); }
+    void handleMessage(cMessage *message) override {
+        delete message;
+        for (auto path : {"^.sta1.wlan[0].mib", "^.ap.wlan[0].mib"}) {
+            auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath(path));
+            auto rates = mib->getBssRateSet();
+            rates.basic.known = true;
+            rates.basic.legacyRates = {Mbps(6), Mbps(12)};
+            mib->setBssRateSet(rates);
+        }
+    }
+};
+Define_Module(SingleMpduBasicRates);
+
+Define_ProtocolTest(wifi_vht_single_mpdu)
+{
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    bool noAck = root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy")->par("noAck");
+    bool malformed = root->getModuleByPath("sta1.wlan[0].mac")->par("malformed");
+    auto sender = check_and_cast<SingleMpduProbeMac *>(root->getModuleByPath("sta1.wlan[0].mac"));
+    bool protectedNoAck = sender->par("protectedNoAck");
+    if (sender->par("checkRtsReservation").boolValue()) {
+        auto rtsNavEnd = std::make_shared<simtime_t>();
+        auto ctsNavEnd = std::make_shared<simtime_t>();
+        return ProtocolTest("wifi_vht_single_mpdu")
+            .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper").within(1.5)))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 27")
+                .filterEvent([](const MatchContext& c) { return c.event.time >= SimTime(1, SIMTIME_S); })
+                .assertEvent([rtsNavEnd](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    *rtsNavEnd = packet->getTag<SignalTimeInd>()->getEndTime() +
+                            packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+                    return true;
+                }).describe("RTS protecting the VHT single MPDU").within(1.2))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
+                .assertEvent([ctsNavEnd](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    *ctsNavEnd = packet->getTag<SignalTimeInd>()->getEndTime() +
+                            packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
+                    return true;
+                }).describe("CTS permitting the VHT single MPDU").within(0.01))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([](const MatchContext& c) {
+                    auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+                    return indication && indication->getAggregation();
+                }).assertEvent([](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    auto delimiter = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4));
+                    auto header = packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                    return delimiter->getEofTag() && delimiter->getLength() == 101 &&
+                            packet->getDataLength() == B(107) && !header->getRetry() &&
+                            header->getAckPolicy() == NORMAL_ACK && mode->getVhtMcsIndex() == 0 &&
+                            mode->getDataMode()->getBandwidth() == MHz(20);
+                }).describe("framed VHT20 MCS0 single MPDU with Normal Ack").within(0.01))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                .assertEvent([rtsNavEnd, ctsNavEnd](const MatchContext& c) {
+                    auto ackEnd = c.event.packet->getTag<SignalTimeInd>()->getEndTime();
+                    return *rtsNavEnd == ackEnd && *ctsNavEnd == ackEnd;
+                }).describe("RTS and CTS reservations end with the Normal Ack").within(0.01));
+    }
+    auto errorModel = root->getModuleByPath("ap.wlan[0].radio.receiver.errorModel");
+    if (errorModel->hasPar("failHeader") && errorModel->par("failHeader").boolValue()) {
+        return ProtocolTest("wifi_vht_single_mpdu")
+            .meanwhile(never(on("sta2.udp").signal("packetSentToUpper")
+                .describe("delivery after failed SIG-A").within(1.5)))
+            .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterPacket("ieee80211mac.type == 29").filterEvent([](const MatchContext& c) {
+                    return c.event.time >= SimTime(1, SIMTIME_S);
+                }).describe("ACK after failed SIG-A").within(1.5)))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([](const MatchContext& c) {
+                    auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+                    return indication && !indication->getHeaderSuccessful() && !indication->getAggregation();
+                }).assertEvent([](const MatchContext& c) {
+                    return c.event.packet->hasBitError() && !c.event.packet->getTag<Ieee80211AmpduInd>()->getContentComplete();
+                }).describe("received DATA with a failed SIG-A").within(1.2));
+    }
+    int boundaryCase = sender->par("boundaryCase");
+    if (boundaryCase) {
+        int firstLength = boundaryCase == 1 ? 3895 : 1866;
+        int secondLength = boundaryCase == 1 ? 86 : 2030;
+        int deliveries = boundaryCase == 1 ? 3 : 2;
+        auto envelopeLength = [](const MatchContext& c, int length) {
+            auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+            if (!indication || !indication->getAggregation())
+                return false;
+            auto delimiter = c.event.packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4));
+            return delimiter->getEofTag() && delimiter->getLength() == length;
+        };
+        return ProtocolTest("wifi_vht_single_mpdu")
+            .meanwhile(exactlyTimes(deliveries, on("sta2.udp").signal("packetSentToUpper").within(1.5)))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([envelopeLength, firstLength](const MatchContext& c) { return envelopeLength(c, firstLength); })
+                .assertEvent([boundaryCase](const MatchContext& c) {
+                    auto header = c.event.packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    return !header->getRetry() && header->getAMsduPresent() == (boundaryCase == 1);
+                }).describe("the first MPDU at the A-MSDU size boundary").within(1.2))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([envelopeLength, secondLength](const MatchContext& c) { return envelopeLength(c, secondLength); })
+                .assertEvent([](const MatchContext& c) {
+                    auto header = c.event.packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    return !header->getRetry() && !header->getAMsduPresent();
+                }).describe("the remaining MSDU in a separate S-MPDU").within(0.1));
+    }
+    if (sender->par("tightGrant").boolValue()) {
+        auto observeData = [](const MatchContext& c, int length) {
+            auto packet = c.event.packet;
+            auto indication = packet->findTag<Ieee80211AmpduInd>();
+            if (!indication || !indication->getAggregation())
+                return false;
+            auto delimiter = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4));
+            return delimiter->getEofTag() && delimiter->getLength() == length;
+        };
+        return ProtocolTest("wifi_vht_single_mpdu")
+            .meanwhile(exactlyTimes(2, on("sta2.udp").signal("packetSentToUpper").within(1.5)))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([observeData](const MatchContext& c) { return observeData(c, 88); })
+                .assertEvent([](const MatchContext& c) {
+                    auto header = c.event.packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    auto mode = c.event.packet->getTag<Ieee80211ModeInd>()->getMode();
+                    return !header->getRetry() && header->getDurationField() == SimTime(60, SIMTIME_US) &&
+                            mode->getVhtMcsIndex() == 0;
+                }).describe("first framed MPDU reserves one ACK").within(1.2))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([observeData](const MatchContext& c) { return observeData(c, 85); })
+                .assertEvent([sender](const MatchContext& c) {
+                    auto header = c.event.packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    return !header->getRetry() && sender->grantStarts.size() >= 2 &&
+                            sender->grantStarts[0] != sender->grantStarts[1];
+                }).describe("second framed MPDU uses a fresh grant").within(0.1));
+    }
+    auto receivedEnd = std::make_shared<simtime_t>();
+    auto malformedEnd = std::make_shared<simtime_t>();
+    auto sequence = ProtocolTest("wifi_vht_single_mpdu")
+        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper").within(1.5)));
+    if (protectedNoAck) {
+        sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 27")
+                .describe("RTS protecting No Ack DATA").within(1.2));
+        sequence.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
+                .describe("CTS permitting No Ack DATA").within(0.01));
+    }
+    sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) {
+                auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+                return indication && indication->getAggregation();
+            }).assertEvent([noAck, receivedEnd](const MatchContext& c) {
+                auto packet = c.event.packet;
+                auto indication = packet->getTag<Ieee80211AmpduInd>();
+                auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                auto time = packet->getTag<SignalTimeInd>();
+                auto delimiter = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4));
+                if (!indication->getHeaderSuccessful() || !indication->getContentComplete() ||
+                        mode->getVhtMcsIndex() != 7 || mode->getDataMode()->getBandwidth() != MHz(20) ||
+                        !delimiter->getEofTag() || delimiter->getLength() != 100 ||
+                        packet->getDataLength() != B(127) ||
+                        time->getEndTime() - time->getStartTime() != SimTime(56, SIMTIME_US))
+                    return false;
+                for (int i = 0; i < 5; i++) {
+                    auto padding = packet->peekDataAt<Ieee80211MpduSubframeHeader>(B(104 + 4 * i), B(4));
+                    if (!padding->getEofTag() || padding->getLength() != 0)
+                        return false;
+                }
+                Packet finalPadding("final PSDU padding", packet->peekDataAt(B(124), B(3)));
+                auto paddingBytes = finalPadding.peekAllAsBytes()->getBytes();
+                if (paddingBytes != std::vector<uint8_t>({0, 0, 0}))
+                    return false;
+                Packet mpdu("single MPDU", packet->peekDataAt(B(4), B(100)));
+                auto header = mpdu.peekAtFront<Ieee80211DataHeader>();
+                auto trailer = mpdu.popAtBack<Ieee80211MacTrailer>(B(4));
+                auto bytes = mpdu.peekDataAsBytes()->getBytes();
+                *receivedEnd = time->getEndTime();
+                return header->getAckPolicy() == (noAck ? NO_ACK : NORMAL_ACK) &&
+                        (!noAck || header->getDurationField() == SIMTIME_ZERO) &&
+                        trailer->getFcsMode() == FCS_COMPUTED && ethernetFcs(bytes.data(), bytes.size()) == trailer->getFcs();
+            }).describe("received VHT S-MPDU with a valid FCS").within(1.2));
+    if (noAck)
+        sequence.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterPacket("ieee80211mac.type == 29")
+                .filterEvent([receivedEnd](const MatchContext& c) {
+                    return *receivedEnd != SIMTIME_ZERO && c.event.time < *receivedEnd + SimTime(100, SIMTIME_US);
+                }).describe("ACK after No Ack DATA").within(1.2)));
+    else
+        sequence.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                .assertEvent([receivedEnd](const MatchContext& c) {
+                    auto time = c.event.packet->getTag<SignalTimeInd>();
+                    auto mode = c.event.packet->getTag<Ieee80211ModeInd>()->getMode();
+                    return time->getStartTime() - *receivedEnd == SimTime(16, SIMTIME_US) &&
+                            mode->getDataMode()->getBandwidth() == MHz(20) &&
+                            mode->getDataMode()->getNetBitrate() == Mbps(12) &&
+                            time->getEndTime() - time->getStartTime() == SimTime(32, SIMTIME_US);
+                }).describe("Normal Ack after SIFS").within(0.01));
+    sequence.once(on("sta2.udp").signal("packetSentToUpper").describe("UDP datagram delivery").within(0.2));
+    if (malformed) {
+        sequence.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterPacket("ieee80211mac.type == 29")
+                .filterEvent([malformedEnd](const MatchContext& c) {
+                    return *malformedEnd != SIMTIME_ZERO && c.event.time < *malformedEnd + SimTime(100, SIMTIME_US);
+                }).describe("ACK after malformed S-MPDU").within(1.5)));
+        sequence.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([](const MatchContext& c) {
+                    auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+                    return indication && indication->getAggregation();
+                }).assertEvent([malformedEnd](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    auto indication = packet->getTag<Ieee80211AmpduInd>();
+                    auto second = packet->peekDataAt<Ieee80211MpduSubframeHeader>(B(104), B(4));
+                    *malformedEnd = packet->getTag<SignalTimeInd>()->getEndTime();
+                    return indication->getHeaderSuccessful() && indication->getContentComplete() &&
+                            !packet->hasBitError() && !second->getEofTag() && second->getLength() == 4;
+                }).describe("PHY-successful S-MPDU with a second member").within(0.3));
+    }
+    return sequence;
+}
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.originator.OriginatorQosAckPolicy;
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.protocoltest.wifi.WifiInfraNetwork;
+import inet.physicallayer.wireless.ieee80211.packetlevel.errormodel.Ieee80211NistErrorModel;
+module SingleMpduErrorModel extends Ieee80211NistErrorModel
+{
+    parameters:
+        bool failHeader;
+        @class(::SingleMpduErrorModel);
+}
+simple SingleMpduAckPolicy extends OriginatorQosAckPolicy
+{
+    parameters:
+        bool noAck;
+        @class(::SingleMpduAckPolicy);
+}
+simple SingleMpduBasicRates
+{
+    parameters: @class(::SingleMpduBasicRates);
+}
+module SingleMpduProbeMac extends Ieee80211Mac
+{
+    parameters:
+        bool malformed;
+        bool tightGrant;
+        bool protectedNoAck;
+        bool checkRtsReservation;
+        int boundaryCase;
+        @class(::SingleMpduProbeMac);
+}
+network VhtSingleMpduNetwork extends WifiInfraNetwork
+{
+    submodules: basicRates: SingleMpduBasicRates;
+}
+
+%inifile: test.ini
+[General]
+network = VhtSingleMpduNetwork
+*.tester.testName = "wifi_vht_single_mpdu"
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 0s
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+*.radioMedium.backgroundNoise.power = nan dBm
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].negotiatedVht = true
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+**.wlan[*].radio.antenna.numAntennas = 1
+*.sta*.wlan[*].agent.channelsToScan = "0"
+**.wlan[*].mac.hcf.isBlockAckSupported = true
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
+**.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
+**.originatorMacDataService.msduAggregationPolicy.typename = ${aggregation="","","","","","BasicMsduAggregationPolicy","BasicMsduAggregationPolicy","","","","","" ! scenario}
+**.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
+**.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = 10000
+**.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 5000B
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+**.mac.hcf.rateSelection.controlFrameBitrate = ${scenario} >= 10 ? 6Mbps : -1bps
+**.mac.hcf.rateSelection.dataFrameBitrate = ${scenario} == 3 || ${scenario} >= 10 ? 6.5Mbps : 65Mbps
+**.mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
+**.mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.typename = "SingleMpduAckPolicy"
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.noAck = ${scenario=0..11} == 1 || ${scenario} == 4
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 0B
+*.sta1.wlan[*].mac.typename = "SingleMpduProbeMac"
+*.sta1.wlan[*].mac.malformed = ${scenario} == 2
+*.sta1.wlan[*].mac.tightGrant = ${scenario} == 3
+*.sta1.wlan[*].mac.protectedNoAck = ${scenario} == 4
+*.sta1.wlan[*].mac.checkRtsReservation = ${scenario} >= 10
+*.sta1.wlan[*].mac.boundaryCase = ${scenario} == 5 ? 1 : ${scenario} == 6 ? 2 : 0
+*.ap.wlan[*].radio.receiver.errorModel.typename = ${errorModel="SingleMpduErrorModel","Ieee80211NistErrorModel"}
+*.ap.wlan[*].radio.receiver.errorModel.failHeader = ${scenario} == 7
+*.ap.wlan[*].radio.receiver.errorModel.corruptionMode = "chunk"
+*.sta1.wlan[*].radio.sendRawBytes = ${scenario} == 9
+*.sta1.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = 44us
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 3 ? 448us : 0s
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${scenario} == 10 ? "single" : "multiple"
+*.ap.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 3 ? 6Mbps : -1bps
+**.wlan[*].mac.fcsMode = "computed"
+**.checksumMode = "computed"
+**.rtsPolicy.rtsThreshold = ${scenario} == 4 ? 1B : ${scenario} >= 10 ? 90B : 10000B
+*.sta1.app[0].messageLength = ${scenario} == 5 || ${scenario} == 6 ? 1800B : ${scenario} == 3 ? 22B : ${scenario} >= 10 ? 35B : 34B
+*.sta1.app[0].sendInterval = ${scenario} == 2 ? 0.1s : 1s
+*.sta1.app[0].stopTime = ${scenario} == 2 ? 1.15s : 1.01s
+*.sta1.numApps = ${scenario} == 5 ? 3 : ${scenario} == 3 || ${scenario} == 6 ? 2 : 1
+*.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].destAddresses = "sta2"
+*.sta1.app[1].destPort = 5000
+*.sta1.app[1].messageLength = ${scenario} == 5 ? 1963B : ${scenario} == 6 ? 1964B : 19B
+*.sta1.app[1].startTime = 1s
+*.sta1.app[1].stopTime = 1.01s
+*.sta1.app[1].sendInterval = 1s
+*.sta1.app[2].typename = "UdpBasicApp"
+*.sta1.app[2].destAddresses = "sta2"
+*.sta1.app[2].destPort = 5000
+*.sta1.app[2].messageLength = 20B
+*.sta1.app[2].startTime = 1s
+*.sta1.app[2].stopTime = 1.01s
+*.sta1.app[2].sendInterval = 1s
+constraint = ($scenario >= 8) == ($errorModel == "Ieee80211NistErrorModel")
+include ../../ini/_ac.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_vht_single_mpdu: PASS
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_vht_single_mpdu: PASS") == 12, text

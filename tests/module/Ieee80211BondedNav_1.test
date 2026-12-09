@@ -1,0 +1,171 @@
+%description:
+Exercise received NAV holder attribution, channel placement, CTS context and expiry through Rx.
+
+%extraargs: -r 0..13
+
+%file: BondedNav.cc
+#include "inet/linklayer/ieee80211/mac/Rx.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211InterframeInd_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+
+namespace inet::ieee80211 {
+using namespace inet::physicallayer;
+
+class BondedNavRx : public Rx {
+  public:
+    void addPeer(const MacAddress& peer) {
+        Enter_Method("addPeer");
+        Ieee80211RateSetState rates;
+        mib->installBssAndPeerRateSets(rates, peer, rates);
+    }
+    void receiveNav(const MacAddress& sender, const MacAddress& receiver, simtime_t duration,
+            bool secondary = false, bool cts = false, bool related = false, int metadata = 0) {
+        Enter_Method("receiveNav");
+        Ptr<Ieee80211MacHeader> header;
+        if (cts)
+            header = makeShared<Ieee80211CtsFrame>();
+        else {
+            auto data = makeShared<Ieee80211DataHeader>();
+            data->setTransmitterAddress(sender);
+            header = data;
+        }
+        header->setReceiverAddress(receiver);
+        header->setDurationField(duration);
+        auto packet = new Packet("overheard", header);
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        packet->insertAtBack(trailer);
+        if (metadata != 1) {
+            auto band = packet->addTag<SignalBandInd>();
+            band->setCenterFrequency(metadata == 2 ? Hz(NaN) : metadata == 4 ? Hz(0) : Hz(metadata == 3 ? MHz(5190) : secondary ? MHz(5200) : MHz(5180)));
+            band->setBandwidth(metadata == 5 ? MHz(0) : metadata == 3 ? MHz(40) : MHz(20));
+        }
+        auto channel = Ieee80211Channel(Ieee80211CompliantBands::getBand("5 GHz (mapped 20 MHz)"), secondary ? 1 : 0);
+        packet->addTag<Ieee80211ChannelInd>()->setChannel(&channel);
+        auto time = packet->addTag<SignalTimeInd>();
+        time->setStartTime(simTime() - SimTime(20, SIMTIME_US));
+        time->setEndTime(simTime());
+        ReceptionEvidence evidence;
+        evidence.start = time->getStartTime();
+        evidence.end = time->getEndTime();
+        evidence.sifs = SimTime(16, SIMTIME_US);
+        evidence.tolerance = SIMTIME_ZERO;
+        evidence.mayBecomePredecessor = false;
+        if (related)
+            evidence.preceding = PrecedingFrame{evidence.start - evidence.sifs};
+        completedReception = std::move(evidence);
+        ASSERT(lowerFrameReceived(packet));
+        delete packet;
+    }
+};
+Define_Module(BondedNavRx);
+
+class BondedNavTest : public cSimpleModule {
+  public: BondedNavTest() : cSimpleModule(65536) {}
+  protected:
+    void activity() override {
+        wait(SimTime(1, SIMTIME_MS));
+        auto rx = check_and_cast<BondedNavRx *>(getModuleByPath("^.host.wlan[0].mac.rx"));
+        const MacAddress a("02:00:00:00:00:02"), b("02:00:00:00:00:03"), unknown("02:00:00:00:00:04");
+        rx->addPeer(a); rx->addPeer(b);
+        int scenario = par("scenario");
+        if (scenario == 0) {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US), true);
+            ASSERT(rx->permitsCtsFor(a) && rx->permitsCtsFor(b));
+        }
+        else if (scenario == 1) {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US));
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+            rx->receiveNav(b, a, SimTime(100, SIMTIME_US));
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 2) {
+            rx->receiveNav({}, a, SimTime(200, SIMTIME_US), false, true);
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 3) {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US));
+            rx->receiveNav({}, b, SimTime(300, SIMTIME_US), false, true, true);
+            ASSERT(!rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 4) {
+            rx->receiveNav(unknown, b, SimTime(200, SIMTIME_US));
+            ASSERT(!rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 5) {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US));
+            ASSERT(!rx->permitsCtsFor(b));
+            wait(SimTime(201, SIMTIME_US));
+            ASSERT(rx->permitsCtsFor(a) && rx->permitsCtsFor(b));
+        }
+        else if (scenario <= 8) {
+            // Missing or malformed band metadata, and a 40 MHz PPDU overlapping primary, retain NAV behavior.
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US), false, false, false, scenario - 5);
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 9) {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US));
+            rx->receiveNav({}, a, SimTime(300, SIMTIME_US), false, true, true);
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 10) {
+            auto radio = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.host.wlan[0].radio"));
+            auto band = Ieee80211CompliantBands::getBand("5 GHz (mapped 20 MHz)");
+            radio->setChannel(new Ieee80211Channel(band, 1, MHz(80)));
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US));
+            ASSERT(rx->permitsCtsFor(a) && rx->permitsCtsFor(b));
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US), true);
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else if (scenario == 11) {
+            // The default profile retains its existing NAV behavior despite an off-primary tag.
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US), true);
+            ASSERT(!rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        else {
+            rx->receiveNav(a, b, SimTime(200, SIMTIME_US), false, false, false, scenario - 8);
+            ASSERT(rx->permitsCtsFor(a) && !rx->permitsCtsFor(b));
+        }
+        std::cout << "bonded NAV scenario " << scenario << " passed\n";
+    }
+};
+Define_Module(BondedNavTest);
+}
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.Rx;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+simple BondedNavRx extends Rx { parameters: @class(::inet::ieee80211::BondedNavRx); }
+simple BondedNavTest { parameters: @class(::inet::ieee80211::BondedNavTest); int scenario; }
+network Test { submodules: radioMedium: Ieee80211DimensionalRadioMedium; host: WirelessHost; test: BondedNavTest; }
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 3ms
+cmdenv-express-mode = true
+*.test.scenario = ${scenario=0..13}
+**.wlan[*].agent.typename = ""
+**.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
+**.wlan[*].opMode = "ac"
+**.wlan[*].bitrate = -1bps
+**.wlan[*].mac.qosStation = true
+**.wlan[*].mac.rx.typename = "BondedNavRx"
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.bondedChannel = ${scenario} != 11
+**.wlan[*].radio.channelNumber = 0
+**.wlan[*].radio.channelWidth = "80MHz"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.bandwidth = 80MHz
+**.wlan[*].radio.receiver.bandwidth = 80MHz
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.radioMedium.backgroundNoise.power = -110dBm
+
+%contains: stdout
+bonded NAV scenario 13 passed

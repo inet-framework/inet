@@ -1,0 +1,101 @@
+%description:
+Apply width-only channel changes and reject an invalid channel without partial mutation.
+
+%file: BondedReconfiguration.cc
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+class BondedReconfigurationDriver : public cSimpleModule, public cListener
+{
+  protected:
+    int notifications = 0;
+    virtual void initialize() override {
+        getModuleByPath("^.node.radio")->subscribe(Ieee80211Radio::radioChannelChangedSignal, this);
+        scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("check"));
+    }
+    virtual void receiveSignal(cComponent *, simsignal_t signal, long value, cObject *) override {
+        ASSERT(signal == Ieee80211Radio::radioChannelChangedSignal && value == 0);
+        notifications++;
+    }
+    virtual void handleMessage(cMessage *message) override {
+        delete message;
+        auto radio = check_and_cast<Ieee80211Radio *>(getModuleByPath("^.node.radio"));
+        auto transmitter = check_and_cast<const Ieee80211Transmitter *>(radio->getTransmitter());
+        auto receiver = check_and_cast<const Ieee80211Receiver *>(radio->getReceiver());
+        const auto *band = Ieee80211CompliantBands::getBand("5 GHz (mapped 20 MHz)");
+        ASSERT(transmitter->getChannel()->getOperatingWidth() == MHz(80));
+        ASSERT(receiver->getCenterFrequency() == MHz(5210) && receiver->getBandwidth() == MHz(80));
+        auto channelTag = makeShared<Ieee80211ChannelInd>();
+        channelTag->setChannel(transmitter->getChannel());
+        std::unique_ptr<Ieee80211ChannelInd> retained(channelTag->dup());
+        int before = notifications;
+        radio->setChannel(new Ieee80211Channel(band, 0, MHz(40)));
+        ASSERT(notifications == before + 1);
+        ASSERT(transmitter->getChannel()->getOperatingWidth() == MHz(40));
+        ASSERT(receiver->getCenterFrequency() == MHz(5190) && receiver->getBandwidth() == MHz(40));
+        bool rejected = false;
+        try { radio->setChannel(new Ieee80211Channel(band, 99)); }
+        catch (const cRuntimeError&) { rejected = true; }
+        ASSERT(rejected && notifications == before + 1);
+        ASSERT(transmitter->getChannel()->getChannelNumber() == 0 && transmitter->getChannel()->getOperatingWidth() == MHz(40));
+        ASSERT(receiver->getCenterFrequency() == MHz(5190) && receiver->getBandwidth() == MHz(40));
+        radio->setChannelNumber(0);
+        ASSERT(notifications == before + 2);
+        ASSERT(transmitter->getChannel()->getOperatingWidth() == MHz(20));
+        ASSERT(receiver->getCenterFrequency() == MHz(5180) && receiver->getBandwidth() == MHz(20));
+        ASSERT(receiver->isHtChannelWidthSupported(MHz(40)));
+        ASSERT(retained->getChannel()->getChannelNumber() == 0 && retained->getChannel()->getOperatingWidth() == MHz(80));
+        std::cout << "bonded reconfiguration passed\n";
+        endSimulation();
+    }
+};
+Define_Module(BondedReconfigurationDriver);
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadio;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211DimensionalRadioMedium;
+simple BondedReconfigurationDriver {
+    parameters: @class(::BondedReconfigurationDriver);
+}
+module BondedReconfigurationNode {
+    parameters: @networkNode;
+    gates: input radioIn @directIn;
+    submodules:
+        mobility: StationaryMobility;
+        radio: Ieee80211DimensionalRadio;
+    connections allowunconnected:
+        radioIn --> radio.radioIn;
+}
+network Test {
+    submodules:
+        radioMedium: Ieee80211DimensionalRadioMedium;
+        driver: BondedReconfigurationDriver;
+        node: BondedReconfigurationNode;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 5ms
+*.node.radio.bondedChannel = true
+*.node.radio.channelWidth = "80MHz"
+*.node.radio.channelNumber = 0
+*.node.radio.opMode = "ac"
+*.node.radio.bandName = "5 GHz (mapped 20 MHz)"
+*.node.radio.bandwidth = 80MHz
+*.node.radio.receiver.bandwidth = 80MHz
+*.node.radio.transmitter.bitrate = -1bps
+*.node.radio.antenna.mobilityModule = "^.^.mobility"
+*.node.mobility.initFromDisplayString = false
+*.node.mobility.initialX = 10m
+*.node.mobility.initialY = 10m
+*.node.mobility.initialZ = 0m
+
+%contains: stdout
+bonded reconfiguration passed
