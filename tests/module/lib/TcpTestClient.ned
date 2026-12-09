@@ -21,7 +21,8 @@ simple TcpTestClient like IApp
         bool fork = default(false); // passive open: true = listen() (a new connection for each SYN), false = listenOnce()
         string connectAddress;
         int connectPort;
-        string dataTransferMode @enum("bytecount","object","bytestream") = default("bytecount");
+        string dataTransferMode @enum("bytecount","object","bytestream") = default("bytecount"); // the payload of each SEND: "bytecount" a ByteCountChunk (no content); "bytestream" a BytesChunk whose byte at stream offset k is a fixed function of k (TcpTestClient::getContentByte()), for checkContent of the receiver; "object" is not supported (TCP delivers a byte stream)
+        bool checkContent = default(false); // compare each received byte with the content that a sender in the mode "bytestream" gives to its stream offset, for each connection; finish() then prints "checked the content of N bytes, M wrong" (RFC 9293 section 2.2: "a reliable, in-order, byte-stream service")
         double tOpen @unit(s);
         double tSend @unit(s);
         int sendBytes @unit(B);
