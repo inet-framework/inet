@@ -23,6 +23,7 @@ simple AisMac extends SimpleModule
         @class(ais::AisMac);
         @display("i=block/layer");
         @signal[reportTransmitted](type=inet::Packet);
+        @signal[aisBaseStationObserved](type=long);
         @signal[frameRejected](type=long);
         @signal[carrierBusy](type=long);
         @signal[candidateSetEvaluated](type=object);
