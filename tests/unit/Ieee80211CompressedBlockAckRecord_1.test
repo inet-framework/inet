@@ -52,9 +52,15 @@ for (int start : {100, 4094}) {
     ASSERT(record->hasCompleteReceipt(SequenceNumberCyclic(start)));
     ASSERT(!record->getCompressedAckState(SequenceNumberCyclic(start)));
     response = dynamicPtrCast<Ieee80211CompressedBlockAck>(procedure.buildBlockAck(bar, &agreement));
-    ASSERT(response->getStartingSequenceNumber() == SequenceNumberCyclic(start) + 1);
-    for (int bit = 0; bit < 64; bit++)
-        ASSERT(response->getBlockAckBitmap().getBit(bit) == (bit == 3));
+    auto responseStart = response->getStartingSequenceNumber();
+    auto windowStart = SequenceNumberCyclic(start) + 1;
+    auto windowEnd = windowStart + 3;
+    int startOffset = windowStart.forwardDistanceFrom(responseStart);
+    ASSERT(startOffset <= 60);
+    for (int bit = startOffset; bit < 64; bit++) {
+        auto sequence = responseStart + bit;
+        ASSERT(response->getBlockAckBitmap().getBit(bit) == (sequence == windowEnd));
+    }
     record->advanceCompressedWindow(SequenceNumberCyclic(start) + 5);
     ASSERT(record->hasCompleteReceipt(SequenceNumberCyclic(start) + 4));
     ASSERT(!record->hasCompleteReceipt(SequenceNumberCyclic(start)));

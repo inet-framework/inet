@@ -33,7 +33,7 @@ class INET_API ReceiveBuffer
     ReceiveBuffer(int bufferSize, SequenceNumberCyclic nextExpectedSequenceNumber);
     virtual ~ReceiveBuffer();
 
-    bool insertFrame(Packet *dataPacket, const Ptr<const Ieee80211DataHeader>& dataHeader);
+    bool insertFrame(Packet *dataPacket, const Ptr<const Ieee80211DataHeader>& dataHeader, bool constrainSequenceWindow = true);
     void dropFramesUntil(SequenceNumberCyclic sequenceNumber);
     void removeFrame(SequenceNumberCyclic sequenceNumber);
 

@@ -62,6 +62,7 @@ void QosAckHandler::processReceivedAck(const Ptr<const Ieee80211AckFrame>& ack, 
         if (status == Status::FRAME_NOT_YET_TRANSMITTED)
             throw cRuntimeError("ackedFrame = %s is not yet transmitted", dataHeader->getName());
         ackStatuses[id] = Status::NORMAL_ACK_ARRIVED;
+        compressedRepoll.erase(id);
     }
     else {
         auto id = std::make_pair(ackedHeader->getReceiverAddress(), SequenceControlField(ackedHeader->getSequenceNumber().get(), ackedHeader->getFragmentNumber()));
@@ -84,6 +85,7 @@ void QosAckHandler::processFailedFrame(const Ptr<const Ieee80211DataOrMgmtHeader
             ackStatuses[id] = Status::BLOCK_ACK_NOT_ARRIVED;
         else
             throw cRuntimeError("Invalid ACK status");
+        compressedRepoll.erase(id);
     }
     else {
         ASSERT(getMgmtOrNonQoSAckStatus(dataOrMgmtHeader) == Status::WAITING_FOR_NORMAL_ACK);
@@ -98,6 +100,7 @@ void QosAckHandler::dropFrame(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOr
         auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(dataOrMgmtHeader);
         auto id = std::make_pair(dataHeader->getReceiverAddress(), std::make_pair(dataHeader->getTid(), SequenceControlField(dataHeader->getSequenceNumber().get(), dataHeader->getFragmentNumber())));
         ackStatuses.erase(id);
+        compressedRepoll.erase(id);
     }
     else {
         auto id = std::make_pair(dataOrMgmtHeader->getReceiverAddress(), SequenceControlField(dataOrMgmtHeader->getSequenceNumber().get(), dataOrMgmtHeader->getFragmentNumber()));
@@ -107,8 +110,10 @@ void QosAckHandler::dropFrame(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOr
 
 void QosAckHandler::dropFrames(std::set<std::pair<MacAddress, std::pair<Tid, SequenceControlField>>> seqAndFragNums)
 {
-    for (auto it : seqAndFragNums)
+    for (auto it : seqAndFragNums) {
         ackStatuses.erase(it);
+        compressedRepoll.erase(it);
+    }
 }
 
 std::set<std::pair<MacAddress, std::pair<Tid, SequenceControlField>>> QosAckHandler::processReceivedCompressedBlockAck(
@@ -130,10 +135,21 @@ std::set<std::pair<MacAddress, std::pair<Tid, SequenceControlField>>> QosAckHand
         if (transmitted && agreement->containsSequence(sequence) && entry.first.second.second.getFragmentNumber() == 0 &&
             offset < 64 && bitmap.getBit(offset)) {
             status = Status::BLOCK_ACK_ARRIVED_ACKED;
+            compressedRepoll.erase(entry.first);
             acked.insert(entry.first);
         }
-        else if (status == Status::WAITING_FOR_BLOCK_ACK)
+        else if (status == Status::WAITING_FOR_BLOCK_ACK && agreement->containsSequence(sequence) &&
+                 entry.first.second.second.getFragmentNumber() == 0 && offset < 64) {
             status = Status::BLOCK_ACK_ARRIVED_UNACKED;
+            compressedRepoll.erase(entry.first);
+        }
+        else if (status == Status::WAITING_FOR_BLOCK_ACK && agreement->containsSequence(sequence) &&
+                 entry.first.second.second.getFragmentNumber() == 0 &&
+                 OriginatorBlockAckAgreement::computeSequenceDistance(sequence, start) < 2048) {
+            // IEEE 802.11-2024 10.25.6.8 leaves this prefix's status unchanged.
+            // Permit one follow-up BAR without making the DATA eligible for retry.
+            compressedRepoll.try_emplace(entry.first, true);
+        }
     }
     return acked;
 }
@@ -197,6 +213,7 @@ void QosAckHandler::processFailedBlockAckReq(const Ptr<const Ieee80211BlockAckRe
                 auto status = getQoSDataAckStatus(id);
                 if (status == Status::WAITING_FOR_BLOCK_ACK)
                     ackStatuses[id] = Status::BLOCK_ACK_NOT_ARRIVED;
+                compressedRepoll.erase(id);
             }
         }
     }
@@ -208,6 +225,7 @@ void QosAckHandler::processFailedBlockAckReq(const Ptr<const Ieee80211BlockAckRe
             auto status = getQoSDataAckStatus(id);
             if (status == Status::WAITING_FOR_BLOCK_ACK)
                 ackStatuses[id] = Status::BLOCK_ACK_NOT_ARRIVED;
+            compressedRepoll.erase(id);
         }
     }
     else
@@ -219,6 +237,7 @@ void QosAckHandler::processTransmittedDataOrMgmtFrame(const Ptr<const Ieee80211D
     if (header->getType() == ST_DATA_WITH_QOS) {
         auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(header);
         auto id = std::make_pair(dataHeader->getReceiverAddress(), std::make_pair(dataHeader->getTid(), SequenceControlField(dataHeader->getSequenceNumber().get(), dataHeader->getFragmentNumber())));
+        compressedRepoll.erase(id);
         switch (dataHeader->getAckPolicy()) {
             case NORMAL_ACK : ackStatuses[id] = Status::WAITING_FOR_NORMAL_ACK; break;
             case BLOCK_ACK : ackStatuses[id] = Status::BLOCK_ACK_NOT_YET_REQUESTED; break;
@@ -252,8 +271,13 @@ void QosAckHandler::processTransmittedBlockAckReq(const Ptr<const Ieee80211Block
         else if (auto compressedBlockAckReq = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(blockAckReq)) {
             if (compressedBlockAckReq->getTidInfo() == tid) {
                 auto startingSeqNum = compressedBlockAckReq->getStartingSequenceNumber();
-                if (status == Status::BLOCK_ACK_NOT_YET_REQUESTED && OriginatorBlockAckAgreement::isInBitmap(sequence, startingSeqNum) && seqCtrlField.getFragmentNumber() == 0)
-                    status = Status::WAITING_FOR_BLOCK_ACK;
+                if (OriginatorBlockAckAgreement::isInBitmap(sequence, startingSeqNum) && seqCtrlField.getFragmentNumber() == 0) {
+                    if (status == Status::BLOCK_ACK_NOT_YET_REQUESTED)
+                        status = Status::WAITING_FOR_BLOCK_ACK;
+                    auto repoll = compressedRepoll.find(ackStatus.first);
+                    if (repoll != compressedRepoll.end())
+                        repoll->second = false;
+                }
             }
         }
         else
@@ -282,7 +306,11 @@ bool QosAckHandler::isOutstandingFrame(const Ptr<const Ieee80211DataOrMgmtHeader
     if (header->getType() == ST_DATA_WITH_QOS) {
         auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(header);
         auto status = getQoSDataAckStatus(dataHeader);
-        return status == QosAckHandler::Status::BLOCK_ACK_NOT_YET_REQUESTED;
+        auto id = std::make_pair(dataHeader->getReceiverAddress(), std::make_pair(dataHeader->getTid(),
+            SequenceControlField(dataHeader->getSequenceNumber().get(), dataHeader->getFragmentNumber())));
+        auto repoll = compressedRepoll.find(id);
+        return status == QosAckHandler::Status::BLOCK_ACK_NOT_YET_REQUESTED ||
+            (status == Status::WAITING_FOR_BLOCK_ACK && repoll != compressedRepoll.end() && repoll->second);
     }
     else
         return false;
@@ -295,6 +323,7 @@ void QosAckHandler::frameGotInProgress(const Ptr<const Ieee80211DataOrMgmtHeader
         auto id = std::make_pair(dataHeader->getReceiverAddress(), std::make_pair(dataHeader->getTid(), SequenceControlField(dataHeader->getSequenceNumber().get(), dataHeader->getFragmentNumber())));
         auto status = getQoSDataAckStatus(id);
         ASSERT(status != Status::WAITING_FOR_NORMAL_ACK && status != Status::BLOCK_ACK_NOT_YET_REQUESTED && status != Status::WAITING_FOR_BLOCK_ACK);
+        compressedRepoll.erase(id);
         ackStatuses[id] = Status::FRAME_NOT_YET_TRANSMITTED;
     }
     else {
