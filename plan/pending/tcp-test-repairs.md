@@ -201,8 +201,41 @@ The second session (from 2026-12-09) works on another machine, with other places
   - Baseline: 855 module tests PASS. The TCP protocol tests give 458 PASS and 1 expected FAIL
     (`Rfc9293ChecksumDefault`). The 306 packetdrill wrappers skip, because no inet-gpl is built.
     161 unit tests PASS, and 16 of them are TCP tests.
-- [ ] **S1 Test tools.** The dump-format commit of 3.3 with its check; the byte content of
+- [x] **S1 Test tools.** The dump-format commit of 3.3 with its check; the byte content of
   `TcpTestClient`; then the repairs of `other-4` and `weak-13`. Re-review the 9 tests.
+  - Done: `e8be85923a`, the dump format. Every segment prints its sequence range, by one rule,
+    so a bare FIN gets it too, besides the pure ACK and the bare RST of R2. The options print as
+    `MaxSegSize(<mss>)` and `WinScale(<shift>)`. The script `scripts/repin_dump_format.py` of
+    the evidence folder re-pinned 1089 lines of 286 module tests from the new outputs. Its check
+    proves that each changed line is the old line plus the new values. The one `%not-contains`
+    line keeps its meaning, because it is still a substring.
+  - Done: `359c5cfd55`, the byte content. `TcpTestClient` sends with
+    `dataTransferMode = "bytestream"` a stream whose byte k is a fixed function of k, and a
+    receiver with `checkContent` compares each byte. A sender without content gives 652855 of
+    655360 wrong bytes, so the check finds a wrong stream.
+  - Done: `30c525a062` (`weak-13`) and `3cb103fe3a` (`other-4`). All 9 tests pass, and all 855
+    module tests pass.
+  - The primer of the review tools (section 4.2 and 4.3 of the copy) describes the new dump and
+    the content mode, so a re-review does not report the old format.
+  - The first re-review (`s1-rereview`) gave 3 OK and 6 WEAK. The stress tests did not confirm the
+    stimulus of the channel, `tcp_rcv_space_3` did not show the default buffer, and
+    `tcp_rcv_wscale_1` had no upper bound on the window field. `4c8d43dda5` repairs the six:
+    each stress test requires a data segment of the client with each stimulus that it sets, a
+    STATUS before the transfer shows `skRcvbuf=131072`, and the window field must be 128 to 32768.
+    A second re-review (`s1-rereview-2`, a new reviewer) examines the six.
+  - The second re-review gave 4 OK (the stress tests), 1 WEAK and 1 UNCLEAR. WEAK:
+    `tcp_rcv_wscale_1` passed a server that announces 10 but shifts by 1. `0102f4420f` requires
+    the field 64 of the first offer (65536 >> 10). UNCLEAR: the old DRS value of
+    `tcp_rcv_space_3`, which goes to S8; its claim lines are OK. A third re-review examines
+    `tcp_rcv_wscale_1`.
+  - Done on 2026-12-09. The third re-review gave OK. So 8 of the 9 tests are OK, and
+    `tcp_rcv_space_3` waits for its DRS item of S8. No repaired test fails on the model.
+  - The end runs (`runs/s1-end`) equal the S0 baseline: 855 module tests pass; the TCP protocol
+    tests give 458 PASS, 1 expected FAIL and 306 skipped packetdrill wrappers; 161 unit tests
+    pass.
+  - The three re-reviews cost about 326 k Opus tokens for 9 tests, 16 test reviews in all.
+  - S6 gets one more item: `tcp_icmp_frag_syn_2` announces `MaxSegSize(760)` after an ICMP
+    error, as Linux, but RFC 1191 says PMTU discovery does not change the MSS option.
 - [ ] **S2 Tcp for the module tests.** After decision R1:
   - S2a: classify each value of the base file with a source line (Opus).
   - S2b: change the base file, run the suite, make the cause table of each changed dump line.
@@ -223,11 +256,17 @@ The second session (from 2026-12-09) works on another machine, with other places
   - D4 (`other-10`, `other-15`, 17 tests): estimate the model change for each test (white box is
     allowed now). Small: expect the Linux value, and the test goes to the findings list. Large:
     document the INET difference and remove the Linux claim.
+  - From S1: the MSS option of `tcp_icmp_frag_syn_2` after an ICMP error (Linux 760, RFC 1191
+    the unchanged value). Decide it with D2-B and D4.
 - [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
   regex; end blocks earlier. The tests still pass.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
   13(8), 1995) into `/home/levy/workspace/standards/`. Decide `wrong-6`, `other-29` and
   `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
+  - From S1: `tcp_rcv_space_3` pins the model log line `Window auto-tuning: the receive buffer
+    grows to 241300`. A re-review could not derive 241300 from Linux: the arithmetic of
+    tcp_input.c gives 241753 or 240447 with the inferred inputs. Decide the source of the values
+    of Dynamic Right-Sizing (D4), then pin them or remove the pin.
 - [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
   and the class "not implemented" or "defect". For each defect, a size estimate of the model
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
