@@ -334,12 +334,12 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         }
         else if (scenario == "segmentUplink" || scenario == "segmentDownlink" || scenario == "segmentBroadcast" ||
             scenario == "allocation" || scenario == "retry" || scenario == "rollover") {
-            const auto up = scenario != "segmentDownlink" && scenario != "segmentBroadcast";
             const auto broadcast = scenario == "segmentBroadcast";
             const auto rollover = scenario == "rollover";
             const auto allocation = scenario == "allocation";
             const auto retry = scenario == "retry";
-            const int size = rollover ? 15000 : variant == 1 ? 3000 : up ? 170 : 1900;
+            const auto up = scenario != "segmentDownlink" && !broadcast && !(retry && variant == 1);
+            const int size = rollover ? 15000 : !retry && variant == 1 ? 3000 : up ? 170 : 1900;
             auto sender = up ? shipApp : satApp;
             auto recipient = up ? satApp : shipApp;
             const auto destination = up ? 0x10203040u : broadcast ? 0u : shipId;
@@ -351,6 +351,15 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
                     std::vector<VdeServiceResult>{retry ? VDE_NO_ACK : VDE_SUCCESS});
                 if (retry || (broadcast && variant >= 2)) {
                     requireBulletin(recipient->segments.empty(), "Satellite receiver delivered an incomplete segment");
+                    if (retry) {
+                        const auto& dataTransmissions = up ? uplinks : downlinks;
+                        requireBulletin(lostControls == 1 && count(dataTransmissions, 30) == 1,
+                            "Satellite sender did not transmit exactly one first fragment under the zero-retry policy");
+                    }
+                    else
+                        requireBulletin(lostControls == 1 && count(downlinks, 12) == 4 &&
+                            count(downlinks, 32) == 1 && count(uplinks, 29) == 0,
+                            "Satellite broadcast did not emit all grants and the final fragment without acknowledgments");
                     EV_INFO << "Satellite segment passed\n";
                     return;
                 }
@@ -536,6 +545,7 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         if (allocatedCase) {
             const auto lostType = scenario == "allocation" ? 12 : scenario == "retry" ? 30 :
                 scenario == "segmentBroadcast" && variant == 2 ? 32 :
+                scenario == "segmentBroadcast" && variant == 3 && count(downlinks, 12) == 4 ? 12 :
                 scenario == "segmentDownlink" && variant == 2 ? 12 :
                 (scenario == "segmentUplink" && variant == 2) || (scenario == "segmentDownlink" && variant == 3) ? 30 : -1;
             const auto budget = scenario == "allocation" ? 4 : 1;

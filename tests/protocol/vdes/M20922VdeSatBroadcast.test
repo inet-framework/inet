@@ -1,5 +1,5 @@
 %description:
-Transfer an unsigned segment across an assigned satellite data channel.
+Verify assigned satellite broadcast delivery and the effect of losing the final fragment or its grant.
 
 %includes:
 #include "VdeSatBulletinTestSupport.h"
@@ -16,7 +16,7 @@ sim-time-limit = 236s
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "segmentBroadcast"
-*.probe.variant = ${case=0,2}
+*.probe.variant = ${case=0,2,3}
 *.vessel.hasSatApp = true
 *.vessel.satApp.typename = "VdeSatSocketProbe"
 *.satellite.hasSatApp = true

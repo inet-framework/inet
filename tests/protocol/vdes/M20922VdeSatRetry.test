@@ -1,5 +1,5 @@
 %description:
-Verify assigned satellite access and ARQ using actual RF.
+Verify that zero configured retries prevents retransmission after first-fragment loss in either direction.
 
 %includes:
 #include "VdeSatBulletinTestSupport.h"
@@ -16,6 +16,7 @@ sim-time-limit = 236s
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "retry"
+*.probe.variant = ${direction=0,1}
 *.vessel.hasSatApp = true
 *.vessel.satApp.typename = "VdeSatSocketProbe"
 *.satellite.hasSatApp = true
