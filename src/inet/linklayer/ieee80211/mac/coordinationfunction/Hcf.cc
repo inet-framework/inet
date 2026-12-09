@@ -1146,7 +1146,7 @@ void Hcf::startFrameSequence(AccessCategory ac)
         qos->basicOpeningFits = [this, context, txop = qos->txopProcedure](Packet *packet) {
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
             auto mode = rateSelection->computeMode(packet, header, txop);
-            return mode->getDuration(packet->getDataLength()) <= computeBasicOpeningDataBudget(context, header);
+            return mode->getDuration(packet->getDataLength()) <= computeBasicOpeningDataBudget(context, packet, header);
         };
         if (singleProtection && !qos->openingBasicBarRetry.request &&
             !originatorAckPolicy->isBlockAckReqNeeded(context->getInProgressFrames(), qos->txopProcedure, originatorBlockAckAgreementHandler))
@@ -1155,9 +1155,11 @@ void Hcf::startFrameSequence(AccessCategory ac)
     frameSequenceHandler->startFrameSequence(new HcfFs(), context, this);
 }
 
-simtime_t Hcf::computeBasicOpeningDataBudget(const FrameSequenceContext *context, const Ptr<const Ieee80211DataHeader>& data)
+simtime_t Hcf::computeBasicOpeningDataBudget(const FrameSequenceContext *context, Packet *packet, const Ptr<const Ieee80211DataHeader>& data)
 {
     auto txop = context->getQoSContext()->txopProcedure;
+    if (!context->isRtsNeededForBasicBlockAckOpening(packet, data))
+        return txop->getRemaining();
     Packet request("forecast-RTS", rtsProcedure->buildRtsFrame(data));
     request.insertAtBack(makeShared<Ieee80211MacTrailer>());
     auto rts = request.peekAtFront<Ieee80211RtsFrame>();
@@ -1220,39 +1222,40 @@ void Hcf::prepareBasicOpeningData(const FrameSequenceContext *context)
     auto owner = edca->getChannelOwner();
     auto queue = owner->getPendingQueue();
     auto qos = context->getQoSContext();
-    auto sourceId = candidate->getId();
-    if (owner->isBasicOpeningDeferred(sourceId)) {
-        // Retry this head alone. RTS admission checks its complete corrected reservation.
-        auto single = service->prepareFrame(queue, false);
-        if (single && single->sourceIds.front() == sourceId &&
-            originatorAckPolicy->computeAckPolicy(single->packet.get(), single->packet->peekAtFront<Ieee80211DataHeader>(), agreement) == BLOCK_ACK)
-            qos->openingBasicData = std::move(single);
-        return;
-    }
-    auto mode = rateSelection->computeMode(candidate, header, qos->txopProcedure);
-    auto budget = computeBasicOpeningDataBudget(context, header);
-    auto minimum = mode->getDuration(candidate->getDataLength());
-    budget = leaveBasicFeedbackAirtime(context, candidate, budget, minimum, simTime() + minimum, nullptr);
-    auto fits = [mode, budget](b length) {
-        return mode->getDuration(length) <= budget;
-    };
-    auto eligible = [&](Packet *packet) {
-        return originatorAckPolicy->isBlockAckPolicyEligibleFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
-    };
-    auto preview = prepareBasicSizedData(queue, true, header, fits, eligible);
-    if (!preview)
-        return;
-    if (preview->aggregate) {
-        auto data = preview->packet->peekAtFront<Ieee80211DataHeader>();
-        if (originatorAckPolicy->computeAckPolicy(preview->packet.get(), data, agreement) == BLOCK_ACK &&
-            qos->basicOpeningFits(preview->packet.get())) {
-            qos->openingBasicData = std::move(preview);
-            return;
-        }
-        // The Normal Ack path needs an owned MPDU. Leave the rest of this prefix queued.
+    bool retry = owner->isBasicOpeningDeferred(candidate->getId());
+    std::unique_ptr<PreparedQosData> preview;
+    if (retry) {
+        // Retry this head alone. RTS admission checks its complete corrected reservation if protection is still selected.
         preview = service->prepareFrame(queue, false);
+        if (!preview || preview->sourceIds.front() != candidate->getId() ||
+            originatorAckPolicy->computeAckPolicy(preview->packet.get(), preview->packet->peekAtFront<Ieee80211DataHeader>(), agreement) != BLOCK_ACK)
+            return;
+    }
+    else {
+        auto mode = rateSelection->computeMode(candidate, header, qos->txopProcedure);
+        auto budget = computeBasicOpeningDataBudget(context, candidate, header);
+        auto minimum = mode->getDuration(candidate->getDataLength());
+        budget = leaveBasicFeedbackAirtime(context, candidate, budget, minimum, simTime() + minimum, nullptr);
+        auto fits = [mode, budget](b length) {
+            return mode->getDuration(length) <= budget;
+        };
+        auto eligible = [&](Packet *packet) {
+            return originatorAckPolicy->isBlockAckPolicyEligibleFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
+        };
+        preview = prepareBasicSizedData(queue, true, header, fits, eligible);
         if (!preview)
             return;
+        if (preview->aggregate && (originatorAckPolicy->computeAckPolicy(preview->packet.get(), preview->packet->peekAtFront<Ieee80211DataHeader>(), agreement) != BLOCK_ACK ||
+                !qos->basicOpeningFits(preview->packet.get()))) {
+            // The Normal Ack path needs an owned MPDU. Leave the rest of this prefix queued.
+            preview = service->prepareFrame(queue, false);
+            if (!preview)
+                return;
+        }
+    }
+    if ((preview->aggregate || retry) && context->isRtsNeededForBasicBlockAckOpening(preview->packet.get(), preview->packet->peekAtFront<Ieee80211DataHeader>())) {
+        qos->openingBasicData = std::move(preview);
+        return;
     }
     auto extracted = preparation->commitBasicFrames(*preview);
     if (extracted) {

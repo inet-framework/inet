@@ -88,6 +88,13 @@ bool FrameSequenceContext::isFragmentContinuation(const Packet *candidate, int n
         data && isNextFragment(data->getFrameToTransmit(), candidate);
 }
 
+bool FrameSequenceContext::isRtsNeededForBasicBlockAckOpening(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) const
+{
+    auto basicPolicy = dynamic_cast<const IBasicBlockAckRtsPolicy *>(getRtsPolicy());
+    // Keep the protected opening for policies that only implement the ordinary RTS decision.
+    return !basicPolicy || basicPolicy->isRtsNeededForBasicBlockAckOpening(packet, header);
+}
+
 bool FrameSequenceContext::usesZeroLimitBasicProtection(const Ptr<const Ieee80211DataHeader>& data) const
 {
     return qosContext->blockAckVariant == BlockAckVariant::BASIC &&

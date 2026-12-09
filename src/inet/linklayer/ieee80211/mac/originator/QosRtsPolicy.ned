@@ -20,6 +20,7 @@ simple QosRtsPolicy extends SimpleModule like IRtsPolicy
         string rateSelectionModule;
         double ctsTimeout @unit(s) = default(-1s);
         int rtsThreshold @unit(B) = default(2346B);
+        bool requireRtsCtsForBasicBlockAckOpening = default(true); // Set false for experiments that apply the RTS size threshold even to Basic Block Ack openings without an immediate response.
         @display("i=block/control");
 }
 

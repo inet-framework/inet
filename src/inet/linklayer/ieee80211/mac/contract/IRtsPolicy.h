@@ -24,6 +24,15 @@ class INET_API IRtsPolicy
     virtual int getRtsThreshold() const = 0;
 };
 
+// Optional QoS policy for a TXOP that would open with Basic Block Ack DATA.
+class INET_API IBasicBlockAckRtsPolicy
+{
+  public:
+    virtual ~IBasicBlockAckRtsPolicy() {}
+
+    virtual bool isRtsNeededForBasicBlockAckOpening(Packet *packet, const Ptr<const Ieee80211MacHeader>& protectedHeader) const = 0;
+};
+
 } // namespace ieee80211
 } // namespace inet
 

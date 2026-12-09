@@ -18,6 +18,7 @@ void QosRtsPolicy::initialize(int stage)
     if (stage == INITSTAGE_LOCAL) {
         rtsThreshold = par("rtsThreshold");
         ctsTimeout = par("ctsTimeout");
+        requireRtsCtsForBasicBlockAckOpening = par("requireRtsCtsForBasicBlockAckOpening");
         rateSelection = check_and_cast<IQosRateSelection *>(getModuleByPath(par("rateSelectionModule")));
     }
 }
@@ -41,6 +42,11 @@ bool QosRtsPolicy::isRtsNeeded(Packet *packet, const Ptr<const Ieee80211MacHeade
         return packet->getByteLength() >= rtsThreshold && !protectedHeader->getReceiverAddress().isMulticast();
     else
         return false;
+}
+
+bool QosRtsPolicy::isRtsNeededForBasicBlockAckOpening(Packet *packet, const Ptr<const Ieee80211MacHeader>& protectedHeader) const
+{
+    return requireRtsCtsForBasicBlockAckOpening || isRtsNeeded(packet, protectedHeader);
 }
 
 //

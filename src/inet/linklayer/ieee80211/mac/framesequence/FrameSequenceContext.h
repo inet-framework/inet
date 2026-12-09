@@ -125,6 +125,7 @@ class INET_API FrameSequenceContext : public cObject
     Packet *getDataFrameToTransmit() const;
     static bool isNextFragment(const Packet *previous, const Packet *candidate);
     bool isFragmentContinuation(const Packet *candidate, int numCompletedSteps) const;
+    bool isRtsNeededForBasicBlockAckOpening(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) const;
     bool usesZeroLimitBasicProtection(const Ptr<const Ieee80211DataHeader>& data) const;
     bool isProtectedBasicFragmentContinuation(const Packet *candidate, int numCompletedSteps) const;
     virtual IRtsProcedure *getRtsProcedure() const { return rtsProcedure; }
