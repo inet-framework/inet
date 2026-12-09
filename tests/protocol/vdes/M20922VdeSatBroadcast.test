@@ -1,5 +1,5 @@
 %description:
-Verify assigned satellite broadcast delivery and the effect of losing the final fragment or its grant.
+Verify assigned satellite broadcast delivery to two ships when one loses the final fragment or its grant.
 
 %includes:
 #include "VdeSatBulletinTestSupport.h"
@@ -15,6 +15,7 @@ ned-path = ../../fixture
 sim-time-limit = 236s
 cmdenv-event-banners = false
 seed-set = 0
+*.extraVessels = 1
 *.probe.scenario = "segmentBroadcast"
 *.probe.variant = ${case=0,2,3}
 *.vessel.hasSatApp = true

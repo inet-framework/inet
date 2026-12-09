@@ -23,14 +23,13 @@ sequenceDiagram
 | `M20922VdeSatAscContention` | Six separate ships solicit grants. A due short ACK occupies the first ASC opportunity, five disjoint grants follow, and the final requester retries. |
 | `M20922VdeSatSbbTransition` | Replaces the active bulletin while the ship holds an uplink renewal. The old request is interrupted and new access succeeds on the remapped LC. |
 | `M20922VdeSatUplinkSession` | Transfers lengths spanning one and multiple allocations and recovers a lost #30 after receiving later fragments. |
-| `M20922VdeSatDownlinkSession` | Recovers an initial grant loss and, separately, loss of a first fragment. The ship sends no ACK for an unobserved grant. |
-| `M20922VdeSatBroadcast` | A continuous four-grant sequence broadcasts a multi-fragment segment without #29. Separate RF interference runs lose the final fragment or its grant. In each, the sender still emits all four grants and the final fragment, while the receiver delivers nothing. |
+| `M20922VdeSatDownlinkSession` | Recovers a lost initial grant, a lost first fragment and a lost final #29. The ship sends no ACK for an unobserved grant. A continuing grant carries a scripted repeat of the delivered fragment. The ship acknowledges both the retained history and the repeat, delivers once, and accepts fresh bytes under the same ID after expiry. |
+| `M20922VdeSatBroadcast` | A continuous four-grant sequence broadcasts a multi-fragment segment without #29. In separate runs, one ship's receiver is off during the final fragment or its grant. The sender emits all four grants and the final fragment, and only the other ship delivers the complete payload. |
 | `M20922VdeSatRetry` | In each direction, RF interference corrupts the first fragment with the advertised retry count set to zero. The sender transmits that fragment once and reports one failure. The receiver delivers nothing. The retry-enabled downlink fixture recovers from the same first-fragment loss. |
 | `M20922VdeSatUplinkAckRollover` | A 15,000-byte segment advertises bin 12 and first renews seven subframes. RF occupies positions 1–176 in the lease after the initial ACK, then idles through position 200. Positions 201–210 retransmit the ten oldest unconfirmed fragments, and the receiver delivers once. |
 | `M20922VdeSatVisibilityLoss` | The satellite leaves line of sight during a transfer. The sender times out, then starts a fresh transfer when the satellite returns. |
 | `M20922VdeSatModes` | Independent information-block limits, fragment capacities, and symbol durations for the fixed uplink and downlink modes. |
 
 The retry, broadcast and downlink-session files passed on the combined
-maritime release build with seed set 0. The broadcast fixtures exercise one
-receiver for each loss case. A matched second receiver, final-ACK retention
-and reuse of a retained completion ID remain open.
+maritime release build with seed set 0. A scripted satellite reuses the
+downlink ID, exercising receiver expiry and fresh delivery.

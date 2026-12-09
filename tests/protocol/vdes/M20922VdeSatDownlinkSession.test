@@ -16,7 +16,7 @@ sim-time-limit = 236s
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "segmentDownlink"
-*.probe.variant = ${case=0,2,3}
+*.probe.variant = ${case=0,2,3,4,5}
 *.vessel.hasSatApp = true
 *.vessel.satApp.typename = "VdeSatSocketProbe"
 *.satellite.hasSatApp = true

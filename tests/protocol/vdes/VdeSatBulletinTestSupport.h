@@ -16,6 +16,7 @@
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeTerMac.h"
 #include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
+#include "inet/linklayer/vdes/ter/VdeTerUnsignedSegment.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
@@ -231,6 +232,16 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         return std::count_if(records.begin(), records.end(), [type](const auto& tx) { return tx.type == type; });
     }
 
+    void expectSegment(const VdeSatSocketProbe& recipient, uint32_t expectedSource, uint32_t expectedTarget, int size) const
+    {
+        requireBulletin(recipient.segments.size() == 1, "Satellite segment was not delivered exactly once");
+        const auto& [source, target, bytes] = recipient.segments.front();
+        requireBulletin(source == expectedSource && target == expectedTarget && bytes.size() == static_cast<size_t>(size),
+            "Satellite segment endpoints or length differed");
+        for (int i = 0; i < size; i++)
+            requireBulletin(bytes[i] == i % 251, "Satellite segment payload differed");
+    }
+
     void setupAccess()
     {
         auto network = getParentModule();
@@ -338,10 +349,12 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
             const auto rollover = scenario == "rollover";
             const auto allocation = scenario == "allocation";
             const auto retry = scenario == "retry";
+            const auto finalAckLoss = scenario == "segmentDownlink" && variant >= 4;
             const auto up = scenario != "segmentDownlink" && !broadcast && !(retry && variant == 1);
-            const int size = rollover ? 15000 : !retry && variant == 1 ? 3000 : up ? 170 : 1900;
+            const int size = finalAckLoss ? 400 : rollover ? 15000 : !retry && variant == 1 ? 3000 : up ? 170 : 1900;
             auto sender = up ? shipApp : satApp;
             auto recipient = up ? satApp : shipApp;
+            auto secondReceiver = broadcast ? check_and_cast<VdeSatSocketProbe *>(network->getSubmodule("extra", 0)->getSubmodule("satApp")) : nullptr;
             const auto destination = up ? 0x10203040u : broadcast ? 0u : shipId;
             at(SimTime(64), [=] { sender->submitSegment(destination, size); });
             if (allocation)
@@ -349,6 +362,8 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
             at(SimTime(rollover ? 325 : 235), [=] {
                 expectResults(*sender, allocation ? std::vector<VdeServiceResult>{VDE_NO_ALLOCATION, VDE_SUCCESS} :
                     std::vector<VdeServiceResult>{retry ? VDE_NO_ACK : VDE_SUCCESS});
+                if (broadcast)
+                    expectSegment(*secondReceiver, 1, 0, size);
                 if (retry || (broadcast && variant >= 2)) {
                     requireBulletin(recipient->segments.empty(), "Satellite receiver delivered an incomplete segment");
                     if (retry) {
@@ -363,12 +378,34 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
                     EV_INFO << "Satellite segment passed\n";
                     return;
                 }
-                requireBulletin(recipient->segments.size() == 1, "Satellite segment was not delivered exactly once");
-                const auto& [source, target, bytes] = recipient->segments.front();
-                requireBulletin(source == (up ? shipId : 1) && target == destination && bytes.size() == static_cast<size_t>(size),
-                    "Satellite segment endpoints or length differed");
-                for (int i = 0; i < size; i++)
-                    requireBulletin(bytes[i] == i % 251, "Satellite segment payload differed");
+                if (!finalAckLoss || variant == 4)
+                    expectSegment(*recipient, up ? shipId : 1, destination, size);
+                if (finalAckLoss) {
+                    requireBulletin(lostControls == 1 && count(downlinks, 12) == 2 &&
+                        count(downlinks, 30) == 1 && count(uplinks, 29) == (variant == 4 ? 2 : 3),
+                        "A lost final ACK did not cause exactly one renewal without retransmitting the payload");
+                    const auto firstAck = std::find_if(uplinks.begin(), uplinks.end(), [](const auto& tx) { return tx.type == 29; });
+                    const auto repeatedAck = std::find_if(std::next(firstAck), uplinks.end(), [](const auto& tx) { return tx.type == 29; });
+                    requireBulletin((staticPtrCast<const VdeSatDownlinkAck>(firstAck->message)->getLoss(2) & 1) == 0 &&
+                        (staticPtrCast<const VdeSatDownlinkAck>(repeatedAck->message)->getLoss(1) & 1) == 0 &&
+                        std::get<2>(sender->results.front()) > repeatedAck->start,
+                        "The renewal ACK did not confirm the retained fragment at the sender");
+                    if (variant == 5) {
+                        requireBulletin((staticPtrCast<const VdeSatDownlinkAck>(repeatedAck->message)->getLoss(2) & 1) == 0,
+                            "The receiver did not ACK the duplicate on the continuing grant");
+                        std::vector<uint8_t> original(size);
+                        for (int i = 0; i < size; i++)
+                            original[i] = i % 251;
+                        auto fresh = original;
+                        fresh[0] = 0x5a;
+                        requireBulletin(recipient->segments.size() == 2 &&
+                            recipient->segments[0] == std::make_tuple(1u, destination, original) &&
+                            recipient->segments[1] == std::make_tuple(1u, destination, fresh),
+                            "The retained ID did not admit exactly one fresh delivery after expiry");
+                    }
+                    EV_INFO << "Satellite segment passed\n";
+                    return;
+                }
                 requireBulletin(count(uplinks, 20) == (allocation ? 5 : up ? 1 : 0) &&
                     count(downlinks, 12) >= 1 && count(up ? uplinks : downlinks, 30) == (variant >= 2 ? 2 : 1) &&
                     count(up ? uplinks : downlinks, 32) >= 1 &&
@@ -515,6 +552,30 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         }
     }
 
+    void continueAndReuseDownlink(const Ptr<const VdeSatAllocation>& grant, simtime_t start)
+    {
+        const auto first = std::find_if(downlinks.begin(), downlinks.end(), [](const auto& tx) { return tx.type == 30; });
+        requireBulletin(first != downlinks.end(), "Missing original downlink fragment");
+        const auto original = staticPtrCast<const VdeSatFragment>(first->message);
+        requireBulletin(grant->getSessions(0) == original->getSessionId(), "Continuing grant changed the session ID");
+        auto fresh = makeShared<VdeSatFragment>(*original);
+        fresh->setPayload(VdeTerUnsignedSegment::HEADER_BYTES, 0x5a);
+        const VdesSlotClock clock(946684800);
+        const auto& map = vessel->getSlotMap();
+        const auto lead = VdeSatMac::downlinkLead();
+        const auto frame = map.subframeAt(clock.slotAt(start + lead));
+        const auto continuing = map.dataChannel(frame, grant->getChannels(0));
+        const auto reassigned = map.dataChannel(frame + 4, grant->getChannels(0));
+        const auto nextAsc = map.inSubframe(VdeSatSlotFunction::ASC, frame + 4);
+        requireBulletin(continuing && reassigned && nextAsc, "Missing mapped retention or reuse opportunities");
+        at(clock.atSlot(continuing->first) - lead, [this, original] { transmit(original, 25, "interfering"); });
+        at(clock.atSlot(nextAsc->first) - lead, [this, grant] {
+            requireBulletin(shipApp->segments.size() == 1, "The duplicate produced a second application delivery");
+            transmit(grant, 32, "interfering");
+        });
+        at(clock.atSlot(reassigned->first) - lead, [this, fresh] { transmit(fresh, 25, "interfering"); });
+    }
+
     void intercept(const ITransmission& tx, const Ptr<const VdeSatMessage>& message, bool ship)
     {
         const auto type = message->getMessageType();
@@ -543,15 +604,26 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         const auto allocatedCase = scenario == "segmentUplink" || scenario == "segmentDownlink" ||
             scenario == "segmentBroadcast" || scenario == "allocation" || scenario == "retry";
         if (allocatedCase) {
+            if (scenario == "segmentDownlink" && variant == 5 && type == 12 && count(downlinks, 12) == 2)
+                continueAndReuseDownlink(staticPtrCast<const VdeSatAllocation>(message), tx.getStartTime());
             const auto lostType = scenario == "allocation" ? 12 : scenario == "retry" ? 30 :
                 scenario == "segmentBroadcast" && variant == 2 ? 32 :
                 scenario == "segmentBroadcast" && variant == 3 && count(downlinks, 12) == 4 ? 12 :
                 scenario == "segmentDownlink" && variant == 2 ? 12 :
+                scenario == "segmentDownlink" && variant >= 4 ? 29 :
                 (scenario == "segmentUplink" && variant == 2) || (scenario == "segmentDownlink" && variant == 3) ? 30 : -1;
             const auto budget = scenario == "allocation" ? 4 : 1;
             if (type == lostType && lostControls < budget) {
                 lostControls++;
-                const auto mode = type == 12 ? 32 : ship ? 21 : 25;
+                if (scenario == "segmentBroadcast") {
+                    auto receiver = check_and_cast<IRadio *>(getParentModule()->getSubmodule("vessel")->
+                        getSubmodule("satRadio")->getSubmodule("receiver"));
+                    const auto arrival = medium->getArrival(receiver, &tx);
+                    at(arrival->getStartTime() - SimTime::fromRaw(1), [receiver] { receiver->setRadioMode(IRadio::RADIO_MODE_OFF); });
+                    at(arrival->getEndTime() + SimTime::fromRaw(1), [receiver] { receiver->setRadioMode(IRadio::RADIO_MODE_RECEIVER); });
+                    return;
+                }
+                const auto mode = type == 12 ? 32 : type == 29 ? 20 : ship ? 21 : 25;
                 at(simTime() + SimTime::fromRaw(1), [this, message, mode, ship] {
                     transmit(message, mode, ship ? "uplink" : "interfering");
                 });
