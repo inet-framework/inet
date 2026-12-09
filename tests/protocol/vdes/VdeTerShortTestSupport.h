@@ -7,6 +7,7 @@
 #include "inet/common/ModuleAccess.h"
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/common/SimpleModule.h"
+#include "inet/linklayer/ais/AisFrameCodec.h"
 #include "inet/linklayer/ais/AisMac.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 #include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
@@ -110,7 +111,20 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
     int step = 0;
     std::string scenario;
     int variant = 0;
+    int64_t lastShortAckSlot = -1;
+    bool sawManufacturerReport = false;
     VdesSlotClock clock;
+
+    void transmitControl(const Ptr<const VdeTerMessage>& message, const char *name)
+    {
+        auto packet = new Packet(name, encodeVdeTerFrame(17, message));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+        const auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(getVdeTerDataFrequency(VdeTerLeg::LOWER));
+        band->setBandwidth(Hz(100000));
+        packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+        send(packet, "scriptedOut");
+    }
 
     void submitControl(uint32_t source, int interval, int quota)
     {
@@ -118,13 +132,7 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
         value->setSourceId(source);
         value->setRacInterval(interval);
         value->setShortDataLimit(quota);
-        auto packet = new Packet("Scripted VDE-TER MAC control", encodeVdeTerFrame(17, value));
-        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
-        const auto band = packet->addTag<SignalBandReq>();
-        band->setCenterFrequency(getVdeTerDataFrequency(VdeTerLeg::LOWER));
-        band->setBandwidth(Hz(100000));
-        packet->addTag<SignalPowerReq>()->setPower(W(12.5));
-        send(packet, "scriptedOut");
+        transmitControl(value, "Scripted VDE-TER MAC control");
     }
 
     void submitAis()
@@ -182,6 +190,22 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
             ship->submit(controller, 218, true);
             ship->submit(controller, 219, false);
         }
+        else if (scenario == "shortAckWindow") {
+            if (current == 0) {
+                auto receiver = check_and_cast<IRadio *>(getParentModule()->getSubmodule("shore")->
+                    getSubmodule("terRadio")->getSubmodule("receiver", 2));
+                receiver->setRadioMode(IRadio::RADIO_MODE_OFF);
+                ship->submit(controller, 6, true);
+                return;
+            }
+            require(ship->outcomes.empty(), "Wrong-peer ACK completed the short-data request");
+            auto ack = makeShared<VdeTerAcknowledgment>();
+            ack->setSourceId(current == 1 ? controller + 5 : controller);
+            ack->setDestinationId(shipMmsi);
+            transmitControl(ack, "Scripted short-data ACK");
+            if (current == 1)
+                scheduleAt(clock.atSlot(lastShortAckSlot), action);
+        }
         else if (scenario == "selection")
             ship->submit(controller, 6, false);
         else if (scenario == "retry") {
@@ -202,9 +226,12 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
                 submitControl(controller + 5, 6, 0);
                 scheduleAt(clock.atSlot(244), action);
             }
-            else
-                for (int i = 0; i < 5; i++)
+            else {
+                for (int i = 0; i < (current == 2 ? 5 : 40); i++)
                     ship->submit(controller, 6, false);
+                if (current == 2 && variant == 1)
+                    scheduleAt(SimTime(490), action);
+            }
         }
         else if (current == 0) {
             submitAis();
@@ -217,8 +244,31 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
         const auto tx = check_and_cast<const ITransmission *>(value);
         const auto module = dynamic_cast<const cModule *>(medium->getRadio(tx->getTransmitterRadioId()));
         const auto node = findContainingNode(module);
-        bursts.push_back({node == nullptr ? "" : node->getName(), tx->getPacket()->getName(), clock.slotAt(tx->getStartTime()),
-            tx->getStartTime(), tx->getEndTime(), decodeVdeTerFrame(*tx->getPacket())});
+        const auto packet = tx->getPacket();
+        if (scenario == "override" && variant == 1 && node && std::string(node->getName()) == "ship" &&
+            std::string(packet->getName()) == "AIS VHF burst") {
+            if (const auto report = dynamicPtrCast<const ais::AisStaticDataReportB>(ais::decodeAisFrame(*packet)))
+                sawManufacturerReport |= report->getManufacturerId() == 0x123456789ab && std::string(report->getCallSign()).empty();
+        }
+        const auto slot = clock.slotAt(tx->getStartTime());
+        const auto frame = decodeVdeTerFrame(*packet);
+        bursts.push_back({node == nullptr ? "" : node->getName(), packet->getName(), slot,
+            tx->getStartTime(), tx->getEndTime(), frame});
+        if (scenario == "shortAckWindow" && lastShortAckSlot == -1 && frame && frame->getMessageType() == 92) {
+            Enter_Method_Silent();
+            const auto isAsc = [](int64_t candidate) {
+                return getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function == VdeTerSlotFunction::ASC;
+            };
+            const auto end = slot + 1 + 60 * VdeTerSlot::TDMA_CHANNELS;
+            auto first = slot + 1;
+            while (first < end && !isAsc(first))
+                first++;
+            lastShortAckSlot = end - 1;
+            while (lastShortAckSlot > first && !isAsc(lastShortAckSlot))
+                lastShortAckSlot--;
+            require(first < lastShortAckSlot, "Missing distinct ASC opportunities in the short-data response window");
+            scheduleAt(clock.atSlot(first), action);
+        }
     }
 
     virtual void finish() override
@@ -258,6 +308,12 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
                 require(data->getPayloadArraySize() == 5 || data->getPayloadArraySize() == 217 || data->getPayloadArraySize() == 218,
                     "Short data payload length changed on the air");
         }
+        else if (scenario == "shortAckWindow") {
+            require(shortData.size() == 1 && replies.size() == 2 && shore->received.empty() &&
+                replies[1].slot == lastShortAckSlot, "Short-data ACK fixture omitted the two scripted responses");
+            require(ship->outcomes.size() == 1 && ship->outcomes.at(1).first == VDE_SUCCESS &&
+                ship->outcomes.at(1).second >= replies[1].end, "The last matching ASC ACK did not complete the request");
+        }
         else if (scenario == "selection") {
             if (variant == 0)
                 require(shortData.size() == 1 && shortData[0].slot >= 222 && shortData[0].slot < 330,
@@ -274,11 +330,20 @@ class VdeTerShortProbe : public cSimpleModule, public cListener
                     "RAC did not recover under the updated selection interval");
         }
         else if (scenario == "override") {
-            require(shortData.size() == 5 && ship->outcomes.size() == 5, "Matching MAC override did not permit transmissions");
+            const auto expected = variant == 1 ? 45u : 5u;
+            require(shortData.size() == expected && ship->outcomes.size() == expected, "MAC override fixture did not complete all requests");
             std::set<int64_t> frames;
-            for (const auto& data : shortData)
-                frames.insert(data.slot / 90);
-            require(frames.size() == shortData.size(), "Actual short data exceeded the override allowance");
+            for (size_t i = 0; i < 5; i++)
+                frames.insert(shortData[i].slot / 90);
+            require(frames.size() == 5, "Actual short data exceeded the override allowance");
+            if (variant == 1) {
+                frames.clear();
+                for (size_t i = 5; i < expected; i++)
+                    frames.insert(shortData[i].slot / 90);
+                require(shortData[5].start >= SimTime(490) && frames.size() < expected - 5,
+                    "The bulletin quota was not restored after the MAC override expired");
+                require(sawManufacturerReport, "The integrated Class A ship did not transmit its manufacturer-only AIS report");
+            }
         }
         else {
             require(shortData.size() == 1, "Expected eventual VDE-TER RF in the priority case");

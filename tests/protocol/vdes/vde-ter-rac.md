@@ -23,9 +23,10 @@ An accepted #0 comes from the current bulletin's controller on its ASC. A nonzer
 | `M20922VdeTerRacSelection.test` | With the same decoded nondefault interval, eight opportunities permit RF and seven prevent RF in that interval. |
 | `M20922VdeTerShortData.test` | Two acknowledged sends to one peer and an unacknowledged send use actual RAC and ASC. Both maximum payloads reach the shore application and both oversized submissions fail. |
 | `M20922VdeTerRacRetry.test` | Four insufficient searches end in a single no-access result. An authorized update enables a later legal opportunity in a separate run. |
-| `M20922VdeTerMacOverride.test` | The matching override sets a one-burst quota while retaining the advertised interval. A foreign override leaves the result unchanged. |
+| `M20922VdeTerMacOverride.test` | The matching override sets a one-burst quota while retaining the advertised interval. A foreign override leaves the result unchanged. After the maximum override lifetime, multiple actual short-data bursts in a frame confirm restoration of the bulletin quota. |
+| `M20922VdeTerShortAckWindow.test` | A wrong-peer #13 arrives at the first ASC opportunity and leaves the request pending. The matching peer's #13 at the final ASC opportunity completes it. |
 | `M20922VdeTerPriority.test` | Actual AIS prevents an overlapping fixed ASM transmission. ASM later uses its disjoint slot, and the same equipment completes a RAC transmission without overlap. |
 
-The controlled tests cover the selected simplex request direction. The remaining fixture variants include the last-window and wrong-peer ACK injections, MAC override expiry, and independent production cases for all five RAC tiers.
+The controlled tests cover the selected simplex request direction. Independent production cases for all five RAC tiers remain open.
 
 The extended `M20922VdesOwnEquipmentReception.test` passed all nine combinations of local and remote AIS, ASM and TER under both configured isolation policies in the allocation build. Actual shore TER bulletin RF provides the local TER stimulus.

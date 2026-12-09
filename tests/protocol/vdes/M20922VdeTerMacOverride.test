@@ -1,5 +1,5 @@
 %description:
-Apply a matching MAC override with board SI fallback and ignore a foreign override while the per-frame quota resets.
+Apply a matching MAC override with board SI fallback, ignore a foreign override and restore the board quota after expiry.
 
 %includes:
 #include "VdeTerShortTestSupport.h"
@@ -12,11 +12,15 @@ EV << "VDE-TER short access fixture compiled\n";
 [General]
 network = VdeTerShortFixture
 ned-path = ../../fixture
-sim-time-limit = 30s
+sim-time-limit = ${case=30s,740s}
 cmdenv-event-banners = false
 seed-set = 0
 *.probe.scenario = "override"
+*.probe.variant = ${caseIndex=0,1 ! case}
 *.shore.terMac.bulletinRacInterval = 60
+*.shore.terMac.bulletinLifetimeMinutes = 15
+*.ship.reporting.manufacturerId = 0x123456789ab
+*.ship.reporting.callSign = "TEST"
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m

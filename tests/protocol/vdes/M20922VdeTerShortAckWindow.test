@@ -1,0 +1,31 @@
+%description:
+Reject a wrong-peer short-data ACK at the first ASC opportunity and accept the matching peer at the last opportunity.
+
+%includes:
+#include "VdeTerShortTestSupport.h"
+
+%activity:
+EV << "VDE-TER short access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerShortFixture
+ned-path = ../../fixture
+sim-time-limit = 30s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "shortAckWindow"
+*.shore.terMac.bulletinRacInterval = 60
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship.mobility.initialX = 200m
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER short access observations passed
