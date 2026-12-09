@@ -747,3 +747,5 @@ Revisions 22–41 define ASM reservation, reassembly, ACK identity and airtime a
 | C16b/C20 calibration | Verify noise ownership and independently calibrate the used modes before enabling quantitative cross-band or adaptive performance claims. Functional acceptance uses documented thresholds. |
 
 Implementation approval covers the selected revision 41 research profile. Record and review material design revisions before implementing dependent stages. Baseline approval remains separate.
+
+The [implementation evidence](../../doc/project/evidence/model/vdes/r3-verification.md) records the realized workloads, build and protocol results, and remaining fixture variants. The local series includes the R1, R2 and R3 code and examples. The verification record keeps open coverage explicit for release review.

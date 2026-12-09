@@ -40,6 +40,7 @@ Ids are stable references you can cite in a commit or PR that does the rename. N
 | NV-02 | Plural deep packages (`…/tables`, `…/modes`, `.../messages`, `.../profiles`, `.../flavours`, `.../headers`) | singular | `routing/eigrp/tables`, `routing/pim/{modes,tables}`, `routing/eigrp/messages`, `transportlayer/rtp/profiles`, `transportlayer/tcp/flavours`, `transportlayer/{tcp_common,udp,sctp}/headers`, `networklayer/{ipv4,ipv6}/headers` | Open |
 | NV-03 | Underscored package names | run-together lowercase | `routing/ospf_common`, `transportlayer/tcp_common`, `transportlayer/tcp_lwip` | Open |
 | NV-04 | `CamelCase` / underscored example-scenario folders | lowercase, run-together | `examples/bgpv4/BgpCompleteTest` (and siblings), `examples/voipstream/VoIPStreamTest`, `examples/ethernet/TenBaseT1S`, `examples/ospfv3/multiple_areas_FINAL` | Open |
+| NV-20 | Nested VDES MSG namespaces, including the `asm_` C++ keyword spelling workaround | One run-together protocol namespace below `inet` | `src/inet/linklayer/vdes/{asm,sat,ter}/*.msg` | Open |
 
 ### Modules and gates
 
@@ -53,6 +54,7 @@ Ids are stable references you can cite in a commit or PR that does the rename. N
 |---|---|---|---|---|
 | NV-06 | Packet/message types suffixed `Msg` / `Message` (~40) | `*Packet` / `*Frame` / `*Header` per role | across `.msg` files | Open |
 | NV-07 | Abbreviated fields `src` / `dest` | `srcAddress` / `destAddress` | `linklayer/ethernet/common/EthernetMacHeader.msg` (already carries a `// TODO rename`) | Open |
+| NV-21 | `AsmMessage.msg` and `VdeTerResourceMessage.msg` stems with no same-named MSG type | Name each file after a defined MSG type | `src/inet/linklayer/vdes/asm/AsmMessage.msg`, `src/inet/linklayer/vdes/ter/VdeTerResourceMessage.msg` | Open |
 
 ### C++
 

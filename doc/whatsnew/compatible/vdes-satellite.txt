@@ -1,0 +1,5 @@
+Added packet-level satellite VDE to the VDES research model. Satellite
+and vessel modules discover pair-A resources over WGS84 line-of-sight
+links and support paging, short data and assigned unsigned segments.
+The model also supports pair-C sharing with terrestrial VDE and
+retention of a selected terrestrial shore in overlapping service areas.

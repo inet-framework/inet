@@ -22,3 +22,13 @@ The [verification record](../../doc/project/evidence/model/vdes/r1-verification.
 | `VdeTerRateAdaptation` | Both directions use decoded Link ID recommendations and future assignments to change modes. |
 
 Use the configuration name with the command above and run 0. The TER examples use seed set 1 and run for 190 seconds.
+
+| Satellite configuration | Exchange |
+|---|---|
+| `VdeSatAccess` | Pair-A discovery and acknowledged short messages in both directions. |
+| `VdeSatDataTransfer` | Addressed unsigned segments on pair A. |
+| `TerrestrialSatelliteSharing` | Pair-C mode-28 data and acknowledgment with terrestrial service from shore. |
+| `IntegratedVdes` | AIS, ASM and both VDE services in one workload. Run 0 offers VDE traffic and run 1 is the matched control. |
+| `VdesScalability` | Populations of 10, 100 and 1,000 vessels with and without a single stop/restart. Run numbers 0–5 cover the six combinations. |
+
+The satellite scenarios use ECEF positions and a prescribed track. The [R3 verification record](../../doc/project/evidence/model/vdes/r3-verification.md) gives the measured workloads, model assumptions and verification scope.

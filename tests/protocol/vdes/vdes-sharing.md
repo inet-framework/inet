@@ -19,7 +19,7 @@ In the first default subframe, DC1 starts at slot 210 and its acknowledgment sta
 
 | Fixture | Evidence |
 |---|---|
-| `M20922VdesSharedMode28` | Tests clear shared downlink, foreign-shore assignment protection, exact propagation of the shared acknowledgment, an injected acknowledgment on pair A and eventual recovery. |
+| `M20922VdesSharedMode28` | Tests clear shared downlink, foreign-shore assignment protection, exact propagation of the shared acknowledgment, an injected acknowledgment on pair A and eventual recovery. After an initial assignment expires, a separate pair of runs compares a decoded DSCH renewal with a control without the renewal. |
 | `M20922VdesTerSatelliteSharing` | Tests a mode-21 uplink on pair C outside shore coverage alongside autonomous terrestrial use. |
 | `M20922VdesSharedInterference` | Applies actual 100 kHz upper-band terrestrial RF during the shared downlink. The first acknowledgment reports loss, and recovery follows in a later opportunity. |
 
