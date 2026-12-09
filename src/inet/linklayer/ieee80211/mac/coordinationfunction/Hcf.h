@@ -100,6 +100,11 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     cMessage *basicBlockAckIdleTimer = nullptr;
     simtime_t basicBlockAckIdleGrace;
     std::map<std::pair<MacAddress, Tid>, simtime_t> basicBlockAckIdleDeadlines;
+    struct AggregateCtsTiming {
+        const physicallayer::Ieee80211ModeSet *modeSet;
+        simtime_t airtimeWithPropagation;
+    };
+    std::map<MacAddress, AggregateCtsTiming> aggregateCtsTimings;
     int64_t basicBlockAckReqRetryLimit = 0;
     struct OwnedAction {
         MacAddress peer;

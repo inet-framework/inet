@@ -988,6 +988,7 @@ void Hcf::actionTerminated(Packet *packet, bool acknowledged)
 void Hcf::resetPeer(MacAddress peer)
 {
     Enter_Method("resetPeer");
+    aggregateCtsTimings.erase(peer);
     rx->invalidateInterframeHistory();
     if (!originatorBlockAckAgreementHandler)
         return;
@@ -2229,6 +2230,21 @@ void Hcf::originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const 
         auto context = frameSequenceHandler->getContext();
         auto qos = context->getQoSContext();
         const auto& opening = qos->openingBasicData;
+        auto prepared = qos->preparedData.get();
+        auto txop = qos->txopProcedure;
+        if (prepared && prepared->batch && prepared->rtsMode && txop->getLimit() == 0 &&
+            txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
+            !canAdmitPreparedData(context, *prepared, modeSet->getSifsTime(), false))
+        {
+            // The next grant still owns the same uncommitted sources. Include the observed
+            // CTS airtime and round-trip propagation in its opening RTS reservation.
+            auto observed = simTime() - rtsStep->getPpduEnd() - modeSet->getSifsTime();
+            auto peer = lastTransmittedHeader->getReceiverAddress();
+            auto previous = aggregateCtsTimings.find(peer);
+            if (previous == aggregateCtsTimings.end() || previous->second.modeSet != modeSet ||
+                previous->second.airtimeWithPropagation < observed)
+                aggregateCtsTimings.insert_or_assign(peer, AggregateCtsTiming{modeSet, observed});
+        }
         if (opening && opening->packet.get() == rtsStep->getProtectedFrame()) {
             if (auto selected = commitBasicOpeningData(context, true))
                 rtsStep->setProtectedFrame(selected);
@@ -2499,6 +2515,10 @@ Hcf::ExchangeTiming Hcf::computePreparedDataTiming(const PreparedDataTransmissio
         auto bound = computeMultipleProtectionResponseAirtimeBound(modeSet, LENGTH_CTS,
             par("multipleProtectionResponseAirtimeBound").doubleValue(), true);
         ctsDuration = std::max(ctsDuration, bound);
+        auto peer = prepared.rtsPrediction->peekAtFront<Ieee80211RtsFrame>()->getReceiverAddress();
+        auto observed = aggregateCtsTimings.find(peer);
+        if (observed != aggregateCtsTimings.end() && observed->second.modeSet == modeSet)
+            ctsDuration = std::max(ctsDuration, observed->second.airtimeWithPropagation - roundTrip);
     }
     return computeProtectedExchangeTiming(rtsDuration, ctsDuration, roundTrip, dataDuration, dataCost);
 }

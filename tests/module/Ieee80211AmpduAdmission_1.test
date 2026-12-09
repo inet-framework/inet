@@ -14,6 +14,7 @@ After the first response, the fixture extends the holder reservation to just bey
 deadline or exactly to it. The former defers the batch without source changes, and the
 latter permits it when its exchange fits.
 Case 18 receives a slower CTS that exhausts a tight zero-limit reservation.
+The first grant preserves both queued sources, and the next grant uses the observed timing and delivers them.
 Cases 19 and 21 complete the exchange with a conservative and an exact-fit reservation.
 Case 20 uses HT20 short GI to decline A-MPDU and send both MSDUs in one standalone A-MSDU.
 The selected mode supplies the boundary lengths and the reduction budget.
@@ -83,14 +84,17 @@ Define_NED_Function(admissionTxopLimit, "quantity admissionTxopLimit(int scenari
 class AdmissionHcf;
 class AdmissionDriver : public cSimpleModule
 {
-    bool verificationScheduled = false;
+    cMessage *verification = nullptr;
   public:
+    ~AdmissionDriver() override { cancelAndDelete(verification); }
     void verifyAfter(simtime_t interval) {
         Enter_Method("verifyAfter");
-        if (!verificationScheduled) {
-            verificationScheduled = true;
-            scheduleAfter(interval, new cMessage("verify"));
+        if (!verification) {
+            verification = new cMessage("verify");
+            scheduleAfter(interval, verification);
         }
+        else if (simTime() + interval < verification->getArrivalTime())
+            rescheduleAfter(interval, verification);
     }
   protected:
     void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("begin")); }
@@ -265,6 +269,8 @@ class AdmissionHcf : public Hcf
     int proposedMembers = 0;
     simtime_t ctsTime;
     bool checkedReservation = false;
+    bool checkedShortReservationRefusal = false;
+    simtime_t firstRtsDuration;
     simtime_t rtsReservationEnd;
     MacAddress address() const { return mac->getAddress(); }
     void seed(AdmissionHcf *other) {
@@ -432,24 +438,30 @@ class AdmissionHcf : public Hcf
         cancellations++;
         Hcf::aggregateTransmissionCancelled();
     }
+    void verifyShortReservationRefusal() {
+        ASSERT(checkedReservation && rtsSent == 1 && ctsReceived == 1);
+        ASSERT(startCallbacks == 0 && submissions == 0 && successfulResponses == 0);
+        ASSERT(!frameSequenceHandler->isSequenceRunning() && !tx->hasTransmission());
+        auto owner = edca->getEdcaf(AC_BE);
+        ASSERT(owner->getPendingQueue()->getNumPackets() == int(sources.size()));
+        ASSERT(owner->getInProgressFrames()->getLength() == 0);
+        ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(0));
+        for (const auto& source : sources) {
+            auto packet = edca->getLifetimeHandler()->findFrame(source.id);
+            ASSERT(packet == source.packet && packet->getOwner() == source.owner);
+            ASSERT(edca->getLifetimeHandler()->getDeadline(packet) == source.deadline);
+            ASSERT(!packet->findTag<Ieee80211DataSequenceTag>());
+        }
+        checkedShortReservationRefusal = true;
+    }
     void verify(AdmissionHcf *receiver) {
         Enter_Method("verify");
         ASSERT(source());
         ASSERT(failures == 0 && implicitProbes == 0);
         if (scenario() == 18) {
-            ASSERT(checkedReservation && rtsSent == 1 && ctsReceived == 1);
-            ASSERT(startCallbacks == 0 && submissions == 0 && successfulResponses == 0 && receiver->delivered == 0);
-            ASSERT(!frameSequenceHandler->isSequenceRunning() && !tx->hasTransmission());
-            auto owner = edca->getEdcaf(AC_BE);
-            ASSERT(owner->getPendingQueue()->getNumPackets() == int(sources.size()));
-            ASSERT(owner->getInProgressFrames()->getLength() == 0);
-            ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(0));
-            for (const auto& source : sources) {
-                auto packet = edca->getLifetimeHandler()->findFrame(source.id);
-                ASSERT(packet == source.packet && packet->getOwner() == source.owner);
-                ASSERT(edca->getLifetimeHandler()->getDeadline(packet) == source.deadline);
-                ASSERT(!packet->findTag<Ieee80211DataSequenceTag>());
-            }
+            ASSERT(checkedShortReservationRefusal && rtsSent == 2 && ctsReceived == 2);
+            ASSERT(startCallbacks == 1 && submissions == 1 && successfulResponses == 1 && receiver->delivered == 2);
+            ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(2));
         }
         else if (standaloneAmsduCase()) {
             ASSERT(rtsSent == 0 && submissions == 0);
@@ -601,12 +613,15 @@ class AdmissionHcf : public Hcf
                 auto responseMode = rateSelection->computeCompressedBlockAckResponseMode(expectedMode);
                 auto exchangeEnd = simTime() + 2 * modeSet->getSifsTime() + expectedMode->getDuration(fullLength) +
                     responseMode->getDuration(LENGTH_COMPRESSED_BLOCKACK) + (scenario() == 21 ? SimTime(1, SIMTIME_US) : SIMTIME_ZERO);
-                ASSERT((exchangeEnd > rtsReservationEnd) == (scenario() == 18));
+                bool firstShortReservation = scenario() == 18 && ctsReceived == 1;
+                ASSERT((exchangeEnd > rtsReservationEnd) == firstShortReservation);
                 if (scenario() == 21)
                     ASSERT(exchangeEnd == rtsReservationEnd);
                 checkedReservation = true;
-                if (scenario() == 18)
-                    driver()->verifyAfter(modeSet->getSifsTime() + SimTime(1, SIMTIME_NS));
+                if (firstShortReservation) {
+                    scheduleAfter(modeSet->getSifsTime() + SimTime(1, SIMTIME_NS), new cMessage("verify-short-reservation"));
+                    driver()->verifyAfter(SimTime(6, SIMTIME_MS));
+                }
             }
             if (cancellationCase()) {
                 ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(0));
@@ -642,7 +657,11 @@ class AdmissionHcf : public Hcf
         }
     }
     void handleMessage(cMessage *message) override {
-        if (message->isName("reset-during-sifs")) {
+        if (message->isName("verify-short-reservation")) {
+            delete message;
+            verifyShortReservationRefusal();
+        }
+        else if (message->isName("reset-during-sifs")) {
             delete message;
             ASSERT(tx->hasTransmission());
             postCtsEvent = true;
@@ -661,8 +680,15 @@ class AdmissionHcf : public Hcf
     }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         if (!header) aggregateCompletions++;
-        else if (header->getType() == ST_RTS)
+        else if (header->getType() == ST_RTS) {
             rtsReservationEnd = simTime() + header->getDurationField();
+            if (scenario() == 18) {
+                if (rtsSent == 0)
+                    firstRtsDuration = header->getDurationField();
+                else
+                    ASSERT(header->getDurationField() > firstRtsDuration);
+            }
+        }
         Hcf::transmissionComplete(packet, header);
     }
     void originatorProcessFailedFrame(Packet *packet) override {
@@ -684,6 +710,8 @@ void AdmissionDriver::handleMessage(cMessage *message)
     auto sender = check_and_cast<AdmissionHcf *>(getModuleByPath("^.sender.wlan[0].mac.hcf"));
     auto receiver = check_and_cast<AdmissionHcf *>(getModuleByPath("^.receiver.wlan[0].mac.hcf"));
     bool begin = message->isName("begin");
+    if (message == verification)
+        verification = nullptr;
     delete message;
     if (begin) {
         sender->seed(receiver);
@@ -755,6 +783,7 @@ record-scalar-results = false
 **.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 20 ? 6Mbps : -1bps
 **.wlan[0].mac.hcf.multipleProtectionResponseAirtimeBound = (${scenario} == 18 || ${scenario} == 21) ? 28us : 0s
 **.wlan[0].mac.hcf.edca.*.txopProcedure.txopLimit = admissionTxopLimit(${scenario}, ${mcs}, ${band5})
+**.wlan[0].mac.hcf.edca.*.msduLifetime = ${scenario} == 18 ? 6ms : 512ms
 **.wlan[0].mac.hcf.edca.*.txopProcedure.protectionMechanism = (${scenario} == 5 || ${scenario} == 6 || ${scenario} == 9 || ${scenario} >= 16) ? "multiple" : "single"
 **.wlan[0].radio.receiver.errorModel.typename = "AdmissionErrorModel"
 **.wlan[0].radio.receiver.errorModel.corruptionMode = "chunk"
