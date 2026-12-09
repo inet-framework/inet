@@ -1,0 +1,54 @@
+name: "Test: AIS external interfaces"
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ais-external-interface-tests.yml'
+      - '.github/actions/omnetpp/**'
+      - '.github/actions/packages/**'
+      - '_scripts/github/**'
+      - '.oppfeatures'
+      - 'examples/aiscosimulation/**'
+      - 'examples/aisnmea/**'
+      - 'showcases/ais/analysis/**'
+      - 'src/inet/applications/ais*/**'
+      - 'src/inet/emulation/transportlayer/udp/**'
+      - 'src/inet/linklayer/ais/**'
+      - 'src/inet/mobility/single/ExternalSegmentMobility.*'
+      - 'src/inet/node/ais/**'
+      - 'src/inet/physicallayer/wireless/ais/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  external-interfaces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MODE: debug
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: inet
+      - uses: ./inet/.github/actions/omnetpp
+        with:
+          ref: omnetpp-6.x
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: actions/cache/restore@v5
+        with:
+          path: /home/runner/work/ccache
+          key: native-debug-ccache-${{ github.run_id }}
+          restore-keys: native-debug-ccache
+      - uses: ./inet/.github/actions/packages
+      - name: Run controller and live UDP tests
+        run: |
+          sudo apt-get install -y strace
+          source "$GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh"
+          python3 -m venv "$RUNNER_TEMP/ais-test-venv"
+          source "$RUNNER_TEMP/ais-test-venv/bin/activate"
+          python3 -m pip install pyais==3.3.1
+          source "$GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh"
+          INET_AIS_COSIM_INTEGRATION=1 python3 -m unittest discover -s examples/aiscosimulation -p test_cosimulation.py -v
+          AIS_NMEA_MULTIPART=1 python3 -m unittest discover -s examples/aisnmea -p test_nmea_live.py -v
