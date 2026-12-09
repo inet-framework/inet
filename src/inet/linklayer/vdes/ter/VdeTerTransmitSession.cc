@@ -31,13 +31,14 @@ simtime_t historyDeadline(const VdesSlotClock& clock, int64_t frame, simtime_t m
 
 void VdeTerMac::startTransmitSession(ShortRequest&& request, const VdeTerAssignment& assignment)
 {
-    if ((role == Role::SHIP && !transmitSessions.empty()) || transmitSessions.count(request.destination))
+    const auto peer = assignment.downlink ? assignment.vessel : assignment.controller;
+    if ((role == Role::SHIP && !transmitSessions.empty()) || transmitSessions.count(peer))
         throw cRuntimeError("A VDE-TER data association is already active");
     const auto capacity = getFragmentCapacity(assignment.linkId);
     auto segment = VdeTerUnsignedSegment::encode(nextSegmentSequence, request.payload);
     nextSegmentSequence = (nextSegmentSequence + 1) % VdeTerUnsignedSegment::SEQUENCE_SPACE;
     const auto count = (segment.size() + capacity - 1) / capacity;
-    transmitSessions.emplace(request.destination, VdeTerTransmitSession{request.id, request.socket, request.expiry,
+    transmitSessions.emplace(peer, VdeTerTransmitSession{request.id, request.socket, request.expiry,
         assignment, std::move(segment), std::vector<VdeTerTransmitSession::Fragment>(count), {}, {}, {}, {}});
     scheduleDataSession();
 }
@@ -85,6 +86,8 @@ bool VdeTerMac::prepareDataFrame(VdeTerTransmitSession& session, int64_t frame)
     }
     const auto unresolved = std::count_if(fragments.begin(), fragments.end(), [](const auto& fragment) { return !fragment.confirmed; });
     result.continuation = static_cast<size_t>(unresolved) > result.positions.size();
+    if (session.grant.broadcast && result.continuation)
+        return false;
     if (session.grant.downlink && result.continuation) {
         session.renewalSlot = VdeTerSlot::toAbsoluteSlot(frame, 0, VdeTerSlot::FRAME_SLOTS_PER_CHANNEL - 1);
         scheduleShortAccess();
@@ -102,7 +105,7 @@ void VdeTerMac::sendDataPosition(VdeTerTransmitSession& session, VdeTerTransmitS
     const auto position = frame.next + 1;
     fragment->setMessageType(position == 1 ? 74 : position == size ? 76 : 75);
     fragment->setSourceId(stationId);
-    fragment->setDestinationId(session.peer());
+    fragment->setDestinationId(session.grant.broadcast ? 0 : session.peer());
     fragment->setFragmentCount(size);
     fragment->setFramePosition(position);
     fragment->setFragmentNumber(next.ordinal % 256);
@@ -151,8 +154,12 @@ simtime_t VdeTerMac::transmitSessionWake(const VdeTerTransmitSession& session) c
         const auto& row = entry.second;
         if (row.next < row.positions.size())
             wake = std::min(wake, clock.atSlot(row.positions[row.next].slot));
-        if (!row.checked)
-            wake = std::min(wake, sessionResponseEnd(entry.first, lane));
+        if (!row.checked) {
+            const auto response = session.grant.broadcast && !row.positions.empty() ?
+                clock.atSlot(row.positions.back().slot) + physicallayer::getVdesPhyMode(session.grant.linkId).getDuration() :
+                sessionResponseEnd(entry.first, lane);
+            wake = std::min(wake, response);
+        }
     }
     return wake;
 }
@@ -180,7 +187,7 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
     const auto activation = session.grant.activation;
     if (!session.frames.count(activation) && clock.atSlot(VdeTerSlot::toAbsoluteSlot(activation, lane, 0)) <= now &&
         !prepareDataFrame(session, activation)) {
-        finishTransmitSession(session.peer(), VDE_NO_ACK, true);
+        finishTransmitSession(session.peer(), session.grant.broadcast ? VDE_NO_ACCESS : VDE_NO_ACK, true);
         return;
     }
     for (auto& entry : session.frames) {
@@ -188,6 +195,16 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
         auto& current = entry.second;
         if (current.next < current.positions.size() && clock.atSlot(current.positions[current.next].slot) <= now)
             sendDataPosition(session, current);
+        if (session.grant.broadcast && current.next == current.positions.size()) {
+            const auto sent = std::all_of(current.positions.begin(), current.positions.end(), [](const auto& position) {
+                return position.sent;
+            });
+            if (sent && now < clock.atSlot(current.positions.back().slot) +
+                physicallayer::getVdesPhyMode(session.grant.linkId).getDuration())
+                return;
+            finishTransmitSession(session.peer(), sent ? VDE_SUCCESS : VDE_NO_ACCESS, true);
+            return;
+        }
         if (!current.checked && sessionResponseEnd(frame, lane) <= now) {
             current.checked = true;
             if (!current.acknowledgment) {
@@ -218,6 +235,8 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
         return;
     auto& session = selected->second;
     const auto& grant = session.grant;
+    if (grant.broadcast)
+        return;
     const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
     const auto frame = opportunity.slot.frame;
     const auto current = session.frames.find(frame);

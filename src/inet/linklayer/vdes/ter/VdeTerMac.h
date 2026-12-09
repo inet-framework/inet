@@ -120,6 +120,13 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         int64_t end;
     };
 
+    struct BroadcastRequest
+    {
+        uint32_t controller;
+        int64_t first;
+        int64_t end;
+    };
+
     Role role = Role::FIXTURE;
     const ais::AisReporting *reporting = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
@@ -142,6 +149,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::optional<AckWait> awaitingGrant;
     std::deque<AckReply> ackReplies;
     std::deque<ResourceReply> resourceReplies;
+    std::map<uint32_t, BroadcastRequest> broadcastRequests;
     std::vector<VdeTerAssignment> assignments;
     std::optional<VdeTerAssignment> uplink;
     std::map<uint32_t, VdeTerTransmitSession> transmitSessions;
@@ -204,10 +212,12 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void processResourceReply(int64_t slot);
     std::optional<VdeTerAssignment> decodeAssignment(const VdeTerResourceAllocation& grant, int64_t slot, bool downlink) const;
     void observeAssignment(const VdeTerAssignment& assignment, int64_t frame);
-    bool hasActiveDownlink() const;
+    bool hasActiveReceiveSession() const;
     simtime_t downlinkAccessWake() const;
     void processDownlinkAccess(int64_t slot);
     bool processDownlinkGrant(const VdeTerResourceRequest *announcement, const VdeTerResourceAllocation& grant, int64_t slot);
+    void observeBroadcastRequest(const VdeTerResourceRequest& request, int64_t slot);
+    bool observeBroadcastGrant(const VdeTerResourceAllocation& grant, int64_t slot);
     void startTransmitSession(ShortRequest&& request, const VdeTerAssignment& assignment);
     void finishTransmitSession(uint32_t peer, VdeServiceResult result, bool notify);
     bool prepareDataFrame(VdeTerTransmitSession& session, int64_t frame);

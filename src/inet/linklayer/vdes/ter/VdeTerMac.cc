@@ -179,6 +179,7 @@ void VdeTerMac::stop()
     closeService(false);
     ackReplies.clear();
     resourceReplies.clear();
+    broadcastRequests.clear();
     assignments.clear();
     uplink.reset();
     macOverride.reset();

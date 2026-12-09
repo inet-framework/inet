@@ -16,6 +16,7 @@ class VdeTerSessionResponseChannel : public cIdealChannel
     int omit = 0;
     int remaining = 0;
     int firstType = 13;
+    bool discardAnnouncement = false;
 
   public:
     void configure(uint32_t vessel, int omit, int remaining, int firstType = 13)
@@ -26,6 +27,13 @@ class VdeTerSessionResponseChannel : public cIdealChannel
         this->firstType = firstType;
     }
 
+    void discardBroadcastAnnouncement(uint32_t source)
+    {
+        vessel = source;
+        discardAnnouncement = true;
+        remaining = 1;
+    }
+
     virtual Result processMessage(cMessage *message, const SendOptions&, simtime_t) override
     {
         Result result;
@@ -33,6 +41,12 @@ class VdeTerSessionResponseChannel : public cIdealChannel
             return result;
         auto packet = check_and_cast<Packet *>(message);
         const auto messages = decodeVdeTerFrames(*packet);
+        if (discardAnnouncement && messages.size() == 1 && messages.front()->getMessageType() == 90 &&
+            messages.front()->getSourceId() == vessel) {
+            remaining--;
+            result.discard = true;
+            return result;
+        }
         if (messages.size() != 2 || messages[0]->getMessageType() != firstType ||
             messages[1]->getMessageType() != 4 ||
             check_and_cast<const VdeTerResourceAllocation *>(messages[1].get())->getDestinationId() != vessel)
@@ -77,6 +91,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     size_t initialLength = 0;
     int actionIndex = 0;
     int announcements = 0;
+    int broadcastRequests = 0;
+    simtime_t lastDataEnd;
     bool stopped = false;
 
     static void require(bool test, const char *description)
@@ -153,6 +169,14 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                 channel->configure(firstVessel, variant == 4 ? 1 : 0, variant == 3 ? 3 : 1);
             source->connectTo(destination, channel);
         }
+        if (scenario == "shipBroadcast" && variant == 1) {
+            auto source = network->getSubmodule("ship", 1)->getSubmodule("terRadio")->gate("receiveOut", 2);
+            auto destination = source->getNextGate();
+            source->disconnect();
+            auto channel = check_and_cast<VdeTerSessionResponseChannel *>(cChannelType::get("VdeTerSelectiveResponseLoss")->create("announcementLoss"));
+            channel->discardBroadcastAnnouncement(firstVessel);
+            source->connectTo(destination, channel);
+        }
         network->getSubmodule("radioMedium")->subscribe(IRadioMedium::signalAddedSignal, this);
         action = new cMessage("Submit VDE-TER segment");
         interference = new cMessage("Interfere with VDE-TER burst");
@@ -165,6 +189,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             initialLength = variant == 3 ? 24000 : 5000;
         else if (scenario == "downlink")
             initialLength = variant == 0 ? 5000 : 800;
+        else if (scenario == "shoreBroadcast" || scenario == "shipBroadcast")
+            initialLength = scenario == "shoreBroadcast" ? (variant == 0 ? 3006 : 0) : (variant == 3 ? 3006 : 500);
         else if (scenario == "loss" && variant == 3)
             initialLength = 8000;
         scheduleAt(SimTime(5), action);
@@ -207,6 +233,12 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             return;
         }
         if (actionIndex++ == 0) {
+            if (scenario == "shoreBroadcast" || scenario == "shipBroadcast") {
+                auto sender = scenario == "shoreBroadcast" ? shore : ships[0];
+                sender->submitSegment(0, payload(initialLength, 17));
+                sender->submitSegment(0, payload(3007, 31));
+                return;
+            }
             if (scenario == "downlink") {
                 shore->submitSegment(firstVessel, payload(initialLength, 17));
                 if (variant >= 3)
@@ -237,8 +269,17 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             return;
         const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, clock.slotAt(tx->getStartTime()));
         const auto frame = opportunity.slot.frame;
-        const auto downlink = scenario == "downlink";
+        const auto downlink = scenario == "downlink" || scenario == "shoreBroadcast";
         for (const auto& message : messages) {
+            if (scenario == "shipBroadcast") {
+                if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(message)) {
+                    require(opportunity.function == VdeTerSlotFunction::RAC &&
+                        announcement->getSourceId() == firstVessel && announcement->getOriginalSourceId() == firstVessel &&
+                        announcement->getDestinationId() == controller && announcement->getOriginalDestinationId() == 0,
+                        "A ship broadcast requires its original announcement on RAC");
+                    broadcastRequests++;
+                }
+            }
             if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
                 grants[{grant->getDestinationId(), frame + grant->getFrameDelay()}] = grant->getTransmitChannel();
                 if (downlink) {
@@ -246,13 +287,16 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                     downlinkGrantSlots[frame + grant->getFrameDelay()] = clock.slotAt(tx->getStartTime());
                     if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(messages.front())) {
                         announcements++;
+                        const auto destination = scenario == "shoreBroadcast" ? 0 : firstVessel;
                         require(announcement->getSourceId() == controller && announcement->getOriginalSourceId() == controller &&
-                            announcement->getDestinationId() == firstVessel && announcement->getOriginalDestinationId() == firstVessel,
+                            announcement->getDestinationId() == destination && announcement->getOriginalDestinationId() == destination &&
+                            grant->getDestinationId() == destination,
                             "Initial announcement addresses disagree with the addressed downlink");
                     }
                 }
             }
             if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(message)) {
+                lastDataEnd = tx->getEndTime();
                 const auto key = std::make_pair(downlink ? fragment->getDestinationId() : fragment->getSourceId(), frame);
                 require(opportunity.function == VdeTerSlotFunction::DC && grants.at(key) == opportunity.logicalChannel,
                     "Data was sent outside decoded frame and logical channel");
@@ -275,8 +319,10 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                     require(simTime() > SimTime(75), "A stopped session sent stale fragments");
                 if (scenario == "fragmentation" && variant == 3 && fragment->getFragmentNumber() == 255 && !interferenceCount)
                     jam(frame);
-                if (downlink && variant <= 1 && !interferenceCount &&
+                if (scenario == "downlink" && variant <= 1 && !interferenceCount &&
                     (variant == 0 ? position == 2 : position == count))
+                    jam(frame);
+                if (scenario == "shipBroadcast" && variant == 2 && !interferenceCount)
                     jam(frame);
                 if (scenario == "ack" && variant == 2 && !interferenceCount)
                     jam(frame);
@@ -297,7 +343,7 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                 previousFeedback[{peer, frame}] = ack->getNackMask(1);
                 feedbackSlot[{peer, frame}] = clock.slotAt(tx->getStartTime());
                 adaptations[{peer, frame}] = ack->getAdaptation();
-                if (downlink && (variant == 2 || variant == 3) && interferenceCount < variant - 1)
+                if (scenario == "downlink" && (variant == 2 || variant == 3) && interferenceCount < variant - 1)
                     jam(frame);
                 if (scenario == "ack") {
                     if (variant < 2 && !interferenceCount)
@@ -315,7 +361,38 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     virtual void finish() override
     {
         const auto& results = ships[0]->outcomes;
-        if (scenario == "downlink") {
+        if (scenario == "shoreBroadcast" || scenario == "shipBroadcast") {
+            const auto fromShore = scenario == "shoreBroadcast";
+            const auto& outcomes = fromShore ? shore->outcomes : results;
+            if (!fromShore && variant == 3) {
+                require(outcomes.at(1).first == VDE_NO_ACCESS && outcomes.at(2).first == VDE_FRAME_TOO_LONG &&
+                    grants.size() == 1 && counts.empty() && feedback.empty() && shore->segments.empty() && ships[1]->segments.empty(),
+                    "Broadcast transmitted partial data after a known equipment exclusion");
+                EV << "VDE-TER session observations passed\n";
+                return;
+            }
+            require(outcomes.at(1).first == VDE_SUCCESS && outcomes.at(1).second >= lastDataEnd &&
+                outcomes.at(2).first == VDE_FRAME_TOO_LONG && grants.size() == 1 && counts.size() == 1 &&
+                feedback.empty() && counts.begin()->second == static_cast<int>((initialLength + segmentHeader + fragmentCapacity - 1) / fragmentCapacity),
+                "Broadcast size, single-frame allocation, RF completion or absence of ACK disagreed with the profile");
+            if (fromShore) {
+                require(announcements == 1, "Shore did not announce the broadcast in the resource burst");
+                verifyDeliveryAt(ships[0], 0, controller, initialLength, 17);
+                verifyDeliveryAt(ships[1], 0, controller, initialLength, 17);
+            }
+            else {
+                require(broadcastRequests == 1 && ships[0]->segments.empty(), "Ship broadcast request or loopback disagreed with the profile");
+                if (variant == 0)
+                    verifyDeliveryAt(ships[1], 0, firstVessel, initialLength, 17);
+                else
+                    require(ships[1]->segments.empty(), "Observer delivered with missing signaling or incomplete data");
+                if (variant < 2)
+                    verifyDeliveryAt(shore, 0, firstVessel, initialLength, 17);
+                else
+                    require(shore->segments.empty(), "Shore delivered incomplete broadcast");
+            }
+        }
+        else if (scenario == "downlink") {
             const auto& outcomes = shore->outcomes;
             const auto frame = counts.begin()->first.second;
             const auto key = std::make_pair(firstVessel, frame);

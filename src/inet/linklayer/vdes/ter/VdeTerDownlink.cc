@@ -35,7 +35,7 @@ Ptr<VdeTerResourceAllocation> makeDownlinkGrant(const VdeTerAssignment& assignme
 
 } // namespace
 
-bool VdeTerMac::hasActiveDownlink() const
+bool VdeTerMac::hasActiveReceiveSession() const
 {
     return role == Role::SHIP && std::any_of(receiveSessions.begin(), receiveSessions.end(), [](const auto& entry) {
         return !entry.second.delivered;
@@ -121,7 +121,7 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
         const auto dc = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
         const auto dsch = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
         const VdeTerAssignment assignment{stationId, peer, static_cast<uint8_t>(dc.logicalChannel),
-            static_cast<uint8_t>(dsch.logicalChannel), downlinkMode, lane, activation, activation + holdFrames, true};
+            static_cast<uint8_t>(dsch.logicalChannel), downlinkMode, lane, activation, activation + holdFrames, true, peer == 0};
         auto announcement = makeShared<VdeTerResourceRequest>();
         announcement->setSourceId(stationId);
         announcement->setDestinationId(peer);
@@ -153,33 +153,35 @@ bool VdeTerMac::processDownlinkGrant(const VdeTerResourceRequest *announcement, 
     const auto decoded = decodeAssignment(grant, slot, true);
     if (!decoded)
         return announcement != nullptr;
-    const auto& assignment = *decoded;
+    auto assignment = *decoded;
+    assignment.broadcast = peer == 0;
     if (announcement == nullptr && std::none_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& known) {
         return known.downlink && known.controller == source && known.vessel == peer && known.tdmaChannel == assignment.tdmaChannel &&
             known.expiry > VdeTerSlot::fromAbsoluteSlot(slot).frame;
     }))
         return false;
     observeAssignment(assignment, VdeTerSlot::fromAbsoluteSlot(slot).frame);
-    if (peer != stationId || !transmitSessions.empty() || awaitingGrant)
+    if ((peer != stationId && peer != 0) || !transmitSessions.empty() || awaitingGrant)
         return true;
     if (announcement != nullptr) {
-        if (hasActiveDownlink())
+        if (hasActiveReceiveSession())
             return true;
         startReceiveSession(source, announcement->getOriginalSourceId(), announcement->getOriginalDestinationId(), assignment.activation);
         auto& session = receiveSessions.at(source);
-        session.downlink = assignment;
-        session.downlinkFrames.insert(assignment.activation);
+        session.receiveGrant = assignment;
+        session.receiveGrantFrames.insert(assignment.activation);
+        session.broadcast = assignment.broadcast;
     }
     else {
         const auto existing = receiveSessions.find(source);
         if (existing == receiveSessions.end())
             return true;
         auto& session = existing->second;
-        if (!session.downlink || session.downlink->tdmaChannel != assignment.tdmaChannel ||
-            session.downlink->linkId != assignment.linkId)
+        if (!session.receiveGrant || session.broadcast || session.receiveGrant->tdmaChannel != assignment.tdmaChannel ||
+            session.receiveGrant->linkId != assignment.linkId)
             return true;
-        session.downlink = assignment;
-        session.downlinkFrames.insert(assignment.activation);
+        session.receiveGrant = assignment;
+        session.receiveGrantFrames.insert(assignment.activation);
         session.latestFrame = std::max(session.latestFrame, assignment.activation);
         scheduleDataSession();
     }

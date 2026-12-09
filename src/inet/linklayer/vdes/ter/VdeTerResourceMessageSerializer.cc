@@ -17,14 +17,14 @@ constexpr uint32_t terminalCapabilities = 2;
 
 bool valid(const VdeTerResourceRequest& request)
 {
-    return request.getMessageType() == 90 && request.getSourceId() != 0 && request.getDestinationId() != 0 &&
-        request.getOriginalSourceId() != 0 && request.getOriginalDestinationId() != 0 &&
+    return request.getMessageType() == 90 && request.getSourceId() != 0 && request.getOriginalSourceId() != 0 &&
+        (request.getDestinationId() != 0 || request.getOriginalDestinationId() == 0) &&
         request.getSourceId() != request.getDestinationId();
 }
 
 bool valid(const VdeTerResourceAllocation& value)
 {
-    return value.getMessageType() == 4 && value.getSourceId() != 0 && value.getDestinationId() != 0 &&
+    return value.getMessageType() == 4 && value.getSourceId() != 0 &&
         value.getSourceId() != value.getDestinationId() && value.getFrameDelay() >= 1 && value.getLinkId() == 17;
 }
 

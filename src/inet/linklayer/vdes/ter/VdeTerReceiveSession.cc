@@ -66,8 +66,6 @@ void VdeTerMac::startReceiveSession(uint32_t peer, uint32_t originalSource, uint
 
 void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot)
 {
-    if (fragment.getDestinationId() != stationId)
-        return;
     const auto peer = fragment.getSourceId();
     const auto resource = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
     const auto frame = resource.slot.frame;
@@ -75,13 +73,17 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
     if (entry == receiveSessions.end() || (role == Role::SHIP && !transmitSessions.empty()))
         return;
     auto& session = entry->second;
-    const auto downlink = role == Role::SHIP;
-    const auto controller = downlink ? peer : stationId;
-    const auto vessel = downlink ? stationId : peer;
+    if (fragment.getDestinationId() != (session.broadcast ? 0 : stationId) ||
+        (session.broadcast && fragment.getContinueResource()))
+        return;
+    const auto receiveGrant = session.receiveGrant ? &*session.receiveGrant : nullptr;
+    const auto downlink = receiveGrant != nullptr && receiveGrant->downlink;
+    const auto controller = receiveGrant != nullptr ? receiveGrant->controller : stationId;
+    const auto vessel = receiveGrant != nullptr ? receiveGrant->vessel : peer;
     const auto assigned = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& item) {
-        return item.downlink == downlink && item.vessel == vessel && item.controller == controller &&
+        return item.downlink == downlink && item.broadcast == session.broadcast && item.vessel == vessel && item.controller == controller &&
             item.activation == frame && item.transmitChannel == resource.logicalChannel &&
-            (!downlink || (session.downlink && session.downlink->tdmaChannel == item.tdmaChannel && session.downlinkFrames.count(frame)));
+            (receiveGrant == nullptr || (receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
     });
     if (assigned == assignments.end())
         return;
@@ -111,7 +113,9 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
         bytes.push_back(fragment.getPayload(i));
     if (ordinal == 0) {
         const auto header = VdeTerUnsignedSegment::readHeader(bytes);
-        if (!header || (session.header && session.header->sequence != header->sequence)) {
+        if (!header || (session.header && session.header->sequence != header->sequence) ||
+            (session.broadcast && header->payloadBytes + VdeTerUnsignedSegment::HEADER_BYTES >
+                capacity * VdeTerDataFragmentSerializer::MAX_FRAME_FRAGMENTS)) {
             scheduleDataSession();
             return;
         }
@@ -181,7 +185,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
     const auto vessel = downlink ? stationId : peer;
     const auto assignment = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& item) {
         return item.downlink == downlink && item.vessel == vessel && item.controller == controller && item.activation == frame &&
-            (!downlink || (session.downlink && session.downlink->tdmaChannel == item.tdmaChannel && session.downlinkFrames.count(frame)));
+            (!downlink || (session.receiveGrant && session.receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
     });
     if (assignment == assignments.end())
         return;
@@ -197,7 +201,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
             mask = missing(entry->second);
         else if (std::any_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& assigned) {
             return assigned.vessel == vessel && assigned.controller == controller && assigned.activation == prior &&
-                assigned.downlink == downlink && (!downlink || session.downlinkFrames.count(prior));
+                assigned.downlink == downlink && (!downlink || session.receiveGrantFrames.count(prior));
         }))
             mask = unknownFrameMask;
         ack->setNackMask(i, mask);
@@ -253,12 +257,12 @@ void VdeTerMac::processDataSession()
             auto& received = entry.second;
             if (!received.replied && received.replySlot <= slot) {
                 received.replied = true;
-                if (clock.atSlot(received.replySlot) == simTime())
+                if (!session.broadcast && clock.atSlot(received.replySlot) == simTime())
                     sendDataAcknowledgment(it->first, session, entry.first, received);
             }
         }
         session.frames.erase(session.frames.begin(), session.frames.lower_bound(frame - historyFrames));
-        session.downlinkFrames.erase(session.downlinkFrames.begin(), session.downlinkFrames.lower_bound(frame - historyFrames));
+        session.receiveGrantFrames.erase(session.receiveGrantFrames.begin(), session.receiveGrantFrames.lower_bound(frame - historyFrames));
         if (session.latestFrame + historyFrames + 1 <= frame) {
             it = receiveSessions.erase(it);
             scheduleShortAccess();

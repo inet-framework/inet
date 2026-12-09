@@ -77,8 +77,9 @@ struct VdeTerReceiveSession
     std::map<int, std::vector<uint8_t>> fragments;
     std::map<int64_t, Frame> frames;
     std::map<int, unsigned> requestedRetries;
-    std::optional<VdeTerAssignment> downlink;
-    std::set<int64_t> downlinkFrames;
+    std::optional<VdeTerAssignment> receiveGrant;
+    std::set<int64_t> receiveGrantFrames;
+    bool broadcast = false;
 };
 
 } // namespace inet::vdes::ter

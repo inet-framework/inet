@@ -8,6 +8,7 @@
 #include "inet/common/socket/SocketTag_m.h"
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragmentSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarReceptionAnalogModel.h"
@@ -62,7 +63,7 @@ void VdeTerMac::applicationRequest(VdeServiceRequest *message)
         std::any_of(shortQueue.begin(), shortQueue.end(), [id](const ShortRequest& request) { return request.id == id; }) ||
         std::any_of(awaitingAck.begin(), awaitingAck.end(), [id](const auto& entry) { return entry.second.request.id == id; });
     if ((role != Role::SHIP && !(role == Role::SHORE && transfer)) || duplicate || destination == stationId ||
-        ((acknowledged || resource) ? destination == 0 : mode != VDE_SHORT_UNACKNOWLEDGED) ||
+        (!transfer && ((acknowledged || resource) ? destination == 0 : mode != VDE_SHORT_UNACKNOWLEDGED)) ||
         (mode == VDE_ALLOCATE_UPLINK && message->getPayloadArraySize() != 0) || expiry < SIMTIME_ZERO) {
         indicate(VDE_SEND, VDE_INVALID_DATA, socket, id);
         return;
@@ -73,8 +74,11 @@ void VdeTerMac::applicationRequest(VdeServiceRequest *message)
     }
     const auto header = acknowledged ? VdeTerMessageSerializer::ACKNOWLEDGED_SHORT_HEADER_BYTES :
         VdeTerMessageSerializer::SHORT_DATA_HEADER_BYTES;
-    const auto capacity = transfer ? VdeTerUnsignedSegment::MAX_PAYLOAD_BYTES :
-        physicallayer::getVdesPhyMode(shortLinkId).informationBytes - 4 - header;
+    const auto informationBytes = physicallayer::getVdesPhyMode(shortLinkId).informationBytes - 4;
+    const auto broadcastCapacity = (informationBytes - VdeTerDataFragmentSerializer::HEADER_BYTES) *
+        VdeTerDataFragmentSerializer::MAX_FRAME_FRAGMENTS - VdeTerUnsignedSegment::HEADER_BYTES;
+    const auto capacity = transfer ? (destination == 0 ? broadcastCapacity : VdeTerUnsignedSegment::MAX_PAYLOAD_BYTES) :
+        informationBytes - header;
     if (message->getPayloadArraySize() > static_cast<size_t>(capacity)) {
         indicate(VDE_SEND, VDE_FRAME_TOO_LONG, socket, id);
         return;
@@ -188,7 +192,7 @@ void VdeTerMac::completeRacAttempt(ShortRequest& request, int64_t next)
 bool VdeTerMac::canSearch(const ShortRequest& request) const
 {
     if (request.resource)
-        return !awaitingGrant && transmitSessions.empty() && !hasActiveDownlink() &&
+        return !awaitingGrant && transmitSessions.empty() && !hasActiveReceiveSession() &&
             (!uplink || uplink->expiry <= VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame);
     return !request.acknowledged || awaitingAck.count(request.destination) == 0;
 }
@@ -247,7 +251,7 @@ void VdeTerMac::processShortRac(int64_t slot)
         auto request = makeShared<VdeTerResourceRequest>();
         request->setSourceId(stationId);
         request->setOriginalSourceId(stationId);
-        request->setDestinationId(selected->destination);
+        request->setDestinationId(controller);
         request->setOriginalDestinationId(selected->destination);
         message = request;
         name = "VDE-TER Message 90";
@@ -444,13 +448,17 @@ void VdeTerMac::processServiceFrame(const Ptr<const VdeTerMessage>& message, con
         else if (const auto request = dynamicPtrCast<const VdeTerResourceRequest>(message))
             processResourceRequest(*request, slot, timing->getStartTime());
     }
+    else if (function == VdeTerSlotFunction::RAC && role == Role::SHIP) {
+        if (const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(message))
+            observeBroadcastRequest(*announcement, slot);
+    }
     else if (function == VdeTerSlotFunction::ASC && role == Role::SHIP) {
         if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message))
             processAck(*ack, slot);
         else if (const auto control = dynamicPtrCast<const VdeTerMacControl>(message))
             processOverride(*control);
         else if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message)) {
-            if (!processDownlinkGrant(nullptr, *grant, slot))
+            if (!observeBroadcastGrant(*grant, slot) && !processDownlinkGrant(nullptr, *grant, slot))
                 processAllocation(*grant, slot);
         }
     }
@@ -535,6 +543,8 @@ bool VdeTerMac::protectsReply(simtime_t start, simtime_t end) const
     const auto lower = clock.slotAt(start - duration);
     const auto upper = clock.slotAt(end - SimTime::fromRaw(1));
     for (const auto& session : transmitSessions) {
+        if (session.second.grant.broadcast)
+            continue;
         for (const auto& item : session.second.frames) {
             const auto reply = VdeTerSlot::toAbsoluteSlot(item.first, session.second.grant.tdmaChannel, 14);
             if (!item.second.checked && reply >= lower && reply <= upper && clock.atSlot(reply) + duration > start)
