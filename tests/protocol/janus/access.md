@@ -1,6 +1,6 @@
 # JANUS abstract PHY and channel access checks
 
-The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through 25 scenarios in a single fixture. The pinned base lacked these JANUS paths.
+The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel observation (C5), ordinary access (C6), emergency request (C8) and announced occupancy (C9). [JanusIdleAccess.test](JanusIdleAccess.test) drives the production radio, medium, MAC and queue through 36 scenarios in a single fixture. The pinned base lacked these JANUS paths.
 
 | Run | Stimulus | Production evidence |
 | --- | --- | --- |
@@ -9,12 +9,12 @@ The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel
 | 2 | Finish reception of an energy-idle reservation packet at the initial access decision, at 2.2 s. | The radio accepts it, the application receives it with the original receive timestamps, and the MAC treats the channel as occupied during the remainder of the run. There is no departure or draw in that interval. |
 | 3 | Repeat run 2 with an invalid CRC. | The radio still delivers the physically valid packet. The MAC records one invalid reception, delivers no baseline to the app and departs at 2.2 s. |
 | 4 | While a generic signal is present, push two emergency packets and an ordinary baseline into the node's queue. | Emergency departures are at 0.1 and 1.2 s. The ordinary packet then uses the initial observation period and departs at 4.5 s. |
-| 5 | Begin receiving a valid reservation packet, then overlap it with a strong same-band signal. | The wanted packet was attempted before interference. The radio delivers a bit-error indication and the MAC rejects the packet. |
+| 5 | Begin receiving a valid reservation packet, then overlap it with a strong same-band signal. Queue an ordinary packet at 2.3 s. | The wanted packet was attempted before interference. Its logical CRC is valid, but the radio delivers a bit-error indication. The MAC rejects the packet and departs at 4.5 s after 22 idle windows. Compare run 35. |
 | 6 | Receive a 10 s repeat announcement starting at 1 s. Queue an ordinary packet at 8.3 s. | The predicted [11,12.1) interval blocks the otherwise eligible [10.5,11.6) transmission. The completed initial windows are idle. |
 | 7 | Repeat run 6 with a 1 s repeat interval. | The application receives the broadcast, and the shorter-than-baseline repeat creates no occupancy. The local radio departs at 10.5 s. |
 | 8 | Start the strong compatible generic interferer before the wanted JANUS signal. | The radio has an active reception during the wanted arrival and the wanted signal is never attempted. |
 | 9 | Shift the interferer centre frequency in run 1 upward by half the bandwidth. | Half the energy overlaps in frequency. With the additional 50% time overlap, the production observation helper measures 1.75 pW. |
-| 10 | Follow busy initial access with seven slots that each begin with interference. | The MAC drops the baseline at 9.0 s, the first busy completion of the seventh slot. The MAC consumes zero draws. |
+| 10 | Follow busy initial access with seven slots that each begin with interference. Queue another ordinary packet at 8.95 s and make its last initial window busy. | The MAC drops the first baseline at 9.0 s without a draw. The next packet starts its own initial observation and departs at 12.4 s after one draw, using the initial contention probability. |
 | 11 | End the initial interference at 2.0 s. | The final initial window is idle, but the guard blocks direct access at 2.2 s. The first contention decision at 3.3 s grants access. |
 | 12 | Reject the first eligible draw at 3.4 s, then interfere across four windows of the next slot. | The MAC consumes no draw at 4.5 s. The next eligible draw grants access at 5.6 s. The entire attempt consumes two draws. |
 | 13 | Receive a reservation covering [4.05, 5.05) while an ordinary packet is pending. | The window ending at 5.1 s is access-busy and the following window is idle. Both are energy-idle. The guard forces contention, and the seeded first draw grants departure at 6.3 s. |
@@ -23,8 +23,17 @@ The [JANUS plan](../../../plan/pending/janus.md) specifies the PHY (C4), channel
 | 16–18 | Send a compatible packet at 0.99, 1, or 1.01 pW with 1 pW receiver sensitivity and a permissive SNIR threshold. | Only the latter two receptions are attempted and delivered. |
 | 19–21 | Use the same powers with a 0 dB SNIR threshold and lower sensitivity. | All three receptions are attempted. The indicated minimum SNIR is below, equal to, or above 1 respectively. Only the last packet is delivered to the application. |
 | 22–24 | Use each of two 0.6 pW interferers alone, then both simultaneously. | The last initial window measures 1.6 pW, 1.6 pW, and 2.2 pW respectively. The MAC records four energy-busy windows only with both interferers and defers departure from 2.2 s to 3.4 s. |
+| 25 | Send a strong baseline centered at 16 kHz, outside the local 4160 Hz band. | The local radio does not attempt reception. Sensed power stays at 1 pW and ordinary access occurs at 2.2 s. |
+| 26 | Start receiving a compatible signal at 1 s, then inject an emergency request at 1.1 s. | The radio has started reception when it switches to transmit at 1.1 s. The interrupted reception reaches neither the application nor the MAC drop path. |
+| 27–29 | Send a physically valid, CRC-correct version-4 reservation, receive a compatible foreign packet, or inject a baseline with no protocol tag directly at the MAC. | Each packet is rejected with the expected drop category. Ordinary access remains at 2.2 s. |
+| 30–32 | Put 1.9 pW, exactly the 3 dB threshold, or 2.1 pW in the final window. | Only the above-threshold case is busy and defers departure to 3.4 s. The probe checks the integrated power against the exact threshold used by the MAC. |
+| 33 | End a 3 pW interferer and start a 6 pW interferer at the observation boundary at 2.2 s. | The window ending at the first start measures 1 pW, the window ending at 2.2 s measures 4 pW, and the next window measures 7 pW. |
+| 34 | Send the repeat announcement from run 6 and acquire an ordinary packet at 19 s. | The packet departs at 21.2 s, when a second prediction would overlap. The original prediction blocks the earlier candidate in run 6. |
+| 35 | Repeat run 5 with the interfering signal removed. | The MAC delivers the reservation. Every ordinary observation is access-busy with idle energy. The ordinary packet cannot depart at 4.5 s. |
 
-The fixture uses 1 pW integrated background power and identical 4160 Hz listening bands. This yields exactly 1.0 minimum SNIR for the 1 pW equality stimulus. Runs 13–24 add coverage of existing behavior. They passed in debug mode against the published implementation at `891e32abe8`.
+The fixture uses 1 pW integrated background power and 4160 Hz listening bands. This yields exactly 1.0 minimum SNIR for the 1 pW equality stimulus. Runs 13–24 passed in debug mode against `891e32abe8`. The expanded cases use the production implementation at `8642d6b175`.
+
+The MAC uses the second simulation RNG. Independently scaling the first MT19937 outputs by 2⁻³² gives 0.41702200 for seed 1, 0.55079790 for seed 3, and 0.87342940 followed by 0.01111444 for seed 8. In run 10, seed 3 accepts at the fresh attempt's probability of 2/3 and would reject with a stale counter of 2 or higher. In run 12, seed 8 rejects at 3.4 s and accepts at 5.6 s. The probe checks the draw count at exhaustion and the final draw counts.
 
 ```mermaid
 sequenceDiagram

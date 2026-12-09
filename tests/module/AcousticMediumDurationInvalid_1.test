@@ -1,0 +1,84 @@
+%description:
+Check that the acoustic medium rejects a 1.2 s transmission when its
+maximum transmission duration is 1.1 s.
+
+%file: source.cc
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BitCountChunk.h"
+
+using namespace inet;
+using namespace inet::units::values;
+
+class AcousticTestSource : public cSimpleModule
+{
+    virtual void initialize() override
+    {
+        scheduleAt(1, new cMessage("Send acoustic payload"));
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        delete message;
+        auto packet = new Packet("Acoustic payload", makeShared<BitCountChunk>(b(24)));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::unknown);
+        send(packet, "out");
+    }
+};
+
+Define_Module(AcousticTestSource);
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.acoustic.AcousticRadioMedium;
+import inet.physicallayer.wireless.generic.GenericRadio;
+
+simple AcousticTestSource
+{
+    parameters:
+        @class(::AcousticTestSource);
+    gates:
+        output out;
+}
+
+network AcousticDurationFixture
+{
+    submodules:
+        radioMedium: AcousticRadioMedium;
+        position: StationaryMobility;
+        radio: GenericRadio {
+            parameters:
+                antenna.mobilityModule = "^.^.position";
+        }
+        source: AcousticTestSource;
+    connections allowunconnected:
+        source.out --> radio.upperLayerIn;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AcousticDurationFixture
+simtime-resolution = ns
+sim-time-limit = 3s
+*.position.subjectModule = ""
+*.position.initFromDisplayString = false
+*.position.initialX = 0m
+*.position.initialY = 0m
+*.position.initialZ = 0m
+*.radio.initialRadioMode = "transmitter"
+*.radio.signalAnalogRepresentation = "dimensional"
+*.radio.transmitter.bitrate = 100bps
+*.radio.transmitter.preambleDuration = 0s
+*.radio.transmitter.headerLength = 96b
+*.radio.transmitter.analogModel.power = 1uW
+*.radio.transmitter.analogModel.centerFrequency = 11520Hz
+*.radio.transmitter.analogModel.bandwidth = 4160Hz
+*.radio.receiver.analogModel.defaultCenterFrequency = 11520Hz
+*.radio.receiver.analogModel.defaultBandwidth = 4160Hz
+*.radio.receiver.analogModel.defaultSensitivity = -140dBm
+*.radioMedium.backgroundNoise.powerSpectralDensity = -66.19093330626742dBmWpMHz
+*.radioMedium.mediumLimitCache.maxTransmissionDuration = 1.1s
+
+%exitcode: 1
+%contains: stderr
+Maximum transmission duration is exceeded

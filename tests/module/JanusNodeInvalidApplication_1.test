@@ -1,0 +1,41 @@
+%description:
+Check that the JANUS application rejects values beyond both bounds of each
+baseline field and rejects zero and negative generation intervals at initialization.
+
+%file: test.ned
+import inet.node.janus.JanusNode;
+import inet.physicallayer.wireless.acoustic.AcousticRadioMedium;
+
+network JanusInvalidApplicationFixture
+{
+    submodules:
+        radioMedium: AcousticRadioMedium;
+        node: JanusNode;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = JanusInvalidApplicationFixture
+simtime-resolution = ns
+sim-time-limit = 3s
+cmdenv-stop-batch-on-error = false
+*.node.mobility.initFromDisplayString = false
+*.node.mobility.initialX = 0m
+*.node.mobility.initialY = 0m
+*.node.mobility.initialZ = 0m
+*.node.radio.transmitter.analogModel.power = 1uW
+*.node.radio.receiver.analogModel.defaultSensitivity = -90dBm
+*.radioMedium.backgroundNoise.powerSpectralDensity = -66.19093330626742dBmWpMHz
+*.radioMedium.mediumLimitCache.maxTransmissionDuration = 1.1s
+# Exactly one application parameter is invalid in each run.
+*.node.app.classUserId = ${classUserId=-1,256,1,1,1,1,1,1}
+*.node.app.applicationType = ${applicationType=0,0,-1,64,0,0,0,0 ! classUserId}
+*.node.app.applicationData = ${applicationData=0,0,0,0,-1,17179869184,0,0 ! classUserId}
+*.node.app.sendInterval = ${sendInterval=5,5,5,5,5,5,0,-1 ! classUserId}s
+
+%extraargs: -r 0..7
+%exitcode: 1
+%contains: stdout
+Run statistics: total 8, errors 8
+%contains-regex: stderr
+(?:.*?JANUS application parameters do not fit their baseline fields){6}(?:.*?JANUS sendInterval must be positive){2}

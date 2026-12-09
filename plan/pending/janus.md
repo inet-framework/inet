@@ -460,3 +460,5 @@ Record exact working directory, build/test commands, library mode/freshness, con
 | Accurate scope/conformance and compatible feature isolation; no unexplained regression | C13 and gates |
 
 Milestones are baseline acoustic communication (C0–C4), medium access (C5–C9) and reusable node, examples and documentation (C10–C13). The working implementation and [evidence record](../../doc/project/evidence/model/janus/results.md) cover the reference oracle, selected dimensional integration shapes, same-time reservation ordering and the three examples. The record identifies the coverage limits of the executed fixtures.
+
+The follow-up fixtures cover the overlong signal, invalid application inputs, half-duplex and disjoint-band reception, MAC rejection and observation boundaries, contention restart, repeat expiry and subsequent access after a failed reservation. The example's shared configuration is abstract so discovery selects the named scenarios with complete mobility inputs. The [verification record](../../doc/project/evidence/model/janus/results.md#follow-up-verification) records the focused outcomes and integration gate status.
