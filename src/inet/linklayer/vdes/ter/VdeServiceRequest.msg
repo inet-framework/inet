@@ -15,6 +15,7 @@ enum VdeDeliveryMode
 {
     VDE_SHORT_UNACKNOWLEDGED = 0;
     VDE_SHORT_ACKNOWLEDGED = 1;
+    VDE_ALLOCATE_UPLINK = 2;
 }
 
 enum VdeServiceResult
@@ -28,6 +29,7 @@ enum VdeServiceResult
     VDE_NOT_BOUND = 6;
     VDE_NO_ACCESS = 7;
     VDE_NO_ACK = 8;
+    VDE_NO_ALLOCATION = 9;
 }
 
 class VdeServiceRequest extends Request

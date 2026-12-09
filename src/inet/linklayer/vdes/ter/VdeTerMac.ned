@@ -30,6 +30,8 @@ simple VdeTerMac extends SimpleModule
         int bulletinSouth = default(-54000);
         int bulletinNorth = default(54000);
         int bulletinPriority = default(0);
+        int allocationDelay = default(1);
+        int uplinkLanes = default(5);
         double transmitPower @unit(W) = default(12.5W);
         @class(vdes::ter::VdeTerMac);
     gates:

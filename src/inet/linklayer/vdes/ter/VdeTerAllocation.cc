@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include "inet/linklayer/vdes/ter/VdeTerMac.h"
+
+#include <algorithm>
+
+#include "inet/linklayer/vdes/ter/VdeTerResourceMessage_m.h"
+
+namespace inet::vdes::ter {
+
+namespace {
+
+constexpr int holdFrames = 3;
+constexpr uint8_t resourceMode = 17;
+
+} // namespace
+
+const VdeTerAssignment *VdeTerMac::getUplinkAssignment(int64_t slot) const
+{
+    const auto board = getActiveBoard();
+    if (role != Role::SHIP || board == nullptr || !board->value.mobileTransmit || !uplink ||
+        uplink->controller != std::get<0>(board->identity) || !uplink->isActive(VdeTerSlot::fromAbsoluteSlot(slot).frame))
+        return nullptr;
+    return &*uplink;
+}
+
+bool VdeTerMac::observesUplinkAssignment(int logicalChannel, int64_t frame) const
+{
+    return std::any_of(assignments.begin(), assignments.end(), [logicalChannel, frame](const VdeTerAssignment& item) {
+        return item.transmitChannel == logicalChannel && item.isActive(frame);
+    });
+}
+
+bool VdeTerMac::permitsAssignedData(int64_t slot) const
+{
+    const auto assignment = getUplinkAssignment(slot);
+    const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot);
+    return assignment != nullptr && opportunity.slot.frame == assignment->activation && opportunity.function == VdeTerSlotFunction::DC &&
+        opportunity.logicalChannel == assignment->transmitChannel;
+}
+
+void VdeTerMac::processResourceRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived)
+{
+    if (getActiveBoard() == nullptr || request.getDestinationId() != stationId ||
+        request.getOriginalDestinationId() != stationId || request.getOriginalSourceId() != request.getSourceId())
+        return;
+    const auto peer = request.getSourceId();
+    resourceReplies.erase(std::remove_if(resourceReplies.begin(), resourceReplies.end(), [peer](const ResourceReply& value) {
+        return value.vessel == peer;
+    }), resourceReplies.end());
+    resourceReplies.push_back({peer, arrived, resourceArrivalSequence++, slot + 1, slot + 1 + getRacInterval()});
+    std::sort(resourceReplies.begin(), resourceReplies.end(), [](const ResourceReply& left, const ResourceReply& right) {
+        return std::tie(left.arrived, left.vessel, left.sequence) < std::tie(right.arrived, right.vessel, right.sequence);
+    });
+    scheduleShortAccess();
+}
+
+void VdeTerMac::processAllocation(const VdeTerResourceAllocation& grant, int64_t slot)
+{
+    const auto board = getActiveBoard();
+    if (board == nullptr || std::get<0>(board->identity) != grant.getSourceId() || grant.getLinkId() != resourceMode)
+        return;
+    int lane = 0;
+    for (int candidate = 1; candidate < VdeTerSlot::TDMA_CHANNELS; candidate++) {
+        const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
+        const auto tx = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, candidate, 0));
+        const auto rx = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, candidate, 14));
+        if (tx.logicalChannel == grant.getTransmitChannel() && rx.logicalChannel == grant.getReceiveChannel()) {
+            lane = candidate;
+            break;
+        }
+    }
+    if (lane == 0)
+        return;
+    const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
+    const auto activation = frame + grant.getFrameDelay();
+    const VdeTerAssignment assignment{grant.getSourceId(), grant.getDestinationId(), grant.getTransmitChannel(),
+        grant.getReceiveChannel(), grant.getLinkId(), lane, activation, activation + holdFrames};
+    assignments.erase(std::remove_if(assignments.begin(), assignments.end(), [frame](const VdeTerAssignment& available) {
+        return available.expiry <= frame;
+    }), assignments.end());
+    const auto duplicate = std::any_of(assignments.begin(), assignments.end(), [&assignment](const VdeTerAssignment& available) {
+        return available.controller == assignment.controller && available.vessel == assignment.vessel &&
+            available.transmitChannel == assignment.transmitChannel && available.receiveChannel == assignment.receiveChannel &&
+            available.activation == assignment.activation;
+    });
+    if (!duplicate)
+        assignments.push_back(assignment);
+    if (grant.getDestinationId() != stationId || !awaitingGrant || grant.getSourceId() != awaitingGrant->request.destination ||
+        slot < awaitingGrant->first || slot >= awaitingGrant->end || simTime() > awaitingGrant->deadline ||
+        (awaitingGrant->request.expiry != SIMTIME_ZERO && awaitingGrant->request.expiry < simTime()))
+        return;
+    if (uplink && uplink->expiry > frame && (uplink->controller != assignment.controller || uplink->tdmaChannel != lane))
+        return;
+    uplink = assignment;
+    indicate(VDE_SEND, VDE_SUCCESS, awaitingGrant->request.socket, awaitingGrant->request.id);
+    awaitingGrant.reset();
+    scheduleShortAccess();
+}
+
+void VdeTerMac::processResourceReply(int64_t slot)
+{
+    resourceReplies.erase(std::remove_if(resourceReplies.begin(), resourceReplies.end(), [slot](const ResourceReply& value) {
+        return value.end <= slot;
+    }), resourceReplies.end());
+    if (resourceReplies.empty() ||
+        getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, slot).function != VdeTerSlotFunction::ASC)
+        return;
+    if (observedDataSlots.count(slot)) {
+        for (auto& pending : resourceReplies)
+            pending.next = std::max(pending.next, slot + 1);
+        return;
+    }
+
+    const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
+    const auto activation = frame + allocationDelay;
+    const auto expiry = activation + holdFrames;
+    assignments.erase(std::remove_if(assignments.begin(), assignments.end(), [frame](const VdeTerAssignment& available) {
+        return available.expiry <= frame;
+    }), assignments.end());
+    for (auto it = resourceReplies.begin(); it != resourceReplies.end(); ++it) {
+        if (slot < it->next)
+            continue;
+        it->next = slot + 1;
+        const auto peer = it->vessel;
+        int lane = 0;
+        const auto existing = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& available) {
+            return available.vessel == peer && available.expiry > frame;
+        });
+        const auto first = existing == assignments.end() ? 1 : existing->tdmaChannel;
+        const auto last = existing == assignments.end() ? uplinkLanes : existing->tdmaChannel;
+        for (int candidate = first; candidate <= last && lane == 0; candidate++) {
+            const auto occupied = std::any_of(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& available) {
+                return available.vessel != peer && available.tdmaChannel == candidate && available.overlaps(activation, expiry);
+            });
+            if (!occupied)
+                lane = candidate;
+        }
+        if (lane == 0)
+            continue;
+        const auto tx = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 0));
+        const auto rx = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, VdeTerSlot::toAbsoluteSlot(frame, lane, 14));
+        auto grant = makeShared<VdeTerResourceAllocation>();
+        grant->setSourceId(stationId);
+        grant->setDestinationId(peer);
+        grant->setTransmitChannel(tx.logicalChannel);
+        grant->setReceiveChannel(rx.logicalChannel);
+        grant->setFrameDelay(allocationDelay);
+        if (sendFrame(grant, resourceMode, getVdeTerDataFrequency(VdeTerLeg::LOWER), "VDE-TER Message 4")) {
+            assignments.push_back({stationId, peer, grant->getTransmitChannel(), grant->getReceiveChannel(),
+                resourceMode, lane, activation, expiry});
+            resourceReplies.erase(it);
+            return;
+        }
+    }
+}
+
+} // namespace inet::vdes::ter

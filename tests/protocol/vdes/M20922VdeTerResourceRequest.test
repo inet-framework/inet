@@ -1,0 +1,33 @@
+%description:
+Check Message 90 and Message 4 through the two MACs with three independently verified activation delays.
+
+%includes:
+#include "VdeTerAllocationTestSupport.h"
+
+%activity:
+EV << "VDE-TER allocation fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerAllocationFixture
+ned-path = ../../fixture
+sim-time-limit = 75s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "request"
+*.probe.variant = ${variant=0,1,2}
+*.shore.terMac.allocationDelay = ${variant} == 0 ? 1 : ${variant} == 1 ? 2 : 4
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship[0].mobility.initialX = 200m
+*.ship[1].mobility.initialX = -200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 150m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER allocation observations passed

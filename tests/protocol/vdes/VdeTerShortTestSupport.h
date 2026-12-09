@@ -65,6 +65,12 @@ class VdeTerSocketProbe : public SimpleModule, public VdeSocket::Callback
         return socket.sendShortData(destination, std::vector<uint8_t>(length, 0x7d),
             acknowledged ? VDE_SHORT_ACKNOWLEDGED : VDE_SHORT_UNACKNOWLEDGED, expiry);
     }
+
+    uint64_t requestUplink(uint32_t destination, simtime_t expiry = SIMTIME_ZERO)
+    {
+        Enter_Method_Silent();
+        return socket.requestUplink(destination, expiry);
+    }
 };
 
 Define_Module(VdeTerSocketProbe);

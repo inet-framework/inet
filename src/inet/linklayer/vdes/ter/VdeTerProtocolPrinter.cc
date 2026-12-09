@@ -15,10 +15,12 @@ class VdeTerProtocolPrinter : public ProtocolPrinter
         if (const auto message = decodeVdeTerFrame(frame)) {
             switch (message->getMessageType()) {
                 case 0: context.typeColumn << "MAC control"; break;
+                case 4: context.typeColumn << "Resource allocation"; break;
                 case 13: context.typeColumn << "Acknowledgment"; break;
                 case 20: context.typeColumn << "TBB start"; break;
                 case 21: context.typeColumn << "TBB continuation"; break;
                 case 22: context.typeColumn << "TBB end"; break;
+                case 90: context.typeColumn << "Resource request"; break;
                 case 92: context.typeColumn << "Acknowledged short data"; break;
                 case 93: context.typeColumn << "Unacknowledged short data"; break;
             }

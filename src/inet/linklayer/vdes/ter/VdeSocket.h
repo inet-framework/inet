@@ -35,6 +35,7 @@ class INET_API VdeSocket : public SocketBase
     void bind();
     uint64_t sendShortData(uint32_t destination, const std::vector<uint8_t>& payload,
         VdeDeliveryMode mode = VDE_SHORT_UNACKNOWLEDGED, simtime_t expiry = SIMTIME_ZERO);
+    uint64_t requestUplink(uint32_t controller, simtime_t expiry = SIMTIME_ZERO);
     virtual bool isOpen() const override { return state == BOUND; }
     virtual void send(Packet *packet) override;
     virtual void close() override;

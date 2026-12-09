@@ -27,3 +27,5 @@ An accepted #0 comes from the current bulletin's controller on its ASC. A nonzer
 | `M20922VdeTerPriority.test` | Actual AIS prevents an overlapping fixed ASM transmission. ASM later uses its disjoint slot, and the same equipment completes a RAC transmission without overlap. |
 
 The controlled tests cover the selected simplex request direction. The remaining fixture variants include the last-window and wrong-peer ACK injections, MAC override expiry, and independent production cases for all five RAC tiers.
+
+The extended `M20922VdesOwnEquipmentReception.test` passed all nine combinations of local and remote AIS, ASM and TER under both configured isolation policies in the allocation build. Actual shore TER bulletin RF provides the local TER stimulus.

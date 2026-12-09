@@ -79,6 +79,12 @@ void VdeTerMac::initialize(int stage)
         clock = VdesSlotClock(epochSeconds);
         arrivalMargin = par("maximumArrivalMargin");
         protectBbsc = par("protectBbsc");
+        const auto delay = par("allocationDelay").intValue();
+        const auto lanes = par("uplinkLanes").intValue();
+        if (delay < 1 || delay > UINT8_MAX || lanes < 0 || lanes >= VdeTerSlot::TDMA_CHANNELS)
+            throw cRuntimeError("Invalid VDE-TER allocation delay or uplink lane count");
+        allocationDelay = delay;
+        uplinkLanes = lanes;
         if (arrivalMargin < SIMTIME_ZERO)
             throw cRuntimeError("VDE-TER maximumArrivalMargin cannot be negative");
         if (role != Role::FIXTURE) {
@@ -166,6 +172,9 @@ void VdeTerMac::stop()
     advertisedFragments.clear();
     closeService(false);
     ackReplies.clear();
+    resourceReplies.clear();
+    assignments.clear();
+    uplink.reset();
     macOverride.reset();
     observedDataSlots.clear();
     cancelEvent(shortAccess);

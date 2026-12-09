@@ -12,6 +12,7 @@
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/vdes/VdesSlotClock.h"
 #include "inet/linklayer/vdes/ter/VdeTerBulletin.h"
+#include "inet/linklayer/vdes/ter/VdeTerAssignment.h"
 #include "inet/linklayer/vdes/ter/VdeServiceRequest_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
@@ -30,6 +31,9 @@ class VdesTransmissionCoordinator;
 }
 
 namespace inet::vdes::ter {
+
+class VdeTerResourceRequest;
+class VdeTerResourceAllocation;
 
 class INET_API VdeTerMac : public OperationalBase, public cListener
 {
@@ -65,6 +69,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         uint32_t destination;
         bool acknowledged;
         std::vector<uint8_t> payload;
+        bool resource = false;
         unsigned accessRetries = 0;
         unsigned dataRetries = 0;
     };
@@ -101,6 +106,15 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         int64_t end;
     };
 
+    struct ResourceReply
+    {
+        uint32_t vessel;
+        simtime_t arrived;
+        uint64_t sequence;
+        int64_t next;
+        int64_t end;
+    };
+
     Role role = Role::FIXTURE;
     const ais::AisReporting *reporting = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
@@ -119,7 +133,14 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::optional<RacAttempt> racAttempt;
     std::optional<MacOverride> macOverride;
     std::map<uint32_t, AckWait> awaitingAck;
+    std::optional<AckWait> awaitingGrant;
     std::deque<AckReply> ackReplies;
+    std::deque<ResourceReply> resourceReplies;
+    std::vector<VdeTerAssignment> assignments;
+    std::optional<VdeTerAssignment> uplink;
+    uint64_t resourceArrivalSequence = 0;
+    unsigned allocationDelay = 1;
+    int uplinkLanes = 5;
     std::set<int64_t> observedDataSlots;
     std::map<int64_t, unsigned> racTxCount;
     int64_t nextSearchSlot = 0;
@@ -160,12 +181,16 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void processShortRac(int64_t slot);
     void processAckReply(int64_t slot);
     void completeRacAttempt(ShortRequest& request, int64_t next);
-    int getRacCandidateTier(int64_t slot) const;
+    int getRacCandidateTier(int64_t slot, bool requireShortDataQuota) const;
     int getRacInterval() const;
     int getShortDataLimit() const;
     bool hasRacAllowance(int64_t slot) const;
     int64_t nextSlot() const;
     void observeTerArrival(const physicallayer::IReception& reception);
+    bool canSearch(const ShortRequest& request) const;
+    void processResourceRequest(const VdeTerResourceRequest& request, int64_t slot, simtime_t arrived);
+    void processAllocation(const VdeTerResourceAllocation& grant, int64_t slot);
+    void processResourceReply(int64_t slot);
 
   protected:
     using cListener::finish;
@@ -188,6 +213,9 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     const Board *getActiveBoard() const;
     bool permitsMobileTransmission() const;
     bool observesDataOccupancy(simtime_t start, simtime_t end) const;
+    const VdeTerAssignment *getUplinkAssignment(int64_t slot) const;
+    bool observesUplinkAssignment(int logicalChannel, int64_t frame) const;
+    bool permitsAssignedData(int64_t slot) const;
 };
 
 } // namespace inet::vdes::ter

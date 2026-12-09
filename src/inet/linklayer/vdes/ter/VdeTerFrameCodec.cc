@@ -4,6 +4,7 @@
 
 #include "inet/common/checksum/Checksum.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
+#include "inet/linklayer/vdes/ter/VdeTerResourceMessageSerializer.h"
 #include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
 
 namespace inet::vdes::ter {
@@ -18,7 +19,7 @@ constexpr int crcBytes = 4;
 bool supports(uint8_t linkId, uint8_t type)
 {
     return (linkId == 11 && type >= 20 && type <= 22) ||
-        (linkId == 17 && (type == 0 || type == 13 || type == 92 || type == 93));
+        (linkId == 17 && (type == 0 || type == 4 || type == 13 || type == 90 || type == 92 || type == 93));
 }
 
 } // namespace
@@ -55,19 +56,23 @@ Ptr<const VdeTerMessage> decodeVdeTerFrame(const Packet& packet)
     if (bytes.size() != static_cast<size_t>(1 + mode.informationBytes) || crc32_mpeg2(bytes.data() + 1, bytes.size() - 1) != 0)
         return nullptr;
     MemoryInputStream stream(bytes, B(bytes.size() - crcBytes), B(1));
-    const VdeTerMessageSerializer serializer;
+    const VdeTerMessageSerializer messages;
+    const VdeTerResourceMessageSerializer resources;
+    const FieldsChunkSerializer *serializer = &messages;
     const std::type_info *type = nullptr;
     switch (bytes[1]) {
         case 0: type = &typeid(VdeTerMacControl); break;
+        case 4: type = &typeid(VdeTerResourceAllocation); serializer = &resources; break;
         case 13: type = &typeid(VdeTerAcknowledgment); break;
         case 20: type = &typeid(VdeTerTbbStart); break;
         case 21:
         case 22: type = &typeid(VdeTerTbbContinuation); break;
+        case 90: type = &typeid(VdeTerResourceRequest); serializer = &resources; break;
         case 92:
         case 93: type = &typeid(VdeTerShortData); break;
         default: return nullptr;
     }
-    const auto message = staticPtrCast<VdeTerMessage>(serializer.deserialize(stream, *type));
+    const auto message = staticPtrCast<VdeTerMessage>(serializer->deserialize(stream, *type));
     if (!message->isCorrect() || !stream.readByteRepeatedly(padding, stream.getRemainingLength().get<B>()))
         return nullptr;
     return message;

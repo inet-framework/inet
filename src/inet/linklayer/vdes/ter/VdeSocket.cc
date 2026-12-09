@@ -46,6 +46,11 @@ void VdeSocket::send(Packet *)
     throw cRuntimeError("Use VdeSocket::sendShortData() to submit VDE data");
 }
 
+uint64_t VdeSocket::requestUplink(uint32_t controller, simtime_t expiry)
+{
+    return sendShortData(controller, {}, VDE_ALLOCATE_UPLINK, expiry);
+}
+
 void VdeSocket::close()
 {
     if (state != BOUND)
