@@ -205,7 +205,9 @@ the end of a frame marks only the late chunks incorrect, and a MAC can keep the
 MPDUs before it in an aggregate. The ``byte`` and ``bit`` modes have the regions
 of the chunk mode, and a failed chunk becomes a raw chunk with flipped bytes or
 bits, marked incorrect. The flipped units follow the bit error rate of the
-chunk, and at least one unit is flipped.
+chunk, and at least one unit is flipped. A failed region whose serializer
+reports no wire representation, such as a declared IEEE 802.11 FCS, is
+returned as an incorrect copy of the original chunk.
 
 The following list provides some examples:
 

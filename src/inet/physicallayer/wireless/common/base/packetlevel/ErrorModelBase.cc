@@ -7,6 +7,7 @@
 
 #include "inet/physicallayer/wireless/common/base/packetlevel/ErrorModelBase.h"
 
+#include "inet/common/ChunkSerializationUnavailable.h"
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/common/packet/chunk/BitsChunk.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
@@ -83,42 +84,45 @@ double ErrorModelBase::computePacketErrorRate(const ISnir *snir, IRadioSignal::S
 Ptr<const Chunk> ErrorModelBase::computeCorruptedChunk(const Packet *packet, const ErrorRegion& region) const
 {
     int flags = Chunk::PF_ALLOW_INCOMPLETE | Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_IMPROPERLY_REPRESENTED;
-    switch (corruptionMode) {
-        case CorruptionMode::CM_CHUNK: {
-            // the received region is an incorrect copy
-            const auto& chunk = packet->peekAt(region.offset, region.length, flags);
-            if (chunk->isIncorrect())
-                return chunk;
-            const auto& corruptedChunk = chunk->dupShared();
-            corruptedChunk->markIncorrect();
-            corruptedChunk->markImmutable();
-            return corruptedChunk;
-        }
-        case CorruptionMode::CM_BYTE:
-            // the received region has flipped bytes, or flipped bits if it is not whole bytes
-            if (region.length.get<b>() % 8 == 0) {
-                auto bytes = packet->peekAt<BytesChunk>(region.offset, region.length, flags)->getBytes();
-                // a byte has an error if at least one of its bits has an error
-                double byteErrorRate = -std::expm1(8 * std::log1p(-region.bitErrorRate));
-                corruptUnits(bytes.size(), byteErrorRate, [&] (int i) { bytes[i] = ~bytes[i]; });
-                const auto& corruptedChunk = makeShared<BytesChunk>(bytes);
+    try {
+        switch (corruptionMode) {
+            case CorruptionMode::CM_CHUNK:
+                break;
+            case CorruptionMode::CM_BYTE:
+                // the received region has flipped bytes, or flipped bits if it is not whole bytes
+                if (region.length.get<b>() % 8 == 0) {
+                    auto bytes = packet->peekAt<BytesChunk>(region.offset, region.length, flags)->getBytes();
+                    // a byte has an error if at least one of its bits has an error
+                    double byteErrorRate = -std::expm1(8 * std::log1p(-region.bitErrorRate));
+                    corruptUnits(bytes.size(), byteErrorRate, [&] (int i) { bytes[i] = ~bytes[i]; });
+                    const auto& corruptedChunk = makeShared<BytesChunk>(bytes);
+                    corruptedChunk->markIncorrect();
+                    corruptedChunk->markImmutable();
+                    return corruptedChunk;
+                }
+                [[fallthrough]];
+            case CorruptionMode::CM_BIT: {
+                auto bits = packet->peekAt<BitsChunk>(region.offset, region.length, flags)->getBits();
+                corruptUnits(bits.size(), region.bitErrorRate, [&] (int i) { bits[i] = !bits[i]; });
+                const auto& corruptedChunk = makeShared<BitsChunk>(bits);
                 corruptedChunk->markIncorrect();
                 corruptedChunk->markImmutable();
                 return corruptedChunk;
             }
-            [[fallthrough]];
-        case CorruptionMode::CM_BIT: {
-            // the received region has flipped bits
-            auto bits = packet->peekAt<BitsChunk>(region.offset, region.length, flags)->getBits();
-            corruptUnits(bits.size(), region.bitErrorRate, [&] (int i) { bits[i] = !bits[i]; });
-            const auto& corruptedChunk = makeShared<BitsChunk>(bits);
-            corruptedChunk->markIncorrect();
-            corruptedChunk->markImmutable();
-            return corruptedChunk;
+            default:
+                throw cRuntimeError("The corruption mode has no corrupted regions");
         }
-        default:
-            throw cRuntimeError("The corruption mode has no corrupted regions");
     }
+    catch (const ChunkSerializationUnavailable&) {
+        // A declared FCS has no modeled wire bits to flip. Mark the region incorrect.
+    }
+    const auto& chunk = packet->peekAt(region.offset, region.length, flags);
+    if (chunk->isIncorrect())
+        return chunk;
+    const auto& corruptedChunk = chunk->dupShared();
+    corruptedChunk->markIncorrect();
+    corruptedChunk->markImmutable();
+    return corruptedChunk;
 }
 
 void ErrorModelBase::corruptUnits(int numUnits, double unitErrorRate, const std::function<void(int)>& corruptUnit) const

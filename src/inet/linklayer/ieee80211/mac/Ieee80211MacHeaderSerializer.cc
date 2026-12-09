@@ -9,6 +9,7 @@
 
 #include "inet/linklayer/ieee80211/mac/Ieee80211MacHeaderSerializer.h"
 
+#include "inet/common/ChunkSerializationUnavailable.h"
 #include "inet/common/checksum/Checksum.h"
 #include "inet/common/packet/serializer/ChunkSerializerRegistry.h"
 
@@ -731,6 +732,8 @@ void Ieee80211MacTrailerSerializer::serializeFields(MemoryOutputStream& stream, 
 {
     const auto& macTrailer = dynamicPtrCast<const Ieee80211MacTrailer>(chunk);
     auto fcsMode = macTrailer->getFcsMode();
+    if (fcsMode == FCS_DECLARED_CORRECT || fcsMode == FCS_DECLARED_INCORRECT)
+        throw ChunkSerializationUnavailable("Cannot serialize Ieee80211FcsTrailer without properly computed FCS, try changing the value of the fcsMode parameter (e.g. in the Ieee80211Mac module)");
     if (fcsMode != FCS_COMPUTED)
         throw cRuntimeError("Cannot serialize Ieee80211FcsTrailer without properly computed FCS, try changing the value of the fcsMode parameter (e.g. in the Ieee80211Mac module)");
     stream.writeUint32Be(macTrailer->getFcs());

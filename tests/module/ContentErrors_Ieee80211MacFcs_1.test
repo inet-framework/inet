@@ -1,0 +1,188 @@
+%description:
+Late interference covers the FCS of a DATA frame sent by a real ad hoc Wi-Fi
+MAC. The PHY must preserve the preceding data and return an incorrect trailer.
+Byte and bit corruption mark a declared FCS as incorrect and flip units of a
+computed FCS. The receiving MAC discards both forms. Without interference, the
+default declared FCS passes and the UDP payload reaches the receiver.
+
+%file: test.cc
+#include "inet/common/Simsignals.h"
+#include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/BitsChunk.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IReception.h"
+#include "inet/physicallayer/wireless/noise/NoiseSource.h"
+
+namespace ContentErrors_Ieee80211MacFcs_1 {
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+class TrailerInterferer : public NoiseSource, public cListener
+{
+  protected:
+    using cListener::finish;
+
+    int receptions = 0;
+    int drops = 0;
+    int deliveries = 0;
+
+    virtual void initialize(int stage) override
+    {
+        NoiseSource::initialize(stage);
+        if (stage == INITSTAGE_LOCAL) {
+            getModuleByPath("^.sender.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+            getModuleByPath("^.receiver.wlan[0].radio")->subscribe(receptionEndedSignal, this);
+            getModuleByPath("^.receiver.wlan[0].mac.rx")->subscribe(packetDroppedSignal, this);
+            getModuleByPath("^.receiver.app[0]")->subscribe(packetReceivedSignal, this);
+        }
+    }
+
+    virtual void scheduleSleepTimer() override {} // Noise is triggered only by DATA transmissions.
+
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override
+    {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const ITransmission *>(object);
+            if (par("interfere").boolValue())
+                // At 1 Mbps the 4 B trailer takes 32 us. Interfere halfway through it.
+                scheduleAt(transmission->getEndTime() - SimTime(16, SIMTIME_US), sleepTimer);
+        }
+        else if (signal == receptionEndedSignal) {
+            receptions++;
+            auto received = check_and_cast<const Packet *>(details);
+            auto transmitted = check_and_cast<const IReception *>(object)->getTransmission()->getPacket();
+            const auto& original = transmitted->peekAtBack<Ieee80211MacTrailer>(B(4));
+            const auto& trailer = received->peekAtBack(B(4), Chunk::PF_ALLOW_INCORRECT);
+            bool interfered = par("interfere").boolValue();
+            bool computedFcs = par("computedFcs").boolValue();
+            auto expectedFcsMode = computedFcs ? FCS_COMPUTED : FCS_DECLARED_CORRECT;
+            if (original->getFcsMode() != expectedFcsMode || original->isIncorrect() ||
+                received->cPacket::hasBitError() || trailer->isIncorrect() != interfered ||
+                !received->peekDataAt(b(0), received->getDataLength() - B(4))->isCorrect())
+                throw cRuntimeError("Expected only the FCS of the interfered frame to be incorrect");
+            if (!computedFcs) {
+                auto declared = dynamicPtrCast<const Ieee80211MacTrailer>(trailer);
+                if (!declared || declared->getFcsMode() != original->getFcsMode())
+                    throw cRuntimeError("Expected the declared FCS to remain a typed trailer");
+            }
+            else if (par("byteMode").boolValue()) {
+                const auto& originalBytes = transmitted->peekAtBack<BytesChunk>(B(4));
+                const auto& receivedBytes = dynamicPtrCast<const BytesChunk>(trailer);
+                if (!receivedBytes || originalBytes->getBytes() == receivedBytes->getBytes())
+                    throw cRuntimeError("Expected at least one flipped byte in the computed FCS");
+            }
+            else {
+                const auto& originalBits = transmitted->peekAtBack<BitsChunk>(B(4));
+                const auto& receivedBits = dynamicPtrCast<const BitsChunk>(trailer);
+                if (!receivedBits || originalBits->getBits() == receivedBits->getBits())
+                    throw cRuntimeError("Expected at least one flipped bit in the computed FCS");
+            }
+        }
+        else if (signal == packetDroppedSignal) {
+            if (check_and_cast<const PacketDropDetails *>(details)->getReason() != INCORRECTLY_RECEIVED)
+                throw cRuntimeError("Expected the MAC to discard an incorrectly received frame");
+            drops++;
+        }
+        else if (signal == packetReceivedSignal)
+            deliveries++;
+    }
+
+    virtual void finish() override
+    {
+        bool interfered = par("interfere").boolValue();
+        if (receptions != 1 || drops != interfered || deliveries != !interfered)
+            throw cRuntimeError("Expected one reception and exactly one MAC drop or UDP delivery");
+        std::cout << "Checked trailer corruption and MAC outcome" << std::endl;
+    }
+};
+
+Define_Module(TrailerInterferer);
+
+} // namespace ContentErrors_Ieee80211MacFcs_1
+
+%file: test.ned
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.AdhocHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+import inet.physicallayer.wireless.noise.NoiseSource;
+
+module TrailerInterferer extends NoiseSource
+{
+    parameters:
+        @class(TrailerInterferer);
+        bool interfere;
+        bool byteMode;
+        bool computedFcs;
+}
+
+network Test
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator;
+        radioMedium: Ieee80211ScalarRadioMedium;
+        sender: AdhocHost;
+        receiver: AdhocHost;
+        interferer: TrailerInterferer;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = Test
+sim-time-limit = 20ms
+ned-path = .;../../../../src
+record-vector-results = false
+seed-set = 0
+
+**.arp.typename = "GlobalArp"
+**.ipv4.**.checksumMode = "computed"
+**.udp.checksumMode = "computed"
+*.sender.mobility.typename = "StationaryMobility"
+*.receiver.mobility.typename = "StationaryMobility"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 500m
+**.mobility.initialZ = 0m
+*.sender.mobility.initialX = 480m
+*.receiver.mobility.initialX = 500m
+*.interferer.mobility.initialX = 501m
+
+*.interferer.sleepInterval = 1s
+*.interferer.transmitter.duration = 32us
+*.interferer.transmitter.centerFrequency = 2.412GHz
+*.interferer.transmitter.bandwidth = 22MHz
+*.interferer.transmitter.power = 100mW
+*.radioMedium.backgroundNoise.power = -110dBm
+
+*.sender.wlan[0].opMode = "b"
+*.receiver.wlan[0].opMode = "b"
+**.wlan[0].bitrate = 1Mbps
+**.wlan[0].radio.bandName = "2.4 GHz"
+**.wlan[0].radio.channelNumber = 0
+*.sender.wlan[0].mac.dcf.recoveryProcedure.shortRetryLimit = 1
+*.interferer.interfere = ${run=0..4} < 4
+*.interferer.byteMode = ${run} % 2 == 0
+*.interferer.computedFcs = ${run} == 2 || ${run} == 3
+*.receiver.wlan[0].radio.receiver.errorModel.corruptionMode = ${mode="byte", "bit", "byte", "bit", "byte" ! run}
+*.sender.wlan[0].mac.fcsMode = ${run} == 2 || ${run} == 3 ? "computed" : "declared"
+
+*.sender.numApps = 1
+*.sender.app[0].typename = "UdpBasicApp"
+*.sender.app[0].destAddresses = "receiver"
+*.sender.app[0].destPort = 1000
+*.sender.app[0].messageLength = 100B
+*.sender.app[0].startTime = 1ms
+*.sender.app[0].stopTime = 2ms
+*.sender.app[0].sendInterval = 1s
+*.receiver.numApps = 1
+*.receiver.app[0].typename = "UdpSink"
+*.receiver.app[0].localPort = 1000
+
+%extraargs: -r 0..4
+
+%contains: stdout
+Checked trailer corruption and MAC outcome
+
+%not-contains: stdout
+undisposed object:
