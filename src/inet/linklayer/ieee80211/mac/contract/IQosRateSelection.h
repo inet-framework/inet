@@ -38,7 +38,8 @@ class INET_API IQosRateSelection
             const Ptr<const Ieee80211CompressedBlockAckReq>& blockAckReq, bool startsTxop) = 0;
 
     virtual const physicallayer::IIeee80211Mode *computeMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txopProcedure) = 0;
-    // exchangeWidth bounds the RTS waveform. Aggregate protection can require primary non-HT OFDM even at 20 MHz.
+    // exchangeWidth bounds the RTS waveform for bonded access and is NaN for single-channel access.
+    // Aggregate protection can require primary non-HT OFDM even at 20 MHz.
     virtual const physicallayer::IIeee80211Mode *computeRtsMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header,
             TxopProcedure *txopProcedure, Hz exchangeWidth, bool aggregateProtection = false)
     {
