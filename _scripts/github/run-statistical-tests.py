@@ -6,7 +6,7 @@ from opp_repl.main import _test_map_records_extra_args, run_tasks_main
 from opp_repl.test.statistical import MultipleStatisticalTestTaskResults, run_statistical_tests
 
 
-AIS_TRACKING_CONFIGS = {"FleetCoverageMaritime", "GmskCoverage"}
+AIS_TRACKING_CONFIGS = {"FleetCoverageMaritime", "GmskCoverage", "LossyFlatSeaCoverage", "SphericalEarthCoverage"}
 MIN_SNIR_SUMMARIES = {f"minSnir:histogram:{name}" for name in ("min", "max", "mean", "stddev")}
 MIN_SNIR_RELATIVE_TOLERANCE = 3e-15
 
