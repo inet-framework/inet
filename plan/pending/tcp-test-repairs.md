@@ -175,11 +175,31 @@ example the re-pin of S2), and its re-review then covers both changes.
 Work folder: `/var/tmp/claude-tcp-test-review/` (the review tools). Worktree:
 `/home/levy/workspace/inet-tcp-test-repairs` on the local branch `topic/tcp-test-repairs`.
 
-- [ ] **S0 Setup.** Rebase `topic/tcp-test-review` onto origin/master; make the branch
+The second session (from 2026-12-09) works on another machine, with other places:
+
+- Worktree: `/home/projectured/workspace/inet-cpp-tcp-test-repairs`, branch `topic/tcp-test-repairs`.
+- Work folder: `/var/tmp/projectured-tcp-test-review/`, a copy of the work folder. The paths of its
+  `tools/` point into the copy. The report is in its `report/`, the RFC texts in
+  `standards/RFC/`, and the Linux sources in `linux/src/`.
+- Evidence outside git: `/home/projectured/workspace/tcp-test-repairs-evidence/`. It holds the
+  backup of the tools and of the report, the logs of the runs, the scripts, and the view files of
+  the editor (`workflow.pred`, `tests.pred`, `ide-session.jl`).
+
+- [x] **S0 Setup.** Rebase `topic/tcp-test-review` onto origin/master; make the branch
   `topic/tcp-test-repairs` from it, with its worktree. Build INET in debug mode. Run the module
   suite (debug), the TCP protocol tests and the TCP unit tests, and record each result as the
   baseline. Copy the review tools to a backup folder on disk. (Sonnet subagent for the build and
   the runs.)
+  - Done on 2026-12-09. The branch is on origin/master `1300ea6b5a`.
+  - The runs use the OMNeT++ of the CI: the head of `omnetpp-6.x` (`58ffac80a2`), built with
+    the configuration of `_scripts/github/configure-omnetpp.sh`. All INET features are on. The
+    runs use opp_repl `693d245` (the head of `github_ci`). The OMNeT++ of the IDE is not usable:
+    it prints extra lines and orders the events at equal times in another way.
+  - The script `scripts/run-suites.sh <label>` of the evidence folder builds and runs the three
+    suites.
+  - Baseline: 855 module tests PASS. The TCP protocol tests give 458 PASS and 1 expected FAIL
+    (`Rfc9293ChecksumDefault`). The 306 packetdrill wrappers skip, because no inet-gpl is built.
+    161 unit tests PASS, and 16 of them are TCP tests.
 - [ ] **S1 Test tools.** The dump-format commit of 3.3 with its check; the byte content of
   `TcpTestClient`; then the repairs of `other-4` and `weak-13`. Re-review the 9 tests.
 - [ ] **S2 Tcp for the module tests.** After decision R1:
