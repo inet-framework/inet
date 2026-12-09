@@ -13,6 +13,8 @@ Cases 16 and 17 use nonzero propagation after RTS to test the next unprotected b
 After the first response, the fixture extends the holder reservation to just beyond the
 deadline or exactly to it. The former defers the batch without source changes, and the
 latter permits it when its exchange fits.
+Case 18 receives a slower CTS that exhausts a tight zero-limit reservation.
+Cases 19 and 21 complete the exchange with a conservative and an exact-fit reservation.
 The selected mode supplies the boundary lengths and the reduction budget.
 The fixture seeds accepted agreements and the singleton's prior failed attempt.
 It checks current HCF and Tx behavior, not ADDBA negotiation or the seeded prior transmission.
@@ -20,7 +22,7 @@ The campaign uses HT20 MCS0 and MCS7, long GI, both bands, scalar reception, and
 At MCS0, case 3 proves that the selected spacing needs no extra delimiter.
 At MCS7, case 3 proves that extra delimiters cross the RTS threshold.
 
-%extraargs: -r 0..56
+%extraargs: -r 0..59
 
 %file: AmpduAdmission.cc
 #include <iostream>
@@ -203,6 +205,7 @@ class AdmissionHcf : public Hcf
     bool singletonCase() const { return scenario() == 5 || scenario() == 6; }
     bool rtsFailureCase() const { return scenario() >= 13 && scenario() <= 15; }
     bool reservationCase() const { return scenario() == 16 || scenario() == 17; }
+    bool zeroLimitCtsCase() const { return scenario() == 18 || scenario() == 19 || scenario() == 21; }
     AdmissionDriver *driver() const {
         return check_and_cast<AdmissionDriver *>(getSimulation()->getSystemModule()->getSubmodule("driver"));
     }
@@ -253,6 +256,7 @@ class AdmissionHcf : public Hcf
     int proposedMembers = 0;
     simtime_t ctsTime;
     bool checkedReservation = false;
+    simtime_t rtsReservationEnd;
     MacAddress address() const { return mac->getAddress(); }
     void seed(AdmissionHcf *other) {
         Enter_Method("seed");
@@ -336,6 +340,7 @@ class AdmissionHcf : public Hcf
         if (scenario() == 4) threshold = reducedLength + B(1);
         if (scenario() == 6 || cancellationCase()) threshold = B(1);
         if (rtsFailureCase()) threshold = fullLength - B(1);
+        if (zeroLimitCtsCase()) threshold = fullLength - B(1);
         if (reservationCase()) threshold = reducedLength + B(1);
         policy->setThreshold(threshold);
         if (rtsFailureCase()) {
@@ -422,7 +427,22 @@ class AdmissionHcf : public Hcf
         Enter_Method("verify");
         ASSERT(source());
         ASSERT(failures == 0 && implicitProbes == 0);
-        if (reservationCase()) {
+        if (scenario() == 18) {
+            ASSERT(checkedReservation && rtsSent == 1 && ctsReceived == 1);
+            ASSERT(startCallbacks == 0 && submissions == 0 && successfulResponses == 0 && receiver->delivered == 0);
+            ASSERT(!frameSequenceHandler->isSequenceRunning() && !tx->hasTransmission());
+            auto owner = edca->getEdcaf(AC_BE);
+            ASSERT(owner->getPendingQueue()->getNumPackets() == int(sources.size()));
+            ASSERT(owner->getInProgressFrames()->getLength() == 0);
+            ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(0));
+            for (const auto& source : sources) {
+                auto packet = edca->getLifetimeHandler()->findFrame(source.id);
+                ASSERT(packet == source.packet && packet->getOwner() == source.owner);
+                ASSERT(edca->getLifetimeHandler()->getDeadline(packet) == source.deadline);
+                ASSERT(!packet->findTag<Ieee80211DataSequenceTag>());
+            }
+        }
+        else if (reservationCase()) {
             ASSERT(checkedReservation && rtsSent == 1 && ctsReceived == 1);
             ASSERT(startCallbacks == (scenario() == 16 ? 1 : 2));
             ASSERT(submissions == startCallbacks && aggregateCompletions == startCallbacks && successfulResponses == startCallbacks);
@@ -491,7 +511,9 @@ class AdmissionHcf : public Hcf
         else {
             ASSERT(startCallbacks == 1 && submissions == 1 && aggregateCompletions == 1 && successfulResponses == 1);
             ASSERT(cancellations == 0 && receiver->delivered == submittedMembers);
-            ASSERT(rtsSent == ((scenario() == 1 || scenario() == 2 || (scenario() == 3 && mcs() == 7) || scenario() == 6) ? 1 : 0));
+            ASSERT(rtsSent == ((scenario() == 1 || scenario() == 2 || (scenario() == 3 && mcs() == 7) || scenario() == 6 || zeroLimitCtsCase()) ? 1 : 0));
+            if (zeroLimitCtsCase())
+                ASSERT(checkedReservation);
             auto policy = check_and_cast<AdmissionRtsPolicy *>(rtsPolicy);
             if (scenario() == 4) {
                 bool protectedFull = false, unprotectedReduced = false;
@@ -550,6 +572,19 @@ class AdmissionHcf : public Hcf
         if (cts) {
             ctsReceived++;
             ctsTime = simTime();
+            if (zeroLimitCtsCase()) {
+                auto actualMode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                ASSERT(actualMode->getDataMode()->getNetBitrate() == bps(scenario() == 21 ? 24000000 : 6000000));
+                auto responseMode = rateSelection->computeCompressedBlockAckResponseMode(expectedMode);
+                auto exchangeEnd = simTime() + 2 * modeSet->getSifsTime() + expectedMode->getDuration(fullLength) +
+                    responseMode->getDuration(LENGTH_COMPRESSED_BLOCKACK) + (scenario() == 21 ? SimTime(1, SIMTIME_US) : SIMTIME_ZERO);
+                ASSERT((exchangeEnd > rtsReservationEnd) == (scenario() == 18));
+                if (scenario() == 21)
+                    ASSERT(exchangeEnd == rtsReservationEnd);
+                checkedReservation = true;
+                if (scenario() == 18)
+                    driver()->verifyAfter(modeSet->getSifsTime() + SimTime(1, SIMTIME_NS));
+            }
             if (cancellationCase()) {
                 ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(0));
                 auto interval = modeSet->getSifsTime() / 2;
@@ -565,6 +600,8 @@ class AdmissionHcf : public Hcf
         }
         if (blockAck) {
             successfulResponses++;
+            if (zeroLimitCtsCase())
+                ASSERT(simTime() <= rtsReservationEnd);
             if (reservationCase() && successfulResponses == 1) {
                 auto txop = edca->getChannelOwner()->getTxopProcedure();
                 auto deadline = txop->getStart() + txop->getLimit();
@@ -601,6 +638,8 @@ class AdmissionHcf : public Hcf
     }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         if (!header) aggregateCompletions++;
+        else if (header->getType() == ST_RTS)
+            rtsReservationEnd = simTime() + header->getDurationField();
         Hcf::transmissionComplete(packet, header);
     }
     void originatorProcessFailedFrame(Packet *packet) override {
@@ -666,7 +705,7 @@ record-scalar-results = false
 **.wlan[0].opMode = ${band5} ? "ac" : "n(mixed-2.4Ghz)"
 **.wlan[0].mac.qosStation = true
 **.wlan[0].mac.hcf.typename = "AdmissionHcf"
-**.wlan[0].mac.hcf.scenario = ${scenario=0..17}
+**.wlan[0].mac.hcf.scenario = ${scenario=0..21}
 **.wlan[0].mac.hcf.mcs = ${mcs=0,7}
 **.wlan[0].mac.hcf.band5 = ${band5=false,true}
 **.wlan[0].mac.hcf.isBlockAckSupported = true
@@ -676,8 +715,12 @@ record-scalar-results = false
 **.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = ${mcs} == 0 ? 6.5Mbps : 65Mbps
 **.wlan[0].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
 **.wlan[0].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
+*.sender.wlan[0].mac.hcf.rateSelection.controlFrameBitrate = (${scenario} == 18 || ${scenario} == 19 || ${scenario} == 21) ? 24Mbps : 6Mbps
+*.sender.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = (${scenario} == 18 || ${scenario} == 19 || ${scenario} == 21) ? 24Mbps : 6Mbps
+*.receiver.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 21 ? 24Mbps : 6Mbps
 **.wlan[0].mac.hcf.rateSelection.controlFrameBitrate = 6Mbps
 **.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
+**.wlan[0].mac.hcf.multipleProtectionResponseAirtimeBound = (${scenario} == 18 || ${scenario} == 21) ? 28us : 0s
 **.wlan[0].mac.hcf.edca.*.txopProcedure.txopLimit = admissionTxopLimit(${scenario}, ${mcs}, ${band5})
 **.wlan[0].mac.hcf.edca.*.txopProcedure.protectionMechanism = (${scenario} == 5 || ${scenario} == 6 || ${scenario} == 9 || ${scenario} >= 16) ? "multiple" : "single"
 **.wlan[0].radio.receiver.errorModel.typename = "AdmissionErrorModel"
@@ -690,7 +733,7 @@ record-scalar-results = false
 **.wlan[0].radio.separateReceptionParts = true
 *.radioMedium.backgroundNoise.power = -110dBm
 *.radioMedium.propagation.typename = "ConstantTimePropagation"
-*.radioMedium.propagation.propagationTime = ${scenario} == 16 ? 250ns : (${scenario} == 17 ? 500ns : 0s)
+*.radioMedium.propagation.propagationTime = ${scenario} == 16 ? 250ns : (${scenario} == 17 || ${scenario} == 21 ? 500ns : 0s)
 **.mobility.initFromDisplayString = false
 **.mobility.initialX = 10m
 **.mobility.initialY = 10m
@@ -701,10 +744,10 @@ record-scalar-results = false
 **.mobility.constraintAreaMaxX = 100m
 **.mobility.constraintAreaMaxY = 100m
 **.mobility.constraintAreaMaxZ = 0m
-constraint = $scenario < 13 || ($mcs == 7 && !$band5)
+constraint = $scenario < 13 || ($mcs == 7 && ($scenario >= 18 ? $band5 && $scenario != 20 : !$band5))
 
 %contains: stdout
 Aggregate admission assertions passed:
 
 %contains: stdout
-Run statistics: total 57, successful 57
+Run statistics: total 60, successful 60

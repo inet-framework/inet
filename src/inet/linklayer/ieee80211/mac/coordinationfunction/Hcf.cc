@@ -2393,7 +2393,14 @@ bool Hcf::usesMultipleProtectionResponseBounds(const TxopProcedure *txop, const 
                    (blockAckVariant == BlockAckVariant::COMPRESSED && recipientAckPolicy->isAckNeeded(header)));
 }
 
-static simtime_t computeMultipleProtectionResponseAirtimeBound(const Ieee80211ModeSet *modeSet, b responseLength, simtime_t configuredBound)
+static bool isOfdmProtectionMode(const IIeee80211Mode *mode)
+{
+    return mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM ||
+           mode->getModulationClass() == IIeee80211Mode::ModulationClass::ERP_OFDM;
+}
+
+static simtime_t computeMultipleProtectionResponseAirtimeBound(const Ieee80211ModeSet *modeSet, b responseLength,
+        simtime_t configuredBound, bool ofdmOnly = false)
 {
     if (configuredBound < SIMTIME_ZERO)
         throw cRuntimeError("multipleProtectionResponseAirtimeBound must be nonnegative");
@@ -2402,8 +2409,11 @@ static simtime_t computeMultipleProtectionResponseAirtimeBound(const Ieee80211Mo
     // INET modeling simplification: bound the airtime by the longest response the local PHY can decode.
     // The sender's configured response rate controls the responses it transmits.
     simtime_t bound;
-    for (int i = 0; i < modeSet->getNumModes(); i++)
-        bound = std::max(bound, modeSet->getMode(i)->getDuration(responseLength));
+    for (int i = 0; i < modeSet->getNumModes(); i++) {
+        auto mode = modeSet->getMode(i);
+        if (!ofdmOnly || isOfdmProtectionMode(mode))
+            bound = std::max(bound, mode->getDuration(responseLength));
+    }
     return bound;
 }
 
@@ -2471,14 +2481,25 @@ bool Hcf::isInitialDataException(const FrameSequenceContext *context, const Prep
 Hcf::ExchangeTiming Hcf::computePreparedDataTiming(const PreparedDataTransmission& prepared, const TxopProcedure *txop, bool protect) const
 {
     auto sifs = modeSet->getSifsTime();
-    auto roundTrip = txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION ?
+    bool multipleProtection = txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION;
+    bool zeroLimitProtectedAggregate = txop->getLimit() == 0 && multipleProtection && prepared.batch && prepared.rtsMode;
+    auto roundTrip = multipleProtection && (txop->getLimit() > 0 || zeroLimitProtectedAggregate) ?
         getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
+    // INET modeling simplification: allow a nonzero round trip by default when reusing the RTS reservation.
+    if (zeroLimitProtectedAggregate && roundTrip == SIMTIME_ZERO)
+        roundTrip = SimTime(1, SIMTIME_US);
     auto dataDuration = prepared.dataMode->getDuration(prepared.batch ? prepared.envelope->getDataLength() : prepared.frame->getDataLength());
     auto dataCost = dataDuration + (prepared.ackMode ? sifs + prepared.ackMode->getDuration(prepared.batch ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_ACK) + roundTrip : SIMTIME_ZERO);
     if (!protect)
         return {dataCost, SIMTIME_ZERO};
     auto rtsDuration = prepared.rtsMode->getDuration(prepared.rtsPrediction->getDataLength());
     auto ctsDuration = prepared.ctsMode->getDuration(LENGTH_CTS);
+    if (zeroLimitProtectedAggregate) {
+        // The peer selects its own CTS rate. Budget for its legal OFDM modes or a configured bound.
+        auto bound = computeMultipleProtectionResponseAirtimeBound(modeSet, LENGTH_CTS,
+            par("multipleProtectionResponseAirtimeBound").doubleValue(), true);
+        ctsDuration = std::max(ctsDuration, bound);
+    }
     return computeProtectedExchangeTiming(rtsDuration, ctsDuration, roundTrip, dataDuration, dataCost);
 }
 
@@ -2630,6 +2651,10 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
     // IEEE Std 802.11-2024, 10.23.2.9: zero permits one SU DATA PPDU, including an A-MSDU.
     if (txop->getLimit() == 0) {
         if (previousData != 0)
+            return false;
+        // IEEE Std 802.11-2024, 9.2.5.2(b)(2): DATA following RTS/CTS reuses the established reservation.
+        if (prepared.batch && prepared.rtsMode && !protect && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
+            simTime() + ifs + cost > txop->getReservationEnd())
             return false;
     }
     else {
@@ -2874,11 +2899,7 @@ bool Hcf::prepareAggregateData(FrameSequenceContext *context, const PreparedData
             prepared->rtsMode = rtsMode;
             setFrameMode(prepared->rtsPrediction.get(), rts, rtsMode);
             prepared->ctsMode = rateSelection->computeResponseCtsFrameMode(prepared->rtsPrediction.get(), rts, ResponseQueryRole::PREDICT);
-            auto legalControl = [](const IIeee80211Mode *mode) {
-                return mode->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM ||
-                    mode->getModulationClass() == IIeee80211Mode::ModulationClass::ERP_OFDM;
-            };
-            if (!legalControl(rtsMode) || !legalControl(prepared->ctsMode))
+            if (!isOfdmProtectionMode(rtsMode) || !isOfdmProtectionMode(prepared->ctsMode))
                 throw cRuntimeError("HT A-MPDU protection requires non-HT OFDM or ERP-OFDM RTS and CTS modes");
         }
         if (validatePreparedData(*prepared, simTime() + context->getIfs()) &&
@@ -2915,19 +2936,18 @@ Packet *Hcf::prepareAggregateTransmission()
         owner->getInProgressFrames()->adoptPreparedFrame(packet);
     auto txop = owner->getTxopProcedure();
     auto response = modeSet->getSifsTime() + prepared->ackMode->getDuration(LENGTH_COMPRESSED_BLOCKACK);
-    if (txop->getLimit() > 0 && txop->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION)
-        response += getMultipleProtectionResponseRoundTripTimeBound();
     if (txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION)
         prepared->duration = encodeDuration(response, true);
     else {
         auto ppduDuration = prepared->dataMode->getDuration(prepared->envelope->getDataLength());
+        auto cost = computePreparedDataTiming(*prepared, txop, false).completeDuration;
         auto reservation = std::max(SIMTIME_ZERO, txop->getReservationEnd() - simTime());
         auto remaining = std::max(SIMTIME_ZERO, txop->getStart() + txop->getLimit() - simTime());
-        bool overrun = txop->getLimit() > 0 && ppduDuration + response > txop->getRemaining() &&
+        bool overrun = txop->getLimit() > 0 && cost > txop->getRemaining() &&
             isInitialDataException(context, *prepared);
-        prepared->duration = overrun ? computeMultipleProtectionDuration(0, 0, 0, ppduDuration, ppduDuration + response, false) :
+        prepared->duration = overrun ? computeMultipleProtectionDuration(0, 0, 0, ppduDuration, cost, false) :
             computeMultipleProtectionDuration(txop->getLimit(), remaining, reservation, ppduDuration,
-                ppduDuration + response, txop->getReservationEnd() != 0);
+                cost, txop->getReservationEnd() != 0);
     }
     for (auto packet : prepared->batch->members) {
         auto data = packet->removeAtFront<Ieee80211DataHeader>();
