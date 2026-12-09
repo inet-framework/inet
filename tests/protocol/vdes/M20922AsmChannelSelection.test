@@ -1,0 +1,32 @@
+%description:
+Exercise alternate-channel selection and fallback after a failed interval.
+
+%includes:
+#include "AsmAccessTestSupport.h"
+
+%activity:
+EV << "ASM access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = AsmAccessFixture
+ned-path = ../../fixture
+sim-time-limit = 75s
+seed-set = 0
+cmdenv-event-banners = false
+*.probe.scenario = "channel"
+*.station[0].scenario = "channel"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = 0m
+*.station[1].mobility.initialX = 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+*.radioMedium.backgroundNoise.power = -118.94dBm
+
+%contains: stdout
+ASM access observations passed

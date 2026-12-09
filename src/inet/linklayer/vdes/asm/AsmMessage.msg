@@ -8,6 +8,7 @@ namespace inet::vdes::asm_;
 class AsmBroadcastMessage extends FieldsChunk
 {
     chunkLength = b(72);
+    uint8_t messageId = 2;
     uint8_t repeatIndicator;
     uint8_t sessionId;
     uint32_t sourceId;

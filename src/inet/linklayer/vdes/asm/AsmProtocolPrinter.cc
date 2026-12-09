@@ -13,7 +13,7 @@ void AsmProtocolPrinter::print(const Ptr<const Chunk>& chunk, const Protocol *, 
 {
     const Packet frame("ASM frame", chunk);
     if (const auto message = decodeAsmFrame(frame)) {
-        context.typeColumn << "Broadcast";
+        context.typeColumn << (message->getMessageId() == 0 ? "Encapsulated AIS" : "Broadcast");
         context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
     }
     else

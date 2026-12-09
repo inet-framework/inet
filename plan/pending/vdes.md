@@ -255,16 +255,16 @@ Per mobile and per channel, enforce the 50-slot ordinary limit over any trailing
 
 Use minimal queue and timer scheduling with finite expiry semantics; no generic application transport stack.
 
-**Tests and reviewer `asm-broadcast-access.md`:**
+**Tests and [reviewer document](../../tests/protocol/vdes/asm-broadcast-access.md):**
 
 | Test | Setup, stimulus and assertion |
 |---|---|
-| `M20922AsmBroadcastDelivery.test` | Submit Messages 0 and 2 through the socket. Compare independently derived inner Message 8 bits, DAC/FI and bit count for 0 and ordinary ASM identifier and bytes for 2. Observe one local RF result and the exact received bytes. An unsupported inner variant or oversize request produces no RF. |
-| `M20922AsmRatdma.test` | Submit an isolated request through the real socket/ASM path on a clear band and check actual RF in a legal SI. Use a fixture-only availability input to the real candidate builder for the eight-versus-seven candidate, controlled-draw, replenishment and last-candidate refusal cases. C5/C6 prove that decoded reservation updates feed the production builder. |
-| `M20922AsmChannelSelection.test` | Submit consecutive eligible broadcasts with both channels clear; observe alternation, then make chosen channel unavailable and check specified fallback/defer behavior. |
-| `M20922AsmQuietTime.test` | Inject observed load just below/at/above 10% and 30% and check earliest next search and RF time. Count a detectable undecodable arrival once. Inject below-threshold same-band and detectable wrong-band arrivals and verify neither changes the wanted channel's load. Exercise 50/51-slot accounting times across a minute boundary directly. C6 exercises the same counter on actual chain airtime. |
-| `M20922AsmNetworkEntry.test` | Submit before readiness and receive ordinary ASM broadcasts during the first 60 s. Observe learned peers and occupancy, no autonomous RF before readiness, then legal access. Repeat stop/start and queued expiry. C5 adds the learned fixed-slot exclusion during this interval. |
-| `M20922AsmQueueLifecycle.test` | Queue two same-priority and one higher-priority request before access; verify priority/FIFO and expiry; stop before pending transmission, restart, and assert no stale RF or duplicate completion. |
+| [M20922AsmBroadcastDelivery.test](../../tests/protocol/vdes/M20922AsmBroadcastDelivery.test) | Submit Messages 0 and 2 through the socket. Compare independently derived inner Message 8 bits, DAC/FI and bit count for 0 and ordinary ASM identifier and bytes for 2. Observe one local RF result and the exact received bytes. An unsupported inner variant or oversize request produces no RF. |
+| [M20922AsmRatdma.test](../../tests/protocol/vdes/M20922AsmRatdma.test) | Submit an isolated request through the real socket/ASM path on a clear band and check actual RF in a legal SI. Use a fixture-only availability input to the real candidate builder for the eight-versus-seven candidate, controlled-draw, replenishment and last-candidate refusal cases. C5/C6 prove that decoded reservation updates feed the production builder. |
+| [M20922AsmChannelSelection.test](../../tests/protocol/vdes/M20922AsmChannelSelection.test) | Submit consecutive eligible broadcasts with both channels clear; observe alternation, then make chosen channel unavailable and check specified fallback/defer behavior. |
+| [M20922AsmQuietTime.test](../../tests/protocol/vdes/M20922AsmQuietTime.test) | Inject observed load just below/at/above 10% and 30% and check earliest next search and RF time. Count a detectable undecodable arrival once. Inject below-threshold same-band and detectable wrong-band arrivals and verify neither changes the wanted channel's load. Exercise 50/51-slot accounting times across a minute boundary directly. C6 exercises the same counter on actual chain airtime. |
+| [M20922AsmNetworkEntry.test](../../tests/protocol/vdes/M20922AsmNetworkEntry.test) | Submit before readiness and receive ordinary ASM broadcasts during the first 60 s. Observe learned peers and occupancy, no autonomous RF before readiness, then legal access. Repeat stop/start and queued expiry. C5 adds the learned fixed-slot exclusion during this interval. |
+| [M20922AsmQueueLifecycle.test](../../tests/protocol/vdes/M20922AsmQueueLifecycle.test) | Queue two same-priority and one higher-priority request before access; verify priority/FIFO and expiry; stop before pending transmission, restart, and assert no stale RF or duplicate completion. |
 
 Parent has scripted RF only; it cannot schedule an application request or observe these rules. Tests use actual receiver events and local observations; no globally seeded occupancy. Reviewer diagrams: selection and quiet-time timeline.
 
