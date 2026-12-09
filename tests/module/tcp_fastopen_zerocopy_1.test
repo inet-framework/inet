@@ -43,12 +43,12 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:200(200) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 201 win 16384   Option(s): MaxSegSize
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 201 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 cli_app: TCP_I_ESTABLISHED
-[0.005 A002] A.1000 > B.2000: A ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A 201:201(0) ack 501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Notifying app: ZEROCOPY_COMPLETION id=0

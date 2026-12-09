@@ -34,10 +34,10 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S F 500:600(100) ack 1 win 16384   Option(s): MaxSegSize# adding data
+[0.003 B001] A.1000 < B.2000: A S F 500:600(100) ack 1 win 16384   Option(s): MaxSegSize(1024)# adding data
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 cli_tcp: ESTABLISHED --> CLOSE_WAIT  (on RCV_FIN)
-[0.005 A002] A.1000 > B.2000: A ack 602 win 16284 
+[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 602 win 16284 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.cli_app: received 100 bytes in 1 packets

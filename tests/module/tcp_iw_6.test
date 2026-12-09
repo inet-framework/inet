@@ -38,7 +38,7 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 [9.005 A004] A.1000 > B.2000: A 1:1025(1024) ack 2250501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[9.207 B002] A.1000 < B.2000: A ack 1025 win 16384 
+[9.207 B002] A.1000 < B.2000: A 2250501:2250501(0) ack 1025 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

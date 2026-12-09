@@ -26,7 +26,7 @@ include ../../lib/defaults.ini
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "^\[testing\]\|PAWSACTIVEREJECTED" test.out > test_1.out || true
 %contains: test_1.out
-[testing]: [4.003 B002] A.1000 < B.2000: A S 250500:250500(0) ack 250001 win 16384   Option(s): MaxSegSize NOP NOP TS(4002,1000)# changing TSecr
+[testing]: [4.003 B002] A.1000 < B.2000: A S 250500:250500(0) ack 250001 win 16384   Option(s): MaxSegSize(1024) NOP NOP TS(4002,1000)# changing TSecr
 [testing]: cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 %not-contains: test_1.out
 PAWSACTIVEREJECTED

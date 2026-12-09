@@ -57,8 +57,8 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.503 B001] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16184   Option(s): MaxSegSize
-[0.503 B002] A.1002 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize
+[0.503 B001] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16184   Option(s): MaxSegSize(1024)
+[0.503 B002] A.1002 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize(1024)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Fast Open: the limit of pending Fast Open connections is reached, no Fast Open for this SYN

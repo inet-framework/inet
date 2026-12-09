@@ -59,7 +59,7 @@ TLP: probing with 500 bytes of new data
 [4.001 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
 
 %contains: stdout
-[4.003 B006] A.1000 < B.2000: A ack 2501 win 5000
+[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
 
 %not-contains: stdout
 Performing retransmission

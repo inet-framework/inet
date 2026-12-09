@@ -42,11 +42,11 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[1.227 B014] A.1000 < B.2000: A E N ack 25001 win 16384   Option(s): NOP NOP TS(1226,1220) NOP AccECN1(e1b=1,ceb=0,e0b=25001)
-[1.227 B015] A.1000 < B.2000: A E N ack 25001 win 16384   Option(s): TS(1226,1220) SACK[26001,27001) NOP AccECN1(e1b=1,ceb=0,e0b=26001)
-[1.227 B016] A.1000 < B.2000: A E N ack 25001 win 16384   Option(s): TS(1226,1220) SACK[28001,29001)[26001,27001)
-[1.227 B017] A.1000 < B.2000: A E N ack 25001 win 16384   Option(s): TS(1226,1220) SACK[30001,31001)[28001,29001)[26001,27001)
-[1.227 B018] A.1000 < B.2000: A W N ack 25001 win 16384   Option(s): TS(1226,1220) SACK[30001,32001)[28001,29001)[26001,27001)
+[1.227 B014] A.1000 < B.2000: A E N 501:501(0) ack 25001 win 16384   Option(s): NOP NOP TS(1226,1220) NOP AccECN1(e1b=1,ceb=0,e0b=25001)
+[1.227 B015] A.1000 < B.2000: A E N 501:501(0) ack 25001 win 16384   Option(s): TS(1226,1220) SACK[26001,27001) NOP AccECN1(e1b=1,ceb=0,e0b=26001)
+[1.227 B016] A.1000 < B.2000: A E N 501:501(0) ack 25001 win 16384   Option(s): TS(1226,1220) SACK[28001,29001)[26001,27001)
+[1.227 B017] A.1000 < B.2000: A E N 501:501(0) ack 25001 win 16384   Option(s): TS(1226,1220) SACK[30001,31001)[28001,29001)[26001,27001)
+[1.227 B018] A.1000 < B.2000: A W N 501:501(0) ack 25001 win 16384   Option(s): TS(1226,1220) SACK[30001,32001)[28001,29001)[26001,27001)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

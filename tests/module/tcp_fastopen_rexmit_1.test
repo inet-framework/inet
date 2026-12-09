@@ -46,10 +46,10 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.501 A003] A.1001 > B.2000: S 125000:125200(200) win 16384   Option(s): MaxSegSize NOP NOP FastOpen(cookieLen=8)# deleting
-[3.501 A004] A.1001 > B.2000: S 125000:125000(0) win 16384   Option(s): MaxSegSize
+[0.501 A003] A.1001 > B.2000: S 125000:125200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)# deleting
+[3.501 A004] A.1001 > B.2000: S 125000:125000(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[3.503 B002] A.1001 < B.2000: A S 875500:875500(0) ack 125001 win 16384   Option(s): MaxSegSize
+[3.503 B002] A.1001 < B.2000: A S 875500:875500(0) ack 125001 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [3.505 A005] A.1001 > B.2000: A 125001:125201(200) ack 875501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------

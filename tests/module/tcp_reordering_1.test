@@ -61,9 +61,9 @@ include ../../lib/tcp-legacy.ini
 
 %# four later segments are SACKed, then the delayed one arrives...
 %contains: stdout
-[3.003 B009] A.1000 < B.2000: A ack 2001 win 5000   Option(s): NOP NOP SACK[2501,4501)
+[3.003 B009] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[2501,4501)
 %contains: stdout
-[3.003 B010] A.1000 < B.2000: A ack 4501 win 5000
+[3.003 B010] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000
 %contains: stdout
 reordering degree updated to 5
 

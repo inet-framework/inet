@@ -47,10 +47,10 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize# answering with an ICMP error
-[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
+[0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(760)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize
+[0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.007 A003] A.1000 > B.2000: A 1:701(700) ack 1001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------

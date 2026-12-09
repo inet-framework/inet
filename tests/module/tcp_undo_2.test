@@ -55,7 +55,7 @@ include ../../lib/tcp-legacy.ini
 
 %# the needless retransmission is reported by a D-SACK...
 %contains: stdout
-[2.007 B011] A.1000 < B.2000: A ack 3001 win 4000   Option(s): NOP NOP SACK[2001,2501)[3501,5001)
+[2.007 B011] A.1000 < B.2000: A 501:501(0) ack 3001 win 4000   Option(s): NOP NOP SACK[2001,2501)[3501,5001)
 
 %# ...but the other retransmission repaired a real loss, so nothing is undone
 %not-contains: stdout

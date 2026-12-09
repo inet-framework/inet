@@ -64,7 +64,7 @@ cmdenv-log-prefix="[%c]: "
 
 %# the ACK of the retransmission of segment 1, without its SACK option...
 %contains: stdout
-[1.007 B010] A.1000 < B.2000: A ack 4001 win 61535   Option(s): NOP NOP# removing options
+[1.007 B010] A.1000 < B.2000: A 501:501(0) ack 4001 win 61535   Option(s): NOP NOP# removing options
 
 %# ...at which RACK marks 4001:10001 lost from that retransmission, and PRR sends one segment again (no SafeACK)
 %contains: stdout
@@ -74,7 +74,7 @@ RACK: marked 6000 bytes lost by time (RACK.rtt=0.004)
 
 %# the late ACK: below SND.UNA (4001), with the first report of 5001:10001...
 %contains: stdout
-[1.008 B010] A.1000 < B.2000: A ack 1 win 65535   Option(s): NOP NOP SACK[5001,10001)[1001,4001)# introducing copy
+[1.008 B010] A.1000 < B.2000: A 501:501(0) ack 1 win 65535   Option(s): NOP NOP SACK[5001,10001)[1001,4001)# introducing copy
 
 %# ...sends new data at once, and none of the SACKed segments again
 %contains: stdout

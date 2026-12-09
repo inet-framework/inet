@@ -36,14 +36,14 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384 CE   Option(s): MaxSegSize# marking CE
+[0.001 A001] A.1000 > B.2000: S E W N 0:0(0) win 16384 CE   Option(s): MaxSegSize(1024)# marking CE
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S W N 500:500(0) ack 1 win 16384   Option(s): MaxSegSize
+[0.003 B001] A.1000 < B.2000: A S W N 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A W ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A W 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A E N 1:1001(1000) ack 501 win 16384 ECT(0) 
-[1.203 B002] A.1000 < B.2000: A E N ack 1001 win 16384 
+[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 AccECN-setup SYN-ACK packet received (ACE=6, IP ECN 0)... AccECN is enabled.

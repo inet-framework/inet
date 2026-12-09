@@ -43,7 +43,7 @@ Loss Recovery terminated.
 Begin Slow Start: resetting cwnd to 1024, ssthresh=5120
 
 %contains: stdout
-[4.427 B010] A.1000 < B.2000: A ack 16385 win 16384
+[4.427 B010] A.1000 < B.2000: A 501:501(0) ack 16385 win 16384
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

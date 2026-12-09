@@ -32,14 +32,14 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[1.016 B015] A.1000 < B.2000: A ack 12289 win 64511   Option(s): NOP NOP SACK[13313,15361)
+[1.016 B015] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511   Option(s): NOP NOP SACK[13313,15361)
 
 %contains: stdout
 [1.018 A026] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
 [1.018 A027] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 65535
 [1.018 A028] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 65535
 [1.018 A029] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 65535
-[1.019 B016] A.1000 < B.2000: A ack 12289 win 64511   Option(s): NOP NOP SACK[13313,16385)
+[1.019 B016] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511   Option(s): NOP NOP SACK[13313,16385)
 
 %contains: stdout
 [1.040] tcpdump finished, A:67 B:65 segments

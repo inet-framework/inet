@@ -51,11 +51,11 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/tcp-legacy.ini
 
 %contains: stdout
-[1.003 B004] A.1000 < B.2000: A ack 1002 win 5000
+[1.003 B004] A.1000 < B.2000: A 501:501(0) ack 1002 win 5000
 
 %# the close completes with no probe between
 %contains: stdout
-[3.003 A006] A.1000 > B.2000: A ack 502 win 5000
+[3.003 A006] A.1000 > B.2000: A 1002:1002(0) ack 502 win 5000
 
 %not-contains: stdout
 TLP: probing

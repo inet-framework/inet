@@ -37,7 +37,7 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[2.001 A004] A.1000 > B.2000: A R ack 501 win 0 ECT(0)   Option(s): NOP NOP TS(2000,1202)
+[2.001 A004] A.1000 > B.2000: A R 101:101(0) ack 501 win 0 ECT(0)   Option(s): NOP NOP TS(2000,1202)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

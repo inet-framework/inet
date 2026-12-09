@@ -55,7 +55,7 @@ include ../../lib/tcp-legacy.ini
 
 %# the first ACK after the timeout covers data that was sent once...
 %contains: stdout
-[4.003 B006] A.1000 < B.2000: A ack 2001 win 5000   Option(s): NOP NOP SACK[1,501)
+[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1,501)
 
 %# ...so F-RTO undoes the reduction of the timeout
 %contains: stdout

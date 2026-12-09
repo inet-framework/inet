@@ -56,10 +56,10 @@ include ../../lib/tcp-legacy.ini
 
 %# the first new ACK acknowledges only the retransmission...
 %contains: stdout
-[4.003 B002] A.1000 < B.2000: A ack 501 win 5000
+[4.003 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
 
 %contains: stdout
-[4.003 B003] A.1000 < B.2000: A ack 501 win 5000   Option(s): NOP NOP SACK[1001,1501)
+[4.003 B003] A.1000 < B.2000: A 501:501(0) ack 501 win 5000   Option(s): NOP NOP SACK[1001,1501)
 
 %contains: stdout
 F-RTO: the first new ACK after the timeout acknowledges no data that was sent once, the loss is real

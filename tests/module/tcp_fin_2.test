@@ -35,12 +35,12 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 cli_tcp: ESTABLISHED --> FIN_WAIT_1  (on CLOSE)
 srv_tcp: ESTABLISHED --> FIN_WAIT_1  (on CLOSE)
-[2.001 A003] A.1000 > B.2000: A F ack 501 win 16384
-[2.001 B002] A.1000 < B.2000: A F ack 1 win 16384
+[2.001 A003] A.1000 > B.2000: A F 1:1(0) ack 501 win 16384
+[2.001 B002] A.1000 < B.2000: A F 501:501(0) ack 1 win 16384
 srv_tcp: FIN_WAIT_1 --> CLOSING  (on RCV_FIN)
 cli_tcp: FIN_WAIT_1 --> CLOSING  (on RCV_FIN)
-[2.003 B003] A.1000 < B.2000: A ack 2 win 16384
-[2.003 A004] A.1000 > B.2000: A ack 502 win 16384
+[2.003 B003] A.1000 < B.2000: A 502:502(0) ack 2 win 16384
+[2.003 A004] A.1000 > B.2000: A 2:2(0) ack 502 win 16384
 cli_tcp: CLOSING --> TIME_WAIT  (on RCV_ACK)
 srv_tcp: CLOSING --> TIME_WAIT  (on RCV_ACK)
 cli_tcp: TIME_WAIT --> CLOSED  (on TIMEOUT_2MSL)

@@ -38,16 +38,16 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize# deleting
-[1.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize# deleting
-[2.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize# deleting
-[3.001 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize# deleting
-[5.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize# deleting
-[8.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[1.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[2.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[3.001 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[5.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[8.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[8.003 B001] A.1000 < B.2000: A S 2000500:2000500(0) ack 1 win 16384   Option(s): MaxSegSize
+[8.003 B001] A.1000 < B.2000: A S 2000500:2000500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[8.005 A007] A.1000 > B.2000: A ack 2000501 win 16384 
+[8.005 A007] A.1000 > B.2000: A 1:1(0) ack 2000501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

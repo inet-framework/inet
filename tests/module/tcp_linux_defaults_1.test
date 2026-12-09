@@ -60,11 +60,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# the SYN carries the options of Linux
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 65535   Option(s): MaxSegSize NOP WinScale SackPermitted TS(0,0)
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 65535   Option(s): MaxSegSize(1460) NOP WinScale(10) SackPermitted TS(0,0)
 %# the tenth data segment leaves before the first ACK arrives
 %contains: postrun-command(1).out
 [1.001 A012] A.1000 > B.2000: A 13033:14481(1448) ack 501 win 63   Option(s): NOP NOP TS(1000,2)
-[1.003 B002] A.1000 < B.2000: A ack 1449 win 64   Option(s): NOP NOP TS(1002,1000)
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1449 win 64   Option(s): NOP NOP TS(1002,1000)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
