@@ -159,14 +159,27 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   6298 and the items of RFC 8257); the RFC 6298 catalog covers the former. The packets also hold
   each ini file that a test includes. Scripts: `tools/inventory.py`, `build_packets.py`,
   `expand_packet.py`.
-- [ ] **S4 Primer.** Opus writes the primer (about 10 KB): the semantics of the test libraries
+- [x] **S4 Primer.** Opus writes the primer (about 10 KB): the semantics of the test libraries
   (ProtocolTester steps, the TCPTester script and dump format, unit tests), the boundary of 4.2,
   the verdicts of 4.3, and the result file format.
-- [ ] **S5 Pilot.** One batch of about 25 tests (8 RFC, 8 parameter, 8 module, 1 unit) plus 5
+  Done: `tools/primer.md`, 24 KB: the rules (Opus) and a reference of the test libraries with
+  file:line (a Sonnet subagent wrote it; I checked the end-of-run rule and `assertNotPacket` in the
+  code). The library has no `expect`/`forbid`: the words are `once`, `never`, `meanwhile`,
+  `capture*`. Its traps: at the end of the run a pending `never` or guard passes; a tap rule that
+  never fires is silent; `assertNotPacket` passes when its expression throws; `%contains` is a
+  substring; a dump line shows that TCP sent a segment, not that the peer got it.
+- [x] **S5 Pilot.** One batch of about 25 tests (8 RFC, 8 parameter, 8 module, 1 unit) plus 5
   copies with seeded defects (a wrong expected value, a swapped order, an absent precondition, a
   too wide tolerance, a changed claim). The reviewer does not know which. A Sonnet agent reviews
   the batch; Opus reviews the same tests on its own. Measure: recall of the seeded defects,
   agreement with Opus, tokens for each test. **Report to the user and wait for the go.**
+  Done (record: `pilot/pilot-adjudication.md`): recall of the seeds Sonnet 5/5, Opus 4/5 (Opus
+  did not do the ack arithmetic of a dump line). 25 of 30 rows agree. Real findings: DcTcpGRfc8257
+  WRONG (RFC 8257 starts alpha at 1, the test needs alpha from 0), Rfc6298InitialTimeout WEAK +
+  OVERSPEC (3 s passes; a handshake sample + TLP fails), tcp_frto_1 SELF-REPORT + CONFLICT (RFC
+  5682 vs Linux), and 4 more. Wrong OK rows: Sonnet 1/19, Opus 2/21. Cost: Sonnet 6.5 k tokens and
+  Opus 7.8 k tokens for each test; 860 tests need about 5.6 M Sonnet tokens. Non-OK rate about
+  22 %. Seven rules from the misses went into section 5 of the primer.
 - [ ] **S6 Main pass.** 53 batches, in waves of at most 8 agents. After each wave, a script
   checks that each test has exactly one row (no truncation), and Opus reads one result file.
 - [ ] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
