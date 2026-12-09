@@ -56,4 +56,5 @@ All showcases:
    routing/index
    visualizer/canvas/index
    visualizer/osg/index
+   vdes/index
    wireless/index

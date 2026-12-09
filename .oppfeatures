@@ -119,6 +119,19 @@
         linkerFlags = ""
         />
     <feature
+        id = "VdesShowcases"
+        name = "VDES showcases"
+        description = "Simulation studies of AIS, ASM, and terrestrial and satellite VDE."
+        initiallyEnabled = "true"
+        requires = "VdesExamples"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.showcases.vdes"
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "VdesTests"
         name = "VDES protocol tests"
         description = "Focused maritime VDES protocol tests."

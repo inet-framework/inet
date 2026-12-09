@@ -96,6 +96,10 @@ operation. ``IntegratedVdes`` combines all four services and has a
 matched control with VDE application traffic disabled. ``VdesScalability``
 varies fleet size and includes a bounded stop/restart case.
 
+The :docs:`Maritime VDES showcases <showcases/vdes/index>` include
+measured comparisons for ASM offloading, terrestrial bulletin expiry,
+satellite visibility and shared-channel admission.
+
 The satellite model uses functional packet-level reception thresholds.
 Use its timing, resource and interference results within the modeled
 scenario. Maritime propagation, receiver error rates and partial-band
