@@ -53,7 +53,7 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
         if (source < 0 || static_cast<uint64_t>(source) > UINT32_MAX)
             throw cRuntimeError("VDE sourceId must fit the 32-bit wire identifier");
         const auto request = par("paging").boolValue() ? socket.page(destination, par("expiry")) :
-            par("allocated").boolValue() ? socket.sendSegment(destination, payload, par("expiry")) :
+            par("allocated").boolValue() ? socket.sendSegment(destination, payload, par("expiry"), source) :
             socket.sendShortData(destination, payload, mode, par("expiry"), source);
         EV_INFO << "Submitted VDE request " << request << " to " << destination << ", " << payload.size() << " bytes" << endl;
     }

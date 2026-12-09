@@ -63,6 +63,7 @@ void VdeSatMac::handleApplication(VdeServiceRequest *message)
         return;
     }
     if (operation == VDE_CLOSE) {
+        interruptData(true, socket);
         if (shortActive)
             finishShortRequest(VDE_INTERRUPTED);
         for (const auto& request : shortQueue)
@@ -71,6 +72,10 @@ void VdeSatMac::handleApplication(VdeServiceRequest *message)
         socketId = -1;
         indicate(VDE_CLOSE, VDE_SUCCESS, socket);
         serviceChanged();
+        return;
+    }
+    if (operation == VDE_SEND && message->getMode() == VDE_ALLOCATED_SEGMENT) {
+        submitSegment(*message, socket);
         return;
     }
     const auto destination = message->getDestinationId();
@@ -155,6 +160,7 @@ void VdeSatMac::resetService()
     const auto interrupted = shortQueue.size() + (shortActive ? 1 : 0);
     if (interrupted)
         emit(registerSignal("serviceInterrupted"), static_cast<intval_t>(interrupted));
+    interruptData(false);
     shortQueue.clear();
     shortActive.reset();
     response.reset();
@@ -180,6 +186,7 @@ void VdeSatMac::runService()
             racQueue.clear();
             ascQueue.clear();
             response.reset();
+            interruptData(true);
             if (shortActive && !completion)
                 completion = VDE_INTERRUPTED;
         }
@@ -208,7 +215,10 @@ void VdeSatMac::runService()
         while (!shortActive && !shortQueue.empty())
             startShortRequest();
 
-    auto wake = board ? (satellite ? processAsc() : processRac()) : SimTime::getMaxTime();
+    auto wake = processData();
+    if (board)
+        wake = std::min(wake, satellite ? processAsc() : processRac());
+    wake = std::min(wake, dataWake());
     if (shortActive && !completion)
         wake = std::min(wake, shortActive->expiry);
     if (!shortActive && !shortQueue.empty())
@@ -422,9 +432,12 @@ simtime_t VdeSatMac::processRac()
         const auto quotaTime = racQuotaTime();
         if (job.expiry <= now || !racAllowed(type) || quotaTime >= job.expiry || job.attempts >= maximumRacAttempts) {
             const auto application = job.application;
+            const auto segment = job.segment;
             racQueue.pop_front();
             if (application)
                 finishShortRequest(VDE_NO_ACCESS);
+            if (segment)
+                finishPendingUplink(VDE_NO_ACCESS);
             continue;
         }
         const auto& map = getSlotMap();
@@ -465,10 +478,14 @@ simtime_t VdeSatMac::processRac()
             continue;
         }
         const auto application = job.application;
+        const auto segment = job.segment;
+        const auto message = job.message;
         racHistory.push_back(now);
         racQueue.pop_front();
         if (application)
             afterShortTransmission(type, map.subframeAt(slot));
+        if (segment)
+            dataControlSent(*message, map.subframeAt(slot));
     }
     return none;
 }
@@ -536,9 +553,12 @@ simtime_t VdeSatMac::processAsc()
             return now;
         }
         if (transmitFrame(selected->message, 32, "VDE-SAT ASC")) {
+            const auto message = selected->message;
             ascQueue.erase(selected);
             if (application)
                 afterShortTransmission(type, subframe);
+            else
+                dataControlSent(*message, subframe);
         }
     }
     return ascQueue.empty() && std::none_of(configuredControls.begin(), configuredControls.end(), controlEligible) ?

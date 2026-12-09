@@ -160,4 +160,14 @@ std::vector<int64_t> VdeSatSlotMap::racStarts(int64_t first, int intervals) cons
     return starts;
 }
 
+std::optional<VdeSatOpportunity> VdeSatSlotMap::dataChannel(int64_t subframe, int logicalChannel) const
+{
+    const auto offset = (subframe % subframes + subframes) % subframes;
+    const auto minute = (subframe - offset) / subframes;
+    for (const auto& candidate : opportunities)
+        if (candidate.function == Function::DC && candidate.subframe == offset && candidate.logicalChannel == logicalChannel)
+            return at(minute * slotsPerMinute + candidate.first);
+    return std::nullopt;
+}
+
 } // namespace inet::vdes::sat

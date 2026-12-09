@@ -10,6 +10,7 @@
 #include "inet/common/lifecycle/OperationalBase.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/vdes/sat/VdeSatBulletin.h"
+#include "inet/linklayer/vdes/sat/VdeSatDataSession.h"
 #include "inet/linklayer/vdes/ter/VdeServiceRequest_m.h"
 
 namespace inet::vdes {
@@ -78,6 +79,7 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
         unsigned attempts = 0;
         int64_t retryAt = 0;
         std::optional<int64_t> selected;
+        bool segment = false;
     };
 
     struct AscJob
@@ -131,6 +133,11 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
     std::deque<AscJob> ascQueue;
     std::vector<ConfiguredControl> configuredControls;
     std::deque<simtime_t> racHistory;
+    std::optional<VdeSatPendingUplink> pendingUplink;
+    std::map<VdeSatDataSession::Key, VdeSatDataSession> dataSessions;
+    std::map<VdeSatDataSession::Key, simtime_t> heldSessionIds;
+    uint16_t nextSegmentSequence = 0;
+    uint8_t nextSessionId = 0;
 
     void start();
     void stop();
@@ -165,6 +172,31 @@ class INET_API VdeSatMac : public OperationalBase, public cListener
     int64_t firstSlotAtOrAfter(simtime_t time) const;
     std::optional<VdeSatOpportunity> nextAsc(int64_t first) const;
     simtime_t deadline(VdeSatSlotFunction function, int64_t subframe) const;
+    void submitSegment(const ter::VdeServiceRequest& message, int socket);
+    void interruptData(bool notify, int socket = -1);
+    void queueUplinkRequest();
+    void finishPendingUplink(ter::VdeServiceResult result);
+    void finishData(VdeSatDataSession& session, ter::VdeServiceResult result);
+    bool handleDataControl(const Ptr<const VdeSatMessage>& message, const VdeSatOpportunity& opportunity, int64_t slot);
+    void handleDataBurst(const Packet& packet, const VdeSatOpportunity& opportunity, int64_t slot);
+    void dataControlSent(const VdeSatMessage& message, int64_t subframe);
+    simtime_t processData();
+    simtime_t dataWake() const;
+    std::optional<uint8_t> allocateSessionId(uint32_t ship, bool downlink);
+    bool hasAssociation(uint32_t ship) const;
+    bool queueAllocation(VdeSatDataSession& session, int64_t subframe);
+    void queueDataPage(VdeSatDataSession& session, int64_t first);
+    void installDataRow(VdeSatDataSession& session, const VdeSatOpportunity& opportunity, uint8_t mode, bool advertised);
+    void queueUplinkAck(VdeSatDataSession& session, int64_t subframe);
+    void applyUplinkAck(VdeSatDataSession& session, const VdeSatUplinkAck& ack, int64_t subframe);
+    void applyDownlinkAck(VdeSatDataSession& session, const VdeSatDownlinkAck& ack, int64_t subframe);
+    void transmitDataPosition(VdeSatDataSession& session, VdeSatDataSession::Row& row, int64_t subframe);
+    void receiveFragment(VdeSatDataSession& session, VdeSatDataSession::Row& row, size_t position, const VdeSatFragment& fragment);
+    void deliverSegment(VdeSatDataSession& session);
+    bool isDataChannelFree(uint32_t ship, int64_t subframe, int channel, bool downlink) const;
+    int64_t downlinkAckSlot(const VdeSatDataSession::Row& row) const;
+    simtime_t downstreamDeadline(const VdeSatDataSession::Row& row) const;
+    simtime_t retirementDeadline(const VdeSatDataSession& session) const;
 
   protected:
     using cListener::finish;

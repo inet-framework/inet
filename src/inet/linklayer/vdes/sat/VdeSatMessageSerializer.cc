@@ -15,6 +15,11 @@ Register_Serializer(VdeSatPage, VdeSatMessageSerializer);
 Register_Serializer(VdeSatPageResponse, VdeSatMessageSerializer);
 Register_Serializer(VdeSatShortDownlink, VdeSatMessageSerializer);
 Register_Serializer(VdeSatShortAck, VdeSatMessageSerializer);
+Register_Serializer(VdeSatResourceRequest, VdeSatMessageSerializer);
+Register_Serializer(VdeSatAllocation, VdeSatMessageSerializer);
+Register_Serializer(VdeSatUplinkAck, VdeSatMessageSerializer);
+Register_Serializer(VdeSatDownlinkAck, VdeSatMessageSerializer);
+Register_Serializer(VdeSatFragment, VdeSatMessageSerializer);
 
 namespace {
 
@@ -140,6 +145,70 @@ void VdeSatMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
             stream.writeUint32Be(ack->getShips(i));
             stream.writeByte(ack->getNack(i));
         }
+    }
+    else if (const auto request = dynamicPtrCast<const VdeSatResourceRequest>(chunk)) {
+        if (request->getMessageType() != 20 || request->getShipId() == 0 || request->getPriority() > 15 ||
+            request->getSizeBin() > 15 || request->getChunkLength() != B(10))
+            throw cRuntimeError("Invalid VDE-SAT resource request");
+        stream.writeByte(20);
+        stream.writeUint32Be(request->getShipId());
+        stream.writeByte(request->getSatelliteId());
+        stream.writeByte((request->getPriority() << 4) | request->getSizeBin());
+        stream.writeByte(request->getCapabilities());
+        stream.writeByte(request->getDownlinkCqi());
+        stream.writeByte(0);
+    }
+    else if (const auto allocation = dynamicPtrCast<const VdeSatAllocation>(chunk)) {
+        if (allocation->getMessageType() != 12 || allocation->getChunkLength() != B(35))
+            throw cRuntimeError("Invalid VDE-SAT resource allocation");
+        stream.writeByte(12);
+        stream.writeUint16Be(32);
+        for (size_t i = 0; i < allocation->getShipsArraySize(); i++) {
+            stream.writeUint32Be(allocation->getShips(i));
+            stream.writeByte(allocation->getChannels(i));
+            stream.writeByte(allocation->getLinkIds(i));
+            stream.writeByte(allocation->getSessions(i));
+            stream.writeByte(allocation->getUplinkCqi(i));
+        }
+    }
+    else if (const auto ack = dynamicPtrCast<const VdeSatUplinkAck>(chunk)) {
+        if (ack->getMessageType() != 13 || ack->getShipId() == 0 || ack->getSessionId() == 0 || ack->getChunkLength() != B(35))
+            throw cRuntimeError("Invalid VDE-SAT uplink acknowledgment");
+        stream.writeByte(13);
+        stream.writeByte(ack->getSatelliteId());
+        stream.writeUint32Be(ack->getShipId());
+        stream.writeByte(ack->getSessionId());
+        stream.writeByte(ack->getRenewal());
+        stream.writeByte(ack->getUplinkCqi());
+        stream.writeByte(ack->getLinkControl());
+        for (size_t i = 0; i < ack->getLossArraySize(); i++)
+            stream.writeByte(ack->getLoss(i));
+    }
+    else if (const auto ack = dynamicPtrCast<const VdeSatDownlinkAck>(chunk)) {
+        if (ack->getMessageType() != 29 || ack->getShipId() == 0 || ack->getChunkLength() != B(10))
+            throw cRuntimeError("Invalid VDE-SAT downlink acknowledgment");
+        stream.writeByte(29);
+        stream.writeByte(ack->getSatelliteId());
+        stream.writeUint32Be(ack->getShipId());
+        stream.writeByte(ack->getDownlinkCqi());
+        for (size_t i = 0; i < ack->getLossArraySize(); i++)
+            stream.writeByte(ack->getLoss(i));
+    }
+    else if (const auto fragment = dynamicPtrCast<const VdeSatFragment>(chunk)) {
+        const auto size = fragment->getPayloadArraySize();
+        const auto type = fragment->getMessageType();
+        if (type < 30 || type > 32 || (type != 30 && fragment->getIndex() == 0) || fragment->getSessionId() == 0 ||
+            fragment->getSourceId() == 0 || size == 0 || size > UINT16_MAX - 12 || fragment->getChunkLength() != B(15 + size))
+            throw cRuntimeError("Invalid VDE-SAT data fragment");
+        stream.writeByte(type);
+        stream.writeUint16Be(12 + size);
+        stream.writeUint32Be(fragment->getSourceId());
+        stream.writeByte(fragment->getSatelliteId());
+        stream.writeByte(fragment->getSessionId());
+        stream.writeUint32Be(fragment->getDestinationId());
+        stream.writeUint16Be(fragment->getIndex());
+        for (size_t i = 0; i < size; i++)
+            stream.writeByte(fragment->getPayload(i));
     }
     else
         throw cRuntimeError("Unsupported VDE-SAT message");
@@ -299,6 +368,97 @@ const Ptr<Chunk> VdeSatMessageSerializer::deserializeFields(MemoryInputStream& s
                 ack->markIncorrect();
         }
         return ack;
+    }
+    if (typeInfo == typeid(VdeSatResourceRequest)) {
+        auto request = makeShared<VdeSatResourceRequest>();
+        if (stream.getRemainingLength() < B(10) || stream.readByte() != 20) {
+            request->markIncorrect();
+            return request;
+        }
+        request->setShipId(stream.readUint32Be());
+        request->setSatelliteId(stream.readByte());
+        const auto size = stream.readByte();
+        request->setPriority(size >> 4);
+        request->setSizeBin(size & 15);
+        request->setCapabilities(stream.readByte());
+        request->setDownlinkCqi(stream.readByte());
+        if (stream.readByte() != 0 || request->getShipId() == 0)
+            request->markIncorrect();
+        return request;
+    }
+    if (typeInfo == typeid(VdeSatAllocation)) {
+        auto allocation = makeShared<VdeSatAllocation>();
+        if (stream.getRemainingLength() != B(35) || stream.readByte() != 12 || stream.readUint16Be() != 32) {
+            allocation->markIncorrect();
+            return allocation;
+        }
+        for (size_t i = 0; i < allocation->getShipsArraySize(); i++) {
+            allocation->setShips(i, stream.readUint32Be());
+            allocation->setChannels(i, stream.readByte());
+            allocation->setLinkIds(i, stream.readByte());
+            allocation->setSessions(i, stream.readByte());
+            allocation->setUplinkCqi(i, stream.readByte());
+        }
+        return allocation;
+    }
+    if (typeInfo == typeid(VdeSatUplinkAck)) {
+        auto ack = makeShared<VdeSatUplinkAck>();
+        if (stream.getRemainingLength() != B(35) || stream.readByte() != 13) {
+            ack->markIncorrect();
+            return ack;
+        }
+        ack->setSatelliteId(stream.readByte());
+        ack->setShipId(stream.readUint32Be());
+        ack->setSessionId(stream.readByte());
+        ack->setRenewal(stream.readByte());
+        ack->setUplinkCqi(stream.readByte());
+        ack->setLinkControl(stream.readByte());
+        for (size_t i = 0; i < ack->getLossArraySize(); i++)
+            ack->setLoss(i, stream.readByte());
+        if (ack->getShipId() == 0 || ack->getSessionId() == 0)
+            ack->markIncorrect();
+        return ack;
+    }
+    if (typeInfo == typeid(VdeSatDownlinkAck)) {
+        auto ack = makeShared<VdeSatDownlinkAck>();
+        if (stream.getRemainingLength() < B(10) || stream.readByte() != 29) {
+            ack->markIncorrect();
+            return ack;
+        }
+        ack->setSatelliteId(stream.readByte());
+        ack->setShipId(stream.readUint32Be());
+        ack->setDownlinkCqi(stream.readByte());
+        for (size_t i = 0; i < ack->getLossArraySize(); i++)
+            ack->setLoss(i, stream.readByte());
+        if (ack->getShipId() == 0)
+            ack->markIncorrect();
+        return ack;
+    }
+    if (typeInfo == typeid(VdeSatFragment)) {
+        auto fragment = makeShared<VdeSatFragment>();
+        if (stream.getRemainingLength() < B(15)) {
+            fragment->markIncorrect();
+            return fragment;
+        }
+        const auto type = stream.readByte();
+        const auto length = stream.readUint16Be();
+        if (type < 30 || type > 32 || length <= 12 || B(length) > stream.getRemainingLength()) {
+            fragment->markIncorrect();
+            return fragment;
+        }
+        fragment->setMessageType(type);
+        fragment->setSourceId(stream.readUint32Be());
+        fragment->setSatelliteId(stream.readByte());
+        fragment->setSessionId(stream.readByte());
+        fragment->setDestinationId(stream.readUint32Be());
+        fragment->setIndex(stream.readUint16Be());
+        fragment->setChunkLength(B(length + 3));
+        fragment->setPayloadArraySize(length - 12);
+        for (size_t i = 0; i < fragment->getPayloadArraySize(); i++)
+            fragment->setPayload(i, stream.readByte());
+        if (fragment->getSessionId() == 0 || fragment->getSourceId() == 0 || (type != 30 && fragment->getIndex() == 0))
+            fragment->markIncorrect();
+        return fragment;
     }
     throw cRuntimeError("Unsupported VDE-SAT message");
 }

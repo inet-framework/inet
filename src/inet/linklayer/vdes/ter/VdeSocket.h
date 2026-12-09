@@ -52,7 +52,7 @@ class INET_API VdeSocket : public SocketBase
         VdeDeliveryMode mode = VDE_SHORT_UNACKNOWLEDGED, simtime_t expiry = SIMTIME_ZERO, uint32_t source = 0);
     uint64_t page(uint32_t ship, simtime_t expiry = SIMTIME_ZERO);
     uint64_t requestUplink(uint32_t controller, simtime_t expiry = SIMTIME_ZERO);
-    uint64_t sendSegment(uint32_t controller, const std::vector<uint8_t>& payload, simtime_t expiry = SIMTIME_ZERO);
+    uint64_t sendSegment(uint32_t destination, const std::vector<uint8_t>& payload, simtime_t expiry = SIMTIME_ZERO, uint32_t source = 0);
     virtual bool isOpen() const override { return state == BOUND; }
     virtual void send(Packet *packet) override;
     virtual void close() override;

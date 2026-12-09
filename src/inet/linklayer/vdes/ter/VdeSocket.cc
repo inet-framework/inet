@@ -64,9 +64,9 @@ uint64_t VdeSocket::page(uint32_t ship, simtime_t expiry)
     return sendData(ship, {}, VDE_SATELLITE_PAGE, expiry);
 }
 
-uint64_t VdeSocket::sendSegment(uint32_t controller, const std::vector<uint8_t>& payload, simtime_t expiry)
+uint64_t VdeSocket::sendSegment(uint32_t destination, const std::vector<uint8_t>& payload, simtime_t expiry, uint32_t source)
 {
-    return sendData(controller, payload, VDE_ALLOCATED_SEGMENT, expiry);
+    return sendData(destination, payload, VDE_ALLOCATED_SEGMENT, expiry, source);
 }
 
 void VdeSocket::close()

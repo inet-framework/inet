@@ -22,6 +22,7 @@ network VdeSatBulletinFixture
     parameters:
         bool scripted = default(false);
         bool terrestrial = default(false);
+        int extraVessels = default(0);
         double altitude @unit(m) = default(600000m);
     submodules:
         geographicCoordinateSystem: Wgs84EcefGeographicCoordinateSystem;
@@ -42,6 +43,17 @@ network VdeSatBulletinFixture
             terApp.typename = "VdeTrafficApp";
             mobility.initialX = 6378137m;
             mobility.initialY = 0m;
+            mobility.initialZ = 0m;
+        }
+        extra[extraVessels]: VdesVessel {
+            mmsi = 244001002 + index;
+            utcEpochSeconds = 946684800;
+            enableSat = true;
+            hasSatApp = true;
+            satApp.typename = "VdeSatSocketProbe";
+            aisProfile = "scripted";
+            mobility.initialX = 6378137m;
+            mobility.initialY = 10m * (index + 1);
             mobility.initialZ = 0m;
         }
         uplink: VdeSatRadioPort {

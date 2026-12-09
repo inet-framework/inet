@@ -1,0 +1,28 @@
+%description:
+Verify assigned satellite access and ARQ using actual RF.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite segment fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 326s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "rollover"
+*.vessel.hasSatApp = true
+*.vessel.satApp.typename = "VdeSatSocketProbe"
+*.satellite.hasSatApp = true
+*.satellite.satApp.typename = "VdeSatSocketProbe"
+*.satellite.satMac.maximumUplinkKilobytes = 20
+*.satellite.satMac.accessControls = xml("<controls><control version='1' due='62' accessClass='0' selectionInterval='0' racLimit='3' fragmentRetries='15'/></controls>")
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite segment passed

@@ -12,6 +12,7 @@
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/sat/VdeSatFrameCodec.h"
 #include "inet/linklayer/vdes/sat/VdeSatMac.h"
+#include "inet/linklayer/vdes/ter/VdeTerDataFragment_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeSocket.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarTransmissionAnalogModel.h"
@@ -94,10 +95,18 @@ class VdeSatSocketProbe : public ApplicationBase, public VdeSocket::Callback
             bytes.push_back(data.getPayload(i));
         delivered.emplace_back(data.getSourceId(), data.getDestinationId(), std::move(bytes));
     }
+    virtual void segmentReceived(const VdeTerSegmentData& data) override
+    {
+        std::vector<uint8_t> bytes;
+        for (size_t i = 0; i < data.getPayloadArraySize(); i++)
+            bytes.push_back(data.getPayload(i));
+        segments.emplace_back(data.getSourceId(), data.getDestinationId(), std::move(bytes));
+    }
 
   public:
     std::vector<std::tuple<uint64_t, VdeServiceResult, simtime_t>> results;
     std::vector<std::tuple<uint32_t, uint32_t, std::vector<uint8_t>>> delivered;
+    std::vector<std::tuple<uint32_t, uint32_t, std::vector<uint8_t>>> segments;
 
     void submit(uint32_t destination, int bytes, bool acknowledge = false)
     {
@@ -111,6 +120,15 @@ class VdeSatSocketProbe : public ApplicationBase, public VdeSocket::Callback
         Enter_Method_Silent();
         socket.page(ship);
     }
+
+    void submitSegment(uint32_t destination, unsigned bytes)
+    {
+        Enter_Method_Silent();
+        std::vector<uint8_t> payload(bytes);
+        for (size_t i = 0; i < payload.size(); i++)
+            payload[i] = i % 251;
+        socket.sendSegment(destination, payload);
+    }
 };
 
 Define_Module(VdeSatSocketProbe);
@@ -121,6 +139,7 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
     struct Transmission {
         simtime_t start;
         int type;
+        Ptr<const VdeSatMessage> message;
     };
     VdeSatMac *vessel = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
@@ -136,6 +155,7 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
     std::string scenario;
     int variant = 0;
     int intercepted = 0;
+    int lostControls = 0;
     static constexpr uint32_t shipId = 244001001;
 
     void operateVessel(LifecycleOperation *operation)
@@ -166,10 +186,11 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         packet->addTag<PacketProtocolTag>()->setProtocol(&vdeSatProtocol);
         packet->addTag<VdesModeReq>()->setLinkId(mode);
         const auto band = packet->addTag<SignalBandReq>();
-        band->setCenterFrequency(Hz(mode == 20 ? 157312500 : 161912500));
+        const auto uplink = mode == 20 || mode == 21;
+        band->setCenterFrequency(Hz(uplink ? 157312500 : 161912500));
         band->setBandwidth(Hz(50000));
         packet->addTag<SignalPowerReq>()->setPower(W(12.5));
-        send(packet, path ? path : mode == 20 ? "uplink" : "downlink");
+        send(packet, path ? path : uplink ? "uplink" : "downlink");
     }
 
     void expectSettings(int version, int accessClass, int interval = 13, int quota = 4) const
@@ -295,13 +316,146 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
                 EV_INFO << "Satellite access passed\n";
             });
         }
+        else if (scenario == "segmentUplink" || scenario == "segmentDownlink" || scenario == "segmentBroadcast" ||
+            scenario == "allocation" || scenario == "retry" || scenario == "rollover") {
+            const auto up = scenario != "segmentDownlink" && scenario != "segmentBroadcast";
+            const auto broadcast = scenario == "segmentBroadcast";
+            const auto rollover = scenario == "rollover";
+            const auto allocation = scenario == "allocation";
+            const auto retry = scenario == "retry";
+            const int size = rollover ? 15000 : variant == 1 ? 3000 : up ? 170 : 1900;
+            auto sender = up ? shipApp : satApp;
+            auto recipient = up ? satApp : shipApp;
+            const auto destination = up ? 0x10203040u : broadcast ? 0u : shipId;
+            at(SimTime(64), [=] { sender->submitSegment(destination, size); });
+            if (allocation)
+                at(SimTime(150), [=] { sender->submitSegment(destination, size); });
+            at(SimTime(rollover ? 325 : 235), [=] {
+                expectResults(*sender, allocation ? std::vector<VdeServiceResult>{VDE_NO_ALLOCATION, VDE_SUCCESS} :
+                    std::vector<VdeServiceResult>{retry ? VDE_NO_ACK : VDE_SUCCESS});
+                if (retry || (broadcast && variant >= 2)) {
+                    requireBulletin(recipient->segments.empty(), "Satellite receiver delivered an incomplete segment");
+                    EV_INFO << "Satellite segment passed\n";
+                    return;
+                }
+                requireBulletin(recipient->segments.size() == 1, "Satellite segment was not delivered exactly once");
+                const auto& [source, target, bytes] = recipient->segments.front();
+                requireBulletin(source == (up ? shipId : 1) && target == destination && bytes.size() == static_cast<size_t>(size),
+                    "Satellite segment endpoints or length differed");
+                for (int i = 0; i < size; i++)
+                    requireBulletin(bytes[i] == i % 251, "Satellite segment payload differed");
+                requireBulletin(count(uplinks, 20) == (allocation ? 5 : up ? 1 : 0) &&
+                    count(downlinks, 12) >= 1 && count(up ? uplinks : downlinks, 30) == (variant >= 2 ? 2 : 1) &&
+                    count(up ? uplinks : downlinks, 32) >= 1 &&
+                    count(uplinks, 29) == (up || broadcast ? 0 : count(downlinks, 12) - (variant == 2 ? 1 : 0)),
+                    "Satellite allocated service used the wrong signaling or fragment RF");
+                if (rollover) {
+                    const auto request = std::find_if(uplinks.begin(), uplinks.end(), [](const auto& tx) { return tx.type == 20; });
+                    const auto ack = std::find_if(downlinks.begin(), downlinks.end(), [](const auto& tx) { return tx.type == 13; });
+                    requireBulletin(staticPtrCast<const VdeSatResourceRequest>(request->message)->getSizeBin() == 12 &&
+                        staticPtrCast<const VdeSatUplinkAck>(ack->message)->getRenewal() == 7,
+                        "The 16 kB uplink estimate did not renew exactly seven subframes");
+                    std::vector<unsigned> positions;
+                    for (const auto& tx : uplinks)
+                        if (const auto frag = dynamicPtrCast<const VdeSatFragment>(tx.message))
+                            positions.push_back(frag->getMessageType() == 30 ? 0 : frag->getIndex());
+                    requireBulletin(positions.size() == 216 && positions[205] == 205 && positions[206] == 30 && positions.back() == 39,
+                        "The uplink did not retry the oldest ten positions after 200 allocated bursts");
+                }
+                EV_INFO << "Satellite segment passed\n";
+            });
+        }
+        else if (scenario == "transition" || scenario == "visibility") {
+            const auto transition = scenario == "transition";
+            at(SimTime(64), [this, transition] { shipApp->submitSegment(7, transition ? 15000 : 3000); });
+            at(SimTime(184), [this] { shipApp->submitSegment(7, 300); });
+            at(SimTime(265), [this, transition] {
+                expectResults(*shipApp, {transition ? VDE_INTERRUPTED : VDE_NO_ACK, VDE_SUCCESS});
+                requireBulletin(satApp->segments.size() == 1 && std::get<2>(satApp->segments.front()).size() == 300 &&
+                    count(uplinks, 20) == 2, "Satellite segment did not reacquire its association after interruption");
+                if (transition)
+                    for (const auto& tx : uplinks)
+                        requireBulletin(tx.type < 30 || tx.start < SimTime(125) || tx.start >= SimTime(184), "An old grant survived bulletin activation");
+                EV_INFO << "Satellite segment passed\n";
+            });
+        }
+        else if (scenario == "allocationClass") {
+            at(SimTime(64), [this] {
+                shipApp->submit(7, 1);
+                shipApp->submitSegment(7, 170);
+            });
+            at(SimTime(135), [this] {
+                expectResults(*shipApp, {VDE_NO_ACCESS, VDE_SUCCESS});
+                requireBulletin(count(uplinks, 20) == (variant == 1) && count(uplinks, 23) == (variant == 2),
+                    "Access class did not distinguish resource requests from short data");
+                EV_INFO << "Satellite segment passed\n";
+            });
+        }
+        else if (scenario == "ascContention") {
+            const VdesSlotClock clock;
+            std::vector<VdeSatSocketProbe *> peers;
+            for (int i = 0; i < 6; i++) {
+                const auto peer = check_and_cast<VdeSatSocketProbe *>(network->getSubmodule("extra", i)->getSubmodule("satApp"));
+                peers.push_back(peer);
+                at(clock.atSlot(2880 + 5 * i) - SimTime(1, SIMTIME_MS), [peer] { peer->submitSegment(7, 10); });
+            }
+            at(clock.atSlot(2910) - SimTime(1, SIMTIME_MS), [this] { shipApp->submit(7, 1, true); });
+            at(SimTime(84.2), [this] {
+                std::vector<Transmission> window;
+                std::copy_if(downlinks.begin(), downlinks.end(), std::back_inserter(window), [](const auto& tx) {
+                    return SimTime(81598, SIMTIME_MS) <= tx.start && tx.start < SimTime(84);
+                });
+                requireBulletin(window.size() == 6 && window.front().type == 34, "Due short acknowledgment did not precede the new allocations");
+                for (int i = 1; i < 6; i++) {
+                    const auto grant = dynamicPtrCast<const VdeSatAllocation>(window[i].message);
+                    requireBulletin(grant && grant->getChannels(0) == 8 - i && grant->getChannels(1) == 255,
+                        "ASC contention produced an overlapping or compound allocation");
+                }
+            });
+            at(SimTime(155), [this, peers] {
+                requireBulletin(count(uplinks, 20) == 7 && satApp->segments.size() == 6, "The sixth vessel did not retry after its grant expired");
+                for (const auto app : peers)
+                    expectResults(*app, {VDE_SUCCESS});
+                EV_INFO << "Satellite segment passed\n";
+            });
+        }
     }
 
     void intercept(const ITransmission& tx, const Ptr<const VdeSatMessage>& message, bool ship)
     {
+        const auto type = message->getMessageType();
+        if (scenario == "rollover") {
+            if (type == 13 && intercepted++ == 0) {
+                const VdesSlotClock clock(946684800);
+                const auto& map = vessel->getSlotMap();
+                const auto frame = map.subframeAt(clock.slotAt(simTime() + VdeSatMac::downlinkLead()));
+                for (int i = 1; i < 7; i++) {
+                    const auto asc = map.inSubframe(VdeSatSlotFunction::ASC, frame + i);
+                    for (int j = 0; j < 6; j++)
+                        at(clock.atSlot(asc->first + 15 * j) - SimTime(5, SIMTIME_MS), [this] { transmitShort(); });
+                }
+            }
+            return;
+        }
+        const auto allocatedCase = scenario == "segmentUplink" || scenario == "segmentDownlink" ||
+            scenario == "segmentBroadcast" || scenario == "allocation" || scenario == "retry";
+        if (allocatedCase) {
+            const auto lostType = scenario == "allocation" ? 12 : scenario == "retry" ? 30 :
+                scenario == "segmentBroadcast" && variant == 2 ? 32 :
+                scenario == "segmentDownlink" && variant == 2 ? 12 :
+                (scenario == "segmentUplink" && variant == 2) || (scenario == "segmentDownlink" && variant == 3) ? 30 : -1;
+            const auto budget = scenario == "allocation" ? 4 : 1;
+            if (type == lostType && lostControls < budget) {
+                lostControls++;
+                const auto mode = type == 12 ? 32 : ship ? 21 : 25;
+                at(simTime() + SimTime::fromRaw(1), [this, message, mode, ship] {
+                    transmit(message, mode, ship ? "uplink" : "interfering");
+                });
+            }
+            return;
+        }
         if (variant == 0)
             return;
-        const auto type = message->getMessageType();
         if (scenario == "quota" && type == 23 && count(uplinks, 23) == 3) {
             const auto time = variant == 2 ? tx.getStartTime() + SimTime(1, SIMTIME_MS) : tx.getEndTime() + SimTime(1, SIMTIME_MS);
             at(time, [this] { operateVessel(variant == 2 ? static_cast<LifecycleOperation *>(new ModuleCrashOperation()) :
@@ -435,10 +589,12 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         const auto band = check_and_cast<const ScalarTransmissionAnalogModel *>(tx->getAnalogModel());
         requireBulletin(band->getBandwidth() == Hz(50000), "Satellite pair A occupied the wrong bandwidth");
         const auto scripted = std::string(packet->getName()) == "Scripted satellite fixture burst";
-        if (const auto downlink = decodeVdeSatFrame(32, *packet)) {
+        const auto downlinkMode = packet->getDataLength() == B(597) ? 25 : 32;
+        const auto uplinkMode = packet->getDataLength() == B(92) ? 21 : 20;
+        if (const auto downlink = decodeVdeSatFrame(downlinkMode, *packet)) {
             requireBulletin(band->getCenterFrequency() == Hz(161912500), "Satellite bulletin used the wrong signaling band");
             if (!scripted || !satApp) {
-                downlinks.push_back({tx->getStartTime(), downlink->getMessageType()});
+                downlinks.push_back({tx->getStartTime(), downlink->getMessageType(), downlink});
                 if (satApp)
                     intercept(*tx, downlink, false);
             }
@@ -446,9 +602,9 @@ class VdeSatBulletinProbe : public cSimpleModule, public cListener, public Lifec
         else {
             requireBulletin(band->getCenterFrequency() == Hz(157312500), "Satellite uplink used the wrong signaling band");
             if (!scripted && shipApp) {
-                const auto decoded = decodeVdeSatFrame(20, *packet);
+                const auto decoded = decodeVdeSatFrame(uplinkMode, *packet);
                 requireBulletin(decoded != nullptr, "Invalid VDE-SAT mode-20 frame was transmitted");
-                uplinks.push_back({tx->getStartTime(), decoded->getMessageType()});
+                uplinks.push_back({tx->getStartTime(), decoded->getMessageType(), decoded});
                 intercept(*tx, decoded, true);
             }
             if (par("scenario").stdstringValue() == "guard") {

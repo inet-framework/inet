@@ -32,6 +32,7 @@ enum VdeServiceResult
     VDE_NO_ACCESS = 7;
     VDE_NO_ACK = 8;
     VDE_NO_ALLOCATION = 9;
+    VDE_UNSUPPORTED = 10;
 }
 
 class VdeServiceRequest extends Request

@@ -104,3 +104,60 @@ class VdeSatShortDelivery extends FieldsChunk
     uint8_t satelliteId;
     uint8_t payload[];
 }
+
+class VdeSatResourceRequest extends VdeSatMessage
+{
+    messageType = 20;
+    chunkLength = B(10);
+    uint32_t shipId;
+    uint8_t satelliteId;
+    uint8_t priority;
+    uint8_t sizeBin;
+    uint8_t capabilities = 0x20;
+    uint8_t downlinkCqi;
+}
+
+class VdeSatAllocation extends VdeSatMessage
+{
+    messageType = 12;
+    chunkLength = B(35);
+    uint32_t ships[4];
+    uint8_t channels[4];
+    uint8_t linkIds[4];
+    uint8_t sessions[4];
+    uint8_t uplinkCqi[4];
+}
+
+class VdeSatUplinkAck extends VdeSatMessage
+{
+    messageType = 13;
+    chunkLength = B(35);
+    uint8_t satelliteId;
+    uint32_t shipId;
+    uint8_t sessionId;
+    uint8_t renewal;
+    uint8_t uplinkCqi;
+    uint8_t linkControl;
+    uint8_t loss[25];
+}
+
+class VdeSatDownlinkAck extends VdeSatMessage
+{
+    messageType = 29;
+    chunkLength = B(10);
+    uint8_t satelliteId;
+    uint32_t shipId;
+    uint8_t downlinkCqi;
+    uint8_t loss[3];
+}
+
+class VdeSatFragment extends VdeSatMessage
+{
+    chunkLength = B(15);
+    uint32_t sourceId;
+    uint8_t satelliteId;
+    uint8_t sessionId;
+    uint32_t destinationId;
+    uint16_t index;
+    uint8_t payload[];
+}

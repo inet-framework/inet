@@ -194,11 +194,31 @@ void VdeSatMac::configureSatellite()
         start->setMaximumUplinkKilobytes(field("maximumUplinkKilobytes", UINT16_MAX));
         start->setBackupFrequency(2226);
         start->setTotalBytes(VdeSatBulletin::WIRE_BYTES);
-        const auto value = VdeSatBulletin::makeDefault(start);
+        auto value = VdeSatBulletin::makeDefault(start);
+        for (const auto plan : element->getChildrenByTagName("pair")) {
+            auto& pair = value.pairs[attribute(*plan, "index", 0, value.pairs.size() - 1)];
+            const auto sizes = plan->getAttribute("sizes");
+            const auto functions = plan->getAttribute("functions");
+            if (!sizes || !functions || std::strlen(sizes) != pair.lengths.size() || std::strlen(functions) != pair.functions.size())
+                throw cRuntimeError("A VDE-SAT pair needs twelve size and function nibbles");
+            for (size_t i = 0; i < pair.lengths.size(); i++) {
+                unsigned length = 0;
+                unsigned function = 0;
+                if (std::from_chars(sizes + i, sizes + i + 1, length, 16).ec != std::errc{} ||
+                    std::from_chars(functions + i, functions + i + 1, function, 16).ec != std::errc{} ||
+                    function >= static_cast<unsigned>(Function::GUARD))
+                    throw cRuntimeError("Invalid VDE-SAT pair size or function");
+                pair.lengths[i] = length;
+                pair.functions[i] = static_cast<Function>(function);
+            }
+        }
+        if (value.pairs[0].lengths.front() * slotsPerFragment != sbbSlots || value.pairs[0].functions.front() != Function::BBSC)
+            throw cRuntimeError("VDE-SAT pair A requires a 90-slot bulletin resource");
+        const auto fragments = value.encode();
         const auto begin = utcTime(start->getStartSeconds());
         const auto end = utcTime(int64_t(start->getStartSeconds()) + 60 * start->getLifetimeMinutes());
         const auto advertiseAt = utcTime(attribute(*element, "advertiseAt", 0, UINT32_MAX));
-        advertisements.push_back({{value, defaultMap(), begin, end}, value.encode(), advertiseAt});
+        advertisements.push_back({{value, *VdeSatSlotMap::expand(value.pairs[0]), begin, end}, fragments, advertiseAt});
     }
     std::stable_sort(advertisements.begin(), advertisements.end(), [](const AdvertisedBoard& left, const AdvertisedBoard& right) {
         return left.advertiseAt < right.advertiseAt;
@@ -293,13 +313,20 @@ void VdeSatMac::receivePacket(Packet *packet)
     const auto lower = clock.atSlot(slot) - lead;
     if (time < lower || time > lower + maximumArrivalDelay())
         return;
+    const auto opportunity = getSlotMap().at(slot);
+    if (opportunity.function == Function::DC) {
+        handleDataBurst(*packet, opportunity, slot);
+        return;
+    }
     const auto message = decodeVdeSatFrame(satellite ? 20 : downlinkMode, *packet);
     if (!message)
         return;
-    const auto opportunity = getSlotMap().at(slot);
     if ((slot - opportunity.first) % span != 0 || slot + span > opportunity.first + opportunity.length)
         return;
     if (satellite) {
+        if ((opportunity.function == Function::RAC || opportunity.function == Function::DSCH) &&
+            handleDataControl(message, opportunity, slot))
+            return;
         if (opportunity.function == Function::RAC)
             processServiceMessage(message, opportunity);
         return;
@@ -314,7 +341,7 @@ void VdeSatMac::receivePacket(Packet *packet)
                 serviceChanged();
             }
         }
-        else
+        else if (!handleDataControl(message, opportunity, slot))
             processServiceMessage(message, opportunity);
     }
 }

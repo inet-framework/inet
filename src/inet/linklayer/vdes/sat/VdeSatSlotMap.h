@@ -48,6 +48,7 @@ class INET_API VdeSatSlotMap
     std::optional<VdeSatOpportunity> next(VdeSatSlotFunction function, int64_t first) const;
     bool fits(int64_t first, int slots, VdeSatSlotFunction function) const;
     std::optional<VdeSatOpportunity> inSubframe(VdeSatSlotFunction function, int64_t subframe) const;
+    std::optional<VdeSatOpportunity> dataChannel(int64_t subframe, int logicalChannel) const;
     std::vector<int64_t> racStarts(int64_t first, int intervals) const;
     int64_t subframeAt(int64_t slot) const { return at(slot).subframe; }
     int subframesPerMinute() const { return subframes; }

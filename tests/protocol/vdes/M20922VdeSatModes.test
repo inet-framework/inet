@@ -1,0 +1,30 @@
+%description:
+Check the information-block limits and symbol timing of allocated pair-A Link IDs.
+
+%includes:
+#include "inet/linklayer/vdes/sat/VdeSatFrameCodec.h"
+#include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
+
+%activity:
+using namespace inet;
+using namespace inet::vdes::sat;
+for (const auto& [link, size, capacity, symbols, rate, slots] :
+    std::vector<std::tuple<int, int, int, int, int, int>>{{21, 92, 73, 627, 33600, 1}, {25, 597, 578, 10046, 4200, 90}}) {
+    const auto& mode = physicallayer::getVdesPhyMode(link);
+    ASSERT(mode.informationBytes == size && mode.getDuration() == SimTime(symbols) / rate && mode.slots == slots);
+    auto fragment = makeShared<VdeSatFragment>();
+    fragment->setMessageType(30);
+    fragment->setSourceId(244001001);
+    fragment->setDestinationId(244001002);
+    fragment->setSessionId(1);
+    fragment->setPayloadArraySize(capacity);
+    fragment->setChunkLength(B(15 + capacity));
+    auto bytes = encodeVdeSatFrame(link, fragment);
+    ASSERT(bytes->getChunkLength() == B(size));
+    const Packet packet("Allocated satellite PHY block", bytes);
+    ASSERT(dynamicPtrCast<const VdeSatFragment>(decodeVdeSatFrame(link, packet))->getPayloadArraySize() == static_cast<size_t>(capacity));
+}
+EV << "Allocated satellite modes passed\n";
+
+%contains: stdout
+Allocated satellite modes passed
