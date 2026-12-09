@@ -197,6 +197,16 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   FAIL). Opus subagents (one for each topic, at most 5) confirm or reject each non-OK and UNCLEAR
   row, and re-review a random 5 % of the OK rows of each kind. If more than 1 of 20 sampled OK
   rows of a kind is wrong, Opus reviews that kind again.
+  Facts (2026-12-09): the Opus second pass of all 53 batches is done; Opus verdicts for the 860
+  tests: OK 431, WRONG 44, WEAK 170, SELF-REPORT 51, OVERSPEC 46, MISLABEL 12, CONFLICT 100,
+  UNCLEAR 6. Both reviewers give OK to 375 tests; 485 tests have a non-OK verdict of at least one
+  reviewer (same verdict 182, both non-OK with different verdicts 78, Opus only 169, Sonnet only
+  56). Only `Rfc9293ChecksumDefault` declares `%# expected-result: FAIL`; the other 859 tests
+  declare or imply PASS. 485 rows do not fit in 5 contexts, so the adjudication runs in 27 runs
+  (`tools/build_adjudication.py`: the batches of one family, at most 30 rows; small parameter
+  runs merged), at most 5 at a time, with `tools/adjudicator.md`. Each run also re-reviews its
+  share of the sample (5 % of the both-OK tests of each kind, at least 2: 22 tests) without the
+  reviewers' verdicts. `tools/check_adjudication.py` checks each result file.
 - [ ] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
   WRONG on a passing test (the test guards a defect), WRONG on an expected-FAIL test (a false
   model finding), WEAK, SELF-REPORT, MISLABEL, CONFLICT, OVERSPEC. Then a proposal for a repair
