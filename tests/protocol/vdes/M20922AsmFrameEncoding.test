@@ -1,0 +1,53 @@
+%description:
+Compare ASM Message 2 with an independent MSB-first block, including integrity, nonzero padding and receive error rejection.
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/printer/PacketPrinter.h"
+#include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
+
+%global:
+using namespace inet;
+using namespace inet::vdes::asm_;
+
+static std::vector<uint8_t> octets(const std::string& hex)
+{
+    std::vector<uint8_t> bytes;
+    for (size_t i = 0; i < hex.size(); i += 2)
+        bytes.push_back(std::stoul(hex.substr(i, 2), nullptr, 16));
+    return bytes;
+}
+
+%activity:
+// Table 28 header plus a 16-bit identifier, five payload bits and 275 zero padding bits.
+// The CRC oracle divides the entire padded bit string in GF(2), independently of the INET CRC helper.
+const auto valid = octets("01228891a2b3c01545aba8000000000000000000000000000000000000000000000000000000000000000000008dd3596d");
+Packet packet("Independent ASM frame", makeShared<BytesChunk>(valid));
+auto message = decodeAsmFrame(packet);
+ASSERT(message && message->getSourceId() == 0x12345678);
+ASSERT(message->getRepeatIndicator() == 1 && message->getSessionId() == 17);
+ASSERT(message->getApplicationId() == 0x45ab && message->getPayloadBitsArraySize() == 5);
+for (size_t i = 0; i < 5; i++)
+    ASSERT(message->getPayloadBits(i) == (i % 2 == 0));
+ASSERT(encodeAsmFrame(message)->getBytes() == valid);
+packet.addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
+PacketPrinter printer;
+ASSERT(printer.printPacketToString(&packet, "%t") == "Broadcast");
+
+auto bytes = valid;
+bytes.back() ^= 1;
+ASSERT(!decodeAsmFrame(Packet("Corrupted CRC", makeShared<BytesChunk>(bytes))));
+bytes = valid;
+bytes.pop_back();
+ASSERT(!decodeAsmFrame(Packet("Short block", makeShared<BytesChunk>(bytes))));
+bytes = valid;
+bytes.front() = 99;
+ASSERT(!decodeAsmFrame(Packet("Wrong Link ID", makeShared<BytesChunk>(bytes))));
+bytes = octets("01228891a2b3c01545abac00000000000000000000000000000000000000000000000000000000000000000000e4c27694");
+ASSERT(!decodeAsmFrame(Packet("Nonzero padding with a correct CRC", makeShared<BytesChunk>(bytes))));
+packet.setBitError(true);
+ASSERT(!decodeAsmFrame(packet));
+EV << "ASM framing vectors passed\n";
+
+%contains: stdout
+ASM framing vectors passed

@@ -1,0 +1,92 @@
+%description:
+Check the actual RF interval and decoded reception of Link ID 1.
+
+%includes:
+#include "AsmPhyTestSupport.h"
+
+%global:
+using namespace inet::vdes::test;
+class Probe : public AsmPhyProbe {};
+Define_Module(Probe);
+
+%activity:
+EV << "ASM probe compiled\n";
+
+%file: test.ned
+
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.vdes.VdesRadio;
+import inet.physicallayer.wireless.vdes.VdesRadioMedium;
+
+simple Probe
+{
+    parameters:
+        bool timing;
+    gates:
+        output sendOut[2];
+        input receiveIn[6];
+}
+
+module AsmPhyStation
+{
+    parameters:
+        @networkNode;
+        bool vdesEquipment = true;
+    gates:
+        input radioIn;
+        output radioOut[2];
+    submodules:
+        mobility: StationaryMobility;
+        tx: VdesRadio {
+            initialRadioMode = "transmitter";
+            receiver.analogModel.defaultCenterFrequency = 161.950MHz;
+        }
+        rx[2]: VdesRadio {
+            initialRadioMode = "receiver";
+            receiver.analogModel.defaultCenterFrequency = index == 0 ? 161.950MHz : 162.000MHz;
+        }
+    connections allowunconnected:
+        radioIn --> tx.upperLayerIn;
+        for i=0..1 {
+            rx[i].upperLayerOut --> radioOut[i];
+        }
+}
+
+network AsmPhyTest
+{
+    submodules:
+        radioMedium: VdesRadioMedium;
+        station[3]: AsmPhyStation;
+        probe: Probe {
+            timing = true;
+        }
+    connections allowunconnected:
+        probe.sendOut[0] --> station[0].radioIn;
+        probe.sendOut[1] --> station[1].radioIn;
+        for i=0..1 {
+            station[2].radioOut[i] --> probe.receiveIn[i];
+            station[0].radioOut[i] --> probe.receiveIn[2+i];
+            station[1].radioOut[i] --> probe.receiveIn[4+i];
+        }
+}
+
+%inifile: omnetpp.ini
+
+[General]
+network = AsmPhyTest
+sim-time-limit = 0.3s
+cmdenv-event-banners = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = 0m
+*.station[1].mobility.initialX = 200m
+*.station[2].mobility.initialX = 100m
+**.antenna.mobilityModule = "^.^.mobility"
+**.receiver.energyDetection = -109dBm
+**.receiver.analogModel.defaultSensitivity = -109dBm
+**.receiver.analogModel.defaultBandwidth = 16kHz
+*.radioMedium.backgroundNoise.power = -118.94dBm
+
+%contains: stdout
+ASM PHY observations passed

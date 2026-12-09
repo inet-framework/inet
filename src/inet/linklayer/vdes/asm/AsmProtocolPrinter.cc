@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include "inet/linklayer/vdes/asm/AsmProtocolPrinter.h"
+
+#include "inet/common/packet/printer/ProtocolPrinterRegistry.h"
+#include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
+
+namespace inet::vdes::asm_ {
+
+Register_Protocol_Printer(&asmProtocol, AsmProtocolPrinter);
+
+void AsmProtocolPrinter::print(const Ptr<const Chunk>& chunk, const Protocol *, const cMessagePrinter::Options *, Context& context) const
+{
+    const Packet frame("ASM frame", chunk);
+    if (const auto message = decodeAsmFrame(frame)) {
+        context.typeColumn << "Broadcast";
+        context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
+    }
+    else
+        context.infoColumn << "Invalid ASM frame";
+}
+
+} // namespace inet::vdes::asm_

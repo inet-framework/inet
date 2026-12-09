@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+import inet.common.INETDefs;
+import inet.common.packet.chunk.Chunk;
+
+namespace inet::vdes::asm_;
+
+class AsmBroadcastMessage extends FieldsChunk
+{
+    chunkLength = b(72);
+    uint8_t repeatIndicator;
+    uint8_t sessionId;
+    uint32_t sourceId;
+    uint16_t applicationId;
+    bool payloadBits[];
+}

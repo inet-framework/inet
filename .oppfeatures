@@ -93,6 +93,32 @@
         linkerFlags = ""
         />
     <feature
+        id = "Vdes"
+        name = "Maritime VHF Data Exchange System"
+        description = "Packet-level maritime VDES with the ITU-R M.2092-2 ASM profile."
+        initiallyEnabled = "true"
+        requires = "Ais GenericRadio Mobility PhysicalLayerWirelessCommon"
+        recommended = ""
+        labels = "wireless"
+        nedPackages = "inet.linklayer.vdes inet.physicallayer.wireless.vdes"
+        extraSourceFolders = ""
+        compileFlags = "-DINET_WITH_VDES"
+        linkerFlags = ""
+        />
+    <feature
+        id = "VdesTests"
+        name = "VDES protocol tests"
+        description = "Focused maritime VDES protocol tests."
+        initiallyEnabled = "true"
+        requires = "Vdes"
+        recommended = ""
+        labels = "tests"
+        nedPackages = ""
+        extraSourceFolders = ""
+        compileFlags = ""
+        linkerFlags = ""
+        />
+    <feature
         id = "Aodv"
         name = "AODV"
         description = "Ad hoc On-Demand Distance Vector (AODV) Routing."

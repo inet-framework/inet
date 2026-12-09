@@ -229,13 +229,13 @@ Use a test-only RF/packet fixture to submit serialized bursts at known UTC slots
 
 Preserve malformed-frame handling; never represent a packet as decoded merely because a test supplied a typed chunk. Add feature-off build checks.
 
-**Tests and reviewer document `asm-phy.md`:**
+**Tests and [reviewer document](../../tests/protocol/vdes/asm-phy.md):**
 
 | Test | Setup, trigger and required observation |
 |---|---|
-| `M20922AsmPhyTiming.test` | Script a legal one-slot burst at a nonzero slot; independently compute overhead, capacity, RF duration and band; tap transmission start/end, reject an over-capacity payload. |
-| `M20922AsmFrameEncoding.test` | Encode independent Message 2 vector, compare bits/length/CRC at logical boundary; decode vector; invalid length and corrupted integrity must not reach receiver service. Do not compare coded waveform bits unless implemented. |
-| `M20922AsmPhyReception.test` | Start wanted and disjoint-band bursts at the same UTC boundary. Both must enter the medium and reach only their matching remote chains. Separately start a co-channel interferer over an already attempted wanted burst. Verify bit error and rejection despite valid CRC bytes, then recover. Present a local transmission to its own station and a remote receiver and check that only the remote sees it. |
+| [M20922AsmPhyTiming.test](../../tests/protocol/vdes/M20922AsmPhyTiming.test) | Script a legal one-slot burst at a nonzero slot; independently compute overhead, capacity, RF duration and band; tap transmission start/end, reject an over-capacity payload. |
+| [M20922AsmFrameEncoding.test](../../tests/protocol/vdes/M20922AsmFrameEncoding.test) | Encode independent Message 2 vector, compare bits/length/CRC at logical boundary; decode vector; invalid length and corrupted integrity must not reach receiver service. Do not compare coded waveform bits unless implemented. |
+| [M20922AsmPhyReception.test](../../tests/protocol/vdes/M20922AsmPhyReception.test) | Start wanted and disjoint-band bursts at the same UTC boundary. Both must enter the medium and reach only their matching remote chains. Separately start a co-channel interferer over an already attempted wanted burst. Verify bit error and rejection despite valid CRC bytes, then recover. Present a local transmission to its own station and a remote receiver and check that only the remote sees it. |
 
 Parent cannot transmit ASM. These tests establish packet-level timing/framing and threshold RF behavior, not calibrated range. Reviewer diagram: slot timeline and wanted/interferer overlap.
 
