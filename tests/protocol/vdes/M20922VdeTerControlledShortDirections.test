@@ -1,0 +1,33 @@
+%description:
+Check a shore addressed burst, its ship RAC reply, ship-to-ship short exchange, shore broadcast, and independent SI-relative reply windows.
+
+%includes:
+#include "VdeTerSessionTestSupport.h"
+
+%activity:
+EV << "VDE-TER session fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerSessionFixture
+ned-path = ../../fixture
+sim-time-limit = 140s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "shortDirections"
+*.probe.variant = ${case=0,1}
+*.shore.terMac.bulletinRacInterval = ${case} == 1 ? 10 : 0
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship[0].mobility.initialX = 200m
+*.ship[1].mobility.initialX = -200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER session observations passed

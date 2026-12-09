@@ -105,6 +105,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         int64_t first;
         int64_t end;
         simtime_t deadline;
+        VdeTerSlotFunction responseFunction;
     };
 
     struct AckReply
@@ -112,6 +113,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
         uint32_t destination;
         int64_t first;
         int64_t end;
+        int64_t target;
     };
 
     struct ResourceReply
@@ -167,6 +169,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     std::map<int64_t, unsigned> racTxCount;
     int64_t nextSearchSlot = 0;
     int64_t nextDownlinkSlot = 0;
+    int64_t nextShoreShortSlot = 0;
     std::map<BoardKey, PartialBoard> partialBoards;
     std::map<BoardKey, Board> boards;
     std::optional<BoardKey> active;
@@ -203,6 +206,11 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     void scheduleShortAccess();
     void updateMacOverride();
     void processShortRac(int64_t slot);
+    Ptr<VdeTerShortData> makeShortData(const ShortRequest& request) const;
+    void completeShortTransmission(std::deque<ShortRequest>::iterator it, int64_t slot, uint32_t responder, VdeTerSlotFunction responseFunction);
+    void processShoreShort(int64_t slot);
+    simtime_t shoreShortWake() const;
+    int64_t selectRacReply(int64_t first, int64_t end);
     void processAckReply(int64_t slot);
     void completeRacAttempt(ShortRequest& request, int64_t next);
     int getRacCandidateTier(int64_t slot, bool requireShortDataQuota) const;

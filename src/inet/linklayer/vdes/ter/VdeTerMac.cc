@@ -154,6 +154,7 @@ void VdeTerMac::start()
 {
     nextSearchSlot = nextSlot();
     nextDownlinkSlot = nextSearchSlot;
+    nextShoreShortSlot = nextSearchSlot;
     if (role != Role::SHORE)
         return;
     configureShore();

@@ -96,7 +96,15 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     simtime_t lastDataEnd;
     simtime_t lastInitialUplinkEnd;
     std::vector<std::pair<VdeServiceResult, simtime_t>> relayOutcomes;
-    std::deque<int64_t> blockedAsc;
+    std::set<int64_t> blockedSlots;
+    struct ShortBurst
+    {
+        int type;
+        uint32_t source;
+        uint32_t destination;
+        int64_t slot;
+    };
+    std::vector<ShortBurst> shortBursts;
     bool stopped = false;
 
     static void require(bool test, const char *description)
@@ -124,6 +132,21 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             lostFrame = frame;
         interferenceCount++;
         scheduleAt(simTime() + SimTime::fromRaw(1), interference);
+    }
+
+    void setReplyInterval(int interval)
+    {
+        auto value = makeShared<VdeTerMacControl>();
+        value->setSourceId(controller);
+        value->setRacInterval(interval);
+        value->setShortDataLimit(8);
+        auto packet = new Packet("VDE-TER reply interval", encodeVdeTerFrame(17, value));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+        const auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(getVdeTerDataFrequency(VdeTerLeg::LOWER));
+        band->setBandwidth(Hz(100000));
+        packet->addTag<SignalPowerReq>()->setPower(W(50));
+        send(packet, "scriptedOut");
     }
 
     void verifyDelivery(uint32_t source, size_t size, unsigned seed) const
@@ -201,7 +224,10 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
         }
         else if (scenario == "loss" && variant == 3)
             initialLength = 8000;
-        scheduleAt(SimTime(5), action);
+        if (scenario == "shortDirections" && variant == 1)
+            scheduleAt(SimTime(6240, SIMTIME_MS), action);
+        else
+            scheduleAt(SimTime(5), action);
     }
 
     virtual void handleMessage(cMessage *message) override
@@ -214,10 +240,10 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             report->setLongitude(2700000);
             auto node = blockRelay ? getParentModule()->getSubmodule("shore") : getParentModule()->getSubmodule("ship", 0);
             sendDirect(new Packet("Competing AIS", report), node->getSubmodule("aisMac")->gate("scriptedIn"));
-            if (blockRelay) {
-                blockedAsc.pop_front();
-                if (!blockedAsc.empty())
-                    scheduleAt(clock.atSlot(blockedAsc.front()), aisConflict);
+            if (blockRelay || scenario == "shortDirections") {
+                blockedSlots.erase(blockedSlots.begin());
+                if (!blockedSlots.empty())
+                    scheduleAt(clock.atSlot(*blockedSlots.begin()), aisConflict);
             }
             return;
         }
@@ -245,6 +271,36 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             band->setBandwidth(Hz(100000));
             packet->addTag<SignalPowerReq>()->setPower(W(50));
             send(packet, "scriptedOut");
+            return;
+        }
+        if (scenario == "shortDirections") {
+            const auto step = actionIndex++;
+            if (variant == 0) {
+                if (step == 0) {
+                    shore->submit(firstVessel, 13, true);
+                    scheduleAt(SimTime(35), action);
+                }
+                else if (step == 1) {
+                    ships[0]->submit(firstVessel + 1, 17, true);
+                    scheduleAt(SimTime(75), action);
+                }
+                else
+                    shore->submit(0, 19, false);
+            }
+            else if (step == 0) {
+                setReplyInterval(200);
+                scheduleAt(SimTime(6350, SIMTIME_MS), action);
+            }
+            else if (step == 1) {
+                shore->submit(firstVessel, 13, true);
+                scheduleAt(SimTime(61440, SIMTIME_MS), action);
+            }
+            else if (step == 2) {
+                setReplyInterval(10);
+                scheduleAt(SimTime(75), action);
+            }
+            else
+                shore->submit(firstVessel, 17, true);
             return;
         }
         if (actionIndex++ == 0) {
@@ -292,6 +348,28 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
             return;
         const auto opportunity = getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, clock.slotAt(tx->getStartTime()));
         const auto frame = opportunity.slot.frame;
+        if (scenario == "shortDirections") {
+            for (const auto& message : messages) {
+                if (const auto data = dynamicPtrCast<const VdeTerShortData>(message)) {
+                    require(opportunity.function == (data->getSourceId() == controller ? VdeTerSlotFunction::ASC : VdeTerSlotFunction::RAC),
+                        "A short-data burst used the wrong signaling function");
+                    const auto slot = clock.slotAt(tx->getStartTime());
+                    shortBursts.push_back({data->getMessageType(), data->getSourceId(), data->getDestinationId(), slot});
+                    if (variant == 1 && data->getSourceId() == controller && simTime() < SimTime(60)) {
+                        for (auto candidate = slot + 1; candidate < slot + 61; candidate++)
+                            if (getVdeTerOpportunity(VdeTerMap::CONTROLLED_SIMPLEX, candidate).function == VdeTerSlotFunction::RAC)
+                                blockedSlots.insert(candidate);
+                        if (!blockedSlots.empty())
+                            rescheduleAt(clock.atSlot(*blockedSlots.begin()), aisConflict);
+                    }
+                }
+                if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message)) {
+                    require(opportunity.function == VdeTerSlotFunction::RAC, "A receiving ship sent a short ACK outside RAC");
+                    shortBursts.push_back({13, ack->getSourceId(), ack->getDestinationId(), clock.slotAt(tx->getStartTime())});
+                }
+            }
+            return;
+        }
         const auto downlink = scenario == "downlink" || scenario == "shoreBroadcast";
         for (const auto& message : messages) {
             if (scenario == "relay") {
@@ -392,8 +470,8 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
                 if (scenario == "relay" && variant == 1 && feedback.size() == 1) {
                     for (auto block = frame + 1; block <= frame + 3; block++)
                         for (auto position = 9; position < VdeTerSlot::FRAME_SLOTS_PER_CHANNEL; position++)
-                            blockedAsc.push_back(VdeTerSlot::toAbsoluteSlot(block, 0, position));
-                    scheduleAt(clock.atSlot(blockedAsc.front()), aisConflict);
+                            blockedSlots.insert(VdeTerSlot::toAbsoluteSlot(block, 0, position));
+                    scheduleAt(clock.atSlot(*blockedSlots.begin()), aisConflict);
                 }
                 if (scenario == "downlink" && (variant == 2 || variant == 3) && interferenceCount < variant - 1)
                     jam(frame);
@@ -418,7 +496,32 @@ class VdeTerSessionProbe : public cSimpleModule, public cListener, public Lifecy
     virtual void finish() override
     {
         const auto& results = ships[0]->outcomes;
-        if (scenario == "relay") {
+        if (scenario == "shortDirections") {
+            const auto& outcomes = shore->outcomes;
+            require(shore->received.empty() && outcomes.at(2).first == VDE_SUCCESS,
+                "Shore did not complete its second request or accepted traffic for another vessel");
+            if (variant == 0) {
+                require(shortBursts.size() == 5 && outcomes.at(1).first == VDE_SUCCESS && results.at(1).first == VDE_SUCCESS &&
+                    ships[0]->received.size() == 2 && ships[1]->received.size() == 2, "Controlled short data delivery or ACK count disagreed");
+                require(shortBursts[0].type == 92 && shortBursts[0].destination == firstVessel &&
+                    shortBursts[1].type == 13 && shortBursts[1].source == firstVessel && shortBursts[1].destination == controller &&
+                    shortBursts[2].type == 92 && shortBursts[2].destination == firstVessel + 1 &&
+                    shortBursts[3].type == 13 && shortBursts[3].source == firstVessel + 1 && shortBursts[3].destination == firstVessel &&
+                    shortBursts[4].type == 93 && shortBursts[4].destination == 0,
+                    "Short-data directions or ACK identities were wrong");
+            }
+            else {
+                require(outcomes.at(1).first == VDE_NO_ACK && ships[1]->received.empty(), "Shore accepted a reply outside its own window");
+                require(std::any_of(shortBursts.begin(), shortBursts.end(), [&](const ShortBurst& burst) {
+                    return burst.type == 13 && burst.slot >= shortBursts.front().slot + 61 &&
+                        clock.atSlot(burst.slot) < SimTime(60);
+                }), "No actual late RAC acknowledgment was observed");
+                const auto& reply = shortBursts.back();
+                require(reply.type == 13 && shortBursts[shortBursts.size() - 2].type == 92 &&
+                    reply.slot < shortBursts[shortBursts.size() - 2].slot + 61, "Fresh reply did not arrive within both SI windows");
+            }
+        }
+        else if (scenario == "relay") {
             require(results.at(1).first == VDE_SUCCESS && shore->segments.empty() && ships[0]->segments.empty(),
                 "The first hop failed or reached the wrong application");
             if (variant == 0) {
