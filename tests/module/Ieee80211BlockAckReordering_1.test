@@ -236,12 +236,8 @@ class RecipientReorderingTest : public cSimpleModule {
                 checkDelivery(receive(makeData(100, "incomplete-frag0", 0, true)), {});
                 checkDelivery(receive(makeData(101, "preceding")), {});
                 checkDelivery(receive(makeData(103, "following")), {});
-                checkDelivery(receive(makeData(106, "new")), {"preceding", "following"});
-                checkWindow(104, 1, peer);
-                checkDelivery(receive(makeData(100, "old-frag1", 1)), {});
-                checkDelivery(receive(makeData(104, "gap-one")), {"gap-one"});
-                checkDelivery(receive(makeData(105, "gap-two")), {"gap-two", "new"});
-                checkWindow(107, 0, peer);
+                checkDelivery(receive(makeData(106, "new")), {"preceding"});
+                ASSERT(recipient->getReordering()->findBuffer(5, peer)->getNextExpectedSequenceNumber() == SequenceNumberCyclic(102));
                 break;
             case 6: // Peer and TID state remain independent.
                 agreements.accept(peer, 5, 100, 8);
@@ -313,12 +309,13 @@ class RecipientReorderingTest : public cSimpleModule {
                 checkWindow(2048, 1, peer);
                 checkBasicReceipt(2048, 1, true);
                 break;
-            case 13: // DATA can also advance the receive window without delivery.
+            case 13: // A Basic agreement keeps its receive position when the buffer is not full.
                 agreements.accept(peer, 5, 0, 64);
                 checkDelivery(receive(makeData(2047, "preceding-frag0", 0, true)), {});
                 checkDelivery(receive(makeData(2050, "fragmented-frag0", 0, true)), {});
-                checkWindow(1987, 2, peer);
-                checkBasicReceipt(1987, 63, true);
+                checkWindow(0, 1, peer);
+                ASSERT(agreements.getAgreement(5, peer)->getBlockAckRecord()->hasBasicReceipt(SequenceNumberCyclic(2047), 0));
+                ASSERT(!agreements.getAgreement(5, peer)->getBlockAckRecord()->hasBasicReceipt(SequenceNumberCyclic(2050), 0));
                 break;
             case 14: { // A retired receipt must not survive reuse of its sequence number.
                 SequenceNumberCyclic start(4095);
@@ -395,12 +392,12 @@ class RecipientReorderingTest : public cSimpleModule {
                 agreements.accept(peer, 5, 100, 4);
                 checkDelivery(receive(makeData(100, "normal-original", 0, false, peer, 5, false, false, NORMAL_ACK)), {"normal-original"});
                 checkWindow(101, 0, peer);
-                checkBasicReceipt(100, 0, false);
+                checkBasicReceipt(100, 0, true);
                 checkDelivery(receive(makeData(100, "unseen-fragment", 1, false, peer, 5, false, true, NORMAL_ACK)), {});
                 ASSERT(drops.packets.empty());
                 checkDelivery(receive(makeData(100, "normal-retry", 0, false, peer, 5, false, true, NORMAL_ACK)), {});
                 ASSERT(drops.packets == std::vector<std::string>{"normal-retry"});
-                checkBasicReceipt(100, 0, false);
+                checkBasicReceipt(100, 0, true);
                 recipient->unsubscribe(packetDroppedSignal, &drops);
                 break;
             }

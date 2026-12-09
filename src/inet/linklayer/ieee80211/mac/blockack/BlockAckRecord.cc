@@ -30,7 +30,7 @@ void BlockAckRecord::blockAckPolicyFrameReceived(const Ptr<const Ieee80211DataHe
 
 void BlockAckRecord::normalAckPolicyFrameReceived(const Ptr<const Ieee80211DataHeader>& header)
 {
-    acknowledgmentState.try_emplace(SequenceControlField(header->getSequenceNumber().get(), header->getFragmentNumber()), false);
+    acknowledgmentState[SequenceControlField(header->getSequenceNumber().get(), header->getFragmentNumber())] = true;
 }
 
 bool BlockAckRecord::getAckState(SequenceNumberCyclic sequenceNumber, FragmentNumber fragmentNumber)

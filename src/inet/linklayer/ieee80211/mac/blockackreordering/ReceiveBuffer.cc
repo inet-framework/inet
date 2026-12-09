@@ -22,12 +22,12 @@ ReceiveBuffer::ReceiveBuffer(int bufferSize, SequenceNumberCyclic nextExpectedSe
 // data frame, unless the sequence number of the frame is older than the NextExpectedSequenceNumber for that
 // Block Ack agreement, in which case the frame is discarded because it is either old or a duplicate.
 //
-bool ReceiveBuffer::insertFrame(Packet *dataPacket, const Ptr<const Ieee80211DataHeader>& dataHeader)
+bool ReceiveBuffer::insertFrame(Packet *dataPacket, const Ptr<const Ieee80211DataHeader>& dataHeader, bool constrainSequenceWindow)
 {
     auto sequenceNumber = dataHeader->getSequenceNumber();
     auto fragmentNumber = dataHeader->getFragmentNumber();
     // Each sequence position counts once, including all Basic fragments of that MSDU.
-    if (nextExpectedSequenceNumber <= sequenceNumber && sequenceNumber < nextExpectedSequenceNumber + bufferSize) {
+    if (nextExpectedSequenceNumber <= sequenceNumber && (!constrainSequenceWindow || sequenceNumber < nextExpectedSequenceNumber + bufferSize)) {
         auto it = buffer.find(sequenceNumber.get());
         if (it != buffer.end()) {
             auto& fragments = it->second;

@@ -3,7 +3,8 @@ Check malformed input and profile conflicts through initialized HCF.
 Both local profiles receive valid addressed BAR from the opposite profile.
 HCF must stop before receipt, reorder, inactivity, recovery, or response updates.
 Malformed BAR and unaddressed BAR must not cause a profile conflict.
-An active Compressed agreement rejects fragmented DATA before ACK and data-service callbacks.
+An active Compressed agreement rejects Block Ack policy fragmented DATA before callbacks.
+Normal Ack policy fragments each require an immediate acknowledgment.
 Non-QoS DATA bypasses receipt and reorder state for a TID 0 agreement, including ordinary fragment reassembly.
 A valid Compressed BAR without an agreement requests DELBA. A malformed BAR does not.
 The fixture supplies an accepted agreement. It does not test ADDBA negotiation or wireless reception.
@@ -234,9 +235,10 @@ class CompressedInputHcf : public Hcf {
         deliveries += frames.size();
         for (auto frame : frames) {
             auto header = frame->peekAtFront<Ieee80211DataHeader>();
-            ASSERT(header->getType() == ST_DATA && header->getFragmentNumber() == 0 && !header->getMoreFragments());
+            ASSERT((header->getType() == ST_DATA || header->getType() == ST_DATA_WITH_QOS) &&
+                    header->getFragmentNumber() == 0 && !header->getMoreFragments());
             ASSERT(header->getSequenceNumber() == SequenceNumberCyclic(101) || header->getSequenceNumber() == SequenceNumberCyclic(102));
-            auto payloadLength = header->getSequenceNumber() == SequenceNumberCyclic(101) ? B(10) : B(20);
+            auto payloadLength = header->getType() == ST_DATA_WITH_QOS || header->getSequenceNumber() == SequenceNumberCyclic(102) ? B(20) : B(10);
             ASSERT(frame->getDataLength() == header->getChunkLength() + payloadLength + B(4));
             take(frame);
             delete frame;
@@ -297,12 +299,10 @@ class CompressedInputHcf : public Hcf {
             unchanged();
         }
         if (localVariant == BlockAckVariant::COMPRESSED) {
-            for (AckPolicy policy : {NORMAL_ACK, BLOCK_ACK}) {
-                injectFragment(0, true, policy);
-                unchanged();
-                injectFragment(1, false, policy);
-                unchanged();
-            }
+            injectFragment(0, true, BLOCK_ACK);
+            unchanged();
+            injectFragment(1, false, BLOCK_ACK);
+            unchanged();
         }
         injectBar(true, absent, true, false);
         ASSERT(delbas == 1 && responses == 0 && deliveries == 0);
@@ -311,6 +311,13 @@ class CompressedInputHcf : public Hcf {
         ASSERT(agreements->getAgreement(5, peer) == accepted);
         ASSERT(receipts() == receiptSnapshot && accepted->refreshes == 0);
         checkNonQosIsolation();
+        if (localVariant == BlockAckVariant::COMPRESSED) {
+            int previousResponses = responses;
+            injectFragment(0, true, NORMAL_ACK);
+            ASSERT(responses == previousResponses + 1);
+            injectFragment(1, false, NORMAL_ACK);
+            ASSERT(responses == previousResponses + 2);
+        }
         std::cout << "Compressed Block Ack input assertions passed.\n";
     }
 };

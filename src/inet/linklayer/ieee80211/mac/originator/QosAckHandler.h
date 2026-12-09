@@ -42,6 +42,9 @@ class INET_API QosAckHandler : public SimpleModule, public IAckHandler
     typedef std::pair<MacAddress, std::pair<Tid, SequenceControlField>> QoSKey;
     typedef std::pair<MacAddress, SequenceControlField> Key;
     std::map<QoSKey, Status> ackStatuses;
+    // True means a shifted Compressed BA left this MPDU eligible for one BAR.
+    // False records that the follow-up BAR has already been sent.
+    std::map<QoSKey, bool> compressedRepoll;
     std::map<Key, Status> mgmtAckStatuses;
 
   protected:

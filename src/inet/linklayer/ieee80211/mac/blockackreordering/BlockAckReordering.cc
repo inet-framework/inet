@@ -14,6 +14,18 @@
 namespace inet {
 namespace ieee80211 {
 
+static std::vector<SequenceNumberCyclic> orderedSequences(ReceiveBuffer *buffer)
+{
+    std::vector<SequenceNumberCyclic> sequences;
+    for (const auto& entry : buffer->getBuffer())
+        sequences.emplace_back(entry.first);
+    auto start = buffer->getNextExpectedSequenceNumber();
+    std::sort(sequences.begin(), sequences.end(), [start](const auto& a, const auto& b) {
+        return a.forwardDistanceFrom(start) < b.forwardDistanceFrom(start);
+    });
+    return sequences;
+}
+
 BlockAckReordering::ReleasedFrames BlockAckReordering::detachAgreement(MacAddress peer, Tid tid,
         bool deliverComplete, std::vector<Packet *>& discarded)
 {
@@ -23,9 +35,7 @@ BlockAckReordering::ReleasedFrames BlockAckReordering::detachAgreement(MacAddres
     auto buffer = it->second;
     receiveBuffers.erase(it);
     ReleasedFrames released;
-    auto start = buffer->getNextExpectedSequenceNumber();
-    for (int i = 0; i < buffer->getBufferSize(); i++) {
-        auto sequence = start + i;
+    for (auto sequence : orderedSequences(buffer)) {
         auto position = buffer->getBuffer().find(sequence.get());
         if (position == buffer->getBuffer().end())
             continue;
@@ -77,14 +87,25 @@ BlockAckReordering::ReleasedFrames BlockAckReordering::processReceivedQoSFrame(R
         delete dataPacket;
         return releasedFrames;
     }
-    if (!(sequenceNumber < windowStart + receiveBuffer->getBufferSize()))
+    bool compressed = agreement->getVariant() == BlockAckVariant::COMPRESSED;
+    if (compressed && !(sequenceNumber < windowStart + receiveBuffer->getBufferSize()))
         releasedFrames = advanceReceiveBuffer(agreement, receiveBuffer, sequenceNumber - receiveBuffer->getBufferSize() + 1);
     // The reception of QoS data frames using Normal Ack policy shall not be used by the
     // recipient to reset the timer to detect Block Ack timeout (see 10.5.4).
     // This allows the recipient to delete the Block Ack if the originator does not switch
     // back to using Block Ack.
-    if (receiveBuffer->insertFrame(dataPacket, dataHeader)) {
+    if (receiveBuffer->insertFrame(dataPacket, dataHeader, compressed)) {
         auto record = agreement->getBlockAckRecord();
+        if (compressed && dataHeader->getAckPolicy() == NORMAL_ACK &&
+            (dataHeader->getFragmentNumber() != 0 || dataHeader->getMoreFragments())) {
+            const auto& fragments = receiveBuffer->getBuffer().at(sequenceNumber.get());
+            if (isComplete(fragments)) {
+                auto complete = makeShared<Ieee80211DataHeader>(*dataHeader);
+                complete->setFragmentNumber(0);
+                complete->setMoreFragments(false);
+                record->compressedFrameReceived(complete);
+            }
+        }
         if (agreement->getVariant() == BlockAckVariant::BASIC) {
             if (dataHeader->getAckPolicy() == BLOCK_ACK)
                 agreement->blockAckPolicyFrameReceived(dataHeader);
@@ -97,8 +118,16 @@ BlockAckReordering::ReleasedFrames BlockAckReordering::processReceivedQoSFrame(R
             auto preceding = advanceReceiveBuffer(agreement, receiveBuffer, sequenceNumber);
             releasedFrames.insert(releasedFrames.end(), preceding.begin(), preceding.end());
         }
-        // IEEE Std 802.11-2024, 10.25.6.6.2.1(a)(2): release every consecutive complete unit at the window start.
-        auto consecutiveFrames = collectConsecutiveCompleteFollowingMpdus(receiveBuffer, receiveBuffer->getNextExpectedSequenceNumber());
+        // IEEE Std 802.11-2016, 10.24.4: a full Basic buffer releases its earliest complete MSDU.
+        ReleasedFrames consecutiveFrames;
+        if (!compressed && receiveBuffer->isFull()) {
+            for (auto sequence : orderedSequences(receiveBuffer)) {
+                if (addMsduIfComplete(receiveBuffer, consecutiveFrames, sequence))
+                    break;
+            }
+        }
+        else
+            consecutiveFrames = collectConsecutiveCompleteFollowingMpdus(receiveBuffer, receiveBuffer->getNextExpectedSequenceNumber());
         releaseReceiveBuffer(agreement, receiveBuffer, consecutiveFrames);
         releasedFrames.insert(releasedFrames.end(), consecutiveFrames.begin(), consecutiveFrames.end());
     }
@@ -166,9 +195,11 @@ BlockAckReordering::ReleasedFrames BlockAckReordering::collectCompletePrecedingM
 {
     ReleasedFrames completePrecedingMpdus;
     auto windowStart = receiveBuffer->getNextExpectedSequenceNumber();
-    // Numeric map order cannot preserve delivery order across 4095 -> 0.
-    for (int i = 0; i < receiveBuffer->getBufferSize() && windowStart + i < startingSequenceNumber; i++)
-        addMsduIfComplete(receiveBuffer, completePrecedingMpdus, windowStart + i);
+    auto targetDistance = startingSequenceNumber.forwardDistanceFrom(windowStart);
+    for (auto sequence : orderedSequences(receiveBuffer)) {
+        if (sequence.forwardDistanceFrom(windowStart) < targetDistance)
+            addMsduIfComplete(receiveBuffer, completePrecedingMpdus, sequence);
+    }
     return completePrecedingMpdus;
 }
 
