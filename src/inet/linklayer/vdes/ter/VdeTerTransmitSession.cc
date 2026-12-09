@@ -17,11 +17,6 @@ constexpr int historyFrames = 3;
 constexpr int maxOutstanding = historyFrames * VdeTerDataFragmentSerializer::MAX_FRAME_FRAGMENTS;
 constexpr unsigned maxTransmissions = 4;
 
-int getFragmentCapacity(uint8_t linkId)
-{
-    return physicallayer::getVdesPhyMode(linkId).informationBytes - 4 - VdeTerDataFragmentSerializer::HEADER_BYTES;
-}
-
 simtime_t historyDeadline(const VdesSlotClock& clock, int64_t frame, simtime_t margin)
 {
     return clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame + historyFrames, 0, 0)) + margin;
@@ -34,13 +29,13 @@ void VdeTerMac::startTransmitSession(ShortRequest&& request, const VdeTerAssignm
     const auto peer = assignment.downlink ? assignment.vessel : assignment.controller;
     if ((role == Role::SHIP && !transmitSessions.empty()) || transmitSessions.count(peer))
         throw cRuntimeError("A VDE-TER data association is already active");
-    const auto capacity = getFragmentCapacity(assignment.linkId);
     auto segment = VdeTerUnsignedSegment::encode(request.segmentSequence.value_or(nextSegmentSequence), request.payload);
     if (!request.segmentSequence)
         nextSegmentSequence = (nextSegmentSequence + 1) % VdeTerUnsignedSegment::SEQUENCE_SPACE;
-    const auto count = (segment.size() + capacity - 1) / capacity;
-    transmitSessions.emplace(peer, VdeTerTransmitSession{request.id, request.socket, request.expiry,
-        assignment, std::move(segment), std::vector<VdeTerTransmitSession::Fragment>(count), {}, {}, {}, {}, request.originalSource});
+    VdeTerTransmitSession session{request.id, request.socket, request.expiry,
+        assignment, std::move(segment), {}, {}, {}, {}, {}, request.originalSource, {}};
+    fragmentRemainingSegment(session, assignment.linkId);
+    transmitSessions.emplace(peer, std::move(session));
     scheduleDataSession();
 }
 
@@ -80,6 +75,7 @@ bool VdeTerMac::prepareDataFrame(VdeTerTransmitSession& session, int64_t frame)
     }
 
     VdeTerTransmitSession::Frame result;
+    result.linkId = session.grant.linkId;
     for (int position = 0; position < VdeTerDataFragmentSerializer::MAX_FRAME_FRAGMENTS && result.positions.size() < due.size(); position++) {
         const auto slot = VdeTerSlot::toAbsoluteSlot(frame, lane, position);
         const auto begin = clock.atSlot(slot);
@@ -115,9 +111,8 @@ void VdeTerMac::sendDataPosition(VdeTerTransmitSession& session, VdeTerTransmitS
     fragment->setFramePosition(position);
     fragment->setFragmentNumber(next.ordinal % 256);
     fragment->setContinueResource(position == size && frame.continuation);
-    const auto capacity = getFragmentCapacity(session.grant.linkId);
-    const auto offset = static_cast<size_t>(next.ordinal) * capacity;
-    const auto count = std::min(static_cast<size_t>(capacity), session.segment.size() - offset);
+    const auto offset = state.offset;
+    const auto count = state.length;
     fragment->setPayloadArraySize(count);
     for (size_t i = 0; i < count; i++)
         fragment->setPayload(i, session.segment[offset + i]);
@@ -149,7 +144,7 @@ simtime_t VdeTerMac::transmitSessionWake(const VdeTerTransmitSession& session) c
         return simTime();
     const auto activation = session.grant.activation;
     const auto lane = session.grant.tdmaChannel;
-    if (!session.frames.count(activation))
+    if (!session.pendingLinkId && !session.frames.count(activation))
         wake = std::min(wake, clock.atSlot(VdeTerSlot::toAbsoluteSlot(activation, lane, 0)));
     if (session.missedSince)
         wake = std::min(wake, historyDeadline(clock, *session.missedSince, arrivalMargin));
@@ -192,7 +187,8 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
         return;
     }
     const auto activation = session.grant.activation;
-    if (!session.frames.count(activation) && clock.atSlot(VdeTerSlot::toAbsoluteSlot(activation, lane, 0)) <= now &&
+    if (!session.pendingLinkId && !session.frames.count(activation) &&
+        clock.atSlot(VdeTerSlot::toAbsoluteSlot(activation, lane, 0)) <= now &&
         !prepareDataFrame(session, activation)) {
         finishTransmitSession(session.peer(), session.grant.broadcast ? VDE_NO_ACCESS : VDE_NO_ACK, true);
         return;
@@ -233,7 +229,7 @@ void VdeTerMac::stepTransmitSession(VdeTerTransmitSession& session)
 }
 
 void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal,
-    int64_t slot, VdeTerMap map)
+    int64_t slot, VdeTerMap map, uint8_t linkId)
 {
     if (transmitSessions.empty())
         return;
@@ -248,56 +244,68 @@ void VdeTerMac::processSessionResponse(const VdeTerAcknowledgment *ack, const Vd
     const auto opportunity = getVdeTerOpportunity(map, slot);
     const auto frame = opportunity.slot.frame;
     const auto current = session.frames.find(frame);
-    if (current == session.frames.end() || current->second.checked || opportunity.function != VdeTerSlotFunction::DSCH ||
+    if (current == session.frames.end() || current->second.checked || current->second.linkId != linkId ||
+        opportunity.function != VdeTerSlotFunction::DSCH ||
         opportunity.logicalChannel != grant.receiveChannel || map != grant.replyMap)
         return;
 
+    const auto validAck = ack != nullptr && ack->getSourceId() == session.peer() && ack->getDestinationId() == stationId;
+    bool historyClear = true;
+    if (validAck) {
+        current->second.acknowledgment = true;
+        session.missedSince.reset();
+        for (int i = 0; i < historyFrames; i++) {
+            const auto mask = ack->getNackMask(i);
+            historyClear &= mask == 0;
+            const auto item = session.frames.find(frame - (historyFrames - 1 - i));
+            if (item == session.frames.end())
+                continue;
+            for (size_t pos = 0; pos < item->second.positions.size(); pos++) {
+                const auto& location = item->second.positions[pos];
+                auto& state = session.fragments[location.ordinal];
+                if (location.sent && (mask & (1u << pos)) == 0) {
+                    state.confirmed = true;
+                    state.retry = false;
+                }
+                else if (!state.confirmed)
+                    state.retry = true;
+            }
+        }
+    }
+    const auto adaptation = validAck ? ack->getAdaptation() : 0;
+    const auto recommended = !adaptiveMode || adaptation == 0 || adaptation == 3 ? linkId : adaptation == 1 ? 19 : 17;
+    const auto changesMode = recommended != linkId;
+    const auto legalMode = !changesMode || (validAck && historyClear && canChangeLinkId(session));
     const auto acceptsRenewal = !grant.downlink && renewal != nullptr && renewal->getSourceId() == grant.controller &&
         renewal->getDestinationId() == stationId && renewal->getTransmitChannel() == grant.transmitChannel &&
-        renewal->getReceiveChannel() == grant.receiveChannel && renewal->getLinkId() == grant.linkId &&
-        (ack == nullptr || (ack->getSourceId() == renewal->getSourceId() && ack->getDestinationId() == renewal->getDestinationId()));
+        renewal->getReceiveChannel() == grant.receiveChannel && renewal->getLinkId() == recommended &&
+        (ack == nullptr || validAck) && legalMode;
+    if (validAck) {
+        const auto done = std::all_of(session.fragments.begin(), session.fragments.end(), [](const auto& state) { return state.confirmed; });
+        if (done || adaptation == 3) {
+            finishTransmitSession(session.peer(), done ? VDE_SUCCESS : VDE_NO_ACK, true);
+            scheduleDataSession();
+            return;
+        }
+    }
     if (acceptsRenewal) {
+        if (changesMode)
+            fragmentRemainingSegment(session, recommended);
+        session.grant.linkId = recommended;
         session.grant.activation = frame + renewal->getFrameDelay();
         session.grant.expiry = session.grant.activation + historyFrames;
         uplink = session.grant;
     }
-    if (ack == nullptr || ack->getSourceId() != session.peer() || ack->getDestinationId() != stationId) {
-        scheduleDataSession();
-        return;
-    }
-    current->second.acknowledgment = true;
-    session.missedSince.reset();
-    for (int i = 0; i < historyFrames; i++) {
-        const auto item = session.frames.find(frame - (historyFrames - 1 - i));
-        if (item == session.frames.end())
-            continue;
-        const auto mask = ack->getNackMask(i);
-        for (size_t pos = 0; pos < item->second.positions.size(); pos++) {
-            const auto& location = item->second.positions[pos];
-            auto& state = session.fragments[location.ordinal];
-            if (location.sent && (mask & (1u << pos)) == 0) {
-                state.confirmed = true;
-                state.retry = false;
-            }
-            else if (!state.confirmed)
-                state.retry = true;
-        }
-    }
-    const auto done = std::all_of(session.fragments.begin(), session.fragments.end(), [](const auto& state) { return state.confirmed; });
-    if (done)
-        finishTransmitSession(session.peer(), VDE_SUCCESS, true);
-    else if (ack->getAdaptation() == 3)
-        finishTransmitSession(session.peer(), VDE_NO_ACK, true);
-    else if (grant.activation <= frame) {
-        if (grant.downlink) {
-            if (!session.missingRenewal)
-                session.missingRenewal = frame;
-            session.renewalSlot = VdeTerSlot::toAbsoluteSlot(frame + 1, 0, 0);
-            scheduleShortAccess();
-        }
-        else if (!acceptsRenewal)
+    if (validAck && grant.downlink && (grant.activation <= frame || (changesMode && legalMode))) {
+        if (changesMode && legalMode)
+            session.pendingLinkId = recommended;
+        if (!session.missingRenewal)
             session.missingRenewal = frame;
+        session.renewalSlot = VdeTerSlot::toAbsoluteSlot(frame + 1, 0, 0);
+        scheduleShortAccess();
     }
+    else if (validAck && !grant.downlink && !acceptsRenewal && grant.activation <= frame)
+        session.missingRenewal = frame;
     scheduleDataSession();
 }
 

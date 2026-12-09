@@ -85,8 +85,15 @@ void VdeTerMac::processDownlinkAccess(int64_t slot)
                 item.overlaps(frame + 1, frame + 1 + holdFrames);
         }))
             continue;
-        const auto grant = makeDownlinkGrant(current, 1);
-        if (sendFrame(grant, current.linkId, frequency, "VDE-TER downlink renewal")) {
+        auto grant = makeDownlinkGrant(current, 1);
+        if (session.pendingLinkId)
+            grant->setLinkId(*session.pendingLinkId);
+        if (sendFrame(grant, downlinkMode, frequency, "VDE-TER downlink renewal")) {
+            if (session.pendingLinkId) {
+                fragmentRemainingSegment(session, *session.pendingLinkId);
+                session.grant.linkId = *session.pendingLinkId;
+                session.pendingLinkId.reset();
+            }
             session.grant.activation = frame + 1;
             session.grant.expiry = frame + 1 + holdFrames;
             assignments.push_back(session.grant);
@@ -182,9 +189,15 @@ bool VdeTerMac::processDownlinkGrant(const VdeTerResourceRequest *announcement, 
         if (existing == receiveSessions.end())
             return true;
         auto& session = existing->second;
-        if (!session.receiveGrant || session.broadcast || session.receiveGrant->tdmaChannel != assignment.tdmaChannel ||
-            session.receiveGrant->linkId != assignment.linkId)
+        if (!session.receiveGrant || session.broadcast || session.receiveGrant->tdmaChannel != assignment.tdmaChannel)
             return true;
+        if (session.receiveGrant->linkId != assignment.linkId) {
+            if (!adaptiveMode || session.recommendedLinkId != assignment.linkId)
+                return true;
+            if (!session.frames.count(session.receiveGrant->activation))
+                session.receiveGrantFrames.erase(session.receiveGrant->activation);
+            session.recommendedLinkId.reset();
+        }
         session.receiveGrant = assignment;
         session.receiveGrantFrames.insert(assignment.activation);
         session.latestFrame = std::max(session.latestFrame, assignment.activation);

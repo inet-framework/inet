@@ -10,6 +10,36 @@
 
 namespace inet::vdes::test {
 
+class VdeTerModeControlChannel : public cIdealChannel
+{
+  private:
+    bool changed = false;
+
+  public:
+    virtual Result processMessage(cMessage *message, const SendOptions&, simtime_t) override
+    {
+        Result result;
+        if (changed)
+            return result;
+        auto packet = check_and_cast<Packet *>(message);
+        const auto messages = decodeVdeTerFrames(*packet);
+        if (messages.size() != 2 || messages.front()->getMessageType() != 13 || messages.back()->getMessageType() != 4)
+            return result;
+        const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
+        if (!grant || grant->getLinkId() != 19)
+            return result;
+        auto replacement = staticPtrCast<VdeTerResourceAllocation>(grant->dupShared());
+        replacement->setLinkId(17);
+        const auto block = encodeVdeTerFrames(17, {messages.front(), replacement});
+        packet->eraseAtFront(packet->getDataLength());
+        packet->insertAtFront(block);
+        changed = true;
+        return result;
+    }
+};
+
+Define_Channel(VdeTerModeControlChannel);
+
 class VdeTerAutonomousProbe : public cSimpleModule, public cListener
 {
   private:
@@ -35,6 +65,7 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
     cMessage *script = nullptr;
     cMessage *check = nullptr;
     cMessage *bandProbe = nullptr;
+    cMessage *reducePower = nullptr;
     std::string scenario;
     int step = 0;
     int variant = 0;
@@ -59,6 +90,16 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
     int duplexDownlinkAcks = 0;
     int duplexShortReplies = 0;
     simtime_t upperBurstEnd;
+    int lostFrame = -1;
+    int interferenceCount = 0;
+    std::map<int64_t, uint8_t> adaptiveGrants;
+    std::map<int64_t, uint8_t> adaptiveData;
+    std::map<int64_t, uint8_t> adaptiveReplies;
+    std::map<int64_t, uint8_t> adaptiveQuality;
+    std::map<int64_t, uint8_t> recommendations;
+    std::map<int64_t, int> adaptiveNacks;
+    size_t mode17Bytes = 0;
+    size_t mode19Bytes = 0;
     std::optional<Grant> firstGrant;
     std::map<std::pair<uint32_t, int64_t>, Grant> grants;
     std::map<uint32_t, std::vector<int64_t>> shortFrames;
@@ -116,10 +157,21 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
         script = new cMessage("Scripted autonomous-band condition");
         check = new cMessage("Check decoded grant observations");
         bandProbe = new cMessage("Check radio switch with in-flight arrivals");
+        reducePower = new cMessage("Reduce mode 19 link quality before its first frame");
+        if (scenario == "adaptive" && variant == 2) {
+            auto source = network->getSubmodule("ship", 0)->getSubmodule("terRadio")->gate("receiveOut", 2);
+            auto destination = source->getNextGate();
+            source->disconnect();
+            source->connectTo(destination, cChannelType::get("VdeTerModeControlLoss")->create("inconsistentRenewal"));
+        }
         if (scenario == "transition" && variant == 1) {
             macs[0]->gate("decodedOut")->connectTo(gate("decodedIn"));
             network->getSubmodule("ship", 0)->getSubmodule("terRadio")->getSubmodule("receiver", 2)->subscribe("receptionStateChanged", this);
             scheduleAt(SimTime(60) - SimTime(10, SIMTIME_MS), bandProbe);
+        }
+        else if (scenario == "modeError") {
+            macs[0]->gate("decodedOut")->connectTo(gate("decodedIn"));
+            scheduleAt(SimTime(6), bandProbe);
         }
         else
             scheduleAt(scenario == "transition" ? SimTime(35) : SimTime(5), action);
@@ -132,8 +184,30 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             delete message;
             return;
         }
+        if (message == reducePower) {
+            macs[0]->par("transmitPower").setDoubleValue(1.19e-7);
+            return;
+        }
         if (message == bandProbe) {
             const auto next = bandProbeStep++;
+            if (scenario == "modeError") {
+                auto ack = makeShared<VdeTerAcknowledgment>();
+                ack->setSourceId(controller);
+                ack->setDestinationId(first);
+                const std::array<const char *, 3> names{"Low-SNIR mode 19", "High-SNIR mode 19", "Low-SNIR mode 17"};
+                const auto mode = next == 2 ? 17 : 19;
+                auto packet = new Packet(names[next], encodeVdeTerFrame(mode, ack));
+                packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+                const auto band = packet->addTag<SignalBandReq>();
+                band->setCenterFrequency(getVdeTerDataFrequency(VdeTerLeg::LOWER));
+                band->setBandwidth(Hz(100000));
+                // The second scripted radio is at shore, 200 m from the receiving ship.
+                packet->addTag<SignalPowerReq>()->setPower(W(next == 1 ? 1.75e-7 : 8.76e-8));
+                send(packet, "scriptedOut", 1);
+                if (next < 2)
+                    scheduleAt(simTime() + SimTime(1), bandProbe);
+                return;
+            }
             Ptr<const VdeTerMessage> content;
             if (next == 2) {
                 auto start = makeShared<VdeTerTbbStart>();
@@ -192,11 +266,11 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             auto packet = new Packet("Scripted autonomous fixture RF", encodeVdeTerFrame(17, content));
             packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
             const auto band = packet->addTag<SignalBandReq>();
-            const auto lower = scenario == "short" || (scenario == "duplex" && variant == 2);
+            const auto lower = scenario == "short" || scenario == "adaptive" || (scenario == "duplex" && variant == 2);
             band->setCenterFrequency(getVdeTerDataFrequency(lower ? VdeTerLeg::LOWER : VdeTerLeg::UPPER));
             band->setBandwidth(Hz(100000));
             packet->addTag<SignalPowerReq>()->setPower(W(50));
-            send(packet, "scriptedOut", 0);
+            send(packet, "scriptedOut", scenario == "adaptive" && variant == 1 ? 1 : 0);
             return;
         }
         if (message == check) {
@@ -210,7 +284,22 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
                 apps[2]->submit(0, 7, false);
             return;
         }
-        if (scenario == "duplex") {
+        if (scenario == "adaptive") {
+            if (step++ == 0) {
+                if (variant == 4) {
+                    auto shoreApp = check_and_cast<VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
+                    shoreApp->submitSegment(second, payload(16000));
+                }
+                else {
+                    submit(0, controller, variant == 5 ? 50000 : 16000);
+                    if (variant == 1 || variant == 2)
+                        scheduleAt(SimTime(75), action);
+                }
+            }
+            else
+                submit(0, controller, 500);
+        }
+        else if (scenario == "duplex") {
             auto shoreApp = check_and_cast<VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
             if (step == 0) {
                 const auto board = macs[0]->getActiveBoard();
@@ -262,7 +351,7 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
             sawAisRf = true;
         if (strstr(packet->getName(), "ASM broadcast") != nullptr)
             sawAsmRf = true;
-        if (scenario == "transition" && variant == 1)
+        if ((scenario == "transition" && variant == 1) || scenario == "modeError")
             return;
         const auto messages = decodeVdeTerFrames(*packet);
         if (messages.empty() || (messages.front()->getMessageType() >= 20 && messages.front()->getMessageType() <= 22))
@@ -274,6 +363,45 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
         const auto opportunity = getVdeTerOpportunity(upper ? VdeTerMap::DEFAULT_UPPER :
             duplex ? VdeTerMap::DEFAULT_LOWER : VdeTerMap::CONTROLLED_SIMPLEX, slot);
         const auto frame = opportunity.slot.frame;
+        if (scenario == "adaptive") {
+            require(!upper, "An adaptive data burst left the selected simplex band");
+            const auto mode = packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
+            const auto current = adaptiveData.size();
+            for (const auto& message : messages) {
+                if (const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(message))
+                    adaptiveGrants[frame + grant->getFrameDelay()] = grant->getLinkId();
+                if (const auto fragment = dynamicPtrCast<const VdeTerDataFragment>(message)) {
+                    require(opportunity.function == VdeTerSlotFunction::DC && adaptiveGrants.at(frame) == mode,
+                        "A switched fragment missed its grant or active frame");
+                    adaptiveData[frame] = mode;
+                    if (mode == 17)
+                        mode17Bytes = std::max(mode17Bytes, fragment->getPayloadArraySize());
+                    else
+                        mode19Bytes = std::max(mode19Bytes, fragment->getPayloadArraySize());
+                    if (variant == 3 && current == 0 && interferenceCount == 0) {
+                        lostFrame = frame;
+                        interferenceCount++;
+                        scheduleAt(simTime() + SimTime::fromRaw(1), script);
+                    }
+                }
+                if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(message)) {
+                    require(opportunity.function == VdeTerSlotFunction::DSCH && adaptiveData.at(frame) == mode,
+                        "An adaptive acknowledgment used the wrong response mode");
+                    adaptiveReplies[frame] = mode;
+                    adaptiveQuality[frame] = ack->getChannelQuality();
+                    recommendations[frame] = ack->getAdaptation();
+                    adaptiveNacks[frame] = ack->getNackMask(0) | ack->getNackMask(1) | ack->getNackMask(2);
+                    if (variant == 1 && interferenceCount == 0 && ack->getAdaptation() == 1) {
+                        lostFrame = frame;
+                        interferenceCount++;
+                        scheduleAt(simTime() + SimTime::fromRaw(1), script);
+                    }
+                    if (variant == 5 && ack->getAdaptation() == 1)
+                        scheduleAt(clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame + 1, 0, 0)), reducePower);
+                }
+            }
+            return;
+        }
         if (!upper && scenario == "short") {
             require(messages.front()->getMessageType() == 13 && messages.front()->getSourceId() == absent,
                 "An autonomous endpoint used the lower band");
@@ -402,7 +530,53 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
     virtual void finish() override
     {
         const auto& outcomes = apps[0]->outcomes;
-        if (scenario == "duplex") {
+        if (scenario == "modeError") {
+            require(!switchDecoded.count("Low-SNIR mode 19") && switchDecoded.count("High-SNIR mode 19") &&
+                switchDecoded.count("Low-SNIR mode 17"), "The mode-19 functional threshold disagreed with the reference power cases");
+        }
+        else if (scenario == "adaptive") {
+            const auto shoreApp = check_and_cast<const VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
+            const auto firstFrame = adaptiveData.begin()->first;
+            if (variant == 1 || variant == 2) {
+                require(outcomes.at(1).first == VDE_NO_ACK && outcomes.at(2).first == VDE_SUCCESS &&
+                    !adaptiveData.count(firstFrame + 1), "An incomplete or inconsistent mode control activated RF");
+                verify(shoreApp->segments, first, controller, 500);
+            }
+            else {
+                require(mode17Bytes == 215 && mode19Bytes == 683 && !recommendations.empty(),
+                    "The fixed and adapted information capacities did not reach actual DC");
+                auto firstNew = std::find_if(adaptiveData.begin(), adaptiveData.end(), [](const auto& entry) {
+                    return entry.second == 19;
+                });
+                require(firstNew != adaptiveData.end() && adaptiveReplies.at(firstNew->first) == 19,
+                    "The mode did not change on both data and DSCH");
+                if (variant == 4) {
+                    require(shoreApp->outcomes.at(1).first == VDE_SUCCESS && recommendations.at(firstFrame) == 1 &&
+                        adaptiveGrants.at(firstFrame + 1) == 17 && !adaptiveData.count(firstFrame + 1) &&
+                        firstNew->first == firstFrame + 2, "Downlink adaptation did not defer RF to the replacement assignment");
+                    verify(apps[1]->segments, controller, second, 16000);
+                }
+                else {
+                    require(outcomes.at(1).first == VDE_SUCCESS, "Adaptive uplink did not complete");
+                    if (variant == 3)
+                        require(lostFrame == firstFrame && recommendations.at(firstFrame) == 0 && recommendations.at(firstFrame + 1) == 0 &&
+                            firstNew->first > firstFrame + 1, "The allocater switched before clearing the older missing-fragment history");
+                    else
+                        require(adaptiveQuality.at(firstFrame) == 85 && recommendations.at(firstFrame) == 1 &&
+                            firstNew->first == firstFrame + 1, "10 dB scalar SNIR did not produce the reference CQI and timely mode change");
+                    if (variant == 5) {
+                        const auto downshift = std::find_if(recommendations.begin(), recommendations.end(), [](const auto& entry) {
+                            return entry.second == 2;
+                        });
+                        require(adaptiveQuality.at(firstNew->first) == 82 && downshift != recommendations.end() &&
+                            adaptiveNacks.at(downshift->first) == 0 && adaptiveData.at(downshift->first + 1) == 17 &&
+                            adaptiveReplies.at(downshift->first + 1) == 17, "The mode-19 link did not downshift after clearing its gaps");
+                    }
+                    verify(shoreApp->segments, first, controller, variant == 5 ? 50000 : 16000);
+                }
+            }
+        }
+        else if (scenario == "duplex") {
             const auto shoreApp = check_and_cast<const VdeTerSocketProbe *>(getParentModule()->getSubmodule("shore")->getSubmodule("terApp"));
             require(sawDuplexBoard && lowerFragments > 14 && duplexDownlinkFragments > 14 &&
                 duplexUplinkAcks >= 2 && duplexDownlinkAcks >= 2 && duplexShortReplies == 2,
@@ -475,6 +649,7 @@ class VdeTerAutonomousProbe : public cSimpleModule, public cListener
         cancelAndDelete(script);
         cancelAndDelete(check);
         cancelAndDelete(bandProbe);
+        cancelAndDelete(reducePower);
     }
 };
 

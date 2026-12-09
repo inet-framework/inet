@@ -21,7 +21,8 @@ bool supports(uint8_t linkId, uint8_t type)
 {
     return (linkId == 11 && type >= 20 && type <= 22) ||
         (linkId == 17 && (type == 0 || type == 4 || type == 13 || (type >= 74 && type <= 76) ||
-            type == 90 || type == 92 || type == 93));
+            type == 90 || type == 92 || type == 93)) ||
+        (linkId == 19 && (type == 4 || type == 13 || (type >= 74 && type <= 76)));
 }
 
 bool validOrder(const std::vector<Ptr<const VdeTerMessage>>& messages)

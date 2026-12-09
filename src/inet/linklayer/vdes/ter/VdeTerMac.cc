@@ -84,6 +84,7 @@ void VdeTerMac::initialize(int stage)
         protectBbsc = par("protectBbsc");
         reuseFreeDataForRac = par("reuseFreeDataForRac");
         shoreDuplex = par("duplex");
+        adaptiveMode = par("adaptiveMode");
         const auto delay = par("allocationDelay").intValue();
         const auto lanes = par("uplinkLanes").intValue();
         if (delay < 1 || delay > UINT8_MAX || lanes < 0 || lanes >= VdeTerSlot::TDMA_CHANNELS)
@@ -266,7 +267,7 @@ void VdeTerMac::receiveFrame(Packet *packet)
     }
     const auto incomingUpper = band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::UPPER);
     const auto map = usesDuplexAccess() ? (incomingUpper ? VdeTerMap::DEFAULT_UPPER : VdeTerMap::DEFAULT_LOWER) : dataMap();
-    if (mode == 17 && role != Role::FIXTURE &&
+    if ((mode == 17 || (mode == 19 && adaptiveMode)) && role != Role::FIXTURE &&
         (usesDuplexAccess() ? (role == Role::SHIP || !incomingUpper) : band->getCenterFrequency() == dataFrequency())) {
         const auto timing = packet->getTag<SignalTimeInd>();
         const auto slot = clock.slotAt(timing->getStartTime());
@@ -276,10 +277,12 @@ void VdeTerMac::receiveFrame(Packet *packet)
             const auto grant = dynamicPtrCast<const VdeTerResourceAllocation>(messages.back());
             if (grant && role == Role::SHIP)
                 processAllocation(*grant, slot, map);
-            processSessionResponse(ack.get(), grant.get(), slot, map);
+            processSessionResponse(ack.get(), grant.get(), slot, map, mode);
         }
         else if (opportunity.function == VdeTerSlotFunction::DC && dynamicPtrCast<const VdeTerDataFragment>(first)) {
-            processFragment(*staticPtrCast<const VdeTerDataFragment>(first), slot, map);
+            const auto snir = packet->findTag<SnirInd>();
+            processFragment(*staticPtrCast<const VdeTerDataFragment>(first), slot, map, mode,
+                snir ? snir->getAverageSnir() : NaN);
         }
         else if (role == Role::SHIP && messages.size() == 2) {
             const auto announcement = dynamicPtrCast<const VdeTerResourceRequest>(first);

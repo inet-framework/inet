@@ -26,6 +26,7 @@ simple VdeTerMac extends SimpleModule
         int bulletinShortDataLimit = default(8);
         bool bulletinMobileTransmit = default(true);
         bool duplex = default(false);
+        bool adaptiveMode = default(false);
         int bulletinUpperRacInterval = default(0);
         int bulletinUpperShortDataLimit = default(8);
         bool bulletinUpperMobileTransmit = default(true);
@@ -37,7 +38,7 @@ simple VdeTerMac extends SimpleModule
         int allocationDelay = default(1);
         int uplinkLanes = default(5);
         bool reuseFreeDataForRac = default(true);
-        double transmitPower @unit(W) = default(12.5W);
+        double transmitPower @unit(W) @mutable = default(12.5W);
         @signal[relayOutcome](type=long);
         @class(vdes::ter::VdeTerMac);
     gates:

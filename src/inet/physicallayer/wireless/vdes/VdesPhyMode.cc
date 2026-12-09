@@ -16,6 +16,7 @@ const VdesPhyMode& getVdesPhyMode(uint8_t linkId)
         {7, units::values::Hz(16000), 132, 9600, 760, 3},
         {11, units::values::Hz(25000), 54, 19200, 496, 1},
         {17, units::values::Hz(100000), 234, 76800, 1984, 1},
+        {19, units::values::Hz(100000), 702, 76800, 1984, 1},
     };
     for (const auto& mode : modes)
         if (linkId == mode.linkId)

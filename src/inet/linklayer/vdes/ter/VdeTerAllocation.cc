@@ -67,7 +67,7 @@ std::optional<VdeTerAssignment> VdeTerMac::decodeAssignment(const VdeTerResource
     const auto board = getSelectedBoard();
     const auto autonomous = usesAutonomousAccess();
     if ((!autonomous && (board == nullptr || std::get<0>(board->identity) != grant.getSourceId())) ||
-        grant.getLinkId() != resourceMode)
+        (grant.getLinkId() != resourceMode && (!adaptiveMode || grant.getLinkId() != 19)))
         return std::nullopt;
     const auto frame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
     const auto data = sessionDataMap(downlink);

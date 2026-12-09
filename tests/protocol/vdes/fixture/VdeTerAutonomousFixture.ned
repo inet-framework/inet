@@ -5,6 +5,11 @@ import inet.node.vdes.VdesVessel;
 import inet.physicallayer.wireless.vdes.VdesRadio;
 import inet.physicallayer.wireless.vdes.VdesRadioMedium;
 
+channel VdeTerModeControlLoss extends ned.IdealChannel
+{
+    @class(::inet::vdes::test::VdeTerModeControlChannel);
+}
+
 simple VdeTerAutonomousProbe
 {
     parameters:
@@ -21,6 +26,7 @@ network VdeTerAutonomousFixture
     parameters:
         bool controlled = default(false);
         bool duplex = default(false);
+        int bulletinMinutes = default(1);
     submodules:
         geographicCoordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
             sceneLatitude = 52deg;
@@ -33,7 +39,7 @@ network VdeTerAutonomousFixture
             enableTer = parent.controlled;
             hasTerApp = parent.controlled;
             terApp.typename = "VdeTerSocketProbe";
-            terMac.bulletinLifetimeMinutes = parent.duplex ? 5 : 1;
+            terMac.bulletinLifetimeMinutes = parent.duplex ? 5 : parent.bulletinMinutes;
             terMac.duplex = parent.duplex;
         }
         ship[3]: VdesVessel {

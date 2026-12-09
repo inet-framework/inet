@@ -152,6 +152,7 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     bool dataAccessInitialized = false;
     bool shoreDuplex = false;
     bool activeDuplex = false;
+    bool adaptiveMode = false;
     std::optional<uint32_t> accessController;
     units::values::W detectionPower;
     int socketId = -1;
@@ -267,11 +268,14 @@ class INET_API VdeTerMac : public OperationalBase, public cListener
     simtime_t sessionResponseEnd(int64_t frame, int lane) const;
     simtime_t transmitSessionWake(const VdeTerTransmitSession& session) const;
     void stepTransmitSession(VdeTerTransmitSession& session);
-    void processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal, int64_t slot, VdeTerMap map);
+    void processSessionResponse(const VdeTerAcknowledgment *ack, const VdeTerResourceAllocation *renewal,
+        int64_t slot, VdeTerMap map, uint8_t linkId);
+    bool canChangeLinkId(const VdeTerTransmitSession& session) const;
+    void fragmentRemainingSegment(VdeTerTransmitSession& session, uint8_t linkId);
     void holdUsedAssignment(const VdeTerAssignment& assignment, int64_t frame);
     void startReceiveSession(uint32_t peer, uint32_t originalSource, uint32_t originalDestination, int64_t frame);
-    void processFragment(const VdeTerDataFragment& fragment, int64_t slot, VdeTerMap map);
-    void tryDeliverSegment(VdeTerReceiveSession& session, int capacity, int64_t replySlot);
+    void processFragment(const VdeTerDataFragment& fragment, int64_t slot, VdeTerMap map, uint8_t linkId, double meanSnir);
+    void tryDeliverSegment(VdeTerReceiveSession& session, int64_t replySlot);
     void queueRelay(const VdeTerSegmentData& segment, int64_t replySlot);
     void reportRelayOutcome(uint32_t source, uint32_t destination, VdeServiceResult result);
     void sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& session, int64_t frame, VdeTerReceiveSession::Frame& received);

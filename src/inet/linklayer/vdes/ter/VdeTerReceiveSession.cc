@@ -64,7 +64,7 @@ void VdeTerMac::startReceiveSession(uint32_t peer, uint32_t originalSource, uint
     receiveSessions[peer] = std::move(session);
 }
 
-void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot, VdeTerMap map)
+void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot, VdeTerMap map, uint8_t linkId, double meanSnir)
 {
     const auto peer = fragment.getSourceId();
     const auto resource = getVdeTerOpportunity(map, slot);
@@ -83,7 +83,7 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
     const auto assigned = std::find_if(assignments.begin(), assignments.end(), [&](const VdeTerAssignment& item) {
         return item.downlink == downlink && item.autonomous == usesAutonomousAccess() && item.broadcast == session.broadcast &&
             item.vessel == vessel && item.controller == controller && item.dataMap == map &&
-            item.activation == frame && item.transmitChannel == resource.logicalChannel &&
+            item.activation == frame && item.transmitChannel == resource.logicalChannel && item.linkId == linkId &&
             (receiveGrant == nullptr || (receiveGrant->tdmaChannel == item.tdmaChannel && session.receiveGrantFrames.count(frame)));
     });
     if (assigned == assignments.end())
@@ -100,7 +100,9 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
     const auto position = fragment.getFramePosition() - 1;
     const auto ordinal = unwrap(fragment.getFragmentNumber(), session.firstMissing);
     const auto capacity = capacityOf(assignment.linkId);
-    const auto maximum = (VdeTerUnsignedSegment::HEADER_BYTES + VdeTerUnsignedSegment::MAX_PAYLOAD_BYTES + capacity - 1) / capacity;
+    const auto minimumCapacity = capacityOf(17);
+    const auto maximum = (VdeTerUnsignedSegment::HEADER_BYTES + VdeTerUnsignedSegment::MAX_PAYLOAD_BYTES + minimumCapacity - 1) /
+        minimumCapacity;
     if (ordinal < 0 || ordinal >= maximum || fragment.getPayloadArraySize() > static_cast<size_t>(capacity)) {
         scheduleDataSession();
         return;
@@ -122,38 +124,40 @@ void VdeTerMac::processFragment(const VdeTerDataFragment& fragment, int64_t slot
         }
         session.header = header;
     }
-    if (session.header) {
-        const auto length = VdeTerUnsignedSegment::HEADER_BYTES + session.header->payloadBytes;
-        const auto remainder = length - ordinal * capacity;
-        if (remainder <= 0 || bytes.size() != static_cast<size_t>(std::min(remainder, capacity))) {
+    if (session.header && ordinal == session.firstMissing) {
+        const auto length = size_t(VdeTerUnsignedSegment::HEADER_BYTES + session.header->payloadBytes);
+        if (session.contiguousBytes >= length ||
+            bytes.size() != std::min(length - session.contiguousBytes, size_t(capacity))) {
             scheduleDataSession();
             return;
         }
     }
     const auto previous = session.fragments.find(ordinal);
-    if (previous != session.fragments.end() && previous->second != bytes) {
+    if (previous != session.fragments.end() && previous->second.bytes != bytes) {
         scheduleDataSession();
         return;
     }
-    session.fragments.try_emplace(ordinal, std::move(bytes));
+    session.fragments.try_emplace(ordinal, VdeTerReceiveSession::Fragment{std::move(bytes), static_cast<size_t>(capacity)});
     current.ordinals[position] = ordinal;
     current.received |= 1u << position;
+    current.quality.add(meanSnir, linkId);
     if (position == count - 1)
         current.continuation = fragment.getContinueResource();
-    while (session.fragments.count(session.firstMissing))
+    for (auto next = session.fragments.find(session.firstMissing); next != session.fragments.end(); next = session.fragments.find(session.firstMissing)) {
+        session.contiguousBytes += next->second.bytes.size();
         session.firstMissing++;
+    }
     holdUsedAssignment(assignment, frame);
-    tryDeliverSegment(session, capacity, reply);
+    tryDeliverSegment(session, reply);
     scheduleDataSession();
 }
 
-void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity, int64_t replySlot)
+void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int64_t replySlot)
 {
     if (session.delivered || !session.header)
         return;
-    const auto segmentBytes = VdeTerUnsignedSegment::HEADER_BYTES + session.header->payloadBytes;
-    const auto count = (segmentBytes + capacity - 1) / capacity;
-    if (session.firstMissing < count)
+    const auto segmentBytes = size_t(VdeTerUnsignedSegment::HEADER_BYTES + session.header->payloadBytes);
+    if (session.contiguousBytes != segmentBytes)
         return;
     auto indication = makeShared<VdeTerSegmentData>();
     indication->setSourceId(session.originalSource);
@@ -162,12 +166,14 @@ void VdeTerMac::tryDeliverSegment(VdeTerReceiveSession& session, int capacity, i
     indication->setPayloadArraySize(session.header->payloadBytes);
     indication->setChunkLength(B(segmentBytes));
     size_t written = 0;
-    for (int ordinal = 0; ordinal < count; ordinal++) {
+    size_t read = 0;
+    for (int ordinal = 0; ordinal < session.firstMissing; ordinal++) {
         const auto& fragment = session.fragments.at(ordinal);
-        if (fragment.size() != static_cast<size_t>(std::min(capacity, segmentBytes - capacity * ordinal)))
+        if (fragment.bytes.size() != std::min(fragment.capacity, segmentBytes - read))
             return;
-        for (size_t i = ordinal == 0 ? VdeTerUnsignedSegment::HEADER_BYTES : 0; i < fragment.size(); i++)
-            indication->setPayload(written++, fragment[i]);
+        read += fragment.bytes.size();
+        for (size_t i = ordinal == 0 ? VdeTerUnsignedSegment::HEADER_BYTES : 0; i < fragment.bytes.size(); i++)
+            indication->setPayload(written++, fragment.bytes[i]);
     }
     session.delivered = true;
     if (role == Role::SHORE && !session.broadcast && session.originalDestination != stationId)
@@ -197,6 +203,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
     auto ack = makeShared<VdeTerAcknowledgment>();
     ack->setSourceId(stationId);
     ack->setDestinationId(peer);
+    bool historyClear = true;
     for (int i = 0; i < historyFrames; i++) {
         const auto prior = frame - (historyFrames - 1 - i);
         const auto entry = session.frames.find(prior);
@@ -209,12 +216,19 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
         }))
             mask = unknownFrameMask;
         ack->setNackMask(i, mask);
+        historyClear &= mask == 0;
     }
+    ack->setChannelQuality(received.quality.mean());
+    const auto recommendation = adaptiveMode && historyClear && !session.delivered && session.firstMissing > 0 ?
+        received.quality.recommendedLinkId(old.linkId) : old.linkId;
+    if (recommendation != old.linkId)
+        ack->setAdaptation(recommendation > old.linkId ? 1 : 2);
 
     const auto frequency = frequencyOf(old.replyMap);
     if (downlink) {
-        if (canUseDataAccess(old.replyMap) && transmitSessions.empty())
-            sendFrame(ack, old.linkId, frequency, "VDE-TER downlink acknowledgment");
+        if (canUseDataAccess(old.replyMap) && transmitSessions.empty() &&
+            sendFrame(ack, old.linkId, frequency, "VDE-TER downlink acknowledgment") && recommendation != old.linkId)
+            session.recommendedLinkId = recommendation;
         return;
     }
 
@@ -231,7 +245,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
         renewal->setDestinationId(peer);
         renewal->setTransmitChannel(old.transmitChannel);
         renewal->setReceiveChannel(old.receiveChannel);
-        renewal->setLinkId(old.linkId);
+        renewal->setLinkId(recommendation);
         renewal->setFrameDelay(1);
     }
     else if (wanted)
@@ -240,7 +254,7 @@ void VdeTerMac::sendDataAcknowledgment(uint32_t peer, VdeTerReceiveSession& sess
     const auto sent = renewal ? sendFrames({ack, renewal}, old.linkId, frequency, "VDE-TER Message 13 and 4") :
         sendFrame(ack, old.linkId, frequency, "VDE-TER data acknowledgment");
     if (sent && renewal) {
-        assignments.push_back({stationId, peer, old.transmitChannel, old.receiveChannel, old.linkId,
+        assignments.push_back({stationId, peer, old.transmitChannel, old.receiveChannel, renewal->getLinkId(),
             old.tdmaChannel, frame + 1, frame + 1 + historyFrames, false, false, autonomous, old.dataMap, old.replyMap});
         if (autonomous)
             session.receiveGrantFrames.insert(frame + 1);

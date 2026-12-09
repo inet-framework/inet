@@ -25,7 +25,8 @@ bool valid(const VdeTerResourceRequest& request)
 bool valid(const VdeTerResourceAllocation& value)
 {
     return value.getMessageType() == 4 && value.getSourceId() != 0 &&
-        value.getSourceId() != value.getDestinationId() && value.getFrameDelay() >= 1 && value.getLinkId() == 17;
+        value.getSourceId() != value.getDestinationId() && value.getFrameDelay() >= 1 &&
+        (value.getLinkId() == 17 || value.getLinkId() == 19);
 }
 
 } // namespace
