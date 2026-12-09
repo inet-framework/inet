@@ -261,10 +261,10 @@ void Gptp::sendFollowUp(int portId)
         // the transmission of the sync message by the upstream neighbor, in the local time base
         clocktime_t upstreamTxTime = syncReceiverProcess.syncReceptionStartUnsynchronized - pdelay / neighborRateRatio;
         // the propagation delay of the upstream link plus the residence time in this bridge
-        clocktime_t residenceTime = process.syncTransmissionStartUnsynchronized - upstreamTxTime;
-        ASSERT(residenceTime >= 0);
+        clocktime_t timeSinceUpstreamTx = process.syncTransmissionStartUnsynchronized - upstreamTxTime;
+        ASSERT(timeSinceUpstreamTx >= 0);
         ASSERT(pdelay >= 0);
-        followUp->setCorrectionField(syncReceiverProcess.followUp->getCorrectionField() + gmRateRatio * residenceTime);
+        followUp->setCorrectionField(syncReceiverProcess.followUp->getCorrectionField() + gmRateRatio * timeSinceUpstreamTx);
         followUp->setPreciseOriginTimestamp(syncReceiverProcess.followUp->getPreciseOriginTimestamp());
     }
     followUp->getFollowUpInformationTLVForUpdate().setRateRatio(gmRateRatio.toDouble());
