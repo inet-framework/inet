@@ -2703,6 +2703,17 @@ bool Hcf::canAdmitPreparedData(const FrameSequenceContext *context, const Prepar
     return true;
 }
 
+std::optional<b> Hcf::getHtAmsduMpduLengthLimit(const Ptr<const Ieee80211DataHeader>& header, const IIeee80211Mode *mode) const
+{
+    if (!header->getAMsduPresent() || !dynamic_cast<const Ieee80211HtMode *>(mode))
+        return std::nullopt;
+    auto peer = mib->findPeerHtState(header->getReceiverAddress());
+    if (!peer || !peer->negotiatedCapabilities)
+        return std::nullopt;
+    // IEEE Std 802.11-2024, 10.11: the advertised limit applies to the A-MSDU body.
+    return header->getChunkLength() + peer->negotiatedCapabilities->peerAdvertisement.maxAmsduLength + B(4);
+}
+
 bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const
 {
     if (prepared.cancelled || prepared.modeSet != modeSet)
@@ -2746,6 +2757,9 @@ bool Hcf::validatePreparedData(const PreparedDataTransmission& prepared, simtime
     else if (!edca->getChannelOwner()->getInProgressFrames()->containsFrame(prepared.frame) ||
         !isFrameEligible(prepared.frame, true) || edca->getLifetimeHandler()->isExpired(prepared.frame, start))
         return false;
+    auto maxMpduLength = getHtAmsduMpduLengthLimit(header, prepared.dataMode);
+    if (maxMpduLength && prepared.frame->getDataLength() > *maxMpduLength)
+        return false;
     auto peer = mib->findPeerHtState(header->getReceiverAddress());
     const auto *operation = mib->hasHtOperation() ? &mib->getHtOperation() : nullptr;
     bool htEligible = mib->relationshipAllowsHt(header->getReceiverAddress());
@@ -2784,8 +2798,17 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
     prepared->agreement = agreement;
     auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
     auto queue = edca->getChannelOwner()->getPendingQueue();
-    auto prepareQueuedData = [&](bool allowAmsdu) {
-        prepared->preparation = service->prepareFrame(queue, allowAmsdu);
+    auto prepareQueuedData = [&](bool allowAmsdu, std::optional<b> maxMpduLength = std::nullopt) {
+        if (maxMpduLength) {
+            if (auto sized = dynamic_cast<IBasicBlockAckDataPreparation *>(service)) {
+                auto fits = [limit = *maxMpduLength](b length) { return length <= limit; };
+                prepared->preparation = sized->prepareFrame(queue, allowAmsdu, fits);
+            }
+            if (!prepared->preparation || prepared->preparation->packet->getDataLength() > *maxMpduLength)
+                prepared->preparation = service->prepareFrame(queue, false);
+        }
+        else
+            prepared->preparation = service->prepareFrame(queue, allowAmsdu);
         if (!prepared->preparation)
             return false;
         prepared->frame = prepared->preparation->packet.get();
@@ -2813,6 +2836,12 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
                     return DataPreparationResult::DEFERRED;
                 continue;
             }
+        }
+        auto maxMpduLength = getHtAmsduMpduLengthLimit(selected, prepared->dataMode);
+        if (prepared->preparation && maxMpduLength && packet->getDataLength() > *maxMpduLength) {
+            if (!prepareQueuedData(true, maxMpduLength))
+                return DataPreparationResult::DEFERRED;
+            continue;
         }
         auto policy = originatorAckPolicy->computeAckPolicy(packet, selected, agreement);
         selected = nullptr;

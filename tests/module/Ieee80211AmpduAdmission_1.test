@@ -17,6 +17,9 @@ Case 18 receives a slower CTS that exhausts a tight zero-limit reservation.
 The first grant preserves both queued sources, and the next grant uses the observed timing and delivers them.
 Cases 19 and 21 complete the exchange with a conservative and an exact-fit reservation.
 Case 20 uses HT20 short GI to decline A-MPDU and send both MSDUs in one standalone A-MSDU.
+Cases 22 through 24 queue three 1300-byte MSDUs at short GI. A 3839-byte peer
+limit admits an A-MSDU of two subframes, including when A-MPDU is disabled.
+A peer advertising 7935 bytes permits all three subframes in one A-MSDU.
 The selected mode supplies the boundary lengths and the reduction budget.
 The fixture seeds accepted agreements and the singleton's prior failed attempt.
 It checks current HCF and Tx behavior, not ADDBA negotiation or the seeded prior transmission.
@@ -24,7 +27,7 @@ The campaign uses HT20 MCS0 and MCS7, long GI, both bands, scalar reception, and
 At MCS0, case 3 proves that the selected spacing needs no extra delimiter.
 At MCS7, case 3 proves that extra delimiters cross the RTS threshold.
 
-%extraargs: -r 0..60
+%extraargs: -r 0..63
 
 %file: AmpduAdmission.cc
 #include <iostream>
@@ -40,6 +43,7 @@ At MCS7, case 3 proves that extra delimiters cross the RTS threshold.
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosMacDataService.h"
 #include "inet/linklayer/ieee80211/mac/originator/QosRtsPolicy.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
@@ -216,7 +220,7 @@ class AdmissionHcf : public Hcf
     bool rtsFailureCase() const { return scenario() >= 13 && scenario() <= 15; }
     bool reservationCase() const { return scenario() == 16 || scenario() == 17; }
     bool zeroLimitCtsCase() const { return scenario() == 18 || scenario() == 19 || scenario() == 21; }
-    bool standaloneAmsduCase() const { return scenario() == 20; }
+    bool standaloneAmsduCase() const { return scenario() == 20 || scenario() >= 22; }
     AdmissionDriver *driver() const {
         return check_and_cast<AdmissionDriver *>(getSimulation()->getSystemModule()->getSubmodule("driver"));
     }
@@ -264,6 +268,7 @@ class AdmissionHcf : public Hcf
     int memberDisposals = 0;
     int standaloneMpdus = 0;
     int standaloneAmsdus = 0;
+    b standaloneAmsduLength;
     B submittedLength = B(0);
     int submittedMembers = 0;
     int proposedMembers = 0;
@@ -286,6 +291,12 @@ class AdmissionHcf : public Hcf
         auto peerCapabilities = mib->getLocalHtCapabilities();
         if (source() && scenario() == 3)
             peerCapabilities.minimumMpduStartSpacing = 7;
+        if (scenario() >= 22) {
+            auto advertisement = makeHtCapabilitiesElement(peerCapabilities);
+            advertisement.maxAmsduLength7935 = scenario() == 23;
+            peerCapabilities = makeHtCapabilities(advertisement);
+            ASSERT(makeHtCapabilitiesElement(peerCapabilities).maxAmsduLength7935 == advertisement.maxAmsduLength7935);
+        }
         mib->setPeerHtCapabilities(peer, peerCapabilities);
         if (source()) {
             selection.delegate = rateSelection;
@@ -310,6 +321,11 @@ class AdmissionHcf : public Hcf
         ASSERT(source());
         int count = reservationCase() ? 4 : scenario() == 4 ? 3 : singletonCase() ? 1 : 2;
         int length = scenario() == 4 || singletonCase() ? 1000 : 64;
+        if (scenario() >= 22) {
+            count = 3;
+            length = 1330;
+            driver()->verifyAfter(SimTime(4, SIMTIME_MS));
+        }
         std::vector<Packet *> frames;
         if (scenario() >= 10 && scenario() <= 12) {
             auto ht = check_and_cast<const Ieee80211HtMode *>(expectedMode);
@@ -465,9 +481,13 @@ class AdmissionHcf : public Hcf
         }
         else if (standaloneAmsduCase()) {
             ASSERT(rtsSent == 0 && submissions == 0);
-            ASSERT(standaloneMpdus == 1 && standaloneAmsdus == 1 && receiver->delivered == 2);
+            int expectedMpdus = scenario() == 22 || scenario() == 24 ? 2 : 1;
+            ASSERT(standaloneMpdus == expectedMpdus && standaloneAmsdus == 1);
+            ASSERT(receiver->delivered == int(sources.size()));
+            if (scenario() >= 22)
+                ASSERT(standaloneAmsduLength == B(scenario() == 23 ? 3946 : 2630));
             ASSERT(selection.aMsduDataQueries > 0);
-            ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(1));
+            ASSERT(service()->getNextSequenceNumber(peer, 0) == SequenceNumberCyclic(expectedMpdus));
         }
         else if (reservationCase()) {
             ASSERT(checkedReservation && rtsSent == 1 && ctsReceived == 1);
@@ -590,8 +610,10 @@ class AdmissionHcf : public Hcf
             if (standaloneAmsduCase()) {
                 if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
                     standaloneMpdus++;
-                    if (data->getAMsduPresent())
+                    if (data->getAMsduPresent()) {
                         standaloneAmsdus++;
+                        standaloneAmsduLength = packet->getDataLength() - data->getChunkLength() - B(4);
+                    }
                     driver()->verifyAfter(SimTime(1, SIMTIME_MS));
                 }
             }
@@ -737,7 +759,8 @@ module AdmissionHcf extends Hcf {
         int scenario;
         int mcs;
         bool band5;
-        originatorMacDataService.msduAggregationPolicy.typename = default(scenario == 20 ? "BasicMsduAggregationPolicy" : "");
+        originatorMacDataService.msduAggregationPolicy.typename = default(scenario == 20 || scenario >= 22 ? "BasicMsduAggregationPolicy" : "");
+        originatorMacDataService.mpduAggregationPolicy.typename = default(scenario == 24 ? "" : "HtMpduAggregationPolicy");
         @class(::AdmissionHcf);
 }
 module AdmissionRtsPolicy extends QosRtsPolicy { parameters: @class(::AdmissionRtsPolicy); }
@@ -763,14 +786,13 @@ record-scalar-results = false
 **.wlan[0].opMode = ${band5} ? "ac" : "n(mixed-2.4Ghz)"
 **.wlan[0].mac.qosStation = true
 **.wlan[0].mac.hcf.typename = "AdmissionHcf"
-**.wlan[0].mac.hcf.scenario = ${scenario=0..21}
+**.wlan[0].mac.hcf.scenario = ${scenario=0..24}
 **.wlan[0].mac.hcf.mcs = ${mcs=0,7}
 **.wlan[0].mac.hcf.band5 = ${band5=false,true}
 **.wlan[0].mac.hcf.isBlockAckSupported = true
 **.wlan[0].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 **.wlan[0].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = -1
-**.wlan[0].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
-**.wlan[0].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = ${scenario} == 20 ? 0B : 1000B
+**.wlan[0].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = ${scenario} == 20 || ${scenario} >= 22 ? 0B : 1000B
 **.wlan[0].mac.hcf.rtsPolicy.typename = "AdmissionRtsPolicy"
 **.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = ${mcs} == 0 ? 6.5Mbps : 65Mbps
 **.wlan[0].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
@@ -780,7 +802,7 @@ record-scalar-results = false
 *.receiver.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 21 ? 24Mbps : 6Mbps
 **.wlan[0].mac.hcf.rateSelection.controlFrameBitrate = 6Mbps
 **.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
-**.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 20 ? 6Mbps : -1bps
+**.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 20 || ${scenario} >= 22 ? 6Mbps : -1bps
 **.wlan[0].mac.hcf.multipleProtectionResponseAirtimeBound = (${scenario} == 18 || ${scenario} == 21) ? 28us : 0s
 **.wlan[0].mac.hcf.edca.*.txopProcedure.txopLimit = admissionTxopLimit(${scenario}, ${mcs}, ${band5})
 **.wlan[0].mac.hcf.edca.*.msduLifetime = ${scenario} == 18 ? 6ms : 512ms
@@ -812,4 +834,4 @@ constraint = $scenario < 13 || ($mcs == 7 && ($scenario >= 18 ? $band5 : !$band5
 Aggregate admission assertions passed:
 
 %contains: stdout
-Run statistics: total 61, successful 61
+Run statistics: total 64, successful 64

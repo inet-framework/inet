@@ -189,6 +189,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     bool prepareAggregateData(FrameSequenceContext *context, const PreparedDataTransmission& selected);
     void processAggregateOutcome(const Ptr<const Ieee80211CompressedBlockAck>& response);
     bool validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const;
+    std::optional<b> getHtAmsduMpduLengthLimit(const Ptr<const Ieee80211DataHeader>& header, const physicallayer::IIeee80211Mode *mode) const;
     ExchangeTiming computePreparedDataTiming(const PreparedDataTransmission& prepared, const TxopProcedure *txop, bool protect) const;
     bool canAdmitPreparedData(const FrameSequenceContext *context, const PreparedDataTransmission& prepared,
             simtime_t ifs, bool protect, bool completingOpeningRts = false, simtime_t elapsedIfs = SIMTIME_ZERO) const;

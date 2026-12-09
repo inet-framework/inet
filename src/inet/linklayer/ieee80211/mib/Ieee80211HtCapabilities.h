@@ -53,6 +53,7 @@ struct Ieee80211HtCapabilities
     bool greenfield = false;
     bool shortGi20 = false;
     bool shortGi40 = false;
+    B maxAmsduLength = B(3839); // IEEE Std 802.11-2024, Table 9-224.
     int maxAmpduLengthExponent = 0;
     int minimumMpduStartSpacing = 0; // Encoded receiver limit, 0..7 (IEEE Std 802.11-2024, Table 9-225).
 
@@ -62,7 +63,8 @@ struct Ieee80211HtCapabilities
                 txMcsSetDefined == other.txMcsSetDefined && txRxMcsSetNotEqual == other.txRxMcsSetNotEqual &&
                 txMaxNss == other.txMaxNss && txUnequalModulation == other.txUnequalModulation &&
                 txMcsNss.maxMcsPerNss == other.txMcsNss.maxMcsPerNss && ldpc == other.ldpc && greenfield == other.greenfield &&
-                shortGi20 == other.shortGi20 && shortGi40 == other.shortGi40 && maxAmpduLengthExponent == other.maxAmpduLengthExponent &&
+                shortGi20 == other.shortGi20 && shortGi40 == other.shortGi40 && maxAmsduLength == other.maxAmsduLength &&
+                maxAmpduLengthExponent == other.maxAmpduLengthExponent &&
                 minimumMpduStartSpacing == other.minimumMpduStartSpacing;
     }
 };

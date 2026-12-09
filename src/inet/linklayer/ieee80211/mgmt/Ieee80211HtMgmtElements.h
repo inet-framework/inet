@@ -23,6 +23,7 @@ inline Ieee80211HtCapabilitiesElement makeHtCapabilitiesElement(const Ieee80211H
     element.greenfield = capabilities.greenfield;
     element.shortGi20 = capabilities.shortGi20;
     element.shortGi40 = capabilities.shortGi40;
+    element.maxAmsduLength7935 = capabilities.maxAmsduLength == B(7935);
     element.maxAmpduLengthExponent = capabilities.maxAmpduLengthExponent;
     element.minimumMpduStartSpacing = capabilities.minimumMpduStartSpacing;
     for (int i = 0; i < 77; i++)
@@ -66,6 +67,7 @@ inline Ieee80211HtCapabilities makeHtCapabilities(const Ieee80211HtCapabilitiesE
     capabilities.greenfield = element.greenfield;
     capabilities.shortGi20 = element.shortGi20;
     capabilities.shortGi40 = element.shortGi40;
+    capabilities.maxAmsduLength = B(element.maxAmsduLength7935 ? 7935 : 3839);
     capabilities.maxAmpduLengthExponent = element.maxAmpduLengthExponent;
     capabilities.minimumMpduStartSpacing = element.minimumMpduStartSpacing;
     capabilities.txMcsSetDefined = element.txMcsSetDefined;
