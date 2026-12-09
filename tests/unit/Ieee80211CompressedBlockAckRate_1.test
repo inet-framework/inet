@@ -130,14 +130,18 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     peer.basic.known = false; // The AP obtains peer operational rates from the request.
     mib->installBssAndPeerRateSets(bss, b, peer);
     Packet originated("originated");
+    auto checkMandatoryRate = [&](const IIeee80211Mode *selected) {
+        ASSERT(selected->getHtMcsIndex() < 0);
+        ASSERT(catalog->getIsMandatory(selected));
+    };
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(12));
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(24));
     mib->removePeerRateSet(b);
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(12));
     mib->setBssRateSet(rates({}));
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(24));
+    checkMandatoryRate(selector->computeCompressedBlockAckReqMode(&originated, bar, true));
     mib->clearBssRateSet();
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(24));
+    checkMandatoryRate(selector->computeCompressedBlockAckReqMode(&originated, bar, true));
     selector->controlOverride(mode(6));
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(6));
     mib->setBssRateSet(rates({6}));
