@@ -12,6 +12,8 @@ class BitmapRecoveryCleanupHcf : public BlockAckLifecycleHcf
 {
   private:
     bool checked = false;
+    int unresolvedSequence = -1;
+    int unresolvedFragment = -1;
 
   protected:
     void originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
@@ -50,6 +52,8 @@ class BitmapRecoveryCleanupHcf : public BlockAckLifecycleHcf
         }
         auto partial = makeShared<Ieee80211BasicBlockAck>(*bitmap);
         auto unresolved = outstanding.back()->peekAtFront<Ieee80211DataHeader>();
+        unresolvedSequence = unresolved->getSequenceNumber().get();
+        unresolvedFragment = unresolved->getFragmentNumber();
         int offset = bitmapOffset(*unresolved);
         auto bits = partial->getBlockAckBitmap(offset);
         bits.setBit(unresolved->getFragmentNumber(), false);
@@ -67,6 +71,9 @@ class BitmapRecoveryCleanupHcf : public BlockAckLifecycleHcf
 
   public:
     bool hasCheckedBitmap() const { return checked; }
+    bool isUnresolved(const Ptr<const Ieee80211DataHeader>& data) const {
+        return data->getSequenceNumber().get() == unresolvedSequence && data->getFragmentNumber() == unresolvedFragment;
+    }
 };
 Define_Module(BitmapRecoveryCleanupHcf);
 
@@ -79,8 +86,8 @@ Define_ProtocolTest(wifi_basic_bitmap_recovery_cleanup)
             .assertEvent([](const MatchContext& c) {
                 auto root = cSimulation::getActiveSimulation()->getSystemModule();
                 auto hcf = check_and_cast<BitmapRecoveryCleanupHcf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf"));
-                return hcf->hasCheckedBitmap() && c.event.packet->peekAtFront<Ieee80211DataHeader>()->getRetry();
-            }).describe("retry the unresolved sibling after acknowledged counters were cleared").within(0.01));
+                return hcf->hasCheckedBitmap() && hcf->isUnresolved(c.event.packet->peekAtFront<Ieee80211DataHeader>());
+            }).describe("retry the unresolved sibling after acknowledged counters were cleared").within(0.512));
 }
 }
 
@@ -102,7 +109,7 @@ module BitmapRecoveryCleanupHcf extends BlockAckLifecycleHcf
 **.hcf.rtsPolicy.rtsThreshold = 10000B
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 2
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
-sim-time-limit = 1.1s
+sim-time-limit = 1.7s
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

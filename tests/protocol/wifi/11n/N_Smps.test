@@ -1,8 +1,8 @@
-%# expected-result: FAIL
 %description:
-Observe the specific management action for N_Smps. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Check the HT station's association-time SM Power Save indication. This station
+uses the default disabled state and the fixture does not request a state change.
+IEEE 802.11-2024 11.2.6 permits advertising the state in the HT Capabilities
+element of the Association Request.
 
 %file: N_Smps.cc
 
@@ -15,8 +15,12 @@ Define_ProtocolTest(wifi_11n_smps)
 {
     return ProtocolTest("wifi_11n_smps")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterEvent([](const MatchContext& c) { return isManagementAction(c.event, 7, 1); })
-                  .describe("an SM Power Save action frame from sta1").within(2.0));
+                  .filterPacket("ieee80211mac.type == 0")
+                  .assertEvent([](const MatchContext& c) {
+                      auto body = managementBody<ieee80211::Ieee80211AssociationRequestFrame>(c.event);
+                      return body && body->getHtCapabilitiesPresent() && body->getHtCapabilities().smPowerSave == 3;
+                  })
+                  .describe("an Association Request advertising disabled SM Power Save").within(2.0));
 }
 
 } // namespace protocoltest

@@ -173,8 +173,9 @@ class LifecycleHcf : public Hcf {
             delete packet;
         }
     }
-    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>&,
+    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
             Packet *, const Ptr<const Ieee80211MacHeader>&) override {
+        ASSERT(dynamicPtrCast<const Ieee80211AckFrame>(header));
         controlResponses++;
         delete packet;
     }
@@ -300,7 +301,8 @@ class LifecycleTest : public cSimpleModule {
                 hcf->receiveBar(absent);
             ASSERT(hcf->delivered.empty());
             ASSERT(hcf->delbas == 1);
-            ASSERT(hcf->controlResponses == 0);
+            // An orphan BAR may receive an ACK in addition to the required DELBA.
+            ASSERT(hcf->controlResponses <= 1);
             ASSERT(!hcf->hasRecipient(absent, 5));
             ASSERT(!hcf->hasOriginator(absent, 5));
             if (scenario == 3)

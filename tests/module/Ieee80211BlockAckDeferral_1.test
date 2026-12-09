@@ -9,7 +9,7 @@ Request delays of 100 ms and 450 ms reverse the response deadline and DATA lifet
 Newer DATA must preserve the response deadline after the original DATA expires.
 RTS failure and lifetime expiry must retire an agreement before its first DATA transmission.
 Spaced DATA must start setup before later extraction after an earlier eligible DATA completes.
-The same rule applies when greedy A-MSDU aggregation empties the earlier queue.
+The legacy-only run checks that a configured aggregation policy does not send an A-MSDU without HT capability.
 All runs use seed 0 and zero contention windows.
 
 %extraargs: -r 0..11
@@ -232,15 +232,20 @@ class DeferralTest : public cSimpleModule, public cListener {
                 accept(sender, 6);
             senderRx->setContentionBlocked(false);
             wait(SimTime(5, SIMTIME_MS));
+            if (scenario == 11) {
+                ASSERT(sender->dataVoice > 0);
+                ASSERT(sender->aggregatesAccepted == 0);
+                std::cout << "Block Ack deferral scenario 11 passed.\n";
+                endSimulation();
+                return;
+            }
             ASSERT(sender->dataVoice == 1);
-            ASSERT(sender->aggregatesAccepted == (scenario == 11 ? 1 : 0));
+            ASSERT(sender->aggregatesAccepted == 0);
             ASSERT(sender->requests == 0);
             ASSERT(edca->getEdcaf(AC_VO)->getPendingQueue()->isEmpty());
             ASSERT(edca->getEdcaf(AC_VO)->getInProgressFrames()->getLength() == 0);
             auto later = accept(sender, 6);
             bool deferredBeforeExtraction = !sender->dataEligible(later);
-            if (scenario == 11)
-                accept(sender, 6);
             std::cout << "Later DATA admission at " << simTime() << ": deferred=" << deferredBeforeExtraction << ".\n";
             wait(SimTime(5, SIMTIME_MS));
             std::cout << "Spaced DATA: requests=" << sender->requests << ", DATA accepted=" << sender->dataVoice
@@ -250,7 +255,7 @@ class DeferralTest : public cSimpleModule, public cListener {
             ASSERT(sender->requests == 1 && !sender->hasAgreement(6) && sender->delbas == 1);
             ASSERT(sender->requestStart == 1 && sender->firstData == sender->requestStart);
             ASSERT(sender->dataAfterRequest == 1);
-            ASSERT(sender->aggregatesAccepted == (scenario == 11 ? 2 : 0));
+            ASSERT(sender->aggregatesAccepted == 0);
         }
         else if (scenario == 4) {
             accept(sender, 6);

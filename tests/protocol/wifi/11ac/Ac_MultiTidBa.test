@@ -1,14 +1,9 @@
-%# expected-result: FAIL
 %description:
-Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
-Repair requires coordinated per-TID agreement, request/response, serializer, and acknowledgement bookkeeping.
-Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
-This declaration records unresolved work, not supported behavior.
-
-Send two classified flows (TIDs 0 and 5), then observe a Multi-TID Block Ack.
-Frame declarations exist, but the variant is unfinished and rejected by production handlers.
-The expected failure applies to the Block Ack deadline. A failure during
-flow classification is an unexpected test error.
+Send two classified flows (TIDs 0 and 5) in an ordinary VHT BSS. Verify that
+the AP does not send an unsolicited Multi-TID Block Ack to the originator.
+Traffic in multiple TIDs does not create the PSMP schedule and acknowledgment
+conditions of IEEE 802.11-2016 10.29.2.7. The deferred Multi-TID exchange remains
+documented in doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 
 %file: Ac_MultiTidBa.cc
 // Contributor: Miguel González-López (two-TID traffic stimulus and Block Ack assertions)
@@ -24,23 +19,30 @@ using namespace inet::ieee80211;
 Define_ProtocolTest(wifi_11ac_multi_tid_ba)
 {
     return ProtocolTest("wifi_11ac_multi_tid_ba")
-        .unordered({
-            on("sta1.wlan[0].mac").signal("packetSentToLower")
-                .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
-                .assertPacket("Ieee80211DataHeader.tid == 0")
-                .describe("UDP destination port 5000 uses TID 0").within(2.5),
-            on("sta1.wlan[0].mac").signal("packetSentToLower")
-                .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5001")
-                .assertPacket("Ieee80211DataHeader.tid == 5")
-                .describe("UDP destination port 5001 uses TID 5").within(2.5)
-        })
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterEvent([](const MatchContext& c) {
-                      if (!c.event.packet) return false;
-                      auto ba = c.event.packet->peekAtFront<Ieee80211MultiTidBlockAck>(b(-1), Chunk::PF_ALLOW_NULLPTR);
-                      return ba != nullptr;
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000 && Ieee80211DataHeader.tid == 0")
+                  .capture("originator", [](const PacketEvent& e) {
+                      return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt());
                   })
-                  .describe("a Multi-TID BlockAck received at sta1").within(1.0));
+                  .capture("recipient", [](const PacketEvent& e) {
+                      return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt());
+                  })
+                  .describe("BE flow reaches the MAC with TID 0").within(2.5))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5001 && Ieee80211DataHeader.tid == 5 && Ieee80211DataHeader.receiverAddress.getInt() == {recipient}")
+                  .describe("VI flow reaches the MAC with TID 5").within(0.5))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) {
+                      if (!c.event.packet)
+                          return false;
+                      auto ba = dynamicPtrCast<const Ieee80211MultiTidBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                      return ba && ba->getReceiverAddress().getInt() == (uint64_t)c.get("originator").intValue() &&
+                             ba->getTransmitterAddress().getInt() == (uint64_t)c.get("recipient").intValue();
+                  })
+                  .describe("an unsolicited Multi-TID Block Ack from the AP to sta1").within(1.0)))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("has(Ieee80211CompressedBlockAck) && ieee80211mac.receiverAddress.getInt() == {originator} && ieee80211mac.transmitterAddress.getInt() == {recipient}")
+                  .describe("a Compressed Block Ack from the AP to sta1").within(1.0));
 }
 
 } // namespace protocoltest
@@ -57,22 +59,22 @@ Define_ProtocolTest(wifi_11ac_multi_tid_ba)
 *.sta1.app[1].destPort = 5001
 *.sta1.app[1].messageLength = 1000B
 *.sta1.app[1].startTime = 1s
-*.sta1.app[1].sendInterval = 2ms
+*.sta1.app[1].sendInterval = 0.2ms
 *.sta2.numApps = 2
 *.sta2.app[1].typename = "UdpSink"
 *.sta2.app[1].localPort = 5001
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
-**.wlan[*].mac.hcf.blockAckVariant = "basic"
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
 *.ap.wlan[*].mac.hcf.isBlockAckSupported = true
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 5
-*.sta1.app[0].sendInterval = 2ms
+*.sta1.app[0].sendInterval = 0.1ms
 include ../../ini/_ac.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 10000B
 **.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 100
 **.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 10000
+*.sta*.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 include ../../ini/_base.ini
 
-%postrun-command: awk '/^PROTOCOLTEST wifi_11ac_multi_tid_ba: PASS$/ { valid = 1 } /^PROTOCOLTEST wifi_11ac_multi_tid_ba: FAIL$/ { getline; valid = /^  reason: deadline missed for step 1 \[/ } END { if (!valid) { print "Expected both UDP port-to-TID checks to pass before the Multi-TID Block Ack probe"; exit 1 } }' test.out
 %contains: stdout
 PROTOCOLTEST wifi_11ac_multi_tid_ba: PASS

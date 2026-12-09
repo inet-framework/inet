@@ -1,12 +1,13 @@
 %# expected-result: FAIL
 %description:
-Observe the specific management action for N_2040Coex. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Check the reply to a 20/40 coexistence Information Request from the associated AP.
+The radio tap delivers an individually addressed Public Action request after
+successful association. Coexistence management is unimplemented.
 
 %file: N_2040Coex.cc
 
 #include "WifiTestSupport.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -14,9 +15,77 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_11n_2040_coex)
 {
     return ProtocolTest("wifi_11n_2040_coex")
+        .intercept(tap("radioMedium").from("ap").to("sta1")
+                      .filterPacket("ieee80211mac.type == 1 && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
+                      .nth(1).duplicate(0.01))
+        .intercept(tap("radioMedium").from("ap").to("sta1")
+                      .filterPacket("ieee80211mac.type == 1").copiesOnly().mutate([](Packet *packet) {
+                          using namespace ieee80211;
+                          std::vector<Ptr<Chunk>> phyHeaders;
+                          while (!dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>()))
+                              phyHeaders.push_back(packet->removeAtFront<Chunk>(packet->peekAtFront<Chunk>()->getChunkLength()));
+                          auto association = packet->peekAtFront<Ieee80211MgmtHeader>();
+                          auto phyHeader = dynamicPtrCast<const Ieee80211PhyHeader>(phyHeaders.front());
+                          auto psduLength = B(phyHeader->getLengthField());
+                          auto trailer = packet->peekDataAt<Ieee80211MacTrailer>(psduLength - B(4), B(4));
+                          auto paddingLength = packet->getDataLength() - psduLength;
+                          auto padding = paddingLength > b(0) ? packet->peekDataAt(psduLength, paddingLength) : nullptr;
+                          auto request = makeShared<Ieee80211ActionFrameOther>();
+                          request->setTransmitterAddress(association->getTransmitterAddress());
+                          request->setReceiverAddress(association->getReceiverAddress());
+                          request->setAddress3(association->getAddress3());
+                          request->setSequenceNumber(association->getSequenceNumber() + 1);
+                          request->setCategory(4);
+                          const uint8_t body[] = {4, 0, 72, 1, 1};
+                          request->setActionBodyArraySize(sizeof(body));
+                          for (size_t i = 0; i < sizeof(body); i++)
+                              request->setActionBody(i, body[i]);
+                          request->setChunkLength(LENGTH_MGMT - B(4) + B(sizeof(body)));
+                          packet->eraseAll();
+                          packet->insertAtFront(request);
+                          packet->insertAtBack(trailer);
+                          if (padding)
+                              packet->insertAtBack(padding);
+                          for (auto it = phyHeaders.rbegin(); it != phyHeaders.rend(); ++it)
+                              packet->insertAtFront(*it);
+                      }))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 1 && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      auto body = c.event.packet->peekDataAt<ieee80211::Ieee80211AssociationResponseFrame>(header->getChunkLength());
+                      return body && body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                  })
+                  .capture("ap", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>()->getTransmitterAddress().str().c_str());
+                  })
+                  .capture("sta", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>()->getReceiverAddress().str().c_str());
+                  })
+                  .describe("association response identifies the station and AP").within(2.0))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) {
+                      if (!isManagementAction(c.event, 4, 0))
+                          return false;
+                      auto action = c.event.packet->peekAtFront<ieee80211::Ieee80211ActionFrameOther>();
+                      return action->getTransmitterAddress() == MacAddress(c.get("ap").stringValue()) &&
+                          action->getReceiverAddress() == MacAddress(c.get("sta").stringValue()) &&
+                          action->getAddress3() == MacAddress(c.get("ap").stringValue()) &&
+                          action->getActionBodyArraySize() >= 5 && action->getActionBody(2) == 72 &&
+                          action->getActionBody(3) == 1 && (action->getActionBody(4) & 1);
+                  })
+                  .describe("a unicast coexistence Information Request received from the AP").within(2.5))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterEvent([](const MatchContext& c) { return isManagementAction(c.event, 4, 0); })
-                  .describe("a 20/40 BSS Coexistence action frame").within(2.5));
+                  .filterEvent([](const MatchContext& c) {
+                      if (!isManagementAction(c.event, 4, 0))
+                          return false;
+                      auto action = c.event.packet->peekAtFront<ieee80211::Ieee80211ActionFrameOther>();
+                      return action->getReceiverAddress() == MacAddress(c.get("ap").stringValue()) &&
+                          action->getTransmitterAddress() == MacAddress(c.get("sta").stringValue()) &&
+                          action->getActionBodyArraySize() >= 5 && action->getActionBody(2) == 72 &&
+                          action->getActionBody(3) == 1 && (action->getActionBody(4) & 1) == 0;
+                  })
+                  .describe("a 20/40 BSS Coexistence reply with its mandatory element").within(0.1));
 }
 
 } // namespace protocoltest
@@ -26,6 +95,8 @@ Define_ProtocolTest(wifi_11n_2040_coex)
 
 [General]
 *.tester.testName = "wifi_11n_2040_coex"
+*.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+*.sta1.wlan[*].address = "02:00:00:00:00:03"
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 

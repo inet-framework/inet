@@ -1,4 +1,6 @@
 %description:
+The RTS and BAR grant choices checked here are INET scheduling regressions.
+The standard also permits CTS-to-self protection and later BAR grants.
 IEEE Std 802.11-2012, 9.21.3 and Annex G. Below-threshold Basic Block Ack DATA
 opens a positive-limit multiple-protection TXOP behind RTS/CTS. A due BAR follows
 at SIFS when the reservation covers its reply, or opens a fresh grant otherwise.

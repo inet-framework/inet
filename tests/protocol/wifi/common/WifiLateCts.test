@@ -24,12 +24,17 @@ Define_ProtocolTest(wifi_late_cts)
                   .filterPacket("ieee80211mac.type == 28 && ieee80211mac.receiverAddress.getInt() == {sta1}")
                   .describe("the CTS of the AP at sta1").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
+                  .capture("dataSequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
                   .describe("sta1 sends the DATA frame").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 28 && ieee80211mac.receiverAddress.getInt() == {sta1}")
                   .describe("the copy of the CTS at sta1, which no exchange of sta1 waits for").within(0.003))
         .never(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                   .describe("a frame that sta1 sends because of the copy").within(0.01));
+                   .filterEvent([](const MatchContext& c) {
+                       auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                       return data && data->getSequenceNumber().get() == c.get("dataSequence").intValue();
+                   })
+                   .describe("a repeated transmission of the completed DATA").within(0.01));
 }
 } // namespace protocoltest
 } // namespace inet

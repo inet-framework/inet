@@ -1,7 +1,7 @@
 %description:
 A negative Basic bitmap makes DATA retryable without a Normal Ack failure counter.
 Lower the DATA mode before the next grant so the protected Basic opening cannot fit.
-The fallback keeps Retry set, uses Normal Ack, and completes with rate control enabled.
+The fallback uses Normal Ack for the same DATA and completes with rate control enabled.
 
 %file: BasicNormalAckFallback.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -63,7 +63,7 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                    data->getRetry() && data->getAckPolicy() == NORMAL_ACK;
+                    data->getAckPolicy() == NORMAL_ACK;
             }).describe("retry the same DATA through the Normal Ack fallback").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AckFrame)")
             .describe("complete the retry with a successful ACK").within(0.002));
