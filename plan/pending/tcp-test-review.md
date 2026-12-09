@@ -1,0 +1,189 @@
+# Black-box review of the TCP tests
+
+Status: **approved** on 2026-12-09: the user accepted each recommendation of section 8.
+Branch `topic/tcp-test-review`, worktree `/home/levy/workspace/inet-tcp-test-review`. The plan
+commits go to this branch; the review changes no other INET file.
+
+## 1. Problem and goal
+
+The user wants to know that each TCP test guards the correct TCP behavior. If the model passes
+all tests, then the model must do what the RFCs and Linux do, as far as the tests reach.
+
+The review examines each test one at a time. It asks two questions:
+
+1. Does the test expect the behavior that its source (an RFC, Linux, a paper, a NED claim) gives?
+2. Does the test fail for a plausible wrong behavior of that claim?
+
+The review is **black box**: it judges the test against the source, not against the model code.
+It does not run a test, and it does not change INET. Repairs come later, in a separate plan, with
+a decision of the user for each finding.
+
+Not a goal: the completeness of the tests (behavior that has no test). The coverage ledger
+`doc/project/evidence/model/tcp/coverage.md` already lists the owed rows.
+
+## 2. Facts (master `9222030454`, 2026-12-09)
+
+| Group | Path | Tests | Size | Oracle |
+| --- | --- | --- | --- | --- |
+| RFC tests | `tests/protocol/tcp/rfc/` | 101 | 555 KB | ProtocolTester steps; `Checks <ID>` lines that cite the catalogs |
+| Parameter tests | `tests/protocol/tcp/parameter/<group>/` | 357 | 962 KB | ProtocolTester steps; the claim is the NED comment (`parameters.md`) |
+| App test | `tests/protocol/tcp/app/` | 1 | small | ProtocolTester steps |
+| Module tests | `tests/module/tcp*.test` | 386 | 890 KB | `%contains` lines of the TCPTester dump and of model log lines |
+| Unit tests | `tests/unit/` (TCPReceiveQueue, TcpSackRexmitQueue, AccECN, AE bit, Fast Open wire formats) | 16 | small | `%contains` of printed values |
+
+- In all, about 860 tests and about 2.4 MB of test text (about 600 k tokens).
+- Statement catalogs with verbatim quotes and line numbers exist for RFC 1122, 5681, 6298 and
+  9293 (`doc/project/evidence/standard/rfcNNNN/catalog.md`). The checks map
+  (`doc/project/evidence/protocol/tcp/checks.md`, `checks/*.md`) connects a check ID to statements.
+- The tests cite about 40 RFCs. The `standards` project has only 8 of them as text: 1122, 5681,
+  5682, 6298, 7323, 8985, 9293, 9438. RFC 6675, 9768, 7413, 2018, 3168, 4821, 6582, 8257 and
+  others are not there.
+- No Linux source tree is on this machine (only headers). The packetdrill wrappers use Linux
+  7.1.3 as the reference; some notes cite Linux v7.0.14.
+- The module tests often check a model log line (for example `F-RTO: spurious retransmission
+  timeout detected`). A log line is the model's own report, not an observable behavior.
+- The parameter tests have a cross-class check (`cross_class.py`): each test fails with the values
+  of the other classes. This shows discrimination between classes, not against a wrong behavior.
+- `audit/tcp-parameter-review/` holds an earlier **white-box** review of the parameters (October
+  2026). It reviewed the model, not the tests. This review does not reuse its verdicts.
+
+## 3. Scope
+
+| In scope | Out of scope, and why |
+| --- | --- |
+| `tests/protocol/tcp/rfc/`, `parameter/`, `app/` | `tests/protocol/tcp/packetdrill/`, `tests/protocol/tcp/linux/`: packetdrill (the user's exclusion) |
+| `tests/module/tcp*.test`, `tcpapp_lifecycle_*` | `MIPv6_tcp_handover`: a MIPv6 test |
+| The 6 module tests that are ports of packetdrill scripts (they are INET tests) | `tests/fingerprint/`, `tests/statistical/`, `tests/speed/`: regression values, no behavior claim |
+| The 16 TCP unit tests | |
+
+The inventory script of step 2 also searches the test text for TCP tests with other names.
+
+## 4. Design
+
+### 4.1 Sources of truth
+
+1. The current RFC. An obsoleted RFC (793, 1323, 2988, 3517) counts only through its successor.
+2. Linux (one fixed version, see D2), for a choice that the RFC leaves free (MAY, SHOULD, ranges)
+   and for features that only Linux defines.
+3. The paper of an algorithm (Vegas, Westwood) if no RFC exists.
+4. The NED comment, for a parameter test. The review also asks if the NED claim agrees with 1 to 3.
+
+If the sources disagree, the reviewer does not decide. It reports a CONFLICT.
+
+### 4.2 The black-box boundary
+
+The reviewer can read:
+
+- the batch packet and the primer (section 4.4);
+- RFC texts in `standards/RFC/`, by section;
+- the Linux tree, by function name;
+- interface files of INET: `*.ned` and `*.msg` of TCP (parameter and field docs), the test
+  libraries `tests/protocol/lib/`, `tests/module/lib/`, `tests/unit/lib/`.
+
+The reviewer must not read the TCP model code (`src/inet/transportlayer/tcp*/**/*.cc`, `*.h`),
+the results ledgers, test logs, or the git history of a test. The description of a test is a claim:
+the reviewer ignores what it says about the model ("the model conforms") and checks what it says
+about the scenario against the test code.
+
+### 4.3 Verdicts
+
+One row for each test. If more than one class applies, the row gives the worst one first.
+
+| Verdict | Meaning | Evidence that the row must give |
+| --- | --- | --- |
+| OK | The oracle agrees with the source, and a wrong behavior of the claim fails. | the source line |
+| WRONG | The test expects a behavior that the source forbids. | source quote (file:line) + test line |
+| WEAK | A named wrong behavior passes: tolerance too wide, wrong observable, absent precondition, a guard that cannot fire. | the named wrong behavior |
+| SELF-REPORT | The only oracle is a model log line, so the model reports its own correctness. | the log line |
+| OVERSPEC | The test also rejects a correct behavior that the source allows. | the allowed alternative + source |
+| MISLABEL | The claim (description, `Checks` line, class) and the code check different things. | both texts |
+| CONFLICT | The sources disagree, and the test picks one. | both sources |
+| UNCLEAR | The reviewer cannot decide. | the open question |
+
+A signal or field that carries an RFC state variable (cwnd, ssthresh, SRTT, RTO) counts as an
+observable if its NED or msg doc gives the RFC meaning. A module test pins each `%contains` line,
+so the reviewer checks each pinned line, not only the line of the claim.
+
+### 4.4 Cost control
+
+The main costs are the number of agents, the number of turns of each agent (each turn reads the
+context again), and spec text that an agent reads but does not need. The design reduces all three:
+
+1. **Scripts do the mechanical work.** A script makes the inventory and the batch packets. No
+   agent searches for tests or reads whole RFCs.
+2. **One packet for each batch.** A packet holds about 25 tests of one topic, with the boilerplate
+   removed (a family base plus each test's delta), and the source excerpts that the tests cite:
+   catalog quotes by check ID, RFC sections by section number, the NED claim. An agent reads the
+   primer and its packet in 2 or 3 reads and writes one result file. Target: at most 12 turns.
+3. **About 35 batches instead of 860 agents.** The batches follow the topics (the check groups of
+   `checks/`, the parameter groups, the module test families), so the source excerpts are shared.
+4. **Sonnet for the first pass, Opus only where judgment counts:** the primer, the pilot
+   comparison, and the adjudication of non-OK verdicts (expected about 10 %).
+5. **Short returns.** An agent writes its rows to a file and returns one line of counts. The
+   main session reads only the counts and the non-OK rows.
+6. **A pilot before the main pass**, with a measured cost for each test and a measured recall.
+
+Rough estimate, to be replaced by the pilot's measurement: about 0.5 M tokens of fresh test and
+source text in all batches; Sonnet total some 10 to 20 M tokens, most of them cache reads; Opus
+about 1 to 2 M tokens. A naive design (one agent for each test, each reads whole RFCs) costs about
+50 to 100 M tokens.
+
+## 5. Steps
+
+Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Final report:
+`audit/tcp-test-review/` of inet-master (gitignored).
+
+- [ ] **S1 Setup.** Pin the tree: `git archive 9222030454` of `tests/`, `doc/project/evidence/`,
+  `src/**/*.ned`, `src/**/*.msg` into `tree/`. Download the absent RFC texts into
+  `/home/levy/workspace/standards/RFC/` (never into INET). Get the Linux files of the chosen
+  version with a sparse, blobless clone: `net/ipv4/tcp*.c`, `include/net/tcp*.h`,
+  `include/uapi/linux/tcp.h`, `Documentation/networking/ip-sysctl.rst`. (Sonnet subagent.)
+- [ ] **S2 Inventory.** A script writes `inventory.csv`: test, kind, family, cited sources (RFC +
+  section, check IDs, Linux names, parameter + class), expected result, size. Opus checks the
+  counts against section 2. (Sonnet subagent writes the script.)
+- [ ] **S3 Packets.** A script groups the tests into batches and writes one packet for each batch,
+  at most about 120 KB, with the source excerpts. A check: each test of the inventory is in
+  exactly one packet. (Sonnet subagent.)
+- [ ] **S4 Primer.** Opus writes the primer (about 10 KB): the semantics of the test libraries
+  (ProtocolTester steps, the TCPTester script and dump format, unit tests), the boundary of 4.2,
+  the verdicts of 4.3, and the result file format.
+- [ ] **S5 Pilot.** One batch of about 25 tests (8 RFC, 8 parameter, 8 module, 1 unit) plus 5
+  copies with seeded defects (a wrong expected value, a swapped order, an absent precondition, a
+  too wide tolerance, a changed claim). The reviewer does not know which. A Sonnet agent reviews
+  the batch; Opus reviews the same tests on its own. Measure: recall of the seeded defects,
+  agreement with Opus, tokens for each test. **Report to the user and wait for the go.**
+- [ ] **S6 Main pass.** About 35 batches, in waves of at most 8 agents. After each wave, a script
+  checks that each test has exactly one row (no truncation), and Opus reads one result file.
+- [ ] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
+  FAIL). Opus subagents (one for each topic, at most 5) confirm or reject each non-OK and UNCLEAR
+  row, and re-review a random 5 % of the OK rows of each kind. If more than 1 of 20 sampled OK
+  rows of a kind is wrong, Opus reviews that kind again.
+- [ ] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
+  WRONG on a passing test (the test guards a defect), WRONG on an expected-FAIL test (a false
+  model finding), WEAK, SELF-REPORT, MISLABEL, CONFLICT, OVERSPEC. Then a proposal for a repair
+  plan.
+
+## 6. Verification
+
+- The counts of `verdicts.csv` agree with `inventory.csv`.
+- Each non-OK row gives its evidence (4.3), with a source file:line and a test line.
+- The pilot gives the recall of the seeded defects and the miss rate; S7 gives the miss rate of
+  each kind in the main pass.
+
+## 7. Risks
+
+- Sonnet can miss a subtle RFC point. The pilot measures this; D4 lets the RFC batches use Opus.
+- A false finding costs the user time. Each finding needs evidence, and Opus confirms each one.
+- The user changes tests on master during the review. The review uses the pinned tree; the report
+  names the commit.
+
+## 8. Decisions (settled 2026-12-09: as recommended)
+
+- **D1 Scope.** Section 3. Recommended: as written.
+- **D2 Linux version.** Recommended: Linux 7.1.3, the reference of the packetdrill wrappers.
+- **D3 Black-box boundary.** Section 4.2. Recommended: as written (no model code, no runs).
+- **D4 Reviewer model.** Recommended: Sonnet for the first pass, Opus for the adjudication; after
+  the pilot, Opus for a kind if Sonnet misses seeded defects in that kind.
+- **D5 Orchestration.** Recommended: Agent tool in waves. A Workflow script can also run the
+  batches, but only if the user asks for it.
+- **D6 OVERSPEC.** Recommended: report it, with the lowest priority.
