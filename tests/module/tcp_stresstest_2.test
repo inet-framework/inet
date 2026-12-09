@@ -37,6 +37,12 @@ TcpTestNet2.srv_tcp: finishing with 1 connections open.
 %contains-regex: stdout
 TcpTestNet2\.srv_app: received 655360 bytes in \d+ packets
 TcpTestNet2\.srv_app: checked the content of 655360 bytes, 0 wrong
+%# The stimulus: the random tester deletes, delays data segments of the client (TCPTester.cc:557-574), so the server
+%# gets their bytes only through a retransmission or out of order.
+%contains-regex: stdout
+A[0-9]+\] A\.1000 > B\.2000: (?:[A-Z] )*[0-9]+:[0-9]+\([1-9][0-9]*\) [^\n]*# deleting
+%contains-regex: stdout
+A[0-9]+\] A\.1000 > B\.2000: (?:[A-Z] )*[0-9]+:[0-9]+\([1-9][0-9]*\) [^\n]*# delay: removing original
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
