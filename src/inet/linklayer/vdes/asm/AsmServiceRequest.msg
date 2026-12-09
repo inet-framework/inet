@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 import inet.common.packet.Message;
+import inet.linklayer.vdes.asm.AsmDeliveryMessage;
 
 namespace inet::vdes::asm_;
 
@@ -20,6 +21,7 @@ enum AsmServiceResult
     ASM_INTERRUPTED = 4;
     ASM_ALREADY_BOUND = 5;
     ASM_NOT_BOUND = 6;
+    ASM_NO_ACK = 7;
 }
 
 class AsmServiceRequest extends Request
@@ -32,6 +34,9 @@ class AsmServiceRequest extends Request
     bool requireDesignatedAccess;
     bool coded;
     bool recurring;
+    bool repeatScheduledBroadcast;
+    uint32_t destinationId;
+    AsmGeographicArea geographicArea;
     uint16_t applicationId;
     uint8_t applicationData[];
     simtime_t expiry;

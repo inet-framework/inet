@@ -9,6 +9,7 @@
 #include "inet/common/socket/SocketTag_m.h"
 #include "inet/linklayer/ais/AisMessageSerializer.h"
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
+#include "inet/linklayer/vdes/asm/AsmDeliveryMessageSerializer.h"
 #include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
 #include "inet/linklayer/vdes/asm/AsmMessageSerializer.h"
 #include "inet/linklayer/vdes/asm/AsmMitdmaMessageSerializer.h"
@@ -59,6 +60,7 @@ AsmMac::~AsmMac()
     cancelAndDelete(scheduler);
     cancelAndDelete(fixedScheduler);
     cancelAndDelete(mitdmaScheduler);
+    cancelAndDelete(ackScheduler);
 }
 
 void AsmMac::initialize(int stage)
@@ -77,6 +79,12 @@ void AsmMac::initialize(int stage)
         if (period < 0 || period > Mitdma::MAX_PERIOD)
             throw cRuntimeError("ASM periodicIntervalSlots must be between 0 and %d", Mitdma::MAX_PERIOD);
         periodicInterval = period;
+        const auto reportingPath = par("reportingModule").stdstringValue();
+        if (!reportingPath.empty())
+            reporting = check_and_cast<ais::AisReporting *>(getModuleByPath(reportingPath.c_str()));
+        maximumArrivalMargin = par("maximumArrivalMargin");
+        if (maximumArrivalMargin < SIMTIME_ZERO)
+            throw cRuntimeError("ASM maximumArrivalMargin cannot be negative");
         for (auto& frames : sessionFrames)
             frames.fill(INT64_MIN);
         loadFixedSchedule();
@@ -100,6 +108,8 @@ void AsmMac::initialize(int stage)
         fixedScheduler->setSchedulingPriority(20);
         mitdmaScheduler = new cMessage("ASM MITDMA access");
         mitdmaScheduler->setSchedulingPriority(20);
+        ackScheduler = new cMessage("ASM acknowledgment access");
+        ackScheduler->setSchedulingPriority(20);
     }
     else if (stage == INITSTAGE_LINK_LAYER)
         check_and_cast<cComponent *>(const_cast<IRadioMedium *>(transmitter->getMedium()))->subscribe(IRadioMedium::signalArrivalStartedSignal, this);
@@ -148,6 +158,8 @@ void AsmMac::start()
     remoteBlocks.clear();
     mitdmaReservations.clear();
     receivedChains.clear();
+    repeatedChains.clear();
+    addressedChains.clear();
     scheduleFixed(clock.slotAt(simTime()));
 }
 
@@ -155,7 +167,9 @@ void AsmMac::stop(bool notify)
 {
     cancelEvent(scheduler);
     cancelEvent(fixedScheduler);
-    interruptSocket(socketId, notify);
+    addressedChains.clear();
+    interruptSocket(notify);
+    cancelEvent(ackScheduler);
     socketId = -1;
     if (occupiedChannel != -1) {
         applyQuietTime(occupiedChannel, occupiedUntil, occupiedSlots);
@@ -170,6 +184,8 @@ void AsmMac::handleMessageWhenUp(cMessage *message)
         handleFixedTimer();
     else if (message == mitdmaScheduler)
         handleMitdmaTimer();
+    else if (message == ackScheduler)
+        handleAckTimer();
     else if (message == scheduler)
         handleAccessTimer();
     else if (message->arrivedOn("appIn"))
@@ -191,20 +207,22 @@ void AsmMac::indicate(int socket, AsmServiceOperation operation, AsmServiceResul
     send(indication, "appOut");
 }
 
-void AsmMac::interruptSocket(int socket, bool notify)
+void AsmMac::interruptSocket(bool notify)
 {
     periodicOpportunity.reset();
     finishMitdma(ASM_INTERRUPTED, notify);
     cancelEvent(mitdmaScheduler);
     if (transmitting) {
-        if (notify)
-            indicate(socket, ASM_BROADCAST, ASM_INTERRUPTED, transmitting->id);
+        completeSubmission(*transmitting, ASM_INTERRUPTED, notify);
         transmitting.reset();
     }
-    if (notify)
-        for (const auto& submission : queue)
-            indicate(socket, ASM_BROADCAST, ASM_INTERRUPTED, submission.id);
+    for (const auto& submission : queue)
+        completeSubmission(submission, ASM_INTERRUPTED, notify);
     queue.clear();
+    for (const auto& pending : pendingAcknowledgments)
+        completeSubmission(pending.request, ASM_INTERRUPTED, notify);
+    pendingAcknowledgments.clear();
+    scheduleAck();
 }
 
 void AsmMac::handleRequest(AsmServiceRequest *message)
@@ -223,7 +241,7 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
         return;
     }
     if (message->getOperation() == ASM_CLOSE) {
-        interruptSocket(socket, true);
+        interruptSocket(true);
         resetAttempt();
         socketId = -1;
         cancelEvent(scheduler);
@@ -235,13 +253,23 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
     const auto requestId = message->getRequestId();
     const auto expiry = message->getExpiry();
     const auto type = message->getMessageId();
+    const auto addressed = type == 3 || type == 4;
+    const auto scheduled = type == 1 || type == 3;
+    const auto destination = message->getDestinationId();
     const bool duplicated = (transmitting && transmitting->id == requestId) ||
         (activeChain && activeChain->request.id == requestId) ||
-        std::any_of(queue.begin(), queue.end(), [requestId](const Submission& request) { return request.id == requestId; });
-    if (duplicated || expiry < SIMTIME_ZERO || type > 2 ||
+        std::any_of(queue.begin(), queue.end(), [socket, requestId](const Submission& request) {
+            return request.socketId == socket && request.id == requestId;
+        }) || std::any_of(pendingAcknowledgments.begin(), pendingAcknowledgments.end(),
+            [requestId](const PendingAcknowledgment& pending) { return pending.request.id == requestId; });
+    if (duplicated || expiry < SIMTIME_ZERO || type == 5 || type > 6 ||
         (type == 0 && message->getEncapsulatedMessageId() != 8) ||
-        (type != 1 && (message->getCoded() || message->getRecurring())) ||
-        (type == 1 && (message->getRequireDesignatedAccess() || (message->getRecurring() && periodicInterval == 0)))) {
+        ((type == 0 || type == 2) && message->getCoded()) ||
+        (message->getRequireDesignatedAccess() && type != 2) ||
+        (message->getRecurring() && (type != 1 || periodicInterval == 0 || message->getRepeatScheduledBroadcast())) ||
+        (message->getRepeatScheduledBroadcast() && type != 1) ||
+        (addressed && (destination == 0 || destination == sourceId)) ||
+        (type == 6 && !isAsmGeographicAreaValid(message->getGeographicArea()))) {
         indicate(socket, ASM_BROADCAST, ASM_INVALID_DATA, requestId);
         return;
     }
@@ -249,9 +277,12 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
         indicate(socket, ASM_BROADCAST, ASM_EXPIRED, requestId);
         return;
     }
-    if (type == 1) {
+    if (scheduled || addressed || type == 6) {
         Submission submission{socket, requestId, message->getPriority(), expiry, nullptr, false, message->getRecurring(), {}};
-        if (!prepareMitdma(submission, *message)) {
+        submission.type = type;
+        submission.destination = destination;
+        submission.repeat = message->getRepeatScheduledBroadcast();
+        if (!(scheduled ? prepareMitdma(submission, *message) : prepareDelivery(submission, *message))) {
             indicate(socket, ASM_BROADCAST, ASM_FRAME_TOO_LONG, requestId);
             return;
         }
@@ -311,8 +342,9 @@ void AsmMac::handleRequest(AsmServiceRequest *message)
 bool AsmMac::prepareMitdma(Submission& submission, const AsmServiceRequest& request) const
 {
     const uint8_t one = request.getCoded() ? 5 : 1;
-    const auto firstCapacity = getAsmMitdmaCapacity(one);
-    const auto threeCapacity = getAsmMitdmaCapacity(one + 2);
+    const auto addressed = submission.type == 3;
+    const auto firstCapacity = getAsmMitdmaCapacity(one, addressed);
+    const auto threeCapacity = getAsmMitdmaCapacity(one + 2, addressed);
     const auto capacity = firstCapacity + (submission.recurring ? 0 : (Mitdma::MAX_BLOCKS - 1) * threeCapacity);
     const auto size = request.getApplicationDataArraySize();
     if (size > static_cast<size_t>((capacity - AsmMessageSerializer::APPLICATION_ID_BITS) / 8))
@@ -328,9 +360,9 @@ bool AsmMac::prepareMitdma(Submission& submission, const AsmServiceRequest& requ
         const auto remaining = bits.size() - position;
         auto linkId = one;
         if (position != 0)
-            while (linkId < one + 2 && remaining > static_cast<size_t>(getAsmMitdmaCapacity(linkId)))
+            while (linkId < one + 2 && remaining > static_cast<size_t>(getAsmMitdmaCapacity(linkId, addressed)))
                 linkId++;
-        const auto count = std::min(remaining, static_cast<size_t>(getAsmMitdmaCapacity(linkId)));
+        const auto count = std::min(remaining, static_cast<size_t>(getAsmMitdmaCapacity(linkId, addressed)));
         submission.chain.push_back({-1, linkId,
             std::vector<bool>(bits.begin() + position, bits.begin() + position + count)});
         position += count;
@@ -342,6 +374,8 @@ void AsmMac::receiveFrame(Packet *packet)
 {
     const std::unique_ptr<Packet> owned(packet);
     const auto channel = packet->getArrivalGate()->getIndex();
+    if (!channelEnabled[channel])
+        return;
     if (const auto scheduled = decodeAsmMitdmaFrame(*packet)) {
         if (scheduled->getSourceId() != sourceId) {
             const auto reception = packet->getTag<SignalTimeInd>();
@@ -349,6 +383,11 @@ void AsmMac::receiveFrame(Packet *packet)
             const auto span = getVdesPhyMode(packet->peekAtFront<BytesChunk>(B(1))->getByte(0)).slots;
             receiveMitdma(scheduled, channel, slot, span);
         }
+        return;
+    }
+    if (const auto delivery = decodeAsmDeliveryFrame(*packet)) {
+        if (delivery->getSourceId() != sourceId)
+            receiveDelivery(delivery, channel, packet->getTag<SignalTimeInd>()->getStartTime());
         return;
     }
     if (const auto management = decodeAsmFatdmaFrame(*packet)) {
@@ -394,16 +433,17 @@ void AsmMac::deliverFrame(const char *name, const Ptr<const Chunk>& payload, con
 
 void AsmMac::receiveMitdma(const Ptr<const AsmMitdmaMessage>& frame, int channel, int64_t slot, int span)
 {
-    if (frame->getRetransmit())
-        return;
     const auto utcFrame = slot / WINDOW_SLOTS;
     const auto end = (utcFrame + 1) * WINDOW_SLOTS;
+    const Address key{frame->getSourceId(), channel, frame->getSessionId()};
     mitdmaReservations.erase(mitdmaReservations.begin(), mitdmaReservations.lower_bound(slot));
     for (auto it = receivedChains.begin(); it != receivedChains.end();)
         it = std::get<3>(it->first) < utcFrame ? receivedChains.erase(it) : std::next(it);
     if (frame->getBlockCounter() == 0) {
+        if (frame->getRetransmit())
+            return;
         const auto period = (frame->getReservations(0).increment << 8) | frame->getReservations(1).increment;
-        mitdmaReservations.insert(slot + period);
+        mitdmaReservations.emplace(slot + period, MitdmaObservation{key, false});
         deliverMitdma({frame}, channel);
         return;
     }
@@ -417,18 +457,35 @@ void AsmMac::receiveMitdma(const Ptr<const AsmMitdmaMessage>& frame, int channel
             return;
     }
     next = slot;
+    int64_t returnSlot = -1;
     for (size_t i = 0; i < frame->getReservationsArraySize(); i++) {
         const auto& reservation = frame->getReservations(i);
         next += reservation.increment;
+        const auto ack = frame->getMessageId() == 3 && i + 1 == frame->getBlockCounter();
+        if (ack)
+            returnSlot = next;
         for (int occupied = 0; occupied < reservation.slots; occupied++)
-            mitdmaReservations.insert(next + occupied);
+            mitdmaReservations.emplace(next + occupied, MitdmaObservation{key, ack});
     }
+    if (frame->getMessageId() == 3) {
+        if (frame->getDestinationId() == sourceId)
+            receiveAddressedChain(frame, key, slot, returnSlot);
+    }
+    else if (frame->getRetransmit())
+        receiveRepeatedChain(frame, key);
+    else
+        collectMitdma(frame, receivedChains[{frame->getSourceId(), channel, frame->getSessionId(), utcFrame}], channel);
+}
+
+void AsmMac::collectMitdma(const Ptr<const AsmMitdmaMessage>& frame, ReceivedChain& received, int channel)
+{
     const auto block = frame->getBlockId();
     const auto total = block + frame->getBlockCounter();
-    auto& received = receivedChains[{frame->getSourceId(), channel, frame->getSessionId(), utcFrame}];
     if (received.blocks.empty())
         received.blocks.resize(total);
-    if (received.delivered || static_cast<int>(received.blocks.size()) != total || received.blocks[block])
+    const auto selective = frame->getMessageId() == 3 && frame->getRetransmit();
+    if (received.delivered || (!selective && static_cast<int>(received.blocks.size()) != total) ||
+        block >= received.blocks.size() || received.blocks[block])
         return;
     received.blocks[block] = frame;
     if (std::all_of(received.blocks.begin(), received.blocks.end(), [](const auto& value) { return value != nullptr; })) {
@@ -442,7 +499,15 @@ void AsmMac::deliverMitdma(const std::vector<Ptr<const AsmMitdmaMessage>>& block
     if (socketId == -1 || !gate("appOut")->isConnected())
         return;
     const auto& first = blocks.front();
-    auto data = makeShared<AsmScheduledBroadcastData>();
+    Ptr<AsmScheduledBroadcastData> data;
+    if (first->getMessageId() == 3) {
+        auto addressed = makeShared<AsmScheduledAddressedData>();
+        addressed->setDestinationId(first->getDestinationId());
+        addressed->setRetransmit(std::any_of(blocks.begin(), blocks.end(), [](const auto& frame) { return frame->getRetransmit(); }));
+        data = addressed;
+    }
+    else
+        data = makeShared<AsmScheduledBroadcastData>();
     data->setSourceId(first->getSourceId());
     data->setSessionId(first->getSessionId());
     uint16_t applicationId = 0;
@@ -460,7 +525,7 @@ void AsmMac::deliverMitdma(const std::vector<Ptr<const AsmMitdmaMessage>>& block
         for (size_t j = start; j < blocks[i]->getApplicationBitsArraySize(); j++)
             data->setPayloadBits(output++, blocks[i]->getApplicationBits(j));
     }
-    deliverFrame("ASM Message 1", data, asmProtocol, channel);
+    deliverFrame(first->getMessageId() == 3 ? "ASM Message 3" : "ASM Message 1", data, asmProtocol, channel);
 }
 
 void AsmMac::observeFatdma(const AsmFatdmaMessage& frame, int64_t slot)
@@ -498,7 +563,15 @@ bool AsmMac::isFatdmaExcluded(int64_t slot) const
 
 bool AsmMac::isMitdmaExcluded(int64_t slot) const
 {
-    return mitdmaReservations.count(slot) != 0;
+    return isMitdmaExcluded(slot, nullptr);
+}
+
+bool AsmMac::isMitdmaExcluded(int64_t slot, const Address *reply) const
+{
+    const auto range = mitdmaReservations.equal_range(slot);
+    return std::any_of(range.first, range.second, [reply](const auto& entry) {
+        return reply == nullptr || !entry.second.acknowledgment || entry.second.source != *reply;
+    });
 }
 
 void AsmMac::loadFixedSchedule()
@@ -654,11 +727,17 @@ void AsmMac::resetAttempt()
     probability = 0;
 }
 
-void AsmMac::startInterval(uint64_t requestId, int64_t first, int channel)
+void AsmMac::startInterval(const Submission& request, int64_t first, int channel)
 {
     resetAttempt();
-    attemptRequest = requestId;
-    attemptChannel = channelEnabled[channel] ? channel : 1 - channel;
+    attemptRequest = request.id;
+    if (request.exchange)
+        attemptChannel = request.exchange->channel;
+    else if (request.replyChannel != -1)
+        attemptChannel = request.replyChannel;
+    else
+        attemptChannel = channelEnabled[channel] ? channel : 1 - channel;
+    attemptSpan = getVdesPhyMode(request.linkId).slots;
     selectionEnd = first + SELECTION_SLOTS;
     replenish(first);
     if (!candidates.empty())
@@ -679,14 +758,16 @@ void AsmMac::replenish(int64_t first)
 
 int AsmMac::getCandidateTier(int64_t slot) const
 {
-    return getCandidateTier(attemptChannel, slot, 1);
+    return getCandidateTier(attemptChannel, slot, attemptSpan);
 }
 
-int AsmMac::getCandidateTier(int channel, int64_t first, int span, bool usePeriodic) const
+int AsmMac::getCandidateTier(int channel, int64_t first, int span, bool usePeriodic, const Address *reply) const
 {
     int result = 1;
     for (auto slot = first; slot < first + span; slot++) {
-        if (!isCandidateFree(channel, slot) || isFatdmaExcluded(slot) || isMitdmaExcluded(slot) ||
+        if (!isCandidateFree(channel, slot) || isFatdmaExcluded(slot) || isMitdmaExcluded(slot, reply) ||
+            std::any_of(pendingAcknowledgments.begin(), pendingAcknowledgments.end(),
+                [slot](const PendingAcknowledgment& pending) { return pending.slot == slot; }) ||
             (!usePeriodic && periodicOpportunity && periodicOpportunity->slot == slot))
             return 0;
         const bool otherFree = !channelEnabled[1 - channel] || isCandidateFree(1 - channel, slot);
@@ -709,7 +790,13 @@ void AsmMac::handleAccessTimer()
     for (auto it = queue.begin(); it != queue.end();) {
         if ((it->expiry != SIMTIME_ZERO && it->expiry <= simTime()) ||
             (it->fixed && clock.slotAt(simTime()) >= fixedEnd)) {
-            indicate(it->socketId, ASM_BROADCAST, ASM_EXPIRED, it->id);
+            completeSubmission(*it, ASM_EXPIRED, true);
+            it = queue.erase(it);
+        }
+        else if (it->exchange &&
+            ((it->type == 3 && clock.slotAt(simTime()) >= (it->exchange->firstFrame + 4) * WINDOW_SLOTS) ||
+             (it->repeat && it->exchange->repeatPass && simTime() >= it->exchange->firstStart + SimTime(180)))) {
+            completeSubmission(*it, it->type == 3 ? ASM_NO_ACK : ASM_INTERRUPTED, true);
             it = queue.erase(it);
         }
         else
@@ -725,7 +812,8 @@ void AsmMac::handleAccessTimer()
     }
     auto request = queue.end();
     for (auto it = queue.begin(); it != queue.end(); it++)
-        if (eligibleForAutonomousAccess(*it) && (request == queue.end() || it->priority > request->priority))
+        if (eligibleForAutonomousAccess(*it) && (request == queue.end() ||
+            std::make_pair(it->type == 5, it->priority) > std::make_pair(request->type == 5, request->priority)))
             request = it;
     if (request == queue.end()) {
         scheduleNext(simTime());
@@ -735,9 +823,16 @@ void AsmMac::handleAccessTimer()
     if (clock.atSlot(slot) < simTime())
         slot++;
     if (attemptRequest != request->id)
-        startInterval(request->id, slot, 1 - lastSentChannel);
-    else if (slot >= selectionEnd)
-        startInterval(request->id, slot, 1 - attemptChannel);
+        startInterval(*request, slot, 1 - lastSentChannel);
+    else if (slot >= selectionEnd) {
+        if (request->type == 5) {
+            queue.erase(request);
+            resetAttempt();
+            scheduleNext(simTime());
+            return;
+        }
+        startInterval(*request, slot, 1 - attemptChannel);
+    }
 
     if (!candidates.empty() && *candidates.begin() == slot && clock.atSlot(slot) == simTime()) {
         ageSlots(attemptChannel, slot);
@@ -746,7 +841,8 @@ void AsmMac::handleAccessTimer()
             if (candidates.size() + declined < MIN_CANDIDATES)
                 replenish(slot + 1);
         }
-        else if (!shore && transmittedSlots[attemptChannel].size() >= MAX_ORDINARY_SLOTS)
+        else if (!hasAllowance(attemptChannel, slot, attemptSpan,
+                request->type == 4 && request->exchange && request->exchange->retries > 0))
             candidates.erase(slot);
         else if (drawAccessProbability() <= probability) {
             if (transmit(request, attemptChannel, slot))
@@ -767,6 +863,8 @@ void AsmMac::handleAccessTimer()
 
 bool AsmMac::transmit(std::deque<Submission>::iterator request, int channel, int64_t slot)
 {
+    if (request->type == 4)
+        return transmitIndividual(request, channel, slot);
     if (request->recurring)
         return sendRecurring(request, channel, slot);
     if (!request->chain.empty())
@@ -779,11 +877,16 @@ bool AsmMac::transmit(std::deque<Submission>::iterator request, int channel, int
     return true;
 }
 
-std::optional<uint8_t> AsmMac::findMitdmaId(int channel, int64_t frame) const
+std::optional<uint8_t> AsmMac::findMitdmaId(int channel, int64_t frame, uint32_t destination) const
 {
     for (int i = 0; i < 64; i++) {
         const auto candidate = (nextMitdmaSession[channel] + i) % 64;
-        if (sessionFrames[channel][candidate] != frame)
+        if (destination != 0) {
+            const auto hold = addressedIdHolds.find({destination, channel, candidate});
+            if (hold == addressedIdHolds.end() || hold->second <= simTime())
+                return candidate;
+        }
+        else if (sessionFrames[channel][candidate] != frame && repeatHolds[channel][candidate] <= simTime())
             return candidate;
     }
     return std::nullopt;
@@ -792,15 +895,35 @@ std::optional<uint8_t> AsmMac::findMitdmaId(int channel, int64_t frame) const
 bool AsmMac::startMitdma(std::deque<Submission>::iterator request, int channel, int64_t slot)
 {
     const auto utcFrame = slot / WINDOW_SLOTS;
-    const auto session = findMitdmaId(channel, utcFrame);
+    const auto session = request->exchange ? std::optional<uint8_t>(request->exchange->session) :
+        findMitdmaId(channel, utcFrame, request->destination);
     if (!session)
         return false;
-    ActiveChain chain{*request, channel, *session};
-    chain.request.chain.front().slot = slot;
+    ActiveChain chain{*request, {}};
+    if (!chain.request.exchange)
+        chain.request.exchange = Exchange{channel, *session, utcFrame, simTime(), SIMTIME_ZERO};
+    const auto retry = request->type == 3 && chain.request.exchange->retries > 0;
+    int totalSlots = 0;
+    for (size_t i = 0; i < chain.request.chain.size(); i++)
+        if (!retry || i == 0 || (chain.request.exchange->confirmed & (1u << i)) == 0) {
+            chain.blocks.push_back(i);
+            chain.request.chain[i].slot = -1;
+            totalSlots += getVdesPhyMode(chain.request.chain[i].linkId).slots;
+        }
+    if (retry) {
+        ageSlots(channel, slot);
+        if (retransmittedSlots[channel].size() + totalSlots > MAX_RETRY_SLOTS)
+            return false;
+    }
+    chain.block(0).slot = slot;
     if (!planMitdma(chain) || !sendMitdma(chain))
         return false;
     chain.slotsSent = 1;
-    sessionFrames[channel][*session] = utcFrame;
+    if (request->type == 3)
+        addressedIdHolds[{request->destination, channel, *session}] =
+            clock.atSlot((chain.request.exchange->firstFrame + 4) * WINDOW_SLOTS) + maximumArrivalMargin;
+    else
+        sessionFrames[channel][*session] = utcFrame;
     nextMitdmaSession[channel] = (*session + 1) % 64;
     queue.erase(request);
     activeChain = std::move(chain);
@@ -810,54 +933,91 @@ bool AsmMac::startMitdma(std::deque<Submission>::iterator request, int channel, 
 
 bool AsmMac::planMitdma(ActiveChain& chain)
 {
-    auto& blocks = chain.request.chain;
-    const auto utcEnd = (blocks.front().slot / WINDOW_SLOTS + 1) * WINDOW_SLOTS;
-    const auto lastSpan = getVdesPhyMode(blocks.back().linkId).slots;
-    auto last = blocks[chain.current].slot;
-    for (size_t i = chain.current + 1; i < blocks.size() && i <= chain.current + 3; i++) {
-        auto& current = blocks[i];
+    const auto count = chain.blocks.size();
+    const auto& exchange = *chain.request.exchange;
+    auto utcEnd = (chain.block(0).slot / WINDOW_SLOTS + 1) * WINDOW_SLOTS;
+    if (exchange.repeatPass)
+        utcEnd = std::min(utcEnd, clock.slotAt(exchange.firstStart + SimTime(1200)));
+    const auto addressed = chain.request.type == 3;
+    const auto lastSpan = getVdesPhyMode(chain.block(count - 1).linkId).slots;
+    const auto tail = addressed ? Mitdma::MIN_GAP + 1 : lastSpan;
+    if (chain.block(0).slot + static_cast<int64_t>(count - 1) * Mitdma::MIN_GAP + tail > utcEnd)
+        return false;
+    auto last = chain.block(chain.current).slot;
+    for (size_t i = chain.current + 1; i < count && i <= chain.current + 3; i++) {
+        auto& current = chain.block(i);
         if (current.slot >= 0) {
             last = current.slot;
             continue;
         }
         const auto span = getVdesPhyMode(current.linkId).slots;
-        const auto requiredGap = static_cast<int64_t>(blocks.size() - i - 1) * Mitdma::MIN_GAP;
-        const auto end = std::min(last + Mitdma::MAX_GAP, utcEnd - requiredGap - lastSpan);
-        std::array<std::vector<int64_t>, 6> tiers;
-        for (auto slot = last + Mitdma::MIN_GAP; slot <= end; slot++)
-            tiers[getCandidateTier(chain.channel, slot, span)].push_back(slot);
-        std::vector<int64_t> eligible;
-        for (size_t tier = 1; tier < tiers.size() && eligible.size() < MIN_CANDIDATES; tier++)
-            eligible.insert(eligible.end(), tiers[tier].begin(), tiers[tier].end());
-        if (eligible.size() < MIN_CANDIDATES)
+        const auto requiredGap = static_cast<int64_t>(count - i - 1) * Mitdma::MIN_GAP;
+        const auto end = std::min(last + Mitdma::MAX_GAP, utcEnd - requiredGap - tail);
+        const auto selected = chooseMitdmaStart(exchange.channel, last + Mitdma::MIN_GAP, end, span);
+        if (!selected)
             return false;
-        current.slot = last = eligible[intuniform(0, eligible.size() - 1)];
+        current.slot = last = *selected;
+    }
+    if (addressed && count - chain.current <= 3 && chain.returnSlot == -1) {
+        const auto selected = chooseMitdmaStart(exchange.channel, last + Mitdma::MIN_GAP,
+            std::min(last + Mitdma::MAX_GAP, utcEnd - 1), 1);
+        if (!selected)
+            return false;
+        chain.returnSlot = *selected;
     }
     return true;
 }
 
+std::optional<int64_t> AsmMac::chooseMitdmaStart(int channel, int64_t first, int64_t last, int span)
+{
+    std::array<std::vector<int64_t>, 6> tiers;
+    for (auto slot = first; slot <= last; slot++)
+        tiers[getCandidateTier(channel, slot, span)].push_back(slot);
+    std::vector<int64_t> eligible;
+    for (size_t tier = 1; tier < tiers.size() && eligible.size() < MIN_CANDIDATES; tier++)
+        eligible.insert(eligible.end(), tiers[tier].begin(), tiers[tier].end());
+    if (eligible.size() < MIN_CANDIDATES)
+        return std::nullopt;
+    return eligible[intuniform(0, eligible.size() - 1)];
+}
+
 bool AsmMac::sendMitdma(const ActiveChain& chain)
 {
-    const auto& blocks = chain.request.chain;
-    const auto& current = blocks[chain.current];
+    const auto& current = chain.block(chain.current);
+    const auto& exchange = *chain.request.exchange;
+    const auto total = chain.blocks.size();
+    const auto retry = chain.request.type == 3 && exchange.retries > 0;
     auto message = makeShared<AsmMitdmaMessage>();
+    message->setMessageId(chain.request.type);
     message->setSourceId(sourceId);
-    message->setSessionId(chain.session);
-    message->setBlockId(chain.current);
-    message->setBlockCounter(blocks.size() - chain.current);
+    message->setDestinationId(chain.request.destination);
+    message->setSessionId(exchange.session);
+    message->setRetransmit(retry || chain.request.repeat);
+    message->setBlockId(chain.blocks[chain.current]);
+    message->setBlockCounter(total - chain.current);
     message->setApplicationBitsArraySize(current.bits.size());
     for (size_t i = 0; i < current.bits.size(); i++)
         message->setApplicationBits(i, current.bits[i]);
     auto last = current.slot;
-    for (size_t i = chain.current + 1; i < blocks.size() && i <= chain.current + 3; i++) {
-        const auto& next = blocks[i];
+    for (size_t i = chain.current + 1; i < total && i <= chain.current + 3; i++) {
+        const auto& next = chain.block(i);
         AsmMitdmaReservation reservation;
         reservation.increment = next.slot - last;
         reservation.slots = getVdesPhyMode(next.linkId).slots;
         message->setReservations(i - chain.current - 1, reservation);
         last = next.slot;
     }
-    return startTransmission(encodeAsmMitdmaFrame(current.linkId, message), chain.channel, current.slot);
+    if (chain.returnSlot != -1) {
+        AsmMitdmaReservation acknowledgment;
+        acknowledgment.increment = chain.returnSlot - last;
+        acknowledgment.slots = 1;
+        message->setReservations(total - chain.current - 1, acknowledgment);
+    }
+    if (!startTransmission(encodeAsmMitdmaFrame(current.linkId, message), exchange.channel, current.slot, retry))
+        return false;
+    if (chain.request.repeat)
+        repeatHolds[exchange.channel][exchange.session] = occupiedUntil + SimTime(1200) + maximumArrivalMargin;
+    return true;
 }
 
 bool AsmMac::sendRecurring(std::deque<Submission>::iterator request, int channel, int64_t slot)
@@ -896,7 +1056,7 @@ void AsmMac::scheduleMitdma()
     if (activeChain) {
         const auto& chain = *activeChain;
         if (occupiedChannel == -1)
-            wake = clock.atSlot(chain.request.chain[chain.current].slot);
+            wake = clock.atSlot(chain.block(chain.current).slot);
         if (chain.request.expiry != SIMTIME_ZERO)
             wake = std::min(wake, std::max(simTime(), chain.request.expiry));
     }
@@ -913,10 +1073,10 @@ void AsmMac::handleMitdmaTimer()
     const auto slot = clock.slotAt(simTime());
     if (activeChain && activeChain->request.expiry != SIMTIME_ZERO && activeChain->request.expiry <= simTime())
         finishMitdma(ASM_EXPIRED, true);
-    if (activeChain && occupiedChannel == -1 && activeChain->request.chain[activeChain->current].slot == slot) {
+    if (activeChain && occupiedChannel == -1 && activeChain->block(activeChain->current).slot == slot) {
         auto& chain = *activeChain;
-        const auto span = getVdesPhyMode(chain.request.chain[chain.current].linkId).slots;
-        if (getCandidateTier(chain.channel, slot, span) == 0 || !planMitdma(chain) || !sendMitdma(chain))
+        const auto span = getVdesPhyMode(chain.block(chain.current).linkId).slots;
+        if (getCandidateTier(chain.request.exchange->channel, slot, span) == 0 || !planMitdma(chain) || !sendMitdma(chain))
             finishMitdma(ASM_INTERRUPTED, true);
         else
             chain.slotsSent += span;
@@ -944,30 +1104,50 @@ void AsmMac::finishMitdma(AsmServiceResult result, bool notify)
 {
     if (!activeChain)
         return;
-    const auto& chain = *activeChain;
-    applyQuietTime(chain.channel, occupiedUntil, chain.slotsSent);
-    if (notify)
-        indicate(chain.request.socketId, ASM_BROADCAST, result, chain.request.id);
+    auto chain = std::move(*activeChain);
     activeChain.reset();
+    applyQuietTime(chain.request.exchange->channel, occupiedUntil, chain.slotsSent);
+    if (result == ASM_SUCCESS && chain.request.type == 3) {
+        uint16_t mask = 0;
+        for (auto block : chain.blocks)
+            mask |= 1u << block;
+        awaitAcknowledgment(std::move(chain.request), mask, chain.returnSlot);
+    }
+    else if (result == ASM_SUCCESS && chain.request.repeat && !chain.request.exchange->repeatPass) {
+        chain.request.exchange->repeatPass = true;
+        queue.push_front(std::move(chain.request));
+    }
+    else
+        completeSubmission(chain.request, result, notify);
 }
 
-bool AsmMac::startTransmission(const Ptr<const BytesChunk>& frame, int channel, int64_t slot)
+bool AsmMac::hasAllowance(int channel, int64_t slot, int span, bool retry) const
+{
+    if (shore && !retry)
+        return true;
+    const auto& history = retry ? retransmittedSlots[channel] : transmittedSlots[channel];
+    const auto limit = retry ? MAX_RETRY_SLOTS : MAX_ORDINARY_SLOTS;
+    for (int i = 0; i < span; i++) {
+        const auto first = std::lower_bound(history.begin(), history.end(), slot + i - WINDOW_SLOTS + 1);
+        if (std::distance(first, history.end()) + i + 1 > limit)
+            return false;
+    }
+    return true;
+}
+
+bool AsmMac::startTransmission(const Ptr<const BytesChunk>& frame, int channel, int64_t slot, bool retry)
 {
     const auto& mode = getVdesPhyMode(frame->getByte(0));
     ageSlots(channel, slot);
-    if (!shore) {
-        const auto& history = transmittedSlots[channel];
-        for (int i = 0; i < mode.slots; i++) {
-            const auto first = std::lower_bound(history.begin(), history.end(), slot + i - WINDOW_SLOTS + 1);
-            if (std::distance(first, history.end()) + i + 1 > MAX_ORDINARY_SLOTS)
-                return false;
-        }
-    }
+    if (!hasAllowance(channel, slot, mode.slots, retry))
+        return false;
     const auto rfEnd = simTime() + mode.getDuration();
     if (coordinator != nullptr && !coordinator->admit(VdesTransmissionCoordinator::Service::ASM, simTime(), rfEnd))
         return false;
     const auto type = frame->getByte(1) >> 4;
-    auto packet = new Packet(type == 7 ? "ASM Message 7" : type == 1 ? "ASM Message 1" : "ASM broadcast", frame);
+    static const char *names[] = {"ASM broadcast", "ASM Message 1", "ASM broadcast", "ASM Message 3",
+        "ASM Message 4", "ASM Message 5", "ASM Message 6", "ASM Message 7"};
+    auto packet = new Packet(names[type], frame);
     packet->addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
     const auto band = packet->addTag<SignalBandReq>();
     band->setCenterFrequency(frequencies[channel]);
@@ -976,9 +1156,11 @@ bool AsmMac::startTransmission(const Ptr<const BytesChunk>& frame, int channel, 
     occupiedChannel = channel;
     occupiedSlots = mode.slots;
     occupiedUntil = rfEnd;
-    if (!shore)
+    if (retry || !shore) {
+        auto& history = retry ? retransmittedSlots[channel] : transmittedSlots[channel];
         for (int i = 0; i < mode.slots; i++)
-            transmittedSlots[occupiedChannel].push_back(slot + i);
+            history.push_back(slot + i);
+    }
     resetAttempt();
     send(packet, "transmitOut");
     return true;
@@ -991,7 +1173,7 @@ void AsmMac::completeTransmission()
     lastSentChannel = occupiedChannel;
     occupiedChannel = -1;
     if (activeChain) {
-        if (activeChain->current + 1 < activeChain->request.chain.size()) {
+        if (activeChain->current + 1 < activeChain->blocks.size()) {
             activeChain->current++;
             scheduleMitdma();
             return;
@@ -1001,7 +1183,10 @@ void AsmMac::completeTransmission()
     else
         applyQuietTime(lastSentChannel, simTime(), occupiedSlots);
     if (transmitting) {
-        indicate(transmitting->socketId, ASM_BROADCAST, ASM_SUCCESS, transmitting->id);
+        if (transmitting->type == 4)
+            awaitAcknowledgment(std::move(*transmitting), 1, -1);
+        else
+            completeSubmission(*transmitting, ASM_SUCCESS, true);
         transmitting.reset();
     }
     scheduleMitdma();
@@ -1026,11 +1211,16 @@ void AsmMac::ageSlots(int channel, int64_t newest)
     auto& sent = transmittedSlots[channel];
     while (!sent.empty() && sent.front() < cutoff)
         sent.pop_front();
+    auto& retried = retransmittedSlots[channel];
+    while (!retried.empty() && retried.front() < cutoff)
+        retried.pop_front();
     auto& observed = observedSlots[channel];
     observed.erase(observed.begin(), observed.lower_bound(cutoff));
     auto& peers = observedPeers[channel];
     for (auto it = peers.begin(); it != peers.end();)
         it = it->second < cutoff ? peers.erase(it) : std::next(it);
+    for (auto it = addressedIdHolds.begin(); it != addressedIdHolds.end();)
+        it = it->second <= simTime() ? addressedIdHolds.erase(it) : std::next(it);
 }
 
 void AsmMac::recordArrival(const IReception& reception)

@@ -35,7 +35,7 @@ uint64_t AsmSocket::broadcast(uint16_t applicationId, const std::vector<uint8_t>
 }
 
 uint64_t AsmSocket::scheduledBroadcast(uint16_t applicationId, const std::vector<uint8_t>& data, uint8_t priority,
-    simtime_t expiry, bool coded, bool recurring)
+    simtime_t expiry, bool coded, bool recurring, bool repeat)
 {
     if (!isOpen())
         throw cRuntimeError("ASM broadcast needs a bound socket");
@@ -43,6 +43,31 @@ uint64_t AsmSocket::scheduledBroadcast(uint16_t applicationId, const std::vector
     request->setMessageId(1);
     request->setCoded(coded);
     request->setRecurring(recurring);
+    request->setRepeatScheduledBroadcast(repeat);
+    return submitBroadcast(request, applicationId, data, priority, expiry);
+}
+
+uint64_t AsmSocket::sendAddressed(uint32_t destinationId, uint16_t applicationId, const std::vector<uint8_t>& data,
+    bool scheduled, uint8_t priority, simtime_t expiry, bool coded)
+{
+    if (!isOpen())
+        throw cRuntimeError("ASM addressed send needs a bound socket");
+    auto request = new AsmServiceRequest("ASM addressed message");
+    request->setDestinationId(destinationId);
+    request->setMessageId(scheduled ? 3 : 4);
+    request->setCoded(coded);
+    return submitBroadcast(request, applicationId, data, priority, expiry);
+}
+
+uint64_t AsmSocket::sendGeographic(const AsmGeographicArea& area, uint16_t applicationId,
+    const std::vector<uint8_t>& data, uint8_t priority, simtime_t expiry, bool coded)
+{
+    if (!isOpen())
+        throw cRuntimeError("ASM geographical send needs a bound socket");
+    auto request = new AsmServiceRequest("ASM geographical message");
+    request->setGeographicArea(area);
+    request->setMessageId(6);
+    request->setCoded(coded);
     return submitBroadcast(request, applicationId, data, priority, expiry);
 }
 

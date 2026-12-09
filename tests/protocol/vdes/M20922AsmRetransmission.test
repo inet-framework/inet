@@ -1,0 +1,35 @@
+%description:
+Check selective scheduled retries, repeated NACKs and a lost scheduled acknowledgment.
+
+%includes:
+#include "AsmDeliveryTestSupport.h"
+
+%activity:
+EV << "ASM delivery fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesAsmDeliveryFixture
+ned-path = ../../fixture
+sim-time-limit = 115s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "retries"
+*.probe.variant = ${variant=0,1,2}
+*.station[0].mac.drop = ${variant} == 2 ? "scheduledAck" : ""
+*.station[1].mac.drop = ${variant} == 2 ? "" : "selective"
+*.station[1].mac.variant = ${variant}
+**.mac.drop = ""
+**.mac.variant = 0
+**.mac.asm2Enabled = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = -100m
+*.station[1].mobility.initialX = 0m
+*.station[2].mobility.initialX = -50m
+*.station[3].mobility.initialX = 250m
+
+%contains: stdout
+ASM delivery observations passed

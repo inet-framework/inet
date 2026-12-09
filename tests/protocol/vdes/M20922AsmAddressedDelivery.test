@@ -1,0 +1,32 @@
+%description:
+Verify same-channel individual acknowledgments, a lost reply and distinct scheduled and individual sessions.
+
+%includes:
+#include "AsmDeliveryTestSupport.h"
+
+%activity:
+EV << "ASM delivery fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesAsmDeliveryFixture
+ned-path = ../../fixture
+sim-time-limit = 100s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "individual"
+*.station[0].mac.drop = "individual"
+**.mac.drop = ""
+**.mac.variant = 0
+**.mac.asm2Enabled = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = -100m
+*.station[1].mobility.initialX = 0m
+*.station[2].mobility.initialX = -50m
+*.station[3].mobility.initialX = 250m
+
+%contains: stdout
+ASM delivery observations passed

@@ -38,7 +38,11 @@ class INET_API AsmSocket : public SocketBase
         simtime_t expiry = SIMTIME_ZERO, uint8_t messageId = 2, uint8_t encapsulatedMessageId = 8,
         bool requireDesignatedAccess = false);
     uint64_t scheduledBroadcast(uint16_t applicationId, const std::vector<uint8_t>& data, uint8_t priority = 0,
-        simtime_t expiry = SIMTIME_ZERO, bool coded = false, bool recurring = false);
+        simtime_t expiry = SIMTIME_ZERO, bool coded = false, bool recurring = false, bool repeat = false);
+    uint64_t sendAddressed(uint32_t destinationId, uint16_t applicationId, const std::vector<uint8_t>& data,
+        bool scheduled = false, uint8_t priority = 0, simtime_t expiry = SIMTIME_ZERO, bool coded = false);
+    uint64_t sendGeographic(const AsmGeographicArea& area, uint16_t applicationId, const std::vector<uint8_t>& data,
+        uint8_t priority = 0, simtime_t expiry = SIMTIME_ZERO, bool coded = false);
     virtual bool isOpen() const override { return state == BOUND; }
     virtual void send(Packet *packet) override;
     virtual void close() override;

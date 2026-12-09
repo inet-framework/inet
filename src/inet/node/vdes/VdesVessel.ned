@@ -51,6 +51,7 @@ module VdesVessel
             shore = parent.aisProfile == "shore";
             utcEpochSeconds = parent.utcEpochSeconds;
             radioPortModule = "^.asmRadio";
+            reportingModule = "^.reporting";
             transmissionCoordinatorModule = "^.coordinator";
         }
         radio: AisRadioPort {

@@ -75,6 +75,14 @@ for (const auto& mode : modes) {
     ASSERT(getAsmMitdmaCapacity(mode.linkId) == mode.appBits);
     ASSERT(encodeAsmMitdmaFrame(mode.linkId, decoded)->getBytes() == expected);
 }
+// Table 31 and A3-8 example input fields, independently packed and
+// the CRC evaluated over the zero-padded information block.
+const auto ackBytes = octets("0551c03ade68a9d6f345880000c8000000000000000000000000000000000000005af2947c");
+const Packet ackPacket("Independent ASM acknowledgment", makeShared<BytesChunk>(ackBytes));
+const auto acknowledgment = dynamicPtrCast<const AsmAcknowledgment>(decodeAsmDeliveryFrame(ackPacket));
+ASSERT(acknowledgment && acknowledgment->getSourceId() == 123456789 && acknowledgment->getDestinationId() == 987654321);
+ASSERT(acknowledgment->getSessionId() == 56 && acknowledgment->getNackMask() == 0 && acknowledgment->getSignalQuality() == 100);
+ASSERT(encodeAsmDeliveryFrame(5, acknowledgment)->getBytes() == ackBytes);
 EV << "ASM framing vectors passed\n";
 
 %contains: stdout

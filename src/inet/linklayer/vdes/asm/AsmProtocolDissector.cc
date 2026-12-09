@@ -12,7 +12,8 @@ Register_Protocol_Dissector(&asmProtocol, AsmProtocolDissector);
 void AsmProtocolDissector::dissect(Packet *packet, const Protocol *protocol, ICallback& callback) const
 {
     callback.startProtocolDataUnit(protocol);
-    if (!decodeAsmFrame(*packet) && !decodeAsmFatdmaFrame(*packet) && !decodeAsmMitdmaFrame(*packet))
+    if (!decodeAsmFrame(*packet) && !decodeAsmFatdmaFrame(*packet) &&
+        !decodeAsmMitdmaFrame(*packet) && !decodeAsmDeliveryFrame(*packet))
         callback.markIncorrect();
     if (packet->getDataLength() != b(0))
         callback.visitChunk(packet->popAtFront(packet->getDataLength()), protocol);

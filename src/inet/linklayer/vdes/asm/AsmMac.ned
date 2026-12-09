@@ -11,6 +11,8 @@ simple AsmMac extends SimpleModule
         int utcEpochSeconds = default(0);
         string radioPortModule;
         string transmissionCoordinatorModule = default("");
+        string reportingModule = default("");
+        double maximumArrivalMargin @unit(s) = default(1ms);
         bool asm1Enabled = default(true);
         bool asm2Enabled = default(true);
         bool shore = default(false);

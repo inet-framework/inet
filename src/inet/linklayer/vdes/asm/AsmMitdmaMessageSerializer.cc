@@ -12,6 +12,7 @@ bool AsmMitdmaMessageSerializer::isValidState(const AsmMitdmaMessage& message)
 {
     const auto count = message.getBlockCounter();
     const auto block = message.getBlockId();
+    const auto addressed = message.getMessageId() == 3;
     if (count > MAX_BLOCKS || block >= MAX_BLOCKS || block + count > MAX_BLOCKS)
         return false;
     if (count == 0) {
@@ -19,14 +20,16 @@ bool AsmMitdmaMessageSerializer::isValidState(const AsmMitdmaMessage& message)
         const auto& low = message.getReservations(1);
         const auto& unused = message.getReservations(2);
         const auto period = (high.increment << 8) | low.increment;
-        return block == 0 && high.slots == 0 && low.slots == 1 && period > 0 &&
+        return !addressed && block == 0 && high.slots == 0 && low.slots == 1 && period > 0 &&
                period <= MAX_PERIOD && unused.increment == 0 && unused.slots == 0;
     }
 
     for (int i = 0; i < 3; i++) {
         const auto& reservation = message.getReservations(i);
-        if (i < count - 1) {
+        if (i < count - (addressed ? 0 : 1)) {
             if (reservation.increment < MIN_GAP || reservation.slots < 1 || reservation.slots > 3)
+                return false;
+            if (addressed && i == count - 1 && reservation.slots != 1)
                 return false;
         }
         else if (reservation.increment != 0 || reservation.slots != 0)
@@ -38,19 +41,23 @@ bool AsmMitdmaMessageSerializer::isValidState(const AsmMitdmaMessage& message)
 void AsmMitdmaMessageSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     const auto message = staticPtrCast<const AsmMitdmaMessage>(chunk);
+    const auto type = message->getMessageId();
+    const auto addressed = type == 3;
     const auto dataBits = message->getApplicationBitsArraySize();
-    const auto padding = message->getChunkLength() - b(HEADER_BITS + TRAILER_BITS + dataBits);
+    const auto padding = message->getChunkLength() - b(HEADER_BITS + (addressed ? DESTINATION_BITS : 0) + TRAILER_BITS + dataBits);
     if (message->getSourceId() == 0 || message->getRepeatIndicator() > 3 || message->getSessionId() > 63 ||
         dataBits < (message->getBlockId() == 0 ? 16u : 1u) || dataBits > 1280 || padding < b(0) ||
-        !isValidState(*message))
+        (type != 1 && type != 3) || (addressed && message->getDestinationId() == 0) || !isValidState(*message))
         throw cRuntimeError("Invalid ASM scheduled broadcast");
 
     // M.2092-2 Table 27 places zero fill inside the application-data field.
-    stream.writeUint4(1);
+    stream.writeUint4(type);
     stream.writeBit(message->getRetransmit());
     stream.writeUint2(message->getRepeatIndicator());
     stream.writeNBitsOfUint64Be(message->getSessionId(), 6);
     stream.writeUint32Be(message->getSourceId());
+    if (addressed)
+        stream.writeUint32Be(message->getDestinationId());
     stream.writeNBitsOfUint64Be(dataBits, 11);
     for (size_t i = 0; i < dataBits; i++)
         stream.writeBit(message->getApplicationBits(i));
@@ -74,14 +81,24 @@ const Ptr<Chunk> AsmMitdmaMessageSerializer::deserializeFields(MemoryInputStream
         return message;
     }
     const auto id = stream.readUint4();
+    const auto addressed = id == 3;
+    message->setMessageId(id);
     message->setRetransmit(stream.readBit());
     message->setRepeatIndicator(stream.readUint2());
     message->setSessionId(stream.readNBitsToUint64Be(6));
     message->setSourceId(stream.readUint32Be());
+    if (addressed) {
+        if (stream.getRemainingLength() < b(DESTINATION_BITS + 11 + TRAILER_BITS + 1)) {
+            message->markIncorrect();
+            return message;
+        }
+        message->setDestinationId(stream.readUint32Be());
+    }
     const auto dataBits = stream.readNBitsToUint64Be(11);
     const auto padding = stream.getRemainingLength() - b(TRAILER_BITS + dataBits);
     message->setChunkLength(total);
-    if (id != 1 || dataBits == 0 || dataBits > 1280 || padding < b(0) || message->getSourceId() == 0) {
+    if ((id != 1 && id != 3) || (addressed && message->getDestinationId() == 0) ||
+        dataBits == 0 || dataBits > 1280 || padding < b(0) || message->getSourceId() == 0) {
         message->markIncorrect();
         return message;
     }

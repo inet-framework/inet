@@ -13,10 +13,12 @@ struct AsmMitdmaReservation
 
 class AsmMitdmaMessage extends FieldsChunk
 {
+    uint8_t messageId = 1;
     bool retransmit;
     uint8_t repeatIndicator;
     uint8_t sessionId;
     uint32_t sourceId;
+    uint32_t destinationId;
     uint8_t blockCounter;
     uint8_t blockId;
     AsmMitdmaReservation reservations[3];
@@ -29,4 +31,10 @@ class AsmScheduledBroadcastData extends FieldsChunk
     uint8_t sessionId;
     uint16_t applicationId;
     bool payloadBits[];
+}
+
+class AsmScheduledAddressedData extends AsmScheduledBroadcastData
+{
+    uint32_t destinationId;
+    bool retransmit;
 }

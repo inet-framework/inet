@@ -12,6 +12,7 @@ class INET_API AsmMitdmaMessageSerializer : public FieldsChunkSerializer
 {
   public:
     static constexpr int HEADER_BITS = 56;
+    static constexpr int DESTINATION_BITS = 32;
     static constexpr int TRAILER_BITS = 40;
     static constexpr int MIN_GAP = 20;
     static constexpr int MAX_GAP = 255;

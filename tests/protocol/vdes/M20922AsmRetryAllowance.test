@@ -1,0 +1,32 @@
+%description:
+Reject an addressed retry whose required actual RF would exceed the 22-slot allowance.
+
+%includes:
+#include "AsmDeliveryTestSupport.h"
+
+%activity:
+EV << "ASM delivery fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesAsmDeliveryFixture
+ned-path = ../../fixture
+sim-time-limit = 305s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "allowance"
+*.station[1].mac.drop = "allowance"
+**.mac.drop = ""
+**.mac.variant = 0
+**.mac.asm2Enabled = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = -100m
+*.station[1].mobility.initialX = 0m
+*.station[2].mobility.initialX = -50m
+*.station[3].mobility.initialX = 250m
+
+%contains: stdout
+ASM delivery observations passed

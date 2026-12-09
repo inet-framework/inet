@@ -1,0 +1,33 @@
+%description:
+Deliver to inside and boundary receivers and reject an outside receiver on ordinary and antimeridian rectangles.
+
+%includes:
+#include "AsmDeliveryTestSupport.h"
+
+%activity:
+EV << "ASM delivery fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesAsmDeliveryFixture
+ned-path = ../../fixture
+sim-time-limit = 65s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "geographic"
+*.probe.variant = ${variant=0,1}
+*.geographicCoordinateSystem.sceneLongitude = ${variant} == 0 ? 4.5deg : 180deg
+**.mac.drop = ""
+**.mac.variant = 0
+**.mac.asm2Enabled = false
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.station[0].mobility.initialX = -100m
+*.station[1].mobility.initialX = 0m
+*.station[2].mobility.initialX = -50m
+*.station[3].mobility.initialX = 250m
+
+%contains: stdout
+ASM delivery observations passed

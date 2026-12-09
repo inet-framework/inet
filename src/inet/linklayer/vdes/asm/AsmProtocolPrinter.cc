@@ -21,9 +21,14 @@ void AsmProtocolPrinter::print(const Ptr<const Chunk>& chunk, const Protocol *, 
         context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
     }
     else if (const auto message = decodeAsmMitdmaFrame(frame)) {
-        context.typeColumn << "Scheduled broadcast";
+        context.typeColumn << (message->getMessageId() == 3 ? "Scheduled addressed" : "Scheduled broadcast");
         context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId())
                            << ", block " << static_cast<unsigned>(message->getBlockId());
+    }
+    else if (const auto message = decodeAsmDeliveryFrame(frame)) {
+        static const char *names[] = {"Individual addressed", "Acknowledgment", "Geographical multicast"};
+        context.typeColumn << names[message->getMessageId() - 4];
+        context.infoColumn << "Source " << message->getSourceId() << ", session " << static_cast<unsigned>(message->getSessionId());
     }
     else
         context.infoColumn << "Invalid ASM frame";
