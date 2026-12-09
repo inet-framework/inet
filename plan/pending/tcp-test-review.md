@@ -115,7 +115,7 @@ context again), and spec text that an agent reads but does not need. The design 
    removed (a family base plus each test's delta), and the source excerpts that the tests cite:
    catalog quotes by check ID, RFC sections by section number, the NED claim. An agent reads the
    primer and its packet in 2 or 3 reads and writes one result file. Target: at most 12 turns.
-3. **About 35 batches instead of 860 agents.** The batches follow the topics (the check groups of
+3. **53 batches instead of 860 agents.** The batches follow the topics (the check groups of
    `checks/`, the parameter groups, the module test families), so the source excerpts are shared.
 4. **Sonnet for the first pass, Opus only where judgment counts:** the primer, the pilot
    comparison, and the adjudication of non-OK verdicts (expected about 10 %).
@@ -123,8 +123,8 @@ context again), and spec text that an agent reads but does not need. The design 
    main session reads only the counts and the non-OK rows.
 6. **A pilot before the main pass**, with a measured cost for each test and a measured recall.
 
-Rough estimate, to be replaced by the pilot's measurement: about 0.5 M tokens of fresh test and
-source text in all batches; Sonnet total some 10 to 20 M tokens, most of them cache reads; Opus
+Rough estimate, to be replaced by the pilot's measurement: about 0.8 M tokens of fresh test and
+source text in all batches (3.27 MB of packets); Sonnet total some 10 to 20 M tokens, most of them cache reads; Opus
 about 1 to 2 M tokens. A naive design (one agent for each test, each reads whole RFCs) costs about
 50 to 100 M tokens.
 
@@ -133,17 +133,32 @@ about 1 to 2 M tokens. A naive design (one agent for each test, each reads whole
 Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Final report:
 `audit/tcp-test-review/` of inet-master (gitignored).
 
-- [ ] **S1 Setup.** Pin the tree: `git archive 9222030454` of `tests/`, `doc/project/evidence/`,
+- [x] **S1 Setup.** Pin the tree: `git archive 9222030454` of `tests/`, `doc/project/evidence/`,
   `src/**/*.ned`, `src/**/*.msg` into `tree/`. Download the absent RFC texts into
   `/home/levy/workspace/standards/RFC/` (never into INET). Get the Linux files of the chosen
   version with a sparse, blobless clone: `net/ipv4/tcp*.c`, `include/net/tcp*.h`,
   `include/uapi/linux/tcp.h`, `Documentation/networking/ip-sysctl.rst`. (Sonnet subagent.)
-- [ ] **S2 Inventory.** A script writes `inventory.csv`: test, kind, family, cited sources (RFC +
+  Done: Linux 7.1.3 is commit `199c9959d3` of the stable tree, 1.8 MB of files (also
+  `inet_connection_sock.c`, `syncookies.c`, `tcp_ipv6.c`, `net/core/sock.c`). 30 RFC texts were
+  absent and are now in `standards/RFC/`, with 3465, 4015, 5827, 6528, 8312, 9406, 5482 and 1337
+  for context. I did this step in the main session: it was a handful of commands.
+- [x] **S2 Inventory.** A script writes `inventory.csv`: test, kind, family, cited sources (RFC +
   section, check IDs, Linux names, parameter + class), expected result, size. Opus checks the
   counts against section 2. (Sonnet subagent writes the script.)
-- [ ] **S3 Packets.** A script groups the tests into batches and writes one packet for each batch,
+  Done: 860 tests (rfc 101, parameter 357, module 385, unit 16, app 1). The search found 14 more
+  files outside the list: `TransportConnectionVisualizer_1/2/5` (visualizer tests) and 11 self-tests
+  of the protocol test library in `tests/protocol/self/`. They test no TCP behavior, so they stay
+  out of scope.
+- [x] **S3 Packets.** A script groups the tests into batches and writes one packet for each batch,
   at most about 120 KB, with the source excerpts. A check: each test of the inventory is in
   exactly one packet. (Sonnet subagent.)
+  Done: 53 batches (module 20, parameter 21, rfc 11, unit 1), at most 25 tests each, 9 to 100 KB.
+  The packets hold 3.27 MB: 2.24 MB of tests (2.46 MB before the shared blocks), 0.92 MB of sources
+  and included ini files. A check rebuilds each test from its packet byte for byte; the packets
+  hold no `%# expected-result:` line. 12 cited sections are not headings (the numbered rules of RFC
+  6298 and the items of RFC 8257); the RFC 6298 catalog covers the former. The packets also hold
+  each ini file that a test includes. Scripts: `tools/inventory.py`, `build_packets.py`,
+  `expand_packet.py`.
 - [ ] **S4 Primer.** Opus writes the primer (about 10 KB): the semantics of the test libraries
   (ProtocolTester steps, the TCPTester script and dump format, unit tests), the boundary of 4.2,
   the verdicts of 4.3, and the result file format.
@@ -152,7 +167,7 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   too wide tolerance, a changed claim). The reviewer does not know which. A Sonnet agent reviews
   the batch; Opus reviews the same tests on its own. Measure: recall of the seeded defects,
   agreement with Opus, tokens for each test. **Report to the user and wait for the go.**
-- [ ] **S6 Main pass.** About 35 batches, in waves of at most 8 agents. After each wave, a script
+- [ ] **S6 Main pass.** 53 batches, in waves of at most 8 agents. After each wave, a script
   checks that each test has exactly one row (no truncation), and Opus reads one result file.
 - [ ] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
   FAIL). Opus subagents (one for each topic, at most 5) confirm or reject each non-OK and UNCLEAR
