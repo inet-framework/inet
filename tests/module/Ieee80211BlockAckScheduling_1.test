@@ -10,6 +10,8 @@ positive-limit multiple-protection TXOP.
 The zero-limit Basic cases check the reservation for same-grant feedback under
 both protection mechanisms. Zero-limit buffer pressure is also checked with
 Compressed Block Ack.
+At a 50 us limit, Basic DATA uses Normal Ack when the protected opening cannot
+fit, under either protection mechanism.
 
 %extraargs: -r 0..79
 
@@ -382,7 +384,7 @@ class SchedulingHcf : public Hcf {
                 ASSERT(agreement != nullptr && agreement->containsSequence(data->getSequenceNumber()));
             if (scenario() != 7 && data->getSequenceNumber().get() >= window() && data->getReceiverAddress() == peer)
                 ASSERT(bars >= 1);
-            if (scenario() == 13 && !compressed() && !par("multiple").boolValue())
+            if (scenario() == 13 && !compressed())
                 ASSERT(data->getAckPolicy() == NORMAL_ACK);
             if (data->getRetry())
                 retries++;
@@ -538,7 +540,7 @@ class SchedulingHcf : public Hcf {
         else if (message->isName("verify")) {
             delete message;
             std::cout << "Scheduling totals: data=" << dataCount << " bars=" << bars << " delbas=" << delbas << " refused=" << refusedBars << "\n";
-            bool normalFallback = scenario() == 13 && !compressed() && !par("multiple").boolValue();
+            bool normalFallback = scenario() == 13 && !compressed();
             ASSERT(normalFallback ? bars == 0 : bars > 0);
             ASSERT(delbas == (scenario() == 4 || scenario() == 18 ? 2 : 1));
             if (scenario() != 9)
