@@ -122,6 +122,8 @@ void VdeTerMac::sendDataPosition(VdeTerTransmitSession& session, VdeTerTransmitS
         (session.grant.downlink ? frameIndex == session.grant.activation : permitsAssignedData(next.slot)) &&
         sendFrame(fragment, session.grant.linkId, frequencyOf(session.grant.dataMap), "VDE-TER data fragment")) {
         next.sent = true;
+        EV_INFO << "VDE-TER request " << session.requestId << " transmitted fragment " << next.ordinal
+                << " on Link ID " << static_cast<int>(session.grant.linkId) << ", attempt " << state.attempts + 1 << endl;
         holdUsedAssignment(session.grant, frameIndex);
     }
     state.attempts++;

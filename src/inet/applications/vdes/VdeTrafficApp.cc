@@ -34,10 +34,21 @@ class VdeTrafficApp : public ApplicationBase, public VdeSocket::Callback
         if (destination < 0 || static_cast<uint64_t>(destination) > UINT32_MAX)
             throw cRuntimeError("VDE destinationId must fit the 32-bit wire identifier");
         const auto mode = par("acknowledgment").boolValue() ? VDE_SHORT_ACKNOWLEDGED : VDE_SHORT_UNACKNOWLEDGED;
-        const std::vector<uint8_t> payload(text.begin(), text.end());
+        const auto size = par("payloadBytes").intValue();
+        if (size < -1 || size > UINT16_MAX)
+            throw cRuntimeError("VDE payloadBytes must be -1 or a 16-bit byte count");
+        std::vector<uint8_t> payload;
+        if (size < 0)
+            payload.assign(text.begin(), text.end());
+        else {
+            payload.resize(size);
+            if (!text.empty())
+                for (size_t i = 0; i < payload.size(); i++)
+                    payload[i] = text[i % text.size()];
+        }
         const auto request = par("allocated").boolValue() ?
             socket.sendSegment(destination, payload, par("expiry")) : socket.sendShortData(destination, payload, mode, par("expiry"));
-        EV_INFO << "Submitted VDE request " << request << endl;
+        EV_INFO << "Submitted VDE request " << request << " to " << destination << ", " << payload.size() << " bytes" << endl;
     }
 
     virtual void handleStartOperation(LifecycleOperation *) override { socket.bind(); }

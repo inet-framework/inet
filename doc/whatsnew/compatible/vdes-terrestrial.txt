@@ -1,0 +1,4 @@
+Packet-level terrestrial VDES
+
+The maritime VDES model adds terrestrial bulletin discovery, short messages, allocated addressed and broadcast segments, and controlled ship-to-ship relay.
+Vessels can use autonomous upper-leg resources outside shore service areas. The model supports an advertised duplex channel pair and functional Link ID 17 and 19 adaptation.

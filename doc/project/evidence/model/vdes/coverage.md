@@ -8,7 +8,9 @@ The implementation starts at AIS commit `2705edf7e4f538768eee063ea39a81a6db77aa1
 | --- | --- |
 | ASM PHY | Packet-level capacity, CRC, exact burst duration, and configurable threshold reception. Waveform coding and calibrated error rates require independent evidence. |
 | ASM access | Two 16 kHz channels, autonomous RATDMA, announced MITDMA chains and shore-managed fixed resources. Designated mobile schedules are local scenario inputs. |
-| Co-located equipment | AIS, ASM, TER and SAT use local RF admission. Already active RF completes even when a higher-priority commitment arises late. Track such conflicts and missed opportunities in experiments. |
+| TER control and access | Bulletin discovery, controlled simplex and duplex signaling, and autonomous upper-leg operation. Tests cover assignment validity, short-data reply windows and fixed-band receive switching. |
+| TER data delivery | Allocated unsigned segments, selective acknowledgment, controlled broadcasts and relay, and functional Link ID 17/19 switching. [Terrestrial verification](r2-verification.md) records the release evidence. |
+| Co-located equipment | AIS, ASM and TER use local RF admission. Already active RF completes even when a higher-priority commitment arises late. Track such conflicts and missed opportunities in experiments. |
 | AIS regression | All 57 protocol tests passed against a fresh debug library at the pinned AIS base on the checkout's OMNeT++ 6.5.0 toolchain. |
 
 The [standards catalog](../../standard/itu-r-m2092-2/catalog.md) defines the clauses and initial wire limits. The plan lists the reachability conditions, independent fixtures and tests for each implementation step.

@@ -1,4 +1,4 @@
-# Maritime AIS and ASM examples
+# Maritime VDES examples
 
 Run the examples from this directory after building INET with the `Vdes` and `VdesExamples` features enabled.
 
@@ -13,3 +13,12 @@ inet --debug -u Cmdenv -f omnetpp.ini -c CongestedHarbor -r 0,1
 `AisAsmOffloading` sends the same six-byte broadcast from one vessel over AIS Message 8 in run 0 and ASM Message 2 in run 1. `CongestedHarbor` repeats the comparison with 12 vessels offering one broadcast each in a 275 ms interval. Each pair keeps its station types, locations, seed, application modules and observation window. The application receive logs show the source and decoded bytes.
 
 The [verification record](../../doc/project/evidence/model/vdes/r1-verification.md) gives the measured delays, received bytes and occupied time in the selected runs.
+
+| Terrestrial configuration | Exchange |
+|---|---|
+| `VdeTerControlled` | Addressed uplink and downlink on the advertised duplex map, with AIS and ASM traffic in the same fleet. |
+| `VdeTerAutonomous` | An allocated peer segment and a short acknowledged message on the default upper leg. |
+| `VdeTerCoverageTransition` | Shore bulletin expiry interrupts an active uplink. A subsequent peer segment uses autonomous resources. |
+| `VdeTerRateAdaptation` | Both directions use decoded Link ID recommendations and future assignments to change modes. |
+
+Use the configuration name with the command above and run 0. The TER examples use seed set 1 and run for 190 seconds.

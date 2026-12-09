@@ -95,7 +95,7 @@
     <feature
         id = "Vdes"
         name = "Maritime VHF Data Exchange System"
-        description = "Packet-level maritime VDES with the ITU-R M.2092-2 ASM profile."
+        description = "Packet-level maritime VDES with ITU-R M.2092-2 ASM and terrestrial VDE profiles."
         initiallyEnabled = "true"
         requires = "Ais GenericRadio Mobility PhysicalLayerWirelessCommon"
         recommended = ""

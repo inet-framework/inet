@@ -14,6 +14,7 @@ simple VdeTrafficApp extends SimpleModule like IApp
         bool acknowledgment = default(false);
         bool allocated = default(false);
         string payload = default("");
+        int payloadBytes = default(-1);
         @class(vdes::ter::VdeTrafficApp);
     gates:
         input socketIn;

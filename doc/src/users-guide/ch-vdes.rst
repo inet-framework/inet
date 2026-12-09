@@ -1,5 +1,5 @@
-Maritime AIS and ASM
-====================
+Maritime AIS, ASM and terrestrial VDE
+====================================
 
 The maritime VHF Data Exchange System (VDES) model combines Class A AIS
 and application-specific messages (ASM) over a shared packet-level VHF
@@ -34,3 +34,26 @@ performance.
 
 The examples/vdes configurations demonstrate mixed AIS/ASM operation,
 paired Message 8 and ASM offloading workloads, and a denser traffic case.
+
+Terrestrial VDE
+---------------
+
+Enable the optional terrestrial radios with ``enableTer = true`` and set
+``utcEpochSeconds`` to a common UTC era at or after 1 January 2000.
+Shore stations advertise a terrestrial bulletin board. Ships follow the
+decoded service-area map and use the autonomous upper-leg map outside an
+active service area. The two bulletin receive chains stay active during
+the data-band transition.
+
+Use ``VdeSocket::sendShortData()`` for short messages and
+``VdeSocket::sendSegment()`` for an allocated unsigned segment. An
+addressed segment may carry up to 65,535 application bytes. Broadcast
+segments use one assigned frame with up to 3,006 bytes. A controlled
+ship-to-ship segment uses two independent links via shore. The sending
+ship receives the first-hop result and shore records the relay outcome.
+
+Set ``shore.terMac.duplex`` to advertise the two-leg terrestrial map.
+Enable ``adaptiveMode`` on both participating MACs for functional Link
+ID 17 and 19 switching. The radio model accounts for occupied symbols
+and uses flat scalar bands and functional SNIR thresholds. Quantitative
+mode or receiver comparisons require calibrated error curves.
