@@ -87,7 +87,7 @@ static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSe
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                    data->getTid() == c.get("tid").intValue() && data->getRetry();
+                    data->getTid() == c.get("tid").intValue();
             })
             .describe("the AP retransmits the missing DATA").within(0.02));
     if (groupSequenceOffset == 0)

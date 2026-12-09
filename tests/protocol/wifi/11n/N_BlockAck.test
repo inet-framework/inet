@@ -1,9 +1,10 @@
 %description:
 802.11n Block Ack session: ADDBA action (type 13), BlockAckReq (type 24), BlockAck (type 25). [Required]
-Check explicit Basic, explicit Compressed, and the NED default with concrete BAR/BA types and positive receipt bits.
-The third run uses the unquoted INI keyword default. OMNeT++ accepts the parameter's NED default for this keyword.
+Check the Compressed BAR/BA format and positive receipt bits between HT peers.
+Run with explicit Compressed and with the parameter's NED default. INET's
+explicit historical Basic compatibility profile is covered by its own tests.
 
-%extraargs: -r 0..2
+%extraargs: -r 0..1
 
 %postrun-command: python3 check-default.py
 
@@ -21,32 +22,6 @@ using namespace inet::ieee80211;
 // Block Ack session flow: STA sends ADDBA Request (action frame, type 13),
 // AP responds with ADDBA Response (type 13), then after enough frames are
 // queued, STA sends BlockAckReq (type 24) and AP sends BlockAck (type 25).
-Define_ProtocolTest(wifi_11n_block_ack)
-{
-    return ProtocolTest("wifi_11n_block_ack")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 13")
-                  .describe("ADDBA action frame from sta1").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 24")
-                  .filterEvent([](const MatchContext& c) {
-                      return c.event.packet && c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>(b(-1), Chunk::PF_ALLOW_NULLPTR);
-                  })
-                  .describe("BlockAckReq from sta1").within(1.0))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 25")
-                  .filterEvent([](const MatchContext& c) {
-                      if (!c.event.packet) return false;
-                      auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>(b(-1), Chunk::PF_ALLOW_NULLPTR);
-                      if (!ba) return false;
-                      for (int i = 0; i < 64; i++)
-                          for (unsigned int j = 0; j < ba->getBlockAckBitmap(i).getSize(); j++)
-                              if (ba->getBlockAckBitmap(i).getBit(j)) return true;
-                      return false;
-                  })
-                  .describe("BlockAck received at sta1").within(0.02));
-}
-
 Define_ProtocolTest(wifi_11n_compressed_exchange)
 {
     return ProtocolTest("wifi_11n_compressed_exchange")
@@ -60,8 +35,8 @@ Define_ProtocolTest(wifi_11n_compressed_exchange)
                   .describe("successful immediate ADDBA response").within(2.5))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 24")
-                  .filterEvent([](const MatchContext& c) {
-                      return c.event.packet && c.event.packet->peekAtFront<Ieee80211CompressedBlockAckReq>(b(-1), Chunk::PF_ALLOW_NULLPTR);
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.packet && dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                   })
                   .describe("Compressed BAR from sta1").within(1.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
@@ -86,9 +61,9 @@ Define_ProtocolTest(wifi_11n_compressed_exchange)
 # the log, for the Block Ack profile lines that check-default.py counts
 cmdenv-express-mode = false
 **.hcf.cmdenv-log-level = info
-*.tester.testName = ${test="wifi_11n_block_ack","wifi_11n_compressed_exchange","wifi_11n_compressed_exchange"}
+*.tester.testName = "wifi_11n_compressed_exchange"
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
-**.wlan[*].mac.hcf.blockAckVariant = ${profile="basic","compressed",default ! test}
+**.wlan[*].mac.hcf.blockAckVariant = ${profile="compressed",default}
 *.ap.wlan[*].mac.hcf.isBlockAckSupported = true
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 5
 *.sta1.app[0].sendInterval = 0.1ms
@@ -109,21 +84,14 @@ from pathlib import Path
 import re
 
 runs = re.split(r"Preparing for running configuration General, run #\d+\.\.\.", Path("test.out").read_text())[1:]
-assert len(runs) == 3, len(runs)
-for run, profile in zip(runs, ["basic", "compressed", "default"]):
-    assert not re.search(r"PROTOCOLTEST [^\n]*: FAIL", run), profile
+assert len(runs) == 2, len(runs)
+for run, profile in zip(runs, ["compressed", "default"]):
     assert f'$profile={profile if profile == "default" else chr(34) + profile + chr(34)}' in run
-    resolved = "basic" if profile == "basic" else "compressed"
-    assert run.count(f"Block Ack profile: {resolved}") == 3
-    test = "wifi_11n_block_ack" if profile == "basic" else "wifi_11n_compressed_exchange"
-    assert f"PROTOCOLTEST {test}: PASS" in run
-print("Basic, explicit Compressed, and NED default exchanges passed.")
-
-%contains: stdout
-PROTOCOLTEST wifi_11n_block_ack: PASS
+    assert run.count("Block Ack profile: compressed") == 3
+print("Explicit and default Compressed Block Ack profiles were exercised.")
 
 %contains: stdout
 PROTOCOLTEST wifi_11n_compressed_exchange: PASS
 
-%not-contains: stdout
+%not-contains-regex: stdout
 PROTOCOLTEST .*: FAIL

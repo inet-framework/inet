@@ -2,7 +2,8 @@
 IEEE Std 802.11-2024, 9.2.5.2(b) and 10.23.2.8: a positive-limit multiple-protection
 grant carries three Normal Ack fragments at SIFS while preserving the previous
 advertised reservation and the TXOP deadline. A one-picosecond change in propagation
-must not turn the third fragment into a fresh contention grant.
+must not turn the third fragment into a fresh contention grant in this INET scheduling
+regression. IEEE 802.11 also permits ending the grant before the later fragment.
 
 %extraargs: -r 0..1
 

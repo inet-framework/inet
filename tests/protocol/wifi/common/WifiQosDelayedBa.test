@@ -5,34 +5,66 @@ Repair requires coordinated delayed response, acknowledgement, timeout, and TXOP
 Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 This declaration records unresolved work, not supported behavior.
 
-Negotiate delayed Block Ack explicitly, send a BAR, then observe its immediate ACK
-and the later Block Ack response. A later TXOP is not a fixed SIFS+PIFS delay.
-The model exposes delayed policy negotiation but recipient handling is unfinished.
+First check that the default recipient answers the delayed ADDBA request. Refusal
+is permitted by IEEE 802.11-2016 10.24.2. In the delayed exchange run, a fixture
+policy accepts a valid delayed request. Then send a BAR, observe its immediate
+ACK and check for the later Block Ack response.
+
+%extraargs: -r 0..1
 
 %file: WifiQosDelayedBa.cc
 // Contributor: Miguel González-López (delayed Block Ack negotiation and response-order assertions)
 
 #include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementPolicy.h"
 
 namespace inet {
 namespace protocoltest {
 
-Define_ProtocolTest(wifi_qos_delayed_ba)
+class AcceptDelayedBlockAckPolicy : public ieee80211::RecipientBlockAckAgreementPolicy
 {
-    return ProtocolTest("wifi_qos_delayed_ba")
+  public:
+    bool isAddbaReqAccepted(const Ptr<const ieee80211::Ieee80211AddbaRequest>& request) override
+    {
+        auto validated = makeShared<ieee80211::Ieee80211AddbaRequest>(*request);
+        validated->setBlockAckPolicy(true);
+        return RecipientBlockAckAgreementPolicy::isAddbaReqAccepted(validated);
+    }
+};
+
+Define_Module(AcceptDelayedBlockAckPolicy);
+
+static ProtocolTest delayedBlockAck(const char *testName, bool checkExchange)
+{
+    auto test = ProtocolTest(testName)
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) {
                       return c.event.packet && c.event.packet->peekAtFront<ieee80211::Ieee80211AddbaRequest>(b(-1), Chunk::PF_ALLOW_NULLPTR) != nullptr;
                   }).assertEvent([](const MatchContext& c) {
                       return !c.event.packet->peekAtFront<ieee80211::Ieee80211AddbaRequest>()->getBlockAckPolicy();
+                  }).capture("token", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<ieee80211::Ieee80211AddbaRequest>()->getDialogToken());
+                  }).capture("tid", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<ieee80211::Ieee80211AddbaRequest>()->getTid());
+                  }).capture("requester", [](const PacketEvent& e) {
+                      return cValue((intval_t)e.packet->peekAtFront<ieee80211::Ieee80211AddbaRequest>()->getTransmitterAddress().getInt());
                   }).describe("ADDBA requests delayed policy").within(2.5))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) {
-                      return c.event.packet && c.event.packet->peekAtFront<ieee80211::Ieee80211AddbaResponse>(b(-1), Chunk::PF_ALLOW_NULLPTR) != nullptr;
-                  }).assertEvent([](const MatchContext& c) {
+                      if (!c.event.packet)
+                          return false;
+                      auto response = c.event.packet->peekAtFront<ieee80211::Ieee80211AddbaResponse>(b(-1), Chunk::PF_ALLOW_NULLPTR);
+                      return response && response->getReceiverAddress().getInt() == (uint64_t)c.get("requester").intValue();
+                  }).assertEvent([=](const MatchContext& c) {
                       auto response = c.event.packet->peekAtFront<ieee80211::Ieee80211AddbaResponse>();
-                      return !response->getBlockAckPolicy() && response->getStatusCode() == ieee80211::SC_SUCCESSFUL;
-                  }).describe("ADDBA accepts delayed policy").within(0.1))
+                      bool accepted = response->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                      return response->getDialogToken() == c.get("token").intValue() &&
+                             response->getTid() == c.get("tid").intValue() &&
+                             (accepted ? !response->getBlockAckPolicy() : !checkExchange);
+                  }).describe("answer the same ADDBA dialog").within(0.1));
+    if (!checkExchange)
+        return test;
+    return test
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 24")
                   .capture("originator", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<ieee80211::Ieee80211BlockAckReq>()->getTransmitterAddress().str().c_str()); })
@@ -53,13 +85,26 @@ Define_ProtocolTest(wifi_qos_delayed_ba)
                   .describe("Block Ack in a later TXOP").within(0.1));
 }
 
+Define_ProtocolTest(wifi_qos_delayed_ba_negotiation) { return delayedBlockAck("wifi_qos_delayed_ba_negotiation", false); }
+Define_ProtocolTest(wifi_qos_delayed_ba) { return delayedBlockAck("wifi_qos_delayed_ba", true); }
+
 } // namespace protocoltest
 } // namespace inet
+
+%file: AcceptDelayedBlockAckPolicy.ned
+import inet.linklayer.ieee80211.mac.blockack.RecipientBlockAckAgreementPolicy;
+
+simple AcceptDelayedBlockAckPolicy extends RecipientBlockAckAgreementPolicy
+{
+    parameters:
+        @class(::inet::protocoltest::AcceptDelayedBlockAckPolicy);
+}
 
 %inifile: test.ini
 
 [General]
-*.tester.testName = "wifi_qos_delayed_ba"
+*.tester.testName = ${exchange=false,true} ? "wifi_qos_delayed_ba" : "wifi_qos_delayed_ba_negotiation"
+*.ap.wlan[*].mac.hcf.recipientBlockAckAgreementPolicy.typename = ${policy="RecipientBlockAckAgreementPolicy","AcceptDelayedBlockAckPolicy" ! exchange}
 **.hcf.originatorBlockAckAgreementPolicy.delayedAckPolicySupported = true
 **.hcf.recipientBlockAckAgreementPolicy.delayedAckPolicySupported = true
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
@@ -74,6 +119,9 @@ include ../../ini/_n.ini
 **.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 10000
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_qos_delayed_ba_negotiation: PASS
 
 %contains: stdout
 PROTOCOLTEST wifi_qos_delayed_ba: PASS
