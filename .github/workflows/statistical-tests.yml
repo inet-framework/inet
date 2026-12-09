@@ -417,7 +417,7 @@ jobs:
           fi
           # with INFO lines and an output without a buffer, the log shows when each phase before the first test (the
           # builds, the collection of the tests, the selection) starts and ends
-          PYTHONUNBUFFERED=1 opp_run_statistical_tests "${args[@]}" -l INFO
+          PYTHONUNBUFFERED=1 python3 "$INET_ROOT/_scripts/github/run-statistical-tests.py" "${args[@]}" -l INFO
           echo "::endgroup::"
       - uses: actions/upload-artifact@v7
         if: always() # even if the test failed, of course
