@@ -9,9 +9,11 @@ import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.linklayer.vdes.VdesTransmissionCoordinator;
 import inet.linklayer.vdes.asm.AsmMac;
+import inet.linklayer.vdes.ter.VdeTerMac;
 import inet.mobility.contract.IMobility;
 import inet.physicallayer.wireless.ais.AisRadioPort;
 import inet.physicallayer.wireless.vdes.AsmRadioPort;
+import inet.physicallayer.wireless.vdes.VdeTerRadioPort;
 
 module VdesVessel
 {
@@ -21,6 +23,7 @@ module VdesVessel
         bool vdesEquipment = true;
         bool hasAisApp = default(false);
         bool hasAsmApp = default(false);
+        bool enableTer = default(false);
         bool enableTracker = default(false);
         string aisProfile @enum("classA","shore") = default("classA");
         string aisReceptionModel @enum("threshold","gmsk") = default("threshold");
@@ -31,7 +34,9 @@ module VdesVessel
     submodules:
         status: NodeStatus;
         mobility: <default("StationaryMobility")> like IMobility;
-        coordinator: VdesTransmissionCoordinator;
+        coordinator: VdesTransmissionCoordinator {
+            terMacModule = parent.enableTer ? "^.terMac" : "";
+        }
         reporting: AisReporting {
             mobilityModule = "^.mobility";
             geographicCoordinateSystemModule = parent.geographicCoordinateSystemModule;
@@ -54,6 +59,13 @@ module VdesVessel
             reportingModule = "^.reporting";
             transmissionCoordinatorModule = "^.coordinator";
         }
+        terMac: VdeTerMac if enableTer {
+            role = parent.aisProfile == "shore" ? "shore" : "ship";
+            stationId = parent.mmsi;
+            utcEpochSeconds = parent.utcEpochSeconds;
+            reportingModule = "^.reporting";
+            transmissionCoordinatorModule = "^.coordinator";
+        }
         radio: AisRadioPort {
             mobilityModule = "^.^.^.mobility";
             radioMediumModule = parent.radioMediumModule;
@@ -69,6 +81,11 @@ module VdesVessel
             receiver[*].transmissionCoordinatorModule = "^.^.coordinator";
             receiver[*].vdesService = 1;
         }
+        terRadio: VdeTerRadioPort if enableTer {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = parent.radioMediumModule;
+            transmissionCoordinatorModule = "^.^.coordinator";
+        }
     connections allowunconnected:
         aisApp.socketOut --> aisMac.appIn if hasAisApp;
         aisMac.appOut --> aisApp.socketIn if hasAisApp;
@@ -77,8 +94,10 @@ module VdesVessel
         aisMac.radioOut --> radio.transmitIn;
         aisMac.reportOut --> reporting.receiveIn;
         asmMac.transmitOut --> asmRadio.transmitIn;
+        terMac.radioOut --> terRadio.transmitIn if enableTer;
         for i=0..1 {
             radio.receiveOut[i] --> aisMac.receiveIn[i];
             asmRadio.receiveOut[i] --> asmMac.receiveIn[i];
+            terRadio.receiveOut[i] --> terMac.radioIn++ if enableTer;
         }
 }

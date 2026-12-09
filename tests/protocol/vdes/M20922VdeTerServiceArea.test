@@ -1,0 +1,42 @@
+%description:
+Cross an active bulletin boundary, deny a real shore burst with AIS and protect a ship's bulletin reception from ASM.
+
+%includes:
+#include "VdeTerBulletinTestSupport.h"
+
+%activity:
+EV << "VDE-TER bulletin fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 6s
+cmdenv-event-banners = false
+*.shoreBroadcast = true
+*.probe.scenario = ${case=0,1,2} == 0 ? "area" : "equipment"
+*.probe.variant = ${case} - 1
+*.ship.mobility.typename = "LinearMobility"
+*.ship.mobility.speed = ${case} == 0 ? 100mps : 0mps
+*.ship.mobility.initialMovementHeading = 0deg
+*.ship.mobility.updateInterval = 0.1s
+*.shore.terMac.bulletinEast = ${case} == 0 ? 2700 : 108000
+*.ship.hasAsmApp = ${case} != 0
+*.ship.asmApp.typename = "AsmTrafficApp"
+*.ship.asmApp.sendTime = 0.1s
+*.ship.asmApp.applicationData = "two fixed slots"
+*.ship.asmApp.requireDesignatedAccess = true
+*.ship.asmMac.fixedSchedule = xml("<schedule><block channel='1' slot='12'/><block channel='1' slot='20'/></schedule>")
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship.mobility.initialX = ${case} == 0 ? -500m : 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER bulletin observations passed

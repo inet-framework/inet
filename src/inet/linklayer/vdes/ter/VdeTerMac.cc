@@ -2,8 +2,14 @@
 
 #include "inet/linklayer/vdes/ter/VdeTerMac.h"
 
+#include <algorithm>
+
+#include "inet/applications/ais/AisReporting.h"
 #include "inet/common/ProtocolTag_m.h"
+#include "inet/common/lifecycle/ModuleOperations.h"
+#include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
+#include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
@@ -11,10 +17,15 @@
 namespace inet::vdes::ter {
 
 using units::values::Hz;
+using units::values::W;
 
 Define_Module(VdeTerMac);
 
 namespace {
+
+constexpr int startCapacity = 38;
+constexpr int continuationCapacity = 39;
+constexpr int fragmentCount = 4;
 
 bool validBand(uint8_t linkId, Hz frequency, Hz bandwidth)
 {
@@ -24,10 +35,127 @@ bool validBand(uint8_t linkId, Hz frequency, Hz bandwidth)
     return (frequency == lower || frequency == upper) && bandwidth == physicallayer::getVdesPhyMode(linkId).bandwidth;
 }
 
+int64_t nextBbscSlot(int64_t slot)
+{
+    const auto position = VdeTerSlot::fromAbsoluteSlot(slot);
+    if (position.frameSlot < 2)
+        return VdeTerSlot::toAbsoluteSlot(position.frame, 0, position.frameSlot + 1);
+    return VdeTerSlot::toAbsoluteSlot(position.frame + 1, 0, 0);
+}
+
+template<typename Fragment>
+void writeFragment(Fragment& fragment, const std::vector<uint8_t>& bytes, size_t offset, size_t length, int headerBytes)
+{
+    fragment.setPayloadArraySize(length);
+    for (size_t i = 0; i < length; i++)
+        fragment.setPayload(i, bytes[offset + i]);
+    fragment.setChunkLength(B(headerBytes + length));
+}
+
+template<typename Fragment>
+void appendFragment(std::vector<uint8_t>& bytes, const Fragment& fragment)
+{
+    for (size_t i = 0; i < fragment.getPayloadArraySize(); i++)
+        bytes.push_back(fragment.getPayload(i));
+}
+
 } // namespace
 
-void VdeTerMac::handleMessage(cMessage *message)
+VdeTerMac::~VdeTerMac()
 {
+    cancelAndDelete(transmission);
+    cancelAndDelete(boardCheck);
+}
+
+void VdeTerMac::initialize(int stage)
+{
+    if (stage == INITSTAGE_LOCAL) {
+        const auto configuredRole = par("role").stdstringValue();
+        role = configuredRole == "shore" ? Role::SHORE : configuredRole == "ship" ? Role::SHIP : Role::FIXTURE;
+        epochSeconds = par("utcEpochSeconds").intValue();
+        clock = VdesSlotClock(epochSeconds);
+        arrivalMargin = par("maximumArrivalMargin");
+        protectBbsc = par("protectBbsc");
+        if (arrivalMargin < SIMTIME_ZERO)
+            throw cRuntimeError("VDE-TER maximumArrivalMargin cannot be negative");
+        if (role != Role::FIXTURE) {
+            coordinator = check_and_cast<VdesTransmissionCoordinator *>(getModuleByPath(par("transmissionCoordinatorModule")));
+            reporting = check_and_cast<ais::AisReporting *>(getModuleByPath(par("reportingModule")));
+        }
+        transmission = new cMessage("VDE-TER bulletin transmission");
+        transmission->setSchedulingPriority(30);
+        boardCheck = new cMessage("VDE-TER bulletin update");
+        boardCheck->setSchedulingPriority(30);
+    }
+    OperationalBase::initialize(stage);
+}
+
+bool VdeTerMac::isInitializeStage(int stage) const
+{
+    return stage == INITSTAGE_LINK_LAYER;
+}
+
+bool VdeTerMac::isModuleStartStage(int stage) const
+{
+    return stage == ModuleStartOperation::STAGE_LINK_LAYER;
+}
+
+bool VdeTerMac::isModuleStopStage(int stage) const
+{
+    return stage == ModuleStopOperation::STAGE_LINK_LAYER;
+}
+
+void VdeTerMac::handleStartOperation(LifecycleOperation *)
+{
+    start();
+}
+
+void VdeTerMac::handleStopOperation(LifecycleOperation *)
+{
+    stop();
+}
+
+void VdeTerMac::handleCrashOperation(LifecycleOperation *)
+{
+    stop();
+}
+
+void VdeTerMac::start()
+{
+    if (role != Role::SHORE)
+        return;
+    configureShore();
+    const auto slot = clock.slotAt(simTime());
+    broadcastFrame = VdeTerSlot::fromAbsoluteSlot(slot).frame;
+    auto opportunity = VdeTerSlot::toAbsoluteSlot(broadcastFrame, 0, broadcastFrameSlot);
+    if (clock.atSlot(opportunity) < simTime())
+        opportunity = VdeTerSlot::toAbsoluteSlot(++broadcastFrame, 0, broadcastFrameSlot);
+    fragmentIndex = 0;
+    if (clock.atSlot(opportunity) < localBoard->expiry)
+        scheduleAt(clock.atSlot(opportunity), transmission);
+}
+
+void VdeTerMac::stop()
+{
+    cancelEvent(transmission);
+    cancelEvent(boardCheck);
+    partialBoards.clear();
+    boards.clear();
+    active.reset();
+    localBoard.reset();
+    advertisedFragments.clear();
+}
+
+void VdeTerMac::handleMessageWhenUp(cMessage *message)
+{
+    if (message == transmission) {
+        transmitBulletin();
+        return;
+    }
+    if (message == boardCheck) {
+        checkBoards();
+        return;
+    }
     auto packet = check_and_cast<Packet *>(message);
     if (packet->arrivedOn("scriptedIn"))
         transmitScripted(packet);
@@ -38,8 +166,10 @@ void VdeTerMac::handleMessage(cMessage *message)
 void VdeTerMac::transmitScripted(Packet *packet)
 {
     const std::unique_ptr<Packet> owned(packet);
+    if (role != Role::FIXTURE)
+        throw cRuntimeError("VDE-TER scripted transmission requires the PHY fixture role");
     const auto message = packet->peekAtFront<VdeTerMessage>();
-    const auto id = message->getMessageType() == 20 ? 11 : 17;
+    const auto id = message->getMessageType() == 93 ? 17 : 11;
     const auto& mode = physicallayer::getVdesPhyMode(id);
     const auto band = packet->getTag<SignalBandReq>();
     if (!validBand(id, band->getCenterFrequency(), band->getBandwidth()))
@@ -58,11 +188,247 @@ void VdeTerMac::receiveFrame(Packet *packet)
         const auto band = packet->findTag<SignalBandInd>();
         const auto mode = packet->peekAtFront<BytesChunk>(B(1))->getByte(0);
         if (band && validBand(mode, band->getCenterFrequency(), band->getBandwidth())) {
-            auto indication = new Packet(packet->getName(), message);
-            indication->copyTags(*packet);
-            send(indication, "decodedOut");
+            if (mode == 11 && role == Role::SHIP) {
+                const auto leg = band->getCenterFrequency() == getVdeTerBbscFrequency(VdeTerLeg::LOWER) ?
+                    VdeTerLeg::LOWER : VdeTerLeg::UPPER;
+                const auto timing = packet->getTag<SignalTimeInd>();
+                processBulletin(*message, leg, clock.slotAt(timing->getStartTime()));
+            }
+            if (gate("decodedOut")->isConnected()) {
+                auto indication = new Packet(packet->getName(), message);
+                indication->copyTags(*packet);
+                send(indication, "decodedOut");
+            }
         }
     }
+}
+
+simtime_t VdeTerMac::toSimulationTime(int64_t utcSeconds) const
+{
+    const auto seconds = utcSeconds - epochSeconds;
+    const auto limit = SimTime::getMaxTime().inUnit(SIMTIME_S);
+    if (seconds > limit)
+        return SimTime::getMaxTime();
+    return SimTime(std::max(seconds, -limit), SIMTIME_S);
+}
+
+void VdeTerMac::configureShore()
+{
+    const auto field = [this](const char *name, int64_t minimum, int64_t maximum) {
+        const auto value = par(name).intValue();
+        if (value < minimum || value > maximum)
+            throw cRuntimeError("Invalid VDE-TER parameter %s", name);
+        return value;
+    };
+    const auto id = field("stationId", 1, UINT32_MAX);
+    const auto controller = field("controllerId", 0, UINT8_MAX);
+    const auto version = field("bulletinVersion", 0, UINT16_MAX);
+    broadcastIntervalFrames = field("bulletinIntervalFrames", 2, INT_MAX);
+    broadcastFrameSlot = field("bulletinFirstPosition", 0, 2);
+    broadcastLeg = par("bulletinLeg").stdstringValue() == "lower" ? VdeTerLeg::LOWER : VdeTerLeg::UPPER;
+    auto startSeconds = field("bulletinStartSeconds", -1, UINT32_MAX);
+    if (startSeconds == -1)
+        startSeconds = epochSeconds + simTime().inUnit(SIMTIME_S) - VdeTerBulletin::EPOCH;
+    if (startSeconds < 0 || startSeconds > UINT32_MAX)
+        throw cRuntimeError("VDE-TER bulletin start time must be representable as a UTC second since 2000");
+    VdeTerBulletin bulletin;
+    bulletin.startSeconds = startSeconds;
+    bulletin.lifetimeMinutes = field("bulletinLifetimeMinutes", 1, UINT16_MAX);
+    bulletin.racInterval = field("bulletinRacInterval", 0, 511);
+    bulletin.shortDataLimit = field("bulletinShortDataLimit", 0, 127);
+    bulletin.mobileTransmit = par("bulletinMobileTransmit");
+    bulletin.west = field("bulletinWest", -108000, 108000);
+    bulletin.east = field("bulletinEast", -108000, 108000);
+    bulletin.south = field("bulletinSouth", -54000, 54000);
+    bulletin.north = field("bulletinNorth", -54000, 54000);
+    bulletin.priority = field("bulletinPriority", 0, 3);
+    const auto expiry = toSimulationTime(VdeTerBulletin::EPOCH + startSeconds + 60 * bulletin.lifetimeMinutes);
+    localBoard = Board{{id, controller, version}, bulletin, VdeTerSlot::fromAbsoluteSlot(bulletin.getStartSlot()).frame, expiry, simTime()};
+
+    const auto bytes = bulletin.encode();
+    advertisedFragments.clear();
+    auto first = makeShared<VdeTerTbbStart>();
+    first->setSourceId(id);
+    first->setControllerId(controller);
+    first->setVersion(version);
+    first->setFragmentCount(fragmentCount);
+    writeFragment(*first, bytes, 0, startCapacity, VdeTerMessageSerializer::TBB_START_HEADER_BYTES);
+    advertisedFragments.push_back(first);
+    for (int i = 1; i < fragmentCount; i++) {
+        auto fragment = makeShared<VdeTerTbbContinuation>();
+        fragment->setMessageType(i == fragmentCount - 1 ? 22 : 21);
+        fragment->setSourceId(id);
+        fragment->setControllerId(controller);
+        fragment->setVersion(version);
+        fragment->setFragmentNumber(i);
+        const size_t offset = startCapacity + (i - 1) * continuationCapacity;
+        writeFragment(*fragment, bytes, offset, std::min<size_t>(continuationCapacity, bytes.size() - offset),
+            VdeTerMessageSerializer::TBB_CONTINUATION_HEADER_BYTES);
+        advertisedFragments.push_back(fragment);
+    }
+}
+
+void VdeTerMac::transmitBulletin()
+{
+    const auto slot = clock.slotAt(simTime());
+    const auto& mode = physicallayer::getVdesPhyMode(11);
+    const auto now = simTime();
+    if (coordinator->admit(VdesTransmissionCoordinator::Service::TER, now, now + mode.getDuration())) {
+        const auto& fragment = advertisedFragments.at(fragmentIndex);
+        auto packet = new Packet("VDE-TER bulletin", encodeVdeTerFrame(11, fragment));
+        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+        const auto band = packet->addTag<SignalBandReq>();
+        band->setCenterFrequency(getVdeTerBbscFrequency(broadcastLeg));
+        band->setBandwidth(mode.bandwidth);
+        packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
+        send(packet, "radioOut");
+    }
+    auto next = nextBbscSlot(slot);
+    if (++fragmentIndex == fragmentCount) {
+        fragmentIndex = 0;
+        broadcastFrame += broadcastIntervalFrames;
+        next = VdeTerSlot::toAbsoluteSlot(broadcastFrame, 0, broadcastFrameSlot);
+    }
+    if (clock.atSlot(next) < localBoard->expiry)
+        scheduleAt(clock.atSlot(next), transmission);
+}
+
+bool VdeTerMac::protectsBbsc(simtime_t start, simtime_t end) const
+{
+    if (!isUp() || role != Role::SHIP || !protectBbsc || start >= end)
+        return false;
+    const auto duration = physicallayer::getVdesPhyMode(11).getDuration() + arrivalMargin;
+    for (auto slot = clock.slotAt(start - duration); clock.atSlot(slot) < end; slot++) {
+        const auto position = VdeTerSlot::fromAbsoluteSlot(slot);
+        if (position.tdmaChannel == 0 && position.frameSlot < 3 && clock.atSlot(slot) + duration > start)
+            return true;
+    }
+    return false;
+}
+
+void VdeTerMac::processBulletin(const VdeTerMessage& message, VdeTerLeg leg, int64_t slot)
+{
+    const auto position = VdeTerSlot::fromAbsoluteSlot(slot);
+    if (position.tdmaChannel != 0 || position.frameSlot > 2)
+        return;
+    if (const auto first = dynamic_cast<const VdeTerTbbStart *>(&message)) {
+        if (first->getFragmentCount() != fragmentCount || first->getPayloadArraySize() != startCapacity)
+            return;
+        std::vector<uint8_t> bytes;
+        appendFragment(bytes, *first);
+        MemoryInputStream fields(bytes);
+        const auto start = fields.readUint32Be();
+        const auto lifetime = fields.readUint16Be();
+        const auto expires = toSimulationTime(VdeTerBulletin::EPOCH + start + 60 * lifetime);
+        if (lifetime != 0 && expires > simTime()) {
+            const BoardKey key{message.getSourceId(), first->getControllerId(), first->getVersion()};
+            partialBoards[key] = {leg, nextBbscSlot(slot), 1, expires, std::move(bytes)};
+        }
+    }
+    else if (const auto follow = dynamic_cast<const VdeTerTbbContinuation *>(&message)) {
+        const BoardKey key{message.getSourceId(), follow->getControllerId(), follow->getVersion()};
+        const auto entry = partialBoards.find(key);
+        if (entry == partialBoards.end())
+            return;
+        auto& current = entry->second;
+        if (current.leg != leg || current.nextSlot != slot || current.nextFragment != follow->getFragmentNumber() ||
+            current.expiry <= simTime())
+            return;
+        const auto final = current.nextFragment == fragmentCount - 1;
+        const auto size = final ? VdeTerBulletin::WIRE_BYTES - startCapacity - (fragmentCount - 2) * continuationCapacity :
+            continuationCapacity;
+        if (message.getMessageType() != (final ? 22 : 21) || follow->getPayloadArraySize() != static_cast<size_t>(size))
+            return;
+        appendFragment(current.bytes, *follow);
+        if (final) {
+            if (const auto value = VdeTerBulletin::decode(current.bytes)) {
+                const auto startFrame = (VdeTerBulletin::EPOCH + value->startSeconds) * 75 / (2 * VdeTerSlot::FRAME_SLOTS);
+                const auto eligible = 1 + std::max(position.frame, startFrame);
+                const auto existing = boards.find(key);
+                if (existing == boards.end() || existing->second.expiry <= simTime())
+                    boards[key] = {key, *value, eligible, current.expiry, simTime()};
+            }
+            partialBoards.erase(entry);
+        }
+        else {
+            current.nextFragment++;
+            current.nextSlot = nextBbscSlot(slot);
+        }
+    }
+    scheduleBoardCheck();
+}
+
+bool VdeTerMac::isApplicable(const Board& board) const
+{
+    const auto motion = reporting->getMotion();
+    return board.value.contains(motion.longitude, motion.latitude);
+}
+
+const VdeTerMac::Board *VdeTerMac::getActiveBoard() const
+{
+    if (!isUp())
+        return nullptr;
+    if (localBoard)
+        return localBoard->expiry > simTime() ? &*localBoard : nullptr;
+    if (!active)
+        return nullptr;
+    const auto found = boards.find(*active);
+    return found != boards.end() && found->second.expiry > simTime() && isApplicable(found->second) ?
+        &found->second : nullptr;
+}
+
+bool VdeTerMac::permitsMobileTransmission() const
+{
+    const auto board = getActiveBoard();
+    return role == Role::SHIP && board != nullptr && board->value.mobileTransmit;
+}
+
+void VdeTerMac::checkBoards()
+{
+    const auto now = simTime();
+    for (auto it = partialBoards.begin(); it != partialBoards.end();) {
+        const auto& value = it->second;
+        const auto boundary = clock.atSlot(value.nextSlot + 1) + arrivalMargin;
+        it = std::min(value.expiry, boundary) <= now ? partialBoards.erase(it) : std::next(it);
+    }
+    for (auto it = boards.begin(); it != boards.end();)
+        it = it->second.expiry <= now ? boards.erase(it) : std::next(it);
+
+    const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(now)).frame;
+    if (now == clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame, 0, 0))) {
+        const Board *choice = nullptr;
+        for (const auto& entry : boards) {
+            const auto& board = entry.second;
+            if (board.eligibleFrame > frame || !isApplicable(board))
+                continue;
+            if (choice == nullptr || board.value.priority < choice->value.priority ||
+                (board.value.priority == choice->value.priority &&
+                    std::tie(board.value.startSeconds, board.received) >
+                    std::tie(choice->value.startSeconds, choice->received)))
+                choice = &board;
+        }
+        active = choice == nullptr ? std::nullopt : std::optional<BoardKey>(choice->identity);
+    }
+    scheduleBoardCheck();
+}
+
+void VdeTerMac::scheduleBoardCheck()
+{
+    auto next = SimTime::getMaxTime();
+    for (const auto& entry : partialBoards) {
+        const auto& value = entry.second;
+        next = std::min({next, value.expiry, clock.atSlot(value.nextSlot + 1) + arrivalMargin});
+    }
+    if (!boards.empty()) {
+        const auto frame = VdeTerSlot::fromAbsoluteSlot(clock.slotAt(simTime())).frame;
+        next = std::min(next, clock.atSlot(VdeTerSlot::toAbsoluteSlot(frame + 1, 0, 0)));
+        for (const auto& entry : boards)
+            next = std::min(next, entry.second.expiry);
+    }
+    if (next == SimTime::getMaxTime())
+        cancelEvent(boardCheck);
+    else
+        rescheduleAt(std::max(simTime(), next), boardCheck);
 }
 
 } // namespace inet::vdes::ter

@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "inet/linklayer/ais/AisMac.h"
+#include "inet/linklayer/vdes/ter/VdeTerMac.h"
 
 namespace inet::vdes {
 
@@ -17,6 +18,9 @@ void VdesTransmissionCoordinator::initialize(int stage)
         const auto aisPath = par("aisMacModule").stdstringValue();
         if (!aisPath.empty())
             aisMac = check_and_cast<ais::AisMac *>(getModuleByPath(aisPath.c_str()));
+        const auto terPath = par("terMacModule").stdstringValue();
+        if (!terPath.empty())
+            terMac = check_and_cast<ter::VdeTerMac *>(getModuleByPath(terPath.c_str()));
         historyRetention = par("historyRetention");
         idealCrossServiceIsolation = par("idealCrossServiceIsolation");
         latePriorityConflict = registerSignal("latePriorityConflict");
@@ -26,6 +30,8 @@ void VdesTransmissionCoordinator::initialize(int stage)
 bool VdesTransmissionCoordinator::canAccess(Service service, simtime_t start, simtime_t end) const
 {
     if (!history.empty() && history.back().overlaps(start, end))
+        return false;
+    if (service == Service::ASM && terMac != nullptr && terMac->protectsBbsc(start, end))
         return false;
     return service == Service::AIS || aisMac == nullptr || !aisMac->hasEquipmentCommitment(start, end);
 }

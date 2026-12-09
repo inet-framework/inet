@@ -1,0 +1,48 @@
+%description:
+Compare an independently packed 117-byte simplex bulletin and reject unsupported maps.
+
+%includes:
+#include "inet/linklayer/vdes/ter/VdeTerBulletin.h"
+
+%global:
+using namespace inet;
+using namespace inet::vdes::ter;
+
+%activity:
+const std::string hex = "0000000b00030f0100504504870c208208200320640660e80160e80160e80160e80160e8010002a30f43805281e691ab";
+std::vector<uint8_t> expected;
+for (size_t i = 0; i < hex.size(); i += 2)
+    expected.push_back(std::stoul(hex.substr(i, 2), nullptr, 16));
+expected.resize(117, 0);
+expected.back() = 0x7d;
+
+VdeTerBulletin board;
+board.startSeconds = 11;
+board.lifetimeMinutes = 3;
+board.racInterval = 9;
+board.shortDataLimit = 7;
+board.east = 2700;
+board.north = 31260;
+board.west = 2640;
+board.south = 31140;
+board.priority = 1;
+board.certificate.front() = 0xab;
+board.authentication.back() = 0x7d;
+if (board.encode() != expected)
+    throw cRuntimeError("Bulletin encoder disagrees with the independent Table 43 vector");
+const auto decoded = VdeTerBulletin::decode(expected);
+if (!decoded || decoded->encode() != expected || !decoded->contains(2700000, 31200000) ||
+    decoded->contains(2700001, 31200000) || decoded->shortDataLimit != 7 || decoded->priority != 1)
+    throw cRuntimeError("Bulletin decode or coverage disagrees with the independent vector");
+auto invalid = expected;
+invalid[6] = 5;
+if (VdeTerBulletin::decode(invalid))
+    throw cRuntimeError("Unexpected support for five-hexslot board");
+invalid = expected;
+invalid[18] ^= 0x10;
+if (VdeTerBulletin::decode(invalid))
+    throw cRuntimeError("The decoder accepted an unsupported logical-channel repeat");
+EV << "VDE-TER bulletin encoding passed\n";
+
+%contains: stdout
+VDE-TER bulletin encoding passed

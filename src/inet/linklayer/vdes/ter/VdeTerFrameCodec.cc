@@ -17,7 +17,7 @@ constexpr int crcBytes = 4;
 
 bool supports(uint8_t linkId, uint8_t type)
 {
-    return (linkId == 11 && type == 20) || (linkId == 17 && type == 93);
+    return (linkId == 11 && type >= 20 && type <= 22) || (linkId == 17 && type == 93);
 }
 
 } // namespace
@@ -55,7 +55,8 @@ Ptr<const VdeTerMessage> decodeVdeTerFrame(const Packet& packet)
         return nullptr;
     MemoryInputStream stream(bytes, B(bytes.size() - crcBytes), B(1));
     const VdeTerMessageSerializer serializer;
-    const auto& type = bytes[1] == 20 ? typeid(VdeTerTbbStart) : typeid(VdeTerShortData);
+    const auto& type = bytes[1] == 20 ? typeid(VdeTerTbbStart) :
+        bytes[1] <= 22 ? typeid(VdeTerTbbContinuation) : typeid(VdeTerShortData);
     const auto message = staticPtrCast<VdeTerMessage>(serializer.deserialize(stream, type));
     if (!message->isCorrect() || !stream.readByteRepeatedly(padding, stream.getRemainingLength().get<B>()))
         return nullptr;

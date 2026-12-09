@@ -22,6 +22,16 @@ class VdeTerTbbStart extends VdeTerMessage
     uint8_t payload[];
 }
 
+class VdeTerTbbContinuation extends VdeTerMessage
+{
+    chunkLength = B(11);
+    messageType = 21;
+    uint8_t controllerId;
+    uint16_t version;
+    uint8_t fragmentNumber;
+    uint8_t payload[];
+}
+
 class VdeTerShortData extends VdeTerMessage
 {
     chunkLength = B(12);

@@ -12,6 +12,7 @@ class INET_API VdeTerMessageSerializer : public FieldsChunkSerializer
 {
   public:
     static constexpr int TBB_START_HEADER_BYTES = 12;
+    static constexpr int TBB_CONTINUATION_HEADER_BYTES = 11;
     static constexpr int SHORT_DATA_HEADER_BYTES = 12;
 
     virtual void serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const override;

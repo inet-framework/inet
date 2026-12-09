@@ -7,6 +7,7 @@
 namespace inet::vdes::ter {
 
 Register_Serializer(VdeTerTbbStart, VdeTerMessageSerializer);
+Register_Serializer(VdeTerTbbContinuation, VdeTerMessageSerializer);
 Register_Serializer(VdeTerShortData, VdeTerMessageSerializer);
 
 namespace {
@@ -67,6 +68,17 @@ void VdeTerMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
         stream.writeByte(start->getFragmentCount());
         writePayload(stream, *start);
     }
+    else if (const auto fragment = dynamicPtrCast<const VdeTerTbbContinuation>(chunk)) {
+        const auto type = fragment->getMessageType();
+        if ((type != 21 && type != 22) || fragment->getFragmentNumber() < 1 ||
+            fragment->getFragmentNumber() > 5 || fragment->getPayloadArraySize() == 0)
+            throw cRuntimeError("Invalid VDE-TER bulletin-board continuation");
+        writeHeader(stream, *fragment, type, TBB_CONTINUATION_HEADER_BYTES, fragment->getPayloadArraySize());
+        stream.writeByte(fragment->getControllerId());
+        stream.writeUint16Be(fragment->getVersion());
+        stream.writeByte(fragment->getFragmentNumber());
+        writePayload(stream, *fragment);
+    }
     else if (const auto data = dynamicPtrCast<const VdeTerShortData>(chunk)) {
         writeHeader(stream, *data, 93, SHORT_DATA_HEADER_BYTES, data->getPayloadArraySize());
         stream.writeByte(0); // Table 41 reserves the session byte.
@@ -95,6 +107,30 @@ const Ptr<Chunk> VdeTerMessageSerializer::deserializeFields(MemoryInputStream& s
         else
             readPayload(stream, *start, size);
         return start;
+    }
+    if (typeInfo == typeid(VdeTerTbbContinuation)) {
+        auto fragment = makeShared<VdeTerTbbContinuation>();
+        if (stream.getRemainingLength() < B(TBB_CONTINUATION_HEADER_BYTES + 1)) {
+            fragment->markIncorrect();
+            return fragment;
+        }
+        const auto position = stream.getPosition();
+        const auto type = stream.readByte();
+        stream.seek(position);
+        fragment->setMessageType(type);
+        const auto size = readHeader(stream, *fragment, TBB_CONTINUATION_HEADER_BYTES);
+        if ((type != 21 && type != 22) || size <= 0) {
+            fragment->markIncorrect();
+            return fragment;
+        }
+        fragment->setControllerId(stream.readByte());
+        fragment->setVersion(stream.readUint16Be());
+        fragment->setFragmentNumber(stream.readByte());
+        if (fragment->getFragmentNumber() < 1 || fragment->getFragmentNumber() > 5)
+            fragment->markIncorrect();
+        else
+            readPayload(stream, *fragment, size);
+        return fragment;
     }
     if (typeInfo == typeid(VdeTerShortData)) {
         auto data = makeShared<VdeTerShortData>();
