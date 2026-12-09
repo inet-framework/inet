@@ -212,6 +212,8 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
 - **D3 Black-box boundary.** Section 4.2. Recommended: as written (no model code, no runs).
 - **D4 Reviewer model.** Recommended: Sonnet for the first pass, Opus for the adjudication; after
   the pilot, Opus for a kind if Sonnet misses seeded defects in that kind.
+  After the pilot (2026-12-09) the user chose: Sonnet for all 53 batches, and Opus as a second
+  reviewer of the 11 RFC batches (`results/<batch>.opus.md`).
 - **D5 Orchestration.** Recommended: Agent tool in waves. A Workflow script can also run the
   batches, but only if the user asks for it.
 - **D6 OVERSPEC.** Recommended: report it, with the lowest priority.
