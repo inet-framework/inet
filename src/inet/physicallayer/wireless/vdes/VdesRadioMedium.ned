@@ -12,6 +12,7 @@ module VdesRadioMedium extends ScalarRadioMedium
         radioModeFilter = true;
         sameTransmissionStartTimeCheck = "ignore";
         analogModel.ignorePartialInterference = true;
+        backgroundNoise.typename = default("VdesBandNoise");
         mediumLimitCache.maxTransmissionDuration = default(134ms);
         mediumLimitCache.minInterferenceTime = 0s;
 }

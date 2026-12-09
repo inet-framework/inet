@@ -2,11 +2,14 @@
 
 package inet.physicallayer.wireless.vdes;
 
+import inet.physicallayer.wireless.common.contract.packetlevel.IRadio;
+
 module AsmRadioPort
 {
     parameters:
         string mobilityModule;
         string radioMediumModule;
+        string receiverRadioType = default("VdesRadio");
         double sensitivity @unit(dBm) = default(-109dBm);
         *.radioMediumModule = this.radioMediumModule;
         *.antenna.mobilityModule = this.mobilityModule;
@@ -21,8 +24,10 @@ module AsmRadioPort
             initialRadioMode = "transmitter";
             receiver.analogModel.defaultCenterFrequency = 161.950MHz;
         }
-        receiver[2]: VdesRadio {
+        receiver[2]: <receiverRadioType> like IRadio {
             initialRadioMode = "receiver";
+            transmitter.typename = "VdesTransmitter";
+            receiver.typename = "VdesReceiver";
             receiver.analogModel.defaultCenterFrequency = index == 0 ? 161.950MHz : 162.000MHz;
         }
     connections allowunconnected:

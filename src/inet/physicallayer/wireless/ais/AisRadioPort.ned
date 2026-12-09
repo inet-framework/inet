@@ -3,12 +3,14 @@
 package inet.physicallayer.wireless.ais;
 
 import inet.physicallayer.wireless.common.radio.packetlevel.Radio;
+import inet.physicallayer.wireless.common.contract.packetlevel.IRadio;
 
 module AisRadioPort
 {
     parameters:
         string radioMediumModule;
         string mobilityModule;
+        string receiverRadioType = default("AisTunableRadio");
         bool carrierSense = default(false);
         string receptionModel @enum("threshold","gmsk") = default("threshold");
         *.radioMediumModule = this.radioMediumModule;
@@ -29,10 +31,11 @@ module AisRadioPort
                 receiver.analogModel.defaultCenterFrequency = 161.975MHz;
                 receiver.analogModel.defaultBandwidth = 25kHz;
         }
-        receiver[2]: AisTunableRadio {
+        receiver[2]: <receiverRadioType> like IRadio {
             parameters:
                 initialRadioMode = "receiver";
                 allowConcurrentReceptions = true;
+                receiver.typename = default("AisReceiver");
                 transmitter.typename = "GenericTransmitter";
                 transmitter.bitrate = 9600bps;
                 receiver.centerFrequency = index == 0 ? 161.975MHz : 162.025MHz;

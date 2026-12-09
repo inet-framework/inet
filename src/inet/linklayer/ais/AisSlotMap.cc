@@ -28,11 +28,14 @@ bool AisSlotMap::hasShoreReservation(int frequency, int64_t first, int count) co
 void AisSlotMap::addAllocation(const Key& key, const Allocation& allocation)
 {
     auto& allocations = slots[key];
-    if (std::none_of(allocations.begin(), allocations.end(), [&](const auto& entry) {
+    const auto existing = std::find_if(allocations.begin(), allocations.end(), [&](const auto& entry) {
             return entry.mmsi == allocation.mmsi && entry.shore == allocation.shore &&
                 entry.recurring == allocation.recurring;
-        }))
+        });
+    if (existing == allocations.end())
         allocations.push_back(allocation);
+    else if (allocation.timeoutZeroTarget)
+        existing->timeoutZeroTarget = true;
 }
 
 void AisSlotMap::reserve(int frequency, int64_t first, int count, uint32_t mmsi, bool shore, bool recurring)
@@ -59,7 +62,7 @@ void AisSlotMap::updateSotdma(int frequency, int64_t currentSlot, uint32_t mmsi,
         }
     }
     if (timeout == 0 && submessage != 0)
-        reserve(frequency, currentSlot + submessage, 1, mmsi, false);
+        addAllocation({frequency, currentSlot + submessage}, {mmsi, false, false, true});
 }
 
 void AisSlotMap::expireBefore(int64_t slot)

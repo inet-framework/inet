@@ -100,7 +100,7 @@
         requires = "Ais GenericRadio Mobility PhysicalLayerWirelessCommon"
         recommended = ""
         labels = "wireless"
-        nedPackages = "inet.linklayer.vdes inet.physicallayer.wireless.vdes inet.applications.vdes"
+        nedPackages = "inet.linklayer.vdes inet.physicallayer.wireless.vdes inet.applications.vdes inet.node.vdes"
         extraSourceFolders = ""
         compileFlags = "-DINET_WITH_VDES"
         linkerFlags = ""

@@ -8,6 +8,7 @@
 #include "inet/common/lifecycle/ModuleOperations.h"
 #include "inet/common/socket/SocketTag_m.h"
 #include "inet/linklayer/ais/AisMessageSerializer.h"
+#include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
 #include "inet/linklayer/vdes/asm/AsmMessageSerializer.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarReceptionAnalogModel.h"
@@ -48,6 +49,9 @@ void AsmMac::initialize(int stage)
         auto port = getModuleByPath(par("radioPortModule"));
         if (port == nullptr)
             throw cRuntimeError("Missing ASM radio port");
+        const auto coordinatorPath = par("transmissionCoordinatorModule").stdstringValue();
+        if (!coordinatorPath.empty())
+            coordinator = check_and_cast<VdesTransmissionCoordinator *>(getModuleByPath(coordinatorPath.c_str()));
         auto tx = port->getSubmodule("transmitter");
         transmitter = check_and_cast<IRadio *>(tx);
         tx->subscribe(transmissionEndedSignal, this);
@@ -294,18 +298,23 @@ void AsmMac::startInterval(uint64_t requestId, int64_t first, int channel)
 
 void AsmMac::replenish(int64_t first)
 {
-    // With only ASM present, tier 1 also requires the other enabled ASM channel
-    // to be free. Tier 3 relaxes that requirement while keeping the selected channel free.
+    std::array<std::vector<int64_t>, 6> tiers;
     for (auto slot = first; slot < selectionEnd; slot++)
-        if (isCandidateFree(attemptChannel, slot) &&
-            (!channelEnabled[1 - attemptChannel] || isCandidateFree(1 - attemptChannel, slot)))
-            candidates.insert(slot);
-    if (candidates.size() + declined < MIN_CANDIDATES)
-        for (auto slot = first; slot < selectionEnd; slot++)
-            if (isCandidateFree(attemptChannel, slot))
-                candidates.insert(slot);
+        if (!candidates.count(slot))
+            tiers[getCandidateTier(slot)].push_back(slot);
+    for (size_t tier = 1; tier < tiers.size() && candidates.size() + declined < MIN_CANDIDATES; tier++)
+        candidates.insert(tiers[tier].begin(), tiers[tier].end());
     if (candidates.size() + declined < MIN_CANDIDATES)
         candidates.clear();
+}
+
+int AsmMac::getCandidateTier(int64_t slot) const
+{
+    if (!isCandidateFree(attemptChannel, slot))
+        return 0;
+    const bool otherFree = !channelEnabled[1 - attemptChannel] || isCandidateFree(1 - attemptChannel, slot);
+    return coordinator == nullptr ? (otherFree ? 1 : 3) :
+        coordinator->getAsmCandidateTier(clock.atSlot(slot), clock.atSlot(slot + 1), otherFree);
 }
 
 void AsmMac::handleAccessTimer()
@@ -338,7 +347,7 @@ void AsmMac::handleAccessTimer()
 
     if (!candidates.empty() && *candidates.begin() == slot && clock.atSlot(slot) == simTime()) {
         ageSlots(attemptChannel, slot);
-        if (!isCandidateFree(attemptChannel, slot)) {
+        if (getCandidateTier(slot) == 0) {
             candidates.erase(slot);
             if (candidates.size() + declined < MIN_CANDIDATES)
                 replenish(slot + 1);
@@ -346,8 +355,11 @@ void AsmMac::handleAccessTimer()
         else if (transmittedSlots[attemptChannel].size() >= MAX_ORDINARY_SLOTS)
             candidates.erase(slot);
         else if (drawAccessProbability() <= probability) {
-            transmit(request, slot);
-            return;
+            if (transmit(request, slot))
+                return;
+            candidates.erase(slot);
+            if (candidates.size() + declined < MIN_CANDIDATES)
+                replenish(slot + 1);
         }
         else {
             // M.2092-2 Fig. 17. The denominator still includes the declined candidate.
@@ -359,8 +371,11 @@ void AsmMac::handleAccessTimer()
     scheduleNext(clock.atSlot(candidates.empty() ? selectionEnd : *candidates.begin()));
 }
 
-void AsmMac::transmit(std::deque<Submission>::iterator request, int64_t slot)
+bool AsmMac::transmit(std::deque<Submission>::iterator request, int64_t slot)
 {
+    const auto rfEnd = simTime() + getVdesPhyMode(1).getDuration();
+    if (coordinator != nullptr && !coordinator->admit(VdesTransmissionCoordinator::Service::ASM, simTime(), rfEnd))
+        return false;
     auto packet = new Packet("ASM broadcast", request->frame);
     packet->addTag<PacketProtocolTag>()->setProtocol(&asmProtocol);
     const auto band = packet->addTag<SignalBandReq>();
@@ -370,11 +385,12 @@ void AsmMac::transmit(std::deque<Submission>::iterator request, int64_t slot)
     transmitting = *request;
     queue.erase(request);
     occupiedChannel = attemptChannel;
-    occupiedUntil = simTime() + getVdesPhyMode(1).getDuration();
+    occupiedUntil = rfEnd;
     transmittedSlots[occupiedChannel].push_back(slot);
     resetAttempt();
     send(packet, "transmitOut");
     scheduleNext(occupiedUntil);
+    return true;
 }
 
 void AsmMac::completeTransmission()

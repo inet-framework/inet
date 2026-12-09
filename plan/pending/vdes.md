@@ -276,7 +276,7 @@ Disregard unused services and sufficient-isolation cases only as specified. Pres
 
 The C4 gate is approval of the concrete research admission policy and verification of causal ordering; C2/C3 standalone tests do not depend on it.
 
-**Tests and reviewer `ais-asm-coexistence.md`:**
+**Tests and reviewer [`ais-asm-coexistence.md`](../../tests/protocol/vdes/ais-asm-coexistence.md):**
 
 | Test | Setup, stimulus and assertion |
 |---|---|

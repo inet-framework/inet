@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+package inet.node.vdes;
+
+import inet.applications.ais.AisReporting;
+import inet.applications.ais.AisVesselTracker;
+import inet.applications.contract.IApp;
+import inet.common.lifecycle.NodeStatus;
+import inet.linklayer.ais.AisMac;
+import inet.linklayer.vdes.VdesTransmissionCoordinator;
+import inet.linklayer.vdes.asm.AsmMac;
+import inet.mobility.contract.IMobility;
+import inet.physicallayer.wireless.ais.AisRadioPort;
+import inet.physicallayer.wireless.vdes.AsmRadioPort;
+
+module VdesVessel
+{
+    parameters:
+        int mmsi;
+        int utcEpochSeconds = default(0);
+        bool vdesEquipment = true;
+        bool hasAisApp = default(false);
+        bool hasAsmApp = default(false);
+        bool enableTracker = default(false);
+        string aisProfile @enum("classA","shore") = default("classA");
+        string aisReceptionModel @enum("threshold","gmsk") = default("threshold");
+        string radioMediumModule = default("^.^.^.radioMedium");
+        string geographicCoordinateSystemModule = default("^.^.geographicCoordinateSystem");
+        @networkNode;
+        @display("i=misc/containership");
+    submodules:
+        status: NodeStatus;
+        mobility: <default("StationaryMobility")> like IMobility;
+        coordinator: VdesTransmissionCoordinator;
+        reporting: AisReporting {
+            mobilityModule = "^.mobility";
+            geographicCoordinateSystemModule = parent.geographicCoordinateSystemModule;
+            mmsi = parent.mmsi;
+            utcEpoch = parent.utcEpochSeconds * 1s;
+        }
+        tracker: AisVesselTracker if enableTracker;
+        aisApp: <default("")> like IApp if hasAisApp;
+        asmApp: <default("")> like IApp if hasAsmApp;
+        aisMac: AisMac {
+            profile = parent.aisProfile;
+            utcEpoch = parent.utcEpochSeconds * 1s;
+            transmissionCoordinatorModule = default("^.coordinator");
+        }
+        asmMac: AsmMac {
+            sourceId = parent.mmsi;
+            utcEpochSeconds = parent.utcEpochSeconds;
+            radioPortModule = "^.asmRadio";
+            transmissionCoordinatorModule = "^.coordinator";
+        }
+        radio: AisRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = parent.radioMediumModule;
+            receptionModel = parent.aisReceptionModel;
+            receiverRadioType = "VdesCoSiteRadio";
+            receiver[*].transmissionCoordinatorModule = "^.^.coordinator";
+            receiver[*].vdesService = 0;
+        }
+        asmRadio: AsmRadioPort {
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = parent.radioMediumModule;
+            receiverRadioType = "VdesCoSiteRadio";
+            receiver[*].transmissionCoordinatorModule = "^.^.coordinator";
+            receiver[*].vdesService = 1;
+        }
+    connections allowunconnected:
+        aisApp.socketOut --> aisMac.appIn if hasAisApp;
+        aisMac.appOut --> aisApp.socketIn if hasAisApp;
+        asmApp.socketOut --> asmMac.appIn if hasAsmApp;
+        asmMac.appOut --> asmApp.socketIn if hasAsmApp;
+        aisMac.radioOut --> radio.transmitIn;
+        aisMac.reportOut --> reporting.receiveIn;
+        asmMac.transmitOut --> asmRadio.transmitIn;
+        for i=0..1 {
+            radio.receiveOut[i] --> aisMac.receiveIn[i];
+            asmRadio.receiveOut[i] --> asmMac.receiveIn[i];
+        }
+}

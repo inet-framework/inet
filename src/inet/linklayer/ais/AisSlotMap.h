@@ -18,6 +18,7 @@ class AisSlotMap
         uint32_t mmsi;
         bool shore;
         bool recurring = false;
+        bool timeoutZeroTarget = false;
     };
 
     using Allocations = std::vector<Allocation>;

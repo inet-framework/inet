@@ -16,6 +16,7 @@
 #include "inet/linklayer/ais/AisRatdmaState.h"
 #include "inet/linklayer/ais/AisServiceRequest_m.h"
 #include "inet/linklayer/ais/AisSlotMap.h"
+#include "inet/linklayer/ais/IAisTransmissionCoordinator.h"
 #include "inet/physicallayer/wireless/ais/AisTunableRadio.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
 
@@ -24,6 +25,7 @@ namespace inet::ais {
 class INET_API AisMac : public OperationalBase, public cListener
 {
   public:
+    enum class EquipmentSlotState { FREE, AVAILABLE, UNAVAILABLE };
     enum class SelectionPurpose { CURRENT_REPORT = 0, RANDOM_ACCESS = 1, STATIC_ANNOUNCEMENT = 2, FUTURE_RESERVATION = 3 };
 
     // Borrowed by listeners for the duration of candidateSetEvaluated.
@@ -86,6 +88,28 @@ class INET_API AisMac : public OperationalBase, public cListener
         int64_t nominal;
         bool migrated = false;
     };
+
+    struct CommunicationUpdate
+    {
+        std::optional<int64_t> announcedSlot;
+        std::optional<int64_t> announcedStatic;
+        std::optional<int64_t> removedSlot;
+        std::optional<std::pair<int64_t, PositionAllocation>> allocation;
+    };
+
+    struct ObservedEquipmentBlock
+    {
+        uint32_t mmsi;
+        int frequency;
+        int64_t first;
+        int64_t expiry;
+        int step;
+        int span;
+    };
+
+    IAisTransmissionCoordinator *transmissionCoordinator = nullptr;
+    std::set<std::pair<int, int64_t>> baseTimeoutZeroTargets;
+    std::vector<ObservedEquipmentBlock> observedEquipmentBlocks;
 
     struct MigrationSlot {
         int64_t nominal = -1;
@@ -266,7 +290,8 @@ class INET_API AisMac : public OperationalBase, public cListener
     bool refreshRandomAccess(bool reception = false);
     void scheduleRandomAccess();
     void deferReport(simtime_t time);
-    bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span, bool exactRfEnd = false);
+    bool tryTransmit(const Ptr<const AisMessage>& payload, int channel, int span, bool exactRfEnd = false,
+        const CommunicationUpdate *update = nullptr);
     void transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers = {});
     void receiveFrame(Packet *packet);
     void handleApplicationRequest(AisServiceRequest *request);
@@ -315,7 +340,7 @@ class INET_API AisMac : public OperationalBase, public cListener
                                 bool useOwnBroadcast = false) const;
     void commitReuse(const std::vector<std::pair<uint32_t, int64_t>>& reusedPeers);
     bool isFree(int channel, int64_t slot, int span) const;
-    uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma);
+    uint32_t makeCommunicationState(int64_t slot, int channel, bool itdma, CommunicationUpdate& update);
     uint32_t encodeSotdmaState(int64_t slot, int countdown) const;
     Ptr<AisDataLinkManagement> makeShoreReservation(int channel, int64_t slot) const;
     void loadCommands();
@@ -343,6 +368,8 @@ class INET_API AisMac : public OperationalBase, public cListener
     virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override;
 
   public:
+    bool hasEquipmentCommitment(simtime_t start, simtime_t end) const;
+    EquipmentSlotState getEquipmentSlotState(int channel, simtime_t start, simtime_t end) const;
     virtual ~AisMac();
 };
 

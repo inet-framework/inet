@@ -1,0 +1,31 @@
+%description:
+Check independent 25 kHz and 16 kHz noise floors in both listening orders on a shared medium.
+
+%includes:
+#include "EquipmentTestSupport.h"
+
+%activity:
+EV << "Equipment probe compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdesEquipmentFixture
+ned-path = ../../fixture
+sim-time-limit = 2s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "noise"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.first.mobility.initialX = 0m
+*.peer.mobility.initialX = 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+
+%contains: stdout
+VDES equipment observations passed

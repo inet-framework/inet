@@ -15,6 +15,10 @@
 #include "inet/linklayer/vdes/asm/AsmServiceRequest_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 
+namespace inet::vdes {
+class VdesTransmissionCoordinator;
+}
+
 namespace inet::vdes::asm_ {
 
 class INET_API AsmMac : public OperationalBase, public cListener
@@ -36,6 +40,7 @@ class INET_API AsmMac : public OperationalBase, public cListener
 
     VdesSlotClock clock;
     cMessage *scheduler = nullptr;
+    VdesTransmissionCoordinator *coordinator = nullptr;
     const physicallayer::IRadio *transmitter = nullptr;
     std::array<const physicallayer::IRadio *, 2> receivers{};
     std::array<bool, 2> channelEnabled{};
@@ -71,8 +76,9 @@ class INET_API AsmMac : public OperationalBase, public cListener
     void handleAccessTimer();
     void startInterval(uint64_t requestId, int64_t first, int channel);
     void replenish(int64_t first);
+    int getCandidateTier(int64_t slot) const;
     void resetAttempt();
-    void transmit(std::deque<Submission>::iterator request, int64_t slot);
+    bool transmit(std::deque<Submission>::iterator request, int64_t slot);
     void completeTransmission();
     void applyQuietTime(int channel, simtime_t end);
     void recordArrival(const physicallayer::IReception& reception);

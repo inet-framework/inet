@@ -10,6 +10,7 @@ simple AsmMac extends SimpleModule
         int sourceId;
         int utcEpochSeconds = default(0);
         string radioPortModule;
+        string transmissionCoordinatorModule = default("");
         bool asm1Enabled = default(true);
         bool asm2Enabled = default(true);
         double transmitPower @unit(W) = default(12.5W);

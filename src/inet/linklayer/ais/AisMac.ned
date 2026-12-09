@@ -10,6 +10,7 @@ simple AisMac extends SimpleModule
         string profile @enum("scripted","classA","classBSo","classBCs","shore");
         string reportingModule = default("^.reporting");
         string radioPortModule = default("^.radio");
+        string transmissionCoordinatorModule = default("");
         bool directUtc = default(true);
         bool receiveBinaryBroadcasts = default(false); // Enable optional Message 8 delivery for Class B CS.
         bool preferReservedBroadcastAccess = default(false); // Use announced FATDMA or ITDMA capacity for Message 8 when eligible.
