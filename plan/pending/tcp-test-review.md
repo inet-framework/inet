@@ -207,6 +207,18 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   runs merged), at most 5 at a time, with `tools/adjudicator.md`. Each run also re-reviews its
   share of the sample (5 % of the both-OK tests of each kind, at least 2: 22 tests) without the
   reviewers' verdicts. `tools/check_adjudication.py` checks each result file.
+  Adjudication done (27 runs, all files pass the check): final verdicts of the 485 + 22 rows: OK
+  63, WRONG 45, WEAK 196, SELF-REPORT 52, OVERSPEC 36, MISLABEL 13, CONFLICT 95, UNCLEAR 7; 117
+  reviewer findings rejected. Sample of the both-OK tests: module 2 of 8 not OK (one WRONG of the
+  PSH cause below, one SELF-REPORT), parameter 1 of 10 (WEAK), RFC 0 of 2, unit 0 of 2. So the
+  rule applies to module and parameter: Opus re-reviews their other both-OK tests (140 module in
+  8 runs, 182 parameter in 10 runs, `tools/build_recheck.py`), with the known points of
+  `tools/known-module.md` for the module runs.
+  Systemic finding: `tests/module/lib/defaults.ini:51` selects `LegacyTcp` for all module tests,
+  and `LegacyTcp.ned` sets `pushLastBufferedSegment = false`, which breaks RFC 9293 MUST-61 (PSH on
+  the last buffered segment). 230 module tests pin a data segment and no pinned data segment has
+  `P`. The module tests also inherit the other legacy defaults (`initialRto = 3s`, no PRR, no TLP,
+  ECN and PMTUD off), so they check `LegacyTcp`, not `Tcp`.
 - [ ] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
   WRONG on a passing test (the test guards a defect), WRONG on an expected-FAIL test (a false
   model finding), WEAK, SELF-REPORT, MISLABEL, CONFLICT, OVERSPEC. Then a proposal for a repair
