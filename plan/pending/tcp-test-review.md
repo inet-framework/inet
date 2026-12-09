@@ -180,8 +180,19 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   5682 vs Linux), and 4 more. Wrong OK rows: Sonnet 1/19, Opus 2/21. Cost: Sonnet 6.5 k tokens and
   Opus 7.8 k tokens for each test; 860 tests need about 5.6 M Sonnet tokens. Non-OK rate about
   22 %. Seven rules from the misses went into section 5 of the primer.
-- [ ] **S6 Main pass.** 53 batches, in waves of at most 8 agents. After each wave, a script
+- [x] **S6 Main pass.** 53 batches, in waves of at most 8 agents. After each wave, a script
   checks that each test has exactly one row (no truncation), and Opus reads one result file.
+  Done (2026-12-09): Sonnet reviewed all 53 batches in a rolling window of 8 agents; Opus
+  reviewed the 11 RFC batches a second time (D4), in place of one Opus read for each wave.
+  `tools/check_results.py` passes all 64 result files: each test has one row with its full name,
+  and each non-OK row has a finding. Sonnet verdicts for the 860 tests: OK 544, WRONG 15, WEAK 97,
+  SELF-REPORT 44, OVERSPEC 56, MISLABEL 11, CONFLICT 74, UNCLEAR 19 (non-OK 37 %). By kind: RFC
+  51 of 101 non-OK, module 160 of 385, parameter 99 of 357, unit 6 of 17. Opus on the 101 RFC
+  tests: OK 34, WRONG 2, WEAK 41, OVERSPEC 13, MISLABEL 2, CONFLICT 9. Sonnet and Opus give the
+  same verdict for 51 of 101 RFC tests; Opus finds 25 non-OK rows that Sonnet gives OK, Sonnet 9
+  the other way, so Sonnet misses about half of the real points. The RFC results come from before
+  the instrumentation rule of the primer, so S7 groups their OVERSPEC rows on "Recorded" tests.
+  Three reply lines of the agents had a wrong OK count; the result files are the record.
 - [ ] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
   FAIL). Opus subagents (one for each topic, at most 5) confirm or reject each non-OK and UNCLEAR
   row, and re-review a random 5 % of the OK rows of each kind. If more than 1 of 20 sampled OK
