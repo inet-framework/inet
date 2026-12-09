@@ -203,9 +203,10 @@ void Gptp::synchronize()
     // the slave clock time is calculated as 't1 + correctionField + pdelay' where
     //  - t1 is the master clock time at the transmission of the first bit of the sync message
     //  - t1 is conveyed to the slave via the preciseOriginTimestamp field of the follow-up message
-    //  - correctionField is the accumulated delay that a sync message experienced between the master’s transmission and the slave’s reception, excluding propagation delay, which is handled separately
-    //    for a simple master-slave point-to-point topology without time-aware bridges, the correction field is typically zero
-    //  - pdelay is the estimated signal propagation delay from the master to the slave, typically determined via the pdelay mechanism
+    //  - correctionField is the time in the master's time base from the master's transmission to the transmission by the upstream neighbor:
+    //    the residence time in each time-aware bridge on the path, plus the propagation delay of each link except the last one
+    //    without time-aware bridges between the master and this node, the correction field is zero
+    //  - pdelay is the estimated propagation delay of the last link, from the upstream neighbor to this node, determined via the pdelay mechanism
     //
     // t2 is the actual slave clock time at the reception of the first bit of the sync message
     //
@@ -257,7 +258,9 @@ void Gptp::sendFollowUp(int portId)
     }
     else if (gptpNodeType == BRIDGE_NODE) {
         followUp->setSequenceId(syncReceiverProcess.sync->getSequenceId());
+        // the transmission of the sync message by the upstream neighbor, in the local time base
         clocktime_t upstreamTxTime = syncReceiverProcess.syncReceptionStartUnsynchronized - pdelay / neighborRateRatio;
+        // the propagation delay of the upstream link plus the residence time in this bridge
         clocktime_t residenceTime = process.syncTransmissionStartUnsynchronized - upstreamTxTime;
         ASSERT(residenceTime >= 0);
         ASSERT(pdelay >= 0);
