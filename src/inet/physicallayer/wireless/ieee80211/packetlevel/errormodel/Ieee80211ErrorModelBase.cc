@@ -26,7 +26,8 @@ double Ieee80211ErrorModelBase::computePacketErrorRate(const ISnir *snir, IRadio
     auto mode = transmission->getMode();
     auto phyHeader = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
     auto headerLength = phyHeader->getChunkLength();
-    auto dataLength = computeDataLength(mode, phyHeader->getLengthField());
+    auto vhtPsduLength = transmission->getVhtPsduLength();
+    auto dataLength = computeDataLength(mode, vhtPsduLength > B(0) ? vhtPsduLength : phyHeader->getLengthField());
     // TODO check header length and data length for OFDM (signal) field
     double headerSuccessRate = getHeaderSuccessRate(mode, headerLength.get<b>(), getScalarSnir(snir));
     double dataSuccessRate = getDataSuccessRate(mode, dataLength.get<b>(), getScalarSnir(snir));
@@ -70,9 +71,10 @@ double Ieee80211ErrorModelBase::computeBitErrorRate(const ISnir *snir, IRadioSig
         // each bit of the PSDU has its share of the bits that the rate of the data part counts:
         // the PSDU, and the SERVICE, tail, and pad bits
         double bitSuccessRate = getDataSuccessRate(mode, 1, scalarSnir);
-        double countedLength = computeDataLength(mode, phyHeader->getLengthField()).get<b>();
-        double psduLength = b(phyHeader->getLengthField()).get<b>();
-        return -std::expm1(std::log(bitSuccessRate) * countedLength / psduLength);
+        auto vhtPsduLength = transmission->getVhtPsduLength();
+        auto psduLength = vhtPsduLength > B(0) ? vhtPsduLength : phyHeader->getLengthField();
+        double countedLength = computeDataLength(mode, psduLength).get<b>();
+        return -std::expm1(std::log(bitSuccessRate) * countedLength / b(psduLength).get<b>());
     }
 }
 

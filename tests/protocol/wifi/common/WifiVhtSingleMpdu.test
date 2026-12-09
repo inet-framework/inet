@@ -1,7 +1,8 @@
 %description:
 Check a negotiated VHT20 single MPDU with Normal Ack and No Ack.
+Check typed and raw-byte transmission with the production NIST error model.
 
-%extraargs: -r 0..7
+%extraargs: -r 0..9
 %postrun-command: python3 check-runs.py
 
 %file: WifiVhtSingleMpdu.cc
@@ -100,7 +101,8 @@ Define_ProtocolTest(wifi_vht_single_mpdu)
     bool malformed = root->getModuleByPath("sta1.wlan[0].mac")->par("malformed");
     auto sender = check_and_cast<SingleMpduProbeMac *>(root->getModuleByPath("sta1.wlan[0].mac"));
     bool protectedNoAck = sender->par("protectedNoAck");
-    if (root->getModuleByPath("ap.wlan[0].radio.receiver.errorModel")->par("failHeader").boolValue()) {
+    auto errorModel = root->getModuleByPath("ap.wlan[0].radio.receiver.errorModel");
+    if (errorModel->hasPar("failHeader") && errorModel->par("failHeader").boolValue()) {
         return ProtocolTest("wifi_vht_single_mpdu")
             .meanwhile(never(on("sta2.udp").signal("packetSentToUpper")
                 .describe("delivery after failed SIG-A").within(1.5)))
@@ -306,7 +308,7 @@ network = VhtSingleMpduNetwork
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
 **.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
-**.originatorMacDataService.msduAggregationPolicy.typename = ${aggregation="","","","","","BasicMsduAggregationPolicy","BasicMsduAggregationPolicy","" ! scenario}
+**.originatorMacDataService.msduAggregationPolicy.typename = ${aggregation="","","","","","BasicMsduAggregationPolicy","BasicMsduAggregationPolicy","","","" ! scenario}
 **.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 **.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = 10000
 **.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 5000B
@@ -315,16 +317,17 @@ network = VhtSingleMpduNetwork
 **.mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
 **.mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.typename = "SingleMpduAckPolicy"
-*.sta1.wlan[*].mac.hcf.originatorAckPolicy.noAck = ${scenario=0..7} == 1 || ${scenario} == 4
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.noAck = ${scenario=0..9} == 1 || ${scenario} == 4
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 0B
 *.sta1.wlan[*].mac.typename = "SingleMpduProbeMac"
 *.sta1.wlan[*].mac.malformed = ${scenario} == 2
 *.sta1.wlan[*].mac.tightGrant = ${scenario} == 3
 *.sta1.wlan[*].mac.protectedNoAck = ${scenario} == 4
 *.sta1.wlan[*].mac.boundaryCase = ${scenario} == 5 ? 1 : ${scenario} == 6 ? 2 : 0
-*.ap.wlan[*].radio.receiver.errorModel.typename = "SingleMpduErrorModel"
+*.ap.wlan[*].radio.receiver.errorModel.typename = ${errorModel="SingleMpduErrorModel","Ieee80211NistErrorModel"}
 *.ap.wlan[*].radio.receiver.errorModel.failHeader = ${scenario} == 7
 *.ap.wlan[*].radio.receiver.errorModel.corruptionMode = "chunk"
+*.sta1.wlan[*].radio.sendRawBytes = ${scenario} == 9
 *.sta1.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = 44us
 *.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 3 ? 448us : 0s
 *.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
@@ -350,6 +353,7 @@ network = VhtSingleMpduNetwork
 *.sta1.app[2].startTime = 1s
 *.sta1.app[2].stopTime = 1.01s
 *.sta1.app[2].sendInterval = 1s
+constraint = ($scenario >= 8) == ($errorModel == "Ieee80211NistErrorModel")
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
@@ -360,4 +364,4 @@ PROTOCOLTEST wifi_vht_single_mpdu: PASS
 from pathlib import Path
 
 text = Path("test.out").read_text()
-assert text.count("PROTOCOLTEST wifi_vht_single_mpdu: PASS") == 8, text
+assert text.count("PROTOCOLTEST wifi_vht_single_mpdu: PASS") == 10, text
