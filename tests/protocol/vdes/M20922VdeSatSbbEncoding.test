@@ -1,0 +1,29 @@
+%description:
+Compare mode-32 BBSC and ASC blocks with independently packed fields and CRCs.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+using namespace inet::vdes::test;
+const auto board = makeBulletin(1, 0, 5);
+auto fragments = board.encode();
+const std::vector<uint8_t> channels{
+    0x02, 0x08, 0xb2, 0x04, 0xca, 0x11, 0x66, 0x26, 0x66, 0x62, 0x2c, 0x00, 0x01, 0x44, 0x44, 0x44, 0x23, 0x55,
+    0x04, 0xca, 0x08, 0xb2, 0x11, 0x66, 0x26, 0x66, 0x62, 0x2c, 0x00, 0x01, 0x44, 0x44, 0x44, 0x23, 0x55,
+    0x5e, 0xba, 0xc0, 0x31};
+std::vector<uint8_t> control{0x0a, 0, 11, 1, 2, 3, 2, 13, 4, 0, 0x30, 0, 1, 0};
+control.resize(35, 0x23);
+control.insert(control.end(), {0x9b, 0xff, 0x95, 0xa0});
+requireBulletin(encodeVdeSatFrame(32, fragments[1])->getBytes() == channels &&
+    encodeVdeSatFrame(32, makeMacControl(1, 2))->getBytes() == control, "Satellite wire vectors differed");
+const auto decoded = VdeSatBulletin::decode(fragments);
+requireBulletin(decoded && decoded->signature == board.signature, "Satellite signatures were not preserved");
+auto invalid = inet::makeShared<VdeSatSbbChannels>(*inet::staticPtrCast<const VdeSatSbbChannels>(fragments[1]));
+invalid->setFields(5, 0xf6);
+fragments[1] = invalid;
+requireBulletin(!VdeSatBulletin::decode(fragments), "Inconsistent resource lengths were accepted");
+EV << "Satellite bulletin encoding passed\n";
+
+%contains: stdout
+Satellite bulletin encoding passed

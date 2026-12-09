@@ -21,7 +21,22 @@ uint16_t satelliteCrc16(const std::vector<uint8_t>& bytes)
 
 bool supports(uint8_t linkId, uint8_t messageType)
 {
-    return (linkId == 20 && messageType == 23) || (linkId == 32 && messageType == 1);
+    return (linkId == 20 && messageType == 23) || (linkId == 32 && ((messageType >= 1 && messageType <= 6) || messageType == 10));
+}
+
+const std::type_info& getMessageType(uint8_t type)
+{
+    switch (type) {
+        case 1: return typeid(VdeSatSbbStart);
+        case 2:
+        case 3:
+        case 4: return typeid(VdeSatSbbChannels);
+        case 5:
+        case 6: return typeid(VdeSatSbbSignature);
+        case 10: return typeid(VdeSatMacControl);
+        case 23: return typeid(VdeSatShortUplink);
+        default: throw cRuntimeError("Unsupported VDE-SAT wire type");
+    }
 }
 
 } // namespace
@@ -59,8 +74,7 @@ Ptr<const VdeSatMessage> decodeVdeSatFrame(uint8_t linkId, const Packet& packet)
         return nullptr;
     MemoryInputStream stream(bytes, B(bytes.size() - (linkId == 20 ? 2 : 4)));
     const VdeSatMessageSerializer serializer;
-    const auto message = staticPtrCast<VdeSatMessage>(serializer.deserialize(stream,
-        linkId == 20 ? typeid(VdeSatShortUplink) : typeid(VdeSatSbbStart)));
+    const auto message = staticPtrCast<VdeSatMessage>(serializer.deserialize(stream, getMessageType(bytes.front())));
     if (!message->isCorrect() || !stream.readByteRepeatedly(padding, stream.getRemainingLength().get<B>()))
         return nullptr;
     return message;

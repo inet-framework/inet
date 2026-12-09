@@ -1,0 +1,37 @@
+%description:
+Check all advertised pair directions and the complete pair-A Figure 52 schedule.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+using namespace inet::vdes::test;
+using F = VdeSatSlotFunction;
+const auto board = VdeSatBulletin::decode(makeBulletin(1, 0, 5).encode());
+requireBulletin(board.has_value(), "Valid satellite bulletin was rejected");
+const std::array<int, 6> down{2226, 1226, 2284, 1284, 2225, 1225};
+const std::array<int, 6> up{1226, 2226, 1225, 2225, 1224, 2224};
+for (int i = 0; i < 6; i++)
+    requireBulletin(board->pairs[i].downlinkChannel == down[i] && board->pairs[i].uplinkChannel == up[i] &&
+        board->pairs[i].downlinkBandwidth == 1 + i / 2 && board->pairs[i].uplinkBandwidth == 1,
+        "Satellite channel pair assignment differed from Table 64");
+const auto map = VdeSatSlotMap::expand(board->pairs[0]);
+const std::vector<int> boundaries{0, 90, 180, 210, 300, 390, 480, 570, 600, 630, 809, 810,
+    900, 930, 1020, 1110, 1200, 1290, 1320, 1350, 1529, 1530,
+    1620, 1650, 1740, 1830, 1920, 2010, 2040, 2070, 2249, 2250};
+const std::array<F, 10> functions{F::BBSC, F::ASC, F::DC, F::DC, F::DC, F::DC, F::DC, F::DC, F::DSCH, F::RAC};
+for (size_t block = 0; block + 1 < boundaries.size(); block++) {
+    const int channel = block == 0 ? 0 : (block - 1) % 10 == 9 ? -1 : (block - 1) % 10 + 1;
+    const auto function = channel < 0 ? F::GUARD : functions[channel];
+    for (int slot = boundaries[block]; slot < boundaries[block + 1]; slot++) {
+        const auto actual = map->at(slot);
+        requireBulletin(actual.first == boundaries[block] && actual.length == boundaries[block + 1] - boundaries[block] &&
+            actual.function == function && actual.logicalChannel == channel &&
+            actual.subframe == (slot < 810 ? 0 : slot < 1530 ? 1 : 2), "Satellite pair A slot differed from Figure 52");
+    }
+}
+requireBulletin(map->at(-1).function == F::GUARD && map->at(2250).subframe == 3, "Satellite resource map failed across a minute boundary");
+EV << "Satellite channel pairs passed\n";
+
+%contains: stdout
+Satellite channel pairs passed

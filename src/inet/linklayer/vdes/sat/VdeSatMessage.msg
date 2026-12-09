@@ -34,3 +34,31 @@ class VdeSatShortUplink extends VdeSatMessage
     uint32_t destinationId;
     uint8_t data;
 }
+
+class VdeSatSbbChannels extends VdeSatMessage
+{
+    chunkLength = B(35);
+    uint8_t fields[34];
+}
+
+class VdeSatSbbSignature extends VdeSatMessage
+{
+    chunkLength = B(33);
+    uint8_t signature[32];
+}
+
+class VdeSatMacControl extends VdeSatMessage
+{
+    messageType = 10;
+    chunkLength = B(14);
+    uint8_t satelliteId;
+    uint8_t primaryNetworkId;
+    uint8_t roamingNetworkId;
+    uint8_t accessClass;
+    uint8_t selectionInterval = 12;
+    uint8_t racLimit = 3;
+    uint8_t networkStatus;
+    uint8_t fragmentRetries = 3;
+    uint16_t version;
+    uint8_t additionalRacModes;
+}

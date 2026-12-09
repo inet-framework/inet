@@ -1,0 +1,23 @@
+%description:
+Verify a production satellite transmits a complete bulletin in every permitted BBSC window.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite bulletin fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 124s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "broadcast"
+*.probe.disrupt = ${case=false,true}
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite bulletin broadcast passed

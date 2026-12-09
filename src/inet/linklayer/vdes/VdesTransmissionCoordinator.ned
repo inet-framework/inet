@@ -10,6 +10,7 @@ simple VdesTransmissionCoordinator extends SimpleModule
         string aisMacModule = default("^.aisMac");
         string asmMacModule = default("");
         string terMacModule = default("");
+        string satMacModule = default("");
         double historyRetention @unit(s) = default(134ms);
         bool idealCrossServiceIsolation = default(false);
         @class(vdes::VdesTransmissionCoordinator);

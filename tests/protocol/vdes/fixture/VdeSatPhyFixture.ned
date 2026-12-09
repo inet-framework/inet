@@ -29,6 +29,7 @@ network VdeSatPhyFixture
         geographicCoordinateSystem: Wgs84EcefGeographicCoordinateSystem;
         radioMedium: VdesSatelliteRadioMedium;
         satellite: VdesSatellite {
+            enableBulletin = false;
             mobility.initialX = parent.earthRadius + parent.altitude;
             mobility.initialY = 0m;
             mobility.initialZ = 0m;

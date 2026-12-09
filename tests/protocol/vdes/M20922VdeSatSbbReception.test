@@ -1,0 +1,27 @@
+%description:
+Verify actual RF bulletin reassembly, future activation, incomplete update rejection, and expiry fallback.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite bulletin fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 302s
+cmdenv-event-banners = false
+seed-set = 0
+*.scripted = true
+*.terrestrial = true
+*.probe.scenario = "reception"
+*.vessel.terApp.sendTime = 60.1s
+*.vessel.terApp.destinationId = 244001002
+*.vessel.terApp.payload = "terrestrial"
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite bulletin activation and fallback passed

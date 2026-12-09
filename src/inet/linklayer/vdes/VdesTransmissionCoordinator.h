@@ -17,6 +17,10 @@ namespace inet::vdes::ter {
 class VdeTerMac;
 }
 
+namespace inet::vdes::sat {
+class VdeSatMac;
+}
+
 namespace inet::vdes::asm_ {
 class AsmMac;
 }
@@ -52,6 +56,7 @@ class INET_API VdesTransmissionCoordinator : public SimpleModule, public ais::IA
     const ais::AisMac *aisMac = nullptr;
     const asm_::AsmMac *asmMac = nullptr;
     const ter::VdeTerMac *terMac = nullptr;
+    const sat::VdeSatMac *satMac = nullptr;
     std::deque<TransmissionInterval> history;
     simtime_t historyRetention;
     bool idealCrossServiceIsolation = false;

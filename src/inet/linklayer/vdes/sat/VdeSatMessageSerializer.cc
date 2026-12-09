@@ -8,6 +8,9 @@ namespace inet::vdes::sat {
 
 Register_Serializer(VdeSatSbbStart, VdeSatMessageSerializer);
 Register_Serializer(VdeSatShortUplink, VdeSatMessageSerializer);
+Register_Serializer(VdeSatSbbChannels, VdeSatMessageSerializer);
+Register_Serializer(VdeSatSbbSignature, VdeSatMessageSerializer);
+Register_Serializer(VdeSatMacControl, VdeSatMessageSerializer);
 
 namespace {
 
@@ -15,11 +18,18 @@ constexpr auto boardBytes = 26;
 constexpr auto shortBytes = 10;
 constexpr auto capabilities = 0x20;
 constexpr auto maximumLifetime = 45 * 24 * 60;
+constexpr auto controlPayload = 11;
 
 bool valid(const VdeSatSbbStart& board)
 {
     return board.getMessageType() == 1 && board.getLifetimeMinutes() > 0 &&
         board.getLifetimeMinutes() <= maximumLifetime && board.getTotalBytes() >= boardBytes;
+}
+
+bool valid(const VdeSatMacControl& settings)
+{
+    return settings.getMessageType() == 10 && (settings.getAccessClass() <= 2 || settings.getAccessClass() == 255) &&
+        settings.getNetworkStatus() <= 2 && settings.getFragmentRetries() <= 15 && settings.getAdditionalRacModes() <= 15;
 }
 
 } // namespace
@@ -51,6 +61,38 @@ void VdeSatMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
         stream.writeUint32Be(data->getSourceId());
         stream.writeUint32Be(data->getDestinationId());
         stream.writeByte(data->getData());
+    }
+    else if (const auto channels = dynamicPtrCast<const VdeSatSbbChannels>(chunk)) {
+        const auto type = channels->getMessageType();
+        if (type < 2 || type > 4 || channels->getChunkLength() != B(35))
+            throw cRuntimeError("Invalid VDE-SAT bulletin channel fragment");
+        stream.writeByte(type);
+        for (size_t i = 0; i < channels->getFieldsArraySize(); i++)
+            stream.writeByte(channels->getFields(i));
+    }
+    else if (const auto signature = dynamicPtrCast<const VdeSatSbbSignature>(chunk)) {
+        const auto type = signature->getMessageType();
+        if ((type != 5 && type != 6) || signature->getChunkLength() != B(33))
+            throw cRuntimeError("Invalid VDE-SAT bulletin signature fragment");
+        stream.writeByte(type);
+        for (size_t i = 0; i < signature->getSignatureArraySize(); i++)
+            stream.writeByte(signature->getSignature(i));
+    }
+    else if (const auto settings = dynamicPtrCast<const VdeSatMacControl>(chunk)) {
+        if (!valid(*settings) || settings->getChunkLength() != B(14))
+            throw cRuntimeError("Invalid VDE-SAT MAC control");
+        stream.writeByte(10);
+        stream.writeUint16Be(controlPayload);
+        stream.writeByte(settings->getSatelliteId());
+        stream.writeByte(settings->getPrimaryNetworkId());
+        stream.writeByte(settings->getRoamingNetworkId());
+        stream.writeByte(settings->getAccessClass());
+        stream.writeByte(settings->getSelectionInterval());
+        stream.writeByte(settings->getRacLimit());
+        stream.writeByte(settings->getNetworkStatus());
+        stream.writeByte(settings->getFragmentRetries() << 4);
+        stream.writeUint16Be(settings->getVersion());
+        stream.writeByte(settings->getAdditionalRacModes());
     }
     else
         throw cRuntimeError("Unsupported VDE-SAT message");
@@ -93,6 +135,53 @@ const Ptr<Chunk> VdeSatMessageSerializer::deserializeFields(MemoryInputStream& s
         if (data->getSourceId() == 0)
             data->markIncorrect();
         return data;
+    }
+    if (typeInfo == typeid(VdeSatSbbChannels)) {
+        auto channels = makeShared<VdeSatSbbChannels>();
+        if (stream.getRemainingLength() < B(35)) {
+            channels->markIncorrect();
+            return channels;
+        }
+        channels->setMessageType(stream.readByte());
+        if (channels->getMessageType() < 2 || channels->getMessageType() > 4)
+            channels->markIncorrect();
+        for (size_t i = 0; i < channels->getFieldsArraySize(); i++)
+            channels->setFields(i, stream.readByte());
+        return channels;
+    }
+    if (typeInfo == typeid(VdeSatSbbSignature)) {
+        auto signature = makeShared<VdeSatSbbSignature>();
+        if (stream.getRemainingLength() < B(33)) {
+            signature->markIncorrect();
+            return signature;
+        }
+        signature->setMessageType(stream.readByte());
+        if (signature->getMessageType() != 5 && signature->getMessageType() != 6)
+            signature->markIncorrect();
+        for (size_t i = 0; i < signature->getSignatureArraySize(); i++)
+            signature->setSignature(i, stream.readByte());
+        return signature;
+    }
+    if (typeInfo == typeid(VdeSatMacControl)) {
+        auto settings = makeShared<VdeSatMacControl>();
+        if (stream.getRemainingLength() < B(14) || stream.readByte() != 10 || stream.readUint16Be() != controlPayload) {
+            settings->markIncorrect();
+            return settings;
+        }
+        settings->setSatelliteId(stream.readByte());
+        settings->setPrimaryNetworkId(stream.readByte());
+        settings->setRoamingNetworkId(stream.readByte());
+        settings->setAccessClass(stream.readByte());
+        settings->setSelectionInterval(stream.readByte());
+        settings->setRacLimit(stream.readByte());
+        settings->setNetworkStatus(stream.readByte());
+        const auto retry = stream.readByte();
+        settings->setFragmentRetries(retry >> 4);
+        settings->setVersion(stream.readUint16Be());
+        settings->setAdditionalRacModes(stream.readByte());
+        if ((retry & 15) != 0 || !valid(*settings))
+            settings->markIncorrect();
+        return settings;
     }
     throw cRuntimeError("Unsupported VDE-SAT message");
 }

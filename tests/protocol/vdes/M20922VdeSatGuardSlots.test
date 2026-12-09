@@ -1,0 +1,24 @@
+%description:
+Check the pair-A RAC guard boundary against actual uplink arrivals at 3,000 km.
+
+%includes:
+#include "VdeSatBulletinTestSupport.h"
+
+%activity:
+EV << "Satellite guard fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeSatBulletinFixture
+ned-path = ../../fixture
+sim-time-limit = 23s
+cmdenv-event-banners = false
+seed-set = 0
+*.scripted = true
+*.altitude = 3000000m
+*.probe.scenario = "guard"
+**.mobility.initFromDisplayString = false
+
+%contains: stdout
+Satellite guard arrival passed

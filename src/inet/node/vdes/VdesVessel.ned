@@ -9,21 +9,24 @@ import inet.common.lifecycle.NodeStatus;
 import inet.linklayer.ais.AisMac;
 import inet.linklayer.vdes.VdesTransmissionCoordinator;
 import inet.linklayer.vdes.asm.AsmMac;
+import inet.linklayer.vdes.sat.VdeSatMac;
 import inet.linklayer.vdes.ter.VdeTerMac;
 import inet.mobility.contract.IMobility;
 import inet.physicallayer.wireless.ais.AisRadioPort;
 import inet.physicallayer.wireless.vdes.AsmRadioPort;
+import inet.physicallayer.wireless.vdes.VdeSatRadioPort;
 import inet.physicallayer.wireless.vdes.VdeTerRadioPort;
 
 module VdesVessel
 {
     parameters:
         int mmsi;
-        int utcEpochSeconds = default(0);
+        int utcEpochSeconds = default(enableSat ? 946684800 : 0);
         bool vdesEquipment = true;
         bool hasAisApp = default(false);
         bool hasAsmApp = default(false);
         bool enableTer = default(false);
+        bool enableSat = default(false);
         bool hasTerApp = default(false);
         bool enableTracker = default(false);
         string aisProfile @enum("classA","shore") = default("classA");
@@ -38,6 +41,7 @@ module VdesVessel
         coordinator: VdesTransmissionCoordinator {
             asmMacModule = default("^.asmMac");
             terMacModule = parent.enableTer ? "^.terMac" : "";
+            satMacModule = parent.enableSat ? "^.satMac" : "";
         }
         reporting: AisReporting {
             mobilityModule = "^.mobility";
@@ -78,6 +82,15 @@ module VdesVessel
             receiver[*].transmissionCoordinatorModule = "^.^.coordinator";
             receiver[*].vdesService = 0;
         }
+        satMac: VdeSatMac if enableSat {
+            utcEpochSeconds = parent.utcEpochSeconds;
+            radioPortModule = "^.satRadio";
+        }
+        satRadio: VdeSatRadioPort if enableSat {
+            satellite = false;
+            mobilityModule = "^.^.^.mobility";
+            radioMediumModule = parent.radioMediumModule;
+        }
         asmRadio: AsmRadioPort {
             mobilityModule = "^.^.^.mobility";
             radioMediumModule = parent.radioMediumModule;
@@ -101,6 +114,8 @@ module VdesVessel
         aisMac.reportOut --> reporting.receiveIn;
         asmMac.transmitOut --> asmRadio.transmitIn;
         terMac.radioOut --> terRadio.transmitIn if enableTer;
+        satMac.radioOut --> satRadio.transmitIn if enableSat;
+        satRadio.receiveOut --> satMac.radioIn if enableSat;
         terRadio.receiveOut[2] --> terMac.radioIn++ if enableTer;
         terRadio.receiveOut[3] --> terMac.radioIn++ if enableTer;
         for i=0..1 {
