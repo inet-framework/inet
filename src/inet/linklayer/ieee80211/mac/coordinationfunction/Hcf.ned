@@ -112,6 +112,7 @@ module Hcf extends Module like IHcf
         }
         singleProtectionMechanism: SingleProtectionMechanism {
             parameters:
+                vhtSingleMpdu = parent.vhtSingleMpdu;
                 @display("p=150,500");
         }
         rateSelection: QosRateSelection {

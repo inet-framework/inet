@@ -1,8 +1,9 @@
 %description:
 Check a negotiated VHT20 single MPDU with Normal Ack and No Ack.
 Check typed and raw-byte transmission with the production NIST error model.
+Check that RTS and CTS reserve through the Normal Ack at a VHT symbol boundary.
 
-%extraargs: -r 0..9
+%extraargs: -r 0..11
 %postrun-command: python3 check-runs.py
 
 %file: WifiVhtSingleMpdu.cc
@@ -101,6 +102,46 @@ Define_ProtocolTest(wifi_vht_single_mpdu)
     bool malformed = root->getModuleByPath("sta1.wlan[0].mac")->par("malformed");
     auto sender = check_and_cast<SingleMpduProbeMac *>(root->getModuleByPath("sta1.wlan[0].mac"));
     bool protectedNoAck = sender->par("protectedNoAck");
+    if (sender->par("checkRtsReservation").boolValue()) {
+        auto rtsNavEnd = std::make_shared<simtime_t>();
+        auto ctsNavEnd = std::make_shared<simtime_t>();
+        return ProtocolTest("wifi_vht_single_mpdu")
+            .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper").within(1.5)))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 27")
+                .filterEvent([](const MatchContext& c) { return c.event.time >= SimTime(1, SIMTIME_S); })
+                .assertEvent([rtsNavEnd](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    *rtsNavEnd = packet->getTag<SignalTimeInd>()->getEndTime() +
+                            packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+                    return true;
+                }).describe("RTS protecting the VHT single MPDU").within(1.2))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
+                .assertEvent([ctsNavEnd](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    *ctsNavEnd = packet->getTag<SignalTimeInd>()->getEndTime() +
+                            packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
+                    return true;
+                }).describe("CTS permitting the VHT single MPDU").within(0.01))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                .filterEvent([](const MatchContext& c) {
+                    auto indication = c.event.packet->findTag<Ieee80211AmpduInd>();
+                    return indication && indication->getAggregation();
+                }).assertEvent([](const MatchContext& c) {
+                    auto packet = c.event.packet;
+                    auto delimiter = packet->peekAtFront<Ieee80211MpduSubframeHeader>(B(4));
+                    auto header = packet->peekDataAt<Ieee80211DataHeader>(B(4));
+                    auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                    return delimiter->getEofTag() && delimiter->getLength() == 101 &&
+                            packet->getDataLength() == B(107) && !header->getRetry() &&
+                            header->getAckPolicy() == NORMAL_ACK && mode->getVhtMcsIndex() == 0 &&
+                            mode->getDataMode()->getBandwidth() == MHz(20);
+                }).describe("framed VHT20 MCS0 single MPDU with Normal Ack").within(0.01))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                .assertEvent([rtsNavEnd, ctsNavEnd](const MatchContext& c) {
+                    auto ackEnd = c.event.packet->getTag<SignalTimeInd>()->getEndTime();
+                    return *rtsNavEnd == ackEnd && *ctsNavEnd == ackEnd;
+                }).describe("RTS and CTS reservations end with the Normal Ack").within(0.01));
+    }
     auto errorModel = root->getModuleByPath("ap.wlan[0].radio.receiver.errorModel");
     if (errorModel->hasPar("failHeader") && errorModel->par("failHeader").boolValue()) {
         return ProtocolTest("wifi_vht_single_mpdu")
@@ -282,6 +323,7 @@ module SingleMpduProbeMac extends Ieee80211Mac
         bool malformed;
         bool tightGrant;
         bool protectedNoAck;
+        bool checkRtsReservation;
         int boundaryCase;
         @class(::SingleMpduProbeMac);
 }
@@ -308,21 +350,23 @@ network = VhtSingleMpduNetwork
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
 **.originatorMacDataService.mpduAggregationPolicy.typename = "HtMpduAggregationPolicy"
-**.originatorMacDataService.msduAggregationPolicy.typename = ${aggregation="","","","","","BasicMsduAggregationPolicy","BasicMsduAggregationPolicy","","","" ! scenario}
+**.originatorMacDataService.msduAggregationPolicy.typename = ${aggregation="","","","","","BasicMsduAggregationPolicy","BasicMsduAggregationPolicy","","","","","" ! scenario}
 **.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 **.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = 10000
 **.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 5000B
 **.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
-**.mac.hcf.rateSelection.dataFrameBitrate = ${scenario} == 3 ? 6.5Mbps : 65Mbps
+**.mac.hcf.rateSelection.controlFrameBitrate = ${scenario} >= 10 ? 6Mbps : -1bps
+**.mac.hcf.rateSelection.dataFrameBitrate = ${scenario} == 3 || ${scenario} >= 10 ? 6.5Mbps : 65Mbps
 **.mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
 **.mac.hcf.rateSelection.dataFrameNumSpatialStreams = 1
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.typename = "SingleMpduAckPolicy"
-*.sta1.wlan[*].mac.hcf.originatorAckPolicy.noAck = ${scenario=0..9} == 1 || ${scenario} == 4
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.noAck = ${scenario=0..11} == 1 || ${scenario} == 4
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 0B
 *.sta1.wlan[*].mac.typename = "SingleMpduProbeMac"
 *.sta1.wlan[*].mac.malformed = ${scenario} == 2
 *.sta1.wlan[*].mac.tightGrant = ${scenario} == 3
 *.sta1.wlan[*].mac.protectedNoAck = ${scenario} == 4
+*.sta1.wlan[*].mac.checkRtsReservation = ${scenario} >= 10
 *.sta1.wlan[*].mac.boundaryCase = ${scenario} == 5 ? 1 : ${scenario} == 6 ? 2 : 0
 *.ap.wlan[*].radio.receiver.errorModel.typename = ${errorModel="SingleMpduErrorModel","Ieee80211NistErrorModel"}
 *.ap.wlan[*].radio.receiver.errorModel.failHeader = ${scenario} == 7
@@ -330,12 +374,12 @@ network = VhtSingleMpduNetwork
 *.sta1.wlan[*].radio.sendRawBytes = ${scenario} == 9
 *.sta1.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = 44us
 *.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 3 ? 448us : 0s
-*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${scenario} == 10 ? "single" : "multiple"
 *.ap.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 3 ? 6Mbps : -1bps
 **.wlan[*].mac.fcsMode = "computed"
 **.checksumMode = "computed"
-**.rtsPolicy.rtsThreshold = ${scenario} == 4 ? 1B : 10000B
-*.sta1.app[0].messageLength = ${scenario} == 5 || ${scenario} == 6 ? 1800B : ${scenario} == 3 ? 22B : 34B
+**.rtsPolicy.rtsThreshold = ${scenario} == 4 ? 1B : ${scenario} >= 10 ? 90B : 10000B
+*.sta1.app[0].messageLength = ${scenario} == 5 || ${scenario} == 6 ? 1800B : ${scenario} == 3 ? 22B : ${scenario} >= 10 ? 35B : 34B
 *.sta1.app[0].sendInterval = ${scenario} == 2 ? 0.1s : 1s
 *.sta1.app[0].stopTime = ${scenario} == 2 ? 1.15s : 1.01s
 *.sta1.numApps = ${scenario} == 5 ? 3 : ${scenario} == 3 || ${scenario} == 6 ? 2 : 1
@@ -364,4 +408,4 @@ PROTOCOLTEST wifi_vht_single_mpdu: PASS
 from pathlib import Path
 
 text = Path("test.out").read_text()
-assert text.count("PROTOCOLTEST wifi_vht_single_mpdu: PASS") == 10, text
+assert text.count("PROTOCOLTEST wifi_vht_single_mpdu: PASS") == 12, text

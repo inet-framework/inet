@@ -14,6 +14,7 @@
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211DataSequenceTag_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211InterframeInd_m.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduAggregation.h"
 #include "inet/linklayer/ieee80211/mac/contract/FrameTransmissionDetails_m.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckProcedure.h"
@@ -2443,7 +2444,7 @@ Hcf::ExchangeTiming Hcf::estimateCurrentExchange(Packet *packet, const Ptr<const
         // Rate queries retain their existing effects. The local copy isolates only frame changes.
         auto mode = rateSelection->computeMode(predicted.get(), protectedHeader, txop);
         setFrameMode(predicted.get(), protectedHeader, mode);
-        auto protectedDuration = mode->getDuration(predicted->getDataLength());
+        auto protectedDuration = computeMpduDuration(mode, predicted->getDataLength());
         auto ctsDuration = rateSelection->computeResponseCtsFrameMode(packet, rts, ResponseQueryRole::PREDICT)->getDuration(LENGTH_CTS);
         auto ctsRoundTrip = txop->getLimit() == 0 && (protectedHeader->getMoreFragments() || protectedHeader->getFragmentNumber() != 0) &&
             recipientAckPolicy->isAckNeeded(protectedHeader) ? zeroLimitFragmentRoundTripTime : SIMTIME_ZERO;
@@ -2467,7 +2468,7 @@ simtime_t Hcf::computeMpduDuration(const IIeee80211Mode *mode, b length) const
 {
     auto vhtMode = dynamic_cast<const Ieee80211VhtMode *>(mode);
     if (vhtMode && par("vhtSingleMpdu").boolValue())
-        return mode->getDuration(vhtMode->getDataMode()->getPsduLength(B(4) + B(length)));
+        return mode->getDuration(MpduAggregation::getVhtSingleMpduPsduLength(B(length), *vhtMode->getDataMode()));
     return mode->getDuration(length);
 }
 
@@ -4106,7 +4107,7 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
         auto vhtMode = dynamic_cast<const Ieee80211VhtMode *>(mode);
         if (vhtMode && dynamicPtrCast<const Ieee80211DataHeader>(header) && par("vhtSingleMpdu").boolValue())
             packet->addTagIfAbsent<Ieee80211VhtPsduReq>()->setPsduLength(
-                    vhtMode->getDataMode()->getPsduLength(B(4) + B(packet->getDataLength())));
+                    MpduAggregation::getVhtSingleMpduPsduLength(B(packet->getDataLength()), *vhtMode->getDataMode()));
         else
             packet->removeTagIfPresent<Ieee80211VhtPsduReq>();
         submittingOriginatorFrame = true;

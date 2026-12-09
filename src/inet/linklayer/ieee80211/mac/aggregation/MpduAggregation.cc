@@ -17,10 +17,10 @@ namespace ieee80211 {
 
 Register_Class(MpduAggregation);
 
-static void padVhtPsdu(Packet *envelope, const physicallayer::Ieee80211VhtDataMode& mode)
+static void padVhtPsdu(Packet *envelope, B psduLength)
 {
     B apepLength(envelope->getDataLength());
-    B remaining = mode.getPsduLength(apepLength) - apepLength;
+    B remaining = psduLength - apepLength;
     // IEEE Std 802.11-2024, 10.12.6 and 10.12.7: align before writing EOF delimiters.
     B alignment = std::min(remaining, B((4 - apepLength.get<B>() % 4) % 4));
     if (alignment > B(0))
@@ -37,6 +37,11 @@ static void padVhtPsdu(Packet *envelope, const physicallayer::Ieee80211VhtDataMo
     envelope->addTag<physicallayer::Ieee80211VhtPsduReq>()->setPsduLength(B(envelope->getDataLength()));
 }
 
+B MpduAggregation::getVhtSingleMpduPsduLength(B mpduLength, const physicallayer::Ieee80211VhtDataMode& mode)
+{
+    return mode.getPsduLength(B(4) + mpduLength);
+}
+
 Packet *MpduAggregation::buildVhtSingleMpdu(const Packet *mpdu, const physicallayer::Ieee80211VhtDataMode& mode)
 {
     auto length = mpdu->getDataLength();
@@ -49,7 +54,7 @@ Packet *MpduAggregation::buildVhtSingleMpdu(const Packet *mpdu, const physicalla
     envelope->insertAtBack(delimiter);
     envelope->insertAtBack(mpdu->peekData());
     envelope->copyRegionTags(*mpdu, mpdu->getFrontOffset(), B(4), length);
-    padVhtPsdu(envelope.get(), mode);
+    padVhtPsdu(envelope.get(), getVhtSingleMpduPsduLength(B(length), mode));
     return envelope.release();
 }
 
@@ -111,7 +116,7 @@ Packet *MpduAggregation::aggregateFrames(const std::vector<Packet *>& frames, co
     auto vht = dynamic_cast<const physicallayer::Ieee80211VhtMode *>(mode);
     std::unique_ptr<Packet> aggregate(buildAggregate(frames, computeMinimumStartDistance(mode, minimumMpduStartSpacing), vht != nullptr));
     if (vht)
-        padVhtPsdu(aggregate.get(), *vht->getDataMode());
+        padVhtPsdu(aggregate.get(), vht->getDataMode()->getPsduLength(B(aggregate->getDataLength())));
     return aggregate.release();
 }
 
