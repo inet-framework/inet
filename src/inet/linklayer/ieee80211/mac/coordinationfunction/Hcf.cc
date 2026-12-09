@@ -2763,26 +2763,39 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
     prepared->modeSet = modeSet;
     prepared->agreement = agreement;
     auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+    auto queue = edca->getChannelOwner()->getPendingQueue();
+    auto prepareQueuedData = [&](bool allowAmsdu) {
+        prepared->preparation = service->prepareFrame(queue, allowAmsdu);
+        if (!prepared->preparation)
+            return false;
+        prepared->frame = prepared->preparation->packet.get();
+        return true;
+    };
+    bool tryAmpdu = service->hasAMpduAggregation();
     if (frames->containsFrame(candidate))
         prepared->frame = candidate;
-    else {
-        prepared->preparation = service->prepareFrame(edca->getChannelOwner()->getPendingQueue(), !service->hasAMpduAggregation());
-        if (!prepared->preparation)
-            return DataPreparationResult::DEFERRED;
-        prepared->frame = prepared->preparation->packet.get();
-    }
-    auto selected = prepared->frame->peekAtFront<Ieee80211DataHeader>();
-    if (selected->getReceiverAddress() != header->getReceiverAddress() || selected->getTid() != header->getTid())
+    else if (!prepareQueuedData(!tryAmpdu))
         return DataPreparationResult::DEFERRED;
     auto txop = context->getQoSContext()->txopProcedure;
-    prepared->dataMode = rateSelection->computeMode(prepared->frame,
-        prepared->frame->peekAtFront<Ieee80211DataHeader>(), txop);
-    if (service->hasAMpduAggregation() && prepareAggregateData(context, *prepared))
-        return DataPreparationResult::READY;
     const IIeee80211Mode *selectedRtsMode = nullptr;
     for (;;) {
         auto packet = prepared->frame;
-        auto policy = originatorAckPolicy->computeAckPolicy(packet, packet->peekAtFront<Ieee80211DataHeader>(), agreement);
+        auto selected = packet->peekAtFront<Ieee80211DataHeader>();
+        if (selected->getReceiverAddress() != header->getReceiverAddress() || selected->getTid() != header->getTid())
+            return DataPreparationResult::DEFERRED;
+        prepared->dataMode = rateSelection->computeMode(packet, selected, txop);
+        if (tryAmpdu) {
+            if (prepareAggregateData(context, *prepared))
+                return DataPreparationResult::READY;
+            tryAmpdu = false;
+            if (prepared->preparation && service->hasAMsduAggregation()) {
+                if (!prepareQueuedData(true))
+                    return DataPreparationResult::DEFERRED;
+                continue;
+            }
+        }
+        auto policy = originatorAckPolicy->computeAckPolicy(packet, selected, agreement);
+        selected = nullptr;
         auto updated = packet->removeAtFront<Ieee80211DataHeader>();
         bool retry = false;
         if (!prepared->preparation) {
@@ -2816,12 +2829,8 @@ DataPreparationResult Hcf::prepareDataTransmission(FrameSequenceContext *context
             context->getQoSContext()->preparedData = std::move(prepared);
             return DataPreparationResult::READY;
         }
-        if (!prepared->preparation || !prepared->preparation->aggregate)
+        if (!prepared->preparation || !prepared->preparation->aggregate || !prepareQueuedData(false))
             return DataPreparationResult::DEFERRED;
-        prepared->preparation = service->prepareFrame(edca->getChannelOwner()->getPendingQueue(), false);
-        if (!prepared->preparation)
-            return DataPreparationResult::DEFERRED;
-        prepared->frame = prepared->preparation->packet.get();
     }
 }
 
