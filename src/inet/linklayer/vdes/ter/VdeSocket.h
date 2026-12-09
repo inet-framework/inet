@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#ifndef __INET_VDESOCKET_H
+#define __INET_VDESOCKET_H
+
+#include "inet/common/socket/SocketBase.h"
+#include "inet/linklayer/vdes/ter/VdeServiceRequest_m.h"
+#include "inet/linklayer/vdes/ter/VdeTerMessage_m.h"
+
+namespace inet::vdes::ter {
+
+class INET_API VdeSocket : public SocketBase
+{
+  public:
+    class Callback
+    {
+      public:
+        virtual ~Callback() = default;
+        virtual void socketBound(VdeServiceResult result) = 0;
+        virtual void socketClosed() = 0;
+        virtual void sendCompleted(uint64_t requestId, VdeServiceResult result) = 0;
+        virtual void shortDataReceived(const VdeTerShortData& data) = 0;
+    };
+
+  private:
+    enum State { UNBOUND, BINDING, BOUND, CLOSING };
+    State state = UNBOUND;
+    uint64_t nextRequestId = 0;
+    Callback *callback = nullptr;
+
+    void submit(VdeServiceRequest *request);
+
+  public:
+    void setCallback(Callback *value) { callback = value; }
+    void bind();
+    uint64_t sendShortData(uint32_t destination, const std::vector<uint8_t>& payload,
+        VdeDeliveryMode mode = VDE_SHORT_UNACKNOWLEDGED, simtime_t expiry = SIMTIME_ZERO);
+    virtual bool isOpen() const override { return state == BOUND; }
+    virtual void send(Packet *packet) override;
+    virtual void close() override;
+    virtual void destroy() override;
+    virtual void processMessage(cMessage *message) override;
+};
+
+} // namespace inet::vdes::ter
+
+#endif

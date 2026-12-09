@@ -1,0 +1,30 @@
+%description:
+Exercise the application binding, acknowledged and unacknowledged short data, and payload limits.
+
+%includes:
+#include "VdeTerShortTestSupport.h"
+
+%activity:
+EV << "VDE-TER short access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerShortFixture
+ned-path = ../../fixture
+sim-time-limit = 24s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "short"
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship.mobility.initialX = 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER short access observations passed

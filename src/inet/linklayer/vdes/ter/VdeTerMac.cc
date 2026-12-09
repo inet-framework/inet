@@ -11,6 +11,8 @@
 #include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessageSerializer.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/vdes/VdesPhyMode.h"
 
@@ -65,6 +67,7 @@ VdeTerMac::~VdeTerMac()
 {
     cancelAndDelete(transmission);
     cancelAndDelete(boardCheck);
+    cancelAndDelete(shortAccess);
 }
 
 void VdeTerMac::initialize(int stage)
@@ -81,11 +84,27 @@ void VdeTerMac::initialize(int stage)
         if (role != Role::FIXTURE) {
             coordinator = check_and_cast<VdesTransmissionCoordinator *>(getModuleByPath(par("transmissionCoordinatorModule")));
             reporting = check_and_cast<ais::AisReporting *>(getModuleByPath(par("reportingModule")));
+            const auto id = par("stationId").intValue();
+            if (id <= 0 || static_cast<uint64_t>(id) > UINT32_MAX)
+                throw cRuntimeError("VDE-TER stationId must fit the nonzero 32-bit wire identifier");
+            stationId = static_cast<uint32_t>(id);
+            auto port = getModuleByPath(par("radioPortModule"));
+            if (port == nullptr)
+                throw cRuntimeError("VDE-TER requires a radio port");
+            port->getSubmodule("transmitter")->subscribe("transmissionEnded", this);
+            dataReceiver = check_and_cast<physicallayer::IRadio *>(port->getSubmodule("receiver", 2));
+            detectionPower = W(std::pow(10, (port->par("sensitivity").doubleValueInUnit("dBm") - 30) / 10));
         }
         transmission = new cMessage("VDE-TER bulletin transmission");
         transmission->setSchedulingPriority(30);
         boardCheck = new cMessage("VDE-TER bulletin update");
         boardCheck->setSchedulingPriority(30);
+        shortAccess = new cMessage("VDE-TER short access");
+        shortAccess->setSchedulingPriority(30);
+    }
+    else if (stage == INITSTAGE_LINK_LAYER && dataReceiver != nullptr) {
+        auto medium = check_and_cast<cComponent *>(const_cast<physicallayer::IRadioMedium *>(dataReceiver->getMedium()));
+        medium->subscribe(physicallayer::IRadioMedium::signalArrivalStartedSignal, this);
     }
     OperationalBase::initialize(stage);
 }
@@ -122,6 +141,7 @@ void VdeTerMac::handleCrashOperation(LifecycleOperation *)
 
 void VdeTerMac::start()
 {
+    nextSearchSlot = nextSlot();
     if (role != Role::SHORE)
         return;
     configureShore();
@@ -144,6 +164,11 @@ void VdeTerMac::stop()
     active.reset();
     localBoard.reset();
     advertisedFragments.clear();
+    closeService(false);
+    ackReplies.clear();
+    macOverride.reset();
+    observedDataSlots.clear();
+    cancelEvent(shortAccess);
 }
 
 void VdeTerMac::handleMessageWhenUp(cMessage *message)
@@ -154,6 +179,14 @@ void VdeTerMac::handleMessageWhenUp(cMessage *message)
     }
     if (message == boardCheck) {
         checkBoards();
+        return;
+    }
+    if (message == shortAccess) {
+        processShortAccess();
+        return;
+    }
+    if (message->arrivedOn("appIn")) {
+        applicationRequest(check_and_cast<VdeServiceRequest *>(message));
         return;
     }
     auto packet = check_and_cast<Packet *>(message);
@@ -169,7 +202,8 @@ void VdeTerMac::transmitScripted(Packet *packet)
     if (role != Role::FIXTURE)
         throw cRuntimeError("VDE-TER scripted transmission requires the PHY fixture role");
     const auto message = packet->peekAtFront<VdeTerMessage>();
-    const auto id = message->getMessageType() == 93 ? 17 : 11;
+    const auto type = message->getMessageType();
+    const auto id = type >= 20 && type <= 22 ? 11 : 17;
     const auto& mode = physicallayer::getVdesPhyMode(id);
     const auto band = packet->getTag<SignalBandReq>();
     if (!validBand(id, band->getCenterFrequency(), band->getBandwidth()))
@@ -194,6 +228,8 @@ void VdeTerMac::receiveFrame(Packet *packet)
                 const auto timing = packet->getTag<SignalTimeInd>();
                 processBulletin(*message, leg, clock.slotAt(timing->getStartTime()));
             }
+            if (mode == 17 && role != Role::FIXTURE && band->getCenterFrequency() == getVdeTerDataFrequency(VdeTerLeg::LOWER))
+                processServiceFrame(message, *packet);
             if (gate("decodedOut")->isConnected()) {
                 auto indication = new Packet(packet->getName(), message);
                 indication->copyTags(*packet);
@@ -271,18 +307,7 @@ void VdeTerMac::configureShore()
 void VdeTerMac::transmitBulletin()
 {
     const auto slot = clock.slotAt(simTime());
-    const auto& mode = physicallayer::getVdesPhyMode(11);
-    const auto now = simTime();
-    if (coordinator->admit(VdesTransmissionCoordinator::Service::TER, now, now + mode.getDuration())) {
-        const auto& fragment = advertisedFragments.at(fragmentIndex);
-        auto packet = new Packet("VDE-TER bulletin", encodeVdeTerFrame(11, fragment));
-        packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
-        const auto band = packet->addTag<SignalBandReq>();
-        band->setCenterFrequency(getVdeTerBbscFrequency(broadcastLeg));
-        band->setBandwidth(mode.bandwidth);
-        packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
-        send(packet, "radioOut");
-    }
+    sendFrame(advertisedFragments.at(fragmentIndex), 11, getVdeTerBbscFrequency(broadcastLeg), "VDE-TER bulletin");
     auto next = nextBbscSlot(slot);
     if (++fragmentIndex == fragmentCount) {
         fragmentIndex = 0;
@@ -291,6 +316,22 @@ void VdeTerMac::transmitBulletin()
     }
     if (clock.atSlot(next) < localBoard->expiry)
         scheduleAt(clock.atSlot(next), transmission);
+}
+
+bool VdeTerMac::sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, Hz frequency, const char *name)
+{
+    const auto& mode = physicallayer::getVdesPhyMode(linkId);
+    const auto wire = encodeVdeTerFrame(linkId, message);
+    if (!coordinator->admit(VdesTransmissionCoordinator::Service::TER, simTime(), simTime() + mode.getDuration()))
+        return false;
+    auto packet = new Packet(name, wire);
+    packet->addTag<PacketProtocolTag>()->setProtocol(&vdeTerProtocol);
+    const auto band = packet->addTag<SignalBandReq>();
+    band->setCenterFrequency(frequency);
+    band->setBandwidth(mode.bandwidth);
+    packet->addTag<SignalPowerReq>()->setPower(W(par("transmitPower").doubleValueInUnit("W")));
+    send(packet, "radioOut");
+    return true;
 }
 
 bool VdeTerMac::protectsBbsc(simtime_t start, simtime_t end) const
@@ -356,6 +397,8 @@ void VdeTerMac::processBulletin(const VdeTerMessage& message, VdeTerLeg leg, int
         }
     }
     scheduleBoardCheck();
+    updateMacOverride();
+    scheduleShortAccess();
 }
 
 bool VdeTerMac::isApplicable(const Board& board) const
@@ -410,6 +453,8 @@ void VdeTerMac::checkBoards()
         active = choice == nullptr ? std::nullopt : std::optional<BoardKey>(choice->identity);
     }
     scheduleBoardCheck();
+    updateMacOverride();
+    scheduleShortAccess();
 }
 
 void VdeTerMac::scheduleBoardCheck()

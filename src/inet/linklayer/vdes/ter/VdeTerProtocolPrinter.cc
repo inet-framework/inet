@@ -14,9 +14,12 @@ class VdeTerProtocolPrinter : public ProtocolPrinter
         const Packet frame("VDE-TER frame", chunk);
         if (const auto message = decodeVdeTerFrame(frame)) {
             switch (message->getMessageType()) {
+                case 0: context.typeColumn << "MAC control"; break;
+                case 13: context.typeColumn << "Acknowledgment"; break;
                 case 20: context.typeColumn << "TBB start"; break;
                 case 21: context.typeColumn << "TBB continuation"; break;
                 case 22: context.typeColumn << "TBB end"; break;
+                case 92: context.typeColumn << "Acknowledged short data"; break;
                 case 93: context.typeColumn << "Unacknowledged short data"; break;
             }
             context.infoColumn << "Source " << message->getSourceId();

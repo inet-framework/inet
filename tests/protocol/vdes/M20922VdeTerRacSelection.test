@@ -1,0 +1,32 @@
+%description:
+Check eight eligible RAC candidates against seven under a decoded non-default selection interval.
+
+%includes:
+#include "VdeTerShortTestSupport.h"
+
+%activity:
+EV << "VDE-TER short access fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerShortFixture
+ned-path = ../../fixture
+sim-time-limit = 12s
+cmdenv-event-banners = false
+seed-set = 0
+*.probe.scenario = "selection"
+*.probe.variant = ${variant=0,1}
+*.shore.terMac.bulletinRacInterval = 18
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.shore.mobility.initialX = 0m
+*.ship.mobility.initialX = 200m
+*.scriptedMobility.initFromDisplayString = false
+*.scriptedMobility.initialX = 100m
+*.scriptedMobility.initialY = 0m
+*.scriptedMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER short access observations passed

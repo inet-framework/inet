@@ -1,5 +1,5 @@
 %description:
-Observe a co-site drop on an attempted peer ASM arrival during actual local AIS RF.
+Exercise all nine local and peer AIS, ASM and TER pairs under both co-site isolation policies.
 
 %includes:
 #include "EquipmentTestSupport.h"
@@ -12,10 +12,24 @@ EV << "Equipment probe compiled\n";
 [General]
 network = VdesEquipmentFixture
 ned-path = ../../fixture
-sim-time-limit = 2s
+sim-time-limit = 1s
 cmdenv-event-banners = false
 seed-set = 0
-*.probe.scenario = "cosite"
+*.probe.scenario = "cositeMatrix"
+*.probe.localService = ${local=0,1,2}
+*.probe.peerService = ${peer=0,1,2}
+*.probe.ideal = ${ideal=false,true}
+*.first.utcEpochSeconds = 946684800
+*.peer.utcEpochSeconds = 946684800
+*.first.aisProfile = ${local} == 2 ? "shore" : "classA"
+*.first.enableTer = true
+*.first.coordinator.idealCrossServiceIsolation = ${ideal}
+*.first.hasAsmApp = ${local} == 1
+*.first.asmApp.typename = "AsmTrafficApp"
+*.first.asmApp.sendTime = 0.1s
+*.first.asmApp.applicationData = "local ASM"
+*.first.asmApp.requireDesignatedAccess = true
+*.first.asmMac.fixedSchedule = xml("<schedule><block channel='1' slot='20'/></schedule>")
 **.mobility.initFromDisplayString = false
 **.mobility.initialY = 0m
 **.mobility.initialZ = 0m

@@ -3,18 +3,26 @@
 #ifndef __INET_VDETERMAC_H
 #define __INET_VDETERMAC_H
 
+#include <deque>
 #include <map>
+#include <set>
 #include <tuple>
 
 #include "inet/common/lifecycle/OperationalBase.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/vdes/VdesSlotClock.h"
 #include "inet/linklayer/vdes/ter/VdeTerBulletin.h"
+#include "inet/linklayer/vdes/ter/VdeServiceRequest_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerMessage_m.h"
 #include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
 
 namespace inet::ais {
 class AisReporting;
+}
+
+namespace inet::physicallayer {
+class IRadio;
+class IReception;
 }
 
 namespace inet::vdes {
@@ -23,7 +31,7 @@ class VdesTransmissionCoordinator;
 
 namespace inet::vdes::ter {
 
-class INET_API VdeTerMac : public OperationalBase
+class INET_API VdeTerMac : public OperationalBase, public cListener
 {
   public:
     using BoardKey = std::tuple<uint32_t, uint8_t, uint16_t>;
@@ -49,6 +57,50 @@ class INET_API VdeTerMac : public OperationalBase
         std::vector<uint8_t> bytes;
     };
 
+    struct ShortRequest
+    {
+        uint64_t id;
+        int socket;
+        simtime_t expiry;
+        uint32_t destination;
+        bool acknowledged;
+        std::vector<uint8_t> payload;
+        unsigned accessRetries = 0;
+        unsigned dataRetries = 0;
+    };
+
+    struct RacAttempt
+    {
+        uint64_t requestId;
+        BoardKey board;
+        int64_t first;
+        int64_t end;
+        int64_t selected;
+    };
+
+    struct MacOverride
+    {
+        uint32_t controller;
+        int selectionHexslots;
+        int shortDataLimit;
+        simtime_t expiry;
+    };
+
+    struct AckWait
+    {
+        ShortRequest request;
+        int64_t first;
+        int64_t end;
+        simtime_t deadline;
+    };
+
+    struct AckReply
+    {
+        uint32_t destination;
+        int64_t first;
+        int64_t end;
+    };
+
     Role role = Role::FIXTURE;
     const ais::AisReporting *reporting = nullptr;
     VdesTransmissionCoordinator *coordinator = nullptr;
@@ -57,6 +109,20 @@ class INET_API VdeTerMac : public OperationalBase
     simtime_t arrivalMargin;
     cMessage *transmission = nullptr;
     cMessage *boardCheck = nullptr;
+    cMessage *shortAccess = nullptr;
+    uint32_t stationId = 0;
+    const physicallayer::IRadio *dataReceiver = nullptr;
+    units::values::W detectionPower;
+    int socketId = -1;
+    std::deque<ShortRequest> shortQueue;
+    std::optional<ShortRequest> unacknowledgedOnAir;
+    std::optional<RacAttempt> racAttempt;
+    std::optional<MacOverride> macOverride;
+    std::map<uint32_t, AckWait> awaitingAck;
+    std::deque<AckReply> ackReplies;
+    std::set<int64_t> observedDataSlots;
+    std::map<int64_t, unsigned> racTxCount;
+    int64_t nextSearchSlot = 0;
     std::map<BoardKey, PartialBoard> partialBoards;
     std::map<BoardKey, Board> boards;
     std::optional<BoardKey> active;
@@ -80,8 +146,31 @@ class INET_API VdeTerMac : public OperationalBase
     void scheduleBoardCheck();
     bool isApplicable(const Board& board) const;
     simtime_t toSimulationTime(int64_t utcSeconds) const;
+    bool sendFrame(const Ptr<const VdeTerMessage>& message, uint8_t linkId, units::values::Hz frequency, const char *name);
+    void applicationRequest(VdeServiceRequest *message);
+    void indicate(VdeServiceOperation operation, VdeServiceResult result, int socket, uint64_t id = 0);
+    void closeService(bool notify);
+    void processServiceFrame(const Ptr<const VdeTerMessage>& message, const Packet& packet);
+    void processShortData(const Ptr<const VdeTerShortData>& message, const Packet& packet, int64_t slot);
+    void processAck(const VdeTerAcknowledgment& message, int64_t slot);
+    void processOverride(const VdeTerMacControl& message);
+    void processShortAccess();
+    void scheduleShortAccess();
+    void updateMacOverride();
+    void processShortRac(int64_t slot);
+    void processAckReply(int64_t slot);
+    void completeRacAttempt(ShortRequest& request, int64_t next);
+    int getRacCandidateTier(int64_t slot) const;
+    int getRacInterval() const;
+    int getShortDataLimit() const;
+    bool hasRacAllowance(int64_t slot) const;
+    int64_t nextSlot() const;
+    void observeTerArrival(const physicallayer::IReception& reception);
 
   protected:
+    using cListener::finish;
+    using cListener::receiveSignal;
+
     virtual void initialize(int stage) override;
     virtual bool isInitializeStage(int stage) const override;
     virtual bool isModuleStartStage(int stage) const override;
@@ -90,12 +179,15 @@ class INET_API VdeTerMac : public OperationalBase
     virtual void handleStopOperation(LifecycleOperation *operation) override;
     virtual void handleCrashOperation(LifecycleOperation *operation) override;
     virtual void handleMessageWhenUp(cMessage *message) override;
+    virtual void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override;
 
   public:
     virtual ~VdeTerMac();
     bool protectsBbsc(simtime_t start, simtime_t end) const;
+    bool protectsReply(simtime_t start, simtime_t end) const;
     const Board *getActiveBoard() const;
     bool permitsMobileTransmission() const;
+    bool observesDataOccupancy(simtime_t start, simtime_t end) const;
 };
 
 } // namespace inet::vdes::ter

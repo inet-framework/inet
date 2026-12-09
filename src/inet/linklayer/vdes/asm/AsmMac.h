@@ -283,9 +283,13 @@ class INET_API AsmMac : public OperationalBase, public cListener
     virtual bool isCandidateFree(int channel, int64_t slot) const;
 
   public:
+    enum class EquipmentSlotState { FREE, AVAILABLE, UNAVAILABLE };
+
     virtual ~AsmMac();
     bool isFatdmaExcluded(int64_t slot) const;
     bool isMitdmaExcluded(int64_t slot) const;
+    bool hasEquipmentCommitment(simtime_t start, simtime_t end) const;
+    EquipmentSlotState getEquipmentSlotState(int channel, simtime_t start, simtime_t end) const;
 };
 
 } // namespace inet::vdes::asm_

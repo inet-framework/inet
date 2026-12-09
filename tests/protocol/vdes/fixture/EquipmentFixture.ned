@@ -9,6 +9,9 @@ simple EquipmentProbe
 {
     parameters:
         string scenario;
+        int localService = default(0);
+        int peerService = default(1);
+        bool ideal = default(false);
         @class(::inet::vdes::test::EquipmentProbe);
     gates:
         output externalAsmOut;

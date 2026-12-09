@@ -12,6 +12,7 @@ simple VdeTerMac extends SimpleModule
         int stationId = default(0);
         string reportingModule = default("");
         string transmissionCoordinatorModule = default("");
+        string radioPortModule = default("");
         double maximumArrivalMargin @unit(s) = default(1ms);
         bool protectBbsc = default(true);
         string bulletinLeg @enum("lower", "upper") = default("lower");
@@ -32,6 +33,8 @@ simple VdeTerMac extends SimpleModule
         double transmitPower @unit(W) = default(12.5W);
         @class(vdes::ter::VdeTerMac);
     gates:
+        input appIn;
+        output appOut;
         input scriptedIn;
         input radioIn[];
         output radioOut;

@@ -574,6 +574,49 @@ bool AsmMac::isMitdmaExcluded(int64_t slot, const Address *reply) const
     });
 }
 
+bool AsmMac::hasEquipmentCommitment(simtime_t start, simtime_t end) const
+{
+    if (!isUp() || start >= end)
+        return false;
+    const auto overlaps = [&](int64_t slot, int span) {
+        return clock.atSlot(slot) < end && start < clock.atSlot(slot + span);
+    };
+    if (fixedScheduler->isScheduled() && overlaps(clock.slotAt(fixedScheduler->getArrivalTime()), 1))
+        return true;
+    if (periodicOpportunity && overlaps(periodicOpportunity->slot, 1) &&
+        std::any_of(queue.begin(), queue.end(), [](const Submission& value) { return value.recurring; }))
+        return true;
+    if (activeChain) {
+        const auto& chain = *activeChain;
+        for (size_t i = chain.current; i < chain.blocks.size(); i++)
+            if (chain.block(i).slot != -1 && overlaps(chain.block(i).slot, getVdesPhyMode(chain.block(i).linkId).slots))
+                return true;
+    }
+    for (const auto& pending : pendingAcknowledgments)
+        if (pending.slot != -1 && overlaps(pending.slot, 1))
+            return true;
+    for (const auto& entry : addressedChains)
+        if (entry.second.returnSlot != -1 && !entry.second.replied && overlaps(entry.second.returnSlot, 1))
+            return true;
+    return false;
+}
+
+AsmMac::EquipmentSlotState AsmMac::getEquipmentSlotState(int channel, simtime_t start, simtime_t end) const
+{
+    if (!isUp() || !channelEnabled.at(channel) || start >= end)
+        return EquipmentSlotState::FREE;
+    const auto first = clock.slotAt(start);
+    const auto last = clock.slotAt(end - SimTime::fromRaw(1));
+    auto state = EquipmentSlotState::FREE;
+    for (auto slot = first; slot <= last; slot++) {
+        if (isFatdmaExcluded(slot) || isMitdmaExcluded(slot))
+            return EquipmentSlotState::UNAVAILABLE;
+        if (!isCandidateFree(channel, slot))
+            state = EquipmentSlotState::AVAILABLE;
+    }
+    return state;
+}
+
 void AsmMac::loadFixedSchedule()
 {
     const auto schedule = par("fixedSchedule").xmlValue();

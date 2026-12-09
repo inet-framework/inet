@@ -9,6 +9,7 @@
 #include "inet/linklayer/vdes/VdesSlotClock.h"
 #include "inet/linklayer/vdes/VdesTransmissionCoordinator.h"
 #include "inet/linklayer/vdes/asm/AsmFrameCodec.h"
+#include "inet/linklayer/vdes/ter/VdeTerFrameCodec.h"
 #include "inet/physicallayer/wireless/common/analogmodel/scalar/ScalarNoise.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IBackgroundNoise.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/IRadioMedium.h"
@@ -46,6 +47,10 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
     simtime_t deniedAt;
     simtime_t lateStart;
     simtime_t recoveryStart;
+    simtime_t localStart;
+    int localService = 0;
+    int peerService = 1;
+    bool ideal = false;
 
     void submitAis(ais::AisMac *mac, bool announce = false)
     {
@@ -69,6 +74,27 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
         band->setBandwidth(Hz(16000));
         packet->addTag<SignalPowerReq>()->setPower(W(12.5));
         send(packet, "externalAsmOut");
+    }
+
+    void submitWanted()
+    {
+        if (peerService == 0)
+            submitAis(peerMac);
+        else if (peerService == 1)
+            submitExternalAsm();
+        else {
+            const auto body = makeShared<ter::VdeTerTbbStart>();
+            body->setSourceId(244001003);
+            body->setPayloadArraySize(1);
+            body->setChunkLength(B(13));
+            auto packet = new Packet("Scripted external TER", ter::encodeVdeTerFrame(11, body));
+            packet->addTag<PacketProtocolTag>()->setProtocol(&ter::vdeTerProtocol);
+            auto band = packet->addTag<SignalBandReq>();
+            band->setCenterFrequency(Hz(157200000));
+            band->setBandwidth(Hz(25000));
+            packet->addTag<SignalPowerReq>()->setPower(W(12.5));
+            send(packet, "externalAsmOut");
+        }
     }
 
     bool hasBurst(const char *node, simtime_t first, simtime_t last, const char *name = "AIS VHF burst") const
@@ -112,7 +138,14 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
         coordinator->subscribe("latePriorityConflict", this);
         parent->getSubmodule("first")->subscribe("coSiteDrop", this);
         step = new cMessage("equipment fixture");
-        if (scenario != "lateMitdma")
+        if (scenario == "cositeMatrix") {
+            localService = par("localService");
+            peerService = par("peerService");
+            ideal = par("ideal");
+            localStart = VdesSlotClock().atSlot(localService == 1 ? 20 : 12);
+            scheduleAt(localStart + SimTime(localService == 0 ? 0 : 1, SIMTIME_MS), step);
+        }
+        else if (scenario != "lateMitdma")
             scheduleAt(SimTime(1.6), step);
     }
 
@@ -157,6 +190,17 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
             }
             else
                 submitExternalAsm();
+        }
+        else if (scenario == "cositeMatrix") {
+            if (simTime() == localStart) {
+                submitAis(firstMac);
+                scheduleAt(localStart + SimTime(1, SIMTIME_MS), step);
+            }
+            else {
+                submitWanted();
+                if (simTime() < localStart + SimTime(0.1))
+                    scheduleAt(localStart + SimTime(0.1), step);
+            }
         }
         else if (scenario == "noise") {
             if (index == 0) {
@@ -237,6 +281,14 @@ class EquipmentProbe : public cSimpleModule, public cListener, public ais::IAisT
         }
         else if (scenario == "cosite")
             ASSERT(coSiteDrops == 1 && hasBurst("first", SimTime(1.6), SimTime(1.601)));
+        else if (scenario == "cositeMatrix") {
+            static const char *names[] = {"AIS VHF burst", "ASM broadcast", "VDE-TER bulletin"};
+            const auto expected = ideal && localService != peerService ? 0 : 1;
+            if (coSiteDrops != expected ||
+                !hasBurst("first", localStart, localStart + SimTime::fromRaw(1), names[localService]))
+                throw cRuntimeError("Equipment overlap %d -> %d emitted %d drops, expected %d",
+                    localService, peerService, coSiteDrops, expected);
+        }
         else if (scenario == "noise")
             ASSERT(hasBurst("peer", SimTime(1.7), SimTime(1.701)) && hasBurst("", SimTime(1.6), SimTime(1.601), "Scripted external ASM"));
         else if (scenario == "restart")

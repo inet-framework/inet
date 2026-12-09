@@ -17,6 +17,10 @@ namespace inet::vdes::ter {
 class VdeTerMac;
 }
 
+namespace inet::vdes::asm_ {
+class AsmMac;
+}
+
 namespace inet::vdes {
 
 class INET_API VdesTransmissionCoordinator : public SimpleModule, public ais::IAisTransmissionCoordinator,
@@ -46,6 +50,7 @@ class INET_API VdesTransmissionCoordinator : public SimpleModule, public ais::IA
 
   private:
     const ais::AisMac *aisMac = nullptr;
+    const asm_::AsmMac *asmMac = nullptr;
     const ter::VdeTerMac *terMac = nullptr;
     std::deque<TransmissionInterval> history;
     simtime_t historyRetention;
@@ -59,6 +64,7 @@ class INET_API VdesTransmissionCoordinator : public SimpleModule, public ais::IA
     bool canAccess(Service service, simtime_t start, simtime_t end) const;
     bool hasNearbyAisBase(uint32_t mmsi) const;
     int getAsmCandidateTier(simtime_t start, simtime_t end, bool otherAsmFree) const;
+    int getTerCandidateTier(simtime_t start, simtime_t end) const;
     bool admit(Service service, simtime_t start, simtime_t end);
     virtual bool admitAis(simtime_t start, simtime_t end) override;
     virtual bool impairsReception(Service service, simtime_t start, simtime_t end) const override;

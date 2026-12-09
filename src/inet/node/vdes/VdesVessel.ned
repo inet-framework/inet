@@ -24,6 +24,7 @@ module VdesVessel
         bool hasAisApp = default(false);
         bool hasAsmApp = default(false);
         bool enableTer = default(false);
+        bool hasTerApp = default(false);
         bool enableTracker = default(false);
         string aisProfile @enum("classA","shore") = default("classA");
         string aisReceptionModel @enum("threshold","gmsk") = default("threshold");
@@ -35,6 +36,7 @@ module VdesVessel
         status: NodeStatus;
         mobility: <default("StationaryMobility")> like IMobility;
         coordinator: VdesTransmissionCoordinator {
+            asmMacModule = default("^.asmMac");
             terMacModule = parent.enableTer ? "^.terMac" : "";
         }
         reporting: AisReporting {
@@ -46,6 +48,7 @@ module VdesVessel
         tracker: AisVesselTracker if enableTracker;
         aisApp: <default("")> like IApp if hasAisApp;
         asmApp: <default("")> like IApp if hasAsmApp;
+        terApp: <default("")> like IApp if enableTer && hasTerApp;
         aisMac: AisMac {
             profile = parent.aisProfile;
             utcEpoch = parent.utcEpochSeconds * 1s;
@@ -65,6 +68,7 @@ module VdesVessel
             utcEpochSeconds = parent.utcEpochSeconds;
             reportingModule = "^.reporting";
             transmissionCoordinatorModule = "^.coordinator";
+            radioPortModule = "^.terRadio";
         }
         radio: AisRadioPort {
             mobilityModule = "^.^.^.mobility";
@@ -91,10 +95,13 @@ module VdesVessel
         aisMac.appOut --> aisApp.socketIn if hasAisApp;
         asmApp.socketOut --> asmMac.appIn if hasAsmApp;
         asmMac.appOut --> asmApp.socketIn if hasAsmApp;
+        terApp.socketOut --> terMac.appIn if enableTer && hasTerApp;
+        terMac.appOut --> terApp.socketIn if enableTer && hasTerApp;
         aisMac.radioOut --> radio.transmitIn;
         aisMac.reportOut --> reporting.receiveIn;
         asmMac.transmitOut --> asmRadio.transmitIn;
         terMac.radioOut --> terRadio.transmitIn if enableTer;
+        terRadio.receiveOut[2] --> terMac.radioIn++ if enableTer;
         for i=0..1 {
             radio.receiveOut[i] --> aisMac.receiveIn[i];
             asmRadio.receiveOut[i] --> asmMac.receiveIn[i];

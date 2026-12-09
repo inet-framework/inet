@@ -9,6 +9,8 @@ namespace inet::vdes::ter {
 Register_Serializer(VdeTerTbbStart, VdeTerMessageSerializer);
 Register_Serializer(VdeTerTbbContinuation, VdeTerMessageSerializer);
 Register_Serializer(VdeTerShortData, VdeTerMessageSerializer);
+Register_Serializer(VdeTerAcknowledgment, VdeTerMessageSerializer);
+Register_Serializer(VdeTerMacControl, VdeTerMessageSerializer);
 
 namespace {
 
@@ -80,10 +82,39 @@ void VdeTerMessageSerializer::serializeFields(MemoryOutputStream& stream, const 
         writePayload(stream, *fragment);
     }
     else if (const auto data = dynamicPtrCast<const VdeTerShortData>(chunk)) {
-        writeHeader(stream, *data, 93, SHORT_DATA_HEADER_BYTES, data->getPayloadArraySize());
+        const auto type = data->getMessageType();
+        const auto acknowledged = type == 92;
+        if ((type != 92 && type != 93) || (acknowledged && (data->getDestinationId() == 0 || data->getRetransmissionNumber() > 3)))
+            throw cRuntimeError("Invalid VDE-TER short data");
+        writeHeader(stream, *data, type, acknowledged ? ACKNOWLEDGED_SHORT_HEADER_BYTES : SHORT_DATA_HEADER_BYTES, data->getPayloadArraySize());
         stream.writeByte(0); // Table 41 reserves the session byte.
         stream.writeUint32Be(data->getDestinationId());
+        if (acknowledged)
+            stream.writeByte(data->getRetransmissionNumber());
         writePayload(stream, *data);
+    }
+    else if (const auto ack = dynamicPtrCast<const VdeTerAcknowledgment>(chunk)) {
+        if (ack->getDestinationId() == 0 || ack->getAdaptation() > 3 || ack->getPowerSetting() != 0)
+            throw cRuntimeError("Invalid VDE-TER acknowledgment");
+        writeHeader(stream, *ack, 13, ACKNOWLEDGMENT_BYTES, 0);
+        stream.writeUint32Be(ack->getDestinationId());
+        stream.writeByte(0);
+        for (size_t i = 0; i < ack->getNackMaskArraySize(); i++)
+            stream.writeUint16Be(ack->getNackMask(i));
+        stream.writeByte(ack->getChannelQuality());
+        stream.writeByte(ack->getAdaptation());
+        stream.writeByte(ack->getPowerSetting());
+    }
+    else if (const auto control = dynamicPtrCast<const VdeTerMacControl>(chunk)) {
+        const auto status = control->getSystemStatus();
+        if (control->getRacInterval() > 511 || control->getShortDataLimit() > 127 ||
+            (status != 0 && status != 10 && status != 20 && status != 30))
+            throw cRuntimeError("Invalid VDE-TER MAC control");
+        writeHeader(stream, *control, 0, MAC_CONTROL_BYTES, 0);
+        stream.writeByte(0);
+        stream.writeUint16Be(control->getRacInterval());
+        stream.writeByte(control->getShortDataLimit());
+        stream.writeByte(status);
     }
     else
         throw cRuntimeError("Unsupported VDE-TER message type");
@@ -134,14 +165,59 @@ const Ptr<Chunk> VdeTerMessageSerializer::deserializeFields(MemoryInputStream& s
     }
     if (typeInfo == typeid(VdeTerShortData)) {
         auto data = makeShared<VdeTerShortData>();
-        const auto size = readHeader(stream, *data, SHORT_DATA_HEADER_BYTES);
+        const auto position = stream.getPosition();
+        const auto type = stream.readByte();
+        stream.seek(position);
+        data->setMessageType(type);
+        const auto acknowledged = type == 92;
+        const auto size = readHeader(stream, *data, acknowledged ? ACKNOWLEDGED_SHORT_HEADER_BYTES : SHORT_DATA_HEADER_BYTES);
         if (size < 0 || stream.readByte() != 0) {
             data->markIncorrect();
             return data;
         }
         data->setDestinationId(stream.readUint32Be());
+        if (acknowledged) {
+            data->setRetransmissionNumber(stream.readByte());
+            if (data->getDestinationId() == 0 || data->getRetransmissionNumber() > 3) {
+                data->markIncorrect();
+                return data;
+            }
+        }
         readPayload(stream, *data, size);
         return data;
+    }
+    if (typeInfo == typeid(VdeTerAcknowledgment)) {
+        auto ack = makeShared<VdeTerAcknowledgment>();
+        if (readHeader(stream, *ack, ACKNOWLEDGMENT_BYTES) != 0) {
+            ack->markIncorrect();
+            return ack;
+        }
+        ack->setDestinationId(stream.readUint32Be());
+        const auto session = stream.readByte();
+        for (size_t i = 0; i < ack->getNackMaskArraySize(); i++)
+            ack->setNackMask(i, stream.readUint16Be());
+        ack->setChannelQuality(stream.readByte());
+        ack->setAdaptation(stream.readByte());
+        ack->setPowerSetting(stream.readByte());
+        if (session != 0 || ack->getDestinationId() == 0 || ack->getAdaptation() > 3 || ack->getPowerSetting() != 0)
+            ack->markIncorrect();
+        return ack;
+    }
+    if (typeInfo == typeid(VdeTerMacControl)) {
+        auto value = makeShared<VdeTerMacControl>();
+        if (readHeader(stream, *value, MAC_CONTROL_BYTES) != 0) {
+            value->markIncorrect();
+            return value;
+        }
+        const auto priority = stream.readByte();
+        value->setRacInterval(stream.readUint16Be());
+        value->setShortDataLimit(stream.readByte());
+        const auto status = stream.readByte();
+        value->setSystemStatus(status);
+        if (priority != 0 || value->getRacInterval() > 511 || value->getShortDataLimit() > 127 ||
+            (status != 0 && status != 10 && status != 20 && status != 30))
+            value->markIncorrect();
+        return value;
     }
     throw cRuntimeError("Unsupported VDE-TER message type");
 }

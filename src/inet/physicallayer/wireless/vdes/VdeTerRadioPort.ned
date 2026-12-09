@@ -13,26 +13,27 @@ module VdeTerRadioPort
         *.antenna.mobilityModule = this.mobilityModule;
         *.receiver.energyDetection = this.sensitivity;
         *.receiver.analogModel.defaultSensitivity = this.sensitivity;
-        *.receiver.analogModel.defaultBandwidth = 25kHz;
     gates:
         input transmitIn;
-        output receiveOut[2];
+        output receiveOut[3];
     submodules:
         transmitter: VdesRadio {
             initialRadioMode = "transmitter";
             receiver.analogModel.defaultCenterFrequency = 157.200MHz;
+            receiver.analogModel.defaultBandwidth = 25kHz;
         }
-        receiver[2]: VdesCoSiteRadio {
+        receiver[3]: VdesCoSiteRadio {
             initialRadioMode = "receiver";
             transmissionCoordinatorModule = parent.transmissionCoordinatorModule;
             vdesService = 2;
             transmitter.typename = "VdesTransmitter";
             receiver.typename = "VdesReceiver";
-            receiver.analogModel.defaultCenterFrequency = index == 0 ? 157.200MHz : 161.800MHz;
+            receiver.analogModel.defaultCenterFrequency = index == 0 ? 157.200MHz : index == 1 ? 161.800MHz : 157.2375MHz;
+            receiver.analogModel.defaultBandwidth = index == 2 ? 100kHz : 25kHz;
         }
     connections allowunconnected:
         transmitIn --> transmitter.upperLayerIn;
-        for i=0..1 {
+        for i=0..2 {
             receiver[i].upperLayerOut --> receiveOut[i];
         }
 }

@@ -37,5 +37,26 @@ class VdeTerShortData extends VdeTerMessage
     chunkLength = B(12);
     messageType = 93;
     uint32_t destinationId;
+    uint8_t retransmissionNumber;
     uint8_t payload[];
+}
+
+class VdeTerAcknowledgment extends VdeTerMessage
+{
+    chunkLength = B(21);
+    messageType = 13;
+    uint32_t destinationId;
+    uint16_t nackMask[3];
+    uint8_t channelQuality;
+    uint8_t adaptation;
+    uint8_t powerSetting;
+}
+
+class VdeTerMacControl extends VdeTerMessage
+{
+    chunkLength = B(12);
+    messageType = 0;
+    uint16_t racInterval;
+    uint8_t shortDataLimit;
+    uint8_t systemStatus;
 }
