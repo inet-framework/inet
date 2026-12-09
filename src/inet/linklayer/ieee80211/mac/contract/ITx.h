@@ -34,6 +34,13 @@ class INET_API ITx
         virtual void transmissionStartFailed() = 0;
     };
 
+    class INET_API IAggregateCallback : public ICallback {
+      public:
+        // The caller validates and finalizes members at the actual submission boundary.
+        virtual Packet *prepareAggregateTransmission() = 0;
+        virtual void aggregateTransmissionCancelled() = 0;
+    };
+
   public:
     virtual ~ITx() {}
 
@@ -71,6 +78,10 @@ class INET_API ITx
     // Stale, early, late and repeated notifications return false.
     // If the MAC deferred the start and the deadline expires, Tx reports transmissionStartFailed().
     virtual bool startPendingTransmission(int64_t requestId) = 0;
+    virtual void transmitAggregate(simtime_t ifs, IAggregateCallback *callback) = 0;
+    // Cancellation removes only a delayed request. It cannot cancel a submitted PPDU.
+    virtual bool cancelPendingAggregate(IAggregateCallback *callback) = 0;
+    virtual void finalizeMpdu(Packet *packet) = 0;
     /**
      * The query returns true while Tx retains an accepted frame,
      * including any wait before transmission and the transmission itself.

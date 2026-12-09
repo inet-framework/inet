@@ -41,6 +41,7 @@
 #include "inet/linklayer/ieee80211/mac/protectionmechanism/SingleProtectionMechanism.h"
 #include "inet/linklayer/ieee80211/mac/queue/InProgressFrames.h"
 #include "inet/linklayer/ieee80211/mac/recipient/CtsProcedure.h"
+#include "inet/linklayer/ieee80211/mac/contract/AmpduReception.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -52,7 +53,7 @@ class TransmitStep;
 /**
  * Implements IEEE 802.11 Hybrid Coordination Function.
  */
-class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler::ICallback, public IChannelAccess::ICallback, public ITx::ICallback, public IProcedureCallback, public IBlockAckAgreementHandlerCallback, public ModeSetModuleBase, public cListener
+class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler::ICallback, public IChannelAccess::ICallback, public ITx::IAggregateCallback, public IProcedureCallback, public IBlockAckAgreementHandlerCallback, public ModeSetModuleBase, public cListener
 {
   private:
     struct DataExchangeTiming {
@@ -77,9 +78,11 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
             std::optional<simtime_t> responseAirtimeBound);
     ExchangeTiming computeProtectedExchangeTiming(simtime_t rtsDuration, simtime_t ctsDuration, simtime_t ctsRoundTripTime,
             simtime_t dataDuration, simtime_t dataExchangeDuration) const;
-    simtime_t getMultipleProtectionResponseRoundTripTimeBound() const;
+    simtime_t getMultipleProtectionResponseRoundTripTimeBound(bool zeroLimitProtectedAggregate = false) const;
 
   public:
+    Packet *prepareAggregateTransmission() override;
+    void aggregateTransmissionCancelled() override;
     static simsignal_t edcaCollisionDetectedSignal;
     static simsignal_t blockAckAgreementAddedSignal;
     static simsignal_t blockAckAgreementDeletedSignal;
@@ -97,6 +100,12 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     cMessage *basicBlockAckIdleTimer = nullptr;
     simtime_t basicBlockAckIdleGrace;
     std::map<std::pair<MacAddress, Tid>, simtime_t> basicBlockAckIdleDeadlines;
+    struct AggregateCtsTiming {
+        const physicallayer::Ieee80211ModeSet *modeSet;
+        simtime_t airtime;
+        simtime_t roundTrip;
+    };
+    std::map<MacAddress, AggregateCtsTiming> aggregateCtsTimings;
     int64_t basicBlockAckReqRetryLimit = 0;
     struct OwnedAction {
         MacAddress peer;
@@ -178,10 +187,13 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     bool usesMultipleProtectionResponseBounds(const TxopProcedure *txop, const Ptr<const Ieee80211DataOrMgmtHeader>& header) const;
     simtime_t computeBlockAckExchangeDuration(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, simtime_t ppduDuration);
     DataPreparationResult prepareDataTransmission(FrameSequenceContext *context);
+    bool prepareAggregateData(FrameSequenceContext *context, const PreparedDataTransmission& selected);
+    void processAggregateOutcome(const Ptr<const Ieee80211CompressedBlockAck>& response);
     bool validatePreparedData(const PreparedDataTransmission& prepared, simtime_t start) const;
+    std::optional<b> getHtAmsduMpduLengthLimit(const Ptr<const Ieee80211DataHeader>& header, const physicallayer::IIeee80211Mode *mode) const;
     ExchangeTiming computePreparedDataTiming(const PreparedDataTransmission& prepared, const TxopProcedure *txop, bool protect) const;
     bool canAdmitPreparedData(const FrameSequenceContext *context, const PreparedDataTransmission& prepared,
-            simtime_t ifs, bool protect, bool completingOpeningRts = false) const;
+            simtime_t ifs, bool protect, bool completingOpeningRts = false, simtime_t elapsedIfs = SIMTIME_ZERO) const;
     bool isInitialDataException(const FrameSequenceContext *context, const PreparedDataTransmission& prepared) const;
     simtime_t forecastSingleProtectionSuccessor(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header,
             TxopProcedure *txop, InProgressFrames *frames, simtime_t completionTime);
@@ -250,7 +262,10 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     bool isProfileAllowed(MacAddress peer, bool originator) const;
 
     // Recipient
-    virtual void recipientProcessReceivedFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, bool interframe = false);
+    virtual void recipientProcessReceivedFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, bool interframe = false,
+            const BlockAckReceiveContext *context = nullptr);
+    void sendImplicitBlockAck(Packet *envelope, const Ptr<const Ieee80211DataHeader>& header,
+            RecipientBlockAckAgreement *agreement);
     virtual void recipientProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
     virtual void recipientProcessReceivedManagementFrame(const Ptr<const Ieee80211MgmtHeader>& header);
     virtual void recipientProcessTransmittedControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
@@ -303,6 +318,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     // ICoordinationFunction
     virtual void processUpperFrame(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header) override;
     virtual void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override;
+    virtual void processLowerAggregate(Packet *packet, AmpduReception reception);
     virtual void corruptedFrameReceived() override;
 };
 

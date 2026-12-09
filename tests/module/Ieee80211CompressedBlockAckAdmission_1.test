@@ -368,6 +368,9 @@ class AdmissionHcf : public Hcf {
                 ASSERT(scenario() == 15 || scenario() == 16 || scenario() == 18);
             pendingRts = protectedRts;
         }
+        auto prepared = context->getQoSContext()->preparedData.get();
+        auto preparedMode = prepared && prepared->frame == packet ? prepared->dataMode : nullptr;
+        auto queriesBeforeSubmission = control()->queries;
         bool accepted = Hcf::transmitFrame(packet, ifs);
         if (!accepted)
             return false;
@@ -399,6 +402,11 @@ class AdmissionHcf : public Hcf {
             scopedData += ordinary->getTid() == 5 && !ordinary->getReceiverAddress().isMulticast();
             aggregates += ordinary->getAMsduPresent();
             queriesAtData.push_back(control()->queries);
+            if (scenario() >= 6 && scenario() <= 8)
+                ASSERT(control()->queries == queriesBeforeSubmission);
+            if ((scenario() >= 6 && scenario() <= 8) || scenario() == 19 || scenario() == 20)
+                // Multiple protection can query a successor's rate while submitting the admitted DATA.
+                ASSERT(mode == preparedMode);
             if (scenario() == 17 && data <= 2) {
                 ASSERT(mode->getDataMode()->getNetBitrate() == Mbps(24));
                 // Forecasts also ask for a rate. Change it after actual DATA submission.
@@ -579,14 +587,13 @@ class AdmissionTest : public cSimpleModule {
             else {
                 ASSERT(hcf->data > 0);
                 if (scenario == 6 || scenario == 19 || scenario == 20) {
-                    ASSERT(hcf->data == 1 && hcf->aggregates == 0 && hcf->queriesAtData.front() == 1);
+                    ASSERT(hcf->data == 1 && hcf->aggregates == 0);
                     ASSERT(hcf->queue()->getNumPackets() == 1 && hcf->service()->allocations() == 1);
                     ASSERT(hcf->lifetime()->getDeadline(hcf->queue()->getPacket(0)) == hcf->deadlines[1]);
                 }
                 if (scenario == 7 || scenario == 8) {
                     ASSERT(recovery->edcaFailures == (scenario == 7 ? 1 : 2));
                     ASSERT(recovery->numberedRtsFailures == 0);
-                    ASSERT(hcf->queriesAtData.front() == (scenario == 7 ? 2 : 3));
                     ASSERT(recovery->qsrcHistory[0] == 1);
                     if (scenario == 8) ASSERT(recovery->qsrcHistory[1] == 0);
                 }
