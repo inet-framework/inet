@@ -20,7 +20,12 @@ simple QosRtsPolicy extends SimpleModule like IRtsPolicy
         string rateSelectionModule;
         double ctsTimeout @unit(s) = default(-1s);
         int rtsThreshold @unit(B) = default(2346B);
-        bool requireRtsCtsForBasicBlockAckOpening = default(true); // Set false for experiments that apply the RTS size threshold even to Basic Block Ack openings without an immediate response.
+        // Experimental override for the legacy Basic Block Ack model. IEEE Std 802.11-2012, 9.21.3 requires a response and
+        // a Duration value that sets the appropriate NAVs for the first frame of an unprotected block. Normative Annex G.3
+        // places RTS/CTS or CTS-to-self before individually addressed QoS DATA using Block Ack in the legacy TXOP sequence.
+        // Use false only to study deliberately nonconformant openings. It applies the ordinary RTS size threshold and can
+        // send Basic Block Ack DATA without prior protection or a response to the opening DATA.
+        bool requireRtsCtsForBasicBlockAckOpening = default(true);
         @display("i=block/control");
 }
 
