@@ -8,15 +8,19 @@ the autonomous upper-leg map. All stations stay at their starting
 positions so that the bulletin expiry controls the change in access.
 
 .. graphviz::
+   :caption: Coastal topology and the two application paths.
+   :alt: Ship 0 uploads to shore, then ship 1 sends to ship 0. Ship 2 has no application transfer.
 
    digraph terrestrial {
        rankdir=LR;
        node [shape=box, style=rounded];
-       board [label="Shore bulletin\nControlled resources"];
-       expiry [label="60 s\nBulletin expires"];
-       peer [label="72 s\nNew peer request"];
-       board -> expiry [label="Upload in progress"];
-       expiry -> peer [label="Autonomous upper leg"];
+       shore [label="shore"];
+       ship0 [label="ship[0]"];
+       ship1 [label="ship[1]"];
+       ship2 [label="ship[2]\nNo application transfer"];
+       shore -> ship0 [label="Bulletin and grant"];
+       ship0 -> shore [label="Controlled upload"];
+       ship1 -> ship0 [label="Autonomous peer transfer"];
    }
 
 Run the showcase
@@ -27,6 +31,11 @@ From ``showcases/vdes``, run the seed set 1 scenario.
 .. code-block:: sh
 
    inet --debug -u Cmdenv -c TerrestrialCoverage -r 0
+
+.. figure:: qtenv.webp
+   :alt: Qtenv shows a coastal station and three vessels.
+
+   The ``TerrestrialCoverage`` run 0 setup in Qtenv.
 
 Results
 -------
@@ -51,3 +60,11 @@ Compare the shore grant and data RF before expiry with the peer
 announcement, grant and data RF after expiry. This scenario uses an
 application-selected peer destination for the second exchange. The
 interrupted shore request terminates at the first bulletin's expiry.
+
+.. figure:: request-latency.png
+   :alt: The shore request is interrupted after 25 seconds. The peer receives the segment after 5.893 seconds and the sender confirms after 7.173 seconds.
+
+   Elapsed time from each application submission to its sender outcome.
+   The peer segment is delivered before confirmation. The interrupted
+   upload produces no complete segment at shore.
+   See :ref:`vdes-showcase-figures` for the plot commands.

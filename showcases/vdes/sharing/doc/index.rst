@@ -15,20 +15,44 @@ shared uplink band. Ship 1 has decoded the grant and skips the first
 shared acknowledgment opportunity. It acknowledges after the next
 satellite grant. The 1,800-byte segment is delivered once, at 127.992 s.
 
+.. graphviz::
+   :caption: Paths involved in the overlapping grant and acknowledgment. Ship 2 also listens for bulletins.
+   :alt: Shore grants ship 0 a terrestrial upload while satellite sends to ship 1. Ship 1's satellite acknowledgment shares uplink spectrum with the terrestrial grant.
+
+   digraph sharing {
+       rankdir=LR;
+       graph [nodesep=0.48, ranksep=0.72];
+       node [shape=box, style=rounded];
+       { rank=same; shore; satellite; }
+       { rank=same; ship0; ship1; }
+       shore [label="shore"];
+       satellite [label="satellite"];
+       ship0 [label="ship[0]"];
+       ship1 [label="ship[1]"];
+       shore -> ship0 [label="TER grant"];
+       shore -> ship0 [dir=back, label="TER upload", color="#9d3e1a"];
+       satellite -> ship1 [label="SAT downlink"];
+       satellite -> ship1 [dir=back, label="SAT acknowledgment", color="#9d3e1a"];
+   }
+
 Run the showcase
 ----------------
 
 From ``showcases/vdes``, run both channel pairs in each configuration.
-The filenames below also let the plot script find the traces.
+See :ref:`vdes-showcase-figures` to capture the traces for the plots.
 
 .. code-block:: sh
 
    for config in SharedChannels SharedChannelsWithAllocation; do
        for run in 0 1; do
-           inet --debug -u Cmdenv -c "$config" -r "$run" > "$config-$run.log" 2>&1
+           inet --debug -u Cmdenv -c "$config" -r "$run"
        done
    done
-   python plot-sharing.py . sharing/doc/shared-acknowledgment.png
+
+.. figure:: qtenv.webp
+   :alt: Qtenv shows the shore station, satellite, and three vessels in the overlapping-grant run.
+
+   The ``SharedChannelsWithAllocation`` run 1 setup in Qtenv.
 
 Results
 -------
@@ -54,10 +78,16 @@ Results
      - 155.461
 
 With the same 1,800-byte segment, the two modes need different fragment
-counts because Link ID 28 has a larger information block. The figure
-compares pair C with and without the overlapping terrestrial grant.
-The payload reaches ship 1 at the same time in both cases. The later
-result with the grant comes from the delayed acknowledgment.
+counts because Link ID 28 has a larger information block. The payload
+reaches ship 1 at the same time in both pair-C runs. The later result
+with the grant comes from the delayed acknowledgment.
+
+.. figure:: downlink-latency.png
+   :alt: Pair A confirms in 96.261 seconds. Pair C confirms in 36.261 seconds without a terrestrial grant and in 55.461 seconds with the grant.
+
+   Time from downlink submission to complete delivery at ship 1 and
+   confirmation at the satellite. The overlapping grant adds 19.2 s to
+   confirmation with pair C.
 
 .. figure:: shared-acknowledgment.png
    :alt: Two pair-C timelines showing the terrestrial grant and later satellite acknowledgment.

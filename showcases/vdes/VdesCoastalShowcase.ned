@@ -6,4 +6,5 @@ import inet.examples.vdes.VdesHarbor;
 
 network VdesCoastalShowcase extends VdesHarbor
 {
+    @display("bgb=1120,365,-");
 }

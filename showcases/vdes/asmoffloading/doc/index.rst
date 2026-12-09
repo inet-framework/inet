@@ -8,12 +8,14 @@ reporting, station locations, message submission times and seed stay
 the same. One shore application listens for each format.
 
 .. graphviz::
+   :caption: Coastal topology with two alternative broadcast paths to shore.
+   :alt: Twelve vessels broadcast to one shore station over AIS or ASM.
 
    digraph offloading {
        rankdir=LR;
        node [shape=box, style=rounded];
-       ships [label="12 vessels\nSame application payload"];
-       shore [label="Shore receiver"];
+       ships [label="ship[0] … ship[11]\n12 vessels"];
+       shore [label="shore\nAIS and ASM receivers"];
        ships -> shore [label="Run 0: AIS Message 8"];
        ships -> shore [label="Run 1: ASM Message 2"];
    }
@@ -28,6 +30,11 @@ environment loaded. Use Qtenv to inspect either run interactively.
 
    inet --debug -u Cmdenv -c AsmOffloading -r 0
    inet --debug -u Cmdenv -c AsmOffloading -r 1
+
+.. figure:: qtenv.webp
+   :alt: Qtenv shows the twelve coastal vessels and the shore receiver in the ASM run.
+
+   The ``AsmOffloading`` run 1 setup in Qtenv.
 
 Results
 -------
@@ -54,3 +61,10 @@ coordinator still checks local AIS commitments before admitting ASM RF.
 To distinguish a completed send from shore delivery, compare a vessel's
 request outcome with the shore's ``Received Message 8`` or
 ``Received ASM Message 2`` line for the same MMSI.
+
+.. figure:: delivery-over-time.png
+   :alt: Cumulative delivery steps reach ten payloads for AIS and twelve for ASM.
+
+   Cumulative first receipt of the six-byte payload from each MMSI.
+   The plot shows 132–134 s, which contains all shore receipts in both runs.
+   See :ref:`vdes-showcase-figures` for the plot commands.
