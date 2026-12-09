@@ -14,4 +14,18 @@ Run the short loopback checks with `python3 -m unittest discover -s examples/ais
 AIS_NMEA_MULTIPART=1 python3 -m unittest discover -s examples/aisnmea -p 'test_nmea_live.py' -k multipart
 ```
 
-An optional manual check can point OpenCPN at the configured loopback destination port and display the received reports.
+## Optional OpenCPN display check
+
+In OpenCPN, add a network connection for NMEA 0183 with UDP input on port
+40001 and checksum checking enabled. Keep the output disabled. Center the
+chart near 52° N, 4.5° E and enable AIS targets. Start OpenCPN's listener
+before running the example from this directory.
+
+```sh
+inet --debug -u Cmdenv -c LoopbackMultipart -r 0
+```
+
+In the AIS target list, expect the base station `001234500` and two Class B
+vessels, `244001002` and `244001003`. Open the chart and verify that it
+plots the base station and both vessels. The simulated receiving vessel
+does not transmit its own reports through this recorder.
