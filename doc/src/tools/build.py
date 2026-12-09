@@ -555,6 +555,15 @@ class Builder:
         if ned_path:
             cmd.append(f'--ned-path={ned_path}')
         run(cmd + [inet_root])
+        # A trailing underscore in a generated namespace heading is parsed as an RST link.
+        namespaces = os.path.join(outdir, 'namespaces.rst')
+        if os.path.isfile(namespaces):
+            with open(namespaces, encoding='utf-8') as f:
+                text = f.read()
+            escaped = re.sub(r'(?m)(^\.\. _neddoc-namespaces-[^\n]+:\n\n[\w:]+)_(\n-+)$', r'\1\\_\2-', text)
+            if escaped != text:
+                with open(namespaces, 'w', encoding='utf-8') as f:
+                    f.write(escaped)
 
     def version_index(self, label, parts, version_parts):
         title = f'INET {label} Documentation'
