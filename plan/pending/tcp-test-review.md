@@ -193,7 +193,7 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   the other way, so Sonnet misses about half of the real points. The RFC results come from before
   the instrumentation rule of the primer, so S7 groups their OVERSPEC rows on "Recorded" tests.
   Three reply lines of the agents had a wrong OK count; the result files are the record.
-- [ ] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
+- [x] **S7 Adjudication.** A script joins the verdicts with the last run results (PASS, expected
   FAIL). Opus subagents (one for each topic, at most 5) confirm or reject each non-OK and UNCLEAR
   row, and re-review a random 5 % of the OK rows of each kind. If more than 1 of 20 sampled OK
   rows of a kind is wrong, Opus reviews that kind again.
@@ -219,6 +219,14 @@ Work folder: `/var/tmp/claude-tcp-test-review/` (on disk, not in the tmpfs). Fin
   the last buffered segment). 230 module tests pin a data segment and no pinned data segment has
   `P`. The module tests also inherit the other legacy defaults (`initialRto = 3s`, no PRR, no TLP,
   ECN and PMTUD off), so they check `LegacyTcp`, not `Tcp`.
+  Re-review done (2026-12-09, 18 runs, all 45 result files pass the check): module 13 of 140
+  not OK (9.3 %: WEAK 7, WRONG 4, MISLABEL 1, CONFLICT 1), parameter 8 of 182 (4.4 %: WEAK 4,
+  OVERSPEC 3, CONFLICT 1). So each module and parameter test has an Opus verdict; 31 both-OK RFC
+  and unit tests have only the two reviewers' OK. `tools/merge_verdicts.py` gives the final
+  verdicts of the 860 tests (same set as `inventory.csv`): OK 395, WRONG 49, WEAK 207,
+  SELF-REPORT 52, OVERSPEC 39, MISLABEL 14, CONFLICT 97, UNCLEAR 7. By kind, not OK: module 245
+  of 385, parameter 156 of 357, RFC 58 of 101, unit 6 of 17. The only expected-FAIL test
+  (`Rfc9293ChecksumDefault`) is WEAK, so no WRONG verdict is on an expected-FAIL test.
 - [ ] **S8 Report.** `audit/tcp-test-review/report.md` and `verdicts.csv`. Order of the findings:
   WRONG on a passing test (the test guards a defect), WRONG on an expected-FAIL test (a false
   model finding), WEAK, SELF-REPORT, MISLABEL, CONFLICT, OVERSPEC. Then a proposal for a repair
