@@ -184,7 +184,8 @@ const simtime_t Ieee80211HtPreambleMode::getDuration() const
 
 bps Ieee80211HtSignalMode::computeGrossBitrate() const
 {
-    unsigned int numberOfCodedBitsPerSymbol = modulation->getSubcarrierModulation()->getCodeWordSize() * getNumberOfDataSubcarriers();
+    // HT-SIG uses the 48 legacy data subcarriers, duplicated in 40 MHz.
+    unsigned int numberOfCodedBitsPerSymbol = modulation->getSubcarrierModulation()->getCodeWordSize() * 48;
     // IEEE Std 802.11-2024, 19.3.11.11.6: short GI applies to the DATA field.
     return bps(numberOfCodedBitsPerSymbol / getSymbolInterval());
 }

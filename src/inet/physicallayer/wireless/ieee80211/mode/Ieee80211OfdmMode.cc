@@ -146,11 +146,11 @@ const simtime_t Ieee80211OfdmMode::getCcaTime() const
 const simtime_t Ieee80211OfdmMode::getPhyRxStartDelay() const
 {
     if (channelSpacing == MHz(20))
-        return 25E-6;
+        return 20E-6;
     else if (channelSpacing == MHz(10))
-        return 49E-6;
+        return 40E-6;
     else if (channelSpacing == MHz(5))
-        return 97E-6;
+        return 80E-6;
     else
         throw cRuntimeError("Unknown channel spacing = %f", channelSpacing.get());
 }

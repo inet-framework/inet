@@ -33,6 +33,7 @@ class INET_API Ieee80211OfdmEncoder : public IEncoder
     ~Ieee80211OfdmEncoder();
 
     virtual const ITransmissionBitModel *encode(const ITransmissionPacketModel *packetModel) const override;
+    const ITransmissionBitModel *encodeData(const ITransmissionPacketModel *packetModel, B psduLength) const;
     virtual std::ostream& printToStream(std::ostream& stream, int level, int evFlags = 0) const override;
     const Ieee80211OfdmCode *getCode() const override { return code; }
 };
