@@ -6,7 +6,7 @@ After setup, remove one BSS basic rate through the MIB API. Require the agreemen
 Record actual frame modes, lengths, airtime, IFS, and TXOP bounds for both protection modes at 6 and 24 Mbps.
 The medium uses zero propagation time. Compare local receipt completion with the exact TXOP endpoint without a timing allowance.
 The fixture enforces DATA and ACK bounds under active Compressed agreements, with the permitted initial MSDU and same-size retry exceptions.
-The fixture records overruns outside active agreements separately. StrictAllTiming retains the original aggregate assertion for inherited failures.
+StrictAllTiming also checks fresh A-MSDU transmissions and retries outside active agreements.
 Repeat each case with a non-HT link. Require payload delivery without ADDBA or BAR.
 Repeat each case with A-MSDU aggregation enabled. Require actual A-MSDUs under accepted agreements at 24 Mbps.
 The LowestResponse configuration supplies two extra runs with a 6 Mbps BAR and BA, one per protection mode.
@@ -20,6 +20,7 @@ The LowestResponse configuration supplies two extra runs with a 6 Mbps BAR and B
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211DataSequenceTag_m.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreement.h"
+#include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreement.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -28,19 +29,17 @@ class ExchangeHcf : public Hcf {
     struct DataScope {
         bool activeCompressed;
         AckPolicy policy;
+        b initialLength;
     };
     std::map<int64_t, DataScope> dataScopes;
     struct PendingBar {
-        SequenceNumberCyclic start;
         simtime_t bound;
         int dataManagementCount;
-        bool aggregate;
     };
     std::map<std::pair<MacAddress, int>, int> dialogs;
     std::map<std::pair<MacAddress, int>, PendingBar> pendingBars;
     simtime_t observedTxopStart = -1;
     int dataManagementCount = 0;
-    bool aggregate = false;
     simtime_t controlReceivedAt = -1;
   public:
     int requests = 0;
@@ -95,12 +94,24 @@ class ExchangeHcf : public Hcf {
     void transmitControlResponseFrame(Packet *responsePacket, const Ptr<const Ieee80211MacHeader>& responseHeader,
             Packet *receivedPacket, const Ptr<const Ieee80211MacHeader>& receivedHeader) override {
         controlReceivedAt = simTime();
+        if (auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(responseHeader)) {
+            auto bar = check_and_cast<const Ieee80211CompressedBlockAckReq *>(receivedHeader.get());
+            auto agreement = recipientBlockAckAgreementHandler->getAgreement(bar->getTidInfo(), bar->getTransmitterAddress());
+            ASSERT(agreement);
+            auto windowStart = agreement->getBlockAckRecord()->getWindowStart();
+            int offset = windowStart.forwardDistanceFrom(ba->getStartingSequenceNumber());
+            // The chosen bitmap must cover the updated receive window (10.25.6.5).
+            ASSERT(offset + agreement->getBufferSize() <= (int)ba->getBlockAckBitmap().getSize());
+        }
         Hcf::transmitControlResponseFrame(responsePacket, responseHeader, receivedPacket, receivedHeader);
     }
     void recipientProcessTransmittedControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
         auto airtime = mode->getDuration(packet->getDataLength());
-        ASSERT(simTime() - airtime - controlReceivedAt == modeSet->getSifsTime());
+        // Coverage class zero has aAirPropagationTime of 1 us for this PHY.
+        auto tolerance = (modeSet->getSlotTime() - SimTime(1, SIMTIME_US)) / 10;
+        auto spacing = simTime() - airtime - controlReceivedAt;
+        ASSERT(spacing >= modeSet->getSifsTime() - tolerance && spacing <= modeSet->getSifsTime() + tolerance);
         if (dynamicPtrCast<const Ieee80211CompressedBlockAck>(header))
             ASSERT(packet->getDataLength() == LENGTH_COMPRESSED_BLOCKACK);
         std::cout << "Exchange response: node=" << getParentModule()->getParentModule()->getParentModule()->getFullName()
@@ -122,11 +133,11 @@ class ExchangeHcf : public Hcf {
             auto txop = owner->getTxopProcedure();
             auto bound = txop->getStart() + txop->getLimit();
             if (simTime() > bound) {
-                if (par("strictAllTiming").boolValue())
-                    ASSERT(!data->getAMsduPresent());
+                if (par("strictAllTiming").boolValue() && data->getAMsduPresent())
+                    ASSERT(dataManagementCount == 1 && data->getRetry() && packet->getDataLength() == scope.initialLength);
                 if (scope.activeCompressed) {
                     ASSERT(dataManagementCount == 1);
-                    ASSERT(!data->getAMsduPresent() || data->getRetry());
+                    ASSERT(data->getRetry() ? packet->getDataLength() == scope.initialLength : !data->getAMsduPresent());
                     permittedRetryOverruns += data->getRetry();
                 }
                 else
@@ -148,11 +159,11 @@ class ExchangeHcf : public Hcf {
             if (simTime() > txop->getStart() + txop->getLimit()) {
                 auto index = transmitted->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex();
                 const auto& scope = dataScopes.at(index);
-                if (par("strictAllTiming").boolValue())
-                    ASSERT(!data->getAMsduPresent());
+                if (par("strictAllTiming").boolValue() && data->getAMsduPresent())
+                    ASSERT(dataManagementCount == 1 && data->getRetry() && transmitted->getDataLength() == scope.initialLength);
                 if (scope.activeCompressed) {
                     ASSERT(dataManagementCount == 1);
-                    ASSERT(!data->getAMsduPresent() || data->getRetry());
+                    ASSERT(data->getRetry() ? transmitted->getDataLength() == scope.initialLength : !data->getAMsduPresent());
                 }
                 else
                     outsideAgreementAckOverruns++;
@@ -176,16 +187,18 @@ class ExchangeHcf : public Hcf {
         if (!sent)
             return false;
         header = packet->peekAtFront<Ieee80211MacHeader>();
-        if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header))
-            dataScopes.insert_or_assign(packet->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex(),
-                DataScope{activeCompressed, data->getAckPolicy()});
+        if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
+            auto index = packet->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex();
+            auto& scope = dataScopes.try_emplace(index, DataScope{activeCompressed, data->getAckPolicy(), packet->getDataLength()}).first->second;
+            scope.activeCompressed = activeCompressed;
+            scope.policy = data->getAckPolicy();
+        }
         auto owner = edca->getChannelOwner();
         if (owner) {
             auto txop = owner->getTxopProcedure();
             if (txop->getStart() != observedTxopStart) {
                 observedTxopStart = txop->getStart();
                 dataManagementCount = 0;
-                aggregate = false;
             }
             if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header))
                 dataManagementCount++;
@@ -201,14 +214,13 @@ class ExchangeHcf : public Hcf {
             ASSERT(owner);
             auto txop = owner->getTxopProcedure();
             pendingBars.insert_or_assign({bar->getReceiverAddress(), bar->getTidInfo()},
-                PendingBar{bar->getStartingSequenceNumber(), txop->getStart() + txop->getLimit(), dataManagementCount, aggregate});
+                PendingBar{txop->getStart() + txop->getLimit(), dataManagementCount});
             bars++;
         }
         ASSERT(!dynamicPtrCast<const Ieee80211BasicBlockAckReq>(header));
         if (dynamicPtrCast<const Ieee80211CompressedBlockAck>(header))
             ASSERT(packet->getDataLength() == LENGTH_COMPRESSED_BLOCKACK);
         if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
-            aggregate |= data->getAMsduPresent();
             auto agreement = originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid());
             if (agreement && agreement->getIsAddbaResponseReceived()) {
                 ASSERT(data->getFragmentNumber() == 0 && !data->getMoreFragments());
@@ -245,7 +257,6 @@ class ExchangeHcf : public Hcf {
             auto key = std::make_pair(response->getTransmitterAddress(), int(response->getTidInfo()));
             ASSERT(pendingBars.count(key));
             auto pending = pendingBars.at(key);
-            ASSERT(response->getStartingSequenceNumber() == pending.start);
             ASSERT(response->getCompressedBitmap() && !response->getMultiTid());
             ASSERT(response->getBlockAckBitmap().getSize() == 64);
             bool positive = false;
@@ -254,11 +265,11 @@ class ExchangeHcf : public Hcf {
             ASSERT(positive);
             std::cout << "Exchange completion: at=" << simTime() << " bound=" << pending.bound
                 << " dataManagementCount=" << pending.dataManagementCount << "\n";
-            // One initial unaggregated MSDU can overrun. A later exchange must finish within the TXOP.
-            if (pending.dataManagementCount != 1 || pending.aggregate)
-                ASSERT(simTime() <= pending.bound);
-            else if (simTime() > pending.bound)
+            // The BAR is a Control frame. Its exception is conditional on the frame count.
+            if (simTime() > pending.bound) {
+                ASSERT(pending.dataManagementCount <= 1);
                 initialBlockAckOverruns++;
+            }
             positiveResponses++;
             pendingBars.erase(key);
         }

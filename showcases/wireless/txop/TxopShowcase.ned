@@ -1,7 +1,7 @@
 package inet.showcases.wireless.txop;
 
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
-import inet.node.inet.AdhocHost;
+import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211RadioMedium;
 import inet.visualizer.canvas.integrated.IntegratedCanvasVisualizer;
 
@@ -19,10 +19,12 @@ network TxopShowcase
         visualizer: IntegratedCanvasVisualizer {
             @display("p=50,150");
         }
-        host1: AdhocHost {
+        host1: WirelessHost {
             @display("p=288,110;i=misc/smartphone");
         }
-        host2: AdhocHost {
-            @display("p=480,258;i=misc/smartphone");
+        host2: WirelessHost {
+            wlan[0].mgmt.typename = "Ieee80211MgmtAp";
+            wlan[0].agent.typename = "";
+            @display("p=480,258;i=device/accesspoint");
         }
 }

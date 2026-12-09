@@ -83,6 +83,11 @@ simtime_t TxopProcedure::getLimit() const
     return limit;
 }
 
+simtime_t TxopProcedure::getFullLimit(AccessCategory ac)
+{
+    return limit == -1 ? getTxopLimit(modeSet->getPhyType(), ac).get<s>() : limit;
+}
+
 void TxopProcedure::startTxop(AccessCategory ac)
 {
     Enter_Method("startTxop");

@@ -60,6 +60,7 @@ class TxnavHcf : public Hcf {
     int finishes = 0;
     int failures = 0;
     int starts = 0;
+    simtime_t grantStart = -1;
     bool refused = false;
     TxnavSelection tracedSelection;
     simtime_t firstDataEnd = -1;
@@ -73,6 +74,7 @@ class TxnavHcf : public Hcf {
         ASSERT(frameSequenceHandler->getContext()->getNumSteps() == 0);
         ASSERT(starts == finishes);
         starts++;
+        grantStart = simTime();
         Hcf::frameSequenceStarted();
         if (par("failureProbe").boolValue()) {
             if (starts == 1) {
@@ -251,8 +253,9 @@ class TxnavTest : public cSimpleModule {
         ASSERT(!hcf->hasOwner());
         ASSERT(rx->successes == 1);
         if (multiple) {
-            // Group DATA reserves only its own airtime. Seed a holder interval for the CTS controls.
-            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+            // IEEE 802.11-2024 9.2.5.2 permits any reservation up to the TXOP limit.
+            ASSERT(rx->lastEndpoint <= hcf->grantStart + SimTime(1024, SIMTIME_US));
+            // Seed a holder interval for the CTS controls.
             rx->seedTxnav(SimTime(500, SIMTIME_US));
         }
         ASSERT(rx->getTxnavRemaining() > SimTime(100, SIMTIME_US));

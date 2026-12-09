@@ -12,9 +12,8 @@ import inet.common.SimpleModule;
 //
 // Implements frame retransmission and recovery procedures for QoS frames in IEEE
 // 802.11 networks. Manages retry counters for failed transmissions, adjusts
-// contention window size, and enforces retry limits. Maintains separate short and
-// long retry counters based on frame size relative to RTS threshold, and tracks
-// per-TID frame status to support Quality of Service requirements.
+// contention window size, and enforces the EDCA frame retry limit per receiver,
+// TID, and sequence control value.
 //
 // @see IRtsPolicy, Dcaf, Edcaf
 //
@@ -26,7 +25,7 @@ simple QosRecoveryProcedure extends SimpleModule
         string rtsPolicyModule;
 
         int shortRetryLimit = default(7);
-        int longRetryLimit = default(4);
+        int longRetryLimit = default(4); // Retained for configuration compatibility.
         @display("i=block/cogwheel");
         @signal[retryLimitReached](type=inet::Packet);
         @statistic[retryLimitReached](title="retry limit reached"; record=count);

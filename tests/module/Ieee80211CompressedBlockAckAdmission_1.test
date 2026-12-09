@@ -308,13 +308,11 @@ class AdmissionHcf : public Hcf {
         Hcf::channelGranted(access);
         if (scenario() == 18 && !collided.empty()) {
             internalCollisions += collided.size();
-            ASSERT(frames()->getLength() == 1 && queue()->getNumPackets() == 1);
-            auto committed = frames()->getFrames(0);
-            auto header = committed->peekAtFront<Ieee80211DataHeader>();
-            ASSERT(!header->getAMsduPresent() && !header->getRetry());
+            ASSERT(frames()->getLength() == 0 && queue()->getNumPackets() == 1);
+            ASSERT(lifetime()->findFrame(sourceIds[0]) == nullptr);
             ASSERT(queue()->getPacket(0) == sourcePackets[1]);
             ASSERT(lifetime()->getDeadline(sourcePackets[1]) == deadlines[1]);
-            ASSERT(recovery()->dataFailures == 1 && recovery()->getRetryCount(committed, header) == 1);
+            ASSERT(recovery()->dataFailures == 1);
         }
     }
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override {
@@ -619,8 +617,7 @@ class AdmissionTest : public cSimpleModule {
                 }
                 if (scenario == 18) {
                     ASSERT(hcf->internalCollisions == 1 && hcf->scopedData == 1 && hcf->aggregates == 0);
-                    ASSERT(hcf->queue()->getNumPackets() == 1);
-                    ASSERT(hcf->lifetime()->getDeadline(hcf->queue()->getPacket(0)) == hcf->deadlines[1]);
+                    ASSERT(hcf->queue()->isEmpty());
                 }
                 if (scenario == 21) {
                     ASSERT(hcf->data == 1 && hcf->scopedData == 0 && hcf->service()->commits == 0);
@@ -683,7 +680,8 @@ record-scalar-results = false
 *.host.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 5
 *.host.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = 1600
 *.host.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
-*.host.wlan[*].mac.hcf.edca.edcaf[*].recoveryProcedure.shortRetryLimit = 1
+# Runs 22 and 23 exercise one failed DATA attempt followed by its retry.
+*.host.wlan[*].mac.hcf.edca.edcaf[*].recoveryProcedure.shortRetryLimit = ${scenario} >= 22 ? 2 : 1
 *.host.wlan[*].mac.hcf.edca.edcaf[*].cwMin = ${scenario} == 18 ? 0 : -1
 *.host.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 18 ? 0 : -1
 *.host.wlan[*].mac.hcf.edca.edcaf[*].aifsn = ${scenario} == 18 ? 2 : -1

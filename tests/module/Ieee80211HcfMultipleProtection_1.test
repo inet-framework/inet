@@ -14,7 +14,7 @@ Keep three queued DATA exchanges in one grant across a one-picosecond propagatio
 Check the receiver delivery count and every later frame's prior reservation and deadline bounds.
 Project the next queued MSDU's first fragment before continuing across an MSDU boundary.
 Split an RTS-protected burst safely when rounding a fractional limit leaves no legal Duration field.
-Retain the model's opening-exchange allowance at a mandatory-only fractional and integer limit.
+Check an opening exchange that just fits a fractional limit and fragmentation when the integer limit is too short.
 Check the protected DATA reservation before a later RTS and again after the actual CTS.
 
 %extraargs: -r 0..52
@@ -109,6 +109,8 @@ class ProtectionRateSelection : public IQosRateSelection {
   public:
     IQosRateSelection *delegate = nullptr;
     const physicallayer::IIeee80211Mode *dataMode = nullptr;
+    const physicallayer::IIeee80211Mode *ackMode = nullptr;
+    const physicallayer::IIeee80211Mode *ctsMode = nullptr;
     const physicallayer::IIeee80211Mode *computeMode(Packet *packet,
             const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txop) override {
         if (dataMode && header->getType() == ST_DATA_WITH_QOS)
@@ -116,10 +118,10 @@ class ProtectionRateSelection : public IQosRateSelection {
         return delegate->computeMode(packet, header, txop);
     }
     const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header, ResponseQueryRole role) override {
-        return delegate->computeResponseCtsFrameMode(packet, header, role);
+        return ctsMode ? ctsMode : delegate->computeResponseCtsFrameMode(packet, header, role);
     }
     const physicallayer::IIeee80211Mode *computeResponseAckFrameMode(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header, ResponseQueryRole role) override {
-        return delegate->computeResponseAckFrameMode(packet, header, role);
+        return ackMode ? ackMode : delegate->computeResponseAckFrameMode(packet, header, role);
     }
     const physicallayer::IIeee80211Mode *computeResponseBlockAckFrameMode(Packet *packet, const Ptr<const Ieee80211BlockAckReq>& header, ResponseQueryRole role) override {
         return delegate->computeResponseBlockAckFrameMode(packet, header, role);
@@ -246,8 +248,18 @@ class ProtectionHcf : public Hcf {
             tracedSelection.delegate = rateSelection;
             rateSelection = &tracedSelection;
         }
-        else if (stage == INITSTAGE_LAST && scenario() == 21)
-            tracedSelection.dataMode = modeSet->getMode(bps(24000000));
+        else if (stage == INITSTAGE_LAST) {
+            if (scenario() == 21)
+                tracedSelection.dataMode = modeSet->getMode(bps(24000000));
+            // These controls inject different forecasts and replies to exercise
+            // admission when the actual response takes more or less airtime.
+            if (scenario() >= 23 && scenario() <= 27) {
+                bool fastAck = sender() ? scenario() == 24 || scenario() == 27 : scenario() != 24;
+                bool fastCts = sender() ? scenario() == 27 : scenario() == 26;
+                tracedSelection.ackMode = modeSet->getMode(bps(fastAck ? 24000000 : 6000000));
+                tracedSelection.ctsMode = modeSet->getMode(bps(fastCts ? 24000000 : 6000000));
+            }
+        }
     }
     void sendUp(const std::vector<Packet *>& frames) override {
         for (auto frame : frames) { delivered++; take(frame); delete frame; }
@@ -371,7 +383,7 @@ class ProtectionTest : public cSimpleModule {
         else {
             ASSERT(sender->failures == 0);
             if (scenario != 5)
-                ASSERT(sender->acknowledgments == (scenario == 36 ? 4 : count));
+                ASSERT(sender->acknowledgments == (scenario == 36 ? 4 : scenario == 40 ? 2 * count : count));
         }
         if (scenario <= 4) {
             for (auto frame : senderMac->transmissions)
@@ -379,7 +391,13 @@ class ProtectionTest : public cSimpleModule {
             int expected = count;
             ASSERT(sender->burstData[0] == expected);
             auto first = senderMac->transmissions[0];
-            ASSERT(first.duration < SimTime(1024, SIMTIME_US) - first.airtime);
+            ASSERT(first.duration <= SimTime(1024, SIMTIME_US) - first.airtime);
+            // Even the opening exchange must be included in the pending-time estimate.
+            auto sifs = SimTime(16, SIMTIME_US);
+            auto minimumPending = sifs + receiverMac->transmissions[0].airtime;
+            if (first.type == ST_RTS)
+                minimumPending += sifs + senderMac->transmissions[1].airtime + sifs + receiverMac->transmissions[1].airtime;
+            ASSERT(first.duration >= std::min(minimumPending, SimTime(1024, SIMTIME_US) - first.airtime));
             ASSERT(receiver->delivered == count);
             if (scenario == 2) ASSERT(sender->cts == 2);
         }
@@ -528,7 +546,12 @@ class ProtectionTest : public cSimpleModule {
                 ASSERT(endpoint <= deadline);
                 previousEnd = endpoint;
             }
-            ASSERT(first.duration < SimTime(1024, SIMTIME_US) - first.airtime);
+            ASSERT(first.duration <= SimTime(1024, SIMTIME_US) - first.airtime);
+            auto sifs = SimTime(16, SIMTIME_US);
+            auto minimumPending = sifs + receiverMac->transmissions[0].airtime;
+            if (first.type == ST_RTS)
+                minimumPending += sifs + senderMac->transmissions[1].airtime + sifs + receiverMac->transmissions[1].airtime;
+            ASSERT(first.duration >= std::min(minimumPending, SimTime(1024, SIMTIME_US) - first.airtime));
             ASSERT(sender->cts == (protectedExchange ? 3 : 0));
             auto finalAck = receiverMac->transmissions.back();
             ASSERT(finalAck.start + finalAck.airtime + propagation <= deadline);
@@ -562,7 +585,7 @@ class ProtectionTest : public cSimpleModule {
                 ASSERT(!frame.retry);
             }
         }
-        if (scenario >= 39 && scenario <= 40) {
+        if (scenario == 39) {
             ASSERT(receiver->delivered == 3);
             ASSERT(sender->burstData == std::vector<int>({1, 1, 1}));
             ASSERT(senderMac->transmissions.size() == 6);
@@ -575,13 +598,32 @@ class ProtectionTest : public cSimpleModule {
                 auto reservation = rts.start + rts.airtime + rts.duration;
                 auto dataReservation = data.start + data.airtime + data.duration;
                 ASSERT(rts.type == ST_RTS && data.type == ST_DATA_WITH_QOS && ack.type == ST_ACK);
-                ASSERT(rts.duration == SimTime(scenario == 39 ? 239 : 238, SIMTIME_US));
-                ASSERT(data.duration == SimTime(scenario == 39 ? 62 : 61, SIMTIME_US));
+                ASSERT(rts.duration == SimTime(239, SIMTIME_US));
+                ASSERT(data.duration == SimTime(62, SIMTIME_US));
                 ASSERT(dataReservation >= reservation && dataReservation - reservation < SimTime(1, SIMTIME_US));
                 ASSERT(ack.start + ack.airtime + propagation <= reservation + SimTime(1, SIMTIME_US));
                 ASSERT(!rts.retry && !data.retry);
                 if (i < 2)
                     ASSERT(sender->burstStarts[i + 1] > ack.start + ack.airtime + propagation + SimTime(16, SIMTIME_US));
+            }
+        }
+        if (scenario == 40) {
+            ASSERT(receiver->delivered == count);
+            ASSERT(sender->burstData == std::vector<int>(2 * count, 1));
+            ASSERT(sender->cts == 2 * count);
+            ASSERT(senderMac->transmissions.size() == 4 * count);
+            ASSERT(receiverMac->transmissions.size() == 4 * count);
+            for (int i = 0; i < 2 * count; i++) {
+                const auto& rts = senderMac->transmissions[2 * i];
+                const auto& data = senderMac->transmissions[2 * i + 1];
+                const auto& cts = receiverMac->transmissions[2 * i];
+                const auto& ack = receiverMac->transmissions[2 * i + 1];
+                const auto deadline = sender->burstStarts[i] + SimTime(290, SIMTIME_US);
+                ASSERT(rts.type == ST_RTS && cts.type == ST_CTS && data.type == ST_DATA_WITH_QOS && ack.type == ST_ACK);
+                ASSERT(!rts.retry && !data.retry);
+                ASSERT(rts.start + rts.airtime + rts.duration <= deadline);
+                ASSERT(data.start + data.airtime + data.duration <= deadline);
+                ASSERT(ack.start + ack.airtime + propagation <= deadline);
             }
         }
         if (scenario == 41 || scenario == 42) {
@@ -756,10 +798,6 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${scenario} >= 23 && ${scenario} <= 27 ? 24Mbps : 6Mbps
 **.wlan[*].mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = ${scenario} == 26 || ${scenario} == 27 ? 24Mbps : 6Mbps
-*.sender.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} == 24 || ${scenario} == 27 ? 24Mbps : 6Mbps
-*.receiver.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = ${scenario} >= 23 && ${scenario} <= 27 && ${scenario} != 24 ? 24Mbps : 6Mbps
-*.sender.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 27 ? 24Mbps : 6Mbps
-*.receiver.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 26 ? 24Mbps : 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
 *.sender.wlan[*].mac.hcf.multipleProtectionResponseAirtimeBound = ${scenario} == 23 || ${scenario} == 26 ? 28us : 0s

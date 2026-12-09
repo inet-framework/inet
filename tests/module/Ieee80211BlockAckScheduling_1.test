@@ -5,6 +5,8 @@ Compressed cases supply peer HT capabilities; the fixture does not test capabili
 Response events include SIFS and the selected response airtime.
 Cases cover short bursts, windows smaller than the threshold, two peers, BAR timeout,
 negative bitmap bits, Normal Ack window progress, and late BAR admission.
+The grant-placement and Normal Ack fallback checks below describe INET's
+scheduling policy. Other scheduling choices are allowed by IEEE 802.11.
 The four-frame compressed burst checks that its due BAR stays in the same
 positive-limit multiple-protection TXOP.
 The zero-limit Basic cases check the reservation for same-grant feedback under
@@ -544,7 +546,7 @@ class SchedulingHcf : public Hcf {
             ASSERT(normalFallback ? bars == 0 : bars > 0);
             ASSERT(delbas == (scenario() == 4 || scenario() == 18 ? 2 : 1));
             if (scenario() != 9)
-                ASSERT(dataCount == burst() + (scenario() == 4 || scenario() == 18 ? 8 : scenario() == 5 || scenario() == 6 || scenario() == 12 || scenario() == 14 || (compressed() && scenario() == 16) ? 1 : compressed() && scenario() == 17 ? 4 : 0));
+                ASSERT(dataCount == burst() + (scenario() == 4 || scenario() == 18 ? 8 : scenario() == 5 || scenario() == 6 || scenario() == 12 || scenario() == 14 ? 1 : 0));
             else {
                 ASSERT(recipient->checkedBitmap && recipient->retired());
                 ASSERT((recipient->delivered == std::vector<int>{1, 2}));
@@ -565,7 +567,7 @@ class SchedulingHcf : public Hcf {
                 ASSERT(edcaf->getEdcaRetryCount() == 0);
             }
             if (compressed() && scenario() >= 15 && scenario() <= 17)
-                ASSERT(retries == (scenario() == 15 ? 0 : scenario() == 16 ? 1 : 4) && bars == (scenario() == 15 ? 1 : 2));
+                ASSERT(retries == 0 && bars == (scenario() == 15 ? 1 : 2));
             if ((scenario() == 8 && (!compressed() || par("multiple").boolValue())) || expectsZeroLimitBasicFeedback())
                 ASSERT(!firstBarWasStandalone);
             else if (scenario() == 8 || scenario() == 10 || scenario() == 19 || (scenario() == 13 && !normalFallback))
@@ -643,6 +645,7 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 12 || ${scenario} == 14 ? 0 : -1
 **.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${multiple} ? "multiple" : "single"
 **.wlan[*].mac.hcf.edca.edcaf[2].txopProcedure.txopLimit = ${scenario} == 8 ? 900us : (${scenario} == 10 || ${scenario} == 19) ? 0s : ${scenario} == 11 ? 1160us : ${scenario} == 13 ? 50us : 10ms
+**.wlan[*].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = ${scenario} == 12 || ${scenario} == 14 ? 10ms : -1s
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m

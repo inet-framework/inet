@@ -8,6 +8,8 @@ checks that HCF does not reserve airtime for the discarded sibling.
 A live sibling can still follow at SIFS when the BAR threshold is two.
 The ACK policy receives the observed DATA, its projected completion time,
 and the active voice TXOP.
+The selected same-grant schedule and exact SIFS values are INET regression
+expectations for this fixture. A later BAR grant is also permitted by IEEE 802.11.
 
 %extraargs: -r 0..4
 
@@ -230,7 +232,8 @@ simple BasicBarReservationAckPolicy extends OriginatorQosAckPolicy
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.003s
 *.sta1.wlan[0].mac.hcf.originatorAckPolicy.typename = "BasicBarReservationAckPolicy"
-*.sta1.wlan[0].mac.hcf.edca.edcaf[3].msduLifetime = ${0.512s,0.512s,920us,1300us,0.512s ! scenario}
+# Keep both expiry deadlines inside the corresponding DATA PPDU with non-HT control responses.
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].msduLifetime = ${0.512s,0.512s,840us,1300us,0.512s ! scenario}
 *.sta1.wlan[0].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${10000B,10000B,10000B,850B,850B ! scenario}
 *.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == "wifi_basic_bar_live_fragment" ? 3000B : 100B
 *.sta1.wlan[0].mac.hcf.originatorAckPolicy.blockAckReqThreshold = ${scenario} == "wifi_basic_bar_live_fragment" ? 2 : 1

@@ -1,12 +1,14 @@
 # Reserve eligible DATA in a Basic Block Ack exchange
 
-An immediate Basic Block Ack takes airtime from the BAR's reservation. HCF can also reserve a direct DATA successor if it belongs to the same peer and TID and fits after the reply. Previewing queued DATA leaves sequence allocation and queue ownership untouched. The accepted bitmap, the received reply duration, the TXOP budget and TXNAV determine whether HCF commits the preview.
+IEEE Std 802.11e-2005 §7.2.1.7 permits a Basic BAR to reserve airtime beyond SIFS and the immediate reply. In a positive single-protection TXOP, HCF can include airtime for a direct DATA successor of the same peer and TID. Previewing queued DATA leaves sequence allocation and queue ownership untouched. After applying the bitmap, HCF checks the actual candidate against the received Duration/ID, TXOP budget and TXNAV.
 
 `WifiBasicBarOpeningContinuation.test` gives an associated station a 350 µs TXOP. The opening RTS/CTS and DATA consume enough airtime that the required BAR must contend separately. The test matches the receiver and TID in the next grant, checks that the reply leaves a reservation, and requires fresh DATA in that grant. Before the change the BAR makes a reply-only reservation, so the reply assertion detects the missing continuation.
 
-`WifiBasicPostBarContinuation.test` gives the station a 4 ms grant so the first DATA and the BAR fit after RTS/CTS. It observes the BAR at SIFS and requires the next DATA to follow the reply within 30 µs. The parent ends the grant before committing the queued successor.
+`WifiBasicPostBarContinuation.test` gives the station a 4 ms grant so the first DATA and the BAR fit after RTS/CTS. It observes the BAR at SIFS and checks that the next DATA follows the Block Ack by one SIFS, fits its carried reservation and uses the original grant. On the reply-only implementation, the successor uses a fresh grant instead.
 
-`WifiBasicPostBarReservation.test` shortens the advertised interval to cover only the reply. Its control requires the next DATA in a later grant, even though the TXOP limit alone leaves time. `WifiBasicBarReservation.test` checks that the earlier DATA's Duration/ID covers the actual feedback exchange. A BAR can advertise airtime for its own successor.
+`WifiBasicPostBarReservation.test` uses a short grant where the BAR reserves only the reply. Its control requires the next DATA in a later grant. `WifiBasicBarReservation.test` checks that the earlier DATA's Duration/ID covers the feedback exchange.
+
+`WifiBasicPostBarReselection.test` extends the existing bitmap and shortened-reply cases to fragmented traffic. Its tap reports the first fragment missing. When the retry fits, the same sequence and fragment numbers transmit after SIFS in the current grant. When the tap shortens the carried reservation to 20 µs, the retry uses a later grant. Both fragment cases fail on the reply-only implementation at the assertion that the BAR advertises room for a follow-on exchange. The separate queued-source case checks the replacement's identity and sequence number.
 
 ```mermaid
 sequenceDiagram
@@ -21,4 +23,4 @@ sequenceDiagram
     end
 ```
 
-The fixtures check the production frame order and reservations. They do not measure throughput or establish post-bitmap reselection when the queued source changes.
+The three changed protocol fixtures pass in release mode. Alongside the unchanged short-grant and BAR reservation controls, they cover production frame order, the reply duration and the sender's grant decision. The throughput comparison comes from a separate showcase run.

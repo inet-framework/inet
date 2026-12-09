@@ -1,5 +1,6 @@
 %description:
 Check lifetime replacement through production HCF and the QoS data service.
+The synthetic peer has HT capabilities so A-MSDU use is permitted.
 With qOsCheck false, aggregation accepts non-QoS and mixed sources.
 The resulting QoS aggregate starts a new lifetime at construction.
 With qOsCheck true, non-QoS sources retain ordinary extraction behavior.
@@ -15,6 +16,8 @@ The configured minimum aggregate length remains based on unpadded subframes.
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
 
 namespace inet::ieee80211 {
 
@@ -51,7 +54,6 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
         auto frames = edcaf->getInProgressFrames();
         int scenario = par("scenario");
         int64_t sourceIds[2];
-        int qosSources = 0;
         hcf->subscribe(packetDroppedSignal, this);
         rx->setContentionBlocked(true);
         for (int i = 0; i < 2; i++) {
@@ -72,10 +74,9 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
             frame->insertAtBack(makeShared<Ieee80211MacTrailer>());
             sourceIds[i] = frame->getId();
             hcf->processUpperFrame(frame, header);
-            qosSources += qos;
-            ASSERT(handler->getDeadline(frame) == (qos ? SimTime(512, SIMTIME_MS) : SIMTIME_MAX));
+            ASSERT(handler->getDeadline(frame) == SimTime(512, SIMTIME_MS));
         }
-        ASSERT(handler->getNumFrames() == qosSources);
+        ASSERT(handler->getNumFrames() == 2);
         ASSERT(pending->getNumPackets() == 2);
         wait(SimTime(100, SIMTIME_MS));
         auto selected = frames->getFrameToTransmit();
@@ -94,7 +95,7 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
         if (scenario == 4) {
             ASSERT(header->getType() == ST_DATA && !header->getAMsduPresent());
             ASSERT(pending->getNumPackets() == 1 && frames->getLength() == 1);
-            ASSERT(handler->getNumFrames() == 0);
+            ASSERT(handler->getNumFrames() == 2);
         }
         else {
             ASSERT(header->getType() == ST_DATA_WITH_QOS && header->getAMsduPresent());
@@ -105,12 +106,12 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
                 ASSERT(handler->findFrame(id) == nullptr);
         }
         wait(SimTime(413, SIMTIME_MS));
-        ASSERT(lifetimeDrops == 0);
-        ASSERT(frames->getLength() == 1);
+        ASSERT(lifetimeDrops == (scenario == 4 ? 2 : 0));
+        ASSERT(frames->getLength() == (scenario == 4 ? 0 : 1));
         wait(SimTime(100, SIMTIME_MS));
-        ASSERT(lifetimeDrops == (scenario == 4 ? 0 : 1));
+        ASSERT(lifetimeDrops == (scenario == 4 ? 2 : 1));
         ASSERT(handler->getNumFrames() == 0);
-        ASSERT(frames->getLength() == (scenario == 4 ? 1 : 0));
+        ASSERT(frames->getLength() == 0);
         hcf->unsubscribe(packetDroppedSignal, this);
         std::cout << "Lifetime aggregation scenario " << scenario << " passed.\n";
         endSimulation();
@@ -199,7 +200,7 @@ scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired
 scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired:sum(packetBytes) 260
 
 %contains: results/General-scenario=4-#0.sca
-scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired:count 0
+scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired:count 2
 
 %contains: results/General-scenario=4-#0.sca
-scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired:sum(packetBytes) 0
+scalar LifetimeAggregationNetwork.host.wlan[0].mac.hcf packetDropLifetimeExpired:sum(packetBytes) 256

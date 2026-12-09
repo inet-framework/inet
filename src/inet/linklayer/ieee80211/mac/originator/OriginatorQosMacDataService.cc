@@ -298,6 +298,14 @@ std::unique_ptr<Packet> OriginatorQosMacDataService::previewAggregate(queueing::
 Packet *OriginatorQosMacDataService::aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected)
 {
     auto subframes = selectAggregate(pendingQueue, selected);
+    if (subframes && fragmentationFit) {
+        std::vector<Packet *> duplicates;
+        for (auto subframe : *subframes)
+            duplicates.push_back(subframe->dup());
+        std::unique_ptr<Packet> preview(aMsduAggregation->aggregateFrames(&duplicates));
+        if (!fragmentationFit(preview.get()))
+            return nullptr;
+    }
     if (subframes) {
         std::vector<int64_t> sourceIds;
         AccessCategory ac = AC_BE;
@@ -348,17 +356,62 @@ void OriginatorQosMacDataService::assignSequenceNumber(const Ptr<Ieee80211DataOr
 std::vector<Packet *> *OriginatorQosMacDataService::fragmentIfNeeded(Packet *frame)
 {
     auto fragmentSizes = fragmentationPolicy->computeFragmentSizes(frame);
-    if (fragmentSizes.size() != 0) {
-        auto deadline = lifetimeHandler ? lifetimeHandler->getDeadline(frame) : SIMTIME_MAX;
-        if (deadline != SIMTIME_MAX)
-            lifetimeHandler->prepareFrameReplacement({frame->getId()});
-        emit(packetFragmentedSignal, frame);
-        auto fragmentFrames = fragmentation->fragmentFrame(frame, fragmentSizes);
-        if (deadline != SIMTIME_MAX)
-            lifetimeHandler->registerFragments(*fragmentFrames, deadline);
-        return fragmentFrames;
+    return fragmentSizes.empty() ? nullptr : fragmentFrame(frame, fragmentSizes);
+}
+
+std::vector<Packet *> *OriginatorQosMacDataService::fragmentFrame(Packet *frame, const std::vector<int>& fragmentSizes)
+{
+    auto deadline = lifetimeHandler ? lifetimeHandler->getDeadline(frame) : SIMTIME_MAX;
+    if (deadline != SIMTIME_MAX)
+        lifetimeHandler->prepareFrameReplacement({frame->getId()});
+    emit(packetFragmentedSignal, frame);
+    auto fragmentFrames = fragmentation->fragmentFrame(frame, fragmentSizes);
+    if (deadline != SIMTIME_MAX)
+        lifetimeHandler->registerFragments(*fragmentFrames, deadline);
+    return fragmentFrames;
+}
+
+std::vector<int> OriginatorQosMacDataService::computeTxopFragmentSizes(Packet *frame)
+{
+    auto header = dynamicPtrCast<const Ieee80211DataHeader>(frame->peekAtFront<Ieee80211MacHeader>());
+    if (!fragmentationFit || !header || header->getReceiverAddress().isMulticast() || header->getAMsduPresent())
+        return {};
+    auto configured = fragmentationPolicy->computeFragmentSizes(frame);
+    int payloadBytes = (frame->getDataLength() - header->getChunkLength() - B(4)).get<B>();
+    if (payloadBytes <= 2 || fragmentationFit(frame))
+        return {};
+    int maxPayload = configured.empty() ? payloadBytes - 1 : configured.front();
+    maxPayload = std::min(maxPayload, payloadBytes - 1) & ~1;
+    int low = 1;
+    int high = maxPayload / 2;
+    int fitPayload = 0;
+    while (low <= high) {
+        int size = 2 * ((low + high) / 2);
+        std::unique_ptr<std::vector<Packet *>> preview(fragmentation->fragmentFrame(frame->dup(), {size, payloadBytes - size}));
+        bool fits = fragmentationFit(preview->front());
+        for (auto fragment : *preview)
+            delete fragment;
+        if (fits) {
+            fitPayload = size;
+            low = size / 2 + 1;
+        }
+        else
+            high = size / 2 - 1;
     }
-    return nullptr;
+    if (fitPayload == 0 || (payloadBytes + fitPayload - 1) / fitPayload > MAX_NUM_FRAGMENTS) {
+        // A non-dynamic MSDU split into exactly 16 fragments may exceed the TXOP limit.
+        int size = ((payloadBytes + MAX_NUM_FRAGMENTS - 1) / MAX_NUM_FRAGMENTS + 1) & ~1;
+        if (size > maxPayload || (payloadBytes + size - 1) / size != MAX_NUM_FRAGMENTS)
+            return {};
+        fitPayload = size;
+    }
+    std::vector<int> sizes;
+    while (payloadBytes > fitPayload) {
+        sizes.push_back(fitPayload);
+        payloadBytes -= fitPayload;
+    }
+    sizes.push_back(payloadBytes);
+    return sizes;
 }
 
 std::vector<Packet *> *OriginatorQosMacDataService::extractFramesToTransmit(queueing::IPacketQueue *pendingQueue)
@@ -394,8 +447,10 @@ std::vector<Packet *> *OriginatorQosMacDataService::extractFramesToTransmit(queu
 //        if (msduIntegrityAndProtection)
 //            frame = protectMsduIfNeeded(frame);
         std::vector<Packet *> *fragments = nullptr;
-        if (fragmentationPolicy && (!fragmentationPermitted || fragmentationPermitted(packet)))
-            fragments = fragmentIfNeeded(packet);
+        if (fragmentationPolicy && (!fragmentationPermitted || fragmentationPermitted(packet))) {
+            auto txopSizes = computeTxopFragmentSizes(packet);
+            fragments = txopSizes.empty() ? fragmentIfNeeded(packet) : fragmentFrame(packet, txopSizes);
+        }
         if (!fragments)
             fragments = new std::vector<Packet *>({ packet });
 //        if (mpduEncryptionAndIntegrity)

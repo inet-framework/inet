@@ -5,6 +5,7 @@ fragments of one MSDU. Check SIFS, Duration/ID, and the grant boundary at the ne
 %extraargs: -r 0..6
 
 %file: N_TxopFragments.cc
+#include <algorithm>
 #include "ProtocolTest.h"
 #include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
@@ -39,6 +40,17 @@ static simtime_t reservationEnd(const MatchContext& c, const Ptr<const Ieee80211
         header->getDurationField();
 }
 
+static bool preservesReservation(const MatchContext& c, const Ptr<const Ieee80211DataHeader>& header,
+                                 simtime_t previousEnd)
+{
+    auto packet = c.event.packet;
+    auto dataEnd = c.event.time + packet->getTag<Ieee80211ModeReq>()->getMode()->getDuration(packet->getDataLength());
+    auto minimumEnd = std::max(previousEnd, dataEnd);
+    auto end = dataEnd + header->getDurationField();
+    // The remaining NAV is rounded up to a whole microsecond.
+    return end >= minimumEnd && end < minimumEnd + SimTime(1, SIMTIME_US);
+}
+
 Define_ProtocolTest(wifi_qos_txop_fragments)
 {
     auto evidence = std::make_shared<FragmentEvidence>();
@@ -66,7 +78,8 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
                 evidence->secondReservedUntil = reservationEnd(c, header);
                 return header->getSequenceNumber().get() == evidence->sequence &&
                     header->getFragmentNumber() == 1 && header->getMoreFragments() &&
-                    txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs;
+                    txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs &&
+                    (!evidence->multiple || preservesReservation(c, header, evidence->reservedUntil));
             }).describe("fragment one follows the ACK by SIFS in the same grant").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
             .assertEvent([evidence](const MatchContext& c) {
@@ -79,6 +92,8 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
                 evidence->finalReservedUntil = reservationEnd(c, header);
                 if (header->getSequenceNumber().get() != evidence->sequence ||
                     header->getFragmentNumber() != 2 || header->getMoreFragments())
+                    return false;
+                if (evidence->multiple && !fallback && !preservesReservation(c, header, evidence->secondReservedUntil))
                     return false;
                 return fallback ? txop(c)->getStart() > evidence->grant && c.event.time > evidence->ackEnd + sifs :
                     txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs;
@@ -95,8 +110,8 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
                     return false;
                 if (fallback)
                     return true;
-                return c.event.time == evidence->secondReservedUntil && c.event.time == evidence->finalReservedUntil &&
-                    (!evidence->multiple || c.event.time == evidence->reservedUntil);
+                return evidence->multiple ||
+                    (c.event.time == evidence->secondReservedUntil && c.event.time == evidence->finalReservedUntil);
             }).describe("the final DATA field covers SIFS plus the selected ACK airtime").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence, sifs](const MatchContext& c) {

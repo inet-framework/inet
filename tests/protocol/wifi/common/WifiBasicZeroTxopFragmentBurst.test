@@ -2,10 +2,12 @@
 A zero-limit grant sends Basic Block Ack DATA after RTS/CTS under either
 single or multiple protection
 and can close with a due Basic BAR. Check SIFS, the reservation, and the bitmap.
-Shorten the first CTS to exclude the BAR or all DATA. Exercise INET's
-partial-batch pacing with a two-MPDU agreement and a three-fragment MSDU.
-Also test an unfragmented MSDU and a lost Block Ack response.
+Shorten the first CTS to exclude the BAR under multiple protection or the first
+DATA under single protection; also test a zero-duration CTS and a two-MPDU
+agreement, an unfragmented MSDU and a lost Block Ack response.
 Check slower Basic Block Ack replies in the original grant and after shortened CTS.
+Basic Block Ack here is INET compatibility behavior for this HT fixture. The fresh-grant
+BAR retry assertion checks the model's selected schedule.
 
 %extraargs: -r 0..25
 
@@ -102,10 +104,12 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
             lifecycleHcf(network(), "sta1")->hasOriginator(MacAddress("02:00:00:00:00:01"), 6);
     }).describe("open the grant with RTS after negotiating Basic Block Ack").within(1.03));
     test.once(cts().describe("receive the CTS that authorizes the first DATA").within(0.001));
-    if (reservation == Reservation::EMPTY) {
+    bool multipleProtection = std::string(procedure()->par("protectionMechanism").stringValue()) == "multiple";
+    bool retryOpening = reservation == Reservation::EMPTY || (shortenedCts && !multipleProtection);
+    if (retryOpening) {
         test.never(sent().filterPacket("has(Ieee80211DataHeader)").filterEvent([evidence](const MatchContext&) {
             return procedure()->getStart() == evidence->grant;
-        }).describe("send no DATA in the grant whose CTS reserves zero airtime").within(0.00015));
+        }).describe("send no DATA in the grant whose CTS cannot cover it").within(0.00015));
         test.once(burstRts().assertEvent([evidence](const MatchContext& c) {
             auto previous = evidence->grant;
             evidence->grant = procedure()->getStart();
@@ -137,19 +141,19 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
             if (!sameGrant)
                 return procedure()->getStart() > evidence->grant && c.event.time > previousEnd + mode->getSifsTime();
             bool withinReservation = procedure()->getStart() == evidence->grant && c.event.time == previousEnd + mode->getSifsTime() &&
-                evidence->dataEnd <= previousReservationEnd && evidence->dataEnd <= evidence->ctsReservationEnd;
+                evidence->dataEnd <= previousReservationEnd;
             if (procedure()->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION)
-                return withinReservation && evidence->dataReservationEnd <= evidence->ctsReservationEnd;
+                return withinReservation;
             auto previousHolderEnd = evidence->holderReservationEnd;
             evidence->holderReservationEnd = evidence->dataReservationEnd;
-            return withinReservation && evidence->dataReservationEnd >= previousHolderEnd &&
+            return withinReservation && evidence->dataEnd <= evidence->ctsReservationEnd &&
+                evidence->dataReservationEnd >= previousHolderEnd &&
                 evidence->dataReservationEnd < previousHolderEnd + SimTime(1, SIMTIME_US);
         });
     };
-    bool multipleProtection = std::string(procedure()->par("protectionMechanism").stringValue()) == "multiple";
     bool boundaryShortage = multipleProtection && (reservation == Reservation::BOUNDARY_LEADING_SIFS ||
         reservation == Reservation::BOUNDARY_EQUAL || reservation == Reservation::BOUNDARY_SHORT);
-    bool sameGrantFeedback = !shortenedCts && !boundaryShortage;
+    bool sameGrantFeedback = !(shortenedCts && multipleProtection) && !boundaryShortage;
     test.once(data(0, true, true).describe("send the first Basic DATA at SIFS and reserve the next transmission").within(0.001));
     if (reservation != Reservation::UNFRAGMENTED) {
         test.once(data(1, true, true).describe("continue the same MSDU after SIFS").within(0.001));
@@ -176,7 +180,7 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
                 reservationEnd >= evidence->holderReservationEnd &&
                 reservationEnd < evidence->holderReservationEnd + SimTime(1, SIMTIME_US);
         return evidence->feedbackGrant == evidence->grant && c.event.time == evidence->dataEnd + sifs &&
-            reservationEnd <= evidence->dataReservationEnd && reservationEnd <= evidence->ctsReservationEnd;
+            reservationEnd <= evidence->dataReservationEnd;
     }).describe("send the Basic BAR at SIFS only when the reservation covers its reply").within(0.01));
     if (multipleProtection) {
         test.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")

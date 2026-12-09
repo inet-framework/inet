@@ -51,6 +51,8 @@ class INET_API TxopProcedure : public ModeSetListener
 
     virtual simtime_t getStart() const;
     virtual simtime_t getLimit() const;
+    // Resolve the configured full-grant limit before a TXOP has started.
+    virtual simtime_t getFullLimit(AccessCategory ac);
     virtual simtime_t getRemaining() const;
     virtual simtime_t getDuration() const;
 
@@ -59,6 +61,7 @@ class INET_API TxopProcedure : public ModeSetListener
     virtual bool isTxopTerminator(const Ptr<const Ieee80211MacHeader>& header) const;
 
     virtual ProtectionMechanism getProtectionMechanism() const { return protectionMechanism; }
+    virtual ProtectionMechanism getConfiguredProtectionMechanism(AccessCategory ac) const { return selectProtectionMechanism(ac); }
     simtime_t getReservationEnd() const { return reservationEnd; }
     bool canEncodeRtsReservation(simtime_t projectedStart) const;
     void recordTransmittedDuration(simtime_t duration);

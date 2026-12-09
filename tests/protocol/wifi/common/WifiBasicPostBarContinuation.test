@@ -1,6 +1,7 @@
 %description:
 RTS/CTS opens an EDCA Basic burst.
-DATA continues after its BAR and Block Ack when the actual successor is reserved.
+The Basic BAR reserves the reply and the next eligible DATA exchange.
+The successor transmits after SIFS within the original TXOP.
 
 %extraargs: -r 0..1
 
@@ -31,17 +32,40 @@ static ProtocolTest protectedContinuation(const char *name)
         .once(blockAckData().capture("expectedBar", [](const PacketEvent& event) {
             auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
+        }).capture("grant", [](const PacketEvent&) {
+            auto network = getSimulation()->getSystemModule();
+            auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+            return cValue(edca->getChannelOwner()->getTxopProcedure()->getStart().dbl());
         }).describe("the opening DATA uses Basic Block Ack").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([](const MatchContext& context) {
                 auto delta = context.event.time - SimTime(context.get("expectedBar").doubleValue());
-                return delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
+                auto mode = context.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                auto network = getSimulation()->getSystemModule();
+                auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+                auto txop = edca->getChannelOwner()->getTxopProcedure();
+                return delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) &&
+                    context.event.time + mode->getDuration(context.event.packet->getDataLength()) +
+                        context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField() < txop->getStart() + txop->getLimit();
             })
             .describe("BAR follows DATA after SIFS").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAck)").describe("the station receives Block Ack").within(0.001))
-        .once(blockAckData().describe("the eager successor transmits after the reply and SIFS").within(0.00003));
+            .filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("responseEnd", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .capture("reservation", [](const PacketEvent& event) {
+                return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getDurationField().dbl());
+            }).describe("the station receives Block Ack").within(0.001))
+        .once(blockAckData().assertEvent([](const MatchContext& context) {
+            auto network = getSimulation()->getSystemModule();
+            auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+            auto packet = context.event.packet;
+            auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            auto gap = context.event.time - SimTime(context.get("responseEnd").doubleValue());
+            auto reservation = SimTime(context.get("reservation").doubleValue());
+            return edca->getChannelOwner()->getTxopProcedure()->getStart() == SimTime(context.get("grant").doubleValue()) &&
+                gap == mode->getSifsTime() && gap + mode->getDuration(packet->getDataLength()) <= reservation;
+        }).describe("the successor starts after SIFS and fits the reservation in the original grant").within(0.01));
 }
 
 Define_ProtocolTest(wifi_basic_post_bar_continuation)
