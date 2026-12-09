@@ -928,7 +928,7 @@ void AisMac::transmitReport(const std::vector<std::pair<uint32_t, int64_t>>& reu
             else if (!migration && communicationState == 0 && (position || id == 4))
                 communicationState = makeCommunicationState(pendingSlot, pendingChannel, itdma, communicationUpdate);
             const auto actualId = id == 1 ? (assigned ? 2 : itdma ? 3 : 1) : id;
-            payload = reporting->makeReport(actualId, pendingPart, communicationState, itdma, isCarrierSense(), assigned, lowPower);
+            payload = reporting->makeReport(actualId, pendingPart, communicationState, itdma, isCarrierSense(), assigned, lowPower, profile == CLASS_A);
         }
     }
     const bool migratedReport = migration || (useMigratedReservations && (id == 1 || id == 18) && !pendingRetirement);
@@ -1475,7 +1475,7 @@ Ptr<const AisMessage> AisMac::prepareItdmaBroadcast(int message, simtime_t bound
     const auto communicationState = (uint32_t(synchronization) << 17) |
         (uint32_t(chosen - pendingSlot) << 4) | (uint32_t(request.span - 1) << 1);
     const auto payload = reporting->makeReport(message == 1 ? 3 : message, pendingPart,
-        communicationState, true, false, false, lowPower);
+        communicationState, true, false, false, lowPower, profile == CLASS_A);
     if (!fitsAisSlots(encodeAisFrame(payload)->getChunkLength(), 1, false))
         return nullptr;
     reservedSlot = chosen;

@@ -96,7 +96,7 @@ AisReporting::Motion AisReporting::getMotion() const
 }
 
 Ptr<AisMessage> AisReporting::makeReport(int messageId, int part, uint32_t communicationState, bool itdma,
-    bool carrierSense, bool assigned, bool lowPower) const
+    bool carrierSense, bool assigned, bool lowPower, bool classA) const
 {
     const auto utcTime = time_t(std::floor(par("utcEpoch").doubleValue() + simTime().dbl()));
     const auto utc = *std::gmtime(&utcTime);
@@ -154,7 +154,7 @@ Ptr<AisMessage> AisReporting::makeReport(int messageId, int part, uint32_t commu
     else if (messageId == 24 && part == 1) {
         auto report = makeShared<AisStaticDataReportB>();
         report->setManufacturerId(par("manufacturerId").intValue());
-        if (getParentModule()->par("profile").stdstringValue() != "classA") {
+        if (!classA) {
             report->setCallSign(par("callSign").stringValue());
             report->setShipType(par("shipType").intValue());
             report->setDimensions(par("dimensions").intValue());

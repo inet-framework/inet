@@ -35,7 +35,8 @@ class INET_API AisReporting : public SimpleModule
 
   public:
     Motion getMotion() const;
-    Ptr<AisMessage> makeReport(int messageId, int part, uint32_t communicationState, bool itdma, bool carrierSense, bool assigned, bool lowPower) const;
+    Ptr<AisMessage> makeReport(int messageId, int part, uint32_t communicationState, bool itdma, bool carrierSense,
+        bool assigned, bool lowPower, bool classA = false) const;
 };
 
 } // namespace inet::ais
