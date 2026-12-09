@@ -9,9 +9,8 @@ The fixture requests reassociation before the old traffic completes.
 %file: SameApReassociation.cc
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
-#include "inet/applications/base/ApplicationPacket_m.h"
-#include "inet/common/TimeTag_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/transportlayer/common/L4PortTag_m.h"
 
 namespace inet::protocoltest {
 class BlockAckReassociationAgent : public Ieee80211AgentSta
@@ -97,7 +96,8 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
             emit(registerSignal("equalPeerParameters"), long(equal));
             emit(registerSignal("rolesAfterReplacement"), long(agreementRoles()));
             verify = new cMessage("verify-fresh-setup");
-            scheduleAt(SimTime(1380, SIMTIME_MS), verify);
+            // Observe the fresh agreements while both bursts are still active.
+            scheduleAt(SimTime(1360, SIMTIME_MS), verify);
         }
         else
             Ieee80211AgentSta::handleMessage(message);
@@ -105,15 +105,12 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
 };
 Define_Module(BlockAckReassociationAgent);
 
-static bool isFromNewBurst(const MatchContext& c, simtime_t burstStart)
-{
-    const auto& payload = c.event.packet->peekData<ApplicationPacket>();
-    auto creation = payload->findTag<CreationTimeTag>();
-    return creation != nullptr && creation->getCreationTime() >= burstStart;
-}
-
 Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
 {
+    auto isNewBurst = [](const MatchContext& c) {
+        auto ports = c.event.packet->findTag<L4PortInd>();
+        return ports != nullptr && ports->getDestPort() == 5002;
+    };
     return ProtocolTest("wifi_block_ack_same_ap_reassociation")
         .once(on("sta1.wlan[0].agent").signal("rolesBeforeReplacement").assertValue(4)
             .describe("both endpoints have both agreement roles before replacement").within(1.2))
@@ -129,11 +126,9 @@ Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
             .describe("peer rates and HT capabilities remain equal").within(0.02))
         .once(on("sta1.wlan[0].agent").signal("rolesAfterReplacement").assertValue(0)
             .describe("both endpoints cleared both old agreement roles").within(0.001))
-        .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper")
-            .filterEvent([](const MatchContext& c) { return isFromNewBurst(c, SimTime(1310, SIMTIME_MS)); })
+        .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper").filterEvent(isNewBurst)
             .describe("new downlink DATA reaches UDP").within(0.4)))
-        .meanwhile(atLeastTimes(1, on("sta2.udp").signal("packetSentToUpper")
-            .filterEvent([](const MatchContext& c) { return isFromNewBurst(c, SimTime(1300, SIMTIME_MS)); })
+        .meanwhile(atLeastTimes(1, on("wiredSink.udp").signal("packetSentToUpper").filterEvent(isNewBurst)
             .describe("new uplink DATA reaches UDP").within(0.4)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
@@ -152,6 +147,9 @@ Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
 %file: SameApReassociation.ned
 @namespace(inet::protocoltest);
 import inet.linklayer.ieee80211.mgmt.Ieee80211AgentSta;
+import inet.node.ethernet.Eth1G;
+import inet.node.inet.StandardHost;
+import inet.protocoltest.wifi.WifiInfraNetwork;
 simple BlockAckReassociationAgent extends Ieee80211AgentSta {
     parameters:
         @class(BlockAckReassociationAgent);
@@ -161,9 +159,18 @@ simple BlockAckReassociationAgent extends Ieee80211AgentSta {
         @signal[rolesAfterFreshSetup](type=long);
 }
 
+network SameApReassociationNetwork extends WifiInfraNetwork {
+    submodules:
+        wiredSink: StandardHost;
+    connections:
+        ap.ethg++ <--> Eth1G <--> wiredSink.ethg++;
+}
+
 %inifile: test.ini
 [General]
+network = SameApReassociationNetwork
 **.wlan[*].bitrate = 6Mbps
+**.wlan[*].classifier.udpPortUpMap = "5000 VO 5001 VO 5002 VO"
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
 # Only the AP-sta1 link needs Block Ack for the reset assertions.
 *.sta2.wlan[*].mac.hcf.isBlockAckSupported = false
@@ -172,28 +179,37 @@ simple BlockAckReassociationAgent extends Ieee80211AgentSta {
 *.radioMedium.sameTransmissionStartTimeCheck = "warning"
 *.tester.testName = "wifi_block_ack_same_ap_reassociation"
 *.sta1.wlan[*].agent.typename = "BlockAckReassociationAgent"
-*.sta1.numApps = 3
+*.sta1.numApps = 4
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.003s
 *.sta1.app[1].typename = "UdpSink"
 *.sta1.app[1].localPort = 5001
+# The fresh uplink uses the same WLAN agreement and leaves the AP over Ethernet.
 *.sta1.app[2].typename = "UdpBasicApp"
-*.sta1.app[2].destAddresses = "sta2"
-*.sta1.app[2].destPort = 5000
-*.sta1.app[2].messageLength = 1000B
-*.sta1.app[2].sendInterval = 0.1ms
+*.sta1.app[2].destAddresses = "wiredSink"
+*.sta1.app[2].destPort = 5002
+*.sta1.app[2].messageLength = 600B
+*.sta1.app[2].sendInterval = 0.6ms
 *.sta1.app[2].startTime = 1.3s
 *.sta1.app[2].stopTime = 1.4s
+*.sta1.app[3].typename = "UdpSink"
+*.sta1.app[3].localPort = 5002
 *.sta2.numApps = 3
 *.sta2.app[1..2].typename = "UdpBasicApp"
 *.sta2.app[1..2].destAddresses = "sta1"
-*.sta2.app[1..2].destPort = 5001
 *.sta2.app[1..2].messageLength = 100B
-*.sta2.app[1..2].sendInterval = 0.1ms
+*.sta2.app[1].destPort = 5001
+*.sta2.app[1].sendInterval = 0.1ms
 *.sta2.app[1].startTime = 1.000001s
 *.sta2.app[1].stopTime = 1.003001s
-*.sta2.app[2].startTime = 1.31s
+*.sta2.app[2].startTime = 1.33s
 *.sta2.app[2].stopTime = 1.4s
+*.sta2.app[2].destPort = 5002
+*.sta2.app[2].sendInterval = 0.2ms
+*.wiredSink.numApps = 1
+*.wiredSink.app[0].typename = "UdpSink"
+*.wiredSink.app[0].localPort = 5002
+*.wiredSink.ipv4.arp.typename = "GlobalArp"
 sim-time-limit = 1.5s
 include ../../ini/_blockackLifecycle.ini
 

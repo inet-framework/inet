@@ -1260,12 +1260,14 @@ bool Ieee80211MgmtSta::storeAPInfo(Packet *packet, const Ptr<const Ieee80211Mgmt
     bool currentAssociatedAp = mib != nullptr && mib->bssStationData.isAssociated && address == assocAP.address;
     bool isBeacon = header->getType() == ST_BEACON ||
             (header->getType() != ST_PROBERESPONSE && dynamicPtrCast<const Ieee80211ProbeResponseFrame>(body) == nullptr);
-    if (currentAssociatedAp && isBeacon) {
+    if (currentAssociatedAp) {
         (ApInfo&)assocAP = *ap;
         mib->bssData.ssid = ap->ssid;
-        EV << "Beacon is from associated AP, restarting beacon timeout timer\n";
-        ASSERT(assocAP.beaconTimeoutMsg != nullptr);
-        rescheduleAfter(MAX_BEACONS_MISSED * assocAP.beaconInterval, assocAP.beaconTimeoutMsg);
+        if (isBeacon) {
+            EV << "Beacon is from associated AP, restarting beacon timeout timer\n";
+            ASSERT(assocAP.beaconTimeoutMsg != nullptr);
+            rescheduleAfter(MAX_BEACONS_MISSED * assocAP.beaconInterval, assocAP.beaconTimeoutMsg);
+        }
         bool validHt = false;
         if (mib->isHtOperationSupported() && candidate.htCapabilitiesPresent && candidate.htOperationPresent) {
             auto negotiated = negotiateHtCapabilities(mib->localHtCapabilities, candidate.htCapabilities, candidate.htOperation);

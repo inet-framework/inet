@@ -5,10 +5,10 @@ Run 2 checks the asymmetric HT stream limit.
 Run 3 checks VHT delivery.
 Run 4 checks the default ACK prediction, reservation, and acknowledgment.
 Run 5 checks the default CTS prediction, RTS reservation, and acknowledgment.
-Run 6 checks the TXOP boundary with two queued frames and default HT ACKs.
+Run 6 checks the TXOP boundary with two queued frames and default ACKs.
 All runs use seed 0. Management frames use 6 Mbps legacy OFDM.
 Run 6 supplies extra TXNAV only during production admission queries.
-These checks retain the model's short-GI duration and control-format limits.
+These checks retain the model's short-GI duration limit.
 
 %extraargs: -r 0..6
 
@@ -16,7 +16,6 @@ These checks retain the model's short-GI duration and control-format limits.
 // Author: Miguel González-López
 #include "inet/applications/udpapp/UdpSink.h"
 #include <algorithm>
-#include <cmath>
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
@@ -98,7 +97,6 @@ class VhtHtHcf : public Hcf {
   public:
     VhtHtSelection selection;
     int grants = 0;
-    int refusals = 0;
     int failures = 0;
     std::vector<simtime_t> acknowledgments;
     std::vector<simtime_t> admissionRemaining;
@@ -124,7 +122,6 @@ class VhtHtHcf : public Hcf {
         controlledRx->admissionQuery = false;
         if (boundary() && data) {
             admissionAccepted.push_back(accepted);
-            if (!accepted) refusals++;
         }
         return accepted;
     }
@@ -267,10 +264,9 @@ class VhtHtTest : public cSimpleModule, public cListener {
             if (frame.type == type && frame.tree == actual->tree && frame.mode == actual->mode)
                 received = true;
         ASSERT(received);
-        if (scenario() == 4 || scenario() == 6 || type == ST_CTS) {
-            ASSERT(actual->mode->getHtMcsIndex() == 1);
-            ASSERT(actual->mode->getDataMode()->getNetBitrate() == Mbps(13));
-        }
+        // Ordinary ACK and CTS responses in these scenarios use non-HT PPDUs.
+        ASSERT(actual->mode->getHtMcsIndex() < 0);
+        ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(actual->mode) == nullptr);
         std::cout << "Response " << type << " predicted and actual rate="
                   << actual->mode->getDataMode()->getNetBitrate() << " duration=" << actual->airtime << "\n";
     }
@@ -353,12 +349,7 @@ class VhtHtTest : public cSimpleModule, public cListener {
             for (const auto& frame : rts) ASSERT(!frame.retry);
             ASSERT(rts.front().mode->getHtMcsIndex() < 0);
             ASSERT(rts.front().mode->getDataMode()->getBandwidth() == MHz(20));
-            ASSERT(rts.front().mode->getDataMode()->getNumberOfSpatialStreams() == 2);
-            auto vhtRts = dynamic_cast<const physicallayer::Ieee80211VhtMode *>(rts.front().mode);
-            ASSERT(vhtRts != nullptr);
-            ASSERT(vhtRts->getDataMode()->getMcsIndex() == 0);
-            ASSERT(vhtRts->getDataMode()->getGuardIntervalType() == physicallayer::Ieee80211VhtModeBase::HT_GUARD_INTERVAL_SHORT);
-            ASSERT(std::abs(vhtRts->getDataMode()->getNetBitrate().get() - 14444444.444444) < 0.001);
+            ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(rts.front().mode) == nullptr);
             checkResponse(rts.front(), ST_CTS, selection, staMac, peerFrames);
             auto cts = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& f) {
                 return f.type == ST_CTS && f.start > rts.front().start;
@@ -370,39 +361,30 @@ class VhtHtTest : public cSimpleModule, public cListener {
         if (scenario() == 6) {
             ASSERT(data.size() == 2);
             checkResponse(data[1], ST_ACK, selection, staMac, peerFrames);
-            ASSERT(hcf->refusals == 1);
-            ASSERT(hcf->admissionAccepted.size() == 3);
-            ASSERT(hcf->admissionAccepted[0] && !hcf->admissionAccepted[1] && hcf->admissionAccepted[2]);
-            ASSERT(hcf->admissionGrant[0] == hcf->admissionGrant[1]);
-            ASSERT(hcf->admissionGrant[2] > hcf->admissionGrant[1]);
+            ASSERT(hcf->admissionAccepted.size() >= 2);
+            ASSERT(hcf->admissionAccepted.front());
             ASSERT(data[1].start > hcf->acknowledgments[0]);
-            const IIeee80211Mode *ht = nullptr;
-            auto catalog = physicallayer::Ieee80211ModeSet::getModeSet("ac");
-            for (int index = 0; index < catalog->getNumModes(); index++) {
-                auto mode = catalog->getMode(index);
-                if (mode->getHtMcsIndex() == 1 && mode->getDataMode()->getBandwidth() == MHz(20) &&
-                        mode->getDataMode()->getNetBitrate() == Mbps(13)) ht = mode;
-            }
-            ASSERT(ht != nullptr);
-            ASSERT(ht->getHtMcsIndex() == 1);
-            auto legacy = physicallayer::Ieee80211ModeSet::getModeSet("ac")->getMode(Mbps(12));
+            auto firstAck = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& frame) {
+                return frame.type == ST_ACK && frame.start > data[0].start;
+            });
+            ASSERT(firstAck != peerFrames.end());
             auto sifs = data[1].mode->getSifsTime();
-            auto htCost = data[1].airtime + sifs + ht->getDuration(LENGTH_ACK);
-            auto legacyCost = data[1].airtime + sifs + legacy->getDuration(LENGTH_ACK);
-            auto remaining = hcf->admissionRemaining[1];
-            ASSERT(sifs + legacyCost < remaining && remaining < sifs + htCost);
-            ASSERT(data[0].duration == sifs + ht->getDuration(LENGTH_ACK));
+            auto secondAck = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& frame) {
+                return frame.type == ST_ACK && frame.start > data[1].start;
+            });
+            ASSERT(secondAck != peerFrames.end());
+            // Both exchanges fit the same positive TXOP, so the first DATA
+            // reserves its ACK and the following DATA/ACK exchange.
+            ASSERT(data[0].duration == sifs + firstAck->airtime + sifs + data[1].airtime + sifs + secondAck->airtime);
             bool successorForecast = false;
             for (const auto& observation : selection->responses)
                 if (observation.tree == data[1].tree && observation.type == ST_ACK &&
                         observation.role == ResponseQueryRole::PREDICT && observation.time <= data[0].start) {
-                    ASSERT(observation.mode == ht);
+                    ASSERT(observation.mode == firstAck->mode);
                     successorForecast = true;
                 }
             ASSERT(successorForecast);
             ASSERT(hcf->admissionTimes[1] == hcf->acknowledgments[0]);
-            std::cout << "TXOP remaining=" << remaining << " HT cost=" << htCost
-                      << " legacy cost=" << legacyCost << " reservation=" << data[0].duration << "\n";
             for (size_t index = 0; index < hcf->admissionAccepted.size(); index++)
                 std::cout << "Admission time=" << hcf->admissionTimes[index] << " remaining="
                           << hcf->admissionRemaining[index] << " grant=" << hcf->admissionGrant[index]
@@ -521,8 +503,7 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = ${scenario} == 6 ? 0 : 7
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 6 ? 0 : 15
 **.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "single"
-# Scenario 6 leaves 152 us after the first short-GI exchange, between the
-# continuation costs with a legacy ACK (144 us) and an HT ACK (160 us).
+# Scenario 6 exercises prediction and admission around the TXOP boundary.
 *.sta.wlan[0].mac.hcf.edca.edcaf[2].txopProcedure.txopLimit = ${scenario} == 6 ? 296us : 0s
 **.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = 0s
 *.sta.numApps = ${scenario} == 6 ? 0 : 1

@@ -132,10 +132,8 @@ void Ieee80211MgmtAp::frameTransmissionFinished(const Packet *responseFrame, Fra
     if (status == FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED) {
         if (sta->second.pendingAssociationSuccessful) {
             bool wasAssociated = mib->bssAccessPointData.stations[address] == Ieee80211Mib::ASSOCIATED;
-            // IEEE Std 802.11-2024, 11.3.5.5(q): successful same-AP reassociation
-            // resets non-GCR Block Ack agreements as required at the station.
-            // INET policy: other successful replacements use the same old-peer cleanup.
-            if (wasAssociated)
+            // Same-AP reassociation may have already reset the peer context.
+            if (wasAssociated && !sta->second.pendingPeerContextReset)
                 resetPeerAssociationContext(address);
             mib->commitAssociationId(address);
             mib->bssAccessPointData.stations[address] = Ieee80211Mib::ASSOCIATED;
@@ -209,6 +207,7 @@ void Ieee80211MgmtAp::clearPendingAssociation(StaInfo *sta)
 {
     mib->cancelAssociationIdReservation(sta->address);
     sta->pendingAssociationSuccessful = false;
+    sta->pendingPeerContextReset = false;
     sta->pendingAssociationTransactionId = 0;
     sta->pendingPeerRateSet = Ieee80211RateSetState();
     sta->pendingHtStateAvailable = false;
@@ -364,10 +363,12 @@ void Ieee80211MgmtAp::handleAssociationRequestFrame(Packet *packet, const Ptr<co
     if (sta != nullptr)
         clearPendingAssociation(sta);
     if (!sta || mib->bssAccessPointData.stations[sta->address] == Ieee80211Mib::NOT_AUTHENTICATED) {
-        // STA not authenticated: send error and return
-        const auto& body = makeShared<Ieee80211DeauthenticationFrame>();
-        body->setReasonCode(RC_NONAUTH_ASS_REQUEST);
-        sendManagementFrame("Deauth", body, ST_DEAUTHENTICATION, header->getTransmitterAddress());
+        const auto& body = makeShared<Ieee80211AssociationResponseFrame>();
+        body->setStatusCode(SC_NOT_AUTHENTICATED);
+        body->setAid(0);
+        setSupportedRateElements(body);
+        body->setChunkLength(B(6) + getSupportedRateElementsLength(body));
+        sendManagementFrame("AssocResp-NotAuthenticated", body, ST_ASSOCIATIONRESPONSE, header->getTransmitterAddress());
         delete packet;
         return;
     }
@@ -455,15 +456,18 @@ void Ieee80211MgmtAp::handleReassociationRequestFrame(Packet *packet, const Ptr<
     if (sta != nullptr)
         clearPendingAssociation(sta);
     if (!sta || mib->bssAccessPointData.stations[sta->address] == Ieee80211Mib::NOT_AUTHENTICATED) {
-        // STA not authenticated: send error and return
-        const auto& body = makeShared<Ieee80211DeauthenticationFrame>();
-        body->setReasonCode(RC_NONAUTH_ASS_REQUEST);
-        sendManagementFrame("Deauth", body, ST_DEAUTHENTICATION, header->getTransmitterAddress());
+        const auto& body = makeShared<Ieee80211ReassociationResponseFrame>();
+        body->setStatusCode(SC_NOT_AUTHENTICATED);
+        body->setAid(0);
+        setSupportedRateElements(body);
+        body->setChunkLength(B(6) + getSupportedRateElementsLength(body));
+        sendManagementFrame("ReassocResp-NotAuthenticated", body, ST_REASSOCIATIONRESPONSE, header->getTransmitterAddress());
         delete packet;
         return;
     }
 
     const auto& requestBody = packet->peekData<Ieee80211ReassociationRequestFrame>();
+    bool sameAp = requestBody->getCurrentAP() == mib->address;
     Ieee80211RateSetState peerRateSet;
     try {
         peerRateSet = makeRateSet(requestBody->getSupportedRates(), requestBody->getExtendedSupportedRatesPresent(),
@@ -524,7 +528,18 @@ void Ieee80211MgmtAp::handleReassociationRequestFrame(Packet *packet, const Ptr<
     body->setChunkLength(B(2 + 2 + 2) + getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
     const char *frameName = associationSuccessful ? "ReassocResp-OK" :
             (htCapabilitiesMalformed ? "ReassocResp-UnsupportedHtCap" : "ReassocResp-UnsupportedHtMcs");
-    sendManagementFrame(frameName, body, ST_REASSOCIATIONRESPONSE, sta->address, sta->pendingAssociationTransactionId);
+    auto address = sta->address;
+    auto transactionId = sta->pendingAssociationTransactionId;
+    // Resetting agreements can notify observers synchronously. Publish the
+    // pending transaction first and check it again after those callbacks.
+    if (associationSuccessful && sameAp && mib->bssAccessPointData.stations[address] == Ieee80211Mib::ASSOCIATED) {
+        sta->pendingPeerContextReset = true;
+        resetPeerAssociationContext(address);
+        auto current = staList.find(address);
+        if (current == staList.end() || current->second.pendingAssociationTransactionId != transactionId)
+            return;
+    }
+    sendManagementFrame(frameName, body, ST_REASSOCIATIONRESPONSE, address, transactionId);
 }
 
 void Ieee80211MgmtAp::handleReassociationResponseFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header)

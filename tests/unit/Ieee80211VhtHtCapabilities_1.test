@@ -1,6 +1,6 @@
 %description:
 Verify production MIB assembly for inherited HT modes in the ac catalog.
-Operational width 20 MHz excludes HT40 and its short GI capability.
+VHT stations advertise both HT20 and HT40 with 20 MHz operation.
 Stream limits 1, 2, 3, 4, and 8 expose exact MCS sets through MCS 31.
 This fixture does not establish antenna propagation through the radio.
 
@@ -37,15 +37,15 @@ auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath("mib"));
 const auto *catalog = Ieee80211ModeSet::getModeSet("ac");
 mib->setPrimaryChannel(36);
 for (int streamLimit : {1, 2, 3, 4, 8}) {
-    mib->updateLocalHtCapabilities(catalog, {MHz(20)}, streamLimit);
+    mib->updateLocalHtCapabilities(catalog, {MHz(20), MHz(40)}, streamLimit);
     ASSERT(mib->isHtOperationSupported());
     const auto& capabilities = mib->localHtCapabilities;
     int supportedStreams = std::min(streamLimit, 4);
-    ASSERT(capabilities.supportedChannelWidths.size() == 1);
+    ASSERT(capabilities.supportedChannelWidths.size() == 2);
     ASSERT(capabilities.supportedChannelWidths.count(MHz(20)) == 1);
-    ASSERT(capabilities.supportedChannelWidths.count(MHz(40)) == 0);
+    ASSERT(capabilities.supportedChannelWidths.count(MHz(40)) == 1);
     ASSERT(capabilities.shortGi20);
-    ASSERT(!capabilities.shortGi40);
+    ASSERT(capabilities.shortGi40);
     ASSERT(capabilities.txMcsSetDefined);
     ASSERT(!capabilities.txRxMcsSetNotEqual);
     for (int mcs = 0; mcs < 77; mcs++) {

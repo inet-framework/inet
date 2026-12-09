@@ -20,7 +20,7 @@ The association-reset scenario is relevant to compliant-peer coverage. The curre
 
 ## Why the test requires four roles
 
-UDP traffic runs in both directions between `sta1` and `sta2` through the AP. The selected agreements belong to the link between `sta1` and the AP, for traffic identifier (TID) 6. Each endpoint acts as both an originator and a recipient. The test therefore requires four local agreement roles before reassociation.
+The initial UDP batches run in both directions between `sta1` and `sta2` through the AP. The selected agreements belong to the link between `sta1` and the AP, for traffic identifier (TID) 6. Each endpoint acts as both an originator and a recipient. The test therefore requires four local agreement roles before reassociation.
 
 ```mermaid
 flowchart LR
@@ -60,10 +60,10 @@ sequenceDiagram
     S-->>A: ACK
     A->>A: Commit replacement and reset old peer state
     G->>G: After 1 ms, require equal parameters and zero old roles
-    Note over S,A: New traffic starts at 1.3 s and 1.31 s
+    Note over S,A: New traffic starts at 1.3 s and 1.33 s
     S->>A: Fresh uplink ADDBA setup
     A->>S: Fresh downlink ADDBA setup
-    G->>G: Require four fresh roles at 1.38 s
+    G->>G: Require four fresh roles at 1.36 s
 ```
 
 The one-millisecond delay follows station reassociation confirmation. It permits the AP to receive the response ACK and commit replacement before the joint query. Inactivity expiration remains disabled, so it cannot explain removal of the agreements.
@@ -72,7 +72,7 @@ The one-millisecond delay follows station reassociation confirmation. It permits
 
 The first state assertion requires four old roles. The next frame assertion checks same-AP reassociation. After completion, the fixture requires equal peer rate sets and advertised HT capabilities. It then requires zero old roles before the new traffic batches start.
 
-The later batches must trigger fresh ADDBA Requests in both directions. Concurrent observations require new traffic at UDP on both destination stations. The batches continue until `1.4 s` to retain useful transfer context. At `1.38 s`, the fixture requires four fresh agreement roles. This final condition excludes a repair that clears state but prevents later setup.
+The later batches must trigger fresh ADDBA Requests in both directions. Both use a dedicated UDP port that identifies their deliveries. The uplink goes from `sta1` through the AP to an Ethernet sink. The downlink goes from `sta2` through the AP to `sta1`. The two bursts keep data queued through the agreement check at `1.36 s` and continue until `1.4 s`. The fixture requires four fresh agreement roles and UDP delivery from both bursts.
 
 The test agent, `BlockAckReassociationAgent`, supplies only the reassociation request, state queries, and observation times. Production management performs the association transitions. Production HCF and its agreement handlers perform setup and cleanup. The agent never calls the peer reset operation.
 

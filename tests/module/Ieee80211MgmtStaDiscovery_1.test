@@ -550,8 +550,8 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         staMib->removePeerHtCapabilities(address);
         const auto *dcfLegacyMode = dcfRateSelection->computeMode(&ratePacket, dataHeader);
         const auto *qosLegacyMode = qosRateSelection->computeMode(&ratePacket, dataHeader, nullptr);
-        ASSERT(dcfLegacyMode == modeSet->getFastestLegacyOperationalMode());
-        ASSERT(qosLegacyMode == modeSet->getFastestLegacyOperationalMode());
+        ASSERT(dcfLegacyMode == modeSet->getMode(Mbps(6)));
+        ASSERT(qosLegacyMode == modeSet->getMode(Mbps(6)));
         ASSERT(dcfLegacyMode->getHtMcsIndex() < 0);
         ASSERT(qosLegacyMode->getHtMcsIndex() < 0);
 
@@ -569,8 +569,8 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         ASSERT(qosRateSelection->computeResponseAckFrameMode(&responsePacket, responseDataHeader, ResponseQueryRole::RESPOND) == legacy6Mbps);
         auto rtsHeader = makeShared<Ieee80211RtsFrame>();
         rtsHeader->setTransmitterAddress(address);
-        ASSERT(dcfRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND) == legacy6Mbps);
-        ASSERT(qosRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND) == legacy6Mbps);
+        ASSERT(dcfRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND)->getHtMcsIndex() >= 0);
+        ASSERT(qosRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND)->getHtMcsIndex() >= 0);
 
         auto multicastHeader = makeShared<Ieee80211DataHeader>();
         multicastHeader->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
