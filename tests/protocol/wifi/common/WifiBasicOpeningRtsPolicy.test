@@ -1,0 +1,106 @@
+%description:
+After ADDBA, the default Basic Block Ack opening uses RTS/CTS below the ordinary
+RTS threshold. The experimental setting sends below-threshold DATA directly and
+still uses RTS/CTS at the ordinary threshold. Check both protection mechanisms
+at zero and positive TXOP limits. The Basic BAR and bitmap still acknowledge DATA.
+
+%extraargs: -r 0..5
+
+%file: BasicOpeningRtsPolicy.cc
+#include "BlockAckLifecycleTestSupport.h"
+
+namespace inet::protocoltest {
+
+static TxopProcedure *procedure()
+{
+    auto network = cSimulation::getActiveSimulation()->getSystemModule();
+    return check_and_cast<TxopProcedure *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
+}
+
+static ProtocolTest opening(const char *name, bool expectRts)
+{
+    auto grant = std::make_shared<simtime_t>();
+    auto sequence = std::make_shared<int>();
+    auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
+    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
+    auto test = ProtocolTest(name);
+    test.once(received().filterPacket("has(Ieee80211AddbaResponse)")
+        .describe("establish the Basic Block Ack agreement").within(1.03));
+    test.once(sent().filterEvent([](const MatchContext& c) {
+        auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
+        return type == ST_RTS || type == ST_DATA_WITH_QOS;
+    }).assertEvent([=](const MatchContext& c) {
+        *grant = procedure()->getStart();
+        auto header = c.event.packet->peekAtFront<Ieee80211MacHeader>();
+        if (*grant != c.event.time)
+            return false;
+        if (expectRts)
+            return header->getType() == ST_RTS;
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
+        if (!data || data->getAckPolicy() != BLOCK_ACK)
+            return false;
+        *sequence = data->getSequenceNumber().get();
+        return true;
+    }).describe(expectRts ? "open the TXOP with RTS" : "open the TXOP directly with DATA").within(0.01));
+    if (expectRts) {
+        test.once(received().filterPacket("has(Ieee80211CtsFrame)")
+            .describe("receive the opening CTS").within(0.001));
+        test.once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
+            auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            *sequence = header->getSequenceNumber().get();
+            return procedure()->getStart() == *grant && header->getAckPolicy() == BLOCK_ACK;
+        }).describe("send DATA with Basic Block Ack in the opening grant").within(0.002));
+    }
+    test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
+        auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        bool needsFreshGrant = !expectRts && procedure()->getLimit() == 0;
+        return bar->getStartingSequenceNumber().get() == *sequence &&
+            (!needsFreshGrant || (procedure()->getStart() == c.event.time && c.event.time > *grant));
+    }).describe("send the matching Basic BAR in a grant that can carry it").within(0.01));
+    test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
+        auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+        return ba->getStartingSequenceNumber().get() == *sequence && ba->getBlockAckBitmap(0).getBit(0);
+    }).describe("receive the bitmap acknowledgment of the opening DATA").within(0.001));
+    return test;
+}
+
+Define_ProtocolTest(wifi_basic_opening_rts_default) { return opening("wifi_basic_opening_rts_default", true); }
+Define_ProtocolTest(wifi_basic_opening_rts_threshold) { return opening("wifi_basic_opening_rts_threshold", true); }
+Define_ProtocolTest(wifi_basic_opening_rts_direct) { return opening("wifi_basic_opening_rts_direct", false); }
+
+} // namespace inet::protocoltest
+
+%inifile: test.ini
+[General]
+*.tester.testName = ${scenario="default","threshold","zeroSingle","zeroMultiple","positiveSingle","positiveMultiple"} == "default" ? "wifi_basic_opening_rts_default" : ${scenario} == "threshold" ? "wifi_basic_opening_rts_threshold" : "wifi_basic_opening_rts_direct"
+*.sta1.numApps = 2
+*.sta1.app[0].messageLength = 100B
+*.sta1.app[0].startTime = 1.02s
+*.sta1.app[0].stopTime = 1.0200005s
+*.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].destAddresses = "sta2"
+*.sta1.app[1].destPort = 5000
+*.sta1.app[1].messageLength = 700B
+*.sta1.app[1].startTime = 1.020001s
+*.sta1.app[1].stopTime = 1.020002s
+*.sta1.app[1].sendInterval = 10ms
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = (${scenario} == "positiveSingle" || ${scenario} == "positiveMultiple") ? 4ms : 0s
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.protectionMechanism = (${scenario} == "zeroMultiple" || ${scenario} == "positiveMultiple") ? "multiple" : "single"
+*.sta1.wlan[0].mac.hcf.rtsPolicy.requireRtsCtsForBasicBlockAckOpening = ${scenario} == "default"
+*.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == "threshold" ? 500B : 3000B
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 1ns
+**.hcf.originatorAckPolicy.blockAckReqThreshold = 1
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+sim-time-limit = 1.08s
+include ../../ini/_blockackLifecycle.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_basic_opening_rts_default: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_opening_rts_threshold: PASS
+%contains: stdout
+PROTOCOLTEST wifi_basic_opening_rts_direct: PASS
+%not-contains: stdout
+: FAIL

@@ -87,11 +87,15 @@ bool TxOpFs::isRtsCtsNeeded(OptionalFs *frameSequence, FrameSequenceContext *con
         return false; // The previous exchange reserved a direct DATA transmission.
     auto header = protectedFrame->peekAtFront<Ieee80211MacHeader>();
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-    if (qos->zeroLimitBasicProtection && context->usesZeroLimitBasicProtection(data))
-        return context->getNumSteps() == 0;
-    // IEEE Std 802.11-2012, 9.21.3 and Annex G: protect opening Basic DATA that solicits no immediate reply.
+    if (qos->zeroLimitBasicProtection && context->usesZeroLimitBasicProtection(data)) {
+        if (context->getNumSteps() != 0)
+            return false;
+        qos->zeroLimitBasicProtection = context->isRtsNeededForBasicBlockAckOpening(protectedFrame, header);
+        return qos->zeroLimitBasicProtection;
+    }
+    // IEEE Std 802.11-2012, 9.21.3 and Annex G: protect opening Basic DATA by default.
     if (context->getNumSteps() == 0 && qos->basicOpeningFits && data && data->getAckPolicy() == BLOCK_ACK)
-        return true;
+        return context->isRtsNeededForBasicBlockAckOpening(protectedFrame, header);
     // IEEE Std 802.11-2024, 10.23.2.9(a)(1) and (c)(1): a zero-limit fragment burst shares one protection exchange.
     if (context->getQoSContext()->txopProcedure->getLimit() == 0 &&
         context->isFragmentContinuation(protectedFrame, context->getNumSteps()))

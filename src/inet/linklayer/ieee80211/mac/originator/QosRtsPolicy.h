@@ -15,12 +15,13 @@
 namespace inet {
 namespace ieee80211 {
 
-class INET_API QosRtsPolicy : public ModeSetListener, public IRtsPolicy
+class INET_API QosRtsPolicy : public ModeSetListener, public IRtsPolicy, public IBasicBlockAckRtsPolicy
 {
   protected:
     IQosRateSelection *rateSelection = nullptr;
     int rtsThreshold = -1;
     simtime_t ctsTimeout = -1;
+    bool requireRtsCtsForBasicBlockAckOpening = true;
 
   protected:
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
@@ -28,6 +29,7 @@ class INET_API QosRtsPolicy : public ModeSetListener, public IRtsPolicy
 
   public:
     virtual bool isRtsNeeded(Packet *packet, const Ptr<const Ieee80211MacHeader>& protectedHeader) const override;
+    virtual bool isRtsNeededForBasicBlockAckOpening(Packet *packet, const Ptr<const Ieee80211MacHeader>& protectedHeader) const override;
     virtual simtime_t getCtsTimeout(Packet *packet, const Ptr<const Ieee80211RtsFrame>& rtsFrame) const override;
     virtual int getRtsThreshold() const override { return rtsThreshold; }
 };

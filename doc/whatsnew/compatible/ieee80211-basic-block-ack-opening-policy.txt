@@ -1,0 +1,3 @@
+Basic Block Ack opening protection can follow the RTS threshold in experiments
+
+The QoS RTS policy has a requireRtsCtsForBasicBlockAckOpening parameter. The default protects the Basic Block Ack openings that already require RTS/CTS. Setting it to false in a station applies its ordinary RTS size threshold, allowing an opening Basic Block Ack DATA frame to go out without an immediate response or a preceding RTS/CTS exchange. Set it for the transmitting station when comparing protection overhead in controlled scenarios.
