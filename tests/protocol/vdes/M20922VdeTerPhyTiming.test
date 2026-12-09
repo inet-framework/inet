@@ -1,0 +1,30 @@
+%description:
+Verify the Link ID 11 and 17 RF intervals, capacities and independent wire vectors.
+
+%includes:
+#include "VdeTerPhyTestSupport.h"
+
+%activity:
+EV << "VDE-TER PHY fixture compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+network = VdeTerPhyFixture
+ned-path = ../../fixture
+sim-time-limit = 0.4s
+cmdenv-event-banners = false
+*.probe.timing = true
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.sender[0].mobility.initialX = 0m
+*.sender[1].mobility.initialX = 200m
+*.receiver.mobility.initialX = 100m
+*.rawMobility.initFromDisplayString = false
+*.rawMobility.initialX = 50m
+*.rawMobility.initialY = 0m
+*.rawMobility.initialZ = 0m
+
+%contains: stdout
+VDE-TER PHY observations passed

@@ -1,0 +1,52 @@
+%description:
+Enumerate the two default slot maps and the controlled simplex map across UTC frames.
+
+%includes:
+#include "inet/linklayer/vdes/ter/VdeTerSlotMap.h"
+
+%global:
+using namespace inet;
+using namespace inet::units::values;
+using namespace inet::vdes::ter;
+
+%activity:
+// M.2092-2 Figs. 27 and 28, followed by the controlled simplex advertisement.
+const int channels[3][15] = {
+    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {12, 12, 12, 13, 14, 13, 14, 13, 14, 13, 14, 13, 14, 13, 14},
+    {0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2},
+};
+const int dataLcs[3][5] = {{2, 4, 6, 8, 10}, {15, 17, 19, 21, 23}, {3, 5, 7, 9, 11}};
+const VdeTerMap maps[] = {VdeTerMap::DEFAULT_LOWER, VdeTerMap::DEFAULT_UPPER, VdeTerMap::CONTROLLED_SIMPLEX};
+for (int frame = -1; frame <= 26; frame++) {
+    const auto cyclic = (frame + 25) % 25;
+    for (int k = 0; k < 15; k++)
+        for (int lane = 0; lane < 6; lane++) {
+            const auto absolute = 90 * frame + 6 * k + lane;
+            ASSERT(VdeTerSlot::toAbsoluteSlot(frame, lane, k) == absolute);
+            for (int map = 0; map < 3; map++) {
+                const auto opportunity = getVdeTerOpportunity(maps[map], absolute);
+                ASSERT(opportunity.slot.frame == frame && opportunity.slot.cyclicFrame == cyclic);
+                ASSERT(opportunity.slot.tdmaChannel == lane && opportunity.slot.frameSlot == k);
+                const auto bulletin = lane == 0 && k <= 2;
+                ASSERT(opportunity.leg == (map == 1 ? VdeTerLeg::UPPER : VdeTerLeg::LOWER));
+                ASSERT(opportunity.bandwidth == Hz(bulletin ? 25000 : 100000));
+                ASSERT(opportunity.frequency == Hz(map == 1 ? (bulletin ? 161800000 : 161837500) :
+                    (bulletin ? 157200000 : 157237500)));
+                if (lane != 0) {
+                    ASSERT(opportunity.logicalChannel == dataLcs[map][lane - 1] + (k == 14));
+                    ASSERT(opportunity.function == (k == 14 ? VdeTerSlotFunction::DSCH : VdeTerSlotFunction::DC));
+                }
+                else {
+                    ASSERT(opportunity.logicalChannel == channels[map][k]);
+                    const auto asc = (map == 1 && channels[map][k] == 14) || (map == 2 && channels[map][k] == 2);
+                    ASSERT(opportunity.function == (bulletin ? VdeTerSlotFunction::BBSC :
+                        asc ? VdeTerSlotFunction::ASC : VdeTerSlotFunction::RAC));
+                }
+            }
+        }
+}
+EV << "VDE-TER logical channels passed\n";
+
+%contains: stdout
+VDE-TER logical channels passed

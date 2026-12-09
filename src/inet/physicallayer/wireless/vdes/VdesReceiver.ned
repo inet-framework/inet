@@ -12,5 +12,5 @@ module VdesReceiver extends SnirReceiverBase like IReceiver
         snirThresholdMode = "mean";
         snirThreshold = default(6dB);
         *.ignoreInterference = default(this.ignoreInterference);
-        @class(GenericReceiver);
+        @class(VdesReceiver);
 }
