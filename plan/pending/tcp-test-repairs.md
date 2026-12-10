@@ -313,7 +313,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     commits of S2 are `e6ede8db65` (step 0), `89d11c81ee` (PSH), `7cba075ee0` (initial RTO and
     ECN), `347c9394e4` (the repair of F-g5-1), `c119f329a8` (the other values), `5e67676e0c` (the
     repairs of the re-review) and the plan commits up to `9ad46731b0`.
-- [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
+- [x] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
   - Started on 2026-12-10. The groups `wrong-2` to `wrong-16` (without `wrong-6`, which S8 owns)
     form four clusters: A, the ACK and the PSH (`wrong-2`, `wrong-7`, `wrong-8`; 6 module tests);
@@ -391,6 +391,15 @@ The second session (from 2026-12-09) works on another machine, with other places
     FAIL); at the head exactly the 18 module tests and 3 protocol tests of the findings fail.
   - Cost of S3: about 2.5 M Opus tokens for the repairs (four cluster agents with their
     follow-ups) and about 1.4 M for the three rounds of the re-review.
+  - Done on 2026-12-10. The passing part landed through #1640 on 2026-12-10, after the push gates
+    (`runs/s3-landing`, `runs/s3-gates`, `runs/s3-statistical`: module 856 PASS, the TCP protocol
+    tests equal to the baseline, both builds, 902 fingerprint runs PASS, 763 statistical tests
+    PASS and 36 that the local environment could not compare) and a green CI; jobs that could
+    not install the packages of the runner were run again, and in the merge queue the job "Test
+    map" failed at that step after all tests had passed. On master the commits of S3 are
+    `cb2c3ec7ab` (the STATUS lines), `0ec0e4c687` to `924ad5694c` (the 10 passing repairs) and
+    the plan commits up to `9ea52cf0a7`. The 15 commits of failing tests stay on the branch, one
+    for each model finding of S9, and land with their repairs.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
   log line. With the dump values of S1, some lines need no other change.
 - [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
