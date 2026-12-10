@@ -1,8 +1,16 @@
 %description:
 TcpCubic reacts to an ECN-Echo with its own decrease (RFC 9438 section 4.6,
-as Linux tcp_enter_cwr()): the tester CE-marks segment a12, and at the ACK
-with ECE, cwnd is 10 segments; CUBIC sets ssthresh and cwnd to beta * cwnd,
-7 segments (7168 bytes), where the halving of RFC 3168 gives 5.
+as Linux tcp_enter_cwr()). The client writes 32 segments at t=1 and sends
+them in slow start, the server acknowledges each segment, and the tester
+CE-marks segment a12. The ACK with ECE, B011, arrives when ten segments are in
+flight, and acknowledges one of them. CUBIC sets ssthresh to
+beta * flight_size, beta = 0.7: 7 segments (7168 bytes) from the flight of ten
+before the ACK, as Linux computes it from cwnd, or 6451 bytes from the flight
+of nine after it. It sets cwnd to ssthresh at once, or lowers it over the round
+trip with a rate reduction (RFC 9937), so cwnd lies from ssthresh up to the
+flight of 9216 bytes after B011. The halving of RFC 3168 gives an ssthresh of
+5120 or 4608. A STATUS request at t=1.018, after the six ACKs with ECE of this
+flight and before the next ACKs, reads cwnd and ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,24 +23,93 @@ cmdenv-express-mode=false
 *.testing=true
 
 *.tcptester.cmdenv-log-level=DEBUG
-*.cli_tcp.**.cmdenv-log-level=DETAIL
+# the STATUS reply of the client
+*.cli_app.cmdenv-log-level=INFO
 **.cmdenv-log-level=OFF
 
 *.*_tcp.tcpAlgorithmClass = "TcpCubic"
 *.*_tcp.tcpEcnMode = "rfc3168"
+# an ACK for each segment: RFC 9293 SHLD-19 asks for one at least for each second full-sized segment
+*.srv_tcp.delayedAckFrameCount = 1
 
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=32768B # 32 1024-byte segments
+*.cli_app.statusRequestScript="1.018"
 
 *.tcptester.script="a12 ce"  # CE-mark a segment
 
 include ../../lib/defaults.ini
 
+%#--------------------------------------------------------------------------------------------------------------
+%file: status.pl
+# The STATUS reply of the client: ssthresh, and whether cwnd lies from ssthresh up to the flight of 9216 bytes
+# after B011
+open FILE, '<test.out';
+while ($sor = <FILE>)
+{
+    if ($sor =~ /^STATUS: cwnd=(\d+) ssthresh=(\d+)$/)
+    {
+        print "cwnd=$1 ssthresh=$2\n";
+        printf "ssthresh %d, cwnd from ssthresh to 9216: %s\n", $2, $1 >= $2 && $1 <= 9216 ? "yes" : "no";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./status.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# Slow start from one segment (the initial window of the scenario). The server acknowledges each segment at once, which
+%# SHLD-19 allows ("at least every second full-sized segment", rfc9293.txt:2328-2331), so each ACK acknowledges one
+%# segment, and each source grows cwnd by one segment at it: RFC 5681 by min(N, SMSS) (rfc5681.txt:292-300), HyStart++,
+%# which RFC 9438 recommends, by min(N, L*SMSS) (rfc9406.txt:195, 262), and Linux by the acknowledged segments
+%# (tcp_slow_start(), tcp_cong.c:456-458). B005 to B008 acknowledge A006 to A009 at t=1.011, and cwnd grows to eight
+%# segments, A010 to A017. B009 and B010 acknowledge A010 and A011 without ECE, cwnd becomes ten, and A018 to A021 go.
+%# B011 acknowledges A012, which the tester CE-marked, with ECE (rfc3168.txt:1044-1046); ten segments, 9217 to 19457,
+%# are in flight. The server sets ECE on each ACK until it sees CWR (rfc3168.txt:1060-1062, 1071-1073). The first new
+%# data segment after the reduction, A022, carries CWR (rfc3168.txt:1002-1006). The block ends at A022: the number of
+%# segments after it depends on the reading of flight_size.
 %contains: stdout
-Loss at cwnd=10 segments, in flight=10 segments
-cwnd = cwnd / 2: received ECN-Echo ACK... new cwnd = 7168
-ssthresh = cwnd: received ECN-Echo ACK... new ssthresh = 7168
-
+[1.013 A010] A.1000 > B.2000: A 7169:8193(1024) ack 501 win 16384 ECT(0)
+[1.013 A011] A.1000 > B.2000: A 8193:9217(1024) ack 501 win 16384 ECT(0)
+[1.013 A012] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384 CE # marking CE
+[1.013 A013] A.1000 > B.2000: A 10241:11265(1024) ack 501 win 16384 ECT(0)
+[1.013 A014] A.1000 > B.2000: A 11265:12289(1024) ack 501 win 16384 ECT(0)
+[1.013 A015] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 16384 ECT(0)
+[1.013 A016] A.1000 > B.2000: A 13313:14337(1024) ack 501 win 16384 ECT(0)
+[1.013 A017] A.1000 > B.2000: A 14337:15361(1024) ack 501 win 16384 ECT(0)
+[1.015 B009] A.1000 < B.2000: A 501:501(0) ack 8193 win 16384
+[1.015 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.015 B011] A.1000 < B.2000: A E 501:501(0) ack 10241 win 16384
+[1.015 B012] A.1000 < B.2000: A E 501:501(0) ack 11265 win 16384
+[1.015 B013] A.1000 < B.2000: A E 501:501(0) ack 12289 win 16384
+[1.015 B014] A.1000 < B.2000: A E 501:501(0) ack 13313 win 16384
+[1.015 B015] A.1000 < B.2000: A E 501:501(0) ack 14337 win 16384
+[1.015 B016] A.1000 < B.2000: A E 501:501(0) ack 15361 win 16384
+[1.017 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384 ECT(0)
+[1.017 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384 ECT(0)
+[1.017 A020] A.1000 > B.2000: A 17409:18433(1024) ack 501 win 16384 ECT(0)
+[1.017 A021] A.1000 > B.2000: A 18433:19457(1024) ack 501 win 16384 ECT(0)
+[1.017 A022] A.1000 > B.2000: A W 19457:20481(1024) ack 501 win 16384 ECT(0)
+%#--------------------------------------------------------------------------------------------------------------
+%# RFC 9438 Figure 5: "ssthresh = flight_size * beta_cubic", beta_cubic = 0.7, and "cwnd = max(ssthresh, 1)" for a
+%# reduction on ECE, which CUBIC makes "immediately" (rfc9438.txt:635-637, 642, 678-685); flight_size is the outstanding
+%# data as RFC 5681 defines it (rfc9438.txt:646-647): 10240 bytes before B011 or 9216 after it, so 7168 or 6451.2 bytes,
+%# which a sender rounds to 6451 or 6452. Linux computes ssthresh from cwnd, 10 segments, in whole segments:
+%# 10 * 717 / 1024 = 7 (tcp_cubic.c:352, at tcp_enter_cwr(), tcp_input.c:3030-3039, 3066-3067), and its CWR state grows
+%# no cwnd (tcp_input.c:3868-3874). A sender that sets cwnd to ssthresh at once keeps it there at B012 to B016, as RFC
+%# 3168 forbids growth on an ACK with ECE (rfc3168.txt:970-972). A sender may also lower cwnd to ssthresh over the round
+%# trip, with the rate reduction that RFC 9937 describes for an ECN response (rfc9937.txt:354-360): RecoverFS is the
+%# 10240 bytes in flight before B011 (rfc9937.txt:441-448), and at each ACK, while inflight > ssthresh,
+%# cwnd = inflight + DIV_ROUND_UP(prr_delivered * ssthresh, RecoverFS) - prr_out (rfc9937.txt:509-534). Counted in
+%# bytes, it sends three segments over the six ACKs B011 to B016. With ssthresh 6451, at B016 inflight is 7168,
+%# prr_delivered 6144 and prr_out 3072, so cwnd = 7168 + 3871 - 3072 = 7967; with 6452, 7968. With 7168, inflight at
+%# B016 is 6144, not above ssthresh, so cwnd = inflight + MIN(ssthresh - inflight, ...) = 7168. Linux counts packets,
+%# with the prior cwnd of 10 in place of RecoverFS (tcp_input.c:2985-3011): for the six segments that B011 to B016
+%# deliver, it sends ceil(7 * 6 / 10) = 5, so cwnd is the 9 segments in flight, 9216. Each allowed response thus gives
+%# ssthresh 7168, 6451 or 6452, and cwnd from ssthresh up to the flight of 9216 bytes after B011. The halving of RFC
+%# 3168 and RFC 5681 equation (4) would give an ssthresh of 5120 or 4608 (rfc3168.txt:967-970; rfc5681.txt:483-484); a
+%# sender that made no cut keeps the initial ssthresh, and one that cut ssthresh but not cwnd keeps cwnd at 10240 or
+%# above.
+%contains-regex: postrun-command(1).out
+^ssthresh (?:7168|645[12]), cwnd from ssthresh to 9216: yes$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

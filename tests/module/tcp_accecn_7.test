@@ -1,7 +1,18 @@
 %description:
-Tests DCTCP with the AccECN feedback. The ACE field of B003 counts one CE mark,
-and DCTCP counts the bytes of the marked segment (RFC 8257 section 3.3 with an
-accurate count).
+Tests DCTCP with the AccECN feedback: the ACE field counts the CE marks, and
+DCTCP counts the bytes of the marked segments in its alpha (RFC 8257 section 3.3
+with an accurate count). The tester CE-marks A017 and A021. The server
+acknowledges A016 and A017 with one ACK, B009; RFC 8257 also allows two ACKs
+there, B009 for A016 and B010 for A017, and the test accepts both forms. The
+tester deletes B009, so the first ACK with the CE feedback of A017 that reaches
+the client, B010, covers unmarked bytes too: A016 to A018 in the one-ACK form,
+A016 and A017 in the two-ACK form. Its ACE field counts one mark. With the gain
+g = 1, alpha becomes the fraction of marked bytes of that window of data, 1024
+of 5120, 0.2. B012 brings the CE feedback of A021 in the next window, and DCTCP
+cuts cwnd by the factor 1 - alpha/2 = 0.9. STATUS requests just before and just
+after B012 read cwnd, and the test computes alpha from the cut. A sender that
+counted all acknowledged bytes of B010 as marked would find 0.6 in the one-ACK
+form and 0.4 in the two-ACK form.
 DCTCP sets ECT on its SYN and SYN-ACK (RFC 8257 section 3.6), so the SYN-ACK
 feeds back the ECT(0) SYN with ACE 0b100, and the ACK of the SYN-ACK feeds
 back the ECT(0) SYN-ACK in the same way (RFC 9768 Tables 2 and 3).
@@ -17,23 +28,43 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 3000"
+*.cli_app.sendScript="1.0 11264; 1.3 6144; 1.35 1024; 1.351 1024; 1.352 1024"
+*.cli_app.statusRequestScript="1.3545,1.3555"
 *.*_tcp.accEcnOptionEnabled = false # the ACE field alone (tcp_accecn_option_* test the option)
 *.*_tcp.tcpEcnMode = "accecn"
 *.*_tcp.tcpAlgorithmClass = "DcTcp"
-*.tcptester.script="a4 ce"
+# g = 1: alpha is the fraction of marked bytes of the last window of data alone, whatever its start value
+# (rfc8257.txt:345-356, "a real number between 0 and 1")
+*.cli_tcp.conn-*.algorithm.g = 1
+*.tcptester.script="a17 ce; a21 ce; b9 delete"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: postrun.pl
 open FILE, '<test.out';
+my @cwnd;
+my @ssthresh;
 while($sor = <FILE>)
 {
     if ($sor =~ /^\[testing\]: (.*)$/)
     {
         print "$1\n";
     }
+    elsif ($sor =~ /^\[\]: STATUS: cwnd=(\d+) ssthresh=(\d+)$/)
+    {
+        push @cwnd, $1;
+        push @ssthresh, $2;
+    }
+}
+# the cut at the CE feedback between the two STATUS requests: cwnd = cwnd * (1 - alpha / 2), so
+# alpha = 2 * (1 - cwnd after / cwnd before); with a rate reduction, ssthresh takes the place of the cwnd after
+if (@cwnd == 2)
+{
+    printf "cwnd %d, then cwnd %d and ssthresh %d\n", $cwnd[0], $cwnd[1], $ssthresh[1];
+    printf "alpha from the cut of cwnd: %.3f\n", 2 * (1 - $cwnd[1] / $cwnd[0]);
+    printf "alpha from ssthresh: %.3f, cwnd at most ssthresh: %s\n", 2 * (1 - $ssthresh[1] / $cwnd[0]),
+        $cwnd[1] <= $ssthresh[1] ? "yes" : "no";
 }
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
@@ -43,17 +74,75 @@ while($sor = <FILE>)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S N 500:500(0) ack 1 win 16384 ECT(0)   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A N 1:1(0) ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A N 1:1(0) ack 501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A E N 1:1025(1024) ack 501 win 16384 ECT(0) 
-[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1025 win 16384 
-[1.205 A004] A.1000 > B.2000: A E N 1025:2049(1024) ack 501 win 16384 CE # marking CE
-[1.207 B003] A.1000 < B.2000: A W N 501:501(0) ack 2049 win 16384 
-[1.209 A005] A.1000 > B.2000: A P E N 2049:3001(952) ack 501 win 16384 ECT(0) 
-[1.211 B004] A.1000 < B.2000: A W N 501:501(0) ack 3001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-DCTCP: 1024 bytes newly marked (AccECN ACE field), 1024 bytes marked in this window
+%# The write of 11 segments at t=1 grows cwnd in slow start from one segment by one segment at each of its six ACKs
+%# (rfc5681.txt:292-300), to seven; the last of them, B007, acknowledges all data at t=1.219. The connection then sends
+%# nothing for 80 ms, less than the RTO of at least 1 s (rfc6298.txt:157-158), so cwnd stays (rfc5681.txt:585-587), and
+%# the write of six segments at t=1.3 goes at once: A014 to A019. The server acknowledges each second full-sized segment
+%# (SHLD-19, rfc9293.txt:2328-2331): B008. A CE packet after a packet without CE makes it acknowledge at once (RFC 8257
+%# section 3.2 rule 1, rfc8257.txt:297-298; RFC 9768, rfc9768.txt:1553-1555), and A017 is the second segment of its
+%# pair anyway, so B009 covers A016 and A017. A packet without CE after a CE packet makes it acknowledge at once too
+%# (rule 2, rfc8257.txt:300-301): B010 covers A018 alone, and A019 waits. The ACE field counts the CE packets from 5
+%# (rfc9768.txt:1147-1149, 1331-1334): 0b101 (E N) on B008, 0b110 (W N) on B009 to B011, 0b111 (E W N) on B012 and B013.
+%# New data carries ECT(0) (rfc3168.txt:961-964), and the last segment of each write P (rfc9293.txt:2488-2490). The
+%# writes at t=1.35, 1.351 and 1.352 send A020, A021 and A022, one millisecond apart, so that their ACKs arrive one at a
+%# time: B011 covers A019 and A020, B012 covers A021 alone (rule 1), and B013 covers A022 (rule 2).
+%contains: postrun-command(1).out
+[1.301 A014] A.1000 > B.2000: A E N 11265:12289(1024) ack 501 win 16384 ECT(0)
+[1.301 A015] A.1000 > B.2000: A E N 12289:13313(1024) ack 501 win 16384 ECT(0)
+[1.301 A016] A.1000 > B.2000: A E N 13313:14337(1024) ack 501 win 16384 ECT(0)
+[1.301 A017] A.1000 > B.2000: A E N 14337:15361(1024) ack 501 win 16384 CE # marking CE
+[1.301 A018] A.1000 > B.2000: A E N 15361:16385(1024) ack 501 win 16384 ECT(0)
+[1.301 A019] A.1000 > B.2000: A P E N 16385:17409(1024) ack 501 win 16384 ECT(0)
+[1.303 B008] A.1000 < B.2000: A E N 501:501(0) ack 13313 win 16384
+%#--------------------------------------------------------------------------------------------------------------
+%# The ACK of A016 and A017 has two allowed forms. "an implementation MAY choose to send two ACKs: one for previously
+%# unacknowledged packets and another acknowledging the most recently received packet" (rfc8257.txt:305-310), and Linux
+%# does so: at the change of its CE state it first sends the delayed ACK up to the rcv_nxt before the segment
+%# (tcp_dctcp.c:98, 200). This receiver sends one ACK, B009. In the two-ACK form, the optional line, the ACK of A016
+%# alone, comes first, and each later ACK of the server has a number one higher. Its ACE field may count A017 or not:
+%# Linux counts the CE packet (tcp_input.c:6601) before its CE event (tcp_input.c:6605, 1055), so 0b110 (W N); the state
+%# before A017 is 0b101 (E N). The tester deletes B009 (`b9 delete`) in both forms, and its dump line ends in
+%# `# deleting` (tests/module/lib/TCPTester.cc:306-310): the ACK of A016 and A017 in the one-ACK form, the ACK of A016
+%# in the two-ACK form. The writes after t=1.35 keep the ACK with the CE feedback of A021 alone in both forms: when A021
+%# arrives, B011 has acknowledged each segment before it, so no ACK waits.
+%contains-regex: postrun-command(1).out
+\[1\.303 B008\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 13313 win 16384
+(?P<two>\[1\.303 B009\] A\.1000 < B\.2000: A [EW] N 501:501\(0\) ack 14337 win 16384 # deleting
+)?\[1\.303 B(?(two)010|009)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 15361 win 16384(?(two)| # deleting)
+\[1\.303 B(?(two)011|010)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 16385 win 16384
+\[1\.351 A020\] A\.1000 > B\.2000: A P E N 17409:18433\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.352 A021\] A\.1000 > B\.2000: A P E N 18433:19457\(1024\) ack 501 win 16384 CE # marking CE
+\[1\.353 B(?(two)012|011)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 18433 win 16384
+\[1\.353 A022\] A\.1000 > B\.2000: A P E N 19457:20481\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.354 B(?(two)013|012)\] A\.1000 < B\.2000: A E W N 501:501\(0\) ack 19457 win 16384
+\[1\.355 B(?(two)014|013)\] A\.1000 < B\.2000: A E W N 501:501\(0\) ack 20481 win 16384\n
+%#--------------------------------------------------------------------------------------------------------------
+%# The sender processes each ACK as RFC 8257 section 3.3 says (rfc8257.txt:384-427). B008 acknowledges 13313, above
+%# WindowEnd, the SND.NXT at the end of the window before, 11265: a window without a mark ends, alpha becomes 0 (g = 1,
+%# rfc8257.txt:410-414), and WindowEnd becomes SND.NXT, 17409 (rfc8257.txt:418). B009 does not reach the client. B010
+%# acknowledges 3072 bytes, A016 to A018, and counts one new CE mark (ACE 0b110 after 0b101, rfc9768.txt:1336-1346);
+%# three segments can not hide a wrap of the ACE field: dSafer.cep = 3 - ((3 - 1) % 8) = 1 (rfc9768.txt:2949-2952).
+%# Without the AccECN option, the sender estimates the marked bytes as the marks times the segment size, 1024
+%# (rfc9768.txt:3073-3089). Its cut uses alpha 0 and leaves cwnd as it is. B011 acknowledges 18433, above 17409: the
+%# window of B010 and B011 has 1024 of 5120 bytes marked, so alpha = 0.2, and WindowEnd becomes 20481. The two-ACK form
+%# gives the same window, from 13313 to 18433, and the same mark; there B010 acknowledges 2048 bytes, A016 and A017. B012
+%# brings a new CE mark at 19457, inside this window. A021 left after the reaction to A017, so this mark comes from a
+%# new window of data, and DCTCP reacts again (rfc8257.txt:429-430; rfc3168.txt:974-978): cwnd = cwnd * (1 - 0.2 / 2)
+%# (rfc8257.txt:424-427). The STATUS requests at t=1.3545 and t=1.3555 enclose B012 alone, in both forms (B011 arrives
+%# at t=1.354, B012 at t=1.355, B013 at t=1.356), and an ACK with CE feedback grows no cwnd
+%# (rfc3168.txt:970-972, which RFC 9768 maps to an increment of s.cep, rfc9768.txt:2272-2276), so alpha is
+%# 2 * (1 - cwnd after / cwnd before); the rounding of cwnd to whole bytes changes it by less than 0.001. Linux sets the
+%# same value as ssthresh (tcp_dctcp.c:118-124) and lowers cwnd to it over one round trip (tcp_input.c:2985-3011), a
+%# rate reduction that RFC 9937 describes for an ECN response (rfc9937.txt:354-360); then ssthresh gives alpha, and cwnd
+%# is at most ssthresh (rfc9937.txt:518-534), as one segment is in flight. A sender that counted all acknowledged bytes
+%# of B010 as marked finds 3072 / 5120 = 0.600 in the one-ACK form and 2048 / 5120 = 0.400 in the two-ACK form. A
+%# sender with the default gain of 1/16 finds 0.013 from a start value of 0, and more than 0.5 from the start value of 1
+%# (rfc8257.txt:345-347).
+%contains-regex: postrun-command(1).out
+alpha from the cut of cwnd: 0\.200\n|alpha from ssthresh: 0\.200, cwnd at most ssthresh: yes\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

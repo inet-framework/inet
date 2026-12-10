@@ -1,10 +1,26 @@
 %description:
-Tests that the gain g of DcTcp sets the weight of the last window of data
-in alpha (RFC 8257 section 3.3.6). The scenario is the one of
-tcp_dctcp_recovery_count_1, where the window has 1024 of 21580 bytes
-marked and alpha becomes 0.00296571 with the default gain of 1/16. With
-g = 1, alpha is the fraction of marked bytes of the last window,
-1024 / 21580.
+Tests that the gain g of DcTcp sets the weight of the last window of data in
+alpha (RFC 8257 section 3.3, step 6): alpha = alpha * (1 - g) + g * M, here
+with g = 0.3. After the first write, twenty writes of two segments end twenty
+windows of data without a mark, so that 27 windows without a mark end before
+the first window with a mark, and alpha keeps less than 0.0001 of its start
+value. The tester then CE-marks one segment in each of three windows of data:
+A057, A066 and A070. The window that ends at B032 has 1024 of 5120 bytes
+marked, so alpha becomes 0.3 * 0.2 = 0.06. Two writes of two segments then end
+two windows without a mark, at B033 and B034. The update runs at each window
+end, also with M = 0, so alpha becomes 0.7 * 0.06 = 0.042, then 0.0294. The
+window that ends at B037 has 1024 of 5120 bytes marked, so alpha becomes
+0.7 * 0.0294 + 0.3 * 0.2 = 0.0806. B038 brings the CE feedback of A070 in the
+next window, and DCTCP cuts cwnd by the factor 1 - alpha/2. STATUS requests
+just before and just after B038 read cwnd, and the test computes alpha from the
+cut: 0.080 or 0.081, as cwnd is a whole number of bytes. A sender that skips
+the update in the windows without a mark would find
+0.102 from a start value of 0; without the average, alpha would be the fraction
+of the last window, 0.2; with the two weights swapped, 0.144; with the default
+gain of 1/16, 0.023 from a start value of 0 and 0.158 from 1; with g = 1/2,
+0.1125. B030 and B035, the ACKs of A057 and A066, each cover the segment before
+the marked one too; RFC 8257 also allows two ACKs there, and the test accepts
+both forms.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,23 +33,162 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 40000"
+# twenty writes of two segments, 5 ms apart, from t=1.63 to t=1.725: twenty windows of data without a mark; the writes
+# of two segments at t=1.855 and t=1.86 end two more windows without a mark, between the two marked windows
+*.cli_app.sendScript="1.0 11252; 1.630 2048; 1.635 2048; 1.640 2048; 1.645 2048; 1.650 2048; 1.655 2048; 1.660 2048; 1.665 2048; 1.670 2048; 1.675 2048; 1.680 2048; 1.685 2048; 1.690 2048; 1.695 2048; 1.700 2048; 1.705 2048; 1.710 2048; 1.715 2048; 1.720 2048; 1.725 2048; 1.8 6144; 1.85 1024; 1.855 2048; 1.86 2048; 1.861 2048; 1.862 1024; 1.863 1024; 1.9 1024; 1.901 1024; 1.902 1024"
+*.cli_app.statusRequestScript="1.9045,1.9055"
 *.*_tcp.tcpEcnMode = "accecn"
 *.*_tcp.tcpAlgorithmClass = "DcTcp"
-*.*_tcp.conn-*.algorithm.g = 1
-*.*_tcp.sackSupport = true
-*.tcptester.script="a28 delete; a30 ce"
+# "g is the estimation gain, a real number between 0 and 1. The selection of g is left to the implementation"
+# (rfc8257.txt:354-356). With g = 0.3, the weights of the last window and of alpha before it differ (with g = 1/2, a
+# swap of the two weights gives the same alpha), and the start value of alpha fades in the windows before the marks.
+*.*_tcp.conn-*.algorithm.g = 0.3
+*.tcptester.script="a57 ce; a66 ce; a70 ce"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%# The window starts at the ACK of 18421, where the window before it ends and WindowEnd becomes SND.NXT, 25589
-%# (RFC 8257 section 3.3 steps 4, 7 and 8, rfc8257.txt:403-422). The ACK of 25589 does not end it, so it ends at the
-%# ACK of the retransmission, 40001: 40001 - 18421 = 21580 bytes (rfc8257.txt:384-388). Limited Transmit sends the
-%# last 76 bytes at the first duplicate ACK, before the fast retransmission (RFC 5681 section 3.2 step 1,
-%# rfc5681.txt:473-478), so this ACK covers them too. With g = 1, alpha = M = 1024 / 21580 (rfc8257.txt:410-414).
-%contains: stdout
-[]: DCTCP: end of a window of data: 1024 of 21580 bytes marked, alpha=0.0474513
+%file: postrun.pl
+open FILE, '<test.out';
+my @cwnd;
+my @ssthresh;
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+    elsif ($sor =~ /^\[\]: STATUS: cwnd=(\d+) ssthresh=(\d+)$/)
+    {
+        push @cwnd, $1;
+        push @ssthresh, $2;
+    }
+}
+# the cut at the CE feedback between the two STATUS requests: cwnd = cwnd * (1 - alpha / 2), so
+# alpha = 2 * (1 - cwnd after / cwnd before); with a rate reduction, ssthresh takes the place of the cwnd after
+if (@cwnd == 2)
+{
+    printf "cwnd %d, then cwnd %d and ssthresh %d\n", $cwnd[0], $cwnd[1], $ssthresh[1];
+    printf "alpha from the cut of cwnd: %.3f\n", 2 * (1 - $cwnd[1] / $cwnd[0]);
+    printf "alpha from ssthresh: %.3f, cwnd at most ssthresh: %s\n", 2 * (1 - $ssthresh[1] / $cwnd[0]),
+        $cwnd[1] <= $ssthresh[1] ? "yes" : "no";
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The write of 11252 bytes at t=1 grows cwnd in slow start (rfc5681.txt:292-300); A003 carries 1012 bytes beside the
+%# AccECN option of the client, the other segments 1024. The last ACK, B008, acknowledges all data at t=1.623. The
+%# server acknowledges each second full-sized segment (SHLD-19, rfc9293.txt:2328-2331), so each of the twenty writes of
+%# 2048 bytes from t=1.63 to t=1.725, A014 to A053, gets its ACK at once, B009 to B028, 4 ms after it and before the
+%# next write. The connection then sends nothing for 71 ms, less than the RTO of at least 1 s (rfc6298.txt:157-158), so
+%# cwnd stays (rfc5681.txt:585-587), and the six segments of the write at t=1.8 go at once: A054 to A059. A CE packet
+%# after a packet without CE makes the server acknowledge at once (RFC 8257 section 3.2 rule 1, rfc8257.txt:297-298;
+%# RFC 9768, rfc9768.txt:1553-1555), and a packet without CE after a CE packet too (rule 2, rfc8257.txt:300-301). A057
+%# and A066 are each the second of their pair, so B030 and B035 each cover an unmarked segment and the marked one; A070
+%# arrives when B037 has acknowledged each segment before it, so B038 covers it alone. Each of B031, B036 and B039
+%# covers the next segment alone. The writes of two segments at t=1.855 and t=1.86, A061 to A064, get their ACKs at
+%# once as the twenty writes do: B033 and B034. A068 waits 37 ms for A069 under the delayed ACK (SHLD-18, MUST-40,
+%# rfc9293.txt:2326-2328), so B037 covers both, as B032 covers A059 and A060. The writes after t=1.8 go at least one
+%# millisecond apart, so that the ACKs that end a window or bring CE feedback arrive one at a time: B032 at t=1.854,
+%# B033 at t=1.859, B034 at t=1.864, B035 at t=1.865, B037 at t=1.904, B038 at t=1.905, B039 at t=1.906. The seven
+%# ACKs of the write at t=1 grow cwnd from one segment to 8180 bytes in slow start, by min(N, SMSS) each
+%# (rfc5681.txt:292-300), and no more than six segments are in flight after t=1.8 (A063 to A068 at t=1.863), so no
+%# segment waits for cwnd. The ACE field counts
+%# the CE packets from 5, modulo 8 (rfc9768.txt:1147-1149, 1331-1334). A packet that increments another byte counter
+%# than the packet before makes the server include the AccECN option on its next ACK (rfc9768.txt:2034-2037), and the
+%# server includes it on each ACK while r.ceb grows (rfc9768.txt:2054-2055) or the same counter goes on growing
+%# (rfc9768.txt:2046-2052): the recommended scheme puts the option on every ACK of new data, with EE0B only until the
+%# first CE mark, then with EE0B and ECEB (rfc9768.txt:2073-2078). New data carries ECT(0) (rfc3168.txt:961-964), so
+%# each byte of the twenty writes adds to e0b, and the last segment of each write P (rfc9293.txt:2488-2490).
+%contains: postrun-command(1).out
+[1.801 A054] A.1000 > B.2000: A E N 52213:53237(1024) ack 501 win 16384 ECT(0)
+[1.801 A055] A.1000 > B.2000: A E N 53237:54261(1024) ack 501 win 16384 ECT(0)
+[1.801 A056] A.1000 > B.2000: A E N 54261:55285(1024) ack 501 win 16384 ECT(0)
+[1.801 A057] A.1000 > B.2000: A E N 55285:56309(1024) ack 501 win 16384 CE # marking CE
+[1.801 A058] A.1000 > B.2000: A E N 56309:57333(1024) ack 501 win 16384 ECT(0)
+[1.801 A059] A.1000 > B.2000: A P E N 57333:58357(1024) ack 501 win 16384 ECT(0)
+[1.803 B029] A.1000 < B.2000: A E N 501:501(0) ack 54261 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=54261)
+%#--------------------------------------------------------------------------------------------------------------
+%# The ACKs of A056 and A057 and of A065 and A066 have two allowed forms. "an implementation MAY choose to send two
+%# ACKs: one for previously unacknowledged packets and another acknowledging the most recently received packet"
+%# (rfc8257.txt:305-310), and Linux does so: at the change of its CE state it first sends the delayed ACK up to the
+%# rcv_nxt before the segment (tcp_dctcp.c:98, 200). This receiver sends one ACK each time: B030, B035. In the two-ACK
+%# form, the two optional lines, the ACK of A056 alone and the ACK of A065 alone, come first, and each later ACK of the
+%# server has a number one or two higher. Their ACE field and their option may count the CE segment or not: Linux
+%# counts the CE packet (tcp_input.c:6601) before its CE event (tcp_input.c:6605, 1055), so 0b110 (W N) and ceb=1024,
+%# then 0b111 (E W N) and ceb=2048; the state before the segment is 0b101 (E N) and ceb=0, then 0b110 (W N) and
+%# ceb=1024, and the option may be left out. The ACK of the CE segment includes the option in both forms, as r.ceb
+%# grows (rfc9768.txt:2054-2055). The writes after t=1.9 keep the ACK with the CE feedback of A070 alone in both forms:
+%# when A070 arrives, B037 has acknowledged each segment before it, so no ACK waits. The ACKs B033 and B034 of the two
+%# windows without a mark carry the ACE field and ceb of B032, as no CE packet arrives in them.
+%contains-regex: postrun-command(1).out
+\[1\.803 B029\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 54261 win 16384   Option\(s\): NOP NOP NOP AccECN0\(e0b=54261\)
+(?P<two>\[1\.803 B030\] A\.1000 < B\.2000: A [EW] N 501:501\(0\) ack 55285 win 16384(?:   Option\(s\): (?:NOP )*AccECN0\(e0b=55285(?:,ceb=(?:0|1024))?\))?
+)?\[1\.803 B(?(two)031|030)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 56309 win 16384   Option\(s\): AccECN0\(e0b=55285,ceb=1024\)
+\[1\.803 B(?(two)032|031)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 57333 win 16384   Option\(s\): AccECN0\(e0b=56309,ceb=1024\)
+\[1\.851 A060\] A\.1000 > B\.2000: A P E N 58357:59381\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.853 B(?(two)033|032)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 59381 win 16384   Option\(s\): AccECN0\(e0b=58357,ceb=1024\)
+\[1\.856 A061\] A\.1000 > B\.2000: A E N 59381:60405\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.856 A062\] A\.1000 > B\.2000: A P E N 60405:61429\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.858 B(?(two)034|033)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 61429 win 16384   Option\(s\): AccECN0\(e0b=60405,ceb=1024\)
+\[1\.861 A063\] A\.1000 > B\.2000: A E N 61429:62453\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.861 A064\] A\.1000 > B\.2000: A P E N 62453:63477\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.862 A065\] A\.1000 > B\.2000: A E N 63477:64501\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.862 A066\] A\.1000 > B\.2000: A P E N 64501:65525\(1024\) ack 501 win 16384 CE # marking CE
+\[1\.863 B(?(two)035|034)\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 63477 win 16384   Option\(s\): AccECN0\(e0b=62453,ceb=1024\)
+\[1\.863 A067\] A\.1000 > B\.2000: A P E N 65525:66549\(1024\) ack 501 win 16384 ECT\(0\)
+(?(two)\[1\.864 B036\] A\.1000 < B\.2000: A (?:E )?W N 501:501\(0\) ack 64501 win 16384(?:   Option\(s\): (?:NOP )*AccECN0\(e0b=63477(?:,ceb=(?:1024|2048))?\))?
+)\[1\.864 B(?(two)037|035)\] A\.1000 < B\.2000: A E W N 501:501\(0\) ack 65525 win 16384   Option\(s\): AccECN0\(e0b=63477,ceb=2048\)
+\[1\.864 A068\] A\.1000 > B\.2000: A P E N 66549:67573\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.865 B(?(two)038|036)\] A\.1000 < B\.2000: A E W N 501:501\(0\) ack 66549 win 16384   Option\(s\): AccECN0\(e0b=64501,ceb=2048\)
+\[1\.901 A069\] A\.1000 > B\.2000: A P E N 67573:68597\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.902 A070\] A\.1000 > B\.2000: A P E N 68597:69621\(1024\) ack 501 win 16384 CE # marking CE
+\[1\.903 B(?(two)039|037)\] A\.1000 < B\.2000: A E W N 501:501\(0\) ack 68597 win 16384   Option\(s\): AccECN0\(e0b=66549,ceb=2048\)
+\[1\.903 A071\] A\.1000 > B\.2000: A P E N 69621:70645\(1024\) ack 501 win 16384 ECT\(0\)
+\[1\.904 B(?(two)040|038)\] A\.1000 < B\.2000: A 501:501\(0\) ack 69621 win 16384   Option\(s\): AccECN0\(e0b=66549,ceb=3072\)
+\[1\.905 B(?(two)041|039)\] A\.1000 < B\.2000: A 501:501\(0\) ack 70645 win 16384   Option\(s\): AccECN0\(e0b=67573,ceb=3072\)\n
+%#--------------------------------------------------------------------------------------------------------------
+%# The sender processes each ACK as RFC 8257 section 3.3 says (rfc8257.txt:384-427), and counts the marked bytes that
+%# the ECEB field reports (rfc8257.txt:399-401; rfc9768.txt:3003-3006). A window ends at the first ACK above WindowEnd;
+%# there alpha becomes alpha * (1 - g) + g * M = alpha * 0.7 + 0.3 * M (rfc8257.txt:410-414), and WindowEnd becomes
+%# SND.NXT (rfc8257.txt:403-418). With a0, the start value of alpha:
+%# - The write at t=1 ends six windows, at B002, B003, B004, B005, B006 and B008 (B007 acknowledges 10229, the
+%#   WindowEnd that B006 set; a sender that ends a window when all bytes in flight at its start are acknowledged,
+%#   rfc8257.txt:361-362, as Linux, tcp_dctcp.c:133, ends one more there, and the start value fades more). Each of
+%#   the twenty writes after it ends one more window, as its ACK acknowledges the SND.NXT after the write, above the
+%#   SND.NXT before it. B029 acknowledges 54261, above 52213, and ends the 27th, WindowEnd 58357. No window has a mark,
+%#   so alpha = 0.7^27 * a0, less than 0.00007. The cut at B030 uses this alpha and leaves cwnd as it is, up to a
+%#   byte. Up to B038, the other windows end at the same ACKs under both rules, in both forms.
+%# - B032 acknowledges 59381: B030, B031 and B032 have 1024 of 5120 bytes marked, M = 0.2, alpha = 0.3 * 0.2 +
+%#   0.7^28 * a0 = 0.06 + 0.00005 * a0, WindowEnd 59381, as A061 leaves after B032 arrives.
+%# - B033 acknowledges 61429, above 59381, and ends a window without a mark: M = 0, alpha = 0.7 * 0.06 = 0.042 (plus
+%#   0.7^29 * a0), WindowEnd 61429. B034 acknowledges 63477 and ends one more: alpha = 0.7 * 0.042 = 0.0294 (plus
+%#   0.7^30 * a0), WindowEnd 67573, as A065 to A068 left before B034 arrived. The cut at B035 uses this alpha.
+%# - B037 acknowledges 68597: B035, B036 and B037 have 1024 of 5120 bytes marked, M = 0.2, alpha = 0.7 * 0.0294 +
+%#   0.3 * 0.2 + 0.7^31 * a0 = 0.08058 + 0.00002 * a0, WindowEnd 70645.
+%# RFC 8257 starts alpha at 1 (rfc8257.txt:345-347): a start value of 0 gives 0.08058, one of 1 gives 0.08060. The
+%# two-ACK form gives the same windows, as each ends at the same acknowledged byte, and the same marked bytes. B038
+%# brings new CE feedback at 69621, inside this window. Each marked segment left after the reaction to the one before,
+%# so each mark comes from a new window of data, and DCTCP reacts to it (rfc8257.txt:429-430; rfc3168.txt:974-978): at
+%# B038, cwnd = cwnd * (1 - alpha / 2) (rfc8257.txt:424-427). The STATUS requests at t=1.9045 and t=1.9055 enclose B038
+%# alone, in both forms, and an ACK with CE feedback grows no cwnd (rfc3168.txt:970-972, which RFC 9768 maps to an
+%# increment of s.cep, rfc9768.txt:2272-2276), so alpha is 2 * (1 - cwnd after / cwnd before). cwnd after the cut is a
+%# whole number of bytes, and whatever the rounding, alpha moves by less than 2 / cwnd: up when cwnd is rounded down,
+%# as here, down when it is rounded up, as by a sender that subtracts a reduction rounded down. 2 / cwnd is less than
+%# 0.0005 for a cwnd of 4 segments or more. So both start values give 0.080 or 0.081 (0.08009 to 0.08108), and 0.081
+%# when cwnd is rounded down (0.08058 to 0.08108). Linux sets the same value as ssthresh (tcp_dctcp.c:118-124) and
+%# lowers cwnd to it over one round trip (tcp_input.c:2985-3011), a rate reduction that RFC 9937 describes for an ECN
+%# response (rfc9937.txt:354-360); then ssthresh gives alpha, and cwnd is at most ssthresh (rfc9937.txt:518-534), as one
+%# segment is in flight. A sender that skips the update in a window without a mark finds 0.7 * 0.06 + 0.06 = 0.102
+%# from a start value of 0 and 0.592 from 1; one that ends no window without a mark (so that its windows end at B030,
+%# B035 and B038) finds 0.101 and 0.444. A sender that sets alpha to the M of the last window (no average, or g = 1)
+%# finds 0.2; one that swaps the two weights, alpha * g + (1 - g) * M, finds 0.3^3 * 0.7 * 0.2 + 0.7 * 0.2 = 0.144; one
+%# with g = 1/2 finds 0.1125; one with the default gain of 1/16 finds 0.023 from a start value of 0, and 0.158 from 1
+%# (0.150 with the window end of Linux); one that adds g * M to alpha finds 0.12, and one that adds M finds 0.4, from a
+%# start value of 0, and more than 1 from 1. g = 0.29 gives 0.0788 and g = 0.31 gives 0.0824, whatever the rounding
+%# outside 0.080 and 0.081, so the check also tells g = 0.3 from a gain near it.
+%contains-regex: postrun-command(1).out
+alpha from the cut of cwnd: 0\.08[01]\n|alpha from ssthresh: 0\.08[01], cwnd at most ssthresh: yes\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

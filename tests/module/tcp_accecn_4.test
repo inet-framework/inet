@@ -3,8 +3,9 @@ Tests a CE-marked SYN-ACK in AccECN. The client feeds back the CE mark with
 ACE 0b110 on the ACK of the SYN-ACK (RFC 9768 Table 3), and its counter starts
 at 6 (section 3.2.2.2), so its data carries ACE 6. The server reads ACE 0b110
 as a CE-marked SYN-ACK (Table 4) and sets its counter to 6, so ACE 6 on A004 is
-no new mark. The server responds to the congestion (section 3.2.2.2) at the
-first ACK of its data: ssthresh becomes 1024.
+no new mark. The server responds to the congestion (section 3.2.2.2): at a
+STATUS request at t=2.5, after the ACK of its data, its ssthresh is at most
+2*SMSS, 2048, where it was 4294967295 without a response.
 
 %inifile: omnetpp.ini
 [General]
@@ -21,6 +22,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.accEcnOptionEnabled = false # the ACE field alone (tcp_accecn_option_* test the option)
 *.*_tcp.tcpEcnMode = "accecn"
 *.srv_app.sendScript="2.0 1000"
+*.srv_app.statusRequestScript="2.5"
 *.tcptester.script="b1 ce"
 
 include ../../lib/defaults.ini
@@ -38,24 +40,37 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A002 feeds back the CE-marked SYN-ACK with ACE 0b110 (W N) (RFC 9768 Table 3). The client increments its r.cep from 5
+%# to 6 (rfc9768.txt:1375-1378), so its data carries ACE 0b110; B002 carries the r.cep of the server, 5, 0b101 (E N)
+%# (rfc9768.txt:1147-1149).
 %contains: postrun-command(1).out
 [0.003 B001] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384 CE   Option(s): MaxSegSize(1024)# marking CE
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A W N 1:1(0) ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A W N 1:1(0) ack 501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A P W N 1:1001(1000) ack 501 win 16384 ECT(0) 
-[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384 
-[2.001 B003] A.1000 < B.2000: A P E N 501:1501(1000) ack 1001 win 16384 ECT(0) 
-[2.203 A004] A.1000 > B.2000: A W N 1001:1001(0) ack 1501 win 16384 
+[1.001 A003] A.1000 > B.2000: A P W N 1:1001(1000) ack 501 win 16384 ECT(0)
+[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384
+[2.001 B003] A.1000 < B.2000: A P E N 501:1501(1000) ack 1001 win 16384 ECT(0)
+[2.203 A004] A.1000 > B.2000: A W N 1001:1001(0) ack 1501 win 16384
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-AccECN: the ACK of the SYN-ACK reports a CE-marked SYN-ACK
+%# The server in SYN-RCVD that receives ACE 0b110 on a pure ACK "MUST increment s.cep (from 5 to 6). The TCP Server then
+%# triggers the congestion control actions necessary to respond to the CE feedback" (rfc9768.txt:1390-1394): those of
+%# RFC 3168, which RFC 9768 keeps (rfc9768.txt:2272-2279). The response reduces ssthresh as after a loss
+%# (rfc3168.txt:967-970; rfc5681.txt:268-269), to at most max(FlightSize / 2, 2*SMSS) = 2048 (rfc5681.txt:376-379,
+%# equation (4)); without a response it keeps its initial value, 4294967295 (Tcp.ned:536). RFC 9768 does not say when
+%# the server responds: at A002, or, as this server does, at the first ACK of its data. cwnd is at its floor of one
+%# segment after the response (rfc3168.txt:990-991); after a response at A002, slow start grows it at A004 by at most
+%# one segment (rfc5681.txt:292-300). So cwnd is 1024 to 2048.
+%contains-regex: stdout
+STATUS: cwnd=(?:102[4-9]|10[3-9]\d|1[1-9]\d\d|20[0-3]\d|204[0-8]) ssthresh=(?:[1-9]\d{0,2}|1\d{3}|20[0-3]\d|204[0-8])\n
 %#--------------------------------------------------------------------------------------------------------------
+%# The server sets s.cep to 6 at A002, so ACE 6 on A004 is no new CE mark. No segment shows the count: a server that
+%# kept s.cep at 5 would read ACE 6 on A004 as one new mark, but it would respond once at A004 as well
+%# (rfc3168.txt:974-978), and the STATUS reply does not print the CE counter of the sender, deliveredCePkts
+%# (TcpCommand.msg; Linux tcpi_delivered_ce, which Linux sets to 1 at this ACK, tcp_ecn.h:182-184). So this model log
+%# line stays.
 %contains: stdout
 AccECN: ACE=6, packets acknowledged=1, new CE marks=0 (mod 8: 0)
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-ssthresh = cwnd: received ECN-Echo ACK... new ssthresh = 1024
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

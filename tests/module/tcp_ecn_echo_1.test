@@ -1,9 +1,13 @@
 %description:
-Classic RFC 3168 ECN with a delayed ACK: the tester CE-marks the first data
-segment of the client, and the server delays its ACK. The second segment,
-without CE, makes the server send the ACK of both. The CE mark started the
-echo state when it arrived (RFC 3168 section 6.1.3), so this ACK has ECE,
-and the client halves cwnd.
+Classic RFC 3168 ECN with a delayed ACK: the client writes two segments at
+t=0.5, and the tester CE-marks the first. The CE mark starts the echo state
+of the server when it arrives (RFC 3168 section 6.1.3), so the ACK that
+covers the second segment, which has no CE, carries ECE. The server may delay
+the ACK of the first segment and acknowledge both at once (the delayed ACK of
+RFC 3168 section 6.1.3), or acknowledge the CE-marked segment at once, as
+Linux does; then both ACKs carry ECE. The client halves cwnd from 4000 to
+2000 (RFC 3168 section 6.1.2). A STATUS request at t=0.505, after the ACKs,
+reads cwnd and ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -28,7 +32,8 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.tClose=-1s
-*.cli_app.sendScript="0.5 5000"
+*.cli_app.sendScript="0.5 2000"
+*.cli_app.statusRequestScript="0.505"
 
 *.srv_app.localAddress="10.0.0.2"
 *.srv_app.localPort=2000
@@ -51,13 +56,41 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.advertisedWindow = 20000
 
 %#--------------------------------------------------------------------------------------------------------------
-%# The sender reacted to the ECN-Echo: cwnd halved and ssthresh pulled down with it.
-%# the delayed ACK of the CE segment and the next one has ECE...
-%contains: stdout
-[0.503 B002] A.1000 < B.2000: A E 501:501(0) ack 2001 win 20000
-%# ...and the client reacts
-%contains: stdout
-cwnd = cwnd / 2: received ECN-Echo ACK... new cwnd = 2000
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The initial window of Tcp is four segments of 1000 bytes (Tcp.ned:534; rfc5681.txt:241-249), so both segments go at
+%# once; the second is the last buffered one, with P (RFC 9293 MUST-61, rfc9293.txt:2488-2490). With a delayed ACK, "if
+%# any of the received data packets are CE packets, then the returning ACK has the ECN-Echo flag set"
+%# (rfc3168.txt:1046-1052), and after an ACK with ECE the receiver "continues to set the ECN-Echo flag in all the ACK packets it sends" until it sees CWR
+%# (rfc3168.txt:1060-1062, 1071-1073). So the ACK that covers A004 has ECE, whether it is the delayed ACK of both
+%# segments (RFC 9293 SHLD-19: at least every second full-sized segment, rfc9293.txt:2328-2331) or the second of two
+%# ACKs, after an ACK of A003 at once (Linux enters the quick ACK mode at a CE mark, "Better not delay acks",
+%# tcp_input.c:364-367).
+%contains-regex: postrun-command(1).out
+\[0\.501 A003\] A\.1000 > B\.2000: A 1:1001\(1000\) ack 501 win 20000 CE # marking CE
+\[0\.501 A004\] A\.1000 > B\.2000: A P 1001:2001\(1000\) ack 501 win 20000 ECT\(0\)
+(?:\[0\.503 B002\] A\.1000 < B\.2000: A E 501:501\(0\) ack 1001 win 20000
+\[0\.503 B003\]|\[0\.503 B002\]) A\.1000 < B\.2000: A E 501:501\(0\) ack 2001 win 20000
+%#--------------------------------------------------------------------------------------------------------------
+%# At t=0.505 the client has the ACK of both segments. "The TCP source halves the congestion window" from 4000 to 2000
+%# and "SHOULD NOT increase the congestion window in response to the receipt of an ECN-Echo ACK packet"
+%# (rfc3168.txt:967-972), whether one ACK or two carry ECE; so cwnd is 2000. Linux gives the same: tcp_enter_cwr()
+%# (tcp_input.c:3030-3039, 3066-3067), and the rate halving of the CWR state with nothing in flight sets cwnd to ssthresh,
+%# two segments (tcp_input.c:2985-3011; tcp_reno_ssthresh(), tcp_cong.c:519). ssthresh is at most
+%# max(FlightSize / 2, 2*SMSS) = 2000, as after a loss (rfc3168.txt:967-970; rfc5681.txt:483-484, equation (4)), which
+%# RFC 5681 gives only as an upper bound. A sender without the reduction has cwnd 4000 or more.
+%contains-regex: stdout
+STATUS: cwnd=2000 ssthresh=(?:[1-9]\d{0,2}|1\d{3}|2000)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

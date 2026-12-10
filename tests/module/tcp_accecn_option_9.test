@@ -44,6 +44,11 @@ while($sor = <FILE>)
 [1.431 B019] A.1000 < B.2000: A W N 501:501(0) ack 34805 win 16384   Option(s): AccECN0(e0b=33781,ceb=1024)
 [1.431 B020] A.1000 < B.2000: A W N 501:501(0) ack 36853 win 16384   Option(s): AccECN0(e0b=35829,ceb=1024)
 %#--------------------------------------------------------------------------------------------------------------
+%# The decode changes only the CE counter of the sender, s.cep: 1 or 9 new marks (rfc9768.txt:3014-3023). No segment
+%# shows it: this sender is TcpNewReno, which responds once in a window of data for one mark or for nine
+%# (rfc3168.txt:974-978), and s.cep goes to no segment; the next ACE field decodes the same, as 9 = 1 mod 8. The STATUS
+%# reply does not print the counters of the sender (deliveredCePkts and deliveredCeBytes of TcpCommand.msg; Linux
+%# tcpi_delivered_ce and tcpi_delivered_ce_bytes). So these model log lines stay.
 %contains: stdout
 AccECN option: delivered bytes ECT(0)=33780, CE=1024, ECT(1)=0
 []: AccECN: ACE=6, packets acknowledged=10, new CE marks=1 (mod 8: 1)
