@@ -14,6 +14,8 @@ cmdenv-log-prefix = ""
 
 %includes:
 // Author: Miguel González-López
+#include <string>
+
 #include "inet/common/packet/Packet.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
 #include "inet/common/packet/serializer/ChunkSerializerRegistry.h"
@@ -251,11 +253,11 @@ static void checkMalformedSupportedRates(const std::vector<uint8_t>& prefix)
 
 {
     const std::vector<uint8_t> body = {
-        0x00, 0x00, 0x34, 0x12, 0x00, 0x00,
+        0x00, 0x00, 0x12, 0x00, 0x00, 0x00,
         0x01, 0x01, 0x0C
     };
     auto frame = deserializeBody<Ieee80211AssociationResponseFrame>(body);
-    ASSERT(frame->getStatusCode() == static_cast<Ieee80211StatusCode>(0x1234));
+    ASSERT(frame->getStatusCode() == SC_DATARATE_UNSUP);
     ASSERT(frame->getAid() == 0);
 }
 
@@ -296,21 +298,27 @@ catch (const cRuntimeError&) {
 }
 ASSERT(successfulZeroAssociationIdRejected);
 
-bool unsuccessfulNonzeroAssociationIdRejected = false;
-try {
+{
     auto frame = makeShared<Ieee80211AssociationResponseFrame>();
-    frame->setStatusCode(static_cast<Ieee80211StatusCode>(0x1234));
+    frame->setStatusCode(SC_DATARATE_UNSUP);
     frame->setAid(1);
     Ieee80211SupportedRatesElement supportedRates;
     supportedRates.numRates = 1;
     supportedRates.rate[0] = 6;
     frame->setSupportedRates(supportedRates);
-    assertSerializedBody(frame, {0x00, 0x00, 0x34, 0x12, 0x00, 0x00, 0x01, 0x01, 0x0C});
+    frame->setChunkLength(B(9));
+    Packet packet("nonzero-aid-for-unsuccessful-response", frame);
+    bool rejected = false;
+    try {
+        packet.peekAllAsBytes();
+    }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find("Malformed unsuccessful Association Response AID: 1") == std::string::npos)
+            throw;
+        rejected = true;
+    }
+    ASSERT(rejected);
 }
-catch (const cRuntimeError&) {
-    unsuccessfulNonzeroAssociationIdRejected = true;
-}
-ASSERT(unsuccessfulNonzeroAssociationIdRejected);
 
 {
     auto frame = deserializeBody<Ieee80211BeaconFrame>(appendTrailingInformationElement({
@@ -406,15 +414,22 @@ checkMalformedSupportedRates<Ieee80211ProbeResponseFrame>({
     0x00, 0x01, 'Q'
 });
 
-bool malformedBodyRejected = false;
-try {
-    deserializeBody<Ieee80211ProbeRequestFrame>(appendSupportedRates({0x00, 0x01, 'P'}, 1, 9,
-            {0x02, 0x04, 0x0B, 0x16, 0x24, 0x30, 0x48, 0x60, 0x6C}));
+{
+    auto bytes = appendSupportedRates({0x00, 0x01, 'P'}, 1, 9,
+            {0x02, 0x04, 0x0B, 0x16, 0x24, 0x30, 0x48, 0x60, 0x6C});
+    Packet packet("strict-probe-request", makeShared<BytesChunk>(bytes));
+    bool rejected = false;
+    try {
+        packet.popAtFront<Ieee80211ProbeRequestFrame>(B(bytes.size()));
+    }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find("Returning an incorrect chunk is not allowed according to the flags") == std::string::npos)
+            throw;
+        rejected = true;
+    }
+    ASSERT(rejected);
+    ASSERT(packet.getDataLength() == B(bytes.size()));
 }
-catch (const cRuntimeError&) {
-    malformedBodyRejected = true;
-}
-ASSERT(malformedBodyRejected);
 
 {
     auto original = makeShared<Ieee80211ReassociationRequestFrame>();
@@ -445,14 +460,22 @@ ASSERT(malformedBodyRejected);
     ASSERT(roundTrip->getSupportedRates().rate[1] == supportedRates.rate[1]);
 }
 
-bool unsupportedTypeRejected = false;
-try {
-    deserializeBody<UnsupportedIeee80211MgmtFrame>({0x00});
+{
+    const std::vector<uint8_t> bytes = {0x00, 0x01, 'P', 0x01, 0x01, 0x0C};
+    Packet packet("unsupported-management-subtype", makeShared<BytesChunk>(bytes));
+    bool rejected = false;
+    try {
+        packet.popAtFront<UnsupportedIeee80211MgmtFrame>(B(bytes.size()));
+    }
+    catch (const cRuntimeError& error) {
+        const auto reason = std::string("Cannot deserialize IEEE 802.11 management frame body of type ") +
+                opp_typename(typeid(UnsupportedIeee80211MgmtFrame));
+        if (std::string(error.what()).find(reason) == std::string::npos)
+            throw;
+        rejected = true;
+    }
+    ASSERT(rejected);
 }
-catch (const cRuntimeError&) {
-    unsupportedTypeRejected = true;
-}
-ASSERT(unsupportedTypeRejected);
 
 wait(SimTime(0x12345678, SIMTIME_US) - simTime());
 
