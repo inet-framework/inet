@@ -5,6 +5,7 @@
 //
 
 
+import inet.common.packet.recorder.PcapRecorder;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
@@ -13,12 +14,11 @@ import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMed
 network Ns3Test
 {
     parameters:
-        // double simulationTime;
         int numClients;
         int numApps;
         double serverYPos @unit(m);
         bool withQos;
-        double sendInterval @unit(s);
+        double sendInterval @unit(s) = default(withQos && numApps == 4 ? 20ms : 100us);
         double appStartTime @unit(s);
         double appStartDelta @unit(s);
         @display("b=297,203");
@@ -36,30 +36,30 @@ network Ns3Test
         }
         srvHost: AdhocHost {
             parameters:
-                numUdpApps = numApps;
+                numApps = parent.numApps;
                 mobility.initFromDisplayString = false;
                 mobility.initialX = 15m;
-                mobility.initialY = serverYPos;
+                mobility.initialY = parent.serverYPos;
                 mobility.initialZ = 0m;
-                wlan[*].classifier.typename =  withQos ? "ExampleQosClassifier" : "";
-                wlan[*].mac.EDCA = withQos;
+                wlan[*].mac.qosStation = parent.withQos;
                 @display("r=,,#707070");
         }
         cliHost[numClients]: AdhocHost {
             parameters:
-                numUdpApps = numApps;
-                udpApp[*].sendInterval = sendInterval;
-                mobility.initialX = 10m + 10m * index();
+                numApps = parent.numApps;
+                app[*].sendInterval = parent.sendInterval;
+                mobility.initialX = 10m + 10m * index;
                 mobility.initialY = 10m;
                 mobility.initialZ = 0m;
-                wlan[*].classifier.typename =  withQos ? "ExampleQosClassifier" : "";
-                wlan[*].mac.EDCA = withQos;
-                udpApp[*].startTime = appStartTime + appStartDelta * index();
+                wlan[*].classifier.typename = parent.withQos ? "QosClassifier" : "OmittedIeee8021dQosClassifier";
+                wlan[*].mac.qosStation = parent.withQos;
+                app[*].startTime = parent.appStartTime + parent.appStartDelta * index;
                 @display("r=,,#707070");
         }
         radioMedium: Ieee80211ScalarRadioMedium {
             parameters:
                 @display("p=61,46");
         }
+        recorder[3]: PcapRecorder;
 }
 
