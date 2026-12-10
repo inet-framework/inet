@@ -37,7 +37,23 @@ cmdenv-log-prefix="[%c]: "
 *.cli_tcp.fastopenClientEnabled = true
 *.srv_tcp.fastopenServerEnabled = true
 *.srv_tcp.initialCwnd = 10
-*.*_tcp.typename = "Tcp"  # the RFC defaults, with SACK (before the include, which selects LegacyTcp)
+# the defaults of Tcp, with SACK, timestamps and window scaling, before the include of the scenario base, which
+# turns some of them off
+*.*_tcp.sackSupport = true
+*.*_tcp.timestampSupport = true
+*.*_tcp.windowScalingSupport = true
+*.*_tcp.initialWindow = "rfc3390"
+*.*_tcp.pushLastBufferedSegment = true
+*.*_tcp.initialRto = 1s
+*.*_tcp.limitedTransmitEnabled = true
+*.*_tcp.bytesInFlightRule = "rfc"
+*.*_tcp.lossDetectionMode = "rack"
+*.*_tcp.tlpEnabled = true
+*.*_tcp.prrEnabled = true
+*.*_tcp.tcpEcnMode = "passive"
+*.*_tcp.cwndLimitedCongestionAvoidance = true
+*.*_tcp.rackMinRttWindow = 300s
+*.*_tcp.pmtudEnabled = true
 
 include ../../lib/defaults.ini
 

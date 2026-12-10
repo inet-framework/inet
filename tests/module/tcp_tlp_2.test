@@ -51,8 +51,8 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tlpEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
 
-# the TCP defaults that this test was written for
-include ../../lib/tcp-legacy.ini
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
 
 %# the ACK of the original comes first, without a D-SACK...
 %contains: stdout

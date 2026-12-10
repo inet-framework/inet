@@ -79,8 +79,8 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.mss = 500                                     # Maximum Segment Size (RFC 793) (header option)
 *.*_tcp.tcpAlgorithmClass = "TcpNewReno"                 # TcpReno/TcpTahoe/TcpNewReno/TcpNoCongestionControl/DumbTcp
 
-# the TCP defaults that this test was written for
-include ../../lib/tcp-legacy.ini
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: postrun.pl

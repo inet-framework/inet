@@ -18,8 +18,7 @@ package inet.transportlayer.tcp;
 // behavior that ~Tcp has by default and that no changed default selects, such
 // as a repair of INET or a deliberate deviation from an RFC, ~LegacyTcp has
 // too. So it is no copy of an older release of INET, such as 4.7, and the
-// results of an older simulation can still differ. The TCP module tests select
-// it, because their packet dumps were written for these values.
+// results of an older simulation can still differ.
 //
 // @see ~Tcp, ~LinuxTcp
 //
