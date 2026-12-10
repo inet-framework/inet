@@ -476,13 +476,21 @@ The second session (from 2026-12-09) works on another machine, with other places
         small; the DCTCP fingerprints move.
     18. F-s3b-2: Limited Transmit data counts in FlightSize at the start of a recovery
         (`Rfc5681LimitedTransmitBeyondWindow`, RACK; a new test of the DupThresh mode); small.
-        Decided by R9: with RACK and without SACK, the Limited Transmit data is the outstanding
-        data beyond SND.UNA + cwnd (RFC 3042 section 2; RFC 5681 section 3.2; RFC 6675 does not
-        apply with RACK, RFC 8985 section 9.2), so FlightSize for ssthresh is min(SND.MAX -
-        SND.UNA, cwnd), whatever bytesInFlightRule is (the code of BD-74 measures with
-        getBytesInFlight(), which is the pipe under "linux", so nothing counts and the model gives
-        6500 where the RFC gives at most 5500); in the DupThresh mode (RFC 6675), every byte that
-        step (3) sends stays out (at most 4500 in the same scenario).
+        Decided by R9: with RACK and without SACK, the Limited Transmit data is the data that the
+        sender sent beyond SND.UNA + cwnd at the ACKs that led to the recovery (RFC 3042 section
+        2; RFC 5681 section 3.2; RFC 6675 does not apply with RACK, RFC 8985 section 9.2), and
+        only that data stays out of FlightSize, whatever bytesInFlightRule is (the code of BD-74
+        measures with getBytesInFlight(), which is the pipe under "linux", so nothing counts and
+        the model gives 6500 where the RFC gives at most 5500). Data that lies beyond cwnd only
+        because cwnd fell, after a timeout or an earlier recovery, stays in FlightSize: the
+        formula min(SND.MAX - SND.UNA, cwnd) of the first recommendation would cut it (for
+        example 7240 to 2896 after a timeout in TcpDropBeyondWindowEdgeDrop). In the DupThresh
+        mode (RFC 6675), every byte that step (3) sends stays out (at most 4500 in the same
+        scenario).
+        The repair moves ssthresh in more tests than the two of this item, and none of them
+        pins it; `Rfc6937PrrQuotaInSegments` needs a new scenario with the repair, because
+        with 5500 its quota shows no rounding (its description already gives 6000 where the
+        model gives 6500 since BD-74). The list: `runs/s3-lt/findings/` of the evidence folder.
     19. F-s3b-3: CUBIC computes ssthresh from a cwnd that grew above the flight (MUST,
         rfc9438.txt:663-668; new `tcp_cubic_flight_size_1`); small in code, large in reach.
     20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
@@ -575,7 +583,10 @@ Settled by the user on 2026-12-09:
   earlier decision): RACK excludes RFC 6675 (RFC 8985 section 9.2), so with RACK and without SACK
   RFC 3042 and RFC 5681 govern: the Limited Transmit data is the outstanding data beyond
   SND.UNA + cwnd ("the sender can only send two segments beyond the congestion window",
-  rfc3042.txt:137-140), measured by the outstanding data and not by bytesInFlightRule. In the
+  rfc3042.txt:137-140), measured by the outstanding data and not by bytesInFlightRule; only the
+  data sent beyond the window at the ACKs that led to the recovery stays out, not data that lies
+  beyond cwnd because cwnd fell (the first recommendation, min(SND.MAX - SND.UNA, cwnd), was
+  too broad; found by the agent of the tests). In the
   DupThresh mode RFC 6675 governs, and every byte that its step (3) sends is Limited Transmit
   (rfc6675.txt:399-401, 422-429). `Rfc5681LimitedTransmitBeyondWindow` (RACK) requires
   2*SMSS <= ssthresh <= 5500 with these citations; a new test of the DupThresh mode requires at
