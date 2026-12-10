@@ -8,27 +8,95 @@ namespace inet {
 namespace protocoltest {
 using namespace ieee80211;
 
+class LateBlockAckHcf : public BlockAckLifecycleHcf
+{
+  public:
+    void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override
+    {
+        if (!packet->isName("late-block-ack-copy")) {
+            BlockAckLifecycleHcf::processLowerFrame(packet, header);
+            return;
+        }
+        auto reply = packet->peekAtFront<Ieee80211BasicBlockAck>();
+        auto peer = reply->getTransmitterAddress();
+        auto tid = reply->getTidInfo();
+        auto treeId = packet->getTreeId();
+        auto frames = edca->getEdcaf(AC_VO)->getInProgressFrames();
+        auto agreement = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
+        auto windowStart = agreement ? agreement->getStartingSequenceNumber() : SequenceNumberCyclic();
+        auto outstanding = frames->getLength();
+        if (frameSequenceHandler->isSequenceRunning() || tx->hasTransmission())
+            throw cRuntimeError("The duplicated Block Ack must reach an idle HCF");
+
+        BlockAckLifecycleHcf::processLowerFrame(packet, header);
+
+        auto after = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
+        if (after != agreement || (after && after->getStartingSequenceNumber() != windowStart) ||
+            frames->getLength() != outstanding || frameSequenceHandler->isSequenceRunning() || tx->hasTransmission())
+            throw cRuntimeError("The late Block Ack changed the originator exchange or agreement state");
+        emit(registerSignal("ignoredLateBlockAck"), static_cast<long>(treeId));
+    }
+
+  protected:
+    void transmitControlResponseFrame(Packet *response, const Ptr<const Ieee80211MacHeader>& responseHeader,
+            Packet *received, const Ptr<const Ieee80211MacHeader>& receivedHeader) override
+    {
+        if (received->isName("late-block-ack-copy"))
+            throw cRuntimeError("The late Block Ack elicited a response");
+        BlockAckLifecycleHcf::transmitControlResponseFrame(response, responseHeader, received, receivedHeader);
+    }
+};
+Define_Module(LateBlockAckHcf);
+
 Define_ProtocolTest(wifi_late_block_ack)
 {
+    auto feedback = "has(Ieee80211BasicBlockAck) && ieee80211mac.receiverAddress.getInt() == 0x020000000003";
     return ProtocolTest("wifi_late_block_ack")
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 25")
+        .intercept(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).duplicate(0.06)
+                     .describe("send one copy of the first Block Ack 60 ms later"))
+        .intercept(tap("radioMedium").copiesOnly().from("ap").to("sta1").filterPacket(feedback)
+                     .mutate([](Packet *packet) { packet->setName("late-block-ack-copy"); }))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket(feedback)
+                  .capture("blockAckTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .capture("peer", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211BasicBlockAck>()->getTransmitterAddress().getInt()));
+                  })
                   .describe("the AP sends its first BlockAck to sta1").within(1.2))
-        .meanwhile(tap("radioMedium").from("ap").filterPacket("ieee80211mac.type == 25").nth(1).duplicate(0.06)
-                     .describe("this BlockAck, and one copy 60 ms later"))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 25")
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
+                  .assertEvent([](const MatchContext& c) { return c.event.treeId == c.get("blockAckTree").intValue(); })
+                  .capture("originalArrival", [](const PacketEvent& e) { return cValue(e.time.dbl()); })
                   .describe("the BlockAck at sta1").within(0.001))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 25")
-                  .notBefore(0.055)
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
+                  .filterEvent([](const MatchContext& c) { return c.event.packet->isName("late-block-ack-copy"); })
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("blockAckTree").intValue() &&
+                          c.event.time == SimTime(c.get("originalArrival").doubleValue()) + SimTime(60, SIMTIME_MS);
+                  })
                   .describe("the copy of the BlockAck at sta1, which no exchange of sta1 waits for").within(0.062))
+        .once(on("sta1.wlan[0].mac.hcf").signal("ignoredLateBlockAck").assertEvent([](const MatchContext& c) {
+            return c.event.value == c.get("blockAckTree").intValue();
+        }).describe("idle HCF handles that copy without changing the exchange or agreement").within(0.001))
         .never(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                   .describe("a frame that sta1 sends because of the copy").within(0.01));
+                   .filterPacket("ieee80211mac.receiverAddress.getInt() == {peer}")
+                   .describe("a frame to the source of the late Block Ack").within(0.01));
 }
 } // namespace protocoltest
 } // namespace inet
 
+%file: LateBlockAckHcf.ned
+import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+
+module LateBlockAckHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::LateBlockAckHcf);
+        @signal[ignoredLateBlockAck](type=long);
+}
+
 %inifile: test.ini
 [General]
 *.tester.testName = "wifi_late_block_ack"
+*.sta1.wlan[0].mac.hcf.typename = "LateBlockAckHcf"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 # After a BlockAck of the AP at about 1.006 s, sta1 and sta2 start to send in the same slot.
 *.radioMedium.sameTransmissionStartTimeCheck = "warning"

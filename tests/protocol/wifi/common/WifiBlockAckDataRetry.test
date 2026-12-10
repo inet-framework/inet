@@ -124,9 +124,18 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
                 .describe("retry the same BAR in a new TXOP before retrying its DATA").within(0.02));
     }
     if (recoverReply)
-        return test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                .filterPacket(feedback)
+        return test.once(on("sta1.wlan[0].mac").source("sta1.wlan[0].mac")
+                .filterEvent([](const MatchContext& c) {
+                    if (!c.event.packet || (c.event.kind != EventKind::ReceivedFromLower && c.event.kind != EventKind::SentToLower))
+                        return false;
+                    auto header = c.event.packet->peekAtFront<Ieee80211MacHeader>();
+                    return (c.event.kind == EventKind::ReceivedFromLower && header->getType() == ST_BLOCKACK &&
+                            header->getReceiverAddress().getInt() == c.get("sta1").intValue()) ||
+                        (c.event.kind == EventKind::SentToLower && (header->getType() == ST_BLOCKACK_REQ || matchesOriginalData(c)));
+                })
                 .assertEvent([](const MatchContext& c) {
+                    if (c.event.kind != EventKind::ReceivedFromLower)
+                        return false;
                     auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                     return reply->getTidInfo() == c.get("tid").intValue() &&
                         reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&

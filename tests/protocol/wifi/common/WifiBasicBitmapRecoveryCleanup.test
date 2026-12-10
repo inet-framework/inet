@@ -39,11 +39,18 @@ class BitmapRecoveryCleanupHcf : public BlockAckLifecycleHcf
         }
         if (outstanding.size() < 2)
             throw cRuntimeError("The bitmap fixture requires two outstanding DATA MPDUs");
+        auto bitmapOffset = [&](const Ieee80211DataHeader& data) {
+            return (data.getSequenceNumber().get() - bitmap->getStartingSequenceNumber().get() + 4096) % 4096;
+        };
+        for (const auto& frame : outstanding) {
+            auto data = frame->peekAtFront<Ieee80211DataHeader>();
+            int offset = bitmapOffset(*data);
+            if (offset >= 64 || !bitmap->getBlockAckBitmap(offset).getBit(data->getFragmentNumber()))
+                throw cRuntimeError("Every selected DATA MPDU must be acknowledged before editing the bitmap");
+        }
         auto partial = makeShared<Ieee80211BasicBlockAck>(*bitmap);
         auto unresolved = outstanding.back()->peekAtFront<Ieee80211DataHeader>();
-        int offset = OriginatorBlockAckAgreement::computeSequenceDistance(bitmap->getStartingSequenceNumber(), unresolved->getSequenceNumber());
-        if (offset < 0 || offset >= 64)
-            throw cRuntimeError("The unresolved DATA lies outside the feedback bitmap");
+        int offset = bitmapOffset(*unresolved);
         auto bits = partial->getBlockAckBitmap(offset);
         bits.setBit(unresolved->getFragmentNumber(), false);
         partial->setBlockAckBitmap(offset, bits);

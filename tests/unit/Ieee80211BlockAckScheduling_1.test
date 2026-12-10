@@ -150,10 +150,15 @@ longData.insertAtBack(makeShared<ByteCountChunk>(B(1000)));
 
 recovery.dataFrameTransmissionFailed(&shortData, shortHeader);
 verifyRecovery(1, 31);
+ASSERT(recovery.getRetryCountOrZero(&shortData, shortHeader) == 1);
+ASSERT(recovery.getRetryCountOrZero(&longData, longHeader) == 0);
 recovery.dataFrameTransmissionFailed(&longData, longHeader);
 verifyRecovery(2, 63);
+ASSERT(recovery.getRetryCountOrZero(&shortData, shortHeader) == 1);
+ASSERT(recovery.getRetryCountOrZero(&longData, longHeader) == 1);
 recovery.ackFrameReceived(&longData, longHeader);
 verifyRecovery(2, 63); // This exchange can have a successor in the same TXOP.
+ASSERT(recovery.getRetryCountOrZero(&longData, longHeader) == 0);
 recovery.txopCompleted();
 verifyRecovery(0, 15);
 recovery.edcaTransmissionFailed();
@@ -161,6 +166,8 @@ verifyRecovery(1, 31);
 if (recovery.getRetryCount(&shortData, shortHeader) != 1)
     throw cRuntimeError("TXOP completion and BAR failure changed the outstanding DATA retry count");
 recovery.dropFrame(shortHeader);
+ASSERT(recovery.getRetryCountOrZero(&shortData, shortHeader) == 0);
+verifyRecovery(1, 31);
 if (recovery.hasDataRetry())
     throw cRuntimeError("Both DATA retry entries should have been cleared");
 
