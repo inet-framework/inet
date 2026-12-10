@@ -1,0 +1,116 @@
+%description:
+sta2 queues its own uplink while overhearing a DATA frame from sta1 to the AP.
+The AP's ACK is hidden from sta2 in both runs. With a 314 us reservation, sta2
+sets its NAV and transmits only after it expires. With Duration/ID cleared only
+in the copy delivered to sta2, it transmits before that same deadline.
+IEEE 802.11-2024, 10.3.2.4 and 10.3.3.
+
+%extraargs: -r 0..1
+
+%file: Legacy_NavDeferral.cc
+#include <vector>
+
+#include "WifiTestSupport.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+
+namespace inet::protocoltest {
+
+using namespace ieee80211;
+
+static void clearReservation(Packet *packet)
+{
+    std::vector<Ptr<Chunk>> phyHeaders;
+    while (!dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>()))
+        phyHeaders.push_back(packet->removeAtFront<Chunk>(packet->peekAtFront<Chunk>()->getChunkLength()));
+    auto data = packet->removeAtFront<Ieee80211DataHeader>();
+    data->setDurationField(SIMTIME_ZERO);
+    packet->insertAtFront(data);
+    for (auto it = phyHeaders.rbegin(); it != phyHeaders.rend(); ++it)
+        packet->insertAtFront(*it);
+}
+
+static ProtocolTest testNavDeferral(const char *name, bool withReservation)
+{
+    const SimTime reservation(314, SIMTIME_US);
+    const char *data = "ieee80211mac.type == 32";
+    auto test = ProtocolTest(name);
+    if (!withReservation)
+        test.intercept(tap("radioMedium").from("sta1").to("sta2").filterPacket(data).nth(1).mutate(clearReservation)
+                           .describe("clear only the overheard copy's Duration/ID"));
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket(data)
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .capture("transmitter", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .describe("sta1 starts the DATA exchange").within(1.001))
+        .meanwhile(tap("radioMedium").from("ap").to("sta2")
+                        .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {transmitter}")
+                        .nth(1).drop().describe("hide the ACK for that exchange from the overhearing STA"))
+        .once(on("sta2.wlan[0].mac").signal("packetReceivedFromUpper")
+                  .capture("pendingTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta2 queues its competing DATA during the exchange").within(0.01))
+        .once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("dataTree").intValue();
+                  })
+                  .assertEvent([withReservation, reservation](const MatchContext& c) {
+                      const auto& header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      return !c.event.packet->hasBitError() &&
+                             header->getDurationField() == (withReservation ? reservation : SIMTIME_ZERO);
+                  })
+                  .capture("dataEnd", [](const PacketEvent& e) {
+                      return cValue(e.packet->getTag<SignalTimeInd>()->getEndTime().raw());
+                  })
+                  .describe("sta2 successfully overhears the original uplink DATA").within(0.02));
+    if (withReservation)
+        test.once(on("sta2.wlan[0].mac.rx").signal("navChanged").filterValueAtLeast(1e-6).assertValue(reservation.dbl())
+                      .describe("sta2 installs the full reservation in its NAV").within(0.000001));
+    return test.once(on("sta2.wlan[0].mac").signal("packetSentToLower").filterPacket(data)
+                         .assertEvent([withReservation, reservation](const MatchContext& c) {
+                             auto deadline = SimTime::fromRaw(c.get("dataEnd").intValue()) + reservation;
+                             return c.event.treeId == c.get("pendingTree").intValue() &&
+                                    (withReservation ? c.event.time >= deadline : c.event.time < deadline);
+                         })
+                         .describe("sta2 transmits the queued DATA at the expected side of the reservation deadline").within(0.01));
+}
+
+Define_ProtocolTest(wifi_legacy_nav_deferral) { return testNavDeferral("wifi_legacy_nav_deferral", true); }
+Define_ProtocolTest(wifi_legacy_nav_clear) { return testNavDeferral("wifi_legacy_nav_clear", false); }
+
+}
+
+%inifile: test.ini
+[General]
+cmdenv-express-mode = false
+*.tester.cmdenv-log-level = info
+*.radioMedium.cmdenv-log-level = info
+*.tester.testName = ${case="wifi_legacy_nav_deferral","wifi_legacy_nav_clear"}
+*.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+# Keep DIFS plus the longest backoff below 314 us in both runs.
+*.sta2.wlan[*].mac.dcf.channelAccess.cwMin = 7
+*.sta2.wlan[*].mac.dcf.channelAccess.cwMax = 7
+*.sta1.numApps = 2
+*.sta1.app[0].stopTime = 1.001s
+*.sta1.app[1].typename = "UdpSink"
+*.sta1.app[1].localPort = 5001
+*.sta2.numApps = 2
+*.sta2.app[1].typename = "UdpBasicApp"
+*.sta2.app[1].destAddresses = "sta1"
+*.sta2.app[1].destPort = 5001
+*.sta2.app[1].messageLength = 1000B
+*.sta2.app[1].sendInterval = 2ms
+*.sta2.app[1].startTime = 1.001s
+*.sta2.app[1].stopTime = 1.002s
+include ../../ini/_legacy.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_legacy_nav_deferral: PASS
+%contains: stdout
+PROTOCOLTEST wifi_legacy_nav_clear: PASS
+%contains: stdout
+TapRadioMedium: dropped 1, corrupted 0, mutated 0, copied 0
+%contains: stdout
+TapRadioMedium: dropped 1, corrupted 0, mutated 1, copied 0
+%not-contains: stdout
+: FAIL
