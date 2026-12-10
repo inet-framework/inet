@@ -1,17 +1,24 @@
 %description:
 Tests that F-RTO (RFC 5682, frtoEnabled=true) does not start at a timeout
-during a fast recovery (RFC 5682 step 1). The tester deletes the first
-segment and its fast retransmission, and it delays the new segment
-2001:2501 by 2.999 s. The sender sends 2001:2501 at the first duplicate
-ACK, by Limited Transmit (RFC 5681 section 3.2 step 1), so it comes
-before the fast retransmission. The timeout at t=4.005 comes
-during the fast recovery: the timer runs from the fast retransmission at
-t=1.005 (RFC 6298 section 5). The receiver then SACKs the delayed segment,
-which the sender sent once, but F-RTO is not active, and the sender keeps
-the reduction. After the timeout, the duplicate ACK of t=4.006 starts no new
-fast recovery, because RFC 6675 section 5.1 forbids a new recovery until the
-ACK reaches the RecoveryPoint of the timeout (decision D-34 of the staged
-landing); the ACK of t=4.007 then completes the recovery of the timeout.
+during a fast recovery (RFC 5682 section 3.1 and step 1). The client writes
+3000 bytes at t=1. The tester deletes the first segment and its fast
+retransmission. The sender sends 2001:2501 and 2501:3001 at the first two
+duplicate ACKs, by Limited Transmit (RFC 5681 section 3.2 step 1), so they
+come before the fast retransmission, and the tester delays them by 2.999 s
+and 3.002 s. The timeout at t=4.005 comes during the fast recovery: the
+timer runs from the fast retransmission at t=1.005 (RFC 6298 section 5).
+The client writes 1000 more bytes at t=4.006, so new data waits. Then
+2001:2501 arrives before the retransmission of the timeout, and the receiver
+SACKs it; 2501:3001 arrives after it, so the first new ACK after the timeout
+acknowledges 2501, below the RecoveryPoint 3001. An F-RTO sender would send
+new data at this ACK (step 2b) and declare the timeout spurious at the ACK
+of 2501:3001 (step 3b); a sender that undoes at a SACK of data sent once,
+as Linux does, would undo at the SACK of 2001:2501. F-RTO is not active, so
+the sender retransmits 2501:3001 in slow start and keeps the reduction of
+the timeout, which a STATUS request at t=4.011 reads. The duplicate ACK of
+t=4.006 starts no new fast recovery, because RFC 6675 section 5.1 forbids a
+new recovery until the ACK reaches the RecoveryPoint of the timeout
+(decision D-34 of the staged landing).
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -25,8 +32,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-# a7: 2001:2501, which Limited Transmit sends; a8: the fast retransmission of 1:501
-*.tcptester.script="a3 delete; a7 delay 2.999; a8 delete"
+# a7 and a8: 2001:2501 and 2501:3001, which Limited Transmit sends; a9: the fast retransmission of 1:501
+*.tcptester.script="a3 delete; a7 delay 2.999; a8 delay 3.002; a9 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -36,7 +43,8 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 2500"
+*.cli_app.sendScript="1 3000;4.006 1000"  # the second write comes after the timeout and before its first new ACK
+*.cli_app.statusRequestScript="4.011"  # after the ACK of 2501:3001 (at A at t=4.010), before the next ACK
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -56,26 +64,61 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.frtoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# Not the subject: the server ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592). So the receiver acknowledges 2501:3001 before the next segment arrives.
+*.srv_tcp.delayedAckFrameCount = 1
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%contains: stdout
-F-RTO: no detection, the timeout comes during a loss recovery
-
-%# the SACK of the segment that was sent once does not undo the reduction
+%# The timeout comes during the fast recovery, so F-RTO does not start: the algorithm "SHOULD NOT be applied if the TCP
+%# sender is already in loss recovery" (rfc5682.txt:494-496), and the RecoveryPoint 3001 of the fast recovery is not
+%# below SND.UNA (step 1, rfc5682.txt:514-518); Linux starts no F-RTO in a recovery either (tcp_input.c:2596-2598).
+%# B005 SACKs 2001:2501, which the sender sent once. An F-RTO sender stays in step 2 at this duplicate ACK
+%# (rfc5682.txt:520-524); a sender that undoes at a SACK of data sent once, as Linux does, would undo here
+%# (FLAG_ORIG_SACK_ACKED, tcp_input.c:1657-1658, 3228-3230).
 %contains: stdout
 [4.006 B005] A.1000 < B.2000: A 501:501(0) ack 1 win 5000   Option(s): NOP NOP SACK[501,2501)
 
-%not-contains: stdout
-F-RTO: spurious
-
-%# RFC 6675 section 5.1: no new fast recovery at the duplicate ACK of t=4.006
+%# B006, the ACK of the retransmission of 1:501, is the first new ACK after the timeout. It does not cover 3001, the
+%# highest sequence number sent so far (rfc5682.txt:526-528), and the 1000 bytes of t=4.006 wait, so an F-RTO sender
+%# would send two new segments here, 3001:3501 and 3501:4001 (step 2b, rfc5682.txt:536-538).
 %contains: stdout
-No new loss recovery before the RecoveryPoint of the RTO (RFC 6675 section 5.1)
+[4.007 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
 
+%# B007 acknowledges 2501:3001, which the sender sent once: an F-RTO sender would declare the timeout spurious here
+%# (step 3b, rfc5682.txt:570-577).
 %contains: stdout
-tcpdump finished, A:9 B:6 segments
+[4.009 B007] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
+
+%# Without F-RTO, the sender goes on with the slow-start retransmissions of the conventional RTO recovery
+%# (rfc5682.txt:516-518; rfc5681.txt:403-409). The timeout marked 2501:3001 as lost, as the sender sent it 3 s before
+%# (rfc8985.txt:909-919), and a lost segment goes before new data (rfc6675.txt:299-315). B006 grows cwnd to two
+%# segments (below), so at B006 the sender sends 2501:3001 again, and then the new 3001:3501.
+%contains: stdout
+[4.009 A011] A.1000 > B.2000: A 2501:3001(500) ack 501 win 5000
+%contains: stdout
+[4.009 A012] A.1000 > B.2000: A 3001:3501(500) ack 501 win 5000
+
+%# B005 and B006 lie below the RecoveryPoint of the timeout, 3001, so neither starts a new fast recovery
+%# (rfc6675.txt:535-541): no retransmission of 1:501 follows them. The client sends 13 segments: the SYN, the ACK of the
+%# handshake, the four segments of the initial window, the two of Limited Transmit, the fast retransmission, the
+%# retransmission of the timeout, A011, A012, and 3501:4001 at B007.
+%contains: stdout
+tcpdump finished, A:13 B:10 segments
+
+%# The timeout sets ssthresh to no more than max(FlightSize / 2, 2*SMSS) (rfc5681.txt:374-379): with 1:3001
+%# outstanding, 1500; the floor 2*SMSS is 1000, and Linux keeps the 1000 of the fast recovery, as it reduces ssthresh
+%# once in a window (tcp_input.c:2564-2571). The timeout sets cwnd to one segment (rfc5681.txt:403-405). B006 grows it
+%# to 1000, as cwnd is below ssthresh (min(N, SMSS), rfc5681.txt:287-302), and B007 by at most SMSS more
+%# (rfc5681.txt:292-293, 317-321): so cwnd is 1000 to 1500. The STATUS request at t=4.011 comes after B007 reaches the
+%# client and before the next ACK. An undo would restore at least cwnd 2000, the initial window of rfc3390
+%# (rfc5681.txt:244-249), and ssthresh 4294967295, the value before the fast recovery (Linux
+%# tcp_undo_cwnd_reduction(), tcp_input.c:2857-2865; tcp_cong.c:523-528); the Eifel response sets ssthresh to
+%# max(FlightSize, ssthresh) of before the loss recovery, 3000 or more here (rfc4015.txt:175-178, 212-213).
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=(?:1[0-4]\d\d|1500) ssthresh=(?:1[0-4]\d\d|1500)$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

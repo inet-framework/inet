@@ -2,14 +2,16 @@
 Tests that each retransmission timeout starts a new undo context (Linux
 tcp_enter_loss(), lossUndoEnabled=true). The tester deletes the first data
 segment, and the timeout at t=4 retransmits it. This loss is real, so no
-D-SACK comes. At t=10 the sender sends two segments. The receiver sends
-one ACK for both (RFC 5681 section 4.2), and the tester delays this ACK
-by 6.5 s. The timeout at t=16 retransmits 501:1001, and the
-receiver reports it by a D-SACK. The D-SACK proves that the only
+D-SACK comes. The 4000 bytes of t=5 then grow cwnd in congestion avoidance,
+so at t=10 the sender sends three segments at once. The tester delays the
+two ACKs of these segments by 1.5 s, and the timeout at t=11 retransmits
+4501:5001. The receiver reports it by a D-SACK, which proves that the only
 retransmission of the second episode was not necessary, so the sender
-restores cwnd 1000 and ssthresh 1000, the values before the second timeout.
-If the second timeout kept the context of the first, the retransmission of
-t=4, which no D-SACK confirms, would stop the undo.
+restores the window of before the second timeout, at least three segments;
+a STATUS request at t=11.2 reads it. Without the undo, cwnd is at most two
+segments: one after the timeout, and one more for the ACK. If the second
+timeout kept the context of the first, the retransmission of t=4, which no
+D-SACK confirms, would stop the undo.
 
 %inifile: omnetpp.ini
 [General]
@@ -24,7 +26,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a3 delete; b3 delay 6.5"  # b3: the ACK of the two segments of t=10
+*.tcptester.script="a3 delete; b7 delay 1.5; b8 delay 1.5"  # b7, b8: the ACKs of the three segments of t=10
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -34,7 +36,8 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 500;10 2000"
+*.cli_app.sendScript="1 500;5 4000;10 1500"
+*.cli_app.statusRequestScript="11.2" # after the D-SACK of t=11.003, before the delayed ACKs
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -63,15 +66,47 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the D-SACK of the second timeout's retransmission (RFC 2883 section 4, rfc2883.txt:178-180). It is B004: the ACK
-%# of the first retransmission is B002, and the two segments of t=10 get one ACK, B003 (RFC 5681 section 4.2,
-%# rfc5681.txt:593-594)...
-%contains: stdout
-[16.003 B004] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP SACK[501,1001)
-
-%# ...undoes the reduction of the second timeout only
-%contains: stdout
-Undoing spurious cwnd reduction (D-SACK): cwnd=1000, ssthresh=1000
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+    elsif ($sor =~ /^\[\]: (STATUS: cwnd=.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The first timeout sets cwnd to one segment and ssthresh to 1000, max(FlightSize / 2, 2*SMSS) (rfc5681.txt:376-379,
+%# 401-404), and the ACK of its retransmission gives cwnd 1000. The four ACKs of the data of t=5 come above ssthresh,
+%# so congestion avoidance grows cwnd, by about one SMSS per RTT (rfc5681.txt:312-321; equation (3),
+%# rfc5681.txt:347-350). So at t=10 the three segments go at once: cwnd is at least 1500 (rfc5681.txt:152-154). P is
+%# on the last buffered segment (rfc9293.txt:2488-2490). The receiver acknowledges the second full-sized segment at
+%# once and the third after 200 ms (rfc5681.txt:593-596; delayedAckTimeout, Tcp.ned:515), and the tester holds both
+%# ACKs. The samples of t=5 give an RTO of 1 s (rfc6298.txt:133-137, 157-158), so the second timeout comes at t=11 and
+%# retransmits the earliest unacknowledged segment (rfc6298.txt:258-259). The receiver holds it already, so its ACK
+%# covers all data and reports the duplicate by a D-SACK in the first block (rfc2883.txt:178-180). The undo then
+%# restores at least the window of before the timeout: Linux takes max(cwnd, prior_cwnd) (tcp_undo_cwnd_reduction(),
+%# tcp_input.c:2857-2865; tcp_reno_undo_cwnd(), tcp_cong.c:523-528), and RFC 4015 gives FlightSize + min(bytes_acked,
+%# IW) = 1500 (rfc4015.txt:203-213). Without the undo, the timeout sets cwnd to one segment (rfc5681.txt:401-404), and
+%# slow start adds at most one SMSS for the ACK (rfc5681.txt:292-293): at most 1000. The restored ssthresh is left
+%# free: RFC 4015 gives pipe_prev = max(FlightSize, ssthresh) = 1500 (rfc4015.txt:176-178), Linux max(ssthresh,
+%# tcp_current_ssthresh()) of the timeout (tcp_input.c:2568, 2862-2863; include/net/tcp.h:1540-1550).
+%contains-regex: postrun-command(1).out
+^\[10\.001 A013\] A\.1000 > B\.2000: A 4501:5001\(500\) ack 501 win 5000 *
+\[10\.001 A014\] A\.1000 > B\.2000: A 5001:5501\(500\) ack 501 win 5000 *
+\[10\.001 A015\] A\.1000 > B\.2000: A P 5501:6001\(500\) ack 501 win 5000 *
+\[10\.003 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 5501 win 5000 # removing original
+\[10\.203 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 6001 win 5000 # removing original
+\[11\.001 A016\] A\.1000 > B\.2000: A 4501:5001\(500\) ack 501 win 5000 *
+\[11\.003 B009\] A\.1000 < B\.2000: A 501:501\(0\) ack 6001 win 5000   Option\(s\): NOP NOP SACK\[4501,5001\)
+STATUS: cwnd=(?:1[5-9]\d\d|[2-9]\d\d\d) ssthresh=\d+$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

@@ -5,7 +5,9 @@ of four segments by 211.5 ms, so the probe at t=1.015 retransmits it and
 arrives first. The ACK of 2001 covers the probe without a D-SACK, so the
 sender waits (section 7.4.2). Then the original arrives, and the receiver
 reports it by a D-SACK that ends at the end of the probe: both the original
-and the probe arrived, and the episode ends with no response.
+and the probe arrived, and the episode ends with no response. STATUS
+requests at t=2 and at t=7, after the ACK of the data of t=6, read the
+initial ssthresh; a response would lower it.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -30,6 +32,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 2000;6 500"
+*.cli_app.statusRequestScript="2,7"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -66,8 +69,17 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [1.214 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1501,2001)
 
-%not-contains: stdout
-TLP: the probe repaired
+%# The D-SACK matches TLP.end_seq, 2001, so the episode ends with no congestion response (rfc8985.txt:1126-1130). A
+%# response "equivalent to a fast recovery" (rfc8985.txt:1117-1121) would set ssthresh to no more than
+%# max(FlightSize / 2, 2*SMSS) (rfc5681.txt:376-379, 483-484), at most 1000 here. So ssthresh keeps its initial
+%# value, "arbitrarily high" (rfc5681.txt:267; Tcp.ned:536), at t=2 and also after the next ACK above TLP.end_seq, at
+%# t=6.203, which would start the response of a sender that kept the episode (rfc8985.txt:1131-1133). At t=2 cwnd is
+%# the initial window of rfc3390, 2000 (rfc5681.txt:244-249), grown by min(N, SMSS) at the ACKs of 1001 and 2001
+%# (rfc5681.txt:292-302): 3000. After the idle time, cwnd restarts at no more than RW = min(IW, cwnd)
+%# (rfc5681.txt:575, 585-587), and the ACK of t=6.203 grows it by rules that the sources leave free, so the second
+%# block leaves cwnd free.
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=3000 ssthresh=4294967295\n(?:[^\n]*\n)*?\[\]: STATUS: cwnd=\d+ ssthresh=4294967295$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

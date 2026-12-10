@@ -4,7 +4,9 @@ the episode (Linux undo_retrans). The tester delays one segment of a burst
 by 0.3 ms and drops another. The fast recovery retransmits both: the delayed
 one needlessly, the dropped one by step (C) of RFC 6675. The receiver reports
 only the first by a D-SACK, so the reduction stays: the retransmission by
-step (C) counts too, and a loss was real.
+step (C) counts too, and a loss was real. STATUS requests at t=2.5, after
+the recovery, and at t=4, after the last ACK, read the reduced cwnd and
+ssthresh; an undo would restore cwnd 3000 and the initial ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -30,6 +32,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 2000;2 3000;3 500"
+*.cli_app.statusRequestScript="2.5,4"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -59,9 +62,16 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [2.007 B009] A.1000 < B.2000: A 501:501(0) ack 3001 win 4000   Option(s): NOP NOP SACK[2001,2501)[3501,5001)
 
-%# ...but the other retransmission repaired a real loss, so nothing is undone
-%not-contains: stdout
-Undoing spurious cwnd reduction
+%# ...but the other retransmission repaired a real loss, so nothing is undone. The recovery starts with 2001:5001
+%# outstanding and no Limited Transmit data, and sets ssthresh to no more than max(FlightSize / 2, 2*SMSS) = 1500
+%# (rfc5681.txt:376-379, 483-484); the floor is 2*SMSS, 1000. The ACK of 5001 at t=2.007 ends the recovery, and PRR
+%# then sets cwnd = ssthresh (rfc9937.txt:550-556), which the first STATUS block reads. The ACK of t=3.203 grows cwnd
+%# by rules that the sources leave free (at cwnd = ssthresh, slow start or congestion avoidance, rfc5681.txt:287-290),
+%# so the second block, after the last ACK, leaves cwnd free; ssthresh keeps its value. An undo would restore cwnd
+%# 3000, the window before the recovery, and ssthresh 4294967295 (Linux tcp_undo_cwnd_reduction(),
+%# tcp_input.c:2857-2865; tcp_reno_undo_cwnd(), tcp_cong.c:523-528).
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=(1[0-4]\d\d|1500) ssthresh=\1\n(?:[^\n]*\n)*?\[\]: STATUS: cwnd=\d+ ssthresh=\1$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

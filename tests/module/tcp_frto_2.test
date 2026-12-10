@@ -7,7 +7,9 @@ timeout comes. It clears the SACK marks (RFC 2018 section 8). The ACK of
 the retransmission acknowledges 1501, and the data above 501 was sent once.
 But the receiver reported that data before the timeout, so the loss was
 real (Linux FLAG_ORIG_SACK_ACKED skips TCPCB_SACKED_ACKED), and the sender
-keeps the reduction.
+keeps the reduction. STATUS requests at t=5 and at t=7, after the last ACK,
+read the cwnd and the ssthresh of the timeout; an undo would restore cwnd
+2000 and the initial ssthresh.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -32,6 +34,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 1500;6 500"
+*.cli_app.statusRequestScript="5,7"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -65,11 +68,17 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [4.003 B004] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000
 
-%contains: stdout
-F-RTO: the first new ACK after the timeout acknowledges no data that was sent once, the loss is real
-
-%not-contains: stdout
-F-RTO: spurious
+%# The timeout sets ssthresh to no more than max(FlightSize / 2, 2*SMSS) (rfc5681.txt:376-379), with 1:1501
+%# outstanding: 1000, also the floor 2*SMSS; and cwnd to one segment, 500 (rfc5681.txt:401-404). B004 covers the
+%# RecoveryPoint 1501 and no more, so F-RTO reverts "to the conventional RTO recovery" and sets cwnd to "no more than
+%# 2 * MSS" (step 2.a, rfc5682.txt:529-533): slow start grows cwnd by min(N, SMSS) for the 1000 new bytes
+%# (rfc5681.txt:292-302), to 1000, which the first STATUS block reads; nothing happens from B004 to t=6. The ACK of
+%# t=6.203 grows cwnd by rules that the sources leave free (at cwnd = ssthresh, slow start or congestion avoidance,
+%# rfc5681.txt:287-290), so the second block leaves cwnd free; ssthresh keeps its value. An undo would restore cwnd
+%# 2000, the initial window of rfc3390 (rfc5681.txt:244-249), and ssthresh 4294967295 (Linux
+%# tcp_undo_cwnd_reduction(), tcp_input.c:2857-2865; tcp_cong.c:523-528).
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=1000 ssthresh=1000\n(?:[^\n]*\n)*?\[\]: STATUS: cwnd=\d+ ssthresh=1000$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

@@ -1,8 +1,10 @@
 %description:
 TcpCubic reduces the window by beta = 0.7 at a fast retransmit (RFC 9438
 section 4.6), where Reno halves it. The tester drops segment a12. At the
-third duplicate ACK, cwnd is 10 segments, and CUBIC sets ssthresh and
-cwnd to 7 segments (7168 bytes); Reno would set 5.
+third duplicate ACK, 10 segments are in flight, besides the two segments
+of Limited Transmit, and CUBIC sets ssthresh to 7 segments (7168 bytes);
+Reno would set at most 5. No other loss follows, so a STATUS request at
+t=2 still reads ssthresh 7168.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,21 +17,48 @@ cmdenv-express-mode=false
 *.testing=true
 
 *.tcptester.cmdenv-log-level=DEBUG
-*.cli_tcp.**.cmdenv-log-level=DETAIL
+*.cli_app.cmdenv-log-level=INFO
 **.cmdenv-log-level=OFF
 
 *.*_tcp.tcpAlgorithmClass = "TcpCubic"
 
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=32768B # 32 1024-byte segments
+*.cli_app.statusRequestScript="2"
 
 *.tcptester.script="a12 delete"  # drop a segment to force fast retransmit
 
 include ../../lib/defaults.ini
 
+%#--------------------------------------------------------------------------------------------------------------
+%# The flight at the loss. Slow start grows cwnd by the acknowledged bytes, cwnd = cwnd + min(N, L * SMSS) with L = 8
+%# (RFC 9406, rfc9406.txt:195, 262), the slow start that CUBIC SHOULD use (rfc9438.txt:840-842): from one segment
+%# (initialWindow "rfc2001") to 10 segments at B006, which acknowledges two segments. So B006 lets four new segments
+%# go (A018-A021). The receiver acknowledges each of the five out-of-order segments at once (rfc5681.txt:637-640), so
+%# B007 to B011 are duplicate ACKs. The first two send one new segment each, by Limited Transmit (A022, A023;
+%# rfc5681.txt:473-477), and the third starts the fast retransmit (A024, rfc5681.txt:488).
 %contains: stdout
-Loss at cwnd=10 segments, in flight=10 segments
- set cwnd=7168, ssthresh=7168
+[1.215 B006] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.215 B007] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.215 B008] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.215 B009] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.215 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.215 B011] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.217 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
+[1.217 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
+[1.217 A020] A.1000 > B.2000: A 17409:18433(1024) ack 501 win 16384
+[1.217 A021] A.1000 > B.2000: A 18433:19457(1024) ack 501 win 16384
+[1.217 A022] A.1000 > B.2000: A 19457:20481(1024) ack 501 win 16384
+[1.217 A023] A.1000 > B.2000: A 20481:21505(1024) ack 501 win 16384
+[1.217 A024] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
+%#--------------------------------------------------------------------------------------------------------------
+%# At the third duplicate ACK, 9217:21505 is outstanding. The data of Limited Transmit, 19457:21505, "MUST NOT be
+%# included" (rfc5681.txt:483-486), so flight_size, "as defined in [RFC5681]" (rfc9438.txt:646-647), is 10 segments,
+%# 10240 bytes. "ssthresh = flight_size * beta_cubic", with beta_cubic 0.7 (rfc9438.txt:642, 678): 7168 bytes. Reno
+%# gives at most 5120 (equation (4), rfc5681.txt:379). The rest of the transfer has no loss, so ssthresh keeps this
+%# value; cwnd grows by the CUBIC function in congestion avoidance, which this test leaves free.
+%contains-regex: stdout
+^STATUS: cwnd=\d+ ssthresh=7168$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
