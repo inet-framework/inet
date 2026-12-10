@@ -1,8 +1,9 @@
 %description:
 An HT-capable AP must not serialize a management frame before its radio has
 published a valid primary channel.  A radio channel of -1 suppresses the
-initial channel signal when the transmitter is also unconfigured, so initialization reports the
-missing MIB-owned channel instead of serializing an invalid value.
+initial channel signal when the transmitter is also unconfigured. Both the
+MIB-owned primary channel and the channel's band details are unavailable.
+Initialization must reject this state before any management frame transmission.
 
 %file: test.ned
 // Author: Miguel González-López
@@ -39,7 +40,5 @@ record-scalar-results = false
 
 %exitcode: 1
 
-%postrun-command: grep "<!>" test.* > test_err.out || true
-
-%contains: test_err.out
-IEEE 802.11 primary channel is unavailable
+%contains-regex: stderr
+<!>.*(IEEE 802\.11 primary channel is unavailable|HT Operation channel conversion requires radioChannelChanged with IEEE 802\.11 band details)

@@ -273,30 +273,37 @@ class Ieee80211MgmtApChannelChangeTest : public cSimpleModule
 
         // 5. Invalid primary channel rejected before committing
         // Both signal-driven notifications and direct MIB calls must validate against active band.
+        auto checkUnchangedOperation = [&]() {
+            ASSERT(mib->requirePrimaryChannel() == 0);
+            ASSERT(mib->getHtOperation().primaryChannel == 0);
+            ASSERT(mib->getHtOperation().secondaryChannelOffset == 1);
+            ASSERT(mib->getHtOperation().operatingChannelWidth == MHz(40));
+            const auto *state = mib->findPeerHtState(staAddress);
+            ASSERT(state != nullptr && state->valid);
+            ASSERT(state->negotiatedCapabilities.operation.primaryChannel == 0);
+            ASSERT(state->negotiatedCapabilities.operation.secondaryChannelOffset == 1);
+            ASSERT(state->negotiatedCapabilities.operation.operatingChannelWidth == MHz(40));
+        };
         bool threwSignalInvalidChannel = false;
         try {
             physicallayer::Ieee80211RadioChannelChangedDetails details(mgmt->getHtOperationBand());
             radio->emit(physicallayer::Ieee80211Radio::radioChannelChangedSignal, 99, &details);
         }
         catch (const cRuntimeError& e) {
-            threwSignalInvalidChannel = true;
+            threwSignalInvalidChannel = strstr(e.what(), "Invalid primary channel 99") != nullptr;
         }
         ASSERT(threwSignalInvalidChannel);
+        checkUnchangedOperation();
 
         bool threwMibInvalidChannel = false;
         try {
             mib->setPrimaryChannel(99, mgmt->getHtOperationBand());
         }
         catch (const cRuntimeError& e) {
-            threwMibInvalidChannel = true;
+            threwMibInvalidChannel = strstr(e.what(), "Invalid primary channel 99") != nullptr;
         }
         ASSERT(threwMibInvalidChannel);
-
-        // Prior state remains untouched
-        ASSERT(mib->requirePrimaryChannel() == 0);
-        ASSERT(mib->getHtOperation().primaryChannel == 0);
-        ASSERT(mib->getHtOperation().secondaryChannelOffset == 1);
-        ASSERT(mib->getHtOperation().operatingChannelWidth == MHz(40));
+        checkUnchangedOperation();
         std::cout << "Invalid channel change rejected before commit.\n";
 
         // 6. Dynamic band change
@@ -332,12 +339,11 @@ class Ieee80211MgmtApChannelChangeTest : public cSimpleModule
             mib->setPrimaryChannel(0, &physicallayer::Ieee80211CompliantBands::band5GHz);
         }
         catch (const cRuntimeError& e) {
-            threwInvalidBand = true;
+            threwInvalidBand = strstr(e.what(), "Invalid primary channel 0") != nullptr;
         }
         ASSERT(threwInvalidBand);
-        ASSERT(mib->requirePrimaryChannel() == 0);
-        ASSERT(mib->getHtOperation().primaryChannel == 0);
-        ASSERT(mib->getHtOperation().secondaryChannelOffset == 1);
+        ASSERT(mgmt->getHtOperationBand() == &testBand5GHz);
+        checkUnchangedOperation();
 
         std::cout << "Dynamic band change revalidated against new active band.\n";
 

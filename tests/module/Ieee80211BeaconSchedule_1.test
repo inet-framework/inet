@@ -7,6 +7,7 @@ notifications without band details.
 %file: TestBeaconSchedule.cc
 // Author: Miguel González-López
 #include "inet/common/packet/Packet.h"
+#include "inet/common/packet/serializer/ChunkSerializerRegistry.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
@@ -176,15 +177,21 @@ void TestBeaconSchedule::activity()
         int expectedChannel = band == &mappedBand ? 1 : -1;
         for (const auto& body : {ap->lastBeacon, ap->lastProbe}) {
             ASSERT(body->getChannelNumber() == expectedChannel);
-            Packet packet("custom-band-body", body);
-            const auto bytes = packet.peekDataAsBytes()->getBytes();
-            ASSERT(bytes.size() == body->getChunkLength().get<B>());
+            MemoryOutputStream stream;
+            ChunkSerializerRegistry::getInstance().getSerializer(typeid(*body))->serialize(stream, body, b(0), b(-1));
+            ASSERT(stream.getLength() == body->getChunkLength());
+            const auto& bytes = stream.getData();
+            ASSERT(bytes.size() >= 12);
             bool found = false;
-            for (size_t offset = 12; offset + 1 < bytes.size(); offset += 2 + bytes[offset + 1]) {
+            for (size_t offset = 12; offset < bytes.size(); ) {
+                ASSERT(offset + 2 <= bytes.size());
+                size_t length = bytes[offset + 1];
+                ASSERT(offset + 2 + length <= bytes.size());
                 if (bytes[offset] == 3) {
-                    ASSERT(bytes[offset + 1] == 1 && bytes[offset + 2] == expectedChannel);
+                    ASSERT(length == 1 && bytes[offset + 2] == expectedChannel);
                     found = true;
                 }
+                offset += 2 + length;
             }
             ASSERT(found == (expectedChannel != -1));
         }
