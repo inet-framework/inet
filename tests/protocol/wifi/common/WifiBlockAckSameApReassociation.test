@@ -9,6 +9,8 @@ The fixture requests reassociation before the old traffic completes.
 %file: SameApReassociation.cc
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
+#include "inet/common/TimeTag_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
 
 namespace inet::protocoltest {
@@ -103,6 +105,13 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
 };
 Define_Module(BlockAckReassociationAgent);
 
+static bool isFromNewBurst(const MatchContext& c, simtime_t burstStart)
+{
+    const auto& payload = c.event.packet->peekData<ApplicationPacket>();
+    auto creation = payload->findTag<CreationTimeTag>();
+    return creation != nullptr && creation->getCreationTime() >= burstStart;
+}
+
 Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
 {
     return ProtocolTest("wifi_block_ack_same_ap_reassociation")
@@ -121,9 +130,11 @@ Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
         .once(on("sta1.wlan[0].agent").signal("rolesAfterReplacement").assertValue(0)
             .describe("both endpoints cleared both old agreement roles").within(0.001))
         .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper")
-            .describe("new downlink DATA reaches UDP").within(0.3)))
+            .filterEvent([](const MatchContext& c) { return isFromNewBurst(c, SimTime(1310, SIMTIME_MS)); })
+            .describe("new downlink DATA reaches UDP").within(0.4)))
         .meanwhile(atLeastTimes(1, on("sta2.udp").signal("packetSentToUpper")
-            .describe("new uplink DATA reaches UDP").within(0.3)))
+            .filterEvent([](const MatchContext& c) { return isFromNewBurst(c, SimTime(1300, SIMTIME_MS)); })
+            .describe("new uplink DATA reaches UDP").within(0.4)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 return dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
