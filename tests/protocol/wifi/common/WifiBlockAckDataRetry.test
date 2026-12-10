@@ -5,6 +5,8 @@ reply, or drops every reply to exercise the retry limits zero through four.
 With a successful BAR retry, the original DATA needs no retransmission. When retries are exhausted
 or the bitmap reports missing DATA, DATA retransmission retains its sequence and TID with Retry set.
 Real association and ADDBA precede the DATA exchange.
+The AP receives the soliciting BAR and its Basic Block Ack bit zero refers to the DATA's
+full starting Sequence Control, including the fragment number (IEEE 802.11-2016, 9.3.1.9.2).
 IEEE Std 802.11-2024, 9.2.4.1.6 defines Retry for retransmitted standalone DATA.
 
 %extraargs: -r 0..6
@@ -57,6 +59,9 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
             .capture("sequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
+            .capture("fragment", [](const PacketEvent& event) {
+                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber());
+            })
             .capture("tid", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
             })
@@ -64,7 +69,8 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
                 return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
             })
             .assertEvent([](const MatchContext& c) {
-                return !c.event.packet->peekAtFront<Ieee80211DataHeader>()->getRetry();
+                const auto& data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return !data->getRetry() && !data->getMoreFragments() && data->getFragmentNumber() == 0;
             })
             .describe("first standalone DATA under the accepted agreement").within(1.05))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
@@ -72,10 +78,16 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
             .assertEvent([](const MatchContext& c) {
                 auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
                 return bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    bar->getFragmentNumber() == c.get("fragment").intValue() &&
                     bar->getTidInfo() == c.get("tid").intValue();
             })
+            .capture("barTree", [](const PacketEvent& event) { return cValue(event.treeId); })
             .capture("barTxop0", txopStart)
-            .describe("BAR requests feedback for the outstanding DATA").within(0.02));
+            .describe("BAR requests feedback for the outstanding DATA").within(0.02))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("barTree").intValue(); })
+            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+            .describe("AP successfully receives that BAR").within(0.02));
     auto reply = tap("radioMedium").from("ap").to("sta1").filterPacket(feedback);
     if (negativeBitmap)
         test.meanwhile(reply.nth(1).mutate(clearBitmap).describe("clear the first feedback bitmap at the originator"));
@@ -91,9 +103,10 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
             .assertEvent([](const MatchContext& c) {
                 auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 return ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    ba->getFragmentNumber() == c.get("fragment").intValue() &&
                     ba->getTidInfo() == c.get("tid").intValue() && ba->getBlockAckBitmap(0).getBit(0);
             })
-            .describe("the AP acknowledges the captured DATA").within(0.02));
+            .describe("the AP acknowledges the captured DATA at the full starting Sequence Control").within(0.02));
     if (negativeBitmap)
         test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket(feedback)
@@ -139,6 +152,7 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
                     auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                     return reply->getTidInfo() == c.get("tid").intValue() &&
                         reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                        reply->getFragmentNumber() == c.get("fragment").intValue() &&
                         reply->getBlockAckBitmap(0).getBit(0);
                 })
                 .describe("the BAR retry receives a Block Ack").within(0.01))
