@@ -104,6 +104,8 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
                 handler.processResponse(new Packet("ACK", makeShared<Ieee80211AckFrame>()));
                 ASSERT(submissions == 2);
             }
+            else
+                ASSERT(submissions == kind);
             ASSERT(!handler.isSequenceRunning());
             ASSERT(handler.getContext() == nullptr);
         }

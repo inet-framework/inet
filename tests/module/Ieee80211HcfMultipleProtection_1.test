@@ -130,6 +130,7 @@ class ProtectionRateSelection : public IQosRateSelection {
 };
 
 class ProtectionHcf : public Hcf {
+    simtime_t expectedReservationEnd = SIMTIME_ZERO;
   public:
     ProtectionRateSelection tracedSelection;
     int failures = 0;
@@ -139,7 +140,6 @@ class ProtectionHcf : public Hcf {
     std::vector<simtime_t> burstEnds;
     std::vector<simtime_t> burstFinishTimes;
     std::vector<simtime_t> burstStarts;
-    std::vector<simtime_t> completedEndpoints;
     int currentData = 0;
     bool injectedOtherAc = false;
     int starts = 0;
@@ -174,8 +174,7 @@ class ProtectionHcf : public Hcf {
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
         ASSERT(starts == finishes + 1);
         auto owner = edca->getChannelOwner()->getTxopProcedure();
-        if (currentData == 0 && owner->getDuration() == 0)
-            ASSERT(owner->getReservationEnd() == 0);
+        ASSERT(owner->getReservationEnd() == expectedReservationEnd);
         bool accepted = Hcf::transmitFrame(packet, ifs);
         if (sender() && scenario() == 5 && !injectedOtherAc) {
             injectedOtherAc = true;
@@ -187,14 +186,16 @@ class ProtectionHcf : public Hcf {
         ASSERT(starts == finishes);
         ASSERT(frameSequenceHandler->isSequenceRunning());
         ASSERT(frameSequenceHandler->getContext() != nullptr);
+        ASSERT(edca->getChannelOwner()->getTxopProcedure()->getReservationEnd() == SIMTIME_ZERO);
+        expectedReservationEnd = SIMTIME_ZERO;
         starts++;
         Hcf::frameSequenceStarted();
     }
     void originatorProcessTransmittedFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto owner = edca->getChannelOwner()->getTxopProcedure();
-        ASSERT(owner->getReservationEnd() >= simTime() + header->getDurationField());
-        completedEndpoints.push_back(owner->getReservationEnd());
+        expectedReservationEnd = std::max(expectedReservationEnd, simTime() + header->getDurationField());
+        ASSERT(owner->getReservationEnd() == expectedReservationEnd);
         if (dynamicPtrCast<const Ieee80211DataOrMgmtHeader>(header))
             currentData++;
         Hcf::originatorProcessTransmittedFrame(packet);
@@ -203,6 +204,7 @@ class ProtectionHcf : public Hcf {
         ASSERT(starts == finishes + 1);
         finishes++;
         auto owner = edca->getChannelOwner()->getTxopProcedure();
+        ASSERT(owner->getReservationEnd() == expectedReservationEnd);
         burstData.push_back(currentData);
         burstEnds.push_back(owner->getReservationEnd());
         burstFinishTimes.push_back(simTime());
@@ -304,6 +306,7 @@ class ProtectionTest : public cSimpleModule {
         }
         auto sender = check_and_cast<ProtectionHcf *>(getModuleByPath("^.sender.wlan[0].mac.hcf"));
         auto receiver = check_and_cast<ProtectionHcf *>(getModuleByPath("^.receiver.wlan[0].mac.hcf"));
+        auto observer = check_and_cast<ProtectionHcf *>(getModuleByPath("^.observer.wlan[0].mac.hcf"));
         auto senderMac = check_and_cast<ProtectionMac *>(getModuleByPath("^.sender.wlan[0].mac"));
         auto receiverMac = check_and_cast<ProtectionMac *>(getModuleByPath("^.receiver.wlan[0].mac"));
         auto observerMac = check_and_cast<ProtectionMac *>(getModuleByPath("^.observer.wlan[0].mac"));
@@ -320,7 +323,6 @@ class ProtectionTest : public cSimpleModule {
                 scenario == 5, scenario == 7);
         if (scenario == 5) {
             wait(SimTime(100, SIMTIME_US));
-            auto observer = check_and_cast<ProtectionHcf *>(getModuleByPath("^.observer.wlan[0].mac.hcf"));
             observer->inject(26, false, false, 0);
         }
         wait(SimTime(350, SIMTIME_US));
@@ -328,6 +330,10 @@ class ProtectionTest : public cSimpleModule {
         ASSERT(!senderMac->transmissions.empty());
         ASSERT(receiverRx->localUpdates == 0);
         ASSERT(senderRx->localUpdates == 0);
+        ASSERT(observerRx->localUpdates == 0);
+        ASSERT(sender->starts > 0);
+        for (auto hcf : {sender, receiver, observer})
+            ASSERT(hcf->starts == hcf->finishes);
         if (scenario != 8)
             ASSERT(!senderRx->successfulEndpoints.empty());
         simtime_t propagation = getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
