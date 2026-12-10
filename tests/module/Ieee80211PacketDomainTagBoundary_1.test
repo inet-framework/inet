@@ -44,10 +44,16 @@ Define_Module(TaggedUdpBasicApp);
 
 class CheckingUdpSink : public UdpSink
 {
+  public:
+    bool receivedTaggedSourceDatagram = false;
+
   protected:
     virtual void processPacket(Packet *packet) override
     {
         ASSERT(packet->findTag<Ieee80211MgmtTransactionTag>() == nullptr);
+        const auto& payload = packet->peekAtFront<ApplicationPacket>();
+        if (payload->getSequenceNumber() == 0 && payload->getChunkLength() == B(100))
+            receivedTaggedSourceDatagram = true;
         UdpSink::processPacket(packet);
     }
 };
@@ -96,6 +102,8 @@ class Ieee80211PacketDomainTagBoundaryTest : public cSimpleModule, public cListe
         wait(SimTime(100, SIMTIME_MS));
         ASSERT(sourcePacketsWithTransactionTag > 0);
         ASSERT(destinationPackets > 0);
+        auto sink = check_and_cast<CheckingUdpSink *>(getModuleByPath("^.destinationHost.app[0]"));
+        ASSERT(sink->receivedTaggedSourceDatagram);
         std::cout << "Packet-domain receiver tag boundary verified.\n";
     }
 };
