@@ -6,14 +6,33 @@ sends for unfragmented Basic DATA in a zero-limit TXOP.
 
 %file: BasicZeroTxopAsymmetricCts.cc
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::protocoltest {
 
+class AsymmetricCtsRateSelection : public QosRateSelection
+{
+  public:
+    const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *, const Ptr<const Ieee80211RtsFrame>&, ResponseQueryRole) override
+    {
+        return modeSet->getMode(bps(par("responseCtsFrameBitrate").doubleValue()));
+    }
+};
+Define_Module(AsymmetricCtsRateSelection);
+
 class AsymmetricCtsHcf : public BlockAckLifecycleHcf
 {
+  protected:
+    void doBuildInside() override
+    {
+        BlockAckLifecycleHcf::doBuildInside();
+        getSubmodule("rateSelection")->deleteModule();
+        cModuleType::get("AsymmetricCtsRateSelection")->create("rateSelection", this)->buildInside();
+    }
+
   public:
     const Packet *getProtectedData() const
     {
@@ -105,9 +124,15 @@ Define_ProtocolTest(wifi_basic_zero_txop_asymmetric_cts) { return verifyCtsReser
 
 }
 
-%file: AsymmetricCtsHcf.ned
+%file: BasicZeroTxopAsymmetricCts.ned
+import inet.linklayer.ieee80211.mac.rateselection.QosRateSelection;
 import inet.protocoltest.wifi.BlockAckLifecycleHcf;
-
+simple AsymmetricCtsRateSelection extends QosRateSelection
+{
+    parameters:
+        rateControlModule = default("^.rateControl");
+        @class(::inet::protocoltest::AsymmetricCtsRateSelection);
+}
 module AsymmetricCtsHcf extends BlockAckLifecycleHcf
 {
     parameters:
@@ -136,6 +161,8 @@ module AsymmetricCtsHcf extends BlockAckLifecycleHcf
 *.sta1.app[1].sendInterval = 1us
 *.sta1.app[1].stopTime = 1.0200025s
 *.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.sta1.wlan[0].mac.hcf.typename = "AsymmetricCtsHcf"
+*.ap.wlan[0].mac.hcf.typename = "AsymmetricCtsHcf"
 *.sta1.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${6Mbps,24Mbps ! case}
 *.ap.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = 6Mbps
 *.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = 0s
