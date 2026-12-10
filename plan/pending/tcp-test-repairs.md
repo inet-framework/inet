@@ -243,7 +243,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     shows the same patches.
   - S6 gets one more item: `tcp_icmp_frag_syn_2` announces `MaxSegSize(760)` after an ICMP
     error, as Linux, but RFC 1191 says PMTU discovery does not change the MSS option.
-- [ ] **S2 Tcp for the module tests.** After decision R1:
+- [x] **S2 Tcp for the module tests.** After decision R1 (done on 2026-12-10; the landing waits for
+  the repair of F-g5-1, see S2c result):
   - S2a: classify each value of the base file with a source line (Opus).
   - S2b: change the base file, run the suite, make the cause table of each changed dump line.
   - S2c: pin the explained lines; examine each unexplained line; repair `wrong-1` and `other-11`.
@@ -277,6 +278,26 @@ The second session (from 2026-12-09) works on another machine, with other places
     the old `tcp-legacy.ini` group, whose tester scripts name segments by number. A script
     re-pins them, and five Opus agents, each in its own worktree, judge each test: its case, its
     description, the source of each new pin (brief: `s2c-agent-brief.md` of the evidence folder).
+  - S2c result: 47 of the 48 pass. Many mechanical re-pins had lost the case of their test; the
+    agents changed scripts, times and sizes, and seven tests set their subject in their own ini.
+    Nine tests set a value that is not their subject (decision R7). `tcp_pmtud_restore_1` fails on
+    purpose (model finding F-g5-1, list of S9); a weaker version that ends before the delayed ACK
+    would be a softening, which the rules forbid, so by R3 S2 lands only with the repair of F-g5-1.
+  - S2d done: a full re-review of the 49 tests of the last commit and a re-review of the flag `P`
+    in the 130 tests that only the PSH changed (about 1.2 M Opus tokens). Every pinned `P` is
+    right. Two pins of S2 had no unique source and are repaired (`tcp_sack_4` ends at A010;
+    `tcp_dctcp_recovery_count_1` checks that A043 has no ECT), and a third review finds them right.
+    The reviewers carried some earlier verdicts, because their packets gave the notes of the earlier
+    verdicts, not the group causes; `runs/s2d-adjudication.md` corrects them. After that: `wrong-1`
+    17 OK, 2 WEAK (`tcp_notsent_lowat_1`, `_2`), 1 CONFLICT (RST with ACK); `other-11` 5 OK, 2
+    CONFLICT. New items for S6: the 2 ms of Linux in the probe timeout of TLP (five tests); the end
+    of the DCTCP window at ACK == WindowEnd (two tests); PRR in bytes or packets
+    (`tcp_fastopen_server_sack_1`); the Linux window rule of a duplicate ACK
+    (`tcp_rcvbuf_shrink_3`); a SYN with all the queued data and no PSH (six Fast Open and SYN
+    tests). For S4: `tcp_frto_1` shows its undo only in log lines.
+  - End runs (`runs/s2-end`): 854 of 855 module tests pass (`tcp_pmtud_restore_1` fails on
+    purpose); the TCP protocol and unit tests equal the S0 baseline. No module test selects
+    `LegacyTcp`.
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
@@ -294,6 +315,15 @@ The second session (from 2026-12-09) works on another machine, with other places
     document the INET difference and remove the Linux claim.
   - From S1: the MSS option of `tcp_icmp_frag_syn_2` after an ICMP error (Linux 760, RFC 1191
     the unchanged value). Decide it with D2-B and D4.
+  - From S2d: the 2 ms of Linux in the probe timeout of TLP (`tcp_sack_1`, `tcp_sack_4`,
+    `tcp_sack_5`, `tcp_tlp_1`, `tcp_tlp_2`; rfc8985.txt:968-975 against tcp_output.c:3125-3131); the
+    end of the DCTCP window at ACK == WindowEnd (`tcp_dctcp_gain_1`, `tcp_dctcp_recovery_count_1`;
+    rfc8257.txt:403-404 against rfc8257.txt:361-362 and tcp_dctcp.c:133); PRR in bytes or packets
+    (`tcp_fastopen_server_sack_1`, as `tcp_prr_1`); the Linux window rule of a duplicate ACK
+    (`tcp_rcvbuf_shrink_3`; rfc5681.txt:183-185 against tcp_input.c:3885-3887); a SYN with all the
+    queued data and no PSH (`tcp_fastopen_cookie_len_1`, `tcp_fastopen_nocookie_2`,
+    `tcp_fastopen_rexmit_1`, `tcp_fastopen_syn_data_1`, `tcp_syn_text_1`, `tcp_syn_data_drop_1`;
+    MUST-61 against tcp_output.c:4229, 4365).
 - [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
   regex; end blocks earlier. The tests still pass.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
