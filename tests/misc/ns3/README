@@ -1,20 +1,74 @@
-This folder contains the NS3 vs INET 802.11 validation tests.
--------------------------------------------------------------
+IEEE 802.11 ad hoc validation scenarios
+======================================
 
-The tested scenarios should run in both simulators through the same trajectories 
-generating exactly the same packets at exactly the same time. Both simulator
-must be instrumented to generate the required log files for the comparison.
-NS3 must be patched while INET should be built with the NS3_VALIDATION macro defined.
+The 14 active tests exercise one or two clients, one or four UDP flows
+per client, DCF or QoS channel access, and an in-range or out-of-range
+server. They run on the current INET MAC with seed 0. The two
+`.test.failed` files retain historical exclusions.
 
-Steps to run the tests:
+The checker pairs each radio transmission's start and end records and
+reads the actual IEEE 802.11 and UDP headers. It checks each configured
+client and flow, including the data subtype and TID. In-range cases
+require decoded data at the server and its ACK to the sender after SIFS.
+The 44 us airtime check applies to those ACK frames at 6 Mbps. For an
+out-of-range server, the checker requires a retransmission of the same
+datagram with the same MAC Sequence Control and the Retry bit set, and
+checks the server's traces for absence of successful PHY data reception
+and ACK transmissions.
 
- - Make sure you are running OMNeT++ 5.0 or later (will NOT work properly with 4.6).
- - Download ns3.24.1 and extract it into a directory of your choice.
- - Create a symlink named 'ns3' in this folder pointing to your NS3 installation folder
- - Copy ns3-inet-validation-XXXXX.patch to the ns3 directory and patch the sources with
-   $ patch -p1 <ns3-inet-validation-XXXXX.patch
- - Rebuild INET with the -DNS3_VALIDATION macro added to the CFLAGS variable.
-   To do this, uncomment the appropriate line in 'src/makefrags'.
- - Compile NS3 using the official mechanism (./build.py --enable-examples)
- - Execute 'runtest *.test' to run all tests
+Running the INET checks
+-----------------------
 
+From this directory, with a matching INET and OMNeT++ debug build and
+Python 3.10 or later on PATH:
+
+    mkdir -p work
+    opp_test gen *.test
+    INET_TEST_OPP_RUN=opp_run_dbg opp_test run \
+        -a -u Cmdenv -l ../../../../../src/libINET_dbg.so -- *.test
+
+For release mode use `opp_run` with `../../../../../src/libINET.so`.
+Each test writes its captures and `inet-tx.out` under `work/<test-name>`.
+The comparison window ends at 1 s. The simulator runs one additional
+millisecond so transmissions already in progress can finish. Four-flow
+QoS tests send every 20 ms so even the lowest-priority flow reaches the
+radio and can retry when reception fails. The other cases use 100 us.
+The post-run output reports the local result and explicitly records an
+ns-3 skip when no reference executable has been supplied.
+
+Running the historical ns-3 comparison
+---------------------------------------
+
+The reference was the ns-3.24.1 source with
+`ns3-inet-validation-e7d4665.patch` applied. Provision that source
+with a compatible Waf toolchain and Python. Apply the patch from the
+source root with `patch -p1 < /path/to/ns3-inet-validation-e7d4665.patch`,
+then configure and build with the wireless examples enabled. Supply an
+absolute path to the resulting `inet-wireless-udp` executable or a
+wrapper that runs it via the reference build's Waf. The wrapper must
+forward the scenario arguments and return the example's exit status.
+
+    INET_NS3_REFERENCE=/absolute/path/to/inet-wireless-udp \
+    INET_TEST_OPP_RUN=opp_run_dbg opp_test run \
+        -a -u Cmdenv -l ../../../../../src/libINET_dbg.so -- *.test
+
+This selects the original 100 us send interval for all cases and runs
+the patched example with the same duration, topology and application
+parameters. The INET reference configuration matches the peer's
+10,000-packet pending queue limit and its 69 us full ACK timeout on
+both the DCF and HCF paths. The comparison uses the original TX fields
+of node, access category, application sequence, start time and airtime
+in picoseconds. It preserves capture order except for the two-client ACK
+cases, which historically sorted both traces. A failed command,
+empty or malformed trace, or any mismatch fails the test. The test
+keeps `ns3-reference.out` and `tx-comparison.diff` when available.
+
+The exact historical comparison was designed for the removed
+`Ieee80211CompatibleMac`. The ns-3 patch changes backoff randomness,
+channel access and ACK timing as well as logging. Use the standalone
+INET checks for regression runs and Reference mode to diagnose trace
+differences. For example, the patched peer resets the DCF contention
+window after each terminal DATA failure. IEEE Std 802.11-2024,
+10.3.3, ties the loss-driven reset to the station short retry count
+reaching its limit. Consecutive retry-limit drops can therefore
+produce different backoff sequences in the two simulators.
