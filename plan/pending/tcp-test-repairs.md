@@ -243,8 +243,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     shows the same patches.
   - S6 gets one more item: `tcp_icmp_frag_syn_2` announces `MaxSegSize(760)` after an ICMP
     error, as Linux, but RFC 1191 says PMTU discovery does not change the MSS option.
-- [x] **S2 Tcp for the module tests.** After decision R1 (done on 2026-12-10; it lands with the
-  repair of F-g5-1, see S9):
+- [x] **S2 Tcp for the module tests.** After decision R1 (done on 2026-12-10; landed through #1639
+  with the repair of F-g5-1, see S9):
   - S2a: classify each value of the base file with a source line (Opus).
   - S2b: change the base file, run the suite, make the cause table of each changed dump line.
   - S2c: pin the explained lines; examine each unexplained line; repair `wrong-1` and `other-11`.
@@ -303,6 +303,16 @@ The second session (from 2026-12-09) works on another machine, with other places
     other values: at that place, `defaults.ini` already turns the delayed ACK on, so its test
     `tcp_gapfill_ack_2` fails without the repair, and the next commit finds `tcp_pmtud_restore_1`
     repaired. All 856 module tests pass at the end of the series.
+  - Landed through #1639 on 2026-12-10, after the push gates (`runs/s2-f-g5-1-gates` and
+    `runs/s2-f-g5-1-statistical`: both builds, the script checks, 133 fingerprint runs and 104
+    statistical tests of the change-based selection pass), the module tests at each commit
+    (`runs/series-f-g5-1`), the 306 packetdrill wrappers in the image of the CI with inet-gpl
+    `1381fb0` (`runs/s2-packetdrill`: 303 PASS, 3 expected FAIL, as on master) and a green CI.
+    Before the push, the series moved onto master `c3f0cce368` (21 commits of IEEE 802.11 tests),
+    and two commit messages lost the statement that `tcp_pmtud_restore_1` fails. On master the
+    commits of S2 are `e6ede8db65` (step 0), `89d11c81ee` (PSH), `7cba075ee0` (initial RTO and
+    ECN), `347c9394e4` (the repair of F-g5-1), `c119f329a8` (the other values), `5e67676e0c` (the
+    repairs of the re-review) and the plan commits up to `9ad46731b0`.
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
@@ -353,7 +363,8 @@ The second session (from 2026-12-09) works on another machine, with other places
        insert whether out-of-order data waits above rcv_nxt. New test `tcp_gapfill_ack_2`; release
        note `doc/whatsnew/fixes/tcp-gap-fill-ack.txt`. Evidence: `f-g5-1-evidence.md` and
        `runs/f-g5-1-*` of the evidence folder (dumps, time-sequence plots, gates). No fingerprint
-       run and no statistical test moves (133 and 104 of the selection of the CI pass).
+       run and no statistical test moves (133 and 104 of the selection of the CI pass). Landed
+       through #1639 as `347c9394e4`.
     2. TLP probes before any RTT sample, and its PTO without SRTT is the RTO (RFC 8985: "MUST skip
        sending a loss probe", rfc8985.txt:995-1003; the PTO SHOULD be 1 s, rfc8985.txt:955-957).
        The finding of `tcp_tlp_3` (A6, S3); eight tests turn TLP off for it.
