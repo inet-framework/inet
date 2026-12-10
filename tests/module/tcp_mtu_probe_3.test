@@ -1,12 +1,22 @@
 %description:
 Tests the wait of the path MTU search (mtuProbing = 2) for room for a probe. The
 scenario is that of tcp_mtu_probe_1, but the client offers a window of 8000
-bytes. A probe needs room in the window for itself and reordering + 1 = 4
-segments after it (RFC 4821 section 7.4). When only the window edge has no
-room, the server sends nothing and waits, as Linux tcp_mtu_probe() returns 0:
-after the ACK of the first probe (A022), the ACKs up to A028 give no segment.
-A029 makes room, and the server sends the probe of 1223 bytes (B033) and the
-segments after it.
+bytes and ACKs each full-sized segment at once. Linux tcp_mtu_probe() needs room
+in the window for the probe and reordering + 1 = 4 segments after it
+(tcp_output.c:2714); RFC 4821 section 7.4 asks for at least 3
+(rfc4821.txt:977-979) and lets the sender delay non-probes to collect this room
+(rfc4821.txt:984-985). When only the window edge has no room, Linux sends
+nothing and waits (tcp_mtu_probe() returns 0, tcp_output.c:2735-2736, and
+tcp_write_xmit() returns, tcp_output.c:2981-2985). The tester holds the ACKs,
+so that the dump shows which ACK lets the probe go: A018-A021 reach the server
+at 1.020, A022-A027 at 1.021, and A028 at 1.022. While the first probe (B021)
+is unacknowledged, tcp_mtu_probe() does not probe (tcp_output.c:2700-2705), so
+A018-A021 give the four 600-byte segments B029-B032. A022 acknowledges the
+probe, so the MSS becomes 986 (tcp_input.c:3100-3102), and the next probe
+needs 1223 + 4 * 986 = 5167 bytes after 19487. A022-A027 give no segment; A028
+moves the window edge to 25087, and the server sends the probe of 1223 bytes
+(B033) first and 986-byte segments after it, as far as the window allows
+(B034-B037).
 
 %inifile: omnetpp.ini
 [General]
@@ -24,10 +34,15 @@ sim-time-limit = 5s
 *.srv_tcp.mss = 600
 *.cli_tcp.mss = 1460
 *.cli_tcp.advertisedWindow = 8000
-*.*_tcp.delayedAcksEnabled = false
+# Not the subject: the client ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592)
+*.cli_tcp.delayedAckFrameCount = 1
 *.srv_tcp.mtuProbing = 2
 *.srv_tcp.baseMss = 512
 *.srv_tcp.pathMtu = 1500
+# the ACK of the first probe and the five ACKs after it reach the server 1 ms after A018-A021, and A028 1 ms later
+*.tcptester.script="a22 delay 0.001; a23 delay 0.001; a24 delay 0.001; a25 delay 0.001; a26 delay 0.001; a27 delay 0.001; a28 delay 0.002"
 
 include ../../lib/defaults.ini
 
@@ -44,26 +59,52 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The ACKs of B017-B028, which the client sends at each full-sized segment (delayedAckFrameCount = 1, Tcp.ned:512).
+%# The probe B021 holds 986 bytes, not the SMSS of 600, so it is no full-sized segment (rfc5681.txt:145-147), and its
+%# 986 bytes stay below the RMSS of 1460; so the client acknowledges it together with B022 (A022). The tester holds
+%# A022-A027 for 1 ms and A028 for 2 ms, and it dumps each copy that it releases with the current number of A, A028.
 %contains: postrun-command(1).out
-[1.019 A022] A.1000 > B.2000: A 1:1(0) ack 12887 win 8000 
-[1.019 A023] A.1000 > B.2000: A 1:1(0) ack 13487 win 8000 
-[1.019 A024] A.1000 > B.2000: A 1:1(0) ack 14087 win 8000 
-[1.019 A025] A.1000 > B.2000: A 1:1(0) ack 14687 win 8000 
-[1.019 A026] A.1000 > B.2000: A 1:1(0) ack 15287 win 8000 
-[1.019 A027] A.1000 > B.2000: A 1:1(0) ack 15887 win 8000 
-[1.019 A028] A.1000 > B.2000: A 1:1(0) ack 16487 win 8000 
-[1.019 A029] A.1000 > B.2000: A 1:1(0) ack 17087 win 8000 
-[1.021 B029] A.1000 < B.2000: A 17087:17687(600) ack 1 win 16384 
-[1.021 B030] A.1000 < B.2000: A 17687:18287(600) ack 1 win 16384 
-[1.021 B031] A.1000 < B.2000: A 18287:18887(600) ack 1 win 16384 
-[1.021 B032] A.1000 < B.2000: A 18887:19487(600) ack 1 win 16384 
-[1.021 B033] A.1000 < B.2000: A 19487:20710(1223) ack 1 win 16384 
+[1.019 A018] A.1000 > B.2000: A 1:1(0) ack 10101 win 8000
+[1.019 A019] A.1000 > B.2000: A 1:1(0) ack 10701 win 8000
+[1.019 A020] A.1000 > B.2000: A 1:1(0) ack 11301 win 8000
+[1.019 A021] A.1000 > B.2000: A 1:1(0) ack 11901 win 8000
+[1.019 A022] A.1000 > B.2000: A 1:1(0) ack 13487 win 8000 # removing original
+[1.019 A023] A.1000 > B.2000: A 1:1(0) ack 14087 win 8000 # removing original
+[1.019 A024] A.1000 > B.2000: A 1:1(0) ack 14687 win 8000 # removing original
+[1.019 A025] A.1000 > B.2000: A 1:1(0) ack 15287 win 8000 # removing original
+[1.019 A026] A.1000 > B.2000: A 1:1(0) ack 15887 win 8000 # removing original
+[1.019 A027] A.1000 > B.2000: A 1:1(0) ack 16487 win 8000 # removing original
+[1.019 A028] A.1000 > B.2000: A 1:1(0) ack 17087 win 8000 # removing original
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 13487 win 8000 # introducing copy
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 14087 win 8000 # introducing copy
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 14687 win 8000 # introducing copy
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 15287 win 8000 # introducing copy
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 15887 win 8000 # introducing copy
+[1.020 A028] A.1000 > B.2000: A 1:1(0) ack 16487 win 8000 # introducing copy
+%contains: postrun-command(1).out
+[1.021 A028] A.1000 > B.2000: A 1:1(0) ack 17087 win 8000 # introducing copy
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: waiting for room for an MTU probe
+%# A018-A021 reach the server at 1.020, while the probe B021 is unacknowledged, so tcp_mtu_probe() returns -1
+%# (tcp_output.c:2700-2705) and each ACK sends one segment of the MSS of the search before the first success, 600 bytes
+%# as in tcp_mtu_probe_1, as far as the window allows (A018: 10101 + 8000 = 18101 leaves room for 17087:17687 only).
+%# The tester dumps them at 1.021, before the ACK of the probe arrives at the server.
+%contains: postrun-command(1).out
+[1.021 B029] A.1000 < B.2000: A 17087:17687(600) ack 1 win 16384
+[1.021 B030] A.1000 < B.2000: A 17687:18287(600) ack 1 win 16384
+[1.021 B031] A.1000 < B.2000: A 18287:18887(600) ack 1 win 16384
+[1.021 B032] A.1000 < B.2000: A 18887:19487(600) ack 1 win 16384
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: sent an MTU probe of 1223 bytes (MTU 1263)
+%# A022-A027 reach the server at 1.021 and give nothing: 19487 + 5167 = 24654 lies beyond each window edge, at most
+%# 16487 + 8000 = 24487 (tcp_output.c:2714, 2735-2736). A028 reaches the server at 1.022: the edge 17087 + 8000 = 25087
+%# leaves room, so the probe goes first (tcp_output.c:2981-2988), at snd_nxt 19487. Then the send loop sends 986-byte
+%# segments (tcp_sync_mss(), tcp_input.c:3102; tcp_output.c:2088-2093) while they fit the window: 24654 + 986 > 25087.
+%# B033 is the next segment of B after B032, so no segment left at 1.021 or 1.022.
+%contains: postrun-command(1).out
+[1.023 B033] A.1000 < B.2000: A 19487:20710(1223) ack 1 win 16384
+[1.023 B034] A.1000 < B.2000: A 20710:21696(986) ack 1 win 16384
+[1.023 B035] A.1000 < B.2000: A 21696:22682(986) ack 1 win 16384
+[1.023 B036] A.1000 < B.2000: A 22682:23668(986) ack 1 win 16384
+[1.023 B037] A.1000 < B.2000: A 23668:24654(986) ack 1 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
