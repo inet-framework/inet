@@ -474,11 +474,15 @@ The second session (from 2026-12-09) works on another machine, with other places
         (rfc9293.txt:3149-3153; new `Rfc9293CloseWithQueuedData`); large.
     17. F-s3b-1: DCTCP.Alpha starts at 0 (rfc8257.txt:345-347; new `Rfc8257AlphaStartsAtOne`);
         small; the DCTCP fingerprints move.
-    18. F-s3b-2: the data of RFC 6675 step (3) counts in FlightSize under bytesInFlightRule
-        "linux" (rfc6675.txt:399-401, 422-429; `Rfc5681LimitedTransmitBeyondWindow`); small. The
-        test expects reading (a) of BD-74, where the maintainer approved reading (b) on
-        2026-12-08: a decision of the user. The repair counts every byte of step (3) (4500) or goes
-        back to the value before BD-74 (6000).
+    18. F-s3b-2: Limited Transmit data counts in FlightSize at the start of a recovery
+        (`Rfc5681LimitedTransmitBeyondWindow`, RACK; a new test of the DupThresh mode); small.
+        Decided by R9: with RACK and without SACK, the Limited Transmit data is the outstanding
+        data beyond SND.UNA + cwnd (RFC 3042 section 2; RFC 5681 section 3.2; RFC 6675 does not
+        apply with RACK, RFC 8985 section 9.2), so FlightSize for ssthresh is min(SND.MAX -
+        SND.UNA, cwnd), whatever bytesInFlightRule is (the code of BD-74 measures with
+        getBytesInFlight(), which is the pipe under "linux", so nothing counts and the model gives
+        6500 where the RFC gives at most 5500); in the DupThresh mode (RFC 6675), every byte that
+        step (3) sends stays out (at most 4500 in the same scenario).
     19. F-s3b-3: CUBIC computes ssthresh from a cwnd that grew above the flight (MUST,
         rfc9438.txt:663-668; new `tcp_cubic_flight_size_1`); small in code, large in reach.
     20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
@@ -566,6 +570,17 @@ Settled by the user on 2026-12-09:
   `tcp_data_queue()`). The user approved it at gate A after the evidence of the preview: the
   dumps of `tcp_gapfill_ack_2` and `tcp_pmtud_restore_1` before and after, their time-sequence
   plots, the diff, and the gates. It lands with S2.
+- **R9 Limited Transmit data in FlightSize (F-s3b-2)** (2026-12-10, "I approve all"; it replaces
+  the reading (b) of BD-74 of 2026-12-08, which the maintainer asked to re-derive without the
+  earlier decision): RACK excludes RFC 6675 (RFC 8985 section 9.2), so with RACK and without SACK
+  RFC 3042 and RFC 5681 govern: the Limited Transmit data is the outstanding data beyond
+  SND.UNA + cwnd ("the sender can only send two segments beyond the congestion window",
+  rfc3042.txt:137-140), measured by the outstanding data and not by bytesInFlightRule. In the
+  DupThresh mode RFC 6675 governs, and every byte that its step (3) sends is Limited Transmit
+  (rfc6675.txt:399-401, 422-429). `Rfc5681LimitedTransmitBeyondWindow` (RACK) requires
+  2*SMSS <= ssthresh <= 5500 with these citations; a new test of the DupThresh mode requires at
+  most 4500. The model repair waits in S9 (item 18) with its evidence. The maintainer also
+  approved the push of the passing part of S3.
 
 No decision is open.
 
