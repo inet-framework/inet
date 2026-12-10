@@ -315,6 +315,82 @@ The second session (from 2026-12-09) works on another machine, with other places
     repairs of the re-review) and the plan commits up to `9ad46731b0`.
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
+  - Started on 2026-12-10. The groups `wrong-2` to `wrong-16` (without `wrong-6`, which S8 owns)
+    form four clusters: A, the ACK and the PSH (`wrong-2`, `wrong-7`, `wrong-8`; 6 module tests);
+    B, congestion control (`wrong-3`, `wrong-13`, `wrong-14`, `wrong-16`; 7 tests); C, the window
+    and the state (`wrong-4`, `wrong-9`, `wrong-15`; 6 tests); D, Linux claims and recovery
+    (`wrong-5`, `wrong-10`, `wrong-11`, `wrong-12`; 7 tests). The pilot of 3.5 is A and C: one Opus
+    agent for each cluster, in its own worktree, with the brief `s3-agent-brief.md` of the
+    evidence folder. A test that fails on the model comes with its evidence for R4.
+  - Pilot result (reports `runs/s3-a/report.md` and `runs/s3-c/report.md`; about 706 k Opus
+    tokens for 12 tests and 2 new tests, 50 to 60 k for each test):
+    - A: `tcp_adaptive_delack_3` passes, because the WRONG verdict does not hold (Linux leaves the
+      quick-ACK mode when the free space is below half of the buffer, tcp_output.c:3348-3349);
+      its description is corrected. Five tests fail: F-s3a-1, no change-triggered ACK of AccECN
+      (rfc9768.txt:1553-1555; the four AccECN tests, small), and F-s3a-2, no PSH on a record that
+      TCP_CORK held (Tcp.ned:525; `tcp_eor_1`, small).
+    - C: F-s3c-1, no receiver SWS avoidance in the window paths that count truesize (MUST-39;
+      three tests, small); F-s3c-2, `windowShrinkAllowed` shrinks without a window scale (the new
+      `tcp_rcvbuf_shrink_4`, small); F-s3c-3, snd_max falls at a zero-window probe
+      (`tcp_snd_max_2`, large, or a `.msg` comment); F-s3c-4, FIN_WAIT_1 only when the FIN leaves
+      (the new `Rfc9293CloseWithQueuedData`, large). `tcp_rcvbuf_shrink_1` (window scale on) and
+      `Rfc9293SackInClosing` (anchor on the FIN segment) keep their subjects and pass.
+    - Lesson: a test that fails before it reaches its subject checks nothing of it. When the
+      source rule is not the subject of the test, the test keeps its subject and a new test takes
+      the rule (rule 6 of the brief). B and D then ran with this rule. Such a new test does not
+      cover behavior that had no test, which section 1 leaves out of the plan: it takes a rule
+      out of a WRONG test that checked that rule wrongly. S3 adds 8 such tests.
+  - B and D (reports `runs/s3-b/report.md` and `runs/s3-d/report.md`; about 1.04 M tokens):
+    - B: the four DCTCP tests, `tcp_tlp_6` and `TcpCubicCntClampTight` pass. `tcp_tlp_6` first
+      set IW10, which breaks the MUST bound of RFC 5681 section 3.1; it now accepts the window of
+      each source and checks the factor 0.7 against the window that it sent. Three fail:
+      F-s3b-1, DCTCP alpha starts at 0 (new `Rfc8257AlphaStartsAtOne`, small); F-s3b-2,
+      `Rfc5681LimitedTransmitBeyondWindow` leaves all data of RFC 6675 step (3) out of FlightSize
+      (reading (a); the maintainer approved reading (b) for BD-74 on 2026-12-08, so the user
+      decides it); F-s3b-3, CUBIC ssthresh from a cwnd above the flight (new
+      `tcp_cubic_flight_size_1`, small in code, large in reach).
+    - D: `tcp_mtu_probe_3` passes (the WRONG verdict does not hold), `tcp_sndbuf_limited_1`,
+      `tcp_reordering_4` and `tcp_tlp_3` keep their subjects and pass. Under D4 each Linux claim
+      of `wrong-5` needs a small model change, so the tests follow Linux and fail: F-s3d-1
+      TCP_MAXSEG on an open connection, F-s3d-2 the start of the sndbuf-limited time (new
+      `tcp_sndbuf_limited_2`, `_3`), F-s3d-3 STATUS backoff and probes, F-s3d-4 the zerocopy
+      completion. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (new
+      `tcp_reordering_5`). The new `tcp_tlp_7` fails as item 2 of S9.
+    - The test library prints `STATUS: cwnd=... ssthresh=...` and `STATUS: state=...` at the
+      end of each STATUS block.
+  - All suites on the combined state (`runs/s3-combined`): module 862 tests, 844 PASS, 18 FAIL;
+    TCP protocol 767 tests, 457 PASS, 1 expected FAIL, 306 SKIP, 3 FAIL. The 21 failures are
+    exactly the tests of the 15 findings. A passing test names no failing new test, because the
+    failing tests stay on the branch.
+  - Commits: the library, then the 10 commits of the passing repairs and this plan (they land at
+    the end of S3), then one commit for each finding with its failing tests (they land with the
+    model repair, R3).
+  - The black-box re-review (three rounds, fresh Opus reviewers; `runs/s3-rereview-1.md`, the
+    notes `runs/s3-round1-notes.tsv` and `runs/s3-round2-notes.tsv`, the results `s3r-*`,
+    `s3r2-*` and `s3r3` in the folder `results` of the review data):
+    - Round 1 (36 tests, about 756 k tokens): every WRONG point repaired; 15 OK. Points that held:
+      a fault of the lead's merge of the two STATUS lines (`tcp_status_2`); comments of
+      `TcpCommand.msg`, `TcpZerocopyTag.msg` and `Tcp.ned` that stated other rules (corrected;
+      `windowShrinkAllowed` now names MUST-39 by D2-A); values that the sources leave free and
+      the tests pinned (the halving floor and the ACKs at the free ECN edges of AccECN, the scaled
+      alpha of DCTCP, the cut over one RTT of Linux, the time of an opened window); weak checks
+      (M = 1 of a fully marked flow, the precondition of the clamp test, the spacing of duplicate
+      ACKs); own values that break an RFC rule (`initialCwnd = 10` in `tcp_reordering_4`, from
+      master; `delayedAcksEnabled = false` in `tcp_mtu_probe_3`): both scenarios now use allowed
+      values. The ECT check of `tcp_dctcp_recovery_count_1` stays (RFC 3168 MUST NOT, D2-B).
+    - Round 2 (21 tests, about 495 k tokens): 17 OK; the ACK times of two AccECN option tests
+      were not tied to the CE segment (now one regex), the values of snd_max after the window
+      opens were free (now ranges), and RFC 5681 bounds ssthresh only from above (lower bound
+      2*SMSS).
+    - Round 3 (4 tests, about 116 k tokens): 3 OK. `Rfc5681LimitedTransmitBeyondWindow`: the
+      checks that rejected half of cwnd are removed, because RFC 5681 bounds ssthresh only from
+      above; its upper bound (4500 by reading (a), 6000 by reading (b)) waits for the decision
+      of F-s3b-2 (item 18 of S9).
+  - End runs (`runs/s3-final`, `runs/s3-final-2`, `runs/s3-final-3`): at the last passing commit
+    all 856 module tests pass and the TCP protocol tests equal the baseline (458 PASS, 1 expected
+    FAIL); at the head exactly the 18 module tests and 3 protocol tests of the findings fail.
+  - Cost of S3: about 2.5 M Opus tokens for the repairs (four cluster agents with their
+    follow-ups) and about 1.4 M for the three rounds of the re-review.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
   log line. With the dump values of S1, some lines need no other change.
 - [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
@@ -380,6 +456,45 @@ The second session (from 2026-12-09) works on another machine, with other places
     9. The cwnd of NewReno at a full ACK is min(ssthresh, FlightSize + SMSS), where RFC 6582 says
        max(FlightSize, SMSS) + SMSS (Rfc6582Recovery.cc:59-61; rfc6582.txt:263-266).
     10. Minor: RACK logs a segment as lost by time that the same ACK acknowledges.
+  - Collected in S3 (reports `runs/s3-a` to `runs/s3-d` of the evidence folder; the outputs of the
+    failing tests in `runs/s3-*/findings/`; each item has its own commit of failing tests on the
+    branch, which lands with its repair):
+    11. F-s3a-1: no change-triggered ACK of AccECN, CE data after a packet that was not CE
+        (rfc9768.txt:1553-1555; `tcp_accecn_1`, `_8`, `tcp_accecn_option_1`, `_2`); small.
+    12. F-s3a-2: no PSH on a record that TCP_CORK held (Tcp.ned:525; Linux tcp.c:750-751;
+        `tcp_eor_1`); small.
+    13. F-s3c-1: no receiver SWS avoidance in the window paths that count truesize (MUST-39,
+        rfc9293.txt:2274-2276; Linux tcp_output.c:3394-3395; `tcp_socket_rcvbuf_1`,
+        `tcp_rcvbuf_truesize_1`, `tcp_rcvbuf_autotune_2`); small.
+    14. F-s3c-2: `windowShrinkAllowed` shrinks without a window scale (Tcp.ned:499;
+        ip-sysctl.rst:1213-1216; new `tcp_rcvbuf_shrink_4`); small.
+    15. F-s3c-3: snd_max falls at each zero-window probe (TcpConnectionState.msg:144;
+        `tcp_snd_max_2`); large, or a `.msg` comment that defines the fall.
+    16. F-s3c-4: a CLOSE with queued data enters FIN-WAIT-1 only when the FIN leaves
+        (rfc9293.txt:3149-3153; new `Rfc9293CloseWithQueuedData`); large.
+    17. F-s3b-1: DCTCP.Alpha starts at 0 (rfc8257.txt:345-347; new `Rfc8257AlphaStartsAtOne`);
+        small; the DCTCP fingerprints move.
+    18. F-s3b-2: the data of RFC 6675 step (3) counts in FlightSize under bytesInFlightRule
+        "linux" (rfc6675.txt:399-401, 422-429; `Rfc5681LimitedTransmitBeyondWindow`); small. The
+        test expects reading (a) of BD-74, where the maintainer approved reading (b) on
+        2026-12-08: a decision of the user. The repair counts every byte of step (3) (4500) or goes
+        back to the value before BD-74 (6000).
+    19. F-s3b-3: CUBIC computes ssthresh from a cwnd that grew above the flight (MUST,
+        rfc9438.txt:663-668; new `tcp_cubic_flight_size_1`); small in code, large in reach.
+    20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
+        tcp.c:3833; `tcp_maxseg_1`); small.
+    21. F-s3d-2: the sndbuf-limited time starts at the block and misses a transmission after it
+        (Linux tcp_output.c:2176-2200; new `tcp_sndbuf_limited_2`, `_3`); small.
+    22. F-s3d-3: STATUS gives backoff and probes 4294967295 on a fresh socket (Linux
+        tcp.c:4225, 4257-4258; `tcp_status_2`); small.
+    23. F-s3d-4: the zerocopy completion comes at the transmission, not at the end of the SEND on
+        a copying device (Linux tcp.c:1154-1157, 1418-1420; `tcp_zerocopy_1`); small.
+    24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
+        tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
+    25. Item 2 gets the new test `tcp_tlp_7` (no probe before an RTT sample).
+    - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
+      rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
+      over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
