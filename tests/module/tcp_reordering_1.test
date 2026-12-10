@@ -7,9 +7,10 @@ acknowledged, and the sender learns that the path reorders. In the burst at
 t=3, four later segments are SACKed first. Because reordering was seen, RACK
 keeps its reordering window of 0.5 ms, and no retransmission goes out; the
 ACK of the delayed segment, 2500 bytes below the highest SACKed byte, raises
-the reordering degree to 5. Once reordering was seen, RACK keeps its window
-whatever the degree, so the degree changes no segment of this run, and
-adaptiveReorderingEnabled = false gives the same segments.
+the reordering degree to 5, which the STATUS reply shows. Once reordering was
+seen, RACK keeps its window whatever the degree, so the degree changes no
+segment of this run, and adaptiveReorderingEnabled = false gives the same
+segments.
 
 %inifile: omnetpp.ini
 [General]
@@ -36,6 +37,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 500;2 1500;3 2500"
 *.cli_app.tClose=-1s
+*.cli_app.statusRequestScript="4"  # the STATUS reply after the transfer shows the reordering degree
 
 *.srv_app.active=false
 *.srv_app.localAddress="10.0.0.2"
@@ -68,11 +70,12 @@ include ../../lib/tcp-scenario.ini
 %# ...and its ACK raises the reordering degree to (4501 - 2001 + 499) / 500 = 5 segments (Linux
 %# tcp_check_sack_reordering(), tcp_input.c:1282-1298). With reordering seen, RACK uses its reordering window whatever
 %# the degree (rfc8985.txt:744-750; Linux tcp_rack_reo_wnd(), tcp_recovery.c:9-20), so no segment shows the degree.
-%# Linux reports it in tcpi_reordering (tcp.c:4240), and TcpStatusInfo carries it (reordering, TcpCommand.msg:394),
-%# but the STATUS reply of TcpTestClient does not print it. So this model log line stays the only evidence.
-%contains: stdout
-reordering degree updated to 5
+%# Linux reports it in tcpi_reordering (tcp.c:4240), and the STATUS reply prints it (reordering, TcpCommand.msg:394).
+%# A sender that learns no degree keeps the initial degree of 3 (TCP_FASTRETRANS_THRESH, tcp_ipv4.c:3446; tcp.c:462).
+%# The regex pins the whole line, so a degree of 50 to 59 does not match.
+%contains-regex: stdout
+^\[\]: STATUS: reordering=5$
 
-%# ...and nothing is retransmitted
+%# ...and nothing is retransmitted (the run ends after the STATUS request at t=4)
 %contains: stdout
-[3.004] tcpdump finished, A:11 B:10 segments
+tcpdump finished, A:11 B:10 segments

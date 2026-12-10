@@ -203,6 +203,8 @@ void TcpTestClient::printStatus(TcpStatusInfo *status)
     // the congestion window and the slow start threshold in bytes, as Linux tcpi_snd_cwnd and tcpi_snd_ssthresh give
     // them in segments; 4294967295 for a flavour without the value (TcpCommand.msg)
     EV_INFO << "STATUS: cwnd=" << status->getCwnd() << " ssthresh=" << status->getSsthresh() << "\n";
+    // the reordering degree in segments, as Linux tcpi_reordering
+    EV_INFO << "STATUS: reordering=" << status->getReordering() << "\n";
     // the state of the connection, as Linux tcpi_state; the last line of the block
     EV_INFO << "STATUS: state=" << status->getStateName() << "\n";
 }
