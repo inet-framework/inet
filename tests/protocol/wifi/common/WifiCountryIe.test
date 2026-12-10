@@ -1,11 +1,13 @@
 %# expected-result: FAIL
 %description:
-Observe a Beacon containing Country (element ID 7). The current model preserves
-unknown received elements but does not generate a Country element in its Beacons.
+Check the serialized AP Beacon body for a Country element with the Country
+String and at least one complete triplet. AP management currently has no
+regulatory-domain configuration or Country element generation path.
 
 %file: WifiCountryIe.cc
 
 #include "WifiTestSupport.h"
+#include "inet/common/MemoryOutputStream.h"
 
 namespace inet {
 namespace protocoltest {
@@ -15,8 +17,40 @@ Define_ProtocolTest(wifi_country_ie)
     return ProtocolTest("wifi_country_ie")
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 8")
-                  .filterEvent([](const MatchContext& c) { return hasManagementElement(c.event, 7); })
-                  .describe("a Beacon containing a Country IE").within(2.5));
+                  .assertEvent([](const MatchContext& c) {
+                      auto beacon = managementBody<ieee80211::Ieee80211BeaconFrame>(c.event);
+                      if (beacon == nullptr)
+                          return false;
+                      MemoryOutputStream stream;
+                      Chunk::serialize(stream, beacon);
+                      const auto& bytes = stream.getData();
+                      constexpr size_t fixedBeaconFieldsLength = 12; // Timestamp, interval, capability information.
+                      for (size_t i = fixedBeaconFieldsLength; i + 2 <= bytes.size(); ) {
+                          size_t length = bytes[i + 1];
+                          size_t elementStart = i + 2;
+                          size_t elementEnd = elementStart + length;
+                          if (elementEnd > bytes.size())
+                              return false;
+                          if (bytes[i] == 7) {
+                              // IEEE Std 802.11-2024, 9.4.2.7 and Annex C (dot11CountryString).
+                              constexpr size_t countryStringLength = 3;
+                              constexpr size_t tripletLength = 3;
+                              if (length < countryStringLength + tripletLength || length % 2 != 0)
+                                  return false;
+                              size_t padding = (length - countryStringLength) % tripletLength;
+                              auto environment = bytes[elementStart + 2];
+                              bool operatingClassTable = 1 <= environment && environment <= 6; // Annex E, Tables E-1 through E-6.
+                              bool noncountry = bytes[elementStart] == 'X' && bytes[elementStart + 1] == 'X' && environment == 'X';
+                              return bytes[elementStart] >= 'A' && bytes[elementStart] <= 'Z' &&
+                                     bytes[elementStart + 1] >= 'A' && bytes[elementStart + 1] <= 'Z' &&
+                                     (environment == ' ' || environment == 'O' || environment == 'I' || operatingClassTable || noncountry) &&
+                                     (padding == 0 || (padding == 1 && bytes[elementEnd - 1] == 0));
+                          }
+                          i = elementEnd;
+                      }
+                      return false;
+                  })
+                  .describe("an AP Beacon serializes a Country String and complete regulatory triplets").within(2.5));
 }
 
 } // namespace protocoltest

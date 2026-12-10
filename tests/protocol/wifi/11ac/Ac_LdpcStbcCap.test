@@ -1,32 +1,36 @@
 %# expected-result: FAIL
 %description:
-Observe VHT STBC transmission. The historical filename is retained, but LDPC is
-checked separately by Ac_Ldpc. Ieee80211VhtSignalMode explicitly excludes STBC.
+Inspect the modeled transmission mode on QoS DATA received by the AP radio.
+VHT STBC selection is unavailable, and Ieee80211VhtSignalMode reports zero.
+This expected-failure probe covers the STBC indication. Ac_Ldpc covers LDPC.
+Require successful VHT reception before accepting the expected STBC failure.
 
 %file: Ac_LdpcStbcCap.cc
 
-#include "ProtocolTest.h"
 #include "WifiTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 
 namespace inet {
 namespace protocoltest {
 
-using namespace inet::physicallayer;
-
-// Spec assertion: VHT STBC or LDPC is used on a data frame.
-// INET's VHT signal mode always returns STBC=0; no LDPC capability exists.
 Define_ProtocolTest(wifi_11ac_ldpc_stbc_cap)
 {
     return ProtocolTest("wifi_11ac_ldpc_stbc_cap")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211VhtMode *>(txMode(c.event));
-                      // getSTBC() hardcoded to 0; no LDPC API exists.
-                      return m != nullptr && m->getPreambleMode()->getSignalMode()->getSTBC() > 0;
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.treeId)); })
+                  .describe("sta1 sends the first QoS DATA frame").within(2.5))
+        .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
+                  .filterPacket("ieee80211mac.type == 40")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto indication = c.event.packet->findTag<Ieee80211ModeInd>();
+                      auto mode = indication ? dynamic_cast<const Ieee80211VhtMode *>(indication->getMode()) : nullptr;
+                      if (c.event.packet->hasBitError() || mode == nullptr)
+                          return false;
+                      std::cout << "AP received the selected VHT DATA.\n";
+                      return mode->getPreambleMode()->getSignalMode()->getSTBC() > 0;
                   })
-                  .describe("a VHT data frame with STBC encoding").within(2.5));
+                  .describe("the AP radio receives that QoS DATA with a positive VHT STBC indication").within(0.01));
 }
 
 } // namespace protocoltest
@@ -40,5 +44,6 @@ include ../../ini/_ac.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
+%postrun-command: awk '/^AP received the selected VHT DATA\.$/ { received = 1 } /^PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: PASS$/ { valid = received } /^PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: FAIL$/ { getline; valid = received && /^  reason: assertion failed for step 1 \[/ } END { if (!valid) { print "Expected VHT DATA reception before checking STBC"; exit 1 } }' test.out
 %contains: stdout
 PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: PASS
