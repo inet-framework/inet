@@ -105,14 +105,29 @@ const IIeee80211Mode *RateSelection::getMode(Packet *packet, const Ptr<const Iee
 //
 const IIeee80211Mode *RateSelection::computeResponseAckFrameMode(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader, ResponseQueryRole role)
 {
-    auto peer = role == ResponseQueryRole::PREDICT ? dataOrMgmtHeader->getReceiverAddress() : dataOrMgmtHeader->getTransmitterAddress();
-    return selectAckCtsResponseMode(modeSet, mib, getMode(packet, dataOrMgmtHeader), responseAckFrameMode, false, peer, role);
+    return computeAckCtsResponseMode(packet, dataOrMgmtHeader, responseAckFrameMode, false, role);
 }
 
 const IIeee80211Mode *RateSelection::computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& rtsFrame, ResponseQueryRole role)
 {
-    auto peer = role == ResponseQueryRole::PREDICT ? rtsFrame->getReceiverAddress() : rtsFrame->getTransmitterAddress();
-    return selectAckCtsResponseMode(modeSet, mib, getMode(packet, rtsFrame), responseCtsFrameMode, true, peer, role);
+    return computeAckCtsResponseMode(packet, rtsFrame, responseCtsFrameMode, true, role);
+}
+
+const IIeee80211Mode *RateSelection::computeAckCtsResponseMode(Packet *packet,
+        const Ptr<const Ieee80211TwoAddressHeader>& header, const IIeee80211Mode *configuredMode,
+        bool cts, ResponseQueryRole role)
+{
+    // Generic PHYs can omit the mode tags on reception. A fixed mode
+    // also makes the sender's prediction match the configured response.
+    if (configuredMode && (par("useFixedResponseModes").boolValue() ||
+            (!packet->findTag<Ieee80211ModeReq>() && !packet->findTag<Ieee80211ModeInd>())))
+        return getPeerCompatibleResponseMode(header, configuredMode, role);
+    auto mode = getMode(packet, header);
+    // The non-compliant OFDM PHY supplies an unnamed mode outside the catalog.
+    if (configuredMode && !*mode->getName() && !modeSet->containsMode(mode))
+        return getPeerCompatibleResponseMode(header, configuredMode, role);
+    auto peer = role == ResponseQueryRole::PREDICT ? header->getReceiverAddress() : header->getTransmitterAddress();
+    return selectAckCtsResponseMode(modeSet, mib, mode, configuredMode, cts, peer, role);
 }
 
 // 802.11-1999 Std.

@@ -25,6 +25,7 @@ simple RateSelection extends SimpleModule like IRateSelection
 
         double responseAckFrameBitrate @unit(bps) = default(-1bps);
         double responseCtsFrameBitrate @unit(bps) = default(-1bps);
+        bool useFixedResponseModes = default(false); // For generic and deliberately non-compliant PHY models.
 
         double dataFrameBitrate @unit(bps) = default(-1bps); // Fastest
         double dataFrameBandwidth @unit(Hz) = default(nan Hz); // Unspecified by default
