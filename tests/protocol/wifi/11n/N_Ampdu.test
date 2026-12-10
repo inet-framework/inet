@@ -5,22 +5,50 @@ Repair requires production QoS aggregation selection, transmission, receive inte
 Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 This declaration records unresolved work, not supported behavior.
 
-Observe an HT A-MPDU subframe. Aggregation construction exists, but the production
-originator invocation is commented out and the default policy never aggregates.
+Look for an HT A-MPDU at sta1's MAC-to-radio handoff. Require two or more QoS
+MPDUs carrying the configured UDP flow in a complete subframe sequence.
+The HT originator currently lacks a production A-MPDU selection path.
 
 %file: N_Ampdu.cc
 
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
 
 namespace inet {
 namespace protocoltest {
+
+using namespace ieee80211;
 
 Define_ProtocolTest(wifi_11n_ampdu)
 {
     return ProtocolTest("wifi_11n_ampdu")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("Ieee80211MpduSubframeHeader.length >= 0")
-                  .describe("a frame containing an A-MPDU subframe header").within(2.0));
+                  .filterEvent([](const MatchContext& c) {
+                      return c.event.packet != nullptr &&
+                             dynamicPtrCast<const Ieee80211MpduSubframeHeader>(c.event.packet->peekAtFront()) != nullptr;
+                  })
+                  .assertEvent([](const MatchContext& c) {
+                      const auto *packet = c.event.packet;
+                      if (!isHt(c.event))
+                          return false;
+                      int members = 0;
+                      int flowMembers = 0;
+                      bool complete = MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
+                              [](const auto&, B, bool) {},
+                              [&](const auto& subframe, B) {
+                                  members++;
+                                  Packet mpdu("observed-mpdu", subframe);
+                                  auto header = dynamicPtrCast<const Ieee80211DataHeader>(mpdu.peekAtFront());
+                                  if (header != nullptr && header->getType() == ST_DATA_WITH_QOS) {
+                                      mpdu.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+                                      if (matchesWithCaptures("udp.destPort == 5000", c.captures, &mpdu))
+                                          flowMembers++;
+                                  }
+                              });
+                      return complete && members >= 2 && flowMembers == members;
+                  })
+                  .describe("an HT A-MPDU carrying at least two QoS MPDUs of the UDP flow").within(2.0));
 }
 
 } // namespace protocoltest
@@ -37,8 +65,7 @@ Define_ProtocolTest(wifi_11n_ampdu)
 include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 10000B
-**.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
-**.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 100
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 include ../../ini/_base.ini
 
 %contains: stdout

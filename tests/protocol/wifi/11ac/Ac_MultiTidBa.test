@@ -7,6 +7,8 @@ This declaration records unresolved work, not supported behavior.
 
 Send two classified flows (TIDs 0 and 5), then observe a Multi-TID Block Ack.
 Frame declarations exist, but the variant is unfinished and rejected by production handlers.
+The expected failure applies to the Block Ack deadline. A failure during
+flow classification is an unexpected test error.
 
 %file: Ac_MultiTidBa.cc
 // Contributor: Miguel González-López (two-TID traffic stimulus and Block Ack assertions)
@@ -22,12 +24,16 @@ using namespace inet::ieee80211;
 Define_ProtocolTest(wifi_11ac_multi_tid_ba)
 {
     return ProtocolTest("wifi_11ac_multi_tid_ba")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("Ieee80211DataHeader.tid == 0")
-                  .describe("BE flow reaches the MAC with TID 0").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("Ieee80211DataHeader.tid == 5")
-                  .describe("VI flow reaches the MAC with TID 5").within(0.5))
+        .unordered({
+            on("sta1.wlan[0].mac").signal("packetSentToLower")
+                .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                .assertPacket("Ieee80211DataHeader.tid == 0")
+                .describe("UDP destination port 5000 uses TID 0").within(2.5),
+            on("sta1.wlan[0].mac").signal("packetSentToLower")
+                .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5001")
+                .assertPacket("Ieee80211DataHeader.tid == 5")
+                .describe("UDP destination port 5001 uses TID 5").within(2.5)
+        })
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterEvent([](const MatchContext& c) {
                       if (!c.event.packet) return false;
@@ -67,5 +73,6 @@ include ../../ini/_ac.ini
 **.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 10000
 include ../../ini/_base.ini
 
+%postrun-command: awk '/^PROTOCOLTEST wifi_11ac_multi_tid_ba: PASS$/ { valid = 1 } /^PROTOCOLTEST wifi_11ac_multi_tid_ba: FAIL$/ { getline; valid = /^  reason: deadline missed for step 1 \[/ } END { if (!valid) { print "Expected both UDP port-to-TID checks to pass before the Multi-TID Block Ack probe"; exit 1 } }' test.out
 %contains: stdout
 PROTOCOLTEST wifi_11ac_multi_tid_ba: PASS
