@@ -596,6 +596,8 @@ void PacketDump::tcpDump(bool l2r, const char *label, const Ptr<const tcp::TcpHe
                 const TcpOption *option = tcpHeader->getHeaderOption(i);
                 switch (option->getKind()) {
                     case TCPOPTION_END_OF_OPTION_LIST:
+                        // each End of Option List byte, so that the padding of the option area shows (RFC 9293 section 3.1)
+                        out << " EOL";
                         break;
                     case TCPOPTION_NO_OPERATION:
                         out << " NOP";

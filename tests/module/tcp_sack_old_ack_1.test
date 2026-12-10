@@ -62,9 +62,10 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tlpEnabled = false
 *.*_tcp.timestampSupport = false
 
-%# the ACK of the retransmission of segment 1, without its SACK option...
+%# the ACK of the retransmission of segment 1, without its SACK option (the tester pads the option area that it
+%# shortened with End of Option List bytes, EOL in the dump: TCPTester.cc:479-480; rfc9293.txt:469-471, 487-488)...
 %contains: stdout
-[1.007 B010] A.1000 < B.2000: A 501:501(0) ack 4001 win 61535   Option(s): NOP NOP# removing options
+[1.007 B010] A.1000 < B.2000: A 501:501(0) ack 4001 win 61535   Option(s): NOP NOP EOL EOL# removing options
 
 %# ...at which RACK marks 4001:10001 lost from that retransmission, and PRR sends one segment again (no SafeACK)
 %contains: stdout

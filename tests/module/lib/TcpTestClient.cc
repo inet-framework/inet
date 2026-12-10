@@ -59,6 +59,10 @@ class INET_API TcpTestClient : public cSimpleModule
 
     TcpSocket socket;
     TcpSocket extraSockets[NUM_EXTRA];
+    // fork=true: the first connection that the listener forks, from its TCP_I_ESTABLISHED on; the SENDs of the
+    // first connection go on it, because a listening socket sends no data (a pointer, because the constructor of
+    // an empty TcpSocket draws a unique number, which would move the IDs of the later sockets)
+    TcpSocket *acceptedSocket = nullptr;
 
     // statistics
     int64_t rcvdBytes;
@@ -86,6 +90,11 @@ class INET_API TcpTestClient : public cSimpleModule
     void scheduleNextSend();
     void scheduleNextExtraSend(int i);
     cPar& extraPar(const char *name, int i) { return par((name + std::to_string(i + 2)).c_str()); }
+    bool isForkingListener() { return !par("active").boolValue() && par("fork").boolValue(); }
+    TcpSocket& getSendSocket();
+
+  public:
+    virtual ~TcpTestClient() { delete acceptedSocket; }
 
   protected:
     virtual void initialize();
@@ -185,11 +194,25 @@ void TcpTestClient::printStatus(TcpStatusInfo *status)
     EV_INFO << "STATUS: skRcvbuf=" << status->getSkRcvbuf() << " sndbufLimited=" << status->getSndbufLimited() << "\n";
     EV_INFO << "STATUS: lastDataRecvTime=" << status->getLastDataRecvTime() << "\n";
     EV_INFO << "STATUS: rcvRtt=" << status->getRcvRtt() << " rcvSpace=" << status->getRcvSpace() << "\n";
+    // the AccECN byte counters of the sender: the payload bytes that the peer reports as delivered with ECT(0), CE and
+    // ECT(1), as Linux tcpi_delivered_e0_bytes, tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes; 0 without AccECN
+    // (TcpCommand.msg)
+    EV_INFO << "STATUS: deliveredE0Bytes=" << status->getDeliveredE0Bytes() << " deliveredCeBytes=" << status->getDeliveredCeBytes()
+            << " deliveredE1Bytes=" << status->getDeliveredE1Bytes() << "\n";
     // the congestion window and the slow start threshold in bytes, as Linux tcpi_snd_cwnd and tcpi_snd_ssthresh give
     // them in segments; 4294967295 for a flavour without the value (TcpCommand.msg)
     EV_INFO << "STATUS: cwnd=" << status->getCwnd() << " ssthresh=" << status->getSsthresh() << "\n";
     // the state of the connection, as Linux tcpi_state; the last line of the block
     EV_INFO << "STATUS: state=" << status->getStateName() << "\n";
+}
+
+TcpSocket& TcpTestClient::getSendSocket()
+{
+    if (!isForkingListener())
+        return socket;
+    if (acceptedSocket == nullptr)
+        throw cRuntimeError("fork=true: a SEND at %s, before the listener forked a connection", simTime().str().c_str());
+    return *acceptedSocket;
 }
 
 uint8_t TcpTestClient::getContentByte(int64_t offset)
@@ -367,10 +390,19 @@ void TcpTestClient::handleMessage(cMessage *msg)
             return;
         }
     }
-    if (socket.belongsToSocket(msg))
+    if (socket.belongsToSocket(msg)) {
         socket.processMessage(msg);
+        return;
+    }
+    // a connection that the listener forked (fork=true): the first one that gets established keeps a socket
+    if (isForkingListener() && acceptedSocket == nullptr && msg->getKind() == TCP_I_ESTABLISHED) {
+        acceptedSocket = new TcpSocket(msg);
+        acceptedSocket->setOutputGate(gate("socketOut"));
+    }
+    if (acceptedSocket != nullptr && acceptedSocket->belongsToSocket(msg))
+        acceptedSocket->processMessage(msg);
     else
-        delete msg; // a connection that the listener forked (fork=true): the received bytes are counted above
+        delete msg; // another connection that the listener forked: the received bytes are counted above
 }
 
 void TcpTestClient::handleSelfMessage(cMessage *msg)
@@ -409,9 +441,9 @@ void TcpTestClient::handleSelfMessage(cMessage *msg)
         }
         case TEST_SEND:
             if (par("zerocopy"))
-                socket.sendZerocopy(check_and_cast<Packet *>(msg));
+                getSendSocket().sendZerocopy(check_and_cast<Packet *>(msg));
             else
-                socket.send(check_and_cast<Packet *>(msg));
+                getSendSocket().send(check_and_cast<Packet *>(msg));
             scheduleNextSend();
             break;
         case TEST_CLOSE:
