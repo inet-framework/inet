@@ -18,7 +18,7 @@ simple TcpTestClient like IApp
         string localAddress;
         int localPort;
         bool active;
-        bool fork = default(false); // passive open: true = listen() (a new connection for each SYN), false = listenOnce()
+        bool fork = default(false); // passive open: true = listen() (a new connection for each SYN), false = listenOnce(); with true, the SENDs of sendScript (or tSend and sendBytes) go on the first connection that the listener forks, after its TCP_I_ESTABLISHED (a SEND before it stops the simulation), so its indications, such as TCP_I_SEND_MSG, show with logIndications
         string connectAddress;
         int connectPort;
         string dataTransferMode @enum("bytecount","object","bytestream") = default("bytecount"); // the payload of each SEND: "bytecount" a ByteCountChunk (no content); "bytestream" a BytesChunk whose byte at stream offset k is a fixed function of k (TcpTestClient::getContentByte()), for checkContent of the receiver; "object" is not supported (TCP delivers a byte stream)
@@ -26,7 +26,7 @@ simple TcpTestClient like IApp
         double tOpen @unit(s);
         double tSend @unit(s);
         int sendBytes @unit(B);
-        string sendScript; // "time bytes [flag]; ..." -- the SENDs of the first connection; the flag "more" gives the SEND MSG_MORE (TcpSendMoreReq), the flag "eor" gives it MSG_EOR (TcpSendEorReq)
+        string sendScript; // "time bytes [flag]; ..." -- the SENDs of the first connection (with fork=true, of the first connection that the listener forks); the flag "more" gives the SEND MSG_MORE (TcpSendMoreReq), the flag "eor" gives it MSG_EOR (TcpSendEorReq)
         double tClose @unit(s);
         double tAbort @unit(s) = default(-1s); // when the first connection aborts (TcpSocket::abort()); a negative value: never
         bool autoRead = default(true); // when false, the app reads received data only by the READ commands of readScript (fills the receive buffer -> zero window)
@@ -48,7 +48,7 @@ simple TcpTestClient like IApp
         bool timestamping = default(false); // ask TCP for the time of the delivery of the data (SO_TIMESTAMPING, TcpSocket::setTimestamping()), which logIndications logs
         bool zerocopy = default(false); // the SENDs of the first connection ask for a completion (MSG_ZEROCOPY, TcpSocket::sendZerocopy()), which logIndications logs
         string readScript = default(""); // with autoRead=false: "time bytes; time bytes; ..." -- at each time, issue a READ of at most that many bytes
-        string statusRequestScript = default(""); // comma-separated list of times ("1.5,3.0") at which to issue a TCP_C_STATUS query on the socket; the reply is logged as a "STATUS:" line
+        string statusRequestScript = default(""); // comma-separated list of times ("1.5,3.0") at which to issue a TCP_C_STATUS query on the socket; the reply is logged as a block of "STATUS:" lines, which ends with the line "STATUS: state=..."
         bool logIndications = default(false); // log each indication of TCP (with the number of bytes of its data) in the "testing" category
         bool logData = default(false); // log the first bytes (at most 8) of each data packet that arrives, as "received data: ..."
         bool fastOpen = default(false); // active open: request TCP Fast Open (RFC 7413) for the connection

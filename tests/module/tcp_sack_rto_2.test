@@ -50,12 +50,14 @@ while($sor = <FILE>)
 %# tcp-scenario.ini (rfc6298.txt:123-128), so the timeout resends 1:1001 at t=4.000 (A009). After it, cwnd is one
 %# segment (rfc5681.txt:403-405), and B006 makes it 2000 in slow start (rfc5681.txt:300), so the client may send up to
 %# 2001 + 2000 = 4001 (rfc5681.txt:152-154). B005 announced the right window edge 1 + 16384, and B006 keeps it:
-%# 16385 - 2001 = 14384, as a receiver "SHOULD NOT shrink the window" (rfc9293.txt:2150-2151).
+%# 16385 - 2001 = 14384, as a receiver "SHOULD NOT shrink the window" (rfc9293.txt:2150-2151). In B006, the tester
+%# pads the option area that it shortened with End of Option List bytes, EOL in the dump (TCPTester.cc:479-480;
+%# rfc9293.txt:469-471, 487-488).
 %# The timeout cleared the marks, and B006 brings no SACK option, so the client sends 2001:3001 and 3001:4001.
 %# The server holds 3001:4001 already and reports it in a D-SACK block (rfc2883.txt:231-245).
 %contains: postrun-command(1).out
 [4.001 A009] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384
-[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 14384   Option(s): NOP NOP# removing options
+[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 14384   Option(s): NOP NOP EOL EOL# removing options
 [4.005 A010] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384
 [4.005 A011] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384
 [4.007 B007] A.1000 < B.2000: A 501:501(0) ack 6001 win 16384
