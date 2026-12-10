@@ -118,9 +118,12 @@ observer.check = [&]() {
     replaced = true;
     mib->installBssAndPeerState(Ieee80211RateSetState(), peer, Ieee80211RateSetState(), nullptr, operation);
 };
+int beforeReplacement = observer.notifications;
 mib->installBssAndPeerState(rates, peer, rates, &capabilities, operation);
+ASSERT(replaced);
+ASSERT(observer.notifications == beforeReplacement + 2);
 ASSERT(mib->findPeerHtState(peer) == nullptr);
-ASSERT(mib->findPeerRateSet(peer) != nullptr && !mib->findPeerRateSet(peer)->operational.known);
+ASSERT(mib->findPeerRateSet(peer) != nullptr && *mib->findPeerRateSet(peer) == Ieee80211RateSetState());
 ASSERT(mib->getBssRateSet() == Ieee80211RateSetState());
 mib->unsubscribe(Ieee80211Mib::rateStateChangedSignal, &observer);
 EV << "Combined HT and rate state commit checks passed.\n";

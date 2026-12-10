@@ -1,6 +1,7 @@
 %description:
-Verify that peer teardown removes all affected MIB state before one notification.
-Check individual removal, bulk removal, and replacement state from a callback.
+Verify that individual AID release clears the peer's AID, HT and rate state.
+Verify that bulk clearing also removes the station entries, and that teardown
+finishes before notification and allows replacement state from a callback.
 Standalone HT and rate removal methods retain their notifications.
 
 %includes:
@@ -92,28 +93,33 @@ for (bool hasHt : {true, false}) {
     for (bool hasRates : {true, false}) {
         installPeer(first, hasHt, hasRates);
         installPeer(second, true, true);
-        observer.checkState = [&]() {
+        // AP management downgrades authentication state before releasing the AID.
+        mib->bssAccessPointData.stations[first] = Ieee80211Mib::AUTHENTICATED;
+        auto checkReleasedPeer = [&]() {
             ASSERT(mib->bssAccessPointData.associationIds.count(first) == 0);
             ASSERT(mib->findPeerHtState(first) == nullptr);
             ASSERT(mib->findPeerRateSet(first) == nullptr);
+            ASSERT(mib->bssAccessPointData.stations.at(first) == Ieee80211Mib::AUTHENTICATED);
+            ASSERT(mib->bssAccessPointData.stations.at(second) == Ieee80211Mib::ASSOCIATED);
             ASSERT(mib->bssAccessPointData.associationIds.count(second) == 1);
             ASSERT(mib->findPeerHtState(second) != nullptr);
             ASSERT(mib->findPeerRateSet(second) != nullptr);
             checkLocalState();
         };
+        observer.checkState = checkReleasedPeer;
         int before = observer.notifications;
         mib->releaseAssociationId(first);
         ASSERT(observer.notifications == before + (hasHt || hasRates ? 1 : 0));
-        ASSERT(mib->findPeerHtState(first) == nullptr);
-        ASSERT(mib->findPeerRateSet(first) == nullptr);
+        checkReleasedPeer();
         mib->releaseAssociationId(first);
         ASSERT(observer.notifications == before + (hasHt || hasRates ? 1 : 0));
+        checkReleasedPeer();
         observer.checkState = nullptr;
         mib->clearAssociationIds();
 
         installPeer(first, hasHt, hasRates);
         installPeer(second, hasHt, hasRates);
-        observer.checkState = [&]() {
+        auto checkClearedPeers = [&]() {
             ASSERT(mib->bssAccessPointData.stations.empty());
             ASSERT(mib->bssAccessPointData.associationIds.empty());
             for (const auto& address : {first, second}) {
@@ -122,11 +128,14 @@ for (bool hasHt : {true, false}) {
             }
             checkLocalState();
         };
+        observer.checkState = checkClearedPeers;
         before = observer.notifications;
         mib->clearAssociationIds();
         ASSERT(observer.notifications == before + (hasHt || hasRates ? 1 : 0));
+        checkClearedPeers();
         mib->clearAssociationIds();
         ASSERT(observer.notifications == before + (hasHt || hasRates ? 1 : 0));
+        checkClearedPeers();
         observer.checkState = nullptr;
     }
 }

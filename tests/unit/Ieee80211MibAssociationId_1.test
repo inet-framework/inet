@@ -34,12 +34,12 @@ mib.releaseAssociationId(second);
 ASSERT(mib.bssAccessPointData.associationIds.count(second) == 0);
 ASSERT(mib.allocateAssociationId(fourth) == 2);
 
-mib.reserveAssociationId(first);
+ASSERT(mib.reserveAssociationId(first) == 3);
 mib.bssAccessPointData.stations[first] = Ieee80211Mib::ASSOCIATED;
 mib.clearAssociationIds();
 ASSERT(mib.bssAccessPointData.stations.empty());
 ASSERT(mib.bssAccessPointData.associationIds.empty());
-ASSERT(mib.reserveAssociationId(second) == 1);
+ASSERT(mib.reserveAssociationId(first) == 1);
 
 EV << "Association ID ownership checks passed.\n";
 
