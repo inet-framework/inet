@@ -11,10 +11,13 @@ never started, and each loss waited for the retransmission timeout. See Rfc9293S
 CLOSE_WAIT.
 
 Host B listens, and host A connects at 0.1 s. At 0.3 s the application of host B sends 30000 bytes and closes: the data
-is 20 full segments and a last segment of 1040 bytes, and the FIN goes on the last segment. The tap removes the 20th
-segment once. When host B sends the last segment it enters FIN_WAIT_1, and 5 ms later host A closes: the FIN of host A
-reaches host B before the acknowledgment of the FIN of host B can, because host A cannot acknowledge the FIN of host B
-behind the lost segment, so host B enters CLOSING. The only SACK block, which covers the last segment, reaches host B
+is 20 full segments and a last segment of 1040 bytes. Its FIN follows its data: section 3.10.4 says for the CLOSE call
+in ESTABLISHED "Queue this until all preceding SENDs have been segmentized, then form a FIN segment and send it. In
+any case, enter FIN-WAIT-1 state." So host B is in FIN_WAIT_1 from its close on; this test does not wait for
+the state. The tap removes the 20th segment once. 5 ms after host B sends its
+FIN, host A closes: the FIN of host A reaches host B before the acknowledgment of the FIN of host B can, because host A
+cannot acknowledge the FIN of host B behind the lost segment, so host B enters CLOSING (section 3.10.7.4, eighth step,
+FIN-WAIT-1: "otherwise, enter the CLOSING state"). The only SACK block, which covers the last segment, reaches host B
 in CLOSING. The test requires that host B, in CLOSING, sends the 20th segment again in a SACK recovery long before its
 retransmission timer of 1 s, that it has no retransmission timeout, and that host A acknowledges all data and the FIN.
 
@@ -62,15 +65,18 @@ Define_ProtocolTestProgram()
                              .describe("a retransmission timeout of host B")
                              .within(2.0)))
         .act(action().at(0.3).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(), 30000); app.accepted().close(); })
-                 .describe("host B sends 30000 bytes and closes, so that the FIN goes on the last segment"))
+                 .describe("host B sends 30000 bytes and closes, so that the FIN follows the data"))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
                   .first()
                   .describe("the 20th data segment of host B, which the tap removes")
                   .within(1.0))
-        .once(on("host2.tcp").signal("state")
-                  .filterValue(tcp::TCP_S_FIN_WAIT_1)
-                  .describe("host B sends the last segment with the FIN and enters FIN_WAIT_1")
+        // Host A closes after the FIN of host B has left, so that host B has an unacknowledged FIN when the FIN of host A
+        // arrives, and enters CLOSING (rfc9293.txt:3900-3904). The step waits for the segment, not for the state
+        // FIN_WAIT_1, which RFC 9293 enters at the CLOSE (rfc9293.txt:3149-3153).
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.finBit == true")
+                  .describe("host B sends its FIN, after all its data")
                   .within(1.0))
         .act(action().after(0.005).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().close(); })
                  .describe("host A closes its side, 5 ms later"))
