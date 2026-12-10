@@ -41,11 +41,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 [1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1001)# deleting
-[4.001 A004] A.1000 > B.2000: A E N 1:1001(1000) ack 501 win 16384   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
+[4.001 A004] A.1000 > B.2000: A P E N 1:1001(1000) ack 501 win 16384   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
 [4.003 B003] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP SACK[1,1001) NOP AccECN1(e1b=1,ceb=0,e0b=1001)# deleting
-[10.001 A005] A.1000 > B.2000: A E N 1:1001(1000) ack 501 win 16384   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
+[10.001 A005] A.1000 > B.2000: A P E N 1:1001(1000) ack 501 win 16384   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
 [10.003 B004] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP SACK[1,1001)
-[20.001 A006] A.1000 > B.2000: A E N 1001:2001(1000) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
+[20.001 A006] A.1000 > B.2000: A P E N 1001:2001(1000) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
 [20.203 B005] A.1000 < B.2000: A E N 501:501(0) ack 2001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

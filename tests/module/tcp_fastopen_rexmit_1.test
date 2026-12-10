@@ -51,7 +51,7 @@ while($sor = <FILE>)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [3.503 B002] A.1001 < B.2000: A S 875500:875500(0) ack 125001 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[3.505 A005] A.1001 > B.2000: A 125001:125201(200) ack 875501 win 16384 
+[3.505 A005] A.1001 > B.2000: A P 125001:125201(200) ack 875501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.srv_app: received 200 bytes in 1 packets

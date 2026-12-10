@@ -25,7 +25,7 @@ include ../../lib/defaults.ini
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "^\[testing\]\|finishing with\|received .* bytes\|Notifying app: CLOSED" test.out > test_1.out || true
 %contains: test_1.out
-[testing]: [1.501 A004] A.1000 > B.2000: A 1:501(500) ack 502 win 16384
+[testing]: [1.501 A004] A.1000 > B.2000: A P 1:501(500) ack 502 win 16384
 []: Notifying app: CLOSED
 [testing]: srv_tcp: FIN_WAIT_2 --> CLOSED  (on ABORT)
 [testing]: [1.503 B003] A.1000 < B.2000: R 502:502(0) win 0

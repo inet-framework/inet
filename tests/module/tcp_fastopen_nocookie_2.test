@@ -43,7 +43,7 @@ while($sor = <FILE>)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A 1:201(200) ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A P 1:201(200) ack 501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

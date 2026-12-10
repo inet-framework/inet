@@ -42,7 +42,7 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.505 A002] A.1000 > B.2000: A 125001:125001(0) ack 125501 win 16384   Option(s): NOP NOP TS(504,502)
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A 125001:125101(100) ack 125501 win 16384   Option(s): NOP NOP TS(1000,502)
+[1.001 A003] A.1000 > B.2000: A P 125001:125101(100) ack 125501 win 16384   Option(s): NOP NOP TS(1000,502)
 [1.203 B002] A.1000 < B.2000: A 125501:125501(0) ack 125101 win 16384   Option(s): NOP NOP TS(1202,1000)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

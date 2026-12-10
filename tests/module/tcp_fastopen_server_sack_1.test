@@ -43,7 +43,6 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.timestampSupport = true
 *.*_tcp.windowScalingSupport = true
 *.*_tcp.initialWindow = "rfc3390"
-*.*_tcp.pushLastBufferedSegment = true
 *.*_tcp.initialRto = 1s
 *.*_tcp.limitedTransmitEnabled = true
 *.*_tcp.bytesInFlightRule = "rfc"

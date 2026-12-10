@@ -50,7 +50,7 @@ while($sor = <FILE>)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.505 A004] A.1001 > B.2000: A 125001:125201(200) ack 125501 win 16384 
+[0.505 A004] A.1001 > B.2000: A P 125001:125201(200) ack 125501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
