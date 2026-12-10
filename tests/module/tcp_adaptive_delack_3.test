@@ -51,7 +51,7 @@ while($sor = <FILE>)
 %# (tcp_event_data_recv(), tcp_input.c:1029-1034), but __tcp_ack_snd_check() first calls __tcp_select_window()
 %# (tcp_input.c:6089-6097), which ends the quickack mode when the free space is below half of the buffer (icsk_ack.quick = 0,
 %# tcp_output.c:3348-3349) and gives a zero window (tcp_output.c:3366-3367). The buffer of the server is its
-%# advertisedWindow, 2000 bytes (receiveBufferSize = -1B, Tcp.ned:498), so the 4000 bytes of A003 leave no free
+%# advertisedWindow, 2000 bytes (receiveBufferSize = -1B, Tcp.ned:502), so the 4000 bytes of A003 leave no free
 %# space. So no rule sends the ACK at once (tcp_input.c:6099-6101), and the ACK goes after the ATO, TCP_ATO_MIN =
 %# HZ/25 = 40 ms (tcp_input.c:1034, tcp.h:155; tcp_send_delayed_ack(), tcp_output.c:4408-4442): B receives A003 at
 %# 1.002 and sends B002 at 1.042, with win 0. B002 follows A003 in the dump, so B sends nothing before it.

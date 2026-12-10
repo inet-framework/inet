@@ -27,7 +27,7 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
-%# With alignOptions = false, End of Option List bytes pad the option area (Tcp.ned:483) to a multiple of 32 bits
+%# With alignOptions = false, End of Option List bytes pad the option area (Tcp.ned:487) to a multiple of 32 bits
 %# (rfc9293.txt:469-471, 487-488): one after the 19 bytes of the SYN and the SYN-ACK, two after the 10 bytes of the
 %# timestamp. The dump prints each as EOL.
 %contains: stdout

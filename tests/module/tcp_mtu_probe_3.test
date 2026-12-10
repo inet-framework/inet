@@ -59,7 +59,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# The ACKs of B017-B028, which the client sends at each full-sized segment (delayedAckFrameCount = 1, Tcp.ned:512).
+%# The ACKs of B017-B028, which the client sends at each full-sized segment (delayedAckFrameCount = 1, Tcp.ned:516).
 %# The probe B021 holds 986 bytes, not the SMSS of 600, so it is no full-sized segment (rfc5681.txt:145-147), and its
 %# 986 bytes stay below the RMSS of 1460; so the client acknowledges it together with B022 (A022). The tester holds
 %# A022-A027 for 1 ms and A028 for 2 ms, and it dumps each copy that it releases with the current number of A, A028.

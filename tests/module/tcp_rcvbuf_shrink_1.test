@@ -28,7 +28,7 @@ sim-time-limit = 2s
 *.*_tcp.delayedAcksEnabled = false
 *.srv_tcp.receiveBufferSize = 20000B
 *.srv_tcp.windowShrinkAllowed = true
-# windowShrinkAllowed claims Linux with tcp_shrink_window=1 (Tcp.ned:499), and Linux shrinks only "if a non-zero
+# windowShrinkAllowed claims Linux with tcp_shrink_window=1 (Tcp.ned:503), and Linux shrinks only "if a non-zero
 # receive window scaling factor is also in effect" (ip-sysctl.rst:1213-1216; tcp_output.c:309, 3341-3344). So window
 # scaling is on, and the server announces a shift count of 1, the smallest that is not zero (RFC 7323 section 2.3
 # allows 0 to 14, rfc7323.txt:526-529). The client keeps its automatic shift count.

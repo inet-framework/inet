@@ -39,7 +39,7 @@ include ../../lib/defaults.ini
 %# So no srv_app indication and no SYN-ACK retransmission (the initial RTO of 3 s) follow A002. The second SYN of A
 %# comes from the same address and port: a connection left over with this pair would take it, so the new fork, its
 %# SYN-ACK and the indications of a new connection (TcpCommand.msg:44-45) show that only the listener is left. The
-%# ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:480; rfc9293.txt:1038).
+%# ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:484; rfc9293.txt:1038).
 %contains: test_1.out
 [testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 [testing]: [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)

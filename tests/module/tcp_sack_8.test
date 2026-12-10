@@ -72,7 +72,7 @@ include ../../lib/tcp-scenario.ini
 [4.012 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
 %# ...and the connection continues with the next write. The server delays the ACK of this one segment by 200 ms:
-%# the delayed ACK of RFC 5681 section 4.2 (rfc5681.txt:591-592), and the default delayedAckTimeout (Tcp.ned:511).
+%# the delayed ACK of RFC 5681 section 4.2 (rfc5681.txt:591-592), and the default delayedAckTimeout (Tcp.ned:515).
 %contains: stdout
 [6.001 A010] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
 

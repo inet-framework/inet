@@ -57,7 +57,7 @@ include ../../lib/tcp-scenario.ini
 %# segment (rfc5681.txt:591-594), and the probe timeout restarts at that ACK (rfc8985.txt:935-938) with 2*SRTT
 %# (rfc8985.txt:971-973) plus the 2 ms of Linux for more than one segment in flight (tcp_output.c:3126-3130).
 %# The ACK of the probe comes first, without a D-SACK: the probe is the second full-sized segment that waits for an
-%# ACK, so the receiver acknowledges at once (rfc5681.txt:593-594; delayedAckFrameCount, Tcp.ned:512)...
+%# ACK, so the receiver acknowledges at once (rfc5681.txt:593-594; delayedAckFrameCount, Tcp.ned:516)...
 %contains: stdout
 [1.017 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 

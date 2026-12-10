@@ -45,7 +45,7 @@ while($sor = <FILE>)
 %# (inet_connection_sock.c:1199; include/net/sock.h:1846-1848; sock.c:2492, 2226-2230), and with it tp->notsent_lowat
 %# (include/linux/tcp.h:211). TcpTestClient sends the SENDs of a forking listener on the first connection that the
 %# listener forks (TcpTestClient.ned). The write of 6000 bytes at t=1 leaves more unsent bytes than the mark, so TCP
-%# sends no TCP_I_SEND_MSG until they are at or below 2000 again, and then it sends one (Tcp.ned:526): when it sends
+%# sends no TCP_I_SEND_MSG until they are at or below 2000 again, and then it sends one (Tcp.ned:530): when it sends
 %# 3501:4501. The tester dumps a segment 1 ms after its transmission (the links of TcpTestNet1, TcpTest.ned), so the
 %# indication comes after the dump of 2501:3501 (3000 bytes unsent), with no other indication in between, and right
 %# before the dump of 3501:4501. The times of the segments depend on when the client acknowledges, which the sources
@@ -53,7 +53,7 @@ while($sor = <FILE>)
 %contains-regex: postrun-command(1).out
 ^\[[^\]\n]*\] A\.1000 < B\.2000: A 2501:3501\(1000\) [^\n]*\n(?:\[[^\n]*\n)*?srv_app: TCP_I_SEND_MSG\n\[[^\]\n]*\] A\.1000 < B\.2000: A 3501:4501\(1000\) ack
 %#--------------------------------------------------------------------------------------------------------------
-%# One TCP_I_SEND_MSG in the whole run (Tcp.ned:526): the unsent bytes exceed the mark only after the write at t=1.
+%# One TCP_I_SEND_MSG in the whole run (Tcp.ned:530): the unsent bytes exceed the mark only after the write at t=1.
 %not-contains-regex: postrun-command(1).out
 TCP_I_SEND_MSG.*TCP_I_SEND_MSG
 %#--------------------------------------------------------------------------------------------------------------

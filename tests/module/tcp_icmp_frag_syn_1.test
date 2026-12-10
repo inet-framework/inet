@@ -6,7 +6,8 @@ on its SYN (A001), and the path answers it with the error for an MTU of 800.
 The client lowers its MSS to 760 and retransmits at once a bare SYN (A002),
 without the data, whose MSS option announces 760, as Linux
 tcp_simple_retransmit() since kernel commit c31b70c9968f. After the SYN-ACK,
-the data goes in its own segment (A003).
+the data goes in its own segment (A003). The client writes 2000 bytes more at
+t=1, and they go in segments of 760 bytes.
 
 %inifile: omnetpp.ini
 [General]
@@ -21,8 +22,7 @@ cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 5s
 *.cli_app.fastOpen=true
-*.cli_app.tSend=0s
-*.cli_app.sendBytes=700B
+*.cli_app.sendScript="0 700; 1.0 2000"
 *.cli_tcp.fastopenClientEnabled = true
 *.cli_tcp.fastopenClientNoCookieRequired = true
 *.srv_tcp.fastopenAcceptWithoutCookie = true
@@ -46,6 +46,24 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A001 carries the 700 bytes of the first write; the error for the MTU of 800 lowers the MSS to 800 - 40 = 760 at once
+%# (tcp_v4_err(), tcp_ipv4.c:585-587; tcp_v4_mtu_reduced(), tcp_ipv4.c:390-393, tcp_output.c:2004), and as the SYN
+%# carried data, the client sends the SYN again at once, without the data (tcp_simple_retransmit(),
+%# tcp_input.c:3151-3152, 3174; the Linux script, syn-data-icmp-unreach-frag-needed.pkt:28-31 of inet-gpl). A002
+%# announces MaxSegSize(760), the MSS of the route, as Linux (tcp_advertise_mss(), tcp_output.c:145-159). RFC 1191
+%# differs: "PMTU Discovery does not affect the value sent in the TCP MSS option" (rfc1191.txt:771-772); this conflict
+%# waits for step S6 of plan/pending/tcp-test-repairs.md.
+%#
+%# After the handshake, the server acknowledges the 700 bytes of A003 after its delayed-ACK time of 200 ms
+%# (delayedAckTimeout of Tcp.ned; MUST-40, rfc9293.txt:2327-2328): they are less than its SMSS of 760 and less than
+%# 2 * RMSS (SHLD-19, rfc9293.txt:2328-2331). The MSS stays 760, the MSS of the path MTU that the SYN-ACK keeps
+%# (tcp_sync_mss() at the SYN-ACK, tcp_input.c:6930; "it should not send datagrams that would be larger than this",
+%# rfc1191.txt:698-700). At t=1, the congestion window is one segment of 760 bytes (the initial window of the scenario,
+%# rfc5681.txt:241-242) and 700 bytes for the ACK of 700 new bytes (rfc5681.txt:296-300): A004 carries 760 bytes, and
+%# the 700 bytes left of the window are no full-sized segment while A004 is unacknowledged (Nagle,
+%# rfc9293.txt:1860-1863). The server acknowledges a single full-sized segment after its delayed-ACK time too, as
+%# SHLD-19 asks for an ACK at each second one; after B003, A005 carries 760 bytes, and the last 480 bytes wait for its
+%# ACK and go with PSH.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
 [0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(760)
@@ -53,15 +71,13 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.007 A003] A.1000 > B.2000: A P 1:701(700) ack 1001 win 16384 
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-PMTUD: reducing snd_mss from 1460 to 760 (reported MTU=800)
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-The SYN carried data: retransmitting a bare SYN at once
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Tcp Header Option MSS(=760) sent
+srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
+[0.209 B002] A.1000 < B.2000: A 1001:1001(0) ack 701 win 16384 
+[1.001 A004] A.1000 > B.2000: A 701:1461(760) ack 1001 win 16384 
+[1.203 B003] A.1000 < B.2000: A 1001:1001(0) ack 1461 win 16384 
+[1.205 A005] A.1000 > B.2000: A 1461:2221(760) ack 1001 win 16384 
+[1.407 B004] A.1000 < B.2000: A 1001:1001(0) ack 2221 win 16384 
+[1.409 A006] A.1000 > B.2000: A P 2221:2701(480) ack 1001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -66,7 +66,7 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [2.213 A007] A.1000 > B.2000: A P 1001:1501(500) ack 501 win 5000
 
-%# The receiver delays the ACK of the 500 bytes of t=6 by 200 ms (delayedAckTimeout, Tcp.ned:511; rfc5681.txt:591-596).
+%# The receiver delays the ACK of the 500 bytes of t=6 by 200 ms (delayedAckTimeout, Tcp.ned:515; rfc5681.txt:591-596).
 %contains: stdout
 [6.203 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 

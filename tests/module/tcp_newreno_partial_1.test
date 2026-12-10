@@ -40,7 +40,7 @@ include ../../lib/defaults.ini
 %# retransmits 34817:35841 (A043), and cwnd becomes 10240 - 10240 + 1024 = 1024 (rfc6582.txt:287-297). The 5120 bytes
 %# of 34817:39937 are outstanding, so the sender may send no new data (rfc5681.txt:152-154), and the ACK B028 comes
 %# next. B028 acknowledges 39937 at once, because A043 fills the gap (rfc5681.txt:431-433). The window 12288 of B027
-%# is the buffer of 16384 less the 4096 bytes of 35841:39937 that B holds out of order (Tcp.ned:498).
+%# is the buffer of 16384 less the 4096 bytes of 35841:39937 that B holds out of order (Tcp.ned:502).
 %contains: stdout
 [1.229 A041] A.1000 > B.2000: A 38913:39937(1024) ack 501 win 16384
 [1.229 A042] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 16384

@@ -3,8 +3,16 @@ Tests a lost probe of the path MTU search (mtuProbing = 2). The scenario is that
 of tcp_mtu_probe_1, but the path drops each packet larger than 1100 bytes
 without an ICMP error (the pathMtu of the tester). The probe of MTU 1026 gets
 through and raises the MSS to 986; the probe of 1223 bytes (MTU 1263) is
-dropped (B040). The fast retransmit of its range shows the loss, so the search
-continues below it (1026 to 1262), and the MSS stays 986.
+dropped (B040). The fast retransmit of its range shows the loss: the server
+sends the range again in segments of 986 bytes, so the MSS stays 986, and the
+search continues below the lost probe (1026 to 1262), so the next probe has
+1104 bytes (MTU 1144), which the path drops too. The search then runs from
+1026 to 1143, so the third probe has 1044 bytes (MTU 1084), which the path
+carries; a sender that set search_high to the lost probe size, not one less,
+would send 1045 bytes. The loss of a probe reduces the congestion window, as
+Tcp.ned documents, so the server sends 300000 bytes: each next probe needs a
+congestion window of 11 segments again. A next probe waits for no probe
+timeout, as Tcp.ned documents too.
 
 %inifile: omnetpp.ini
 [General]
@@ -18,10 +26,13 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
-*.srv_app.sendScript="1.0 60000"
+*.srv_app.sendScript="1.0 300000"
 *.srv_tcp.mss = 600
 *.cli_tcp.mss = 1460
-*.*_tcp.delayedAcksEnabled = false
+# Not the subject: the client ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592)
+*.cli_tcp.delayedAckFrameCount = 1
 *.srv_tcp.mtuProbing = 2
 *.srv_tcp.baseMss = 512
 *.srv_tcp.pathMtu = 1500
@@ -40,20 +51,68 @@ while($sor = <FILE>)
     }
 }
 %#--------------------------------------------------------------------------------------------------------------
+%file: sizes.pl
+# The data segments of one side (the argument, A or B) in the order of the tester dump: one line for each run of
+# equal segments, "<length> x<count>". "again" marks a segment that starts below the highest sequence number that
+# the side sent before it (a retransmission), "dropped" a segment that the tester drops (its pathMtu), and "icmp" a
+# segment that the tester answers with an ICMP error.
+my $side = $ARGV[0];
+open FILE, '<test.out';
+my ($key, $count, $high) = ('', 0, -1);
+while ($sor = <FILE>)
+{
+    next unless $sor =~ /^\[testing\]: \[[0-9.]+ $side\d+\] A\.\d+ [<>] B\.\d+: [.A-Z ]+?(\d+):(\d+)\((\d+)\)/;
+    my ($seq, $end, $len) = ($1, $2, $3);
+    next if $len == 0;
+    my $k = $len;
+    $k .= " again" if $high >= 0 && $seq < $high;
+    $k .= " dropped" if $sor =~ /# dropping/;
+    $k .= " icmp" if $sor =~ /# answering with an ICMP error/;
+    $high = $end if $end > $high;
+    if ($k eq $key) { $count++; } else { print "$key x$count\n" if $count; ($key, $count) = ($k, 1); }
+}
+print "$key x$count\n" if $count;
+%#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./sizes.pl B
+%#--------------------------------------------------------------------------------------------------------------
+%# The probe of 1223 bytes, tcp_mtu_to_mss((1026 + 1500) / 2) after the ACK of the first probe (tcp_input.c:3100,
+%# tcp_output.c:2712-2713), as in tcp_mtu_probe_1; its MTU of 1263 is above the pathMtu of the tester. The segment
+%# after it carries the MSS of 986 (tcp_input.c:3102).
 %contains: postrun-command(1).out
 [1.021 B040] A.1000 < B.2000: A 23687:24910(1223) ack 1 win 16384 # dropping, larger than the path MTU
 [1.021 B041] A.1000 < B.2000: A 24910:25896(986) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 1026 is acknowledged, snd_mss is 986
+%# The data segments of the server, in runs of equal length (sizes.pl). The first probe (986) and the second (1223)
+%# as in tcp_mtu_probe_1; the path drops the second. After the duplicate ACKs, Linux marks the lost probe as a failure
+%# (tcp_input.c:3425-3433): search_high becomes the probe MTU less one, 1262 (tcp_input.c:3078; "set search_high to
+%# the probe size minus one", rfc4821.txt:1051-1052), and it sends the range again in segments of the MSS of 986
+%# (tcp_simple_retransmit(), tcp_input.c:3154-3158, 3174; tcp_output.c:3589, 3611-3613): 986 and 237 bytes. The MSS
+%# stays 986, as the probe was larger than it (rfc4821.txt:1053-1058), so the new data goes on in segments of 986
+%# bytes. The next probe carries tcp_mtu_to_mss((1026 + 1262) / 2) = 1104 bytes (tcp_output.c:2712-2713), and the path
+%# drops it too (MTU 1144). The same failure sets search_high to 1143, and the range goes again as 986 and 118 bytes.
+%# After each lost probe, new data may go between the two parts of the range: Linux sends both at once, and a NewReno
+%# recovery sends the rest only at the partial ACK (rfc5681.txt:521-523; rfc6582.txt:289-290), which Tcp.ned:414-415
+%# allows, as it names the congestion response of the algorithm. The third probe carries
+%# tcp_mtu_to_mss((1026 + 1143) / 2) = 1044 bytes, and the path carries it (MTU 1084). The minus one shows only here: with search_high at the probe size,
+%# (1026 + 1263) / 2 gives the same 1144 for the second probe, but (1026 + 1144) / 2 gives 1085, a probe of 1045 bytes.
+%# The lengths of the runs depend on the congestion window, so they are free; Tcp.ned:414-415 documents the congestion
+%# response to the loss of a probe, which RFC 4821 section 7.6.2 does not ask for. The time of each next probe is the
+%# documented behavior too: it goes when cwnd is 11 segments again (Linux tcp_mtu_probe(), tcp_output.c:2700-2705),
+%# where RFC 4821 forbids a probe after a lost one before the probe timeout, "the same number of round trips as the
+%# current congestion window in packets" (rfc4821.txt:961-967, 1082-1087), a deviation that Tcp.ned:416-419 names for
+%# the opt-in mtuProbing. The transfer of 300000 bytes is long enough for the third probe.
+%contains-regex: postrun-command(2).out
+\A600 x\d+\n986 x1\n600 x\d+\n1223 dropped x1\n986 x\d+\n986 again x1\n(?:986 x\d+\n)?237 again x1\n986 x\d+\n1104 dropped x1\n986 x\d+\n986 again x1\n(?:986 x\d+\n)?118 again x1\n986 x\d+\n1044 x1\n
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 1263 is lost, the search runs from 1026 to 1262
-%#--------------------------------------------------------------------------------------------------------------
-%not-contains: stdout
-snd_mss is 1223
+%# No segment of 1223 bytes follows the lost probe. The failure sets search_high to 1262 (rfc4821.txt:1051-1052;
+%# tcp_input.c:3078), so neither a later probe nor the MSS reaches 1223 bytes, and the run ends long before the probe
+%# interval of Linux, 600 s, after which it searches again from the top (tcp_output.c:2572-2580; include/net/tcp.h:88).
+%# The path drops each such segment, so sizes.pl marks it "dropped" (or "again dropped"); the regex therefore matches a
+%# second run of 1223 bytes after the first one, whatever its marks.
+%not-contains-regex: postrun-command(2).out
+^1223 [^\n]*\n.*^1223\b
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

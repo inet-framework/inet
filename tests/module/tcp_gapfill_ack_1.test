@@ -32,7 +32,7 @@ include ../../lib/defaults.ini
 %# A018 is the fast retransmission at the third duplicate ACK (rfc5681.txt:483-489); Limited Transmit sends nothing at
 %# the first two, because no new data waits (rfc5681.txt:474-477). B011 acknowledges A018 at once, because it "fills
 %# in all or part of a gap" (rfc5681.txt:431-433); a delayed ACK would come at 1.423 (delayedAckTimeout 200 ms,
-%# Tcp.ned:511). B011 does not cover recover, 15360, the highest sequence number sent at the third duplicate ACK
+%# Tcp.ned:515). B011 does not cover recover, 15360, the highest sequence number sent at the third duplicate ACK
 %# (rfc6582.txt:244-248, 317), so it is a partial ACK, and NewReno retransmits the first unacknowledged segment at
 %# once: A019 (rfc6582.txt:287-290). A019 fills the rest of the gap, so B012 acknowledges all data at once.
 %contains: stdout

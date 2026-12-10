@@ -56,7 +56,7 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# The RTT sample: the receiver delays the ACK of the single segment by 200 ms (delayedAckTimeout, Tcp.ned:511), so it
+%# The RTT sample: the receiver delays the ACK of the single segment by 200 ms (delayedAckTimeout, Tcp.ned:515), so it
 %# reaches A at t=1.204. SRTT = 0.204 s, RTTVAR = 0.102 s (rfc6298.txt:133-138), and the RTO of 0.612 s is rounded up
 %# to 1 s (rfc6298.txt:155-156).
 %contains: stdout
@@ -65,7 +65,7 @@ include ../../lib/tcp-scenario.ini
 [testing]: [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
 
 %# The initial window of RFC 3390 is four segments of 500 bytes (rfc3390.txt:66), and the ACK at t=1 does not grow it,
-%# because one segment in flight does not use it (cwndLimitedSlowStart, Tcp.ned:534). So 2501:3001 waits. The receiver
+%# because one segment in flight does not use it (cwndLimitedSlowStart, Tcp.ned:538). So 2501:3001 waits. The receiver
 %# acknowledges each second full-sized segment at once (rfc5681.txt:591-596), and the tester deletes both ACKs.
 %contains: stdout
 [testing]: [2.001 A004] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000
@@ -80,7 +80,7 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [testing]: [2.411 A008] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000
 
-%# The probe is one segment, so the receiver delays its ACK by 200 ms (delayedAckTimeout, Tcp.ned:511;
+%# The probe is one segment, so the receiver delays its ACK by 200 ms (delayedAckTimeout, Tcp.ned:515;
 %# rfc5681.txt:591-596). The ACK comes before the RTO that the probe started again (rfc8985.txt:1037-1039, 1064-1065).
 %contains: stdout
 [testing]: [2.613 B005] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
