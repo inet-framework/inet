@@ -14,6 +14,7 @@ The Type 0 control preserves an ordinary Basic exchange.
 #include "inet/linklayer/ieee80211/mac/Ieee80211MacHeaderSerializer.h"
 #include "inet/common/MemoryInputStream.h"
 #include "inet/common/MemoryOutputStream.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
 
 namespace inet::protocoltest {
 using namespace ieee80211;
@@ -29,8 +30,9 @@ static bool isBa(const MatchContext& c) {
 }
 static ProtocolTest wireTypeProgram(bool reserved) {
     ProtocolTest test(reserved ? "wifi_block_ack_reserved_type" : "wifi_block_ack_wire_control");
-    test.intercept(tap("radioMedium").to("ap").filterPacket("ieee80211mac.type == 24").nth(1)
-        .mutate([](Packet *packet) {
+    test.intercept(tap("radioMedium").from("sta1").to("ap").filterPacket("ieee80211mac.type == 24").nth(1)
+        .mutate([reserved](Packet *packet) {
+            auto receivedLength = packet->getDataLength();
             std::vector<Ptr<Chunk>> prefix;
             while (!dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>()))
                 prefix.push_back(packet->removeAtFront<Chunk>(packet->peekAtFront<Chunk>()->getChunkLength()));
@@ -44,15 +46,58 @@ static ProtocolTest wireTypeProgram(bool reserved) {
             MemoryInputStream input(bytes);
             auto decoded = dynamicPtrCast<Ieee80211MacHeader>(Chunk::deserialize(input, typeid(Ieee80211MacHeader)));
             ASSERT(decoded);
+            // Reserved Types leave the Starting Sequence Control octets unread.
+            if (input.getRemainingLength() > B(0)) {
+                std::vector<uint8_t> unreadOctets;
+                input.copyData(unreadOctets, B(input.getPosition()), B(input.getRemainingLength()));
+                packet->insertAtFront(makeShared<BytesChunk>(unreadOctets));
+            }
+            if (reserved)
+                packet->setName("reserved-wire-bar");
             packet->insertAtFront(decoded);
             for (auto it = prefix.rbegin(); it != prefix.rend(); ++it)
                 packet->insertAtFront(*it);
+            if (packet->getDataLength() != receivedLength)
+                throw cRuntimeError("Changing the BAR Type must preserve the received frame length");
         }));
-    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent(isBar).within(1.1));
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent(isBar)
+        .capture("barTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+        .capture("receiver", [](const PacketEvent& e) {
+            return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getReceiverAddress().getInt()));
+        })
+        .capture("transmitter", [](const PacketEvent& e) {
+            return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getTransmitterAddress().getInt()));
+        })
+        .capture("tid", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getTidInfo());
+        })
+        .capture("sequence", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getStartingSequenceNumber().get());
+        })
+        .capture("fragment", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getFragmentNumber());
+        }).within(1.1));
     if (reserved) {
         test.meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower").filterEvent(isBa)
             .describe("reserved BAR Type elicits no Block Ack").within(0.0002)));
+        test.once(on("ap.wlan[0].mac.rx").signal("packetDropped")
+            .filterEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("barTree").intValue();
+            }).assertEvent([](const MatchContext& c) {
+                // Check the physical bit-error flag separately from the incorrect decoded chunk.
+                return c.event.packet->isName("reserved-wire-bar") && c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ &&
+                    !c.event.packet->cPacket::hasBitError() &&
+                    !c.event.packet->peekData(Chunk::PF_ALLOW_INCORRECT)->isCorrect();
+            }).describe("AP Rx rejects the mutated first BAR").within(0.0002));
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent(isBar)
+            .assertEvent([](const MatchContext& c) {
+                auto request = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return request && request->getReceiverAddress().getInt() == c.get("receiver").intValue() &&
+                    request->getTransmitterAddress().getInt() == c.get("transmitter").intValue() &&
+                    request->getTidInfo() == c.get("tid").intValue() &&
+                    request->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    request->getFragmentNumber() == c.get("fragment").intValue();
+            })
             .describe("a valid BAR retries the unanswered request").within(0.02));
     }
     return test.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterEvent(isBa)

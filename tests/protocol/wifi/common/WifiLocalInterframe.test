@@ -154,6 +154,7 @@ class InterframeHcf : public Hcf {
     int ackCompletions = 0;
     int ctsCompletions = 0;
     int baCompletions = 0;
+    std::vector<msgid_t> rejectedBars;
     MacAddress address() const { return mac->getAddress(); }
     void prepare(int start) {
         Enter_Method("prepare");
@@ -231,7 +232,22 @@ class InterframeHcf : public Hcf {
         Enter_Method("checkNoPending");
         ASSERT(check_and_cast<InterframeRx *>(mac->getSubmodule("rx"))->emptyHistory());
     }
+    void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        if (packet->isName("malformed-bar")) {
+            auto treeId = packet->getTreeId();
+            Hcf::processLowerFrame(packet, header);
+            checkNoPending();
+            rejectedBars.push_back(treeId);
+        }
+        else
+            Hcf::processLowerFrame(packet, header);
+    }
   protected:
+    void recipientProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        if (packet->isName("malformed-bar"))
+            throw cRuntimeError("Malformed BAR reached recipient processing");
+        Hcf::recipientProcessReceivedControlFrame(packet, header);
+    }
     void sendUp(const std::vector<Packet *>& frames) override {
         for (auto frame : frames) {
             delivered.push_back(frame->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
@@ -257,6 +273,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
   protected:
     InterframeHcf *receiver = nullptr;
     Ieee80211Radio *radio = nullptr;
+    Ieee80211Radio *receiverRadio = nullptr;
     const IIeee80211Mode *ht = nullptr;
     const Ieee80211ModeSet *catalog = nullptr;
     int scenario = -1;
@@ -265,6 +282,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
     bool finalSent = false;
     bool completed = false;
     int malformedIndex = 0;
+    msgid_t malformedTreeId = -1;
     bool recovering = false;
     bool beforeRecoveryChecked = false;
     simtime_t propagation;
@@ -279,6 +297,8 @@ class InterframeDriver : public cSimpleModule, public cListener {
     void sendFrame(const Ptr<Ieee80211MacHeader>& header, const char *name, bool payload = false) {
         header->setDurationField(SIMTIME_ZERO);
         auto packet = new Packet(name, header);
+        if (packet->isName("malformed-bar"))
+            malformedTreeId = packet->getTreeId();
         if (payload)
             packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
         auto fcs = makeShared<Ieee80211MacTrailer>();
@@ -307,7 +327,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
             bar = makeShared<Ieee80211MultiTidBlockAckReq>();
         else {
             auto compressed = makeShared<Ieee80211CompressedBlockAckReq>();
-            compressed->setStartingSequenceNumber(SequenceNumberCyclic((start + 2) % 4096));
+            compressed->setStartingSequenceNumber(SequenceNumberCyclic((start + 5) % 4096));
             compressed->setTidInfo(5);
             compressed->setFragmentNumber(kind == 0 ? 1 : 0);
             bar = compressed;
@@ -316,8 +336,13 @@ class InterframeDriver : public cSimpleModule, public cListener {
         bar->setReceiverAddress(receiver->address());
         sendFrame(bar, "malformed-bar", kind == 1);
     }
-    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override {
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override {
         Enter_Method_Silent();
+        if (source == receiverRadio) {
+            if (malformedTreeId != -1)
+                throw cRuntimeError("Receiver started a transmission after a malformed BAR");
+            return;
+        }
         auto transmission = check_and_cast<const ITransmission *>(object);
         auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
         auto name = std::string(transmission->getPacket()->getName());
@@ -327,7 +352,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
         if (signal == transmissionEndedSignal && (name == "first-no-extension" || name == "first-rifs-default"))
             scheduleFinal(SimTime(2, SIMTIME_US));
         if (signal == transmissionEndedSignal && name == "malformed-bar")
-            scheduleAfter(propagation + SimTime::fromRaw(1), new cMessage("malformed-check"));
+            scheduleAfter(propagation + 2 * catalog->getSifsTime(), new cMessage("malformed-check"));
     }
     void handleMessage(cMessage *message) override {
         if (!message->isSelfMessage()) {
@@ -338,6 +363,8 @@ class InterframeDriver : public cSimpleModule, public cListener {
                 return;
             }
             auto header = packet->peekAtFront<Ieee80211MacHeader>();
+            if (malformedTreeId != -1)
+                throw cRuntimeError("Unexpected response to a malformed BAR");
             if (header->getType() == ST_BLOCKACK) {
                 if (recovering)
                     scheduleAfter(SimTime(20, SIMTIME_US), new cMessage("recovered"));
@@ -376,9 +403,11 @@ class InterframeDriver : public cSimpleModule, public cListener {
         if (name == "start") {
             receiver = check_and_cast<InterframeHcf *>(getSimulation()->getSystemModule()->getModuleByPath("receiver.wlan[0].mac.hcf"));
             radio = check_and_cast<Ieee80211Radio *>(getParentModule()->getSubmodule("radio"));
+            receiverRadio = check_and_cast<Ieee80211Radio *>(getSimulation()->getSystemModule()->getModuleByPath("receiver.wlan[0].radio"));
             radio->setRadioMode(IRadio::RADIO_MODE_TRANSCEIVER);
             radio->subscribe(transmissionStartedSignal, this);
             radio->subscribe(transmissionEndedSignal, this);
+            receiverRadio->subscribe(transmissionStartedSignal, this);
             scenario = par("scenario");
             auto propagationModule = getSimulation()->getSystemModule()->getModuleByPath("radioMedium.propagation");
             propagation = SimTime(propagationModule->par("propagationTime").doubleValue());
@@ -439,6 +468,8 @@ class InterframeDriver : public cSimpleModule, public cListener {
             sendMalformed();
         }
         else if (name == "malformed-check") {
+            ASSERT(receiver->rejectedBars.size() == size_t(malformedIndex + 1));
+            ASSERT(receiver->rejectedBars.back() == malformedTreeId);
             receiver->checkNoPending();
             receiver->checkRecovered(start, scenario);
             malformedIndex++;
