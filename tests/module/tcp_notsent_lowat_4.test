@@ -2,7 +2,8 @@
 Tests that a TCP_NOTSENT_LOWAT that the server sets on its listening socket
 reaches the connections that the listener forks, as Linux copies the mark of
 the listener (sk_clone_lock()). The server listens with fork=true and sets the
-mark 2000 after its listen; the connection of the client gets the mark.
+mark 2000 after its listen; the connection that the listener forks for the
+client gets the mark.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,15 +18,20 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 6000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
 *.srv_app.fork = true
 *.srv_app.notsentLowat = 2000
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-TCP_NOTSENT_LOWAT: the low-water mark is 2000
+%# The model line below stays, because no observation of this test can show the mark of the forked connection. The
+%# mark changes only when TCP sends TCP_I_SEND_MSG to a writer (Tcp.ned:526), so the forked connection would have to
+%# write, and TcpTestClient writes only on the socket that it opens or listens on, never on a connection that its
+%# listener forks. Tcp prints the line when a connection starts with a mark (TcpConnectionUtil.cc:1268-1273), not when
+%# a socket sets it, and Tcp forks the connection at the SYN of the client. So the line between that SYN and the
+%# SYN-ACK of the server, with the parameter notsentLowat off (-1B), comes from the forked connection.
+%contains-regex: stdout
+\[0\.001 A001\] [^\n]*\n(?:[^\n]*\n)*?\[\]: TCP_NOTSENT_LOWAT: the low-water mark is 2000\n(?:[^\n]*\n)*?\[testing\]: \[0\.003 B001\]
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
