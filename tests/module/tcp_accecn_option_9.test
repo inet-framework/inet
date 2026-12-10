@@ -4,7 +4,9 @@ A.2.2). The tester marks A030 CE and removes the ACKs B015 to B018, so B019
 acknowledges 10 packets with one more CE mark in the ACE field. 10 packets could
 hide a full cycle of the 3-bit field, which would be 9 marks (dSafer.cep), but
 the ECEB field shows 1024 new CE bytes, less than half an MSS for each of 9
-packets, so the sender takes 1 mark, as Linux does.
+packets, so the sender takes 1 mark, as Linux does. A STATUS request at t=2,
+after the transfer, reports one delivered CE packet (deliveredCePkts=1) and
+the byte counters of the option.
 
 %inifile: omnetpp.ini
 [General]
@@ -20,6 +22,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.sendScript="1.0 40000"
 *.*_tcp.tcpEcnMode = "accecn"
 *.tcptester.script="a30 ce; b15 delete; b16 delete; b17 delete; b18 delete"
+*.cli_app.statusRequestScript="2.0"
 
 include ../../lib/defaults.ini
 
@@ -44,14 +47,18 @@ while($sor = <FILE>)
 [1.431 B019] A.1000 < B.2000: A W N 501:501(0) ack 34805 win 16384   Option(s): AccECN0(e0b=33781,ceb=1024)
 [1.431 B020] A.1000 < B.2000: A W N 501:501(0) ack 36853 win 16384   Option(s): AccECN0(e0b=35829,ceb=1024)
 %#--------------------------------------------------------------------------------------------------------------
-%# The decode changes only the CE counter of the sender, s.cep: 1 or 9 new marks (rfc9768.txt:3014-3023). No segment
-%# shows it: this sender is TcpNewReno, which responds once in a window of data for one mark or for nine
-%# (rfc3168.txt:974-978), and s.cep goes to no segment; the next ACE field decodes the same, as 9 = 1 mod 8. The STATUS
-%# reply does not print the counters of the sender (deliveredCePkts and deliveredCeBytes of TcpCommand.msg; Linux
-%# tcpi_delivered_ce and tcpi_delivered_ce_bytes). So these model log lines stay.
+%# B019 acknowledges 10 packets, 24565 to 34805, and its ACE field is one above s.cep, so the safe count dSafer.cep is
+%# 10 - ((10 - 1) % 8) = 9 (rfc9768.txt:2952). The option gives d.ceb = 1024 bytes, which is not more than MSS * d.cep, and
+%# d.ceb / dSafer.cep = 113 is less than MSS / 2, so d.cep = 1 is safe enough (rfc9768.txt:3014-3023); Linux gives 1
+%# too (tcp_input.c:541-575). The later ACE fields bring no new mark. deliveredCePkts is s.cep less 5, as Linux
+%# tcpi_delivered_ce (tcp.c:4329; tcp_input.c:586-591): 1 at the STATUS request of t=2, after the transfer; 9 if the
+%# sender took dSafer.cep. The byte counters are the fields of the last option, AccECN0(e0b=38977,ceb=1024) on the ACK
+%# of 40001, less their initial values, 1 for EE0B and EE1B and 0 for ECEB (rfc9768.txt:1155-1157, 1779-1788; Linux
+%# tcpi_delivered_e0_bytes, tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes, tcp.c:4357-4359, with the offsets of
+%# include/net/tcp.h:1076-1078): the 40000 bytes of the transfer arrived once each, A030 with CE and the others with
+%# ECT(0), and no option ever changed EE1B.
 %contains: stdout
-AccECN option: delivered bytes ECT(0)=33780, CE=1024, ECT(1)=0
-[]: AccECN: ACE=6, packets acknowledged=10, new CE marks=1 (mod 8: 1)
+STATUS: deliveredE0Bytes=38976 deliveredCeBytes=1024 deliveredE1Bytes=0 deliveredCePkts=1
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

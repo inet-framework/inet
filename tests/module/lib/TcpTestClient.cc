@@ -194,11 +194,12 @@ void TcpTestClient::printStatus(TcpStatusInfo *status)
     EV_INFO << "STATUS: skRcvbuf=" << status->getSkRcvbuf() << " sndbufLimited=" << status->getSndbufLimited() << "\n";
     EV_INFO << "STATUS: lastDataRecvTime=" << status->getLastDataRecvTime() << "\n";
     EV_INFO << "STATUS: rcvRtt=" << status->getRcvRtt() << " rcvSpace=" << status->getRcvSpace() << "\n";
-    // the AccECN byte counters of the sender: the payload bytes that the peer reports as delivered with ECT(0), CE and
-    // ECT(1), as Linux tcpi_delivered_e0_bytes, tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes; 0 without AccECN
-    // (TcpCommand.msg)
+    // the AccECN counters of the sender: the payload bytes that the peer reports as delivered with ECT(0), CE and
+    // ECT(1), as Linux tcpi_delivered_e0_bytes, tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes, and the CE-marked
+    // packets that the peer reports, s.cep less its initial value 5, as Linux tcpi_delivered_ce; 0 without AccECN
+    // (TcpCommand.msg). The packet counter goes last, so that a pin of the three byte counters stays a prefix.
     EV_INFO << "STATUS: deliveredE0Bytes=" << status->getDeliveredE0Bytes() << " deliveredCeBytes=" << status->getDeliveredCeBytes()
-            << " deliveredE1Bytes=" << status->getDeliveredE1Bytes() << "\n";
+            << " deliveredE1Bytes=" << status->getDeliveredE1Bytes() << " deliveredCePkts=" << status->getDeliveredCePkts() << "\n";
     // the congestion window and the slow start threshold in bytes, as Linux tcpi_snd_cwnd and tcpi_snd_ssthresh give
     // them in segments; 4294967295 for a flavour without the value (TcpCommand.msg)
     EV_INFO << "STATUS: cwnd=" << status->getCwnd() << " ssthresh=" << status->getSsthresh() << "\n";
