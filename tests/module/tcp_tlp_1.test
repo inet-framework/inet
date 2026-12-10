@@ -1,13 +1,14 @@
 %description:
 Tests that a tail loss probe (RFC 8985 section 7, tlpEnabled=true) repairs a
-lost last segment. The tester deletes the last of four segments. Each ACK
-of new data arms the probe timeout again (section 7.2), and after the ACK
-of 1501 it is 2*SRTT plus 200 ms, because one segment is in flight. The
-probe at t=1.212 retransmits 1501:2001, and its ACK covers the flight, so
-no RTO is necessary. That ACK gives no D-SACK, so the probe repaired a
-loss, but the sender decides only at the first ACK above the probe
-(section 7.4.2). That ACK comes at t=6.003, and the sender sets ssthresh
-and cwnd as a fast recovery does.
+lost last segment. The tester deletes the last of four segments. The
+receiver delays its ACKs (RFC 5681 section 4.2): it acknowledges 1001 after
+the second segment and holds the ACK of 1501. The ACK of 1001 arms the probe
+timeout again (section 7.2): 2*SRTT, plus 2 ms, as Linux adds when more than
+one segment is in flight. The probe at t=1.015 retransmits 1501:2001, and
+its ACK covers the flight, so no RTO is necessary. That ACK gives no D-SACK,
+so the probe repaired a loss, but the sender decides only at the first ACK
+above the probe (section 7.4.2). The receiver delays that ACK, so it comes
+at t=6.203, and the sender sets ssthresh and cwnd as a fast recovery does.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -59,13 +60,20 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 TLP: probing by retransmitting the last 500 bytes
 
+%# The ACK of 1001 reaches A at t=1.004, 4 ms after the data, so SRTT is 4 ms (rfc6298.txt:133-135). The probe
+%# timeout restarts at this ACK (rfc8985.txt:935-938); it is 2*SRTT (rfc8985.txt:971-973) plus 2 ms, which Linux
+%# adds when more than one segment is in flight (tcp_output.c:3126-3130; TCP_TIMEOUT_MIN_US, include/net/tcp.h:165).
+%# So it expires at t=1.014. No new data waits, so the probe is the highest-sequence segment (rfc8985.txt:1011-1013).
 %contains: stdout
-[1.213 A007] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000
+[1.015 A007] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000
 
+%# The probe is the second full-sized segment that waits for an ACK, so the receiver acknowledges at once
+%# (rfc5681.txt:593-594; delayedAckFrameCount, Tcp.ned:512).
 %contains: stdout
-[1.215 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
+[1.017 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
-%# ...and the first ACK above the probe gives the congestion response
+%# ...and the first ACK above the probe gives the congestion response (rfc8985.txt:1131-1134); it is the ACK of the 500
+%# bytes of t=6, which the receiver delays by 200 ms (delayedAckTimeout, Tcp.ned:511), so it comes at t=6.203
 %contains: stdout
 TLP: the probe repaired a lost tail, cwnd reduced to ssthresh=1000
 

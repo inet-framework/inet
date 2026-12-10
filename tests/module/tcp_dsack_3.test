@@ -2,9 +2,11 @@
 A retransmission that fills a gap and also covers data that the receiver
 holds out of order gets a D-SACK for that data (RFC 2883, Linux
 tcp_dsack_extend()). The client sends three segments of 300 bytes, and the
-tester drops the first. At the timeout, one retransmission carries all
-three; the receiver holds the last two, so the ACK reports SACK[301,901).
-Before, the ACK carried no SACK option.
+tester drops the first and the two ACKs that SACK the others, so the client
+does not know that the receiver holds them, and RACK, which needs a SACK,
+finds no loss. At the timeout, one retransmission carries all three; the
+receiver holds the last two, so the ACK reports SACK[301,901). Before, the
+ACK carried no SACK option.
 
 %inifile: omnetpp.ini
 [General]
@@ -20,15 +22,23 @@ cmdenv-express-mode=false
 **.cmdenv-log-level=OFF
 
 *.cli_app.sendScript="1.0 300; 1.0 300; 1.0 300"
-*.tcptester.script="a3 delete"  # the first segment
+*.tcptester.script="a3 delete; b2 delete; b3 delete"  # the first segment, and the two ACKs that SACK the others
 
 *.*_tcp.sackSupport = true
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.nagleEnabled = false
 *.*_tcp.initialWindow = "rfc3390"
+# no Tail Loss Probe: the loss is repaired at the retransmission timeout (RFC 6298 section 5, rfc6298.txt:256-266).
+# The client has no RTT sample, so RFC 8985 skips the probe (rfc8985.txt:987-1003); the model sends one in place of
+# the retransmission (finding A6 of tcp_tlp_3, stage S3)
+*.*_tcp.tlpEnabled = false
 
 include ../../lib/defaults.ini
 
+%# No RTT sample and no SACK reach the client, so the retransmission timer expires after the initial RTO of 3 s of the
+%# scenario base (rfc6298.txt:126-128) and retransmits from 1 (rfc6298.txt:256-259). The three segments carry no SACK
+%# mark, so one segment carries them, as Linux collapses them (tcp_retrans_try_collapse(), tcp_output.c:3490-3540).
+%# The receiver reports the duplicate 301:901 in the first SACK block (rfc2883.txt:178-181; tcp_dsack_extend()).
 %contains: stdout
 [4.001 A006] A.1000 > B.2000: A P 1:901(900) ack 501 win 16384
 [4.003 B004] A.1000 < B.2000: A 501:501(0) ack 901 win 16384   Option(s): NOP NOP SACK[301,901)

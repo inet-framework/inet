@@ -2,8 +2,9 @@
 Tests that each retransmission timeout starts a new undo context (Linux
 tcp_enter_loss(), lossUndoEnabled=true). The tester deletes the first data
 segment, and the timeout at t=4 retransmits it. This loss is real, so no
-D-SACK comes. At t=10 the sender sends two segments, and the tester delays
-their ACKs by 6.5 s. The timeout at t=16 retransmits 501:1001, and the
+D-SACK comes. At t=10 the sender sends two segments. The receiver sends
+one ACK for both (RFC 5681 section 4.2), and the tester delays this ACK
+by 6.5 s. The timeout at t=16 retransmits 501:1001, and the
 receiver reports it by a D-SACK. The D-SACK proves that the only
 retransmission of the second episode was not necessary, so the sender
 restores cwnd 1000 and ssthresh 1000, the values before the second timeout.
@@ -23,7 +24,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a3 delete; b3 delay 6.5; b4 delay 6.5"
+*.tcptester.script="a3 delete; b3 delay 6.5"  # b3: the ACK of the two segments of t=10
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -53,13 +54,20 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.lossUndoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# The subject is the undo after a retransmission timeout. TLP (RFC 8985 section 7) acts first: at the probe timeout
+# it sends a probe or skips it, and then it re-arms the timer (rfc8985.txt:1037-1040), so the two timeouts of the test
+# would move or not come. The test turns TLP off: RFC 8985 RECOMMENDS RACK-TLP (rfc8985.txt:110-112), and no MUST
+# asks for it.
+*.*_tcp.tlpEnabled = false
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the D-SACK of the second timeout's retransmission...
+%# the D-SACK of the second timeout's retransmission (RFC 2883 section 4, rfc2883.txt:178-180). It is B004: the ACK
+%# of the first retransmission is B002, and the two segments of t=10 get one ACK, B003 (RFC 5681 section 4.2,
+%# rfc5681.txt:593-594)...
 %contains: stdout
-[16.003 B005] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP SACK[501,1001)
+[16.003 B004] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP SACK[501,1001)
 
 %# ...undoes the reduction of the second timeout only
 %contains: stdout

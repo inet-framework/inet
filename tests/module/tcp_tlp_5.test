@@ -50,8 +50,10 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
+%# The receiver delays its ACKs (rfc5681.txt:591-594): one ACK covers the two segments, so the ACK of the FIN is its
+%# third segment. The FIN asks for an acknowledgment (rfc9293.txt:3888-3890), and the receiver sends it at once.
 %contains: stdout
-[1.003 B004] A.1000 < B.2000: A 501:501(0) ack 1002 win 5000
+[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1002 win 5000
 
 %# the close completes with no probe between
 %contains: stdout

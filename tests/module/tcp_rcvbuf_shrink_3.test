@@ -4,9 +4,8 @@ Tests that a duplicate segment does not take receive buffer space
 initial window of four segments. The tester drops the first segment and
 delivers the second twice, the second copy 1 ms later. The second copy
 arrives out of order and adds no data, so it costs no truesize: its ACK
-offers the same window as the ACK before it (5757), and after the
-retransmission the windows are those of the run without the copy (4760,
-3762).
+offers the same window as the ACK before it (5757), and the later windows
+are those of the run without the copy (4760, 4760, 3762).
 
 %inifile: omnetpp.ini
 [General]
@@ -48,13 +47,23 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Each segment in the buffer costs 2280 bytes, and the offer is the free buffer times 112/256 (tcp_rcvbuf_shrink_1;
+%# Linux __tcp_win_from_space(), include/net/tcp.h:1727-1732): (20000 - 3 * 2280) * 112 / 256 = 5757 with three
+%# segments, 4760 with four, 3762 with five. B002 and B003 are the first two duplicate ACKs, and Limited Transmit sends
+%# A007 and A008 at them, each within the window that the ACK offers, 7752 and 6755 (RFC 5681 section 3.2 step 1,
+%# rfc5681.txt:473-478). B004 is the third, and A009 is the fast retransmission (rfc5681.txt:483-491). A007 is the
+%# fourth segment in the buffer: 4760 (B006). A008 lies beyond the right edge 1 + 4760, so B drops it and acknowledges
+%# (rfc9293.txt:3505-3529): 4760 again (B007). A009 fills the hole, and B008 acknowledges 5001 with five segments in
+%# the buffer: 3762.
 %contains: postrun-command(1).out
 [1.003 B004] A.1000 < B.2000: A 501:501(0) ack 1 win 5757 
 [1.004 B005] A.1000 < B.2000: A 501:501(0) ack 1 win 5757 
-[1.005 A007] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
-[1.005 A008] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
-[1.007 B006] A.1000 < B.2000: A 501:501(0) ack 4001 win 4760 
-[1.007 B007] A.1000 < B.2000: A 501:501(0) ack 5001 win 3762 
+[1.005 A007] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
+[1.005 A008] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384 
+[1.005 A009] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
+[1.007 B006] A.1000 < B.2000: A 501:501(0) ack 1 win 4760 
+[1.007 B007] A.1000 < B.2000: A 501:501(0) ack 1 win 4760 
+[1.007 B008] A.1000 < B.2000: A 501:501(0) ack 5001 win 3762 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

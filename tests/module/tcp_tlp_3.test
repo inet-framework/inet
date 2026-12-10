@@ -1,10 +1,12 @@
 %description:
 Tests a tail loss probe (RFC 8985 section 7, tlpEnabled=true) with new data,
-which takes the place of the RTO. The tester deletes all ACKs of the first
-flight. The fifth segment waits for cwnd. Without an RTT sample, the probe
-timeout is the RTO, and the probe goes first (section 8). At t=4 the probe
-sends the new segment 2001:2501, and the RTO starts again. The receiver
-holds all data, so the ACK of 2501 ends the episode, and no RTO occurs.
+which takes the place of the RTO. The receiver delays its ACKs (RFC 5681
+section 4.2), so the first flight of four segments gets two ACKs, and the
+tester deletes both. The fifth segment waits for cwnd. Without an RTT sample,
+the probe timeout is the RTO, and the probe goes first (section 8). At t=4
+the probe sends the new segment 2001:2501, and the RTO starts again. The
+receiver holds all data, so the ACK of 2501, which it delays to t=4.203,
+ends the episode, and no RTO occurs.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -18,7 +20,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="b2 delete; b3 delete; b4 delete; b5 delete"
+*.tcptester.script="b2 delete; b3 delete"  # the ACK of 1001 and the ACK of 2001
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -58,8 +60,10 @@ TLP: probing with 500 bytes of new data
 %contains: stdout
 [4.001 A007] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
 
+%# The probe is one segment, so the receiver delays its ACK by 200 ms (delayedAckTimeout, Tcp.ned:511;
+%# rfc5681.txt:591-596). The ACK comes before the RTO that the probe started again (rfc8985.txt:1037-1039).
 %contains: stdout
-[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
+[4.203 B004] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
 
 %not-contains: stdout
 Performing retransmission

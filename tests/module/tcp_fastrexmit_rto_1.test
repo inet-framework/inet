@@ -1,12 +1,14 @@
 %description:
 A timeout ends the fast recovery of Reno without SACK: the tester drops
-segment a12 and its fast retransmission a18. The retransmission timer
-runs from the fast retransmission a18 at 1.221 (RFC 6298 section 5: no
-retransmission less than one RTO after the one before), and at 2.221 it
-sends 9217:10241 again, and cwnd restarts at one segment. The ACK of
-that retransmission is an ACK of new data after the timeout, so Reno
-grows cwnd in slow start; it does not set cwnd to ssthresh, as at the
-end of a fast recovery.
+segment a12 and its fast retransmission a20. Limited Transmit sends new
+data with the first two duplicate ACKs (a18 and a19, RFC 5681 section 3.2
+step 1), so the third duplicate ACK gives the fast retransmission a20.
+The retransmission timer runs from the fast retransmission a20 at 1.221
+(RFC 6298 section 5: no retransmission less than one RTO after the one
+before), and at 2.221 it sends 9217:10241 again, and cwnd restarts at one
+segment. The ACK of that retransmission is an ACK of new data after the
+timeout, so Reno grows cwnd in slow start; it does not set cwnd to
+ssthresh, as at the end of a fast recovery.
 
 %inifile: omnetpp.ini
 [General]
@@ -24,10 +26,24 @@ cmdenv-express-mode=false
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=32768B # 32 1024-byte segments
 
-*.tcptester.script="a12 delete; a18 delete"  # drop a segment and its fast retransmission
+*.tcptester.script="a12 delete; a20 delete"  # drop a segment and its fast retransmission
+
+# the subject is the fast recovery of Reno (RFC 5681 section 3.2), not that of NewReno (RFC 6582)
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
 
 include ../../lib/defaults.ini
 
+%# The script drops the fast retransmission: A018 and A019 are the Limited Transmit segments of the first two
+%# duplicate ACKs (rfc5681.txt:473-477), and A020 retransmits 9217:10241 at the third (rfc5681.txt:483-489).
+%contains: stdout
+[1.221 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
+[1.221 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
+[1.221 A020] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384 # deleting
+
+%# A029 goes one RTO after the fast retransmission A020 (1.221): "a segment is never retransmitted too early, i.e.,
+%# less than one RTO after the previous transmission of that segment" (rfc6298.txt:237-239), and the RTO is 1 s
+%# (rfc6298.txt:157-158). After the timeout, cwnd is "1 full-sized segment" (rfc5681.txt:403-405), and the ACK B022
+%# grows it by one SMSS in slow start (rfc5681.txt:292-293), so two segments follow it (A030, A031).
 %contains: stdout
 [1.239 B021] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [2.221 A029] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384

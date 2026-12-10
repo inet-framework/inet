@@ -1,13 +1,16 @@
 %description:
 Tests that RACK finds a lost retransmission (RFC 8985 section 6.2, Linux
 tcp_mark_skb_lost()). The tester drops the second segment of a burst at t=2
-and also its retransmission. RACK marks the segment lost by its reordering
-timer and retransmits it at t=2.0045. The segment 3501:4001 leaves at
-t=2.008, after the retransmission. When its SACK arrives at t=2.012, the
-retransmission is older than RACK.rtt plus the reordering window, so RACK
-marks it lost again, and the data goes out a third time at once. Classic
-DupThresh detection retransmits a segment only once in a recovery, and it
-waits for the retransmission timeout.
+and also its retransmission. The third and the fourth segment arrive out of
+order, so their ACKs, B003 and B004, carry SACKs (B003 also acknowledges the
+first segment, whose ACK the receiver delayed), and at them slow start and
+Limited Transmit send four new segments, 2501 to 4501. RACK marks the dropped segment lost by its
+reordering timer and retransmits it at t=2.005 (A012). The segment
+4501:5001 leaves at t=2.008, after the retransmission. When its SACK arrives
+at t=2.012, the retransmission is older than RACK.rtt plus the reordering
+window, so RACK marks it lost again, and the data goes out a third time at
+once. Classic DupThresh detection retransmits a segment only once in a
+recovery, and it waits for the retransmission timeout.
 
 %inifile: omnetpp.ini
 [General]
@@ -22,7 +25,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="A5 delete; A10 delete"
+*.tcptester.script="A5 delete; A12 delete"  # the second segment of the burst, and its retransmission
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -56,11 +59,18 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
+%# B003 and B004 reach A at t=2.004 with two SACKed segments, fewer than DupThresh, so the reordering window is
+%# min_RTT / 4 = 1 ms (rfc8985.txt:815-820), and the reordering timer (rfc8985.txt:864-866) marks 1001:1501, sent at
+%# t=2.000, lost at 2.000 + RACK.rtt 4 ms + 1 ms = 2.005 (rfc8985.txt:876-889). Before it, B003 and B004 carry new
+%# SACK information, so they are duplicate ACKs (rfc6675.txt:162-168), and slow start and Limited Transmit send
+%# A008 to A011, 2501 to 4501, as cwnd and the pipe allow (rfc6675.txt:395-405). So the retransmission is A012.
 %# the first retransmission is dropped...
 %contains-regex: stdout
 \[2\.006 [^\n]*A 1001:1501\(500\)[^\n]*# deleting
 
-%# ...RACK finds that it was lost...
+%# ...RACK finds that it was lost: B009 SACKs 4501:5001, which left at t=2.008, after the retransmission, and in the
+%# recovery the reordering window is 0 (rfc8985.txt:815-817), so at t=2.012 the retransmission is lost
+%# (rfc8985.txt:876-889)...
 %contains: stdout
 RACK: retransmission of [1001, 1501) presumed lost, will re-send
 

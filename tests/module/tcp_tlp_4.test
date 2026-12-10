@@ -1,10 +1,12 @@
 %description:
 Tests that an RTO ends the episode of a tail loss probe (RFC 8985 section
-7.1, tlpEnabled=true). The tester deletes the last of four segments and
-also the probe at t=1.212. The RTO at t=2.212 retransmits 1501:2001, and
-the ACK of 2001 covers the probe. The first ACK above the probe comes at
-t=6.003. The RTO already reduced cwnd, so the probe gives no second
-congestion response.
+7.1, tlpEnabled=true). The client sends three segments. The receiver
+delays its ACKs (RFC 5681 section 4.2), so it acknowledges the first two
+together, and no ACK is due for the third. The tester deletes the third
+segment and also the probe at t=1.213. The RTO at t=2.213 retransmits
+1001:1501, and the ACK of 1501 covers the probe. The first ACK above the
+probe comes at t=6.203. The RTO already reduced cwnd, so the probe gives
+no second congestion response.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -18,7 +20,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a6 delete; a7 delete"
+*.tcptester.script="a5 delete; a6 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -28,7 +30,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 2000;6 500"
+*.cli_app.sendScript="1 1500;6 500"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -52,14 +54,21 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
+%# The ACK of 1001 reaches A at t=1.004, 4 ms after the data, so SRTT is 4 ms (rfc6298.txt:133-135). One segment is
+%# in flight, so the probe timeout is 2*SRTT plus the delay of an ACK (rfc8985.txt:959-962, 971-975). RFC 8985 leaves
+%# that delay to the implementation; 200 ms is tcp_rto_min of Linux (tcp_output.c:3127-3128; TCP_RTO_MIN,
+%# include/net/tcp.h:162). So the probe goes at t=1.212, and the tester deletes it.
 %contains: stdout
-[1.213 A007] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000 # deleting
+[1.213 A006] A.1000 > B.2000: A P 1001:1501(500) ack 501 win 5000 # deleting
 
+%# After the probe the RTO starts again from now (rfc8985.txt:1037-1039, 1064-1065). The RTO is 1 s, the lower bound
+%# for an SRTT of 4 ms (rfc6298.txt:133-137, 157-158), so it expires at t=2.212.
 %contains: stdout
-[2.213 A008] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000
+[2.213 A007] A.1000 > B.2000: A P 1001:1501(500) ack 501 win 5000
 
+%# The receiver delays the ACK of the 500 bytes of t=6 by 200 ms (delayedAckTimeout, Tcp.ned:511; rfc5681.txt:591-596).
 %contains: stdout
-[6.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
+[6.203 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
 %not-contains: stdout
 TLP: the probe repaired

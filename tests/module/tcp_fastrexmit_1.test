@@ -1,6 +1,8 @@
 %description:
 Test Fast Retransmission: 3rd duplicate ACK should trigger resend before
-retransmission timer expires
+retransmission timer expires. Limited Transmit sends new data with the
+first two duplicate ACKs (A018 and A019, RFC 5681 section 3.2 step 1),
+so the retransmission A020 follows them.
 
 %inifile: omnetpp.ini
 [General]
@@ -22,6 +24,19 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
+%# The lines up to B011 did not change with Limited Transmit. A018 and A019 are the Limited Transmit segments of the
+%# first two duplicate ACKs (rfc5681.txt:473-477), and A020 is the fast retransmission of the third
+%# (rfc5681.txt:483-489). ssthresh is FlightSize / 2 = 3072, without A018 and A019 (rfc5681.txt:483-486), and cwnd is
+%# ssthresh + 3*SMSS = 6144 (rfc5681.txt:488-490); the 4th and 5th duplicate ACKs, B010 and B011, inflate it to 8192
+%# (rfc5681.txt:493-495), which equals the 8192 bytes outstanding, so no segment follows them. B012 and B013 are the
+%# immediate duplicate ACKs of the out-of-order A018 and A019 (rfc5681.txt:421-422); they inflate cwnd to 10240, so
+%# A021 and A022 go (rfc5681.txt:521-523). A020 fills the gap, so B014 acknowledges 17409 at once
+%# (rfc5681.txt:431-433). This is a full ACK, so NewReno sets cwnd to min(ssthresh, max(FlightSize, SMSS) + SMSS) =
+%# 3072 (rfc6582.txt:259-266), and A023 fills it. From cwnd = ssthresh, the sender is in congestion avoidance
+%# (rfc5681.txt:286-289) and grows cwnd by SMSS*SMSS/cwnd for each ACK (equation (3), rfc5681.txt:348-353;
+%# Tcp.ned:535): 3413, 3720, 4001, 4263, 4508 and 4740 after B015 to B020 (whole bytes), so B018 lets 3 segments out,
+%# B020 only the last one, A035, and each other ACK 2. B acknowledges every second segment (rfc5681.txt:593-595), and
+%# the last single segment A035 after the delayed-ACK timeout of 200 ms (B022, Tcp.ned:511).
 %contains: stdout
 [1.001 A003] A.1000 > B.2000: A 1:1025(1024) ack 501 win 16384
 [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384
@@ -48,37 +63,38 @@ include ../../lib/defaults.ini
 [1.219 B009] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [1.219 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [1.219 B011] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.221 A018] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
-[1.221 A019] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
-[1.221 A020] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
-[1.223 B012] A.1000 < B.2000: A 501:501(0) ack 15361 win 16384
-[1.223 B013] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
+[1.221 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
+[1.221 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
+[1.221 A020] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
+[1.223 B012] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.223 B013] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.223 B014] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
 [1.225 A021] A.1000 > B.2000: A 17409:18433(1024) ack 501 win 16384
 [1.225 A022] A.1000 > B.2000: A 18433:19457(1024) ack 501 win 16384
 [1.225 A023] A.1000 > B.2000: A 19457:20481(1024) ack 501 win 16384
-[1.227 B014] A.1000 < B.2000: A 501:501(0) ack 19457 win 16384
+[1.227 B015] A.1000 < B.2000: A 501:501(0) ack 19457 win 16384
 [1.229 A024] A.1000 > B.2000: A 20481:21505(1024) ack 501 win 16384
 [1.229 A025] A.1000 > B.2000: A 21505:22529(1024) ack 501 win 16384
-[1.231 B015] A.1000 < B.2000: A 501:501(0) ack 21505 win 16384
+[1.231 B016] A.1000 < B.2000: A 501:501(0) ack 21505 win 16384
 [1.233 A026] A.1000 > B.2000: A 22529:23553(1024) ack 501 win 16384
 [1.233 A027] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 16384
-[1.235 B016] A.1000 < B.2000: A 501:501(0) ack 23553 win 16384
+[1.235 B017] A.1000 < B.2000: A 501:501(0) ack 23553 win 16384
 [1.237 A028] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 16384
 [1.237 A029] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 16384
-[1.237 A030] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 16384
-[1.239 B017] A.1000 < B.2000: A 501:501(0) ack 25601 win 16384
-[1.239 B018] A.1000 < B.2000: A 501:501(0) ack 27649 win 16384
+[1.239 B018] A.1000 < B.2000: A 501:501(0) ack 25601 win 16384
+[1.241 A030] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 16384
 [1.241 A031] A.1000 > B.2000: A 27649:28673(1024) ack 501 win 16384
 [1.241 A032] A.1000 > B.2000: A 28673:29697(1024) ack 501 win 16384
-[1.241 A033] A.1000 > B.2000: A 29697:30721(1024) ack 501 win 16384
-[1.241 A034] A.1000 > B.2000: A 30721:31745(1024) ack 501 win 16384
-[1.243 B019] A.1000 < B.2000: A 501:501(0) ack 29697 win 16384
-[1.243 B020] A.1000 < B.2000: A 501:501(0) ack 31745 win 16384
+[1.243 B019] A.1000 < B.2000: A 501:501(0) ack 27649 win 16384
+[1.243 B020] A.1000 < B.2000: A 501:501(0) ack 29697 win 16384
+[1.245 A033] A.1000 > B.2000: A 29697:30721(1024) ack 501 win 16384
+[1.245 A034] A.1000 > B.2000: A 30721:31745(1024) ack 501 win 16384
 [1.245 A035] A.1000 > B.2000: A P 31745:32769(1024) ack 501 win 16384
-[1.447 B021] A.1000 < B.2000: A 501:501(0) ack 32769 win 16384
+[1.247 B021] A.1000 < B.2000: A 501:501(0) ack 31745 win 16384
+[1.447 B022] A.1000 < B.2000: A 501:501(0) ack 32769 win 16384
 
 %contains: stdout
-[1.448] tcpdump finished, A:35 B:21 segments
+[1.448] tcpdump finished, A:35 B:22 segments
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

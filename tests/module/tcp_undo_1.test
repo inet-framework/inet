@@ -1,12 +1,15 @@
 %description:
 Tests the undo of a needless reduction (RFC 2883 D-SACK, Linux
 tcp_undo_cwnd_reduction(), lossUndoEnabled=true). The tester delays the
-first segment of a burst of four by 0.3 ms, so three SACKs arrive first and
-the sender retransmits it in a fast recovery, with cwnd 2000. The original
-then arrives, and the retransmission comes as a duplicate: the receiver
-reports it by a D-SACK on a duplicate ACK at t=2.007. The sender counts that
-D-SACK, all retransmissions of the episode are now proven needless, and at
-the next ACK of new data it restores cwnd 2000 and ssthresh.
+first segment of a burst of four by 0.3 ms, so three SACKs arrive first.
+At the first SACK the sender sends the new segment 2501:3001 by Limited
+Transmit (RFC 5681 section 3.2 step 1), and at the third it retransmits
+the late segment in a fast recovery. The original then arrives, and the
+retransmission comes as a duplicate. The receiver delays the ACK of
+2501:3001 (RFC 5681 section 4.2), so it reports the duplicate by a D-SACK
+on the ACK of 3001 at t=2.007. The sender counts that D-SACK, all
+retransmissions of the episode are now proven needless, and at this ACK
+of new data it restores cwnd 2000 and ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -55,11 +58,13 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the D-SACK of the needless retransmission arrives on a duplicate ACK...
+%# the D-SACK of the needless retransmission (RFC 2883 section 4, rfc2883.txt:178-180) comes on the ACK of 3001: the
+%# receiver delays the ACK of 2501:3001, which arrives first (RFC 5681 section 4.2, rfc5681.txt:591-596), and the
+%# duplicate gets an ACK at once (Linux tcp_input.c:5665-5674)...
 %contains: stdout
-[2.007 B007] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000   Option(s): NOP NOP SACK[501,1001)
+[2.007 B007] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000   Option(s): NOP NOP SACK[501,1001)
 
-%# ...and the next ACK of new data undoes the reduction
+%# ...and this ACK of new data undoes the reduction
 %contains: stdout
 Undoing spurious cwnd reduction (D-SACK): cwnd=2000, ssthresh=4294967295
 

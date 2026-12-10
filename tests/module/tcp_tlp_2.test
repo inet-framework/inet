@@ -1,12 +1,11 @@
 %description:
 Tests that a tail loss probe (RFC 8985 section 7, tlpEnabled=true) that was
 not necessary causes no congestion response. The tester delays the last
-of four segments by 211.5 ms, so the probe at t=1.212 retransmits it, and
-then the original arrives first. The ACK of 2001 covers the probe without
-a D-SACK, so the sender waits (section 7.4.2). Then the probe arrives,
-and the receiver reports it by a D-SACK that ends at the end of the probe:
-both the original and the probe arrived, and the episode ends with no
-response.
+of four segments by 211.5 ms, so the probe at t=1.015 retransmits it and
+arrives first. The ACK of 2001 covers the probe without a D-SACK, so the
+sender waits (section 7.4.2). Then the original arrives, and the receiver
+reports it by a D-SACK that ends at the end of the probe: both the original
+and the probe arrived, and the episode ends with no response.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -54,13 +53,18 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the ACK of the original comes first, without a D-SACK...
+%# The probe goes at t=1.015, as in tcp_tlp_1: the receiver delays its ACKs and acknowledges 1001 after the second
+%# segment (rfc5681.txt:591-594), and the probe timeout restarts at that ACK (rfc8985.txt:935-938) with 2*SRTT
+%# (rfc8985.txt:971-973) plus the 2 ms of Linux for more than one segment in flight (tcp_output.c:3126-3130).
+%# The ACK of the probe comes first, without a D-SACK: the probe is the second full-sized segment that waits for an
+%# ACK, so the receiver acknowledges at once (rfc5681.txt:593-594; delayedAckFrameCount, Tcp.ned:512)...
 %contains: stdout
-[1.214 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
+[1.017 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
-%# ...then the D-SACK of the probe
+%# ...then the D-SACK of the original, which the tester releases at t=1.2125: a duplicate gets an ACK at once (Linux
+%# tcp_data_queue(), tcp_input.c:5667-5673), whose first SACK block reports the duplicate (rfc2883.txt:178-181)
 %contains: stdout
-[1.215 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1501,2001)
+[1.214 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1501,2001)
 
 %not-contains: stdout
 TLP: the probe repaired

@@ -55,6 +55,15 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.prrEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# the scenario: one ACK for each segment, so that slow start sends a flight of 32 segments and the script names the
+# 31 duplicate ACKs (b30 to b60); RFC 5681 section 4.2 asks for the delayed ACK only as a SHOULD (rfc5681.txt:591-592)
+*.*_tcp.delayedAcksEnabled = false
+# the scenario: no new data at the first two duplicate ACKs, so that a62 is the fast retransmission and the duplicate
+# ACKs of new data do not overtake the delayed ones (RFC 5681 section 3.2 step 1 is a SHOULD, rfc5681.txt:473-474)
+*.*_tcp.limitedTransmitEnabled = false
+# the subject: PRR over the pipe of RFC 6675, which RFC 9937 allows with the loss detection of RFC 6675
+# (rfc9937.txt:476-478), and the fast retransmission at the third duplicate ACK (rfc6675.txt:380)
+*.*_tcp.lossDetectionMode = "dupthresh"
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini

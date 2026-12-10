@@ -2,12 +2,16 @@
 After a timeout, NewReno does not enter fast retransmit for duplicate ACKs
 that the go-back-N causes (RFC 6582 step 4). The tester drops four
 segments of one flight (a27, a28, a30, a33) and the fast retransmission
-a41, so the retransmission timer expires. In slow start, the sender sends
-each hole again together with segments that the receiver already has. At
-t=2.243 s, B acknowledges the last hole (B031) and sends three duplicate
-ACKs for those copies (B032 to B034). "recover" still holds the highest
-sequence number sent before the timeout, so the sender sends new data
-and does not retransmit 39937:40961.
+a42, so the retransmission timer expires. Limited Transmit sends a41 with
+the first duplicate ACK (RFC 5681 section 3.2 step 1), and the window of B
+stops a second one, so the third duplicate ACK gives the fast
+retransmission a42. In slow start, the sender sends each hole again
+together with segments that the receiver already has. At t=2.243 s, B
+acknowledges the last hole (B031) and sends three duplicate ACKs for those
+copies (B032 to B034). "recover" still holds the highest sequence number
+sent before the timeout, so the sender does not retransmit 39937:40961. It
+sends new data: five segments for the ACK B031, and with Limited Transmit
+one segment for each of the first two duplicate ACKs.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,12 +29,25 @@ cmdenv-express-mode=false
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=65536B # 64 1024-byte segments
 
-*.tcptester.script="a27 delete; a28 delete; a30 delete; a33 delete; a41 delete"  # four holes, and the fast retransmission
+*.tcptester.script="a27 delete; a28 delete; a30 delete; a33 delete; a42 delete"  # four holes, and the fast retransmission
 
 *.*_tcp.tcpAlgorithmClass = "TcpNewReno"
 
 include ../../lib/defaults.ini
 
+%# The script drops the fast retransmission: A041 is the Limited Transmit segment of the first duplicate ACK
+%# (rfc5681.txt:473-477), and A042 retransmits 24577:25601 at the third (rfc5681.txt:483-489).
+%contains: stdout
+[1.229 A041] A.1000 > B.2000: A 38913:39937(1024) ack 501 win 16384
+[1.229 A042] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 16384 # deleting
+
+%# After the timeout, cwnd is "1 full-sized segment" (rfc5681.txt:403-405), and each of the four ACKs of new data
+%# B025, B026, B028 and B031 adds one SMSS in slow start (rfc5681.txt:292-293), below ssthresh (FlightSize / 2 = 7680
+%# at the timeout, rfc5681.txt:376-379), so A053-A057 are five segments. B032 and B033 are the first and second
+%# duplicate ACKs, and each sends a segment of new data (Limited Transmit, rfc5681.txt:473-477): A058 and A059. B034
+%# is the third, but its ACK 39937 does not cover more than recover (39936, the highest sequence number sent before
+%# the timeout, rfc6582.txt:307-309 and 317), so "the TCP does not enter fast retransmit" (rfc6582.txt:244-250): no
+%# 39937:40961 follows A059. B035 acknowledges every second segment (rfc5681.txt:593-594).
 %contains: stdout
 [2.243 B031] A.1000 < B.2000: A 501:501(0) ack 39937 win 16384
 [2.243 B032] A.1000 < B.2000: A 501:501(0) ack 39937 win 16384
@@ -41,6 +58,8 @@ include ../../lib/defaults.ini
 [2.245 A055] A.1000 > B.2000: A 41985:43009(1024) ack 501 win 16384
 [2.245 A056] A.1000 > B.2000: A 43009:44033(1024) ack 501 win 16384
 [2.245 A057] A.1000 > B.2000: A 44033:45057(1024) ack 501 win 16384
+[2.245 A058] A.1000 > B.2000: A 45057:46081(1024) ack 501 win 16384
+[2.245 A059] A.1000 > B.2000: A 46081:47105(1024) ack 501 win 16384
 [2.247 B035] A.1000 < B.2000: A 501:501(0) ack 41985 win 16384
 
 %contains: stdout

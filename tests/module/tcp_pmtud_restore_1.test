@@ -4,12 +4,15 @@ pmtudTimeout when the peer sent no MSS option. The client sends no MSS option,
 so the server, with an MSS of 500, keeps 500 (below the default of 536). The
 error for an MTU of 400 lowers the MSS of the server to 360 at its first data
 segment. With pmtudTimeout = 1s, the send of the data at t=3 restores the MSS
-of 500 before it sizes its burst, so its segment 1361:1861 carries 500 bytes
-(BD-89). The ACK 861 at t=1.205 acknowledges the retransmission of 501:861, so
-Karn's rule (RFC 6298 section 3) takes no RTT sample from it and the RTO stays
-at its initial 3 s. The burst of t=3.001 is one segment (Nagle holds the rest),
-so only two duplicate ACKs come, and the rest of the first segment, 861:1001,
-goes again with the timeout at t=4.207.
+of 500 before it sizes a segment (BD-89). cwnd (860) less the 500 bytes in
+flight (861:1361) leaves room for 360 bytes, less than one segment of 500, so
+Nagle holds the new data (RFC 9293 section 3.7.4); with the MSS of 360, the
+segment 1361:1721 would go at t=3.001. The ACK 861 at t=1.205 acknowledges the
+retransmission of 501:861, so Karn's rule (RFC 6298 section 3) takes no RTT
+sample from it and the RTO stays at its initial 3 s. So the rest of the first
+segment, 861:1001, goes again with the timeout at t=4.207, together with
+1001:1361, in one segment of 500 bytes, and after its ACK the segments
+1361:1861 and 1861:2361 carry 500 bytes too.
 
 %inifile: omnetpp.ini
 [General]
@@ -45,10 +48,23 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# No segment goes between A004 and B005: at t=3, cwnd is 860, one segment of 500 plus 360 for the ACK A003 of 360 new
+%# bytes (cwnd += min(N, SMSS), rfc5681.txt:296-299), and 861:1361 is in flight, so the room is 360 bytes
+%# (rfc5681.txt:152-154); with unacknowledged data, Nagle sends only a full-sized segment (Eff.snd.MSS bytes,
+%# rfc9293.txt:1860-1863), and the MSS is 500 again. The retransmission timer runs from the ACK A003
+%# (rfc6298.txt:252-254) with the initial RTO of 3 s, as Karn's rule takes no sample from A003 (rfc6298.txt:184-186),
+%# and B005 retransmits the earliest unacknowledged data (rfc6298.txt:258-259) in one segment of the restored 500
+%# bytes. B005 fills the gap 861:1001 below the out-of-order 1001:1361, so the client acknowledges it at once (A005 at
+%# 4.209: "a TCP receiver SHOULD send an immediate ACK when the incoming segment fills in all or part of a gap",
+%# rfc5681.txt:431-433; Linux sends the ACK at once when the segment empties its out-of-order queue,
+%# tcp_input.c:5643-5650). After the timeout, cwnd is one segment (rfc5681.txt:403-405), and A005 adds one SMSS
+%# (rfc5681.txt:292-293), so B006 and B007 go together, each of 500 bytes.
 %contains: postrun-command(1).out
-[3.001 B005] A.1000 < B.2000: A 1361:1861(500) ack 1 win 16384 
-[3.003 A005] A.1000 > B.2000: A 1:1(0) ack 861 win 16384 
-[4.207 B006] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
+[1.209 A004] A.1000 > B.2000: A 1:1(0) ack 861 win 16384 
+[4.207 B005] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
+[4.209 A005] A.1000 > B.2000: A 1:1(0) ack 1361 win 16384 
+[4.211 B006] A.1000 < B.2000: A 1361:1861(500) ack 1 win 16384 
+[4.211 B007] A.1000 < B.2000: A 1861:2361(500) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 PMTUD: probe timeout elapsed, restoring snd_mss from 360 to original 500

@@ -1,12 +1,16 @@
 %description:
 Tests that the undo of a spurious retransmission timeout also ends its
 go-back-N (Linux tcp_try_undo_loss(), lossUndoEnabled=true). At t=10 the
-sender sends four segments, and the tester delays their ACKs by 1.5 s. The
-timeout at t=11 retransmits 501:1001, and the tester drops the
-retransmission. At t=11.504 the first delayed ACK echoes the timestamp of
-the original segment (Eifel), so the sender restores cwnd 2000. The other
-three segments arrived, so the sender does not retransmit them, and the
-next three ACKs acknowledge them.
+sender sends four segments. The receiver sends one ACK for each two
+segments (RFC 5681 section 4.2), and the tester delays both ACKs by
+1.5 s. At t=10.41, two SRTTs and 2 ms later, the sender sends a loss
+probe (RFC 8985 section 7), a retransmission of 2001:2501, and the tester
+drops it. The probe re-arms the timer, so the timeout at t=11.41
+retransmits 501:1001, and the tester drops this retransmission too. At
+t=11.504 the first delayed ACK echoes the timestamp of the original
+segments (Eifel), so the sender restores cwnd 2000. All four segments
+arrived, so the sender does not retransmit 1501:2501, and the next ACK
+acknowledges it.
 
 %inifile: omnetpp.ini
 [General]
@@ -21,7 +25,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="b3 delay 1.5; b4 delay 1.5; b5 delay 1.5; b6 delay 1.5; a8 delete"
+# b3, b4: the ACKs of the four segments of t=10; a8: the loss probe; a9: the retransmission of the timeout
+*.tcptester.script="b3 delay 1.5; b4 delay 1.5; a8 delete; a9 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -59,5 +64,12 @@ include ../../lib/tcp-scenario.ini
 %# the D-SACK of the second timeout's retransmission...
 %contains: stdout
 Undoing spurious cwnd reduction (D-SACK): cwnd=2000
+
+%# no retransmission after the undo. A sends the SYN, the ACK, 1:501, the four segments, the probe and the
+%# retransmission of the timeout; B sends the SYN-ACK, the ACK of 1:501 and one ACK for each two segments (RFC 5681
+%# section 4.2, rfc5681.txt:593-594). The probe goes 2*SRTT + 2 ms after the four segments (RFC 8985 TLP_calc_PTO(),
+%# rfc8985.txt:971-973; the 2 ms of Linux tcp_output.c:3125-3130), with the SRTT of 204 ms of the first RTT sample
+%# (RFC 6298 (2.2); the ACK of 1:501 waits 200 ms, Tcp.ned:511). The timer then runs again from the probe
+%# (rfc8985.txt:1064-1065; Linux tcp_output.c:3224-3227), with the RTO of 1 s (RFC 6298 (2.4)).
 %contains: stdout
-[11.504] tcpdump finished, A:8 B:6 segments
+[11.504] tcpdump finished, A:9 B:4 segments

@@ -1,10 +1,12 @@
 %description:
-TcpTahoe fast retransmit: the tester drops segment a12. At the third
-duplicate ACK, Tahoe has no fast recovery. It sets ssthresh to
-max(cwnd/2, 2*SMSS) and cwnd to one segment, and it restarts slow start
-from the first unacknowledged segment, as a timeout does: after the
-retransmission of the lost segment, it sends the segments that follow it
-again, in slow start.
+TcpTahoe fast retransmit: the tester drops segments a12 and a14. Limited
+Transmit sends new data with the first two duplicate ACKs (a18 and a19,
+RFC 5681 section 3.2 step 1). At the third duplicate ACK, Tahoe
+retransmits the lost segment (a20), and it has no fast recovery. It sets
+ssthresh to max(cwnd/2, 2*SMSS) and cwnd to one segment, and it restarts
+slow start from the first unacknowledged segment, as a timeout does:
+after the retransmission of the lost segment, it sends the segments that
+follow it again, in slow start.
 
 %inifile: omnetpp.ini
 [General]
@@ -28,15 +30,30 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
+%# A018 and A019 are the Limited Transmit segments of the first two duplicate ACKs (rfc5681.txt:473-477; in every
+%# class but DumbTcp, Tcp.ned:323-325), and A020 is the fast retransmission of the third (rfc5681.txt:483-489);
+%# TcpTahoe has no fast recovery (TcpTahoe.ned:10-11). B011 and B012 are the immediate duplicate ACKs of the
+%# out-of-order A018 and A019 (rfc5681.txt:421-422). A020 fills a part of the gap, so B013 acknowledges 11265 at once
+%# (rfc5681.txt:431-433); its window 14336 keeps the right edge 25601 ("A TCP receiver SHOULD NOT shrink the window",
+%# rfc9293.txt:2150-2151). Tahoe restarts from one segment, as after a timeout (rfc5681.txt:403-405), and B013 adds
+%# one SMSS in slow start (rfc5681.txt:292-293): A021 sends the lost 11265:12289, and A022 sends 12289:13313 again,
+%# which B already has. B014 acknowledges all data up to 17409, the end of A019, and B015 answers the copy A022 with a
+%# duplicate ACK (rfc9293.txt:3523-3526).
 %contains: stdout
+[1.219 B007] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.219 B008] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [1.219 B009] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [1.219 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.221 A018] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
-[1.223 B011] A.1000 < B.2000: A 501:501(0) ack 11265 win 14336
-[1.225 A019] A.1000 > B.2000: A 11265:12289(1024) ack 501 win 16384
-[1.225 A020] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 16384
-[1.227 B012] A.1000 < B.2000: A 501:501(0) ack 15361 win 16384
-[1.227 B013] A.1000 < B.2000: A 501:501(0) ack 15361 win 16384
+[1.221 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
+[1.221 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
+[1.221 A020] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
+[1.223 B011] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.223 B012] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
+[1.223 B013] A.1000 < B.2000: A 501:501(0) ack 11265 win 14336
+[1.225 A021] A.1000 > B.2000: A 11265:12289(1024) ack 501 win 16384
+[1.225 A022] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 16384
+[1.227 B014] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
+[1.227 B015] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -2,7 +2,9 @@
 Tests that F-RTO (RFC 5682, frtoEnabled=true) does not start at a timeout
 during a fast recovery (RFC 5682 step 1). The tester deletes the first
 segment and its fast retransmission, and it delays the new segment
-2001:2501 of the fast recovery by 2.999 s. The timeout at t=4.005 comes
+2001:2501 by 2.999 s. The sender sends 2001:2501 at the first duplicate
+ACK, by Limited Transmit (RFC 5681 section 3.2 step 1), so it comes
+before the fast retransmission. The timeout at t=4.005 comes
 during the fast recovery: the timer runs from the fast retransmission at
 t=1.005 (RFC 6298 section 5). The receiver then SACKs the delayed segment,
 which the sender sent once, but F-RTO is not active, and the sender keeps
@@ -23,7 +25,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a3 delete; a7 delete; a8 delay 2.999"
+# a7: 2001:2501, which Limited Transmit sends; a8: the fast retransmission of 1:501
+*.tcptester.script="a3 delete; a7 delay 2.999; a8 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"

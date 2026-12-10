@@ -1,11 +1,13 @@
 %description:
 A partial ACK in the fast recovery of NewReno without SACK, after lost
 duplicate ACKs. The tester drops segments a27 and a37 of one flight, and
-also the duplicate ACKs b18 to b25, so only three duplicate ACKs arrive.
-The partial ACK B026 acknowledges ten segments. NewReno retransmits
-34817:35841 and sends new data in the room that cwnd minus the bytes in
-flight gives. A window inflated by only three segments and deflated by
-the ten acknowledged segments has no room left (RFC 6582 step 3).
+also the duplicate ACKs b18 to b26, so only three duplicate ACKs arrive.
+Limited Transmit sends a41 with the first of them (RFC 5681 section 3.2
+step 1); the window of B stops a second one. The partial ACK B027
+acknowledges ten segments. NewReno retransmits 34817:35841 and sends new
+data in the room that cwnd minus the bytes in flight gives. A window
+inflated by only three segments and deflated by the ten acknowledged
+segments has no room left (RFC 6582 step 3).
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -22,22 +24,35 @@ cmdenv-express-mode=false
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=65536B # 64 1024-byte segments
 
-*.tcptester.script="a27 delete; a37 delete; b18 delete; b19 delete; b20 delete; b21 delete; b22 delete; b23 delete; b24 delete; b25 delete"  # two holes, and most duplicate ACKs
+*.tcptester.script="a27 delete; a37 delete; b18 delete; b19 delete; b20 delete; b21 delete; b22 delete; b23 delete; b24 delete; b25 delete; b26 delete"  # two holes, and most duplicate ACKs
 
 *.*_tcp.tcpAlgorithmClass = "TcpNewReno"
 
 include ../../lib/defaults.ini
 
+%# A041 is the Limited Transmit segment of the first duplicate ACK B015 (rfc5681.txt:473-477); at the second, B016,
+%# the window of B (15360 from 24577) has no room. At the third, B017, ssthresh is FlightSize / 2 = 7168, without the
+%# segment of Limited Transmit (rfc5681.txt:483-486), A042 retransmits 24577:25601, cwnd is ssthresh + 3*SMSS = 10240
+%# (rfc5681.txt:488-490), and recover is 39936, the highest sequence number sent (rfc6582.txt:244-248). B024 to B026
+%# are the duplicate ACKs of A039 to A041, and the tester deletes them (their window keeps the right edge 39937 of
+%# B013: "A TCP receiver SHOULD NOT shrink the window", rfc9293.txt:2150-2151), so no duplicate ACK inflates cwnd more
+%# (rfc5681.txt:493-495). B027 acknowledges 24577:34817, ten segments, but not recover: a partial ACK. NewReno
+%# retransmits 34817:35841 (A043), and cwnd becomes 10240 - 10240 + 1024 = 1024 (rfc6582.txt:287-297). The 5120 bytes
+%# of 34817:39937 are outstanding, so the sender may send no new data (rfc5681.txt:152-154), and the ACK B028 comes
+%# next. B028 acknowledges 39937 at once, because A043 fills the gap (rfc5681.txt:431-433). The window 12288 of B027
+%# is the buffer of 16384 less the 4096 bytes of 35841:39937 that B holds out of order (Tcp.ned:498).
 %contains: stdout
-[1.231 B026] A.1000 < B.2000: A 501:501(0) ack 34817 win 13312
-[1.233 A042] A.1000 > B.2000: A 34817:35841(1024) ack 501 win 16384
-[1.233 A043] A.1000 > B.2000: A 38913:39937(1024) ack 501 win 16384
-[1.233 A044] A.1000 > B.2000: A 39937:40961(1024) ack 501 win 16384
-[1.233 A045] A.1000 > B.2000: A 40961:41985(1024) ack 501 win 16384
-[1.235 B027] A.1000 < B.2000: A 501:501(0) ack 38913 win 16384
+[1.229 A041] A.1000 > B.2000: A 38913:39937(1024) ack 501 win 16384
+[1.229 A042] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 16384
+[1.231 B024] A.1000 < B.2000: A 501:501(0) ack 24577 win 15360 # deleting
+[1.231 B025] A.1000 < B.2000: A 501:501(0) ack 24577 win 15360 # deleting
+[1.231 B026] A.1000 < B.2000: A 501:501(0) ack 24577 win 15360 # deleting
+[1.231 B027] A.1000 < B.2000: A 501:501(0) ack 34817 win 12288
+[1.233 A043] A.1000 > B.2000: A 34817:35841(1024) ack 501 win 16384
+[1.235 B028] A.1000 < B.2000: A 501:501(0) ack 39937 win 16384
 
 %contains: stdout
-[1.256] tcpdump finished, A:68 B:40 segments
+[1.464] tcpdump finished, A:68 B:41 segments
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
