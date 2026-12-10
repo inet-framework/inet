@@ -45,13 +45,13 @@ Define_Module(AggregateAckPolicy);
 class ContinuationAckPolicy : public OriginatorQosAckPolicy
 {
   public:
-    bool preparingBar = false;
+    bool preparingContinuation = false;
     mutable std::vector<int> rejectedDatagrams;
 
   protected:
     void recordRejection(const Packet *packet) const
     {
-        if (preparingBar)
+        if (preparingContinuation)
             rejectedDatagrams = aggregateDatagrams(packet);
     }
 };
@@ -75,7 +75,7 @@ class PrefixAckPolicy : public ContinuationAckPolicy
     {
         if (header->getAMsduPresent() && packet->getDataLength() >= B(3000)) {
             recordRejection(packet);
-            if (preparingBar && simTime() >= SimTime(1020, SIMTIME_MS))
+            if (preparingContinuation && simTime() >= SimTime(1020, SIMTIME_MS))
                 std::cout << "PREFIX-ACK-REJECT bytes=" << packet->getByteLength() << " time=" << simTime() << std::endl;
             return false;
         }
@@ -89,13 +89,14 @@ class ContinuationPolicyHcf : public BlockAckLifecycleHcf
   protected:
     bool transmitFrame(Packet *packet, simtime_t ifs) override
     {
-        if (!dynamicPtrCast<const Ieee80211BasicBlockAckReq>(packet->peekAtFront<Ieee80211MacHeader>()))
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (!data || data->getAckPolicy() != BLOCK_ACK)
             return BlockAckLifecycleHcf::transmitFrame(packet, ifs);
         auto policy = check_and_cast<ContinuationAckPolicy *>(originatorAckPolicy);
         policy->rejectedDatagrams.clear();
-        policy->preparingBar = true;
+        policy->preparingContinuation = true;
         auto accepted = BlockAckLifecycleHcf::transmitFrame(packet, ifs);
-        policy->preparingBar = false;
+        policy->preparingContinuation = false;
         return accepted;
     }
 };
@@ -136,26 +137,23 @@ static ProtocolTest checkContinuation(const char *name, bool aggregate, bool rej
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211AddbaResponse)").describe("the station obtains a Basic agreement").within(1.019))
         .once(basicData(SimTime(1020, SIMTIME_MS))
-            .describe("the station sends Basic DATA in the second burst").within(0.03))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext&) {
-                if (!rejectAggregate && !checkPrefix)
+            .assertEvent([checkPrefix, rejectedDatagrams](const MatchContext&) {
+                if (!checkPrefix)
                     return true;
                 auto root = getSimulation()->getSystemModule();
                 auto policy = check_and_cast<ContinuationAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
                 *rejectedDatagrams = policy->rejectedDatagrams;
-                return rejectedDatagrams->size() == (checkPrefix ? 3 : 2);
-            }).describe("the station requests feedback after preparing its continuation").within(0.002))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAck)").capture("continuationTime", [](const PacketEvent& event) {
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
-                return cValue((event.time + mode->getSifsTime()).dbl());
-            }).describe("the station receives Block Ack").within(0.001));
+                return rejectedDatagrams->size() == 3;
+            })
+            .capture("continuationTime", [](const PacketEvent& event) {
+                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
+            }).describe("the station sends Basic DATA in the second burst").within(0.03));
     if (rejectAggregate)
         return test.never(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& context) {
             auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
             return header && header->getAckPolicy() == BLOCK_ACK && header->getAMsduPresent();
-        }).describe("the policy-rejected aggregate is not sent after the bitmap").within(0.00003));
+        }).describe("the policy-rejected aggregate is not sent after DATA").within(0.001));
     return test.once(basicData().assertEvent([aggregate, checkPrefix, rejectedDatagrams](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
@@ -164,12 +162,13 @@ static ProtocolTest checkContinuation(const char *name, bool aggregate, bool rej
                 if (!header->getAMsduPresent())
                     return false;
                 auto sentDatagrams = aggregateDatagrams(packet);
-                if (sentDatagrams.size() != 2 || !std::equal(sentDatagrams.begin(), sentDatagrams.end(), rejectedDatagrams->begin()))
+                if (sentDatagrams.size() != 2 || rejectedDatagrams->size() != 3 ||
+                    !std::equal(sentDatagrams.begin(), sentDatagrams.end(), rejectedDatagrams->begin()))
                     return false;
             }
             return header->getAMsduPresent() == aggregate && packet->getByteLength() == (aggregate ? 2132 : 1066) &&
                 delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
-        }).describe("DATA selected by the configured service continues after SIFS").within(0.00003));
+        }).describe("DATA selected by the configured service continues after SIFS").within(0.001));
 }
 
 Define_ProtocolTest(wifi_basic_continuation_aggregate_limit)
@@ -255,7 +254,7 @@ module SingleMsduDataService extends OriginatorQosMacDataService
 *.sta1.app[1].stopTime = 1.0206s
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 4ms
 **.hcf.rtsPolicy.rtsThreshold = 100B
-**.hcf.originatorAckPolicy.blockAckReqThreshold = 1
+**.hcf.originatorAckPolicy.blockAckReqThreshold = 2
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = ${2500B,10000B,10000B,1200B,10000B,10000B ! scenario}
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = ${4065,2500,2500,2500,2500,4065 ! scenario}
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
