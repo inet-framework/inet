@@ -1,21 +1,28 @@
 %description:
-802.11 legacy NAV: every data frame sets the Duration/ID field (durationField > 0) to
-reserve the medium for the SIFS+ACK exchange. [Required]
+An unfragmented unicast DATA frame carries the reservation for SIFS plus the ACK.
+For long-preamble 1 Mb/s DSSS this is 314 us: 10 us SIFS, 192 us PLCP overhead,
+and 112 us for the 14-byte ACK. IEEE 802.11-2024, 9.3.2.1.5, 15.2 and Table 15-5.
 
 %file: Legacy_Nav.cc
 
 #include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 
 namespace inet {
 namespace protocoltest {
 
-// 32 = ST_DATA. The Duration/ID field must be > 0 (covers SIFS + ACK duration).
 Define_ProtocolTest(wifi_legacy_nav)
 {
     return ProtocolTest("wifi_legacy_nav")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 && ieee80211mac.durationField > 0")
-                  .describe("a data frame with non-zero NAV (durationField > 0)").within(2.5));
+                  .filterPacket("ieee80211mac.type == 32")
+                  .assertEvent([](const MatchContext& c) {
+                      const auto& data = c.event.packet->peekAtFront<ieee80211::Ieee80211DataHeader>();
+                      return data->getToDS() && !data->getReceiverAddress().isMulticast() &&
+                             !data->getMoreFragments() && data->getFragmentNumber() == 0 &&
+                             data->getDurationField() == SimTime(314, SIMTIME_US);
+                  })
+                  .describe("unfragmented uplink DATA reserves exactly one SIFS and one ACK").within(2.5));
 }
 
 } // namespace protocoltest
@@ -25,6 +32,7 @@ Define_ProtocolTest(wifi_legacy_nav)
 
 [General]
 *.tester.testName = "wifi_legacy_nav"
+*.sta1.app[0].stopTime = 1.001s
 include ../../ini/_legacy.ini
 include ../../ini/_base.ini
 
