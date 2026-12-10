@@ -3,7 +3,9 @@ Check peer reset during actual Normal Ack DATA exchanges through HCF and Tx. Res
 
 The late ACK must emit one packetReceivedFromPeer signal. Further cases reset during accepted RTS transmission or CTS wait. DATA and owned Actions must not return to transmission after CTS. The old management exchange must not select another peer's frame after reset. Another peer's DATA retains its lifetime record.
 
-%extraargs: -r 0..8
+A control queues the same competing frames but retains the protected Action. The matching CTS must then release that Action for transmission.
+
+%extraargs: -r 0..9
 
 %file: RetiredData.cc
 // Author: Miguel González-López
@@ -31,8 +33,13 @@ class RetiredDataHcf : public Hcf {
     int lateAckSignals = 0;
     int64_t lateAckId = -1;
     int64_t otherId = -1;
+    int64_t rtsTreeId = -1;
+    int64_t protectedFrameId = -1;
+    int64_t lateCtsId = -1;
+    bool protectedSequenceActive = false;
+    bool ctsAccepted = false;
+    bool protectedFrameAccepted = false;
     bool rtsCompleted = false;
-    bool injectingCts = false;
   public:
     void begin() {
         Enter_Method("begin");
@@ -105,20 +112,33 @@ class RetiredDataHcf : public Hcf {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
         int scenario = par("scenario");
-        bool obsoleteSubmission = scenario >= 3 && reset && header->getReceiverAddress() == peer && header->getType() != ST_RTS;
-        bool substitutedSubmission = scenario >= 7 && injectingCts && header->getType() != ST_RTS;
+        if (reset && protectedSequenceActive)
+            ASSERT(packet->getId() == protectedFrameId);
         bool accepted = Hcf::transmitFrame(packet, ifs);
-        if (obsoleteSubmission || substitutedSubmission) {
-            std::cout << "Post-reset protected frame accepted: " << accepted << std::endl;
+        if (scenario >= 3 && reset && (protectedSequenceActive || header->getReceiverAddress() == peer)) {
             ASSERT(!accepted);
             return false;
         }
-        if (scenario >= 3 && header->getType() == ST_RTS && accepted && header->getReceiverAddress() == peer) {
-            ASSERT(!reset);
+        if (scenario >= 3 && header->getType() == ST_RTS && accepted) {
+            ASSERT(!reset && !protectedSequenceActive);
+            ASSERT(header->getReceiverAddress() == peer);
+            auto step = check_and_cast<RtsTransmitStep *>(frameSequenceHandler->getContext()->getLastStep());
+            auto protectedFrame = step->getProtectedFrame();
+            auto protectedHeader = protectedFrame->peekAtFront<Ieee80211DataOrMgmtHeader>();
+            ASSERT(protectedHeader->getReceiverAddress() == peer);
+            ASSERT(scenario < 5 ? dynamicPtrCast<const Ieee80211DataHeader>(protectedHeader) != nullptr :
+                dynamicPtrCast<const Ieee80211AddbaRequest>(protectedHeader) != nullptr);
             ASSERT(tx->hasTransmission());
+            rtsTreeId = packet->getTreeId();
+            protectedFrameId = protectedFrame->getId();
+            protectedSequenceActive = true;
             if (scenario == 3 || scenario == 5 || scenario == 7)
                 scheduleAfter(SimTime(1, SIMTIME_NS), new cMessage("resetRts"));
             return accepted;
+        }
+        if (accepted && protectedSequenceActive) {
+            ASSERT(scenario == 9 && ctsAccepted && packet->getId() == protectedFrameId);
+            protectedFrameAccepted = true;
         }
         if (data && accepted) {
             attempts++;
@@ -137,6 +157,21 @@ class RetiredDataHcf : public Hcf {
         }
         return accepted;
     }
+    void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
+        if (packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_CTS) {
+            ASSERT(protectedSequenceActive && rtsCompleted && !ctsAccepted);
+            ASSERT(packet->getId() == lateCtsId && request->getTreeId() == rtsTreeId);
+            ctsAccepted = true;
+        }
+        Hcf::originatorProcessReceivedFrame(packet, request);
+    }
+    void frameSequenceFinished() override {
+        if (protectedSequenceActive) {
+            ASSERT(ctsAccepted);
+            protectedSequenceActive = false;
+        }
+        Hcf::frameSequenceFinished();
+    }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         Enter_Method("transmissionComplete");
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
@@ -145,6 +180,7 @@ class RetiredDataHcf : public Hcf {
         bool isRts = header->getType() == ST_RTS;
         Hcf::transmissionComplete(packet, header);
         if (par("scenario").intValue() >= 3 && isRts) {
+            ASSERT(protectedSequenceActive && packet->getTreeId() == rtsTreeId);
             rtsCompleted = true;
             scheduleAfter(SimTime(60, SIMTIME_US), new cMessage(reset ? "cts" : "resetCtsWait"));
             return;
@@ -180,32 +216,44 @@ class RetiredDataHcf : public Hcf {
                 processUpperFrame(packet, header);
             }
             ASSERT(edca->getLifetimeHandler()->findFrame(otherId) != nullptr);
-            resetPeer(peer);
-            reset = true;
-            ASSERT(edca->getLifetimeHandler()->findFrame(otherId) != nullptr);
-            ASSERT(!hasQueuedData(peer, 5));
+            if (par("scenario").intValue() != 9) {
+                resetPeer(peer);
+                reset = true;
+                ASSERT(edca->getLifetimeHandler()->findFrame(otherId) != nullptr);
+                ASSERT(!hasQueuedData(peer, 5));
+            }
             if (waiting)
                 scheduleAfter(SimTime(60, SIMTIME_US), new cMessage("cts"));
         }
         else if (message->isName("cts")) {
             delete message;
-            ASSERT(reset && rtsCompleted);
+            ASSERT(reset == (par("scenario").intValue() != 9));
+            ASSERT(protectedSequenceActive && rtsCompleted);
+            ASSERT(frameSequenceHandler->getContext()->getLastStep()->getType() == IFrameSequenceStep::Type::RECEIVE);
             auto header = makeShared<Ieee80211CtsFrame>();
             header->setReceiverAddress(mac->getAddress());
             auto packet = new Packet("late-cts", header);
+            lateCtsId = packet->getId();
             packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
             packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-            injectingCts = true;
             processLowerFrame(packet, header);
-            injectingCts = false;
-            scheduleAfter(SimTime(1, SIMTIME_NS), new cMessage("verifyRts"));
+            scheduleAfter(modeSet->getSifsTime() + SimTime(1, SIMTIME_NS), new cMessage("verifyRts"));
         }
         else if (message->isName("verifyRts")) {
             delete message;
-            ASSERT(!hasQueuedData(peer, 5));
+            ASSERT(ctsAccepted);
             ASSERT(edca->getLifetimeHandler()->findFrame(otherId) != nullptr);
-            ASSERT(originatorBlockAckAgreementHandler->getProcedures().count({peer, 5}) == 0);
-            ASSERT(ownedActions.empty());
+            if (reset) {
+                ASSERT(!protectedSequenceActive && !frameSequenceHandler->isSequenceRunning());
+                ASSERT(!tx->hasTransmission() && !protectedFrameAccepted);
+                ASSERT(!hasQueuedData(peer, 5));
+                ASSERT(originatorBlockAckAgreementHandler->getProcedures().count({peer, 5}) == 0);
+                ASSERT(ownedActions.empty());
+            }
+            else {
+                ASSERT(protectedSequenceActive && protectedFrameAccepted && tx->hasTransmission());
+                ASSERT(ownedActions.count(protectedFrameId) == 1);
+            }
             edca->getEdcaf(AC_VI)->unsubscribe("packetSentToPeer", this);
             unsubscribe("packetReceivedFromPeer", this);
             std::cout << "Block Ack retired-DATA assertions passed.\n";
@@ -305,7 +353,7 @@ record-scalar-results = false
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.qosStation = true
 **.wlan[*].mac.hcf.typename = "RetiredDataHcf"
-**.wlan[*].mac.hcf.scenario = ${scenario=0..8}
+**.wlan[*].mac.hcf.scenario = ${scenario=0..9}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
 **.wlan[*].mac.hcf.originatorAckPolicy.ackTimeout = 1ms

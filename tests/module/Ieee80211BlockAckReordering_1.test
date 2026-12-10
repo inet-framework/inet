@@ -13,7 +13,7 @@ Check duplicate reporting for a received Normal Ack fragment and a late retry fi
 Keep fragmented QoS DATA for different group addresses separate when their transmitter, TID and sequence number match.
 Check that peer cleanup clears both groups' partial frames at the upper sequence bound.
 
-%extraargs: -r 0..20
+%extraargs: -r 0..21
 
 %file: RecipientReordering.cc
 // Author: Miguel González-López
@@ -431,7 +431,8 @@ class RecipientReorderingTest : public cSimpleModule {
                 recipient->unsubscribe(packetDroppedSignal, &drops);
                 break;
             }
-            case 20: {
+            case 20:
+            case 21: {
                 const MacAddress groupA("01:00:5E:00:00:01");
                 const MacAddress groupB("01:00:5E:00:00:02");
                 const SequenceNumberCyclic agreementStart(100);
@@ -474,9 +475,15 @@ class RecipientReorderingTest : public cSimpleModule {
                     throw cRuntimeError("Group fragments changed the individual Block Ack record");
                 checkDelivery(receive(makeFragment(groupA, purgeEnd, 0, 0xA0)), {});
                 checkDelivery(receive(makeFragment(groupB, purgeEnd, 0, 0xB0)), {});
-                recipient->clearPeer(peer);
-                checkDelivery(receive(makeFragment(groupA, purgeEnd, 1, 0xA1)), {});
-                checkDelivery(receive(makeFragment(groupB, purgeEnd, 1, 0xB1)), {});
+                if (scenario == 20) {
+                    recipient->clearPeer(peer);
+                    checkDelivery(receive(makeFragment(groupA, purgeEnd, 1, 0xA1)), {});
+                    checkDelivery(receive(makeFragment(groupB, purgeEnd, 1, 0xB1)), {});
+                }
+                else {
+                    checkGroupDelivery(receive(makeFragment(groupA, purgeEnd, 1, 0xA1)), groupA, {0xA0, 0xA1});
+                    checkGroupDelivery(receive(makeFragment(groupB, purgeEnd, 1, 0xB1)), groupB, {0xB0, 0xB1});
+                }
                 break;
             }
             default:
@@ -522,7 +529,7 @@ seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
-*.test.scenario = ${scenario=0..20}
+*.test.scenario = ${scenario=0..21}
 
 %contains: stdout
 Recipient reordering checks passed.

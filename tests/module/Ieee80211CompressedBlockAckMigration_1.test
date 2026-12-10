@@ -159,21 +159,29 @@ from pathlib import Path
 import re
 
 text = Path("test.out").read_text()
-runs = re.split(r"Preparing for running configuration General, run #\d+\.\.\.", text)[1:]
-assert len(runs) == 6, len(runs)
+runs = re.split(r"Preparing for running configuration General, run #(\d+)\.\.\.", text)[1:]
+assert runs[::2] == [str(i) for i in range(6)], runs[::2]
 warning = "Compressed Block Ack has no usable local HT support"
-profile = "Block Ack profile: compressed"
-for run in runs:
-    ht = '$opMode="n(mixed-2.4Ghz)"' in run
-    supported = "$supported=true" in run
+profile = "Block Ack profile: "
+expected = {(mode, support) for mode in ("g(mixed)", "a", "n(mixed-2.4Ghz)")
+            for support in ("true", "false")}
+for run in runs[1::2]:
+    scenario = re.search(r'^Scenario: \$opMode="([^"]+)", \$supported=(true|false),', run, re.M)
+    assert scenario is not None, run
+    mode, support = scenario.groups()
+    expected.remove((mode, support))
+    ht = mode == "n(mixed-2.4Ghz)"
+    supported = support == "true"
     assert "Compressed default migration assertions passed." in run
     assert run.count(profile) == (2 if supported else 0), run
+    assert run.count(profile + "compressed") == (2 if supported else 0), run
     assert run.count(warning) == (2 if supported and not ht else 0), run
     if supported:
         reason = "peer HT state is absent" if ht else "local HT state is absent"
         assert f"Compressed Block Ack setup refused: {reason}; DATA uses Normal Ack." in run, run
     else:
         assert "Compressed Block Ack setup refused:" not in run, run
+assert not expected, expected
 print("Compressed default migration diagnostics passed.")
 
 %contains: stdout

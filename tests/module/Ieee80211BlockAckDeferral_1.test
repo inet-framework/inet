@@ -2,6 +2,8 @@
 Check Basic setup deferral through wireless DATA, ADDBA, ACK, and DELBA exchanges.
 The receiver holds its actual response queue until 150 ms after request ACK.
 The 100 ms default must expire; a 250 ms timeout must accept the delayed response.
+In the timeout case, the receiver skips DELBA dispatch so the queued response
+can exercise the sender's stale-response path.
 Other runs check first-DATA numbering, deferred voice versus eligible video, and genuine collision.
 Request delays of 100 ms and 450 ms reverse the response deadline and DATA lifetime order.
 Newer DATA must preserve the response deadline after the original DATA expires.
@@ -34,14 +36,18 @@ class DeferralHcf : public Hcf {
     int dataAfterDelba = 0;
     int aggregatesAccepted = 0;
     int requestStart = -1;
+    int requestToken = -1;
+    int responseToken = -1;
     int firstData = -1;
     simtime_t requestAccepted = SIMTIME_MAX;
     simtime_t requestAck = SIMTIME_MAX;
     simtime_t observedDeadline = SIMTIME_MAX;
+    simtime_t firstDelbaQueued = SIMTIME_MAX;
     simtime_t responseQueued = SIMTIME_MAX;
     simtime_t responseAccepted = SIMTIME_MAX;
     simtime_t responseReceived = SIMTIME_MAX;
     bool holdResponse = false;
+    bool preserveQueuedResponse = false;
     bool holdRequest = false;
     bool dropProtectedCts = false;
     int droppedCts = 0;
@@ -56,11 +62,19 @@ class DeferralHcf : public Hcf {
         const auto& procedures = originatorBlockAckAgreementHandler->getProcedures();
         return procedures.count({MacAddress("02:00:00:00:00:02"), tid}) != 0;
     }
+    const IOriginatorBlockAckAgreementHandler::Procedure& pendingRequest(Tid tid) const {
+        const auto& procedure = originatorBlockAckAgreementHandler->getProcedures().at({MacAddress("02:00:00:00:00:02"), tid});
+        ASSERT(procedure.state == IOriginatorBlockAckAgreementHandler::ProcedureState::REQUEST_PENDING);
+        return procedure;
+    }
     bool contending(AccessCategory ac) const {
         return check_and_cast<IContention *>(edca->getEdcaf(ac)->getSubmodule("contention"))->isContentionInProgress();
     }
     void processMgmtFrame(Packet *frame, const Ptr<const Ieee80211MgmtHeader>& header) override {
-        if (dynamicPtrCast<const Ieee80211AddbaResponse>(header) && responseQueued == SIMTIME_MAX) {
+        if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header); delba && delba->getInitiator() && delba->getTid() == 6)
+            firstDelbaQueued = std::min(firstDelbaQueued, simTime());
+        if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header); response && responseQueued == SIMTIME_MAX) {
+            responseToken = response->getDialogToken();
             responseQueued = simTime();
             if (holdResponse)
                 rx->setContentionBlocked(true);
@@ -108,8 +122,9 @@ class DeferralHcf : public Hcf {
             requests++;
             if (requestStart < 0) {
                 requestStart = request->getStartingSequenceNumber().get();
+                requestToken = request->getDialogToken();
                 requestAccepted = simTime();
-                ASSERT(observedDeadline == SIMTIME_MAX);
+                ASSERT(pendingRequest(request->getTid()).responseDeadline == SIMTIME_MAX);
             }
         }
         if (dynamicPtrCast<const Ieee80211Delba>(header))
@@ -133,6 +148,12 @@ class DeferralHcf : public Hcf {
         }
         return true;
     }
+    void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        Enter_Method("transmissionComplete");
+        Hcf::transmissionComplete(packet, header);
+        if (auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(header))
+            ASSERT(pendingRequest(request->getTid()).responseDeadline == SIMTIME_MAX);
+    }
     void originatorProcessReceivedControlFrame(Packet *frame, const Ptr<const Ieee80211MacHeader>& header,
             Packet *last, const Ptr<const Ieee80211MacHeader>& lastHeader, AccessCategory ac) override {
         bool request = dynamicPtrCast<const Ieee80211AddbaRequest>(lastHeader) != nullptr;
@@ -145,7 +166,11 @@ class DeferralHcf : public Hcf {
         }
     }
     void recipientProcessReceivedManagementFrame(const Ptr<const Ieee80211MgmtHeader>& header) override {
-        if (dynamicPtrCast<const Ieee80211AddbaResponse>(header) && responseReceived == SIMTIME_MAX)
+        if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header);
+            preserveQueuedResponse && delba && delba->getInitiator() && delba->getTid() == 6)
+            return;
+        if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header);
+            response && response->getDialogToken() == requestToken && responseReceived == SIMTIME_MAX)
             responseReceived = simTime();
         Hcf::recipientProcessReceivedManagementFrame(header);
     }
@@ -156,9 +181,18 @@ class DeferralTest : public cSimpleModule, public cListener {
     int collisions = 0;
     int videoRetryDrops = 0;
     int lifetimeDrops = 0;
+    int originatorAgreementsAdded = 0;
   protected:
     void receiveSignal(cComponent *, simsignal_t, unsigned long value, cObject *) override { collisions += value; }
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override {
+        if (signal == Hcf::blockAckAgreementAddedSignal) {
+            auto agreement = dynamic_cast<OriginatorBlockAckAgreement *>(object);
+            auto sender = check_and_cast<DeferralHcf *>(source);
+            if (agreement && agreement->getReceiverAddr() == MacAddress("02:00:00:00:00:02") &&
+                agreement->getTid() == 6 && agreement->getDialogToken() == sender->requestToken)
+                originatorAgreementsAdded++;
+            return;
+        }
         auto drop = check_and_cast<PacketDropDetails *>(details);
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(check_and_cast<Packet *>(object)->peekAtFront<Ieee80211MacHeader>());
         if (drop->getReason() == RETRY_LIMIT_REACHED && header && header->getTid() == 5)
@@ -189,6 +223,7 @@ class DeferralTest : public cSimpleModule, public cListener {
         int scenario = par("scenario");
         sender->subscribe(Hcf::edcaCollisionDetectedSignal, this);
         sender->subscribe(packetDroppedSignal, this);
+        sender->subscribe(Hcf::blockAckAgreementAddedSignal, this);
         senderRx->setContentionBlocked(true);
         if (scenario >= 10) {
             auto edca = check_and_cast<Edca *>(sender->getSubmodule("edca"));
@@ -228,6 +263,7 @@ class DeferralTest : public cSimpleModule, public cListener {
         }
         else {
             receiver->holdResponse = scenario != 2 && scenario < 8;
+            receiver->preserveQueuedResponse = scenario == 0;
             receiver->dropProtectedCts = scenario >= 8;
             sender->holdRequest = scenario >= 5 && scenario != 8;
             accept(sender, 6);
@@ -239,7 +275,7 @@ class DeferralTest : public cSimpleModule, public cListener {
             wait(SimTime(5, SIMTIME_MS));
             if (scenario >= 5 && scenario != 8) {
                 ASSERT(sender->requests == 0 && sender->requestAck == SIMTIME_MAX);
-                ASSERT(sender->deferred(6));
+                ASSERT(sender->pendingRequest(6).responseDeadline == SIMTIME_MAX);
                 // In the CTS-loss case, release close enough to the lifetime
                 // deadline for expiry to intersect the ordinary RTS wait.
                 auto release = SimTime(scenario == 9 ? 511450 : scenario == 5 ? 100000 : 450000, SIMTIME_US);
@@ -279,6 +315,7 @@ class DeferralTest : public cSimpleModule, public cListener {
                     ASSERT(sender->observedDeadline < SimTime(512, SIMTIME_MS));
                     wait(sender->observedDeadline + SimTime(5, SIMTIME_MS) - simTime());
                     ASSERT(sender->delbas == 1 && sender->dataAfterRequest == 1);
+                    ASSERT(sender->firstDelbaQueued == sender->observedDeadline);
                     ASSERT(lifetimeDrops == 0);
                 }
                 else {
@@ -290,12 +327,16 @@ class DeferralTest : public cSimpleModule, public cListener {
                     wait(SimTime(513, SIMTIME_MS) - simTime());
                     // Preview leaves both unsent frames under their original lifetime deadlines.
                     ASSERT(lifetimeDrops == 2 && lifetime->findFrame(deferredId) == nullptr);
-                    if (scenario == 6)
+                    if (scenario == 6) {
                         ASSERT(sender->delbas == 1 && sender->dataAfterRequest == 0);
+                        ASSERT(sender->firstDelbaQueued == SimTime(512, SIMTIME_MS));
+                    }
                     else {
-                        ASSERT(sender->delbas == 0 && sender->deferred(6));
+                        ASSERT(sender->delbas == 0);
+                        ASSERT(sender->pendingRequest(6).responseDeadline == sender->observedDeadline);
                         wait(sender->observedDeadline + SimTime(5, SIMTIME_MS) - simTime());
                         ASSERT(sender->delbas == 1 && sender->dataAfterRequest == 1);
+                        ASSERT(sender->firstDelbaQueued == sender->observedDeadline);
                     }
                 }
                 std::cout << "Request release=" << SimTime(scenario == 5 ? 100 : 450, SIMTIME_MS) << ", request ACK=" << sender->requestAck
@@ -320,21 +361,30 @@ class DeferralTest : public cSimpleModule, public cListener {
                 }
                 else {
                     wait(sender->requestAck + SimTime(150, SIMTIME_MS) - simTime());
+                    ASSERT(receiver->responseQueued != SIMTIME_MAX);
+                    ASSERT(receiver->responseToken == sender->requestToken);
+                    ASSERT(receiver->responseAccepted == SIMTIME_MAX && sender->responseReceived == SIMTIME_MAX);
+                    if (scenario == 0) {
+                        ASSERT(sender->firstDelbaQueued == sender->observedDeadline);
+                        ASSERT(sender->delbas >= 1 && !sender->hasAgreement(6));
+                        receiver->preserveQueuedResponse = false;
+                    }
+                    auto releaseTime = simTime();
                     receiverRx->setContentionBlocked(false);
                     wait(SimTime(10, SIMTIME_MS));
-                    if (scenario == 1) {
-                        ASSERT(receiver->responseAccepted != SIMTIME_MAX);
-                        ASSERT(receiver->responseAccepted >= sender->requestAck + SimTime(150, SIMTIME_MS));
-                    }
+                    ASSERT(receiver->responseAccepted >= releaseTime && receiver->responseAccepted < simTime());
+                    ASSERT(sender->responseReceived > receiver->responseAccepted && sender->responseReceived < simTime());
                     std::cout << "Request ACK=" << sender->requestAck << ", response deadline=" << sender->observedDeadline
                         << ", response queued=" << receiver->responseQueued << ", response Tx accepted=" << receiver->responseAccepted << ".\n";
                     if (scenario == 0) {
                         ASSERT(sender->delbas >= 1);
                         ASSERT(!sender->hasAgreement(6));
+                        ASSERT(originatorAgreementsAdded == 0);
                     }
                     else {
                         // The accepted response releases the final DATA before completion causes DELBA.
                         ASSERT(simTime() < sender->observedDeadline);
+                        ASSERT(originatorAgreementsAdded == 1);
                         ASSERT(sender->delbas == 1);
                         ASSERT(!sender->hasAgreement(6));
                         std::cout << "Completed deferred DATA: " << sender->dataAfterRequest << ".\n";
@@ -346,6 +396,7 @@ class DeferralTest : public cSimpleModule, public cListener {
         }
         sender->unsubscribe(Hcf::edcaCollisionDetectedSignal, this);
         sender->unsubscribe(packetDroppedSignal, this);
+        sender->unsubscribe(Hcf::blockAckAgreementAddedSignal, this);
         std::cout << "Block Ack deferral scenario " << scenario << " passed.\n";
         endSimulation();
     }
