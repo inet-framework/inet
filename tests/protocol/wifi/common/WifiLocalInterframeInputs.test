@@ -81,6 +81,7 @@ Define_Module(LocalInputRadio);
 class LocalInputRx : public Rx {
   public:
     int accepted = 0;
+    int lastAcceptedSequence = -1;
     bool related = false;
     simtime_t firstEnd;
     simtime_t lastStart;
@@ -104,6 +105,9 @@ class LocalInputRx : public Rx {
         bool ok = Rx::lowerFrameReceived(packet);
         if (ok) {
             accepted++;
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+            if (data)
+                lastAcceptedSequence = data->getSequenceNumber().get();
             related = packet->getTag<Ieee80211InterframeInd>()->getRelated();
             relations.push_back(related);
             eligible.push_back(precedingFrame.has_value());
@@ -126,6 +130,7 @@ class LocalInputDriver : public cSimpleModule, public cListener, public ITx::ICa
     int scenario = -1;
     simtime_t gap;
     bool completed = false;
+    bool interruptedFirstReception = false;
     int ackCompletions = 0;
     simtime_t ackEnd;
     void transmissionComplete(Packet *, const Ptr<const Ieee80211MacHeader>&) override {
@@ -312,8 +317,10 @@ class LocalInputDriver : public cSimpleModule, public cListener, public ITx::ICa
         else if (name == "permissionOff")
             check_and_cast<Ieee80211Mib *>(getSimulation()->getModuleByPath("receiver.wlan[0].mib"))->mode = Ieee80211Mib::INFRASTRUCTURE;
         else if (name == "abortReception") {
+            ASSERT(scenario == 17 && sent == 1 && !interruptedFirstReception);
             receiverRadio->setRadioMode(IRadio::RADIO_MODE_SLEEP);
             receiverRadio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
+            interruptedFirstReception = true;
         }
         else if (name == "second")
         {
@@ -362,6 +369,8 @@ class LocalInputDriver : public cSimpleModule, public cListener, public ITx::ICa
             else if (scenario == 15 || scenario == 17) {
                 ASSERT(rx->accepted == 1);
                 ASSERT(!rx->related);
+                if (scenario == 17)
+                    ASSERT(interruptedFirstReception && rx->lastAcceptedSequence == 101);
             }
             else {
                 ASSERT(rx->accepted == 2);
