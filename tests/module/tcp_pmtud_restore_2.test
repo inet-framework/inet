@@ -1,10 +1,13 @@
 %description:
 Tests that the path MTU discovery restores the MSS of the handshake after
-pmtudTimeout, also after an ICMP error in SYN_SENT. The scenario is that of
-tcp_icmp_frag_syn_2: the error for an MTU of 800 lowers the MSS of the client
-from 1460 to 760 before the handshake. With pmtudTimeout = 2s, the first
-send at t=4 restores the MSS from before the error before it sizes its burst,
-so the data goes in segments of 1460 bytes from the first segment (BD-89).
+pmtudTimeout, and not before it, also after an ICMP error in SYN_SENT. The
+scenario is that of tcp_icmp_frag_syn_2: the error for an MTU of 800 lowers the
+MSS of the client from 1460 to 760 before the handshake, so the write at t=4
+goes in segments of 760 bytes. pmtudTimeout keeps its default of 10 minutes.
+The write at t=599, shortly before the timeout, still goes in segments of 760
+bytes. The first send after the timeout, at t=601, restores the MSS from before
+the error before it sizes its burst, so the data goes in segments of 1460 bytes
+from the first segment (BD-89).
 
 %inifile: omnetpp.ini
 [General]
@@ -17,11 +20,10 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-sim-time-limit = 10s
-*.cli_app.sendScript="4.0 3000"
+sim-time-limit = 610s
+*.cli_app.sendScript="4.0 1000; 599.0 1000; 601.0 3000"
 *.*_tcp.mss = 1460
 *.cli_tcp.pmtudEnabled = true
-*.cli_tcp.pmtudTimeout = 2s
 *.tcptester.script="a1 icmp 3 4 mtu 800"
 
 include ../../lib/defaults.ini
@@ -39,13 +41,40 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Before the timeout: A002 announces the MSS of 760 (as in tcp_icmp_frag_syn_2), and the write of 1000 bytes at t=4
+%# goes in a segment of 760 bytes, the MSS of the reported MTU (rfc1191.txt:698-700; Linux tcp_v4_mtu_reduced(),
+%# tcp_ipv4.c:390-393, and tcp_sync_mss() at the SYN-ACK, tcp_input.c:6930), as the congestion window is one segment
+%# (rfc5681.txt:241-242). The server acknowledges this single full-sized segment after its delayed-ACK time of 200 ms
+%# (delayedAckTimeout of Tcp.ned; MUST-40 and SHLD-19, rfc9293.txt:2327-2331), and the last 240 bytes go with PSH.
 %contains: postrun-command(1).out
-[4.001 A004] A.1000 > B.2000: A 1:1461(1460) ack 750501 win 16384 
-[4.203 B002] A.1000 < B.2000: A 750501:750501(0) ack 1461 win 16384 
-[4.205 A005] A.1000 > B.2000: A 1461:2921(1460) ack 750501 win 16384 
+[4.001 A004] A.1000 > B.2000: A 1:761(760) ack 750501 win 16384 
+[4.203 B002] A.1000 < B.2000: A 750501:750501(0) ack 761 win 16384 
+[4.205 A005] A.1000 > B.2000: A P 761:1001(240) ack 750501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-PMTUD: probe timeout elapsed, restoring snd_mss from 760 to original 1460
+%# Shortly before the timeout: the error came at t=0.001 (A001), and pmtudTimeout is 600 s by default (Tcp.ned), the
+%# 10 minutes that RFC 1191 recommends for the age of a reduced PMTU (rfc1191.txt:216-217, 637-640). So the reduced MSS
+%# is 599 s old at the write of 1000 bytes at t=599, and it still holds: the write goes in a segment of 760 bytes, as
+%# at t=4; a restored MSS of 1460 would send the 1000 bytes in one segment. Even after the idle time, the congestion
+%# window allows one segment (the restart window min(IW, cwnd), rfc5681.txt:575, 585-587). The last 240 bytes wait for
+%# the ACK of A006 (Nagle, rfc9293.txt:1860-1863), which comes after the delayed-ACK time, as at t=4 (delayedAckTimeout
+%# of Tcp.ned; MUST-40 and SHLD-19, rfc9293.txt:2327-2331). A006 is the next segment of the client after A005, so
+%# nothing went between the writes.
+%contains: postrun-command(1).out
+[4.407 B003] A.1000 < B.2000: A 750501:750501(0) ack 1001 win 16384
+[599.001 A006] A.1000 > B.2000: A 1001:1761(760) ack 750501 win 16384
+[599.203 B004] A.1000 < B.2000: A 750501:750501(0) ack 1761 win 16384
+[599.205 A007] A.1000 > B.2000: A P 1761:2001(240) ack 750501 win 16384
+%#--------------------------------------------------------------------------------------------------------------
+%# After the timeout: an increase must not come earlier than 5 minutes after the error (rfc1191.txt:211-215), and
+%# pmtudTimeout is 600 s. The write of 3000 bytes at t=601 comes 601 s after the error, so its first segment carries
+%# the MSS of the handshake, 1460 bytes, and so does the second. A008 is the next segment of the client after A007,
+%# so nothing went between the writes. Its time is free: the connection was idle, so the sender restarts with a
+%# congestion window of no more than the restart window (rfc5681.txt:575, 585-587); a window below one segment of 1460
+%# bytes holds the data until the override timeout of the sender SWS avoidance, at most 1 s (rfc9293.txt:2256-2259).
+%# The ACKs come after the delayed-ACK time, and the last 80 bytes wait for the ACK of A009 (Nagle,
+%# rfc9293.txt:1860-1863).
+%contains-regex: postrun-command(1).out
+^\[60[12]\.\d{3} A008\] A\.1000 > B\.2000: A 2001:3461\(1460\) ack 750501 win 16384\n\[\d+\.\d{3} B006\] A\.1000 < B\.2000: A 750501:750501\(0\) ack 3461 win 16384\n\[\d+\.\d{3} A009\] A\.1000 > B\.2000: A 3461:4921\(1460\) ack 750501 win 16384\n\[\d+\.\d{3} B007\] A\.1000 < B\.2000: A 750501:750501\(0\) ack 4921 win 16384\n\[\d+\.\d{3} A010\] A\.1000 > B\.2000: A P 4921:5001\(80\) ack 750501 win 16384$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

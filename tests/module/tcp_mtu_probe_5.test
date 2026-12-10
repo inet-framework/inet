@@ -3,14 +3,14 @@ Tests a route MTU that an ICMP error reports during the path MTU search
 (mtuProbing = 2, pmtudEnabled). The scenario is that of tcp_mtu_probe_1, but the
 path answers the first probe (B021, MTU 1026) with an ICMP fragmentation-needed
 error for an MTU of 1000, and it drops each larger packet. The reported MTU
-bounds the search at 1000, as Linux tcp_sync_mss(). The fast retransmit of the
-probe range then shows the loss, and the search continues from 552 to 1000. The
-next probe (736 bytes, MTU 776) stays below the reported MTU, and its ACK raises
-the MSS to 736. The server sends 60000 bytes: a probe needs a cwnd of 11
-segments (Linux tcp_mtu_probe(), tcp_output.c:2700-2705), and after the fast
-recovery NewReno sets cwnd from the bytes in flight (RFC 6582 section 3.2 step
-3), so cwnd grows again from a few segments, and 40000 bytes end before it
-reaches 11.
+bounds the search at 1000, as Linux tcp_sync_mss(), and no later segment is
+larger than 960 bytes. The fast retransmit of the probe range then shows the
+loss, and the search continues from 552 to 1000. The next probe (736 bytes,
+MTU 776) stays below the reported MTU, and its ACK raises the MSS to 736. The
+server sends 60000 bytes: a probe needs a cwnd of 11 segments (Linux
+tcp_mtu_probe(), tcp_output.c:2700-2705), and after the fast recovery NewReno
+sets cwnd from the bytes in flight (RFC 6582 section 3.2 step 3), so cwnd grows
+again from a few segments, and 40000 bytes end before it reaches 11.
 
 %inifile: omnetpp.ini
 [General]
@@ -27,7 +27,10 @@ sim-time-limit = 5s
 *.srv_app.sendScript="1.0 60000"
 *.srv_tcp.mss = 600
 *.cli_tcp.mss = 1460
-*.*_tcp.delayedAcksEnabled = false
+# Not the subject: the client ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592)
+*.cli_tcp.delayedAckFrameCount = 1
 *.srv_tcp.mtuProbing = 2
 *.srv_tcp.baseMss = 512
 *.srv_tcp.pathMtu = 1500
@@ -48,21 +51,55 @@ while($sor = <FILE>)
     }
 }
 %#--------------------------------------------------------------------------------------------------------------
+%file: sizes.pl
+# The data segments of one side (the argument, A or B) in the order of the tester dump: one line for each run of
+# equal segments, "<length> x<count>". "again" marks a segment that starts below the highest sequence number that
+# the side sent before it (a retransmission), "dropped" a segment that the tester drops (its pathMtu), and "icmp" a
+# segment that the tester answers with an ICMP error.
+my $side = $ARGV[0];
+open FILE, '<test.out';
+my ($key, $count, $high) = ('', 0, -1);
+while ($sor = <FILE>)
+{
+    next unless $sor =~ /^\[testing\]: \[[0-9.]+ $side\d+\] A\.\d+ [<>] B\.\d+: [.A-Z ]+?(\d+):(\d+)\((\d+)\)/;
+    my ($seq, $end, $len) = ($1, $2, $3);
+    next if $len == 0;
+    my $k = $len;
+    $k .= " again" if $high >= 0 && $seq < $high;
+    $k .= " dropped" if $sor =~ /# dropping/;
+    $k .= " icmp" if $sor =~ /# answering with an ICMP error/;
+    $high = $end if $end > $high;
+    if ($k eq $key) { $count++; } else { print "$key x$count\n" if $count; ($key, $count) = ($k, 1); }
+}
+print "$key x$count\n" if $count;
+%#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./sizes.pl B
+%#--------------------------------------------------------------------------------------------------------------
+%# The probe of 986 bytes as in tcp_mtu_probe_1; the tester answers it with the ICMP error for an MTU of 1000.
 %contains: postrun-command(1).out
 [1.017 B020] A.1000 < B.2000: A 11301:11901(600) ack 1 win 16384 
 [1.017 B021] A.1000 < B.2000: A 11901:12887(986) ack 1 win 16384 # answering with an ICMP error
 [1.017 B022] A.1000 < B.2000: A 12887:13487(600) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the route MTU 1000 limits the path MTU search, which runs from 552 to 1000
+%# The data segments of the server, in runs of equal length (sizes.pl). The error lowers the route MTU to 1000, and
+%# tcp_sync_mss() lowers search_high to it (tcp_output.c:2084-2085; "search_high and eff_pmtu MAY be set from the MTU
+%# value indicated in the message", rfc4821.txt:1071-1073). The server sends the probe range again (in pieces of at
+%# most 960 bytes, see the next check) and then new data. The retransmission ends the probe as inconclusive
+%# (tcp_output.c:3557-3559), so search_low stays 552, and the next probe carries tcp_mtu_to_mss((552 + 1000) / 2) =
+%# 736 bytes (tcp_output.c:2712-2713) among the segments of 600. Its ACK raises the MSS to 736 (tcp_input.c:3100-3102;
+%# tcp_sync_mss() gives min(960, 736), tcp_output.c:2087-2094; rfc4821.txt:1032-1034), so the segments after it carry
+%# 736 bytes, until the write ends with a short segment. The congestion window sets the length of each run, so these
+%# are free.
+%contains-regex: postrun-command(2).out
+\A600 x\d+\n986 icmp x1\n600 x\d+\n(?:[^\n]*\n)*?\d+ again x1\n(?:[^\n]*\n)*?600 x\d+\n736 x1\n600 x\d+\n736 x\d+\n(?:\d+ x1\n)?\Z
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 1026 is lost, the search runs from 552 to 1000
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 776 is acknowledged, snd_mss is 736
+%# No segment after the error is larger than the reported MTU less 40 bytes of headers, 960: "it should not send
+%# datagrams that would be larger than this" (rfc1191.txt:698-700), also not the retransmission (rfc1191.txt:725-726),
+%# and a probe is at most search_high (rfc4821.txt:808-810).
+%not-contains-regex: postrun-command(2).out
+icmp x1\n.*^(?:96[1-9]|9[7-9]\d|[1-9]\d{3,})[ ]
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

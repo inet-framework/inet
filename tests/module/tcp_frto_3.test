@@ -61,7 +61,7 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/tcp-scenario.ini
 
 %# the first new ACK acknowledges only the retransmission. The receiver holds no other data, so it delays the ACK by
-%# delayedAckTimeout, 200 ms (Tcp.ned:511; RFC 5681 section 4.2: at most 500 ms, rfc5681.txt:594-596)...
+%# delayedAckTimeout, 200 ms (Tcp.ned:515; RFC 5681 section 4.2: at most 500 ms, rfc5681.txt:594-596)...
 %contains: stdout
 [4.203 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
 

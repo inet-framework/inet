@@ -1,7 +1,7 @@
 %description:
 With SACK and outside a fast recovery, the count of the bytes in flight is
 snd_nxt - snd_una, by the default rule "rfc" of bytesInFlightRule
-(Tcp.ned:536): RFC 5681 says that a TCP "MUST NOT send data with a sequence
+(Tcp.ned:540): RFC 5681 says that a TCP "MUST NOT send data with a sequence
 number higher than the sum of the highest acknowledged sequence number and
 the minimum of cwnd and rwnd" (rfc5681.txt:152-154). So SACKed bytes give no
 room to send. The tester delays segment a14 and drops a15. The duplicate ACKs

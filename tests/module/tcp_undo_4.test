@@ -69,7 +69,7 @@ Undoing spurious cwnd reduction (D-SACK): cwnd=2000
 %# retransmission of the timeout; B sends the SYN-ACK, the ACK of 1:501 and one ACK for each two segments (RFC 5681
 %# section 4.2, rfc5681.txt:593-594). The probe goes 2*SRTT + 2 ms after the four segments (RFC 8985 TLP_calc_PTO(),
 %# rfc8985.txt:971-973; the 2 ms of Linux tcp_output.c:3125-3130), with the SRTT of 204 ms of the first RTT sample
-%# (RFC 6298 (2.2); the ACK of 1:501 waits 200 ms, Tcp.ned:511). The timer then runs again from the probe
+%# (RFC 6298 (2.2); the ACK of 1:501 waits 200 ms, Tcp.ned:515). The timer then runs again from the probe
 %# (rfc8985.txt:1064-1065; Linux tcp_output.c:3224-3227), with the RTO of 1 s (RFC 6298 (2.4)).
 %contains: stdout
 [11.504] tcpdump finished, A:9 B:4 segments

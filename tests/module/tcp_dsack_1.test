@@ -26,7 +26,7 @@ cmdenv-express-mode=false
 *.*_tcp.sackSupport = true
 *.*_tcp.delayedAcksEnabled = false
 # The retransmissions of this test are the RTOs of RFC 6298 section 5 (rfc6298.txt:258-266), and no RTT sample comes
-# before them: Tcp takes its first sample from data (seedRttFromHandshake, Tcp.ned:560). Without an RTT sample, RFC 8985
+# before them: Tcp takes its first sample from data (seedRttFromHandshake, Tcp.ned:564). Without an RTT sample, RFC 8985
 # section 7.3 forbids a loss probe (rfc8985.txt:995-1003), but Tcp sends one (the finding of tcp_tlp_3, step S3 of
 # plan/pending/tcp-test-repairs.md). So the test turns the probe off and keeps its subject, the receiver.
 *.*_tcp.tlpEnabled = false

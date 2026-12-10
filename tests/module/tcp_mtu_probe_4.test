@@ -4,9 +4,10 @@ scenario of the Linux script mtu_probe/basic-v4. At the start, the route MTU is
 that of the MSS of 600 (640). At t=0.9 s, the server application raises it to
 1500, as the script does with ip route change. No probe goes above the route
 MTU, so the search needs the larger MTU. Then the server sends the probe of 986
-bytes (MTU 1026), as in tcp_mtu_probe_1, and its ACK raises the MSS to 986. The
-larger route MTU does not raise the MSS by itself: the segments before the ACK
-of the probe stay at 600.
+bytes (MTU 1026), as in tcp_mtu_probe_1, and its ACK raises the MSS to 986:
+the next probe has 1223 bytes, and the other segments 986. The larger route MTU
+does not raise the MSS by itself: the segments before the ACK of the probe stay
+at 600.
 
 %inifile: omnetpp.ini
 [General]
@@ -24,7 +25,10 @@ sim-time-limit = 5s
 *.srv_app.pathMtuScript="0.9 1500"
 *.srv_tcp.mss = 600
 *.cli_tcp.mss = 1460
-*.*_tcp.delayedAcksEnabled = false
+# Not the subject: the client ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592)
+*.cli_tcp.delayedAckFrameCount = 1
 *.srv_tcp.mtuProbing = 2
 *.srv_tcp.baseMss = 512
 
@@ -41,21 +45,47 @@ while($sor = <FILE>)
     }
 }
 %#--------------------------------------------------------------------------------------------------------------
+%file: sizes.pl
+# The data segments of one side (the argument, A or B) in the order of the tester dump: one line for each run of
+# equal segments, "<length> x<count>". "again" marks a segment that starts below the highest sequence number that
+# the side sent before it (a retransmission), "dropped" a segment that the tester drops (its pathMtu), and "icmp" a
+# segment that the tester answers with an ICMP error.
+my $side = $ARGV[0];
+open FILE, '<test.out';
+my ($key, $count, $high) = ('', 0, -1);
+while ($sor = <FILE>)
+{
+    next unless $sor =~ /^\[testing\]: \[[0-9.]+ $side\d+\] A\.\d+ [<>] B\.\d+: [.A-Z ]+?(\d+):(\d+)\((\d+)\)/;
+    my ($seq, $end, $len) = ($1, $2, $3);
+    next if $len == 0;
+    my $k = $len;
+    $k .= " again" if $high >= 0 && $seq < $high;
+    $k .= " dropped" if $sor =~ /# dropping/;
+    $k .= " icmp" if $sor =~ /# answering with an ICMP error/;
+    $high = $end if $end > $high;
+    if ($k eq $key) { $count++; } else { print "$key x$count\n" if $count; ($key, $count) = ($k, 1); }
+}
+print "$key x$count\n" if $count;
+%#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./sizes.pl B
+%#--------------------------------------------------------------------------------------------------------------
+%# The probe of 986 bytes, tcp_mtu_to_mss((552 + 1500) / 2) (tcp_output.c:2712-2713), as in tcp_mtu_probe_1. Its MTU
+%# of 1026 is above the route MTU of the start (640), so it shows that the route MTU of 1500 holds. The segments around
+%# it keep the MSS of 600, as in the Linux script (basic-v4.pkt:33-44 of inet-gpl).
 %contains: postrun-command(1).out
 [1.017 B020] A.1000 < B.2000: A 11301:11901(600) ack 1 win 16384 
 [1.017 B021] A.1000 < B.2000: A 11901:12887(986) ack 1 win 16384 
 [1.017 B022] A.1000 < B.2000: A 12887:13487(600) ack 1 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-The route MTU is 1500, SMSS is 600
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: sent an MTU probe of 986 bytes (MTU 1026)
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 1026 is acknowledged, snd_mss is 986
+%# The data segments of the server, in runs of equal length (sizes.pl), as in tcp_mtu_probe_1: the segments keep 600
+%# bytes until the ACK of the probe; it raises the MSS to 986 (tcp_input.c:3100-3102; tcp_output.c:2087-2094;
+%# rfc4821.txt:1032-1034), and the next probe carries tcp_mtu_to_mss((1026 + 1500) / 2) = 1223 bytes. The write ends
+%# with a short segment. The congestion window sets the length of each run and the place of the second probe among the
+%# segments of 986 bytes, so these are free.
+%contains-regex: postrun-command(2).out
+\A600 x\d+\n986 x1\n600 x\d+\n(?:986 x\d+\n)?1223 x1\n986 x\d+\n(?:\d+ x1\n)?\Z
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -47,7 +47,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# The initial window of RFC 3390 is four segments of 1024 bytes (rfc3390.txt:66), and the window of the server is
 %# 2048 bytes, so A003 and A004 go at 1.0 s and 2048 bytes wait. The receiver acknowledges each second full-sized
-%# segment at once (rfc5681.txt:591-596; delayedAckFrameCount, Tcp.ned:512), and the application reads the data, so
+%# segment at once (rfc5681.txt:591-596; delayedAckFrameCount, Tcp.ned:516), and the application reads the data, so
 %# the window opens again. A006 carries the last buffered data, with PSH (rfc9293.txt:2486-2490).
 %contains: postrun-command(1).out
 [1.001 A003] A.1000 > B.2000: A 1:1025(1024) ack 501 win 16384

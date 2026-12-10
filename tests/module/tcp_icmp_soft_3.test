@@ -38,7 +38,7 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %# Time Exceeded is a soft error (rfc9293.txt:2844-2846), and with softIcmpErrorsAbortSetup it aborts a connection in
-%# SYN_SENT (Tcp.ned:603), as Linux ends the socket with the error (tcp_ipv4.c:603-605, 610-622). The application
+%# SYN_SENT (Tcp.ned:607), as Linux ends the socket with the error (tcp_ipv4.c:603-605, 610-622). The application
 %# learns of the failed open by TCP_I_CONNECTION_REFUSED (TcpCommand.msg:48) before anything else happens, and the
 %# client sends nothing more: without the abort, it would send its SYN again after the initial RTO of 3 s, at 3.001,
 %# as tcp_icmp_soft_2 shows.

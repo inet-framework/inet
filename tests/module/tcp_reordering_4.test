@@ -2,7 +2,7 @@
 Tests that the learned reordering degree delays the start of a recovery with
 lossDetectionMode = "dupthresh" and adaptiveReorderingEnabled = true, which
 grows the reordering degree, the dynamic DupThresh, when SACK reveals
-reordering (Tcp.ned:366-369, 549). The degree comes from a real out-of-order
+reordering (Tcp.ned:366-369, 553). The degree comes from a real out-of-order
 SACK, as Linux computes it (tcp_sacktag_one(), tcp_input.c:1648-1655, and
 tcp_check_sack_reordering(), tcp_input.c:1275-1299). The writes at t=1 and
 t=1.5 grow cwnd from the initial window of four segments to ten. In the burst
@@ -69,7 +69,7 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/tcp-scenario.ini
 
 %# t=1 and t=1.5: slow start grows cwnd only while it is below twice the peak of segments in flight
-%# (cwndLimitedSlowStart, Tcp.ned:534; Linux tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594). Four segments at t=1
+%# (cwndLimitedSlowStart, Tcp.ned:538; Linux tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594). Four segments at t=1
 %# give four ACKs, and cwnd grows from 4 to 8 segments; five segments at t=1.5 grow it to 10. So the ten segments of
 %# t=2 leave together, as the window of 5000 bytes allows, and cwnd equals the flight.
 %contains: stdout

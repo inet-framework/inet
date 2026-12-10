@@ -35,13 +35,13 @@ include ../../lib/defaults.ini
 %#--------------------------------------------------------------------------------------------------------------
 %# The tester deletes A's retransmitted SYNs, so no SYN of A reaches B at the time of a timer of B. Each side
 %# retransmits after the initial RTO of 3 s and doubles the timeout (rfc6298.txt:261), and the open fails at the
-%# expiry after synRetries retransmissions (Tcp.ned:488): A at 21.000, B's forked connection at 21.002 with no third
+%# expiry after synRetries retransmissions (Tcp.ned:492): A at 21.000, B's forked connection at 21.002 with no third
 %# SYN-ACK. The forked connection is the child of a listener that still listens, so it closes, as Linux drops the
 %# request socket at its last timeout (inet_connection_sock.c:836, 1136-1137); the application has not accepted it, so
 %# it is not informed, as at an RST in SYN_RCVD (rfc9293.txt:3584-3587), and no srv_app indication follows. The SYN of
 %# the second open comes from the same address and port: a connection left over with this pair would take it, so the
 %# new fork, its SYN-ACK and the indications of a new connection (TcpCommand.msg:44-45) show that only the listener is
-%# left. The ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:480; rfc9293.txt:1038).
+%# left. The ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:484; rfc9293.txt:1038).
 %contains: test_1.out
 [testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 [testing]: [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting

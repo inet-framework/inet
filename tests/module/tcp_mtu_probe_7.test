@@ -1,9 +1,15 @@
 %description:
-Tests that pathMtu bounds the path MTU search (mtuProbing = 2). The
-scenario is that of tcp_mtu_probe_6 with a route MTU of 900 at the client: the
-search runs from 552 to 1500, but its midpoints stay at or below 900, so the
-probes of the MTUs 726, 813 and 856 raise the MSS to 816, toward the MSS of
-the route MTU (860).
+Tests that pathMtu bounds the path MTU search (mtuProbing = 2). The scenario
+is that of tcp_mtu_probe_6 with a route MTU of 900 at the client. The route MTU
+is the upper end of the search, as RFC 4821 section 7.2 asks: search_high is
+the largest packet that the flow can send, and the local interface MTU may
+limit it. So the search runs from 552 to 900: the probes of the MTUs 726, 813
+and 856 (686, 773 and 816 bytes) raise the MSS to 816, toward the MSS of the
+route MTU (860), and the second write, at t=2, goes in segments of 816 bytes.
+Linux 7.1.3 differs: tcp_sync_mss() lowers search_high to the route MTU at the
+SYN-ACK, but tcp_mtup_init() sets it back to 1500 when the connection is
+established, so the first probe of Linux aims at an MTU of 1026, above the
+route MTU.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,9 +23,12 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 5s
-*.cli_app.sendScript="1.0 40000"
+*.cli_app.sendScript="1.0 40000; 2.0 3000"
 *.*_tcp.mss = 1460
-*.*_tcp.delayedAcksEnabled = false
+# Not the subject: the server ACKs each full-sized segment at once, which every source allows (RFC 9293 SHLD-19 asks for
+# at least each second full-sized segment, rfc9293.txt:2328-2331); the delayed ACK stays on (SHLD-18, rfc9293.txt:2326;
+# rfc5681.txt:591-592)
+*.srv_tcp.delayedAckFrameCount = 1
 *.cli_tcp.mtuProbing = 2
 *.cli_tcp.baseMss = 512
 *.cli_tcp.pathMtu = 900
@@ -27,10 +36,65 @@ sim-time-limit = 5s
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-RFC 4821: the MTU probe of 726 is acknowledged, snd_mss is 686, the search runs from 726 to 1500
-%contains: stdout
-RFC 4821: the MTU probe of 856 is acknowledged, snd_mss is 816, the search runs from 856 to 1500
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: sizes.pl
+# The data segments of one side (the argument, A or B) in the order of the tester dump: one line for each run of
+# equal segments, "<length> x<count>". "again" marks a segment that starts below the highest sequence number that
+# the side sent before it (a retransmission), "dropped" a segment that the tester drops (its pathMtu), and "icmp" a
+# segment that the tester answers with an ICMP error.
+my $side = $ARGV[0];
+open FILE, '<test.out';
+my ($key, $count, $high) = ('', 0, -1);
+while ($sor = <FILE>)
+{
+    next unless $sor =~ /^\[testing\]: \[[0-9.]+ $side\d+\] A\.\d+ [<>] B\.\d+: [.A-Z ]+?(\d+):(\d+)\((\d+)\)/;
+    my ($seq, $end, $len) = ($1, $2, $3);
+    next if $len == 0;
+    my $k = $len;
+    $k .= " again" if $high >= 0 && $seq < $high;
+    $k .= " dropped" if $sor =~ /# dropping/;
+    $k .= " icmp" if $sor =~ /# answering with an ICMP error/;
+    $high = $end if $end > $high;
+    if ($k eq $key) { $count++; } else { print "$key x$count\n" if $count; ($key, $count) = ($k, 1); }
+}
+print "$key x$count\n" if $count;
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./sizes.pl A
+%#--------------------------------------------------------------------------------------------------------------
+%# The first data segment carries the base MSS of 512, as in tcp_mtu_probe_6 (tcp_output.c:2050, 2092-2093,
+%# 4122-4123; tcp_input.c:6930).
+%contains: postrun-command(1).out
+[1.001 A003] A.1000 > B.2000: A 1:513(512) ack 501 win 16384 
+%#--------------------------------------------------------------------------------------------------------------
+%# The data segments of the client, in runs of equal length (sizes.pl). The route MTU of 900 is the largest packet that
+%# the flow can send, so search_high is 900 (search_high "SHOULD be the largest possible packet that might be supported
+%# by the flow. This may be limited by the local interface MTU", rfc4821.txt:849-851; "likely to be the same as the
+%# initial Path MTU", rfc4821.txt:855-857). Linux 7.1.3 differs: tcp_sync_mss() lowers search_high to the route MTU at
+%# the SYN-ACK (tcp_output.c:2084-2085; tcp_input.c:6930), but tcp_finish_connect() then calls tcp_mtup_init()
+%# (tcp_input.c:6942, 6715, 6677), which sets search_high back to mss_clamp + 40 = 1500 (tcp_output.c:2048-2049), and
+%# tcp_current_mss() calls tcp_sync_mss() again only when the route MTU changes (tcp_output.c:2115-2116); so its first
+%# probe aims at (552 + 1500) / 2 = 1026. The probes carry tcp_mtu_to_mss() of the middle of the search, as in Linux
+%# (tcp_output.c:2712-2713): (552 + 900) / 2 = 726, 686 bytes; after its ACK (726 + 900) / 2 = 813, 773 bytes; after
+%# its ACK (813 + 900) / 2 = 856, 816 bytes. Each probe goes among the segments of the MSS before it, as no other
+%# probe goes while one is out (tcp_output.c:2700-2705), and each ACK of a probe raises the MSS to the probe
+%# (tcp_input.c:3100-3102; tcp_output.c:2087-2094; rfc4821.txt:1032-1034), up to 816 bytes; the MSS of the route MTU,
+%# 860, bounds it (tcp_output.c:2087). The first write ends with a short segment; the second write of 3000 bytes goes
+%# in three segments of 816 bytes and the rest, 552 bytes, too short for the next probe, (856 + 900) / 2 = 878, which
+%# needs 838 + 4 * 816 bytes (tcp_output.c:2714, 2730-2731). The congestion window sets the length of each run and the
+%# place of each probe among the segments of the MSS before it, so these are free.
+%contains-regex: postrun-command(2).out
+\A512 x\d+\n686 x1\n512 x\d+\n(?:686 x\d+\n)?773 x1\n686 x\d+\n(?:773 x\d+\n)?816 x1\n773 x\d+\n(?:\d+ x1\n)?816 x3\n552 x1\n\Z
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

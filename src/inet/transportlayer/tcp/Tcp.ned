@@ -413,6 +413,10 @@ import inet.transportlayer.contract.ITcp;
 //       `mtuProbing = 1` is the same as off.
 //     - A retransmission into the range of a probe ends it as lost, with the
 //       congestion response of the algorithm; section 7.6.2 asks for none.
+//     - After a lost probe, the next probe waits for no probe timeout: it goes
+//       as soon as the preconditions of Linux hold again. Sections 7.4 and
+//       7.6.2 forbid a probe before that timeout, at the simplest as many
+//       round trips as the congestion window has packets.
 //     - The search does not run again after a probe interval.
 //
 // <b>7. Connection setup acceleration</b>

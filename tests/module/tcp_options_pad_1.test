@@ -27,7 +27,7 @@ include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %# An option may begin on any octet boundary (rfc9293.txt:475), and with alignOptions = false no NOP goes before an
-%# option, and End of Option List bytes pad the option area (Tcp.ned:483). The option area is a multiple of 32 bits
+%# option, and End of Option List bytes pad the option area (Tcp.ned:487). The option area is a multiple of 32 bits
 %# (rfc9293.txt:469-471), so MSS (4 bytes) and SACK-Permitted (2 bytes) need two bytes of padding: an End of Option
 %# List option, the byte 0, where the options do not end with the header (rfc9293.txt:541-553), and zeros after it
 %# (rfc9293.txt:487-488). The dump prints each zero byte as EOL. The line ends after them: no NOP and no other option.

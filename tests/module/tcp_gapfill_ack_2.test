@@ -37,7 +37,7 @@ include ../../lib/defaults.ini
 %# 1:301 and ends where the out-of-order data ends, so B004 acknowledges it at once, at 4.003: "a TCP receiver SHOULD
 %# send an immediate ACK when the incoming segment fills in all or part of a gap in the sequence space"
 %# (rfc5681.txt:431-433); Linux sends the ACK at once when the segment empties its out-of-order queue
-%# (tcp_input.c:5643-5650). A delayed ACK would come at 4.203 (delayedAckTimeout 200 ms, Tcp.ned:511).
+%# (tcp_input.c:5643-5650). A delayed ACK would come at 4.203 (delayedAckTimeout 200 ms, Tcp.ned:515).
 %contains: stdout
 [1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1 win 16384
 [1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384

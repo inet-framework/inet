@@ -34,9 +34,9 @@ include ../../lib/defaults.ini
 %# (rfc5681.txt:431-433). This is a full ACK, so NewReno sets cwnd to min(ssthresh, max(FlightSize, SMSS) + SMSS) =
 %# 3072 (rfc6582.txt:259-266), and A023 fills it. From cwnd = ssthresh, the sender is in congestion avoidance
 %# (rfc5681.txt:286-289) and grows cwnd by SMSS*SMSS/cwnd for each ACK (equation (3), rfc5681.txt:348-353;
-%# Tcp.ned:535): 3413, 3720, 4001, 4263, 4508 and 4740 after B015 to B020 (whole bytes), so B018 lets 3 segments out,
+%# Tcp.ned:539): 3413, 3720, 4001, 4263, 4508 and 4740 after B015 to B020 (whole bytes), so B018 lets 3 segments out,
 %# B020 only the last one, A035, and each other ACK 2. B acknowledges every second segment (rfc5681.txt:593-595), and
-%# the last single segment A035 after the delayed-ACK timeout of 200 ms (B022, Tcp.ned:511).
+%# the last single segment A035 after the delayed-ACK timeout of 200 ms (B022, Tcp.ned:515).
 %contains: stdout
 [1.001 A003] A.1000 > B.2000: A 1:1025(1024) ack 501 win 16384
 [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384
