@@ -17,7 +17,6 @@ the network.
 In this showcase, we will demonstrate frame aggregation in INET's 802.11 model
 and examine its effect on performance when sending a large number of small packets.
 
-| Verified with INET version: ``4.6``
 | Source files location: `inet/showcases/wireless/aggregation <https://github.com/inet-framework/inet/tree/master/showcases/wireless/aggregation>`__
 
 About Aggregation
@@ -62,8 +61,8 @@ Here is an a-MSDU of three subframes displayed in qtenv's packet view:
    :width: 100%
    :align: center
 
-INET's 802.11 model currently only features MSDU aggregation. Aggregation is
-controlled by the aggregation policy in :ned:`Ieee80211Mac`. The aggregation
+This showcase uses MSDU aggregation. Aggregation is controlled by the
+aggregation policy in :ned:`Ieee80211Mac`. The aggregation
 policy is a submodule of the MAC's :ned:`Hcf` submodule. The aggregation policy
 submodule is located at ``mac.hcf.originatorMacDataService.msduAggregationPolicy``
 in the module hierarchy. By default,
@@ -79,19 +78,16 @@ When the MAC creates an a-MSDU, the resulting a-MSDU complies with all three of 
 parameters (if it didn't comply with any of them, then no a-MSDU would be created,
 and the frames would be sent without aggregation).
 
-To summarize, by default, the MAC aggregates frames when using HCF
-(``qosStation=true`` in the MAC). It aggregates any number of packets
-present in the queue at the time it decides to transmit, making sure
-the aggregated frame's length doesn't exceed 4065 bytes. By default,
-the MAC doesn't aggregate when using DCF.
+With HCF enabled (``qosStation=true`` in the MAC), the aggregation policy
+can combine queued packets for a peer that has advertised HT capability.
+The aggregated frame must fit the configured size limit.
 
 The Model
 ---------
 
-In the example simulation for this showcase, a host sends small UDP
-packets to another host via 802.11. We will run the simulation with and without
-aggregation (and also with and without the use of TXOP), and examine the number
-of received packets, the application-level throughput, and the end-to-end delay.
+The sender transmits small UDP packets over one 802.11 hop. We compare
+the number of packets received, application throughput, and end-to-end
+delay with aggregation and voice priority enabled in different configurations.
 
 The Network
 ~~~~~~~~~~~
@@ -99,13 +95,10 @@ The Network
 The simulation uses the following network, defined in
 :download:`AggregationShowcase.ned <../AggregationShowcase.ned>`:
 
-.. figure:: media/network.png
-   :width: 60%
-   :align: center
-
-It contains two :ned:`AdhocHost`'s, ``host1`` and ``host2``.
-It also contains an :ned:`Ipv4NetworkConfigurator` and an
-:ned:`Ieee80211RadioMedium` module.
+The :ned:`WirelessHost` ``host1`` associates with the :ned:`AccessPoint` ``ap``.
+The access point bridges the wireless traffic onto a Gigabit Ethernet link
+to the :ned:`StandardHost` ``host2``. The
+:ned:`Ipv4NetworkConfigurator` configures addressing on the network.
 
 Configurations
 ~~~~~~~~~~~~~~
@@ -127,9 +120,11 @@ Here are the 802.11 settings in the ``General`` configuration in
    :end-at: qosStation
    :language: ini
 
-We set the mode to 802.11g ERP mode and 54 Mbps to increase the data transfer rate.
-Note that the ``qosStation=true`` key makes the MAC use HCF, but a classifier
-is also needed in order for the MAC to create QoS frames (required for aggregation).
+All three configurations use mixed 2.4 GHz 802.11n with the data rate
+set to 65 Mbps. The station scans the access point's channel and learns
+its HT capabilities during association. UDP traffic starts after the
+initial association. The station uses :ned:`QosClassifier` to select an
+access category for the packets it hands to HCF.
 
 There are three scenarios, defined in the following configurations,
 in a progression to improve throughput:
@@ -140,9 +135,10 @@ in a progression to improve throughput:
 
 In all cases with aggregation, we use MSDU aggregation.
 
-To negate the effect of queue length on the delay of packets, we set the amount of
-traffic to match the possible throughput in each configuration. This way we can concentrate on the effect
-aggregation has on the delay. (We measured the maximum possible throughput by running the simulations with very high traffic.)
+Each configuration uses a different offered load. The throughput and
+delay comparisons reflect the offered load as well as the MAC settings.
+The offered load in ``NoAggregation`` is about 2.29 Mbps, which keeps
+the sender queue from building up during the run.
 
 Here is the ``NoAggregation`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`:
 
@@ -192,44 +188,19 @@ Here are the results from the simulations:
    :width: 90%
    :align: center
 
-As expected, the throughput is low in the ``NoAggregation`` case, about 2.5 Mbps.
-Each 100-byte UDP packet has an IP header, an LLC header, a MAC header, a MAC trailer,
-and a PHY header. The MAC contends for the channel before sending each packet.
-There is a SIFS period and an ACK after each packet transmission.
-These amount to a lot of overhead.
-
-In the ``Aggregation`` case, throughput increases by more than 400% (compared to
-the ``NoAggregation`` case), to about 11 Mbps.
-In this case, multiple (up to ten) 100-byte UDP packets are aggregated into a single 802.11
-frame. Each UDP packet has an IP header, an LLC header, and an MSDU subframe header,
-but the whole aggregate frame has just one MAC header and MAC trailer, and PHY header,
-so overhead is smaller. Also, there is no contention between the subframes
-(the MAC still has to contend for channel access before transmitting the aggregate frame).
-There is also a SIFS period and an ACK after each packet transmission (though there
-are fewer of these compared to the previous case, as ten packets are acknowledged with an ACK).
-
-In the ``VoicePriorityAggregation``, throughput increases by another 190%
-(compared to the ``Aggregation`` case), to about 21 Mbps. The MAC doesn't have
-to contend for channel access during the TXOP, which decreases overhead even more.
-
-The following image shows frame exchanges for the three configurations on a sequence chart,
-on the same time scale:
-
-.. figure:: media/elog5_1.png
-   :width: 100%
-   :align: center
+In ``NoAggregation``, the station sends each UDP packet in its own
+802.11 data frame. In ``Aggregation``, queued packets can share one MAC and
+PHY header, one channel access, and one ACK. In
+``VoicePriorityAggregation``, the station uses the voice access category
+and can send multiple frames within one TXOP.
 
 End-to-end delay
 ~~~~~~~~~~~~~~~~
 
 In this section, we examine how aggregation affects the end-to-end delay of packets.
-The length of packet queues in the MAC can significantly affect delay, as packets can
-wait in the queue for some time before being sent. If the traffic is greater than the
-maximum possible throughput, queues are going to fill up, and the delay increases.
-If traffic is less than the maximum possible throughput, queues won't fill up
-(no increased delay), but the performance would be less than
-the maximum possible. If traffic is the same as the maximum possible throughput,
-the performance is optimal, and the delay is minimized (we configured traffic this way).
+The MAC queue can add delay when packets arrive faster than the wireless
+link serves them. The delay measured at the sink also includes forwarding
+through the access point and transmission over Ethernet.
 
 Here is the end-to-end delay of received packets in ``host2``'s UDP app:
 
@@ -237,27 +208,10 @@ Here is the end-to-end delay of received packets in ``host2``'s UDP app:
    :width: 100%
    :align: center
 
-Without aggregation, delay is the lowest, because the packets don't wait in the queue
-as much to be part of an aggregate frame. With the best effort priority aggregation,
-the delay is higher. The multiple data points above each other signify the reception
-of an aggregate frame, as the packets making up the aggregate frame are sent to the
-UDP app at the same time. The earliest packet in the aggregate frame has been in the
-transmission queue for the longest, so it has the most delay. In the voice priority
-aggregation case, the delay is lower, because the MAC waits less before acquiring the
-channel when sending the packets.
-
-Note that the voice priority aggregate frames are
-spaced closer to each other horizontally than the best effort ones,
-because multiple aggregate frames are sent during a TXOP,
-and there is no contention between them. The vertical spacing of the data points
-in aggregate frames corresponds to the send interval of the UDP app.
-
-Thus, aggregation actually increases delay while increasing throughput.
-
-When aggregation is used, another column of aggregate frame data points could
-fit on the chart below the existing aggregate frame data points. This is because
-the MAC actually assembles an additional aggregate frame before sending the current one,
-thus increasing delay. This is an implementation detail.
+Packets from an A-MSDU arrive at the sink close together after deaggregation
+at the access point. The packets queued earliest for the same A-MSDU have
+waited longer at the station. The voice access category changes how long
+the MAC waits for channel access and how much it can send in a TXOP.
 
 Sources: :download:`omnetpp.ini <../omnetpp.ini>`, :download:`AggregationShowcase.ned <../AggregationShowcase.ned>`
 
