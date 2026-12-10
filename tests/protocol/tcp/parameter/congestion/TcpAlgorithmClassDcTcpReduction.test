@@ -1,21 +1,35 @@
 %description:
 
-Tcp.tcpAlgorithmClass:dctcp-reduction -- an ECE reduces the window by alpha/2, and the threshold is 3/4 of the flight.
+Tcp.tcpAlgorithmClass:dctcp-reduction -- an ECE reduces the window by the factor 1 - alpha/2.
 
 The claim (Tcp.ned): "the NED type of the algorithm of each connection"; the comment of
-each algorithm module names its behavior. The claim of DcTcp (RFC 8257 section 3.3.9): the window shrinks in proportion
-to the fraction of marked bytes, cwnd * (1 - alpha / 2), and not by half.
+each algorithm module names its behavior. The claim of DcTcp (RFC 8257 section 3.3 step 9,
+rfc8257.txt:424-427): "Rather than always halving the congestion window as described in
+[RFC3168], the sender SHOULD update cwnd as follows: cwnd = cwnd * (1 - DCTCP.Alpha / 2)".
 
-The class dctcp-reduction: DcTcp::processEce() reduces the window once in each window of data
-that has marks, and sets the threshold to 3/4 of min(cwnd, snd_wnd). This facet comes from the coverage gap loop: no test reached the code of this part. This test separates
-"dctcp" from the classic algorithms, which halve the window, and from TcpCubic, whose
-threshold is 0.7 of the window.
+The class dctcp-reduction: DcTcp::processEce() reduces the window at once, once in each window of
+data that has marks, with the alpha of that moment, and emits alpha as the signal calcLoad. It also
+sets the threshold to 3/4 of min(cwnd, snd_wnd); no source gives that value (RFC 8257 names no
+threshold, and Linux sets it to the reduced window, tcp_dctcp.c:118-125), so this test does not
+check it. This facet comes from the coverage gap loop: no test reached the code of this part.
+This test separates "dctcp" from the classic algorithms, which halve the window
+(rfc3168.txt:969-970), and from TcpCubic, which multiplies it by 0.7.
 
 Host under test: host1, with DcTcp; host1 sends 100000 bytes at 0.2 s, and the tap marks the
-15th data segment CE; host1 uses classic ECN (tcpEcnMode "rfc3168", a precondition), and host2
-answers it (passive, the default). Alpha starts at 0, so one marked segment gives a small alpha. Observation:
-level 2, the first threshold after the mark is between 0.73 and 0.76 of the largest window
-before it.
+15th and the 60th data segment CE; host1 uses classic ECN (tcpEcnMode "rfc3168", a
+precondition). host2 runs DcTcp too: a DCTCP receiver sets ECE on an ACK if and only if the last
+data was CE (RFC 8257 section 3.2, rfc8257.txt:291-301), so each mark gives one reaction, and the
+second comes several round trips after the first.
+Observation: level 2, the first reaction to an ECE with an alpha above 0, and every cwnd after it
+until the first segment that arrives more than 50 ms, more than a round trip of 40 ms, after it.
+The smallest of these values must be the cwnd before the reaction times 1 - alpha/2, within one
+byte, with the last alpha that host1 emitted. So a sender may cut at once, as RFC 8257 step 9
+says (SHOULD), or over one round trip, as Linux does: at an ECE it enters CWR with ssthresh =
+cwnd * (1 - alpha/2) (tcp_input.c:2971-2982, 3030-3039; tcp_dctcp.c:118-125), and PRR lowers cwnd
+to ssthresh over one round trip of ACKs (rfc9937.txt:354-360). A cut by another factor fails, a
+deeper cut and no cut too. A reaction with alpha 0 leaves cwnd as it is and cannot show the
+factor, so the step skips it. The test takes alpha from the signal, so it does not depend on the
+start value of alpha, which RFC 8257 sets to 1 (rfc8257.txt:345-347).
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: dctcp-reduction
@@ -24,6 +38,8 @@ before it.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
+#include <memory>
 #include "ProtocolTest.h"
 
 %global:
@@ -33,27 +49,63 @@ using namespace inet::protocoltest;
 
 Define_ProtocolTestProgram()
 {
+    // what the guards and the steps share: the last alpha, the cwnd before the reaction (the largest value before it,
+    // as cwnd only grows before the first cut), the cwnd now, the target of the cut and the smallest cwnd after it
+    struct Reduction {
+        double alpha = -1;
+        double cwndBefore = -1;
+        double cwnd = -1;
+        bool reacted = false;
+        double target = -1;
+        double smallestAfter = -1;
+    };
+    auto reduction = std::make_shared<Reduction>();
     return ProtocolTest("TcpAlgorithmClassDcTcpReduction")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1)
+        .intercept(tap("tap").from("host1").filterPacket("(tcp.sequenceNo == {isn} + 1 + 14 * 1448 || tcp.sequenceNo == {isn} + 1 + 59 * 1448) && ipv4.totalLengthField > 100B")
                      .set("ipv4.ecn", "3")
-                     .describe("the 15th data segment of host1: mark it CE"))
+                     .describe("the 15th and the 60th data segment of host1: mark them CE"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("calcLoad")
+                                        .capture("alpha", [reduction](const PacketEvent& event) { reduction->alpha = event.value; return cValue(event.value); })
+                                        .within(4.0)))
         .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
-                                        .captureMax("cwndBefore", "value")
+                                        .capture("cwnd", [reduction](const PacketEvent& event) {
+                                            reduction->cwnd = event.value;
+                                            if (!reduction->reacted)
+                                                reduction->cwndBefore = std::max(reduction->cwndBefore, event.value);
+                                            else
+                                                reduction->smallestAfter = std::min(reduction->smallestAfter, event.value);
+                                            return cValue(event.value);
+                                        })
                                         .within(4.0)))
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
+                  .filterEvent([reduction](const MatchContext& context) { return reduction->alpha > 0; })
                   .first()
-                  .assertEvent([](const MatchContext& context) {
-                      double ratio = context.event.value / context.get("cwndBefore").doubleValue();
-                      return ratio >= 0.73 && ratio <= 0.76;
+                  .assertEvent([reduction](const MatchContext& context) {
+                      // a sender that cuts at once has emitted the new cwnd before ssthresh; one that cuts over a
+                      // round trip has not changed it yet
+                      reduction->reacted = true;
+                      reduction->target = reduction->cwndBefore * (1 - reduction->alpha / 2);
+                      reduction->smallestAfter = reduction->cwnd;
+                      EV_INFO << "reaction: alpha=" << reduction->alpha << " cwnd before " << reduction->cwndBefore << ", target " << reduction->target << "\n";
+                      return true;
                   })
-                  .describe("the threshold at the reaction to the ECE, 3/4 of the flight")
-                  .within(1.5));
+                  .describe("the first reaction to an ECE with an alpha above 0")
+                  .within(1.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .after(0.05)
+                  .first()
+                  .assertEvent([reduction](const MatchContext& context) {
+                      EV_INFO << "smallest cwnd after the reaction: " << reduction->smallestAfter << ", target " << reduction->target << "\n";
+                      return reduction->smallestAfter <= reduction->target + 1 && reduction->smallestAfter >= reduction->target - 1;
+                  })
+                  .describe("a segment more than a round trip after the reaction: cwnd has come down to the cwnd before it times 1 - alpha/2, and not lower")
+                  .within(1.0));
 }
 
 %activity:
@@ -65,6 +117,8 @@ EV << "TcpAlgorithmClassDcTcpReduction compiled\n";
 *.host1.tcp.tcpAlgorithmClass = "DcTcp"    # the parameter under test
 *.linkDelay = 10ms
 *.host1.tcp.tcpEcnMode = "rfc3168"
+# the receiver of DCTCP (RFC 8257 section 3.2): ECE only on the ACKs of the marked data, so each mark gives one reaction
+*.host2.tcp.tcpAlgorithmClass = "DcTcp"
 *.host1.app[0].sendBytes = 100000B
 *.host1.tcp.sackSupport = false
 include ../../parameter/ini/_bulk.ini

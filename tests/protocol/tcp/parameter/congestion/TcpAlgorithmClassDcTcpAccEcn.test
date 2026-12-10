@@ -3,17 +3,28 @@
 Tcp.tcpAlgorithmClass:dctcp-accecn -- with AccECN, DcTcp counts the marked bytes from the AccECN feedback.
 
 The claim (Tcp.ned): "the NED type of the algorithm of each connection"; the comment of
-each algorithm module names its behavior. The claim of DcTcp (RFC 8257 section 3.3.3, with RFC 9768): the fraction of
-marked bytes gives alpha; with AccECN the counters of the feedback give the marked bytes.
+each algorithm module names its behavior. The claim of DcTcp (RFC 8257 section 3.3, steps 3
+and 5, rfc8257.txt:399-410, with the counters of RFC 9768 section 3.2, rfc9768.txt:1112-1143):
+the fraction M of the marked bytes of each window gives alpha; with AccECN, the CE counters of
+the feedback give the marked bytes, not the ECE flag.
 
 The class dctcp-accecn: DcTcp::countBytes() takes the CE bytes of the AccECN option (or the CE
 packets of the ACE field times the MSS) when AccECN is negotiated, and the bytes of the ACKs
-with ECE otherwise. This facet comes from the coverage gap loop: no test reached the code of this part. This test separates "dctcp" from the other algorithms, which have no
-alpha.
+with ECE otherwise, and emits M as the signal load. This facet comes from the coverage gap
+loop: no test reached the code of this part. This test separates "dctcp" from the other
+algorithms, which count no marked bytes.
 
 Host under test: host1, with DcTcp and AccECN (preconditions); host2 answers AccECN
-(accecn-passive). host1 sends 100000 bytes at 0.2 s, and the tap marks each data segment CE.
-Observation: level 2, the first alpha, after one window of marked data, is g (0.0625).
+(accecn-passive). host1 sends 100000 bytes at 0.2 s in segments of nearly equal size, and the
+tap marks each fourth data segment CE, from the first, so a quarter of the bytes are marked.
+Observation: level 2, the SYN-ACK of host2 is an AccECN answer (the top block of RFC 9768
+Table 2, rfc9768.txt:680-689), so the connection uses the AccECN counters and not the ECE flag
+of classic ECN. At the ACK of the last byte, the mean of the fractions M of the windows (at
+least five) is 0.15 to 0.35: each window holds one marked segment in four, give or take one
+segment, as its bytes are counted. A sender that takes all the bytes of an ACK as marked when the
+ACK reports any CE, as an ECE flag would, counts about half of them here (two segments for each
+ACK, RFC 9293 SHLD-19), and a sender that counts no marks counts 0. The value of alpha is not
+observed: it depends on its start value, which RFC 8257 sets to 1 (rfc8257.txt:345-347).
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: dctcp-accecn
@@ -22,7 +33,9 @@ Observation: level 2, the first alpha, after one window of marked data, is g (0.
 %# expected-result: PASS
 
 %includes:
+#include <memory>
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
@@ -31,17 +44,45 @@ using namespace inet::protocoltest;
 
 Define_ProtocolTestProgram()
 {
+    // the number of data segments of host1 that the tap has seen
+    auto dataSegments = std::make_shared<int>(0);
     return ProtocolTest("TcpAlgorithmClassDcTcpAccEcn")
         .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false && ipv4.totalLengthField > 100B")
-                     .set("ipv4.ecn", "3")
-                     .describe("each data segment of host1: mark it CE"))
-        .once(on("host1.tcp").signal("calcLoad")
+                     .mutate([dataSegments](Packet *frame) {
+                         if ((*dataSegments)++ % 4 == 0)
+                             setPacketField(frame, "ipv4.ecn", cValue(3));
+                     })
+                     .describe("each fourth data segment of host1, from the first: mark it CE"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host1")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertPacket("(tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == false) || "
+                                "(tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == true) || "
+                                "(tcp.aeBit == true && tcp.cwrBit == false && tcp.eceBit == false) || "
+                                "(tcp.aeBit == true && tcp.cwrBit == true && tcp.eceBit == false)")
+                  .describe("the SYN-ACK of host2 at host1: AccECN (AE, CWR, ECE of the top block of RFC 9768 Table 2)")
+                  .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("load")
+                                        .captureSum("fractionSum", "value")
+                                        .captureCount("windows")
+                                        .describe("the fraction of the marked bytes of each window")
+                                        .within(2.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 100000")
                   .first()
                   .assertEvent([](const MatchContext& context) {
-                      return context.event.value >= 0.06 && context.event.value <= 0.065;
+                      double windows = context.get("windows").doubleValue();
+                      double mean = context.get("fractionSum").doubleValue() / windows;
+                      EV_INFO << "mean fraction of the marked bytes: " << mean << " in " << windows << " windows\n";
+                      return windows >= 5 && mean >= 0.15 && mean <= 0.35;
                   })
-                  .describe("the first alpha, after one window of marked data")
-                  .within(1.0));
+                  .describe("the ACK of the last byte: the mean fraction of the windows is near 1/4")
+                  .within(2.0));
 }
 
 %activity:
