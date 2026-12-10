@@ -33,9 +33,25 @@ class TightOpeningRateSelection : public QosRateSelection
 {
   public:
     void lowerDataMode() { dataFrameMode = modeSet->getMode(bps(6000000)); }
+    const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header, ResponseQueryRole role) override
+    {
+        // The slow-CTS cases deliberately exercise a prediction mismatch.
+        auto bitrate = bps(par("responseCtsFrameBitrate").doubleValue());
+        return bitrate > bps(0) ? modeSet->getMode(bitrate) : QosRateSelection::computeResponseCtsFrameMode(packet, header, role);
+    }
 };
 Define_Module(TightOpeningRateSelection);
 
+class TightOpeningPeerHcf : public BlockAckLifecycleHcf
+{
+  protected:
+    void doBuildInside() override
+    {
+        BlockAckLifecycleHcf::doBuildInside();
+        getSubmodule("rateSelection")->deleteModule();
+        cModuleType::get("TightOpeningRateSelection")->create("rateSelection", this)->buildInside();
+    }
+};
 class TightOpeningHcf : public BlockAckLifecycleHcf
 {
   private:
@@ -123,6 +139,7 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
     const physicallayer::IIeee80211Mode *getAdmittedDataMode() const { return admittedDataMode; }
 };
 Define_Module(TightOpeningHcf);
+Define_Module(TightOpeningPeerHcf);
 
 static TightOpeningHcf *tightOpeningHcf()
 {
@@ -183,12 +200,18 @@ module TightOpeningHcf extends BlockAckLifecycleHcf
         int shortCts;
         @class(::inet::protocoltest::TightOpeningHcf);
 }
+module TightOpeningPeerHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::TightOpeningPeerHcf);
+}
 
 %inifile: test.ini
 [General]
 *.tester.testName = "wifi_basic_opening_tight_txop"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.wlan[*].mac.hcf.typename = "TightOpeningHcf"
+*.ap.wlan[*].mac.hcf.typename = "TightOpeningPeerHcf"
 *.sta1.wlan[*].mac.hcf.dropCts = ${scenario=0,1,2,3} == 1
 *.sta1.wlan[*].mac.hcf.shortCts = max(0, ${scenario} - 1)
 *.sta1.numApps = 3

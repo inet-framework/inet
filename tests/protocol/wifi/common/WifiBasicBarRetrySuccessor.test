@@ -317,11 +317,13 @@ module RetrySuccessorHcf extends BlockAckLifecycleHcf
 *.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 54Mbps
 *.sta1.wlan[0].mac.hcf.typename = "RetrySuccessorHcf"
 *.sta1.wlan[0].mac.hcf.edca.edcaf[3].msduLifetime = 100ms
-*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = ${4ms,380us,450us,4ms,4ms ! scenario}
+# Leave room for the replacement DATA but not its complete 24 Mbps ACK exchange.
+*.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = ${4ms,380us,440us,4ms,4ms ! scenario}
 *.sta1.wlan[0].mac.hcf.originatorAckPolicy.typename = ${"OriginatorQosAckPolicy","OriginatorQosAckPolicy","RetrySuccessorAckPolicy","OriginatorQosAckPolicy","OriginatorQosAckPolicy" ! scenario}
 *.sta1.wlan[0].mac.hcf.rtsPolicy.typename = ${"QosRtsPolicy","QosRtsPolicy","QosRtsPolicy","RetrySuccessorRtsPolicy","QosRtsPolicy" ! scenario}
-*.sta1.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${-1bps,-1bps,6Mbps,-1bps,-1bps ! scenario}
-*.sta1.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${-1bps,-1bps,-1bps,12Mbps,-1bps ! scenario}
+# These are the legal primary response rates for the test's DATA and RTS modes.
+*.sta1.wlan[0].mac.hcf.rateSelection.responseAckFrameBitrate = ${-1bps,-1bps,24Mbps,-1bps,-1bps ! scenario}
+*.sta1.wlan[0].mac.hcf.rateSelection.responseCtsFrameBitrate = ${-1bps,-1bps,-1bps,6Mbps,-1bps ! scenario}
 *.sta1.wlan[0].mac.hcf.rateSelection.controlFrameBitrate = ${-1bps,-1bps,-1bps,6Mbps,-1bps ! scenario}
 *.sta1.wlan[0].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 850B
 *.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = 3000B
