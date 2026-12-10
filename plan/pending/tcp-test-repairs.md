@@ -387,6 +387,13 @@ Settled by the user on 2026-12-09:
   SIGCOMM 1994 paper of the same authors, and name it here.
 - **R6 LegacyTcp itself** (2026-12-09, "It stays for users who still need it"): `LegacyTcp`
   stays in INET. This plan does not remove it, and no removal question follows S2.
+- **R7 Own values that are not the subject of a test** (2026-12-10, "yes"): eight tests turn TLP off
+  (`tcp_dsack_1`, `tcp_dsack_2`, `tcp_dsack_3`, `tcp_accecn_option_12`, `tcp_frto_1`, `tcp_frto_3`,
+  `tcp_frto_5`, `tcp_undo_3`), because `Tcp` sends a loss probe before any RTT sample in place of
+  their timeout, against RFC 8985 ("MUST skip sending a loss probe", rfc8985.txt:995-1003); and
+  `tcp_prr_1` turns the delayed ACK and Limited Transmit off for its scenario of one ACK for each
+  segment. Each line has a comment with its reason. The S9 repair of the TLP defect turns TLP back
+  on in the eight tests.
 
 No decision is open.
 
