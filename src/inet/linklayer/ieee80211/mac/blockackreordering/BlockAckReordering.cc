@@ -118,16 +118,16 @@ BlockAckReordering::ReleasedFrames BlockAckReordering::processReceivedQoSFrame(R
             auto preceding = advanceReceiveBuffer(agreement, receiveBuffer, sequenceNumber);
             releasedFrames.insert(releasedFrames.end(), preceding.begin(), preceding.end());
         }
-        // IEEE Std 802.11-2016, 10.24.4: a full Basic buffer releases its earliest complete MSDU.
-        ReleasedFrames consecutiveFrames;
-        if (!compressed && receiveBuffer->isFull()) {
+        auto consecutiveFrames = collectConsecutiveCompleteFollowingMpdus(receiveBuffer, receiveBuffer->getNextExpectedSequenceNumber());
+        // IEEE Std 802.11-2016, 10.24.4: if a gap keeps the Basic buffer full,
+        // release the earliest complete MSDU and drain the prefix that follows it.
+        if (!compressed && consecutiveFrames.empty() && receiveBuffer->isFull()) {
             for (auto sequence : orderedSequences(receiveBuffer)) {
-                if (addMsduIfComplete(receiveBuffer, consecutiveFrames, sequence))
+                consecutiveFrames = collectConsecutiveCompleteFollowingMpdus(receiveBuffer, sequence);
+                if (!consecutiveFrames.empty())
                     break;
             }
         }
-        else
-            consecutiveFrames = collectConsecutiveCompleteFollowingMpdus(receiveBuffer, receiveBuffer->getNextExpectedSequenceNumber());
         releaseReceiveBuffer(agreement, receiveBuffer, consecutiveFrames);
         releasedFrames.insert(releasedFrames.end(), consecutiveFrames.begin(), consecutiveFrames.end());
     }

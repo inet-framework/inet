@@ -2,6 +2,7 @@
 Check S1 recipient delivery through RecipientQosMacDataService.
 Supply accepted Basic agreements with known buffer sizes.
 Check fragment capacity, complete gap release, cyclic delivery, and BAR before DATA.
+Check that a full Basic buffer drains after either gap repair or release of its earliest complete MSDU.
 Check window movement, incomplete-unit disposal, peer/TID isolation, and A-MSDU order.
 The fixture supplies agreements; it does not test ADDBA negotiation.
 Compressed cases check gap release, cyclic delivery, peer/TID isolation, and receipt retention through the production recipient service.
@@ -13,7 +14,7 @@ Check duplicate reporting for a received Normal Ack fragment and a late retry fi
 Keep fragmented QoS DATA for different group addresses separate when their transmitter, TID and sequence number match.
 Check that peer cleanup clears both groups' partial frames at the upper sequence bound.
 
-%extraargs: -r 0..21
+%extraargs: -r 0..23
 
 %file: RecipientReordering.cc
 // Author: Miguel González-López
@@ -483,6 +484,23 @@ class RecipientReorderingTest : public cSimpleModule {
                 }
                 break;
             }
+            case 22: // A retry fills the first gap and the last free Basic buffer position.
+                agreements.accept(peer, 5, 100, 2);
+                checkDelivery(receive(makeData(101, "second")), {});
+                checkWindow(100, 1, peer);
+                checkDelivery(receive(makeData(100, "first-retry", 0, false, peer, 5, false, true)),
+                        {"first-retry", "second"});
+                checkWindow(102, 0, peer);
+                checkDelivery(receiveBar(100, peer), {});
+                checkWindow(102, 0, peer);
+                break;
+            case 23: // Capacity pressure skips a missing prefix and releases the newly contiguous MSDUs.
+                agreements.accept(peer, 5, 100, 2);
+                checkDelivery(receive(makeData(102, "third")), {});
+                checkWindow(100, 1, peer);
+                checkDelivery(receive(makeData(101, "second")), {"second", "third"});
+                checkWindow(103, 0, peer);
+                break;
             default:
                 throw cRuntimeError("Unknown recipient scenario");
         }
@@ -526,7 +544,7 @@ seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
-*.test.scenario = ${scenario=0..21}
+*.test.scenario = ${scenario=0..23}
 
 %contains: stdout
 Recipient reordering checks passed.
