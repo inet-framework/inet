@@ -95,7 +95,7 @@ for (bool bulk : {false, true}) {
                     mib->installBssAndPeerRateSets(mib->getBssRateSet(), first, rates);
                 mib->setPeerHtCapabilities(other, capabilities, operation);
                 mib->installBssAndPeerRateSets(mib->getBssRateSet(), other, rates);
-                observer.check = [&]() {
+                auto checkClearedState = [&]() {
                     ASSERT(mib->findPeerHtState(first) == nullptr);
                     ASSERT(mib->findPeerRateSet(first) == nullptr);
                     ASSERT(mib->getBssRateSet() == Ieee80211RateSetState());
@@ -105,16 +105,20 @@ for (bool bulk : {false, true}) {
                     }
                     else {
                         ASSERT(mib->findPeerHtState(other) != nullptr);
+                        ASSERT(mib->findPeerRateSet(other) != nullptr);
                         ASSERT(*mib->findPeerRateSet(other) == rates);
                     }
                     checkLocal();
                 };
+                observer.check = checkClearedState;
                 int before = observer.notifications;
                 clear(bulk);
                 ASSERT(observer.notifications == before + (bulk || hasBss || hasHt || hasRates ? 1 : 0));
+                checkClearedState();
                 int after = observer.notifications;
                 clear(bulk);
                 ASSERT(observer.notifications == after);
+                checkClearedState();
                 observer.check = nullptr;
             }
         }
@@ -147,8 +151,8 @@ for (bool bulk : {false, true}) {
 
 observer.check = nullptr;
 mib->bssAccessPointData.stations[first] = Ieee80211Mib::ASSOCIATED;
-mib->allocateAssociationId(first);
-mib->reserveAssociationId(other);
+ASSERT(mib->allocateAssociationId(first) == 1);
+ASSERT(mib->reserveAssociationId(other) == 2);
 mib->installBssAndPeerState(rates, first, rates, &capabilities, operation);
 observer.check = [&]() {
     ASSERT(mib->bssAccessPointData.stations.empty());
@@ -157,13 +161,16 @@ observer.check = [&]() {
     ASSERT(mib->findPeerRateSet(first) == nullptr);
     ASSERT(mib->getBssRateSet() == Ieee80211RateSetState());
     checkLocal();
+    // The former reservation owner must get the lowest free ID at notification time.
+    ASSERT(mib->reserveAssociationId(other) == 1);
+    mib->cancelAssociationIdReservation(other);
 };
 int before = observer.notifications;
 mib->clearAccessPointState();
 ASSERT(observer.notifications == before + 1);
 mib->clearAccessPointState();
 ASSERT(observer.notifications == before + 1);
-ASSERT(mib->reserveAssociationId(first) == 1); // Reservations also clear.
+ASSERT(mib->reserveAssociationId(other) == 1);
 observer.check = nullptr;
 
 mib->unsubscribe(Ieee80211Mib::rateStateChangedSignal, &observer);
