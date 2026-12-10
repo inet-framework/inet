@@ -7,6 +7,7 @@ Also verify exact sparse HT MCS and width derivation from typed mode entries.
 %includes:
 // Author: Miguel González-López
 #include <algorithm>
+#include <string>
 #include <vector>
 
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
@@ -142,36 +143,27 @@ ASSERT(vhtOnlyModeSet->getHtShortGuardIntervalChannelWidths() == htModeSet->getH
 auto htOnlyEntries = sparseEntries;
 for (auto& entry : htOnlyEntries)
     entry.isLegacyOperational = false;
-bool htOnlyRejected = false;
-try {
-    SparseModeSet invalid(htOnlyEntries, htOnlyEntries[0].mode);
+auto checkRejected = [](const std::vector<SparseModeSet::Entry>& entries, const IIeee80211Mode *referenceMode,
+        bool htOperationSupported, const char *reason) {
+    try {
+        SparseModeSet invalid(entries, referenceMode, htOperationSupported);
+    }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find(reason) == std::string::npos)
+            throw;
+        return;
+    }
+    throw cRuntimeError("Expected mode set construction to fail: %s", reason);
+};
+for (bool htOperationSupported : {false, true}) {
+    checkRejected(htOnlyEntries, htOnlyEntries[0].mode, htOperationSupported,
+            "must contain at least one legacy operational mode for Supported Rates");
 }
-catch (const cRuntimeError&) {
-    htOnlyRejected = true;
-}
-ASSERT(htOnlyRejected);
-bool nonHtOnlyRejected = false;
-try {
-    SparseModeSet invalid(htOnlyEntries, htOnlyEntries[0].mode, false);
-}
-catch (const cRuntimeError&) {
-    nonHtOnlyRejected = true;
-}
-ASSERT(nonHtOnlyRejected);
 
-std::vector<SparseModeSet::Entry> missingMandatory;
-for (int mcsIndex = 0; mcsIndex < 7; mcsIndex++)
-    missingMandatory.push_back({true, findHtMode(htModeSet, mcsIndex, MHz(20), Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG)});
-missingMandatory.push_back({false, findHtMode(htModeSet, 8, MHz(20), Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT)});
-missingMandatory.push_back({true, htModeSet->getMode(Mbps(1)), true});
-bool missingMandatoryRejected = false;
-try {
-    SparseModeSet invalid(missingMandatory, missingMandatory[0].mode);
-}
-catch (const cRuntimeError&) {
-    missingMandatoryRejected = true;
-}
-ASSERT(missingMandatoryRejected);
+auto missingMandatory = sparseEntries;
+// Replace MCS 7 without changing the catalog size or legacy eligibility.
+missingMandatory[7] = {false, findHtMode(htModeSet, 9, MHz(20), Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT)};
+checkRejected(missingMandatory, missingMandatory[0].mode, true, "must mark mandatory HT MCS 7 as supported");
 
 // The timing reference is explicit and remains stable when lookup entries are
 // reordered by bitrate. A reference must also be present exactly once.
@@ -183,23 +175,8 @@ ASSERT(reordered.getSifsTime() == sparseEntries[0].mode->getSifsTime());
 ASSERT(reordered.getSlotTime() == sparseEntries[0].mode->getSlotTime());
 ASSERT(reordered.getPhyRxStartDelay() == sparseEntries[0].mode->getPhyRxStartDelay());
 
-bool nullReferenceRejected = false;
-try {
-    SparseModeSet invalid(sparseEntries, nullptr);
-}
-catch (const cRuntimeError&) {
-    nullReferenceRejected = true;
-}
-ASSERT(nullReferenceRejected);
-
-bool notContainedReferenceRejected = false;
-try {
-    SparseModeSet invalid(sparseEntries, vhtOnlyModeSet->getMode(0));
-}
-catch (const cRuntimeError&) {
-    notContainedReferenceRejected = true;
-}
-ASSERT(notContainedReferenceRejected);
+checkRejected(sparseEntries, nullptr, true, "has a null reference mode");
+checkRejected(sparseEntries, vhtOnlyModeSet->getMode(0), true, "is not contained in IEEE 802.11 mode set 'sparse'");
 
 int acHtCount = 0;
 int acVhtCount = 0;
