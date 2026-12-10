@@ -265,12 +265,12 @@ class StateCommitTest : public cSimpleModule, public cListener
                     Ieee80211ExtendedSupportedRatesElement extra;
                     if (extended) {
                         extra.numRates = 1;
-                        extra.rate[0] = selector * 0.5;
+                        extra.membershipSelector[0] = selector;
                         extra.basicRate[0] = basicBit;
                     }
                     else {
                         selectorRates.numRates = 2;
-                        selectorRates.rate[1] = selector * 0.5;
+                        selectorRates.membershipSelector[1] = selector;
                         selectorRates.basicRate[1] = basicBit;
                     }
                     selectorBeacon->setSupportedRates(selectorRates);
@@ -284,11 +284,13 @@ class StateCommitTest : public cSimpleModule, public cListener
                     Packet decoded("DecodedBeacon", wire.peekAllAsBytes());
                     auto decodedBody = decoded.popAtFront<Ieee80211BeaconFrame>(wire.getTotalLength());
                     if (extended) {
-                        ASSERT(decodedBody->getExtendedSupportedRates().rate[0] == selector * 0.5);
+                        ASSERT(decodedBody->getExtendedSupportedRates().membershipSelector[0] == selector);
+                        ASSERT(decodedBody->getExtendedSupportedRates().rate[0] == 0);
                         ASSERT(decodedBody->getExtendedSupportedRates().basicRate[0] == basicBit);
                     }
                     else {
-                        ASSERT(decodedBody->getSupportedRates().rate[1] == selector * 0.5);
+                        ASSERT(decodedBody->getSupportedRates().membershipSelector[1] == selector);
+                        ASSERT(decodedBody->getSupportedRates().rate[1] == 0);
                         ASSERT(decodedBody->getSupportedRates().basicRate[1] == basicBit);
                     }
                     sta->refresh(apMib->address, makeShared<Ieee80211BeaconFrame>(*decodedBody));

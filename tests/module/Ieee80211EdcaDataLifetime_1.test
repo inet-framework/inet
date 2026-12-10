@@ -10,6 +10,8 @@ Hold channel access beyond the default deadline.
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
 
 namespace inet::ieee80211 {
 class LifetimeHcf : public Hcf {
@@ -111,6 +113,14 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
         auto frames = edcaf->getInProgressFrames();
         hcf->subscribe(packetDroppedSignal, this);
         int scenario = par("scenario");
+        if (scenario == 5 || scenario == 7) {
+            auto mib = check_and_cast<Ieee80211Mib *>(mac->getModuleByPath(mac->par("mibModule")));
+            auto radio = check_and_cast<physicallayer::IRadio *>(mac->gate("lowerLayerOut")->getNextGate()->getOwnerModule());
+            auto transmitter = check_and_cast<const physicallayer::Ieee80211Transmitter *>(radio->getTransmitter());
+            auto channel = transmitter->getChannel();
+            mib->setPrimaryChannel(channel->getChannelNumber(), channel->getBand());
+            mib->setPeerHtCapabilities(MacAddress("02:00:00:00:00:02"), mib->localHtCapabilities, mib->getHtOperation());
+        }
         for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
             auto configured = edca->getEdcaf(static_cast<AccessCategory>(ac))->par("msduLifetime").doubleValue();
             auto expected = scenario == 2 ? SimTime(999424, SIMTIME_US) : scenario == 3 ? SimTime(51200, SIMTIME_MS) :
@@ -232,7 +242,7 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             auto recovery = edcaf->getRecoveryProcedure();
             recovery->rtsFrameTransmissionFailed(header);
             recovery->dataFrameTransmissionFailed(selected, header);
-            ASSERT(recovery->getRetryCount(selected, header) == 1);
+            ASSERT(recovery->getRetryCount(selected, header) == 2);
             wait(SimTime(513, SIMTIME_MS));
             ASSERT(handler->getNumFrames() == 0);
             ASSERT(frames->getLength() == 0);
