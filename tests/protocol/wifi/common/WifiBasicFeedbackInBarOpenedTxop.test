@@ -33,11 +33,16 @@ class BasicFeedbackReservationHcf : public BlockAckLifecycleHcf
                 auto remaining = rx->getTxnavRemaining();
                 ASSERT(remaining > ifs && end == simTime());
                 rx->successfulFrameTransmitted(end, remaining - ifs / 2);
+                if (remaining - rx->getTxnavRemaining() != ifs / 2)
+                    throw cRuntimeError("The control must shorten the live DATA reservation by half an interframe space");
                 shortened = true;
             }
         }
         return BlockAckLifecycleHcf::transmitFrame(packet, ifs);
     }
+
+  public:
+    bool hasShortenedReservation() const { return shortened; }
 };
 Define_Module(BasicFeedbackReservationHcf);
 
@@ -80,6 +85,10 @@ static ProtocolTest runFeedbackInBarOpenedTxop(bool shortReservation)
             auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
             auto delta = c.event.time - SimTime(c.get("nextBar").doubleValue());
             if (!bar || barStart(c.event).intValue() != c.get("sequence").intValue())
+                return false;
+            auto root = cSimulation::getActiveSimulation()->getSystemModule();
+            auto hcf = check_and_cast<BasicFeedbackReservationHcf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf"));
+            if (hcf->hasShortenedReservation() != shortReservation)
                 return false;
             auto sameGrant = grant(c.event) == c.get("grant");
             return shortReservation ? !sameGrant && delta > SimTime(2, SIMTIME_NS) :

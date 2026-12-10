@@ -7,15 +7,38 @@ sends for unfragmented Basic DATA in a zero-limit TXOP.
 %file: BasicZeroTxopAsymmetricCts.cc
 #include "BlockAckLifecycleTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::protocoltest {
 
+class AsymmetricCtsHcf : public BlockAckLifecycleHcf
+{
+  public:
+    const Packet *getProtectedData() const
+    {
+        auto step = check_and_cast<RtsTransmitStep *>(frameSequenceHandler->getContext()->getLastStep());
+        return step->getProtectedFrame();
+    }
+
+    simtime_t getVoiceTxopStart() const { return edca->getEdcaf(AC_VO)->getTxopProcedure()->getStart(); }
+};
+Define_Module(AsymmetricCtsHcf);
+
+static AsymmetricCtsHcf *senderHcf()
+{
+    return check_and_cast<AsymmetricCtsHcf *>(lifecycleHcf(getSimulation()->getSystemModule(), "sta1"));
+}
+
 struct CtsReservation
 {
     simtime_t rtsDuration;
+    simtime_t rtsGrant;
+    simtime_t observedCtsDuration;
     simtime_t ctsEnd;
     simtime_t reservationEnd;
+    msgid_t dataTree = -1;
+    int sequence = -1;
 };
 
 static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
@@ -32,6 +55,8 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
         return received().filterPacket("has(Ieee80211CtsFrame)").assertEvent([=](const MatchContext& c) {
             reservation->ctsEnd = c.event.time;
             reservation->reservationEnd = c.event.time + c.event.packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
+            auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+            reservation->observedCtsDuration = mode->getDuration(c.event.packet->getDataLength());
             return true;
         });
     };
@@ -39,20 +64,35 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
     test.once(sent().filterPacket("has(Ieee80211RtsFrame)").filterEvent([](const MatchContext& c) {
         return c.event.time >= SimTime(1020, SIMTIME_MS);
     }).assertEvent([=](const MatchContext& c) {
+        auto hcf = senderHcf();
+        auto protectedData = hcf->getProtectedData();
         reservation->rtsDuration = c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+        reservation->rtsGrant = hcf->getVoiceTxopStart();
+        reservation->dataTree = protectedData->getTreeId();
+        reservation->sequence = protectedData->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get();
         return true;
     }).describe("first RTS for queued Basic DATA").within(1.03));
     test.once(recordCts().describe("accept the first CTS").within(0.001));
     if (slowerCts) {
         test.never(data().describe("DATA within the short reservation").within(0.00005));
         test.once(sent().filterPacket("has(Ieee80211RtsFrame)").assertEvent([=](const MatchContext& c) {
-            return c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField() > reservation->rtsDuration;
+            auto hcf = senderHcf();
+            auto protectedData = hcf->getProtectedData();
+            auto modeSet = physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)");
+            auto predictedCtsDuration = modeSet->getMode(bps(24000000))->getDuration(LENGTH_CTS);
+            auto correction = reservation->observedCtsDuration - predictedCtsDuration;
+            auto duration = c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+            return correction > SIMTIME_ZERO && duration == reservation->rtsDuration + correction &&
+                hcf->getVoiceTxopStart() > reservation->rtsGrant && protectedData->getTreeId() == reservation->dataTree &&
+                protectedData->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == reservation->sequence;
         }).describe("a fresh RTS advertises room for the slower CTS").within(0.005));
         test.once(recordCts().describe("accept the corrected CTS reservation").within(0.001));
     }
     test.once(data().assertEvent([=](const MatchContext& c) {
         auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-        return c.event.time == reservation->ctsEnd + mode->getSifsTime() &&
+        auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+        return c.event.treeId == reservation->dataTree && header->getSequenceNumber().get() == reservation->sequence &&
+            c.event.time == reservation->ctsEnd + mode->getSifsTime() &&
             c.event.time + mode->getDuration(c.event.packet->getDataLength()) <= reservation->reservationEnd;
     }).describe("Basic DATA at SIFS inside the live reservation").within(0.001));
     return test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([](const MatchContext& c) {
@@ -65,9 +105,19 @@ Define_ProtocolTest(wifi_basic_zero_txop_asymmetric_cts) { return verifyCtsReser
 
 }
 
+%file: AsymmetricCtsHcf.ned
+import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+
+module AsymmetricCtsHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::AsymmetricCtsHcf);
+}
+
 %inifile: test.ini
 [General]
 *.tester.testName = ${case="wifi_basic_zero_txop_matched_cts","wifi_basic_zero_txop_asymmetric_cts"}
+*.sta1.wlan[0].mac.hcf.typename = "AsymmetricCtsHcf"
 *.sta1.wlan[0].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${protection="single","multiple"}
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.radioMedium.propagation.typename = "ConstantTimePropagation"

@@ -29,9 +29,13 @@ class BasicBarReservationAckPolicy : public OriginatorQosAckPolicy
 {
   private:
     mutable msgid_t forecastDataTreeId = -1;
+    mutable simtime_t forecastDataEnd;
 
   public:
-    bool observedForecast(const Packet *data) const { return forecastDataTreeId == data->getTreeId(); }
+    bool observedForecast(const Packet *data, simtime_t expectedEnd) const
+    {
+        return forecastDataTreeId == data->getTreeId() && forecastDataEnd == expectedEnd;
+    }
 
     std::tuple<MacAddress, SequenceNumberCyclic, Tid> computeBlockAckReqParametersAfterData(InProgressFrames *frames,
             const TxopProcedure *txop, IOriginatorBlockAckAgreementHandler *agreements, Packet *data, simtime_t dataEnd) const override
@@ -39,6 +43,7 @@ class BasicBarReservationAckPolicy : public OriginatorQosAckPolicy
         if (txop != senderVoiceTxop() || txop->getRemaining() <= SIMTIME_ZERO)
             throw cRuntimeError("The Basic BAR forecast must receive the active voice TXOP with time remaining");
         forecastDataTreeId = data->getTreeId();
+        forecastDataEnd = dataEnd;
         return OriginatorQosAckPolicy::computeBlockAckReqParametersAfterData(frames, txop, agreements, data, dataEnd);
     }
 };
@@ -57,11 +62,11 @@ static ProtocolTest feedbackReservation(bool fits)
         .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02))
         .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
             .capture("dataTxop", txopStart)
-            .capture("forecastObserved", [](const PacketEvent& event) {
+            .assertEvent([=](const MatchContext& c) {
                 auto root = cSimulation::getActiveSimulation()->getSystemModule();
                 auto policy = check_and_cast<BasicBarReservationAckPolicy *>(
                     root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
-                return cValue(policy->observedForecast(event.packet));
+                return policy->observedForecast(c.event.packet, ppduEnd(c.event));
             })
             .capture("dataEnd", [=](const PacketEvent& event) { return cValue(ppduEnd(event).dbl()); })
             .capture("dataDuration", [](const PacketEvent& event) {
@@ -101,8 +106,7 @@ static ProtocolTest feedbackReservation(bool fits)
                 auto reply = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto responseEnd = SimTime(context.get("barEnd").doubleValue()) + SimTime(context.get("barDuration").doubleValue());
                 auto reservedFeedbackEnd = SimTime(context.get("dataEnd").doubleValue()) + SimTime(context.get("dataDuration").doubleValue());
-                return context.get("forecastObserved").boolValue() &&
-                    reply->getTidInfo() == context.get("tid").intValue() &&
+                return reply->getTidInfo() == context.get("tid").intValue() &&
                     reply->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
                     reply->getBlockAckBitmap(0).getBit(0) &&
                     txopStart(context.event).doubleValue() == context.get("barTxop").doubleValue() &&

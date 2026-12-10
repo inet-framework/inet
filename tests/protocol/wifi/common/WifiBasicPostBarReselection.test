@@ -13,6 +13,23 @@ verify the fresh replacement receives the sequence number held for the removed s
 namespace inet::protocoltest {
 enum class Reselection { RETRY_FITS, RETRY_TOO_LONG, FRESH };
 
+class PostBarReselectionHcf : public BlockAckLifecycleHcf
+{
+  public:
+    bool hasPreviewOf(const Packet *source) const
+    {
+        const auto& preview = frameSequenceHandler->getContext()->getQoSContext()->plannedPostBarData;
+        return preview && preview->sourceIds.size() == 1 && preview->sourceIds.front() == source->getId();
+    }
+};
+Define_Module(PostBarReselectionHcf);
+
+struct PostBarWithdrawal
+{
+    msgid_t previewSource = -1;
+    msgid_t replacementTree = -1;
+};
+
 static auto *senderEdcaf()
 {
     auto network = cSimulation::getActiveSimulation()->getSystemModule();
@@ -27,6 +44,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario)
     };
     auto txopStart = [](const PacketEvent&) { return cValue(senderEdcaf()->getTxopProcedure()->getStart().dbl()); };
     auto next = [] { return senderEdcaf()->getInProgressFrames()->peekFrameToTransmit(); };
+    auto withdrawal = std::make_shared<PostBarWithdrawal>();
     return ProtocolTest(name)
         .intercept(tap("radioMedium").from("ap").to("sta1")
             .filterPacket("has(Ieee80211BasicBlockAck) && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
@@ -34,7 +52,9 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario)
                 if (scenario == Reselection::FRESH) {
                     auto queue = senderEdcaf()->getPendingQueue();
                     auto discarded = next();
-                    ASSERT(discarded && !senderEdcaf()->getInProgressFrames()->containsFrame(discarded));
+                    if (!discarded || discarded->getId() != withdrawal->previewSource ||
+                        senderEdcaf()->getInProgressFrames()->containsFrame(discarded))
+                        throw cRuntimeError("The feedback tap must withdraw the source previewed for this BAR");
                     auto module = check_and_cast<cModule *>(queue);
                     cContextSwitcher queueContext(module);
                     queue->removePacket(discarded);
@@ -42,6 +62,10 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario)
                     details.setReason(QUEUE_OVERFLOW);
                     module->emit(cComponent::registerSignal("packetDropped"), discarded, &details);
                     delete discarded;
+                    auto replacement = next();
+                    if (!replacement || senderEdcaf()->getInProgressFrames()->containsFrame(replacement))
+                        throw cRuntimeError("The fixture must leave another pending source for the continuation");
+                    withdrawal->replacementTree = replacement->getTreeId();
                     return;
                 }
                 std::vector<Ptr<Chunk>> prefix;
@@ -61,29 +85,45 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario)
                 auto header = data(c.event);
                 return header && header->getAckPolicy() == BLOCK_ACK;
             }).capture("openingSequence", [=](const PacketEvent& event) { return cValue(data(event)->getSequenceNumber().get()); })
+            .capture("tid", [=](const PacketEvent& event) { return cValue(data(event)->getTid()); })
+            .capture("peer", [=](const PacketEvent& event) { return cValue(static_cast<intval_t>(data(event)->getReceiverAddress().getInt())); })
+            .capture("sender", [=](const PacketEvent& event) { return cValue(static_cast<intval_t>(data(event)->getTransmitterAddress().getInt())); })
             .capture("grant", txopStart).describe("transmit the first DATA under Basic").within(1.05))
         .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([=](const MatchContext& c) {
                 auto candidate = next();
                 auto request = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                if (scenario == Reselection::FRESH) {
+                    auto hcf = check_and_cast<PostBarReselectionHcf *>(lifecycleHcf(getSimulation()->getSystemModule(), "sta1"));
+                    auto nextSequence = (c.get("openingSequence").intValue() + 1) % 4096;
+                    if (!candidate || !hcf->hasPreviewOf(candidate) ||
+                        senderEdcaf()->getInProgressFrames()->getCandidateSequenceNumber(candidate).get() != nextSequence)
+                        return false;
+                    withdrawal->previewSource = candidate->getId();
+                }
                 return txopStart(c.event) == c.get("grant") && request->getDurationField() > SimTime(88, SIMTIME_US) &&
                     candidate && !senderEdcaf()->getInProgressFrames()->containsFrame(candidate) &&
+                    request->getReceiverAddress().getInt() == c.get("peer").intValue() && request->getTidInfo() == c.get("tid").intValue() &&
                     request->getStartingSequenceNumber().get() == c.get("openingSequence").intValue();
-            })
-            .capture("queuedName", [=](const PacketEvent&) { return cValue(next()->getName()); })
-            .capture("queuedSequence", [=](const PacketEvent&) {
-                return cValue(senderEdcaf()->getInProgressFrames()->getCandidateSequenceNumber(next()).get());
             })
             .describe("reserve airtime for the still-queued fresh DATA").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAck)").describe("receive the Basic Block Ack").within(0.001))
+            .filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
+                if (scenario != Reselection::FRESH)
+                    return true;
+                auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                return withdrawal->replacementTree >= 0 && reply->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+                    reply->getReceiverAddress().getInt() == c.get("sender").intValue() && reply->getTidInfo() == c.get("tid").intValue() &&
+                    reply->getStartingSequenceNumber().get() == c.get("openingSequence").intValue();
+            }).describe("receive the Basic Block Ack").within(0.001))
         .once(sent().filterEvent([=](const MatchContext& c) { return data(c.event) != nullptr; })
             .assertEvent([=](const MatchContext& c) {
                 auto header = data(c.event);
                 auto sameGrant = txopStart(c.event) == c.get("grant");
                 if (scenario == Reselection::FRESH)
-                    return sameGrant && !header->getRetry() && header->getSequenceNumber().get() == c.get("queuedSequence").intValue() &&
-                        std::string(c.event.packet->getName()) != c.get("queuedName").stringValue();
+                    return sameGrant && !header->getRetry() && header->getSequenceNumber().get() == (c.get("openingSequence").intValue() + 1) % 4096 &&
+                        c.event.treeId == withdrawal->replacementTree &&
+                        header->getReceiverAddress().getInt() == c.get("peer").intValue() && header->getTid() == c.get("tid").intValue();
                 return sameGrant == (scenario == Reselection::RETRY_FITS) &&
                     header->getRetry() && header->getSequenceNumber().get() == c.get("openingSequence").intValue();
             })
@@ -95,10 +135,20 @@ Define_ProtocolTest(wifi_basic_post_bar_retry_too_long) { return postBarReselect
 Define_ProtocolTest(wifi_basic_post_bar_fresh_replacement) { return postBarReselection("wifi_basic_post_bar_fresh_replacement", Reselection::FRESH); }
 }
 
+%file: PostBarReselectionHcf.ned
+import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+
+module PostBarReselectionHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::PostBarReselectionHcf);
+}
+
 %inifile: test.ini
 [General]
 *.tester.testName = ${scenario=0..2} == 0 ? "wifi_basic_post_bar_retry_fits" : (${scenario} == 1 ? "wifi_basic_post_bar_retry_too_long" : "wifi_basic_post_bar_fresh_replacement")
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+*.sta1.wlan[0].mac.hcf.typename = "PostBarReselectionHcf"
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.003s
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
