@@ -40,6 +40,20 @@ void readOfdmSignal(MemoryInputStream& stream, uint8_t& rate, bool& reserved, ui
     tail = field.tail;
 }
 
+// IEEE Std 802.11-2024, 19.3.9.4.4. The register is reflected so C7 occupies
+// bit 0 of the result, matching the first transmitted CRC bit.
+uint8_t computeHtSignalCrc(uint64_t signal)
+{
+    uint8_t crc = 0xFF;
+    for (int i = 0; i < 34; i++) {
+        bool feedback = (crc ^ (signal >> i)) & 1;
+        crc >>= 1;
+        if (feedback)
+            crc ^= 0xE0; // Reflected polynomial x^8 + x^2 + x + 1
+    }
+    return crc ^ 0xFF;
+}
+
 } // namespace
 
 Register_Serializer(Ieee80211FhssPhyHeader, Ieee80211FhssPhyHeaderSerializer);
@@ -197,11 +211,45 @@ const Ptr<Chunk> Ieee80211ErpOfdmPhyHeaderSerializer::deserializeFields(MemoryIn
 void Ieee80211HtPhyHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     auto htPhyHeader = dynamicPtrCast<const Ieee80211HtPhyHeader>(chunk);
+    auto length = htPhyHeader->getLengthField().get<B>();
+    if (length < 0 || length > 0xFFFF)
+        throw cRuntimeError("HT-SIG PSDU length is outside the 16-bit field");
+    // IEEE Std 802.11-2024, Table 19-11 and Figure 19-6. Bit 0 is sent first.
+    uint64_t signal = (htPhyHeader->getMcs() & 0x7F) |
+            (uint64_t(htPhyHeader->getFortyMhz()) << 7) |
+            (uint64_t(length) << 8) |
+            (uint64_t(htPhyHeader->getSmoothing()) << 24) |
+            (uint64_t(htPhyHeader->getNotSounding()) << 25) |
+            (uint64_t(htPhyHeader->getReserved()) << 26) |
+            (uint64_t(htPhyHeader->getAggregation()) << 27) |
+            (uint64_t(htPhyHeader->getStbc() & 3) << 28) |
+            (uint64_t(htPhyHeader->getLdpc()) << 30) |
+            (uint64_t(htPhyHeader->getShortGuardInterval()) << 31) |
+            (uint64_t(htPhyHeader->getNumExtensionSpatialStreams() & 3) << 32);
+    signal |= (uint64_t(computeHtSignalCrc(signal)) << 34) | (uint64_t(htPhyHeader->getTail() & 0x3F) << 42);
+    stream.writeUint32Le(signal);
+    stream.writeUint16Le(signal >> 32);
 }
 
 const Ptr<Chunk> Ieee80211HtPhyHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
 {
     auto htPhyHeader = makeShared<Ieee80211HtPhyHeader>();
+    uint64_t signal = stream.readUint32Le();
+    signal |= uint64_t(stream.readUint16Le()) << 32;
+    htPhyHeader->setMcs(signal & 0x7F);
+    htPhyHeader->setFortyMhz((signal >> 7) & 1);
+    htPhyHeader->setLengthField(B((signal >> 8) & 0xFFFF));
+    htPhyHeader->setSmoothing((signal >> 24) & 1);
+    htPhyHeader->setNotSounding((signal >> 25) & 1);
+    htPhyHeader->setReserved((signal >> 26) & 1);
+    htPhyHeader->setAggregation((signal >> 27) & 1);
+    htPhyHeader->setStbc((signal >> 28) & 3);
+    htPhyHeader->setLdpc((signal >> 30) & 1);
+    htPhyHeader->setShortGuardInterval((signal >> 31) & 1);
+    htPhyHeader->setNumExtensionSpatialStreams((signal >> 32) & 3);
+    htPhyHeader->setTail((signal >> 42) & 0x3F);
+    if (((signal >> 34) & 0xFF) != computeHtSignalCrc(signal))
+        htPhyHeader->markIncorrect();
     return htPhyHeader;
 }
 

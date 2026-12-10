@@ -1,6 +1,6 @@
 %description:
-Exercise real packet-level and bit-level radio encapsulation/decapsulation,
-derived PHY factories and tags, and independent SIGNAL parity corruption.
+Exercise packet-level and bit-level radio encapsulation and decapsulation,
+derived PHY factories and tags, SIGNAL parity, and HT-SIG encoding and CRC.
 
 %includes:
 // Author: Miguel González-López
@@ -18,6 +18,7 @@ derived PHY factories and tags, and independent SIGNAL parity corruption.
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211DsssMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HrDsssMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ErpOfdmMode.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
 
 %global:
 using namespace inet;
@@ -100,6 +101,34 @@ for (int i = 0; i < 4; i++) {
     ASSERT(!packet.hasBitError());
     ASSERT(packet.getDataLength() == B(3));
     ASSERT(packet.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Mac);
+}
+
+const auto *ht = Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs7BW40MHz,
+        Ieee80211HtMode::BAND_2_4GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED,
+        Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT);
+Packet htPacket("ht-signal", makeShared<ByteCountChunk>(B(0x1234)));
+htPacket.addTag<Ieee80211ModeReq>()->setMode(ht);
+radio.encapsulate(&htPacket);
+ASSERT(htPacket.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211HtPhy);
+auto htBytes = htPacket.peekDataAt<BytesChunk>(b(0), B(6))->getBytes();
+// IEEE Std 802.11-2024, Table 19-11 and 19.3.9.4.4. MCS 7, 40 MHz,
+// 0x1234 octets, short GI. The unreflected CRC register yields 0xF8.
+ASSERT((htBytes == std::vector<uint8_t>{0x87, 0x34, 0x12, 0x87, 0x7C, 0x00}));
+for (bool corruptCrc : {false, true}) {
+    auto bytes = htBytes;
+    if (corruptCrc)
+        bytes[4] ^= 0x04;
+    Packet received("received-ht", makeShared<BytesChunk>(bytes));
+    received.insertAtBack(htPacket.peekDataAt(B(6), B(0x1234)));
+    received.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211HtPhy);
+    received.addTag<Ieee80211ModeInd>()->setMode(ht);
+    auto header = received.peekAtFront<Ieee80211HtPhyHeader>(B(6), Chunk::PF_ALLOW_INCORRECT);
+    ASSERT(header->getMcs() == 7 && header->getFortyMhz() && header->getShortGuardInterval());
+    ASSERT(header->getLengthField() == B(0x1234));
+    radio.decapsulate(&received);
+    ASSERT(received.hasBitError() == corruptCrc);
+    ASSERT(received.getDataLength() == B(0x1234));
+    ASSERT(received.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Mac);
 }
 
 TestOfdmTransmitter bitTransmitter;

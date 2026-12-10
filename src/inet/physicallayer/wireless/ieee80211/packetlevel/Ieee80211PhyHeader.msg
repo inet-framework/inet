@@ -138,6 +138,18 @@ class Ieee80211HtPhyPreamble extends Ieee80211PhyPreamble
 
 class Ieee80211HtPhyHeader extends Ieee80211PhyHeader
 {
+    chunkLength = b(48);
+    uint8_t mcs @bit(7);
+    bool fortyMhz;
+    bool smoothing = true;
+    bool notSounding = true;
+    bool reserved = true;
+    bool aggregation;
+    uint8_t stbc @bit(2);
+    bool ldpc;
+    bool shortGuardInterval;
+    uint8_t numExtensionSpatialStreams @bit(2);
+    uint8_t tail @bit(6);
 }
 
 // IEEE 802.11 21. High Throughput (VHT)
