@@ -240,7 +240,9 @@ class DeferralTest : public cSimpleModule, public cListener {
             if (scenario >= 5 && scenario != 8) {
                 ASSERT(sender->requests == 0 && sender->requestAck == SIMTIME_MAX);
                 ASSERT(sender->deferred(6));
-                auto release = SimTime(scenario == 9 ? 500 : scenario == 5 ? 100 : 450, SIMTIME_MS);
+                // In the CTS-loss case, release close enough to the lifetime
+                // deadline for expiry to intersect the ordinary RTS wait.
+                auto release = SimTime(scenario == 9 ? 511450 : scenario == 5 ? 100000 : 450000, SIMTIME_US);
                 wait(release - simTime());
                 sender->holdRequest = false;
                 senderRx->setContentionBlocked(false);
@@ -392,7 +394,6 @@ record-vector-results = false
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} >= 8 && ${scenario} <= 9 ? 1B : 2346B
-**.wlan[*].mac.hcf.rtsPolicy.ctsTimeout = ${scenario} == 9 ? 50ms : -1s
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = 0
 **.wlan[*].mac.hcf.edca.edcaf[*].recoveryProcedure.shortRetryLimit = ${scenario} == 9 ? 10 : 1

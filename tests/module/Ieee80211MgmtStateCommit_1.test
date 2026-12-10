@@ -3,6 +3,8 @@ Check complete HT and rate state inside association and Beacon callbacks.
 Drive a real HT association, final AP response ACKs, and accepted Beacons.
 Check pending AP cleanup, the STA Beacon timer, changed HT state, HT removal,
 and duplicate publication. The fixture does not write MIB records.
+Controlled updates include missing and contradictory HT elements to exercise
+publication and cleanup under malformed peer advertisements.
 Run 0 checks both endpoints. Run 1 checks AP callbacks independently.
 
 %extraargs: -r 0..1
@@ -38,6 +40,8 @@ class StateCommitAp : public Ieee80211MgmtAp
         request->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setTransmitterAddress(peer);
+        header->setReceiverAddress(mib->address);
+        header->setAddress3(mib->address);
         bool reassociation = dynamicPtrCast<Ieee80211ReassociationRequestFrame>(body) != nullptr;
         header->setType(reassociation ? ST_REASSOCIATIONREQUEST : ST_ASSOCIATIONREQUEST);
         if (reassociation)
@@ -204,7 +208,10 @@ class StateCommitTest : public cSimpleModule, public cListener
             staNotifications++;
         }
         if (controlled) {
-            ASSERT(rates->operational.legacyRates == std::set<bps>({Mbps(6)}));
+            if (isAp)
+                ASSERT(rates->operational.legacyRates == staMib->getLocalRateSet().operational.legacyRates);
+            else
+                ASSERT(rates->operational.legacyRates == std::set<bps>({Mbps(6)}));
             if (ht != nullptr)
                 ASSERT(ht->advertisedCapabilities.shortGi20 == expectedShortGi);
         }
@@ -220,8 +227,6 @@ class StateCommitTest : public cSimpleModule, public cListener
         rates.rate[0] = 6;
         rates.basicRate[0] = true;
         auto request = makeShared<Ieee80211AssociationRequestFrame>(*sta->request);
-        request->setSupportedRates(rates);
-        request->setExtendedSupportedRatesPresent(false);
         auto capabilities = staMib->localHtCapabilities;
         capabilities.shortGi20 = !capabilities.shortGi20;
         expectedShortGi = capabilities.shortGi20;
@@ -304,13 +309,20 @@ class StateCommitTest : public cSimpleModule, public cListener
         simpleSta->renew();
         ASSERT(simpleStaNotifications == 1 && simpleApNotifications == 1);
         auto refused = makeShared<Ieee80211ReassociationRequestFrame>();
+        refused->setSSID(request->getSSID());
         refused->setCurrentAP(apMib->address);
-        refused->setSupportedRates(rates);
+        refused->setSupportedRates(request->getSupportedRates());
+        refused->setExtendedSupportedRatesPresent(request->getExtendedSupportedRatesPresent());
+        refused->setExtendedSupportedRates(request->getExtendedSupportedRates());
         auto malformed = makeHtCapabilitiesElement(staMib->localHtCapabilities);
-        malformed.maxAmpduLengthExponent = 4;
+        malformed.txMcsSetDefined = false;
+        malformed.txRxMcsSetNotEqual = true;
         refused->setHtCapabilitiesPresent(true);
         refused->setHtCapabilities(malformed);
-        refused->setChunkLength(B(10) + getHtMgmtElementsLength(refused));
+        auto extendedRateCount = refused->getExtendedSupportedRatesPresent() ?
+            2 + refused->getExtendedSupportedRates().numRates : 0;
+        refused->setChunkLength(B(14 + strlen(refused->getSSID()) + refused->getSupportedRates().numRates + extendedRateCount) +
+                                getHtMgmtElementsLength(refused));
         checkRefusal = true;
         ap->completeRequest(staMib->address, refused);
         ASSERT(ap->response->getStatusCode() == SC_UNSUP_CAP);

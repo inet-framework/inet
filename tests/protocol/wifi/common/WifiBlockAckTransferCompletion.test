@@ -136,6 +136,7 @@ cmdenv-stop-batch-on-error = false
 **.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${scenario} == "smallWindow" ? 1 : 64
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
 sim-time-limit = 1.1s
+**.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

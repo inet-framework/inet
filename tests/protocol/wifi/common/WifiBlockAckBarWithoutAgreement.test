@@ -134,6 +134,7 @@ network = LifecycleBarNetwork
 *.sta1.app[0].stopTime = ${control} ? 1.003s : 2.003s
 *.sta1.app[0].sendInterval = 0.1ms
 sim-time-limit = 1.2s
+**.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

@@ -23,6 +23,7 @@ class ActionDispatchHcf : public Hcf {
     int responses = 0;
     int delivered = 0;
     Ptr<const Ieee80211AddbaResponse> response;
+    Ptr<const Ieee80211BasicBlockAck> feedback;
     void checkAgreementDeadline() {
         Enter_Method("checkAgreementDeadline");
         receiveRequest(false);
@@ -56,17 +57,6 @@ class ActionDispatchHcf : public Hcf {
         ASSERT(response != nullptr && response->getBufferSize() == 8);
         auto agreement = recipientBlockAckAgreementHandler->getAgreement(5, MacAddress("02:00:00:00:00:02"));
         ASSERT(agreement != nullptr && agreement->getBufferSize() == 8);
-        auto bar = makeShared<Ieee80211BasicBlockAckReq>();
-        bar->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
-        bar->setReceiverAddress(mac->getAddress());
-        bar->setTidInfo(5);
-        bar->setStartingSequenceNumber(SequenceNumberCyclic(104));
-        bar->setFragmentNumber(0);
-        auto request = new Packet("bar-before-data", bar);
-        request->insertAtBack(makeShared<Ieee80211MacTrailer>());
-        request->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-        processLowerFrame(request, bar);
-        ASSERT(delivered == 0);
         auto data = makeShared<Ieee80211DataHeader>();
         data->setType(ST_DATA_WITH_QOS);
         data->addChunkLength(QOSCONTROL_PART_LENGTH);
@@ -74,7 +64,7 @@ class ActionDispatchHcf : public Hcf {
         data->setReceiverAddress(mac->getAddress());
         data->setAddress3(data->getTransmitterAddress());
         data->setTid(5);
-        data->setSequenceNumber(SequenceNumberCyclic(104));
+        data->setSequenceNumber(SequenceNumberCyclic(100));
         data->setAckPolicy(BLOCK_ACK);
         auto packet = new Packet("first-data", data);
         packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
@@ -82,6 +72,19 @@ class ActionDispatchHcf : public Hcf {
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
         processLowerFrame(packet, data);
         ASSERT(delivered == 1);
+        auto bar = makeShared<Ieee80211BasicBlockAckReq>();
+        bar->setTransmitterAddress(data->getTransmitterAddress());
+        bar->setReceiverAddress(data->getReceiverAddress());
+        bar->setTidInfo(5);
+        bar->setStartingSequenceNumber(SequenceNumberCyclic(100));
+        auto request = new Packet("bar-after-data", bar);
+        request->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        request->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
+        processLowerFrame(request, bar);
+        ASSERT(feedback && feedback->getReceiverAddress() == data->getTransmitterAddress());
+        ASSERT(feedback->getTidInfo() == 5 && feedback->getStartingSequenceNumber() == data->getSequenceNumber());
+        ASSERT(feedback->getBlockAckBitmap(0).getBit(0));
+        ASSERT(!feedback->getBlockAckBitmap(1).getBit(0));
     }
   protected:
     void sendUp(const std::vector<Packet *>& frames) override {
@@ -95,9 +98,11 @@ class ActionDispatchHcf : public Hcf {
         dispatches++;
         Hcf::recipientProcessReceivedManagementFrame(header);
     }
-    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>&,
+    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
             Packet *, const Ptr<const Ieee80211MacHeader>&) override {
         acknowledgments++;
+        if (auto blockAck = dynamicPtrCast<const Ieee80211BasicBlockAck>(header))
+            feedback = blockAck;
         delete packet;
     }
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {

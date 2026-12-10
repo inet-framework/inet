@@ -201,7 +201,7 @@ module TightOpeningHcf extends BlockAckLifecycleHcf
 *.sta2.app[1].startTime = 1.0195s
 *.sta2.app[1].stopTime = 1.0196s
 *.sta2.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 2986us
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 3008us
 **.hcf.rtsPolicy.rtsThreshold = 100B
 *.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${scenario} != 0 ? 54Mbps : 6Mbps
 *.sta1.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} >= 2 ? 24Mbps : -1bps

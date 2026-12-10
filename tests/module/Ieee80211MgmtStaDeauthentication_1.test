@@ -101,13 +101,17 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     }
     bool hasPeerHtState(const MacAddress& address) const { return mib->findPeerHtState(address) != nullptr; }
 
-    void deliverDeauthentication(const MacAddress& transmitter, const MacAddress& address3)
+    void deliverDeauthentication(const MacAddress& transmitter)
     {
         Enter_Method("deliverDeauthentication");
-        auto packet = new Packet("Deauthentication");
+        auto body = makeShared<Ieee80211DeauthenticationFrame>();
+        body->setReasonCode(RC_UNSPECIFIED);
+        auto packet = new Packet("Deauthentication", body);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setTransmitterAddress(transmitter);
-        header->setAddress3(address3);
+        header->setType(ST_DEAUTHENTICATION);
+        header->setReceiverAddress(mib->address);
+        header->setAddress3(transmitter);
         handleDeauthenticationFrame(packet, header);
     }
 
@@ -117,10 +121,16 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
         auto packet = new Packet("AssociationResponse");
         auto body = makeShared<Ieee80211AssociationResponseFrame>();
         body->setStatusCode(statusCode);
-        body->setChunkLength(B(6));
+        if (statusCode == SC_SUCCESSFUL)
+            body->setAid(1);
+        setSupportedRateElements(body);
+        body->setChunkLength(B(6) + getSupportedRateElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setTransmitterAddress(transmitter);
+        header->setType(reassociation ? ST_REASSOCIATIONRESPONSE : ST_ASSOCIATIONRESPONSE);
+        header->setReceiverAddress(mib->address);
+        header->setAddress3(transmitter);
         processAssociationResponse(packet, header, reassociation);
     }
 
@@ -172,16 +182,15 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         const MacAddress targetAp("02:00:00:00:00:02");
         const MacAddress foreignAp("02:00:00:00:00:03");
 
-        // Address 2 identifies the sender. A forged/different Address 3 must
-        // not tear down the current association.
+        // A valid foreign-AP frame cannot tear down the current association.
         mgmt->setAssociated(currentAp);
         mgmt->installPeerHtState(currentAp);
-        mgmt->deliverDeauthentication(foreignAp, currentAp);
+        mgmt->deliverDeauthentication(foreignAp);
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
         ASSERT(mgmt->hasBeaconTimer());
         ASSERT(mgmt->hasPeerHtState(currentAp));
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
 
         // The associated AP's discovery entry and negotiated HT state are
@@ -189,7 +198,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->setAssociated(currentAp);
         mgmt->installPeerHtState(currentAp);
         ASSERT(mgmt->isAuthenticated(currentAp));
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress().isUnspecified());
         ASSERT(!mgmt->hasBeaconTimer());
@@ -203,7 +212,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->clearCachedAccessPoints();
         mgmt->setAssociated(currentAp, false);
         mgmt->installPeerHtState(currentAp);
-        mgmt->deliverDeauthentication(currentAp, currentAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress().isUnspecified());
         ASSERT(!mgmt->hasBeaconTimer());
@@ -215,20 +224,20 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->installPeerHtState(currentAp);
         mgmt->authenticatePeer(foreignAp);
         mgmt->installPeerHtState(foreignAp);
-        mgmt->deliverDeauthentication(foreignAp, currentAp);
+        mgmt->deliverDeauthentication(foreignAp);
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
         ASSERT(mgmt->hasBeaconTimer());
         ASSERT(mgmt->hasPeerHtState(currentAp));
         ASSERT(!mgmt->isAuthenticated(foreignAp));
         ASSERT(!mgmt->hasPeerHtState(foreignAp));
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
 
         // A current-AP deauthentication does not cancel a reassociation to a
         // different AP; that transaction can still complete successfully.
         mgmt->setAssociated(currentAp);
         mgmt->preparePendingAssociation(targetAp, true);
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress().isUnspecified());
         ASSERT(mgmt->hasPendingAssociation());
@@ -240,7 +249,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         ASSERT(!mgmt->hasPendingAssociation());
         ASSERT(mgmt->reassociationConfirms == 1);
         ASSERT(mgmt->lastReassociationResult == PRC_SUCCESS);
-        mgmt->deliverDeauthentication(targetAp, foreignAp);
+        mgmt->deliverDeauthentication(targetAp);
 
         // A deauthentication from an unrelated AP does not cancel an initial
         // association to the pending target, but the target's deauthentication
@@ -251,7 +260,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->installPeerHtState(targetAp);
         mgmt->installPeerHtState(foreignAp);
         int associationConfirmsBeforeTargetDeauthentication = mgmt->associationConfirms;
-        mgmt->deliverDeauthentication(foreignAp, targetAp);
+        mgmt->deliverDeauthentication(foreignAp);
         ASSERT(mgmt->hasPendingAssociation());
         ASSERT(mgmt->isPendingAssociationScheduled());
         ASSERT(mgmt->isAuthenticated(targetAp));
@@ -259,7 +268,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         ASSERT(!mgmt->isAuthenticated(foreignAp));
         ASSERT(!mgmt->hasPeerHtState(foreignAp));
         ASSERT(mgmt->associationConfirms == associationConfirmsBeforeTargetDeauthentication);
-        mgmt->deliverDeauthentication(targetAp, foreignAp);
+        mgmt->deliverDeauthentication(targetAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(!mgmt->hasPendingAssociation());
         ASSERT(!mgmt->isReassociationPending());
@@ -271,7 +280,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         ASSERT(mgmt->lastAssociationConfirmationSawTerminalState);
         mgmt->deliverAssociationResponse(targetAp, false, SC_SUCCESSFUL);
         ASSERT(!mgmt->isAssociated());
-        mgmt->deliverDeauthentication(targetAp, foreignAp);
+        mgmt->deliverDeauthentication(targetAp);
         ASSERT(mgmt->associationConfirms == associationConfirmsBeforeTargetDeauthentication + 1);
 
         // A target deauthentication cancels a reassociation without disturbing
@@ -282,7 +291,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->installPeerHtState(targetAp);
         int reassociationConfirmsBeforeTargetDeauthentication = mgmt->reassociationConfirms;
         associationConfirmsBeforeTargetDeauthentication = mgmt->associationConfirms;
-        mgmt->deliverDeauthentication(targetAp, currentAp);
+        mgmt->deliverDeauthentication(targetAp);
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
         ASSERT(mgmt->hasBeaconTimer());
@@ -297,20 +306,20 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         ASSERT(mgmt->lastReassociationConfirmationSawTerminalState);
         ASSERT(mgmt->associationConfirms == associationConfirmsBeforeTargetDeauthentication);
         mgmt->deliverAssociationResponse(targetAp, true, SC_SUCCESSFUL);
-        mgmt->deliverDeauthentication(targetAp, currentAp);
+        mgmt->deliverDeauthentication(targetAp);
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
         ASSERT(mgmt->hasBeaconTimer());
         ASSERT(mgmt->hasPeerHtState(currentAp));
         ASSERT(mgmt->reassociationConfirms == reassociationConfirmsBeforeTargetDeauthentication + 1);
-        mgmt->deliverDeauthentication(currentAp, targetAp);
+        mgmt->deliverDeauthentication(currentAp);
 
         // A same-peer pending association is canceled once, and its refusal
         // is observed only after current association state was cleared.
         mgmt->setAssociated(currentAp);
         mgmt->preparePendingAssociation(currentAp, false);
         int associationConfirmsBeforeSamePeer = mgmt->associationConfirms;
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(!mgmt->hasPendingAssociation());
         ASSERT(!mgmt->isReassociationPending());
@@ -326,7 +335,7 @@ class Ieee80211MgmtStaDeauthenticationTest : public cSimpleModule
         mgmt->setAssociated(currentAp);
         mgmt->preparePendingAssociation(currentAp, true);
         int reassociationConfirmsBeforeSamePeer = mgmt->reassociationConfirms;
-        mgmt->deliverDeauthentication(currentAp, foreignAp);
+        mgmt->deliverDeauthentication(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(!mgmt->hasPendingAssociation());
         ASSERT(!mgmt->isReassociationPending());

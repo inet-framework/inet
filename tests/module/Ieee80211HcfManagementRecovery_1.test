@@ -11,6 +11,7 @@ The 24 runs cover seeds 0/1/2, short/long frames, retry limits 1/2 and CW satura
 // Author: Miguel González-López
 #include "inet/common/InitStages.h"
 #include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/contract/FrameTransmissionDetails_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
@@ -44,14 +45,14 @@ class TestRecoveryMgmtAp : public Ieee80211MgmtAp
         auto packet = new Packet("AssociationRequest");
         auto body = makeShared<Ieee80211AssociationRequestFrame>();
         body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
-        body->setChunkLength(B(1));
+        setSupportedRateElements(body);
+        body->setChunkLength(B(6 + strlen(body->getSSID())) + getSupportedRateElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_ASSOCIATIONREQUEST);
+        header->setReceiverAddress(mib->address);
         header->setTransmitterAddress(address);
+        header->setAddress3(mib->address);
         handleAssociationRequestFrame(packet, header);
         return mib->reserveAssociationId(address);
     }
@@ -60,6 +61,12 @@ class TestRecoveryMgmtAp : public Ieee80211MgmtAp
     {
         auto it = staList.find(address);
         return it != staList.end() && it->second.pendingAssociationTransactionId != 0;
+    }
+
+    void sendBeaconForTest()
+    {
+        Enter_Method("sendBeaconForTest");
+        sendBeacon();
     }
 
 
@@ -138,26 +145,21 @@ class TestManagementRecoveryHcf : public Hcf
         vo->getRecoveryProcedure()->dropFrame(header);
     }
 
-    void sendGroup(bool management)
+    void sendGroupData()
     {
-        Enter_Method("sendGroup");
-        auto packet = new Packet(management ? "group-management" : "group-qos");
-        Ptr<Ieee80211DataOrMgmtHeader> header;
-        if (management) {
-            auto mgmt = makeShared<Ieee80211MgmtHeader>();
-            mgmt->setType(ST_BEACON);
-            header = mgmt;
-        }
-        else {
-            auto data = makeShared<Ieee80211DataHeader>();
-            data->setType(ST_DATA_WITH_QOS);
-            data->setTid(6);
-            data->setAckPolicy(NO_ACK);
-            header = data;
-        }
+        Enter_Method("sendGroupData");
+        auto packet = new Packet("group-qos");
+        auto header = makeShared<Ieee80211DataHeader>();
+        header->setType(ST_DATA_WITH_QOS);
+        header->addChunkLength(QOSCONTROL_PART_LENGTH);
+        header->setTid(6);
+        header->setAckPolicy(NO_ACK);
+        header->setFromDS(true);
         header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
-        header->setTransmitterAddress(MacAddress("02:00:00:00:00:01"));
+        header->setTransmitterAddress(mac->getAddress());
+        header->setAddress3(mac->getAddress());
         packet->insertAtBack(header);
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(26)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         processUpperFrame(packet, header);
     }
@@ -311,7 +313,7 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
         counters->resetStationLongRetryCount();
         counters->incrementStationShortRetryCount();
         counters->incrementStationLongRetryCount();
-        hcf->sendGroup(true);
+        mgmt->sendBeaconForTest();
         wait(SimTime(2, SIMTIME_MS));
         ASSERT(hcf->groupFrames == 1);
         ASSERT(vo->getEdcaRetryCount() == 0);
@@ -319,10 +321,11 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
         counters->incrementStationShortRetryCount();
         counters->incrementStationLongRetryCount();
         hcf->seedQosCounter();
-        hcf->sendGroup(false);
+        hcf->sendGroupData();
         wait(SimTime(2, SIMTIME_MS));
         ASSERT(hcf->groupFrames == 2);
         // A completed QoS group TXOP resets both the station SRC and CW.
+        ASSERT(vo->getEdcaRetryCount() == 0);
         auto cwMin = (int)vo->par("cwMin").intValue();
         auto cwMax = (int)vo->par("cwMax").intValue();
         if (vo->getCw() != cwMin)

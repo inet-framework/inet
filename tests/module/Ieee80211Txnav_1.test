@@ -3,7 +3,7 @@ Check successful-holder TXNAV and CTS responses through HCF, Tx, and Rx.
 Check single protection after a slower successor fails admission.
 Check multiple protection after a successful group frame.
 Check shorter, zero, expired, and PPDU-end countdown updates independently of received NAV.
-Check another AC after an initial DATA failure with a 200 us ACK timeout.
+Check another AC after an initial DATA failure with the ordinary OFDM ACK start timeout.
 
 %extraargs: -r 0..4
 %file: Txnav.cc
@@ -62,6 +62,7 @@ class TxnavHcf : public Hcf {
     int starts = 0;
     bool refused = false;
     TxnavSelection tracedSelection;
+    simtime_t firstDataEnd = -1;
     simtime_t failedSequenceFinish = -1;
     simtime_t nextGrant = -1;
     int bestEffortAcks = 0;
@@ -81,11 +82,17 @@ class TxnavHcf : public Hcf {
                 inject(26, false, 6);
             }
             else if (starts == 2) {
+                ASSERT(edca->getChannelOwner()->getAccessCategory() == AC_VO);
                 ASSERT(failedSequenceFinish >= SIMTIME_ZERO);
                 nextGrant = simTime();
                 ASSERT(nextGrant >= failedSequenceFinish + SimTime(34, SIMTIME_US));
             }
         }
+    }
+    void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        if (par("failureProbe").boolValue() && starts == 1 && header->getType() == ST_DATA_WITH_QOS)
+            firstDataEnd = simTime();
+        Hcf::transmissionComplete(packet, header);
     }
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
         if (par("firstRefusal").boolValue() && !refused) {
@@ -125,6 +132,8 @@ class TxnavHcf : public Hcf {
             ASSERT(starts == 1 && failures == 1);
             ASSERT(check_and_cast<TxnavRx *>(getParentModule()->getSubmodule("rx"))->successes == 0);
             ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+            // OFDM ACK start timeout: SIFS (16 us) + SlotTime (9 us) + RXSTART delay (20 us).
+            ASSERT(firstDataEnd >= SIMTIME_ZERO && simTime() == firstDataEnd + SimTime(45, SIMTIME_US));
             failedSequenceFinish = simTime();
         }
         if (par("firstRefusal").boolValue() && finishes == 0) {
@@ -339,7 +348,9 @@ record-scalar-results = false
 **.wlan[*].mac.qosStation = true
 **.wlan[*].mac.hcf.typename = "TxnavHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = false
-**.wlan[*].mac.hcf.originatorAckPolicy.ackTimeout = ${scenario} >= 3 ? 200us : -1s
+# IEEE 802.11-2024 Table 17-24 gives a 20 us RXSTART delay, while
+# INET's 20 MHz OFDM mode currently supplies 25 us.
+**.wlan[*].mac.hcf.originatorAckPolicy.ackTimeout = ${scenario} >= 3 ? 45us : -1s
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps

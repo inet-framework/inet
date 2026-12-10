@@ -7,7 +7,7 @@ b/a/g/n/ac, so this is a cross-generation test (run here on the 11ac config).
 
 %file: WifiAssociation.cc
 
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
 
 namespace inet {
 namespace protocoltest {
@@ -20,9 +20,26 @@ Define_ProtocolTest(wifi_association)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 8").describe("a Beacon from the AP").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 11").describe("an Authentication request").within(2.0))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 11").describe("the Authentication response").within(2.0))
+                  .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
+                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:11") &&
+                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
+                             body && body->getSequenceNumber() == 1 && !body->isLast();
+                  })
+                  .describe("an Authentication request").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
+                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
+                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:11") &&
+                             body && body->getSequenceNumber() == 2 && body->isLast() &&
+                             body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                  })
+                  .describe("the Authentication response").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 0").describe("an Association Request").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
@@ -36,6 +53,9 @@ Define_ProtocolTest(wifi_association)
 
 [General]
 *.tester.testName = "wifi_association"
+*.ap.wlan[*].mgmt.numAuthSteps = 2
+*.ap.wlan[*].address = "02:00:00:00:00:01"
+*.sta1.wlan[*].address = "02:00:00:00:00:11"
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 

@@ -1,5 +1,9 @@
 %description:
-Check Action reception during the final ADDBA Request ACK wait through initialized Basic HCF. The request uses production contention, transmission, and frame-sequence handling. The fixture supplies the initial request record and injects an incoming Action after transmission. Matching success and rejection must suppress obsolete request failure. Wrong-token and unrelated-Action controls must retain ordinary request failure. The test does not model wireless reception or peer contention.
+Check Action handling during the final ADDBA Request ACK wait through initialized Basic HCF.
+The fixture injects the receive-start at SIFS and the completed Action after its PPDU airtime,
+using the ordinary ACK start timeout. Matching success and rejection must suppress obsolete
+request failure. Wrong-token and unrelated-Action controls must retain ordinary request failure.
+This models the originator's handling of an unexpected Action in place of its ACK.
 
 %extraargs: -r 0..3
 
@@ -101,11 +105,20 @@ class ResponseWaitHcf : public Hcf {
             Hcf::receiveSignal(source, signal, object, details);
     }
     void handleMessage(cMessage *message) override {
-        if (message->isName("injectAction")) {
+        if (message->isName("startActionReception")) {
+            delete message;
+            ASSERT(startRxTimer->isScheduled());
+            rx->receptionStateChanged(physicallayer::IRadio::RECEPTION_STATE_RECEIVING);
+            rx->receivedSignalPartChanged(physicallayer::IRadioSignal::SIGNAL_PART_WHOLE);
+            auto mode = modeSet->getMode(bps(6000000));
+            auto length = par("scenario").intValue() == 3 ? LENGTH_ADDBAREQ : LENGTH_ADDBARESP;
+            scheduleAfter(mode->getDuration(length), new cMessage("injectAction"));
+        }
+        else if (message->isName("injectAction")) {
             delete message;
             ASSERT(frameSequenceHandler->isSequenceRunning());
             ASSERT(frameSequenceHandler->getContext()->getLastStep()->getType() == IFrameSequenceStep::Type::RECEIVE);
-            ASSERT(startRxTimer->isScheduled());
+            ASSERT(!startRxTimer->isScheduled() && rx->isReceptionInProgress());
             int scenario = par("scenario");
             Ptr<Ieee80211MgmtHeader> header;
             if (scenario == 3) {
@@ -136,6 +149,7 @@ class ResponseWaitHcf : public Hcf {
             dispatchingAction = true;
             processLowerFrame(packet, header);
             dispatchingAction = false;
+            rx->receptionStateChanged(physicallayer::IRadio::RECEPTION_STATE_IDLE);
             scheduleAfter(SimTime(1, SIMTIME_NS), new cMessage("verify"));
         }
         else if (message->isName("verify")) {
@@ -150,7 +164,7 @@ class ResponseWaitHcf : public Hcf {
         Hcf::originatorProcessTransmittedFrame(packet);
         if (request) {
             attempts++;
-            scheduleAfter(SimTime(100, SIMTIME_US), new cMessage("injectAction"));
+            scheduleAfter(modeSet->getMode(bps(6000000))->getSifsTime(), new cMessage("startActionReception"));
         }
     }
     void originatorProcessFailedFrame(Packet *packet) override {
@@ -226,7 +240,6 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.scenario = ${0..3}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
-**.wlan[*].mac.hcf.originatorAckPolicy.ackTimeout = 1ms
 **.mgmtAndNonQoSRecoveryProcedure.shortRetryLimit = 1
 **.mgmtAndNonQoSRecoveryProcedure.longRetryLimit = 1
 **.mobility.initFromDisplayString = false

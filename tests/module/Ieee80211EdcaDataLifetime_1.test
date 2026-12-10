@@ -113,13 +113,21 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
         int scenario = par("scenario");
         for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
             auto configured = edca->getEdcaf(static_cast<AccessCategory>(ac))->par("msduLifetime").doubleValue();
-            auto expected = scenario == 2 ? SimTime(1) : scenario == 3 ? SimTime(100) :
-                scenario == 15 ? SimTime(2, SIMTIME_MS) :
-                (scenario >= 8 && scenario <= 10) || scenario == 14 ? SimTime(100, SIMTIME_US) :
+            auto expected = scenario == 2 ? SimTime(999424, SIMTIME_US) : scenario == 3 ? SimTime(51200, SIMTIME_MS) :
+                scenario == 15 ? SimTime(2048, SIMTIME_US) :
+                (scenario >= 8 && scenario <= 10) || scenario == 14 ? SimTime(1024, SIMTIME_US) :
                 SimTime(512, SIMTIME_MS);
             ASSERT(SimTime(configured) == expected);
         }
         auto receiverMac = getParentModule()->getSubmodule("receiver")->getSubmodule("wlan", 0)->getSubmodule("mac");
+        if (scenario == 5 || scenario == 7) {
+            auto senderMib = check_and_cast<Ieee80211Mib *>(mac->getParentModule()->getSubmodule("mib"));
+            auto receiverMib = check_and_cast<Ieee80211Mib *>(receiverMac->getParentModule()->getSubmodule("mib"));
+            Ieee80211HtOperation operation;
+            operation.primaryChannel = 0;
+            senderMib->setPeerHtCapabilities(receiverMib->address, receiverMib->localHtCapabilities, operation);
+            ASSERT(senderMib->findPeerHtState(receiverMib->address)->valid);
+        }
         auto receiverEdca = check_and_cast<Edca *>(receiverMac->getSubmodule("hcf")->getSubmodule("edca"));
         for (int ac = 0; ac < AC_NUMCATEGORIES; ac++)
             ASSERT(SimTime(receiverEdca->getEdcaf(static_cast<AccessCategory>(ac))->par("msduLifetime").doubleValue()) ==
@@ -266,6 +274,9 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
         }
         else {
             accept("exchange", scenario == 9 || scenario == 15 ? "02:00:00:00:00:03" : "02:00:00:00:00:02");
+            // Leave 100 us of the one-TU lifetime when contention starts.
+            if ((scenario >= 8 && scenario <= 10) || scenario == 14)
+                wait(SimTime(924, SIMTIME_US));
             rx->setContentionBlocked(false);
             if (scenario == 8 || scenario == 9) {
                 wait(SimTime(101, SIMTIME_US));
@@ -366,21 +377,23 @@ record-vector-results = false
 record-scalar-results = false
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
-**.wlan[*].opMode = "a"
+**.wlan[*].opMode = ${scenario} == 5 || ${scenario} == 7 ? "ac" : "a"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.qosStation = true
 *.test.scenario = ${scenario=0..18}
 *.arrival.scenario = ${scenario}
 **.wlan[*].mac.hcf.typename = "LifetimeHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} == 1
-*.host.wlan[*].mac.hcf.edca.edcaf[*].msduLifetime = (${scenario} == 2 ? 1s : ${scenario} == 3 ? 100s : ${scenario} == 15 ? 2ms : (${scenario} >= 8 && ${scenario} <= 10) || ${scenario} == 14 ? 100us : 0.512s)
+*.host.wlan[*].mac.hcf.edca.edcaf[*].msduLifetime = (${scenario} == 2 ? 999424us : ${scenario} == 3 ? 51200ms : ${scenario} == 15 ? 2048us : (${scenario} >= 8 && ${scenario} <= 10) || ${scenario} == 14 ? 1024us : 0.512s)
 *.host.wlan[*].mac.hcf.edca.edcaf[*].recoveryProcedure.shortRetryLimit = ${scenario} == 15 ? 100 : 7
 *.host.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == 14 ? 0B : ${scenario} == 18 ? 150B : 2346B
 *.host.wlan[*].mac.hcf.testIfs = ${scenario} == 10 ? 200us : 0s
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = "BasicMsduAggregationPolicy"
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = ${scenario} == 5 || ${scenario} == 7 ? 2 : 1000
 **.wlan[*].mac.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
-**.wlan[*].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${scenario} == 6 ? 130B : 1500B
+**.wlan[*].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${scenario} == 6 ? 256B : 1500B
 **.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMin = 0
 *.host.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 14 ? 7 : 0

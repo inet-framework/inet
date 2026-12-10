@@ -166,7 +166,7 @@ record-scalar-results = false
 **.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${fragmentation=2346B,2346B,300B,300B}
 **.rtsPolicy.rtsThreshold = ${rts=500B,4096B,4096B,100B ! fragmentation}
 **.txopProcedure.protectionMechanism = ${protection="multiple","multiple","single","single" ! fragmentation}
-**.txopProcedure.txopLimit = ${limit=1024us,1024us,300us,3000us ! fragmentation}
+**.txopProcedure.txopLimit = ${limit=1024us,1024us,288us,3008us ! fragmentation}
 *.sta1.wlan[*].mac.hcf.expectContinuation = ${continues=true,true,false,true ! fragmentation}
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.wlan[*].radio.receiver.sensitivity = -105dBm

@@ -106,8 +106,10 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
         body->setStatusCode(statusCode);
         body->setAid(1);
         Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
+        rates.numRates = 3;
         rates.rate[0] = 6;
+        rates.rate[1] = 12;
+        rates.rate[2] = 24;
         body->setSupportedRates(rates);
 
         auto capabilities = mib->localHtCapabilities;
@@ -119,23 +121,27 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
             capabilities.supportedChannelWidths.insert(MHz(40));
         capabilities.shortGi20 = shortGi20;
         capabilities.shortGi40 = shortGi40;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 16; i++)
             capabilities.rxMcsSupported[i] = true;
+        for (int i = 0; i < 8; i++)
             operation.basicMcsSupported[i] = true;
-        }
         capabilities.txMcsNss.maxMcsPerNss[0] = 7;
+        capabilities.txMcsNss.maxMcsPerNss[1] = 7;
         setHtCapabilities(body, capabilities);
         const auto *band = &physicallayer::Ieee80211CompliantBands::band2_4GHz;
         setHtOperation(body, band, operation);
 
-        body->setChunkLength(B(9) + getHtMgmtElementsLength(body));
+        body->setChunkLength(B(6) + getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         auto packet = new Packet("AssociationResponse");
         packet->insertAtBack(body);
         int channelNumber = mib->getHtOperation().primaryChannel;
         physicallayer::Ieee80211Channel channel(band, channelNumber);
         packet->addTag<physicallayer::Ieee80211ChannelInd>()->setChannel(&channel);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(reassociation ? ST_REASSOCIATIONRESPONSE : ST_ASSOCIATIONRESPONSE);
+        header->setReceiverAddress(mib->address);
         header->setTransmitterAddress(address);
+        header->setAddress3(address);
         processAssociationResponse(packet, header, reassociation);
     }
 
@@ -145,9 +151,9 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
             int secondaryChannelOffset = 0,
             bool shortGi20 = true,
             bool shortGi40 = false,
-            const std::vector<int>& supportedMcs = {0, 1, 2, 3, 4, 5, 6, 7},
+            const std::vector<int>& optionalMcs = {},
             const std::vector<int>& basicMcs = {0, 1, 2, 3, 4, 5, 6, 7},
-            simtime_t beaconInterval = SimTime(100, SIMTIME_MS),
+            simtime_t beaconInterval = SimTime(102400, SIMTIME_US),
             bool malformedOperation = false)
     {
         Enter_Method("deliverBeaconFrame");
@@ -157,8 +163,10 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
         body->setChannelNumber(primaryChannel);
         body->setBeaconInterval(beaconInterval);
         Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
+        rates.numRates = 3;
         rates.rate[0] = 6;
+        rates.rate[1] = 12;
+        rates.rate[2] = 24;
         body->setSupportedRates(rates);
 
         if (htPresent) {
@@ -168,15 +176,16 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
                 capabilities.supportedChannelWidths.insert(MHz(40));
             capabilities.shortGi20 = shortGi20;
             capabilities.shortGi40 = shortGi40;
-            int maxMcs = -1;
-            for (int mcs : supportedMcs) {
-                if (mcs >= 0 && mcs < 77) {
-                    capabilities.rxMcsSupported[mcs] = true;
-                    if (mcs < 8 && mcs > maxMcs)
-                        maxMcs = mcs;
-                }
+            for (int mcs = 0; mcs < 16; ++mcs)
+                capabilities.rxMcsSupported[mcs] = true;
+            capabilities.txMcsNss.maxMcsPerNss[0] = 7;
+            capabilities.txMcsNss.maxMcsPerNss[1] = 7;
+            for (int mcs : optionalMcs) {
+                capabilities.rxMcsSupported[mcs] = true;
+                if (mcs < 32)
+                    capabilities.txMcsNss.maxMcsPerNss[mcs / 8] =
+                        std::max(capabilities.txMcsNss.maxMcsPerNss[mcs / 8], mcs % 8);
             }
-            capabilities.txMcsNss.maxMcsPerNss[0] = maxMcs;
             setHtCapabilities(body, capabilities);
 
             Ieee80211HtOperation operation;
@@ -196,7 +205,8 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
                 body->setHtOperation(opElement);
             }
         }
-        body->setChunkLength(B(8 + 2 + 2 + (2 + 10)) + B(3) + getHtMgmtElementsLength(body));
+        body->setChunkLength(B(8 + 2 + 2 + 2 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         auto packet = new Packet("Beacon");
         packet->insertAtBack(body);
         packet->addTag<SignalPowerInd>()->setPower(mW(1));
@@ -205,7 +215,9 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
         packet->addTag<physicallayer::Ieee80211ChannelInd>()->setChannel(&channel);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(ST_BEACON);
+        header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(address);
+        header->setAddress3(address);
         handleBeaconFrame(packet, header);
     }
 
@@ -332,7 +344,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
 
         // 4. Subsequent Beacon disables Short Guard Interval (20 MHz, Long GI)
         wait(SimTime(1, SIMTIME_US));
-        mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false);
+        mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false, {16});
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->hasPeerHtState(apAddress));
         ASSERT(!mgmt->getAssocApForTest().htCapabilities.shortGi20);
@@ -340,19 +352,19 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         // Rate selection must demote to 20 MHz Long GI MCS 7; cannot retain obsolete Short GI constraint
         checkUnicastMode(MHz(20), false, 7);
 
-        // 5. Subsequent Beacon restricts supported MCS to MCS 0 only
+        // 5. A subsequent Beacon removes optional MCS 16.
+        ASSERT(mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[16]);
         wait(SimTime(1, SIMTIME_US));
-        mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false, {0}, {0});
+        mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false);
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->hasPeerHtState(apAddress));
         ASSERT(mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[0]);
-        ASSERT(!mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[7]);
+        ASSERT(!mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[16]);
         ASSERT(mgmt->getPeerHtState(apAddress)->negotiatedCapabilities.localTxPeerRx.supportedMcs[0]);
-        ASSERT(!mgmt->getPeerHtState(apAddress)->negotiatedCapabilities.localTxPeerRx.supportedMcs[7]);
-        // Rate selection must demote to MCS 0; cannot retain obsolete MCS 7 constraint
-        checkUnicastMode(MHz(20), false, 0);
+        ASSERT(mgmt->getPeerHtState(apAddress)->negotiatedCapabilities.localTxPeerRx.supportedMcs[7]);
+        checkUnicastMode(MHz(20), false, 7);
 
-        // 6. Subsequent Beacon switches to Legacy advertisement (no HT elements)
+        // 6. Exercise defensive fallback when the existing HT AP omits its HT elements.
         wait(SimTime(1, SIMTIME_US));
         mgmt->deliverBeaconFrame(apAddress, false);
         // Association is PRESERVED, beacon timeout timer still active
@@ -367,7 +379,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
 
         // 7. Subsequent Beacon advertises unusable HT (unsupported Basic MCS 32 only)
         wait(SimTime(1, SIMTIME_US));
-        mgmt->deliverBeaconFrame(apAddress, true, 20, 0, true, false, {0, 1, 2, 3, 4, 5, 6, 7}, {32});
+        mgmt->deliverBeaconFrame(apAddress, true, 40, 1, true, false, {32}, {32});
         // Association is PRESERVED
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->hasBeaconTimeoutForTest());
@@ -380,9 +392,9 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
 
         // 8. Subsequent Beacon restores full 40 MHz Short GI HT advertisement + updates beacon interval
         wait(SimTime(1, SIMTIME_US));
-        simtime_t newBeaconInterval = SimTime(200, SIMTIME_MS);
+        simtime_t newBeaconInterval = SimTime(204800, SIMTIME_US);
         mgmt->deliverBeaconFrame(apAddress, true, 40, 1, true, true,
-                {0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 2, 3, 4, 5, 6, 7}, newBeaconInterval);
+                {}, {0, 1, 2, 3, 4, 5, 6, 7}, newBeaconInterval);
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->hasPeerHtState(apAddress));
         ASSERT(mgmt->getAssocApForTest().htOperation.operatingChannelWidth == MHz(40));
@@ -398,7 +410,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         wait(SimTime(1, SIMTIME_US));
         simtime_t deadlineBeforeMalformed = mgmt->getBeaconTimeoutArrivalForTest();
         mgmt->deliverBeaconFrame(apAddress, true, 40, 1, true, true,
-                {0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 2, 3, 4, 5, 6, 7}, newBeaconInterval, true);
+                {}, {0, 1, 2, 3, 4, 5, 6, 7}, newBeaconInterval, true);
         // Beacon deadline must NOT be extended for rejected beacon
         ASSERT(mgmt->getBeaconTimeoutArrivalForTest() == deadlineBeforeMalformed);
         // Authoritative state must NOT be corrupted

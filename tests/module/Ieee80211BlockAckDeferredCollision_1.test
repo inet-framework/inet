@@ -1,9 +1,9 @@
 %description:
 Check a pending EDCA request after production inactivity teardown defers its DATA.
 The fixture supplies an accepted Basic agreement; it does not test negotiation.
-VI and BE request the same grant time, at 34 microseconds.
-The VI agreement expires at 33 microseconds and queues DELBA in VO.
-VO uses six AIFS slots and grants later, at 70 microseconds.
+VI and BE contend for the same grant after the medium becomes idle.
+The VI agreement expires after one TU, 33 microseconds into that contention,
+and queues DELBA in VO. VO uses six AIFS slots and is eligible for a later grant.
 Deferred VI must not cause collision feedback or disposal of eligible BE DATA.
 The control retains eligible VI and must preserve the genuine collision.
 The third run gives BE an accepted agreement with SSN zero and two DATA frames.
@@ -46,9 +46,11 @@ class DeferredCollisionHcf : public Hcf {
         delete originatorBlockAckAgreementHandler;
         auto handler = new DeferredCollisionOriginator();
         originatorBlockAckAgreementHandler = handler;
-        handler->accept(expire ? SimTime(33, SIMTIME_US) : SIMTIME_ZERO, tid);
-        if (expire)
+        handler->accept(expire ? SimTime(1024, SIMTIME_US) : SIMTIME_ZERO, tid);
+        if (expire) {
+            rx->setContentionBlocked(true);
             scheduleInactivityTimer();
+        }
     }
     bool contending(AccessCategory ac) const {
         return check_and_cast<IContention *>(edca->getEdcaf(ac)->getSubmodule("contention"))->isContentionInProgress();
@@ -57,6 +59,10 @@ class DeferredCollisionHcf : public Hcf {
     int queued(AccessCategory ac) const { return edca->getEdcaf(ac)->getPendingQueue()->getNumPackets(); }
     bool hasAgreement(Tid tid) const {
         return originatorBlockAckAgreementHandler->getAgreement(MacAddress("02:00:00:00:00:02"), tid) != nullptr;
+    }
+    void resumeContention() {
+        Enter_Method("resumeContention");
+        rx->setContentionBlocked(false);
     }
   protected:
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
@@ -108,12 +114,17 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
         bool expire = scenario == 0;
         Tid agreementTid = scenario == 2 ? 0 : 5;
         hcf->prepare(expire, agreementTid);
+        // In the expiry case, enqueue 33 us before the one-TU agreement times out.
+        if (expire)
+            wait(SimTime(991, SIMTIME_US));
         hcf->subscribe(Hcf::edcaCollisionDetectedSignal, this);
         hcf->subscribe(packetDroppedSignal, this);
         accept(hcf, 5);
         accept(hcf, 0);
         if (scenario == 2)
             accept(hcf, 0);
+        if (expire)
+            hcf->resumeContention();
         ASSERT(hcf->contending(AC_VI) && hcf->contending(AC_BE));
         wait(SimTime(33500, SIMTIME_NS));
         ASSERT(hcf->hasAgreement(agreementTid) == !expire);
@@ -165,7 +176,7 @@ network DeferredCollisionNetwork {
 %inifile: omnetpp.ini
 [General]
 network = DeferredCollisionNetwork
-sim-time-limit = 1ms
+sim-time-limit = 2ms
 seed-set = 0
 ned-path = .;../../../../src;../../lib
 cmdenv-express-mode = true

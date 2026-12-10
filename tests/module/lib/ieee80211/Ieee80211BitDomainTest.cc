@@ -106,8 +106,12 @@ void Ieee80211BitDomainTest::testIeee80211BitDomain() const
     std::string strInput;
     *fileStream >> strInput;
     BitVector input = BitVector(strInput.c_str());
-//    EV_DETAIL << "The scrambling sequence is: " << scrambler->getScramblingSequcene() << endl;
     BitVector scrambledInput = scrambler->scramble(input);
+    // The Annex L vector has 16 SERVICE bits followed by a 100-octet PSDU.
+    constexpr int tailStart = 16 + 100 * 8;
+    constexpr int tailLength = 6;
+    for (int i = tailStart; i < tailStart + tailLength; i++)
+        scrambledInput.setBit(i, false);
     BitVector bccEncodedInput = convCoder->encode(scrambledInput);
     BitVector interleavedInput = interleaver->interleave(bccEncodedInput);
     BitVector deinterleavedInput = interleaver->deinterleave(interleavedInput);
@@ -116,7 +120,10 @@ void Ieee80211BitDomainTest::testIeee80211BitDomain() const
     BitVector bccDecodedInput = convCoder->decode(deinterleavedInput).first;
     if (bccDecodedInput != scrambledInput)
         EV_DETAIL << "BCC decoding has failed" << endl;
-    BitVector descrambledInput = scrambler->descramble(bccDecodedInput); // Note: scrambling and descrambling are the same operations
+    BitVector descrambledInput = scrambler->descramble(bccDecodedInput);
+    // The tail was replaced after scrambling and carries no payload.
+    for (int i = tailStart; i < tailStart + tailLength; i++)
+        descrambledInput.setBit(i, false);
     if (descrambledInput != input)
         EV_DETAIL << "Descrambling has failed" << endl;
 }

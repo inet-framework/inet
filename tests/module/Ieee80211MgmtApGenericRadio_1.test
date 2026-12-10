@@ -40,11 +40,19 @@ class TestIeee80211MgmtApGenericRadio : public Ieee80211MgmtAp
         }
         auto body = makeShared<Ieee80211ProbeRequestFrame>();
         body->setSSID("");
-        body->setChunkLength(B(2));
+        Ieee80211SupportedRatesElement rates;
+        rates.numRates = 3;
+        rates.rate[0] = 6;
+        rates.rate[1] = 12;
+        rates.rate[2] = 24;
+        body->setSupportedRates(rates);
+        body->setChunkLength(B(7));
         auto packet = new Packet("ProbeRequest", body);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(ST_PROBEREQUEST);
+        header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
+        header->setAddress3(MacAddress::BROADCAST_ADDRESS);
         processFrame(packet, header);
     }
 

@@ -2,6 +2,7 @@
 Verify that an AP safely validates peer-provided HT Capabilities in
 Association Request and Reassociation Request frames, rejecting malformed
 field-based elements with SC_UNSUP_CAP without terminating the simulation.
+Out-of-range exponents exercise internal validation because the wire field is two bits wide.
 
 %file: TestIeee80211MgmtApMalformedHtCap.cc
 // Author: Miguel González-López
@@ -72,19 +73,20 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         auto packet = new Packet("AssociationRequest");
         auto body = makeShared<Ieee80211AssociationRequestFrame>();
         body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
+        setSupportedRateElements(body);
         body->setHtCapabilitiesPresent(true);
         auto elem = makeHtCapabilitiesElement(mib->localHtCapabilities);
         if (malformed)
             elem.maxAmpduLengthExponent = exponent;
         body->setHtCapabilities(elem);
-        body->setChunkLength(B(1));
+        body->setChunkLength(B(6 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_ASSOCIATIONREQUEST);
+        header->setReceiverAddress(mib->address);
         header->setTransmitterAddress(address);
+        header->setAddress3(mib->address);
         handleAssociationRequestFrame(packet, header);
     }
 
@@ -94,16 +96,17 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         auto packet = new Packet("AssociationRequest");
         auto body = makeShared<Ieee80211AssociationRequestFrame>();
         body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
+        setSupportedRateElements(body);
         body->setHtCapabilitiesPresent(true);
         body->setHtCapabilities(elem);
-        body->setChunkLength(B(1));
+        body->setChunkLength(B(6 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_ASSOCIATIONREQUEST);
+        header->setReceiverAddress(mib->address);
         header->setTransmitterAddress(address);
+        header->setAddress3(mib->address);
         handleAssociationRequestFrame(packet, header);
     }
 
@@ -114,19 +117,20 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         auto body = makeShared<Ieee80211ReassociationRequestFrame>();
         body->setCurrentAP(mib->address);
         body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
+        setSupportedRateElements(body);
         body->setHtCapabilitiesPresent(true);
         auto elem = makeHtCapabilitiesElement(mib->localHtCapabilities);
         if (malformed)
             elem.maxAmpduLengthExponent = exponent;
         body->setHtCapabilities(elem);
-        body->setChunkLength(B(1));
+        body->setChunkLength(B(12 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_REASSOCIATIONREQUEST);
+        header->setReceiverAddress(mib->address);
         header->setTransmitterAddress(address);
+        header->setAddress3(mib->address);
         handleReassociationRequestFrame(packet, header);
     }
 

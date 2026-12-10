@@ -1,26 +1,45 @@
 %description:
-802.11e TXOP burst: within a single TXOP multiple QoS data frames are sent back-to-back
-without re-contending for the channel. Approximated here by two type-40 frames within
-1 ms (a coarse proxy; the framework cannot observe SIFS-vs-backoff spacing directly). [CONFORMS]
-
-A short sendInterval and a positive txopLimit on the BE access category allows bursting.
+Check that distinct best-effort QoS Data frames are transmitted within one
+EDCA grant. The observation is the MAC handoff and the active AC_BE TXOP.
 
 %file: N_TxopBurst.cc
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
 
 namespace inet {
 namespace protocoltest {
 
-// 40 = ST_DATA_WITH_QOS. Assert at least 2 QoS data frames sent within 0.5 ms (burst).
 Define_ProtocolTest(wifi_qos_txop_burst)
 {
+    using namespace ieee80211;
+    auto activeGrant = [](const PacketEvent& event) {
+        return check_and_cast<TxopProcedure *>(
+            event.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure"));
+    };
+    auto frame = on("sta1.wlan[0].mac").signal("packetSentToLower")
+        .filterPacket("ieee80211mac.type == 40")
+        .filterEvent([](const MatchContext& c) {
+            auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            return header->getTid() == 0 && !header->getRetry();
+        });
     return ProtocolTest("wifi_qos_txop_burst")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+        .once(EventPattern(frame).describe("first Data starts filling the transmit queue").within(2.5))
+        .once(EventPattern(frame)
+                  .assertEvent([=](const MatchContext& c) { return activeGrant(c.event)->getRemaining() > SIMTIME_ZERO; })
+                  .capture("grant", [=](const PacketEvent& e) { return cValue(activeGrant(e)->getStart().dbl()); })
+                  .capture("sequence", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+                  })
                   .describe("first QoS data frame of TXOP burst").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .describe("a second QoS data frame within 1 ms (TXOP burst)").within(0.001));
+        .once(EventPattern(frame)
+                  .assertEvent([=](const MatchContext& c) {
+                      auto grant = activeGrant(c.event);
+                      auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      return grant->getStart().dbl() == c.get("grant").doubleValue() &&
+                             grant->getRemaining() > SIMTIME_ZERO &&
+                             header->getSequenceNumber().get() != c.get("sequence").intValue();
+                  })
+                  .describe("distinct second Data frame in the same AC_BE grant").within(0.003008));
 }
 } // namespace protocoltest
 } // namespace inet
@@ -30,8 +49,10 @@ Define_ProtocolTest(wifi_qos_txop_burst)
 *.tester.testName = "wifi_qos_txop_burst"
 # Very fast send interval so frames queue up; TXOP allows burst after single contention win.
 *.sta1.app[0].sendInterval = 0.05ms
-# edcaf[1] = AC_BE; set a 3 ms TXOP limit so multiple frames transmit in one burst.
-*.sta*.wlan[*].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 3ms
+*.sta1.wlan[*].classifier.udpPortUpMap = "5000 BE"
+**.wlan[*].mac.hcf.isBlockAckSupported = false
+*.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
+*.sta*.wlan[*].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 3008us
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm

@@ -1,7 +1,8 @@
 %# expected-result: FAIL
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
-Repair first requires resolving b-only station association in the mixed BSS before ERP protection can be assessed.
+The mixed BSS advertises only DSSS/HR-DSSS basic rates so the non-ERP
+station can associate before ERP protection is assessed.
 Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 This declaration records unresolved work, not supported behavior.
 
@@ -12,10 +13,33 @@ Ieee80211Mac.ned has no protection mode; no CTS-to-self frame is ever emitted]
 
 %file: G_ErpProtection.cc
 
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
+#include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 
 namespace inet {
 namespace protocoltest {
+
+class ErpProtectionMgmtAp : public ieee80211::Ieee80211MgmtAp
+{
+  protected:
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *value, cObject *details) override
+    {
+        Ieee80211MgmtAp::receiveSignal(source, id, value, details);
+        if (id == modesetChangedSignal) {
+            auto limitBasicRates = [](auto& rates) {
+                for (int i = 0; i < rates.numRates; ++i)
+                    rates.basicRate[i] = rates.rate[i] == 1 || rates.rate[i] == 2 ||
+                                         rates.rate[i] == 5.5 || rates.rate[i] == 11;
+            };
+            limitBasicRates(supportedRates);
+            limitBasicRates(extendedSupportedRates);
+            mib->setBssRateSet(makeRateSet(supportedRates, extendedSupportedRates.numRates > 0, extendedSupportedRates));
+        }
+    }
+};
+
+Define_Module(ErpProtectionMgmtAp);
 
 // Spec-required assertion: a CTS-to-self (type 28) or RTS (type 27) precedes each
 // ERP-OFDM data frame when a non-ERP STA is associated. INET never emits such protection
@@ -34,6 +58,15 @@ Define_ProtocolTest(wifi_11g_erp_protection)
 } // namespace protocoltest
 } // namespace inet
 
+%file: ErpProtectionMgmtAp.ned
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
+
+simple ErpProtectionMgmtAp extends Ieee80211MgmtAp
+{
+    parameters:
+        @class(::inet::protocoltest::ErpProtectionMgmtAp);
+}
+
 %inifile: test.ini
 
 [General]
@@ -43,7 +76,11 @@ Define_ProtocolTest(wifi_11g_erp_protection)
 *.sta2.wlan[*].opMode = "b"
 *.sta1.wlan[*].bitrate = 54Mbps
 *.ap.wlan[*].opMode = "g(mixed)"
+*.ap.wlan[*].mgmt.typename = "ErpProtectionMgmtAp"
+*.ap.wlan[*].mac.dcf.rateSelection.mgmtFrameBitrate = 1Mbps
+*.sta*.wlan[*].agent.channelsToScan = "0"
 **.bandName = "2.4 GHz"
+**.wlan[*].radio.channelNumber = 0
 **.wlan[*].radio.antenna.numAntennas = 1
 *.sta*.wlan[*].mac.qosStation = false
 *.ap.wlan[*].mac.qosStation = false

@@ -2,7 +2,8 @@
 Check RIFS permission through real HT management transmission and station publication.
 HT protection modes 0 and 2 require permission. This model selects zero in modes 1 and 3.
 VHT operation advertises zero for every protection mode.
-The observer uses existing management-element fields so the same test compiles before the repair.
+For mode 2, the AP advertises 40 MHz and the associated STA advertises only 20 MHz.
+The AP radio fixture supplies the 40 MHz capability for this management exchange.
 
 %extraargs: -r 0..7
 
@@ -13,9 +14,31 @@ The observer uses existing management-element fields so the same test compiles b
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
 
 namespace inet::protocoltest {
 using namespace ieee80211;
+using namespace physicallayer;
+
+class RifsFixtureTransmitter : public Ieee80211Transmitter {
+  public:
+    bool isHtChannelWidthSupported(Hz width) const override {
+        return Ieee80211Transmitter::isHtChannelWidthSupported(width) ||
+               (width == MHz(40) && modeSet && modeSet->getHtSupportedChannelWidths().count(width) != 0);
+    }
+};
+Define_Module(RifsFixtureTransmitter);
+
+class RifsFixtureReceiver : public Ieee80211Receiver {
+  public:
+    bool isHtChannelWidthSupported(Hz width) const override {
+        return Ieee80211Receiver::isHtChannelWidthSupported(width) ||
+               (width == MHz(40) && modeSet && modeSet->getHtSupportedChannelWidths().count(width) != 0);
+    }
+};
+Define_Module(RifsFixtureReceiver);
+
 class RifsPermissionAudit : public cSimpleModule, public cListener {
     bool advertised = false;
     bool published = false;
@@ -33,6 +56,7 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
             return;
         auto body = packet->peekAt<Ieee80211BeaconFrame>(header->getChunkLength());
         ASSERT(body->getHtOperationPresent());
+        ASSERT(body->getHtOperation().secondaryChannelOffset == par("secondaryOffset").intValue());
         if (body->getHtOperation().rifsMode != par("expected").boolValue())
             throw cRuntimeError("Advertised RIFS permission differs from the configured HT/VHT rule");
         advertised = true;
@@ -44,6 +68,7 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
         ASSERT(sta->bssStationData.isAssociated);
         auto peer = sta->findPeerHtState(ap->address);
         ASSERT(peer && peer->valid);
+        ASSERT(sta->localHtCapabilities.supportedChannelWidths.count(MHz(40)) == 0);
         auto band = physicallayer::Ieee80211CompliantBands::getBand(par("band").stringValue());
         auto element = makeHtOperationElement(band, peer->negotiatedCapabilities.operation);
         if (element.rifsMode != par("expected").boolValue())
@@ -63,10 +88,21 @@ Define_ProtocolTest(wifi_rifs_permission) {
 %file: RifsPermission.ned
 @namespace(inet::protocoltest);
 import inet.protocoltest.wifi.WifiInfraNetwork;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211Transmitter;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211Receiver;
+module RifsFixtureTransmitter extends Ieee80211Transmitter {
+    parameters:
+        @class(RifsFixtureTransmitter);
+}
+module RifsFixtureReceiver extends Ieee80211Receiver {
+    parameters:
+        @class(RifsFixtureReceiver);
+}
 simple RifsPermissionAudit {
     parameters:
         bool expected;
         string band;
+        int secondaryOffset;
         @class(RifsPermissionAudit);
         @signal[testRifsPublicationChecked](type=long);
 }
@@ -84,6 +120,10 @@ network = RifsPermissionNetwork
 **.wlan[*].radio.channelNumber = 0
 **.bandName = ${op} == "ac" ? "5 GHz (mapped 20 MHz)" : "2.4 GHz"
 **.wlan[*].mib.htProtectionMode = ${protection=0,1,2,3}
+*.ap.wlan[*].radio.transmitter.typename = "RifsFixtureTransmitter"
+*.ap.wlan[*].radio.receiver.typename = "RifsFixtureReceiver"
+*.ap.wlan[*].mib.htSecondaryChannelOffset = ${protection} == 2 ? 1 : 0
+*.audit.secondaryOffset = ${protection} == 2 ? 1 : 0
 *.audit.expected = (${op} != "ac") && (${protection} == 0 || ${protection} == 2)
 *.audit.band = ${op} == "ac" ? "5 GHz (mapped 20 MHz)" : "2.4 GHz"
 **.wlan[*].mac.hcf.isBlockAckSupported = false

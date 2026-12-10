@@ -202,11 +202,14 @@ catch (const cRuntimeError&) {
 }
 ASSERT(outsideModeRejected);
 
-// The exact negotiated bitmap is not a contiguous maximum-MCS value: MCS 0
-// and 2 are usable while MCS 1 is not (IEEE Std 802.11-2024, 10.6.5.8).
-auto sparsePeer = makePeerState({0, 2}, {MHz(20)}, MHz(20));
-ASSERT(selectPeerCompatibleMode(modeSet, &sparsePeer, mcs2Long, peer) == mcs2Long);
-ASSERT(selectPeerCompatibleMode(modeSet, &sparsePeer, mcs1Long, peer) == mcs0Long);
+// The peer supports the mandatory single-stream rates and a sparse set of
+// optional rates. A higher supported index must not fill a hole in the bitmap.
+auto sparsePeer = makePeerState({0, 1, 2, 3, 4, 5, 6, 7, 9}, {MHz(20)}, MHz(20));
+auto mcs9Long = findHtMode(modeSet, 9, MHz(20), Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG);
+ASSERT(mcs9Long != nullptr);
+ASSERT(selectPeerCompatibleMode(modeSet, &sparsePeer, mcs9Long, peer) == mcs9Long);
+auto sparseFallback = selectPeerCompatibleMode(modeSet, &sparsePeer, mcs8Long, peer);
+ASSERT(sparseFallback->getHtMcsIndex() >= 0 && sparseFallback->getHtMcsIndex() <= 7);
 
 // A 20 MHz-only receiver cannot use a 40 MHz candidate, even when the BSS
 // itself permits 40 MHz operation.

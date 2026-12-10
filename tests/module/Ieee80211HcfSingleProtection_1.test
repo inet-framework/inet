@@ -277,6 +277,15 @@ class SingleTest : public cSimpleModule {
         auto mac = check_and_cast<SingleMac *>(getModuleByPath("^.sender.wlan[0].mac"));
         auto peer = check_and_cast<SingleMac *>(getModuleByPath("^.receiver.wlan[0].mac"));
         int s = sender->scenario();
+        if (s == 19) {
+            auto senderMib = check_and_cast<Ieee80211Mib *>(mac->getParentModule()->getSubmodule("mib"));
+            auto receiverMib = check_and_cast<Ieee80211Mib *>(peer->getParentModule()->getSubmodule("mib"));
+            Ieee80211HtOperation operation;
+            operation.primaryChannel = 0;
+            senderMib->setPeerHtCapabilities(receiverMib->address, receiverMib->localHtCapabilities, operation);
+            receiverMib->setPeerHtCapabilities(senderMib->address, senderMib->localHtCapabilities, operation);
+            ASSERT(senderMib->findPeerHtState(receiverMib->address)->valid);
+        }
         if (s == 1) txrx->adjustment = SimTime(-16, SIMTIME_US);
         if (s == 2) txrx->adjustment = SimTime(-15.999e-6);
         if (s == 24) txrx->adjustment = SimTime(-16.001e-6);
@@ -463,7 +472,9 @@ record-scalar-results = false
 *.radioMedium.propagation.propagationTime = (${scenario} >= 21 && ${scenario} <= 23) || ${scenario} == 25 ? 0.2us : (${scenario} == 16 ? 0.48us : 0s)
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
-**.wlan[*].opMode = "a"
+**.wlan[*].opMode = ${scenario} == 19 ? "ac" : "a"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.typename = "SingleMac"
 **.wlan[*].mac.qosStation = true

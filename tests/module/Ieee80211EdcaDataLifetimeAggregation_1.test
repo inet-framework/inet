@@ -39,6 +39,12 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
         auto hcf = check_and_cast<Hcf *>(mac->getSubmodule("hcf"));
         auto rx = check_and_cast<Rx *>(mac->getSubmodule("rx"));
         auto edca = check_and_cast<Edca *>(hcf->getSubmodule("edca"));
+        auto mib = check_and_cast<Ieee80211Mib *>(mac->getParentModule()->getSubmodule("mib"));
+        const MacAddress peer("02:00:00:00:00:02");
+        Ieee80211HtOperation operation;
+        operation.primaryChannel = 0;
+        mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, operation);
+        ASSERT(mib->findPeerHtState(peer)->valid);
         auto handler = edca->getLifetimeHandler();
         auto edcaf = edca->getEdcaf(AC_BE);
         auto pending = edcaf->getPendingQueue();
@@ -55,7 +61,7 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
             if (qos)
                 header->addChunkLength(QOSCONTROL_PART_LENGTH);
             header->setTid(0);
-            header->setReceiverAddress(MacAddress("02:00:00:00:00:02"));
+            header->setReceiverAddress(peer);
             header->setTransmitterAddress(MacAddress("02:00:00:00:00:01"));
             header->setAddress3(header->getReceiverAddress());
             auto frame = new Packet(qos ? "qos-source" : "non-qos-source", header);
@@ -148,7 +154,9 @@ result-dir = results
 *.test.scenario = ${scenario=0..8}
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
-**.wlan[*].opMode = "a"
+**.wlan[*].opMode = "ac"
+**.wlan[*].radio.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.qosStation = true
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = "BasicMsduAggregationPolicy"

@@ -38,10 +38,13 @@ Define_ProtocolTest(wifi_basic_post_bar_reservation)
 *.tester.testName = "wifi_basic_post_bar_reservation"
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.003s
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 0.45ms
+*.ap.wlan[*].mac.hcf.edca.edcaf[3].aifsn = 3
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 512us
+*.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 54Mbps
 **.hcf.rtsPolicy.rtsThreshold = 100B
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 1
 sim-time-limit = 1.1s
+**.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

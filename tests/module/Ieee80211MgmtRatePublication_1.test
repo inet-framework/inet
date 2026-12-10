@@ -484,12 +484,21 @@ class RatePublicationTest : public cSimpleModule, public cListener
         std::cout << "Known empty basic rates differ from unknown rates; duplicate updates emit no notification.\n";
 
         auto oldPeer = *apMib->findPeerRateSet(staMib->address);
+        const auto& basicRates = apMib->getBssRateSet().basic.legacyRates;
+        std::vector<bps> optionalRates;
+        for (auto rate : oldPeer.operational.legacyRates)
+            if (!basicRates.count(rate))
+                optionalRates.push_back(rate);
+        ASSERT(basicRates.size() < 8 && optionalRates.size() >= 2);
+        Ieee80211SupportedRatesElement associationRates;
+        for (auto rate : basicRates)
+            associationRates.rate[associationRates.numRates++] = rate.get<Mbps>();
+        associationRates.rate[associationRates.numRates++] = optionalRates.front().get<Mbps>();
         auto request = makeShared<Ieee80211AssociationRequestFrame>(*sta->request);
-        rates.rate[0] = 6;
-        rates.basicRate[0] = true;
-        request->setSupportedRates(rates);
+        request->setSupportedRates(associationRates);
         request->setExtendedSupportedRatesPresent(false);
         request->setExtendedSupportedRates(Ieee80211ExtendedSupportedRatesElement());
+        request->setChunkLength(B(8 + strlen(request->getSSID()) + associationRates.numRates));
         ap->request(staMib->address, request);
         ASSERT(*apMib->findPeerRateSet(staMib->address) == oldPeer);
         ap->complete(staMib->address, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED, false, true);
@@ -501,13 +510,16 @@ class RatePublicationTest : public cSimpleModule, public cListener
         ap->request(staMib->address, request);
         ap->complete(staMib->address, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
         checkRates(*apMib->findPeerRateSet(staMib->address), Ptr<const Ieee80211AssociationRequestFrame>(request), false);
+        auto associatedRates = *apMib->findPeerRateSet(staMib->address);
         auto reassociation = makeShared<Ieee80211ReassociationRequestFrame>();
-        rates.rate[0] = 12;
-        reassociation->setSupportedRates(rates);
+        auto reassociationRates = associationRates;
+        reassociationRates.rate[reassociationRates.numRates - 1] = optionalRates[1].get<Mbps>();
+        reassociation->setSupportedRates(reassociationRates);
+        reassociation->setSSID(request->getSSID());
         reassociation->setCurrentAP(apMib->address);
-        reassociation->setChunkLength(B(12));
+        reassociation->setChunkLength(B(14 + strlen(reassociation->getSSID()) + reassociationRates.numRates));
         ap->request(staMib->address, reassociation);
-        ASSERT(apMib->findPeerRateSet(staMib->address)->operational.legacyRates == std::set<bps>({Mbps(6)}));
+        ASSERT(*apMib->findPeerRateSet(staMib->address) == associatedRates);
         ap->complete(staMib->address, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
         checkRates(*apMib->findPeerRateSet(staMib->address), Ptr<const Ieee80211ReassociationRequestFrame>(reassociation), false);
         auto bss = apMib->getBssRateSet();

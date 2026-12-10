@@ -2,6 +2,7 @@
 Check Compressed response rates through the production QoS rate selector.
 Use independent MIB rate sets for two peers and both response directions.
 Retain the Basic response contract and reject an invalid Compressed override.
+Check the HT and VHT non-HT reference-rate mapping directly by MCS.
 
 %includes:
 // Author: Miguel González-López
@@ -99,14 +100,17 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     mib->setBssRateSet(rates({}));
     check(fastInput, 24);
     mib->setBssRateSet(rates({6, 12, 24}));
+    // IEEE Std 802.11-2024 Table 10-10. HT indices 0..31 repeat the
+    // equal-modulation rows for each spatial stream count.
+    constexpr int referenceRates[] = {6, 12, 18, 24, 36, 48, 54, 54, 54, 54};
     for (int i = 0; i < catalog->getNumModes(); i++) {
-        auto ht = catalog->getMode(i);
-        auto family = ht->getModulationClass();
-        if (family != IIeee80211Mode::ModulationClass::HT && family != IIeee80211Mode::ModulationClass::VHT)
-            continue;
-        auto reference = ht->getNonHtReferenceRate();
-        int expected = reference >= Mbps(24) ? 24 : reference >= Mbps(12) ? 12 : 6;
-        check(ht, expected);
+        auto candidate = catalog->getMode(i);
+        auto htMcs = candidate->getHtMcsIndex();
+        auto vhtMcs = candidate->getVhtMcsIndex();
+        if (htMcs >= 0 && htMcs < 32)
+            ASSERT(candidate->getNonHtReferenceRate() == Mbps(referenceRates[htMcs % 8]));
+        if (vhtMcs >= 0 && vhtMcs < 10)
+            ASSERT(candidate->getNonHtReferenceRate() == Mbps(referenceRates[vhtMcs]));
     }
     mib->setBssRateSet(rates({48}));
     selector->configure(catalog, mode(6));
@@ -119,15 +123,17 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     Packet packet("basic");
     packet.addTag<Ieee80211ModeInd>()->setMode(mode(24));
     ASSERT(selector->computeResponseBlockAckFrameMode(&packet, basic, ResponseQueryRole::RESPOND) == mode(24));
-    auto bss = rates({6, 12, 24});
-    auto peer = rates({6});
-    peer.operational.legacyRates = {Mbps(6), Mbps(12)};
+    auto bss = rates({6, 12});
+    auto peer = rates({});
+    peer.supported.legacyRates = {Mbps(6), Mbps(12), Mbps(24)};
+    peer.operational = peer.supported;
+    peer.basic.known = false; // The AP obtains peer operational rates from the request.
     mib->installBssAndPeerRateSets(bss, b, peer);
     Packet originated("originated");
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(24));
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(12));
-    mib->removePeerRateSet(b);
+    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(12));
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(24));
+    mib->removePeerRateSet(b);
+    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(12));
     mib->setBssRateSet(rates({}));
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(24));
     mib->clearBssRateSet();

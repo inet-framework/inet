@@ -91,6 +91,7 @@ class LifecycleHcf : public Hcf {
         header->setReceiverAddress(mac->getAddress());
         header->setTid(5);
         header->setInitiator(initiator);
+        header->setReasonCode(37); // The sender no longer wants to use the agreement.
         header->setSequenceNumber(SequenceNumberCyclic(sequence));
         auto packet = new Packet("delba", header);
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(

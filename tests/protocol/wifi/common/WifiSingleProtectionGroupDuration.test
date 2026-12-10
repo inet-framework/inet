@@ -1,6 +1,6 @@
 %description:
 IEEE Std 802.11-2024, 9.2.5.2 a) 9), sets Duration/ID to zero for the final group frame of a single-protection TXOP.
-Use the model's fragmentation path to supply an already extracted successor and observe the transmitted frames.
+Queue two group-addressed MSDUs and observe their completed transmissions.
 
 %extraargs: -r 0..2
 
@@ -27,6 +27,7 @@ class GroupDurationHcf : public Hcf
         header->setType(ST_DATA_WITH_QOS);
         header->addChunkLength(QOSCONTROL_PART_LENGTH);
         header->setTid(0);
+        header->setAckPolicy(NO_ACK);
         header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(mac->getAddress());
         header->setAddress3(mac->getAddress());
@@ -66,15 +67,16 @@ class GroupDurationTest : public cSimpleModule
         wait(SimTime(1, SIMTIME_MS));
         auto hcf = check_and_cast<GroupDurationHcf *>(getModuleByPath("^.sender.wlan[0].mac.hcf"));
         hcf->injectGroupData();
+        hcf->injectGroupData();
         wait(SimTime(2, SIMTIME_MS));
         if (hcf->groupHeaders.size() != 2 || hcf->finishedSequences != 2)
             throw cRuntimeError("Expected two group frames in separate frame sequences");
         const auto& first = hcf->groupHeaders[0];
         const auto& second = hcf->groupHeaders[1];
-        if (first->getSequenceNumber() != second->getSequenceNumber() ||
-            first->getFragmentNumber() != 0 || !first->getMoreFragments() ||
-            second->getFragmentNumber() != 1 || second->getMoreFragments())
-            throw cRuntimeError("Expected the two fragments of the submitted group packet");
+        if (first->getSequenceNumber() == second->getSequenceNumber() ||
+            first->getFragmentNumber() != 0 || first->getMoreFragments() ||
+            second->getFragmentNumber() != 0 || second->getMoreFragments())
+            throw cRuntimeError("Expected distinct unfragmented group frames");
         if (first->getDurationField() != SIMTIME_ZERO || second->getDurationField() != SIMTIME_ZERO)
             throw cRuntimeError("Group TXOPs advertised Duration/ID of %s and %s, expected zero for both",
                     first->getDurationField().str().c_str(), second->getDurationField().str().c_str());
@@ -126,10 +128,9 @@ record-scalar-results = false
 **.hcf.blockAckVariant = ${variant="basic","basic","compressed" ! blockAck}
 **.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.hcf.originatorMacDataService.mpduAggregationPolicy.typename = ""
-**.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 120B
 **.hcf.edca.edcaf[*].cwMin = 0
 **.hcf.edca.edcaf[*].cwMax = 0
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 1ms
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 1024us
 **.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "single"
 
 %contains: stdout
