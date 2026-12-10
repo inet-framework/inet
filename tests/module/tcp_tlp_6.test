@@ -1,10 +1,28 @@
 %description:
 Tests that the congestion response of a tail loss probe (RFC 8985 section
 7.4.2, tlpEnabled=true) is that of a fast recovery of the flavour, here
-CUBIC. The tester deletes the last of four segments, and the probe at
-t=1.212 repairs it. At t=1.5 the sender sends six new segments with cwnd
-4000. The first ACK above the probe comes at t=1.504, and CUBIC sets
-ssthresh to 0.7 of eight segments, five segments.
+CUBIC: ssthresh = 0.7 * flight_size (rfc9438.txt:642, 646-647, 678), not
+the 0.5 of Reno.
+
+The application writes 20 segments at t=1.0, and the sender sends them in
+slow start from an initial window of four segments; the receiver ACKs each
+segment. The tester deletes the last segment, and the tail loss probe
+retransmits it. At t=1.3 the application writes 30 segments, and the sender
+sends a whole window of them. The first ACK above the probe comes at
+t=1.303, and RFC 8985 then invokes the congestion response
+(rfc8985.txt:1114-1121, 1131-1134). The flight at this ACK is the window,
+so the flight size of RFC 9438 and the cwnd of Linux give the same value to
+reduce. A STATUS request at t=1.4 reads ssthresh.
+
+The window of t=1.3 depends on the source, but not the factor: the last
+ACKs of t=1.0 arrive when no data waits. RFC 9438 does not grow cwnd then
+("CUBIC does not increase its congestion window if a flow is application
+limited", rfc9438.txt:1098-1104): 12 or 13 segments, as the ACK at which
+the last data leaves counts or not. Linux grows it up to twice the flight
+(tcp_is_cwnd_limited(), include/net/tcp.h:1585-1597): 24 segments, one
+for each ACK. The sources differ in this window, which is not the subject
+of this test: it accepts each of these windows, and requires the ssthresh
+of 0.7 of the window that it sent.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -18,7 +36,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a6 delete"
+*.tcptester.script="a22 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -28,7 +46,8 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 2000;1.5 3000"
+*.cli_app.sendScript="1 10000;1.3 15000"
+*.cli_app.statusRequestScript="1.4"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -42,21 +61,59 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.sendScript=""
 *.srv_app.tClose=-1s
 
-*.*_tcp.advertisedWindow = 5000
 *.*_tcp.sackSupport = true
 *.*_tcp.mss = 500
 *.*_tcp.tcpAlgorithmClass = "TcpCubic"
 *.*_tcp.tlpEnabled = true
-*.*_tcp.initialWindow = "rfc3390"
+# the upper bound of RFC 5681 section 3.1 for the initial window: four segments of 500 bytes (rfc5681.txt:244-249)
+*.cli_tcp.initialWindow = "rfc3390"
+# Not the subject: an ACK for each segment, which every source allows (RFC 9293 SHLD-19 asks for at least each second
+# full-sized segment, rfc9293.txt:2328-2331). Each ACK of slow start then grows cwnd by one segment in each source
+# (RFC 5681 equation (2), rfc5681.txt:292-300; Linux tcp_slow_start()), and the first ACK above the probe
+# acknowledges one segment.
+*.srv_tcp.delayedAckFrameCount = 1
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%contains: stdout
-Loss at cwnd=8 segments, in flight=8 segments
-
-%contains: stdout
-TLP: the probe repaired a lost tail, cwnd reduced to ssthresh=2500
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+    elsif ($sor =~ /^\[\]: (STATUS: cwnd=.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The tester deletes A022, the last of the 20 segments of t=1.0 (P on the last buffered segment, RFC 9293 MUST-61,
+%# rfc9293.txt:2488-2490), and the tail loss probe A023 retransmits it, as no new data waits (RFC 8985 section 7.3,
+%# rfc8985.txt:1043-1062). Its time is not pinned: 2*SRTT, which a sender MAY inflate by its delayed ACK time with one
+%# segment in flight (rfc8985.txt:959-962, 971-975), and Linux adds 2 ms; it comes before the RTO of at least 1 s
+%# (RFC 6298), and before t=1.3.
+%contains-regex: postrun-command(1).out
+\[1\.009 A022\] A\.1000 > B\.2000: A P 9501:10001\(500\) ack 501 win 65535 # deleting$
+%contains-regex: postrun-command(1).out
+\[1\.[0-2]\d\d A023\] A\.1000 > B\.2000: A P 9501:10001\(500\) ack 501 win 65535$
+%#--------------------------------------------------------------------------------------------------------------
+%# The burst of t=1.3: a whole window of the 30 waiting segments, without P (more data waits), and no more before the
+%# first ACK at t=1.303, which acknowledges one segment above the probe; so the flight at the congestion response is
+%# cwnd (rfc9438.txt:646-647, 663-668). Then the STATUS of t=1.4. The window is 12 or 13 segments (RFC 9438, no growth
+%# while application limited, rfc9438.txt:1098-1104) or 24 (Linux, tcp_is_cwnd_limited()), and ssthresh is 0.7 of it
+%# (rfc9438.txt:642, 678): of the flight before the first ACK, b segments, or after it, b - 1, in bytes or in whole
+%# segments (Linux: cwnd * 717 / 1024 segments, tcp_cubic.c:352). b = 12: 3500 to 4200 bytes; b = 13: 4000 to 4550;
+%# b = 24: 8000 to 8400. The halving of Reno gives 2750 to 3000, 3000 to 3250 and 5750 to 6000 (rfc5681.txt:483-484,
+%# equation (4)).
+%contains-regex: postrun-command(1).out
+^\[1\.301 A024\] A\.1000 > B\.2000: A 10001:10501\(500\) ack 501 win 65535
+(?:(?:\[1\.301 A\d+\] A\.1000 > B\.2000: A \d+:\d+\(500\) ack 501 win 65535\n){11}\[1\.303 B\d+\] A\.1000 < B\.2000: A 501:501\(0\) ack 10501 win [^\n]*\n.*^STATUS: cwnd=\d+ ssthresh=(?:3[5-9]\d\d|4[01]\d\d|4200)$|(?:\[1\.301 A\d+\] A\.1000 > B\.2000: A \d+:\d+\(500\) ack 501 win 65535\n){12}\[1\.303 B\d+\] A\.1000 < B\.2000: A 501:501\(0\) ack 10501 win [^\n]*\n.*^STATUS: cwnd=\d+ ssthresh=(?:4[0-4]\d\d|45[0-4]\d|4550)$|(?:\[1\.301 A\d+\] A\.1000 > B\.2000: A \d+:\d+\(500\) ack 501 win 65535\n){23}\[1\.303 B\d+\] A\.1000 < B\.2000: A 501:501\(0\) ack 10501 win [^\n]*\n.*^STATUS: cwnd=\d+ ssthresh=(?:8[0-3]\d\d|8400)$)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
