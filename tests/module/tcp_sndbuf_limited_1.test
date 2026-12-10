@@ -1,10 +1,17 @@
 %description:
 Tests the time that the send buffer limits the sender (STATUS sndbufLimited,
-Linux TCP_CHRONO_SNDBUF_LIMITED). The client sends 1000 bytes at 1 s, and its
-application tells TCP at 1.1 s that its writer is blocked on the send buffer
-(TcpSocket::setWriterBlocked()). The time runs while no unsent data waits and
-data is in flight: from 1.1 s to the ACK of all data at 1.204 s. STATUS shows
-0.05 s at 1.15 s and 0.104 s at 2 s.
+Linux tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:458). The
+application tells TCP when its writer is blocked on the send buffer
+(TcpSocket::setWriterBlocked(), Linux SOCK_NOSPACE; TcpCommand.msg:277-281).
+Linux starts the time only in tcp_cwnd_validate(), after tcp_write_xmit() sent
+data, when no unsent data is left, the sender is not cwnd-limited, and the
+writer is blocked (tcp_output.c:2190-2200). The time stops when the ACK of all
+data empties the queues (tcp_input.c:3701-3702, tcp_output.c:2902-2917). The
+server offers a window of two segments, and the client writes four segments at
+1 s, so two segments wait for the window. Its writer is blocked from 1.001 s to
+1.5 s. The ACK at 1.004 s opens the window, and the last two segments go: the
+time starts then, and it stops at the ACK of all data at 1.008 s. STATUS shows
+0 at 1.003 s, while unsent data waits, 0.002 s at 1.006 s, and 0.004 s at 2 s.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,9 +24,11 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 1000"
-*.cli_app.writerBlockedScript="1.1 1; 1.5 0"
-*.cli_app.statusRequestScript="1.15,2"
+*.cli_app.sendScript="1.0 4096"
+*.cli_app.writerBlockedScript="1.001 1; 1.5 0"
+*.cli_app.statusRequestScript="1.003,1.006,2"
+*.cli_tcp.initialWindow = "rfc3390"
+*.srv_tcp.advertisedWindow = 2048
 
 include ../../lib/defaults.ini
 
@@ -36,21 +45,33 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The initial window of RFC 3390 is four segments of 1024 bytes (rfc3390.txt:66), and the window of the server is
+%# 2048 bytes, so A003 and A004 go at 1.0 s and 2048 bytes wait. The receiver acknowledges each second full-sized
+%# segment at once (rfc5681.txt:591-596; delayedAckFrameCount, Tcp.ned:512), and the application reads the data, so
+%# the window opens again. A006 carries the last buffered data, with PSH (rfc9293.txt:2486-2490).
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
-srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384 
+[1.001 A003] A.1000 > B.2000: A 1:1025(1024) ack 501 win 16384
+[1.001 A004] A.1000 > B.2000: A 1025:2049(1024) ack 501 win 16384
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 2049 win 2048
+[1.005 A005] A.1000 > B.2000: A 2049:3073(1024) ack 501 win 16384
+[1.005 A006] A.1000 > B.2000: A P 3073:4097(1024) ack 501 win 16384
+[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 4097 win 2048
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-STATUS: skRcvbuf=0 sndbufLimited=0.05
+%# At 1.003 s the writer is blocked, but 2048 bytes wait for the window, so the time has not started
+%# (tcp_output.c:2190-2200).
+%contains-regex: stdout
+STATUS: skRcvbuf=0 sndbufLimited=0\n
 %#--------------------------------------------------------------------------------------------------------------
+%# A006 leaves at 1.004 s with no unsent data behind it, while the writer is blocked, and the sender is not
+%# cwnd-limited: 2 segments in flight, cwnd 4, and in slow start not below twice the peak of 2 segments
+%# (tcp_output.c:3082-3084, 2176-2200; include/net/tcp.h:1585-1597). So at 1.006 s: 1.006 - 1.004.
 %contains: stdout
-STATUS: skRcvbuf=0 sndbufLimited=0.104
+STATUS: skRcvbuf=0 sndbufLimited=0.002
+%#--------------------------------------------------------------------------------------------------------------
+%# The ACK of all data at 1.008 s empties the queues and stops the time (tcp_input.c:3701-3702,
+%# tcp_output.c:2902-2917): 1.008 - 1.004.
+%contains: stdout
+STATUS: skRcvbuf=0 sndbufLimited=0.004
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
