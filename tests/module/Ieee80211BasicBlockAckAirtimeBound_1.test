@@ -36,7 +36,13 @@ cmdenv-stop-batch-on-error = false
 %exitcode: 1
 %contains: stdout
 Run statistics: total 4, successful 2, errors 2
+%contains: stdout
+Calling finish() at end of Run #0...
+%not-contains: stdout
+Calling finish() at end of Run #1...
+%contains: stdout
+Calling finish() at end of Run #2...
+%not-contains: stdout
+Calling finish() at end of Run #3...
 %contains-regex: stderr
-zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032757 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization
-%contains-regex: stderr
-zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032751 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization
+zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032757 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization[\s\S]*zeroLimitBasicBlockAckAirtimeBound must be at most 0\.032751 s \(Duration/ID limit minus SIFS\)[^\n]*during network initialization
