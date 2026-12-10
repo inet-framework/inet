@@ -1,17 +1,29 @@
 %description:
 
-DcTcp.g:rfc8257 -- after one window of marked data, alpha is g.
+DcTcp.g:rfc8257 -- in a window without marks, alpha falls by the factor 1 - g, 15/16.
 
 The claim (DcTcp.ned): "the estimation gain g of the fraction of marked bytes, alpha (RFC 8257
 section 4.2)".
 
 The classes: rfc8257 (1/16, the default of RFC 8257 section 4.2), other (another value up to
 1), invalid (0 and less, above 1). The code: DcTcp updates alpha once each window,
-alpha = alpha * (1 - g) + g * F, from 0, and emits it as calcLoad (DcTcp::processEce()). This test separates "rfc8257" from the other value.
+alpha = alpha * (1 - g) + g * M (DcTcp::countBytes()), as RFC 8257 section 3.3 steps 5 and 6
+(rfc8257.txt:408-414), and emits M as load and alpha as calcLoad. This test separates "rfc8257"
+from the other value.
 
 Host under test: host1, with DcTcp and tcpEcnMode "rfc3168" (preconditions), which sends
-100000 bytes; the tap marks each data segment of host1 CE, so the fraction F is 1.
-Observation: level 2, the first value of the signal calcLoad is g, 0.0625.
+100000 bytes; the tap marks the first 40 data segments of host1 CE, and no later segment.
+host2 runs DcTcp too: a DCTCP receiver sets ECE on an ACK if and only if the last data was CE
+(RFC 8257 section 3.2, rfc8257.txt:291-301), and does not hold ECE until a CWR as RFC 3168 does.
+So the first windows have marks, and the windows after them have none (M = 0).
+Observation: level 2, in the first two windows without marks, the second alpha is the first
+times 1 - g = 0.9375, within 2/1024. The ratio does not depend on the start value of alpha, which
+RFC 8257 sets to 1 (rfc8257.txt:345-347). The tolerance admits a scaled alpha: "An efficient
+kernel implementation MAY scale the DCTCP.Alpha value ... multiplications of DCTCP.Alpha by g
+become right-shifts by 4" (RFC 8257 section 4.2, rfc8257.txt:531-535); Linux keeps alpha in units
+of 1/1024 and takes alpha >> 4 off it (tcp_dctcp.c:47, 154). The marks before the two windows
+make the first alpha at least 1/8 (a precondition), so a gain that differs from 1/16 by 1/64 or
+more moves the second alpha by more than the tolerance: g = 1/8 and g = 1/32 fail.
 
 %# parameter: DcTcp.g
 %# class: rfc8257
@@ -20,6 +32,7 @@ Observation: level 2, the first value of the signal calcLoad is g, 0.0625.
 %# expected-result: PASS
 
 %includes:
+#include <cmath>
 #include "ProtocolTest.h"
 
 %global:
@@ -30,13 +43,44 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("DcTcpGRfc8257")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false && ipv4.totalLengthField > 100B")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false && ipv4.totalLengthField > 100B && tcp.sequenceNo < {isn} + 1 + 40 * 1448")
                      .set("ipv4.ecn", "3")
-                     .describe("each data segment of host1: mark it CE"))
+                     .describe("the first 40 data segments of host1: mark them CE"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host1")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("load")
+                  .filterValueAtLeast(0.5)
+                  .first()
+                  .describe("a window in which at least half of the bytes are marked")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("load")
+                  .filterValue(0)
+                  .first()
+                  .describe("the first window without marks after it")
+                  .within(1.0))
         .once(on("host1.tcp").signal("calcLoad")
                   .first()
-                  .assertValueBetween(0.0624, 0.0626)
-                  .describe("the first alpha, after one window of marked data")
+                  .capture("alpha1", [](const PacketEvent& event) { return cValue(event.value); })
+                  .assertEvent([](const MatchContext& context) { return context.event.value >= 0.125; })
+                  .describe("alpha at the end of this window, at least 1/8 after the marks")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("load")
+                  .first()
+                  .assertValue(0)
+                  .describe("the next window, also without marks")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("calcLoad")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      double alpha1 = context.get("alpha1").doubleValue();
+                      double expected = alpha1 * (1 - 0.0625);
+                      EV_INFO << "alpha " << alpha1 << " -> " << context.event.value << ", expected " << expected << "\n";
+                      return std::fabs(context.event.value - expected) <= 2.0 / 1024;
+                  })
+                  .describe("alpha at the end of the next window: the first times 1 - g")
                   .within(1.0));
 }
 
@@ -49,6 +93,9 @@ EV << "DcTcpGRfc8257 compiled\n";
 *.host1.tcp.conn-*.algorithm.g = 0.0625    # the parameter under test
 *.host1.tcp.tcpAlgorithmClass = "DcTcp"
 *.host1.tcp.tcpEcnMode = "rfc3168"
+# the receiver of DCTCP (RFC 8257 section 3.2): ECE follows the CE mark of the data, so the windows after the marks
+# have none
+*.host2.tcp.tcpAlgorithmClass = "DcTcp"
 *.host1.app[0].sendBytes = 100000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
