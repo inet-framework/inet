@@ -265,6 +265,18 @@ The second session (from 2026-12-09) works on another machine, with other places
     PSH 187 tests, initial RTO 62, delayed ACK 21, Limited Transmit 21, RACK 20, TLP 11, PRR 8,
     bytes in flight 7, NewReno 4, ECN 1. All tests of `wrong-1` and `other-11` are among them.
     67 of the 206 tests had the verdict OK, so S2d reviews them again too.
+  - Correction of S2a (2026-12-10, in S2c): RFC 6298 (2.1) allows an initial RTO of 3 s ("A TCP
+    implementation MAY still use this value", rfc6298.txt:126-128), and ECN is optional (RFC 3168
+    section 6.1.1). So the base keeps `initialRto = 3s` and `tcpEcnMode = "off"`. The first try of
+    the RTO move broke the timeline of many tests, whose scripted times assume 3 s.
+  - S2c, the commits: step 0 selects `Tcp` with a base file of all old `LegacyTcp` values (no output
+    change); PSH on the last buffered segment (150 tests, each changed line is the old line plus
+    `P`; repairs `wrong-1`); the move of the initial RTO and ECN to the kept values (no output
+    change). The other values (delayed ACK, Limited Transmit, bytes in flight, NewReno, RACK, TLP,
+    PRR, and four that change nothing) move in one commit: they change 48 tests, most of them of
+    the old `tcp-legacy.ini` group, whose tester scripts name segments by number. A script
+    re-pins them, and five Opus agents, each in its own worktree, judge each test: its case, its
+    description, the source of each new pin (brief: `s2c-agent-brief.md` of the evidence folder).
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
@@ -296,6 +308,26 @@ The second session (from 2026-12-09) works on another machine, with other places
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
   diffs of the test and of the proposed repair. Report the list to the user and wait for the
   user's choice. Then each ordered repair lands with its tests (3.4).
+  - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
+    evidence of each):
+    1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
+       the out-of-order data gets its ACK after 200 ms (rfc5681.txt:431-433 SHOULD at once; Linux
+       tcp_input.c:5643-5650); cause TcpConnectionRcvSegment.cc:752; small.
+    2. TLP probes before any RTT sample, and its PTO without SRTT is the RTO (RFC 8985: "MUST skip
+       sending a loss probe", rfc8985.txt:995-1003; the PTO SHOULD be 1 s, rfc8985.txt:955-957).
+       The finding of `tcp_tlp_3` (A6, S3); eight tests turn TLP off for it.
+    3. TLP acts in the DupThresh mode (RFC 8985: TLP requires RACK, rfc8985.txt:499).
+    4. No PTO is armed on an ACK of new data while a probe is out (RFC 8985 restarts it,
+       rfc8985.txt:935-938, 987-993).
+    5. The rule "rfc" does not hold after an RTO with SACK: `tcp_sack_5` sends 3501:4001 with cwnd
+       1000 at SND.UNA 2501 (rfc5681.txt:152-154).
+    6. PRR counts lost bytes as in flight after a tail loss probe (`tcp_sack_1`; rfc9937.txt:480-483).
+    7. RACK and equal send times: a retransmission sent at the same instant as new data counts as
+       older, so it is retransmitted again and comes back as a D-SACK (rfc8985.txt:680-692).
+    8. A RACK retransmission carries SACKed data (`tcp_dsack_3`, default trace; rfc6675.txt:299-309).
+    9. The cwnd of NewReno at a full ACK is min(ssthresh, FlightSize + SMSS), where RFC 6582 says
+       max(FlightSize, SMSS) + SMSS (Rfc6582Recovery.cc:59-61; rfc6582.txt:263-266).
+    10. Minor: RACK logs a segment as lost by time that the same ACK acknowledges.
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
