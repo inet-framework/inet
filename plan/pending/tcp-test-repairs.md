@@ -248,6 +248,23 @@ The second session (from 2026-12-09) works on another machine, with other places
   - S2b: change the base file, run the suite, make the cause table of each changed dump line.
   - S2c: pin the explained lines; examine each unexplained line; repair `wrong-1` and `other-11`.
   - S2d: re-review each changed test, with the cause table as known points.
+  - S2a done (2026-12-10, `s2a-classification.md` of the evidence folder). The base keeps only SACK,
+    timestamps and window scaling off (RFC 2018, RFC 7323: MAY), the initial window of one segment
+    (RFC 5681 section 3.1: an upper bound), and the MSS and window of `defaults.ini`. Every other
+    value is the `Tcp` default. One change to the preliminary list of 3.2: `TcpNewReno`, not
+    `TcpReno`, because RFC 5681 section 4.3 RECOMMENDs a loss recovery that copes with multiple
+    losses in a window, and the base has no SACK. The 42 tests of `tcp-legacy.ini` also get the
+    delayed ACK (RFC 5681 section 4.2, SHOULD). The new file `tests/module/lib/tcp-scenario.ini`
+    holds the base for `*.*_tcp` and `**.tcp`; `defaults.ini` includes it, and it replaces
+    `tcp-legacy.ini`. The four host tests that set no MSS keep their 536 bytes in their own ini.
+  - S2b done (`s2b-cause-table.md`). The new base changes 206 module tests. Runs with one value at
+    a time, leave-one-out runs and runs of the old base with exactly the needed values show that
+    each changed test comes from its set of values: the set reproduces the new output of 205 of 205
+    tests, and each value of the set is necessary. The 206th test, `tcp_fastopen_server_sack_1`,
+    needs its SACK, timestamps, window scaling and initial window in its own ini. The values:
+    PSH 187 tests, initial RTO 62, delayed ACK 21, Limited Transmit 21, RACK 20, TLP 11, PRR 8,
+    bytes in flight 7, NewReno 4, ECN 1. All tests of `wrong-1` and `other-11` are among them.
+    67 of the 206 tests had the verdict OK, so S2d reviews them again too.
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
