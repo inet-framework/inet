@@ -1,31 +1,21 @@
 %description:
-802.11g DCF data + ACK exchange. [Required]
+The AP receives an individually addressed uplink DATA frame and starts its ACK
+one SIFS (10 us for ERP) after reception. The STA receives that ACK addressed
+to the original DATA transmitter. IEEE 802.11-2024, 10.3.2.11 and 18.4.5.
 
 %file: G_DataAck.cc
 
-#include "ProtocolTest.h"
+#include "WifiImmediateAckTest.h"
 
-namespace inet {
-namespace protocoltest {
-
-// 32 = data (ST_DATA), 40 = QoS data, 29 = ACK (ST_ACK).
-Define_ProtocolTest(wifi_11g_data_ack)
-{
-    return ProtocolTest("wifi_11g_data_ack")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .describe("a data frame").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 29").describe("the ACK").within(0.02));
+namespace inet::protocoltest {
+Define_ProtocolTest(wifi_11g_data_ack) { return testImmediateAck("wifi_11g_data_ack", SimTime(10, SIMTIME_US)); }
 }
-
-} // namespace protocoltest
-} // namespace inet
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_11g_data_ack"
+*.sta1.app[0].stopTime = 1.001s
 include ../../ini/_g.ini
 include ../../ini/_base.ini
 
