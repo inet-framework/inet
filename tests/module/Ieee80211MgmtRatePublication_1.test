@@ -458,9 +458,14 @@ class RatePublicationTest : public cSimpleModule, public cListener
         checkOriginalActiveRates();
         ASSERT(staMib->findPeerRateSet(other) == nullptr);
         ASSERT(rateNotifications == discoveryNotifications);
+        expectedBeacon = changed;
         sta->advertisement(apMib->address, changed, true);
+        checkRates(staMib->getBssRateSet(), Ptr<const Ieee80211BeaconFrame>(changed));
+        ASSERT(*staMib->findPeerRateSet(apMib->address) == staMib->getBssRateSet());
+        expectedBeacon = ap->beacon;
+        sta->advertisement(apMib->address, ap->beacon);
+        expectedBeacon = nullptr;
         checkOriginalActiveRates();
-        ASSERT(rateNotifications == discoveryNotifications);
         sta->refuse(other);
         checkOriginalActiveRates();
         auto invalid = makeShared<Ieee80211BeaconFrame>(*changed);
@@ -518,7 +523,7 @@ class RatePublicationTest : public cSimpleModule, public cListener
         ASSERT(rateControl->getRate(apMib->address) == selectedMode);
         ASSERT(datarateNotifications == datarates);
         expectedBeacon = nullptr;
-        std::cout << "Beacon refresh is atomic; scan, probe, refusal, and invalid rates preserve active records.\n";
+        std::cout << "Beacon and associated probe refresh are atomic; unrelated scan, refusal, and invalid rates preserve active records.\n";
         std::cout << "Known empty basic rates differ from unknown rates; duplicate updates emit no notification.\n";
 
         auto oldPeer = *apMib->findPeerRateSet(staMib->address);
@@ -728,7 +733,7 @@ record-scalar-results = false
 Full and simplified management publish local, BSS, and peer rates.
 
 %contains: stdout
-Beacon refresh is atomic; scan, probe, refusal, and invalid rates preserve active records.
+Beacon and associated probe refresh are atomic; unrelated scan, refusal, and invalid rates preserve active records.
 
 %contains: stdout
 Known empty basic rates differ from unknown rates; duplicate updates emit no notification.

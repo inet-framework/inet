@@ -3,11 +3,10 @@ Check Compressed responses through the HCF control callback and real EDCAF state
 The fixture supplies accepted agreements and numbered frames with known ACK states.
 The fixture supplies peer HT capabilities; it does not test capability negotiation.
 An earlier response acknowledges a sent frame outside the current BAR wait.
-Later and disjoint responses release every current BAR wait for retry.
-The earlier response has a clean control and a malformed-bitmap case with a
-set bit for an unsent frame. Both must leave the unsent frame eligible.
-The direct ACK-handler setup also probes the range guard with an injected
-out-of-window frame. Other peers and TIDs retain their state.
+An unset bit permits retry; later and disjoint responses preserve excluded BAR waits
+and make them eligible for a follow-up BAR without retrying DATA.
+Unsent frames, frames outside the active window, other peers, and other TIDs retain their state.
+The malformed-bitmap control sets a bit for an unsent frame.
 Cases use ordinary sequence numbers and wrap across 4095.
 Scheduling_1 separately checks shifted responses through an active frame sequence.
 
@@ -105,7 +104,10 @@ class OriginatorHcf : public Hcf {
         if (offset != 0)
             ASSERT(ack->getQoSDataAckStatus(earlierHeader) == QosAckHandler::Status::BLOCK_ACK_NOT_YET_REQUESTED);
         ASSERT(frames->containsFrame(requested));
-        ASSERT(ack->isEligibleToTransmit(requestedHeader));
+        ASSERT(ack->getQoSDataAckStatus(requestedHeader) == (offset == 0 ?
+                QosAckHandler::Status::BLOCK_ACK_ARRIVED_UNACKED : QosAckHandler::Status::WAITING_FOR_BLOCK_ACK));
+        ASSERT(ack->isEligibleToTransmit(requestedHeader) == (offset == 0));
+        ASSERT(ack->isOutstandingFrame(requestedHeader) == (offset != 0));
         ASSERT(frames->containsFrame(unsent));
         ASSERT(ack->getQoSDataAckStatus(unsent->peekAtFront<Ieee80211DataHeader>()) == QosAckHandler::Status::FRAME_NOT_YET_TRANSMITTED);
         for (auto untouched : {outside, otherTid, otherPeer}) {
