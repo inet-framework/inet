@@ -4,11 +4,14 @@ Tests that TcpCubic HyStart works when the initial send sequence number is
 3000000000 at the client. The first HyStart round starts at the end of the
 handshake (Linux cubictcp_init()), so its end is a sequence number of the
 connection, and HyStart exits slow start before the first loss, as in
-tcp_cubic_hystart_1.
+tcp_cubic_hystart_1. The signal ssthresh of the client shows it: its first
+change, from the initial value, is the exit of HyStart.
 
 %inifile: omnetpp.ini
 [General]
-record-vector-results = false
+# the signal ssthresh of the connection of the client (TcpConnection.ned:52), and no other vector
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 network = inet.test.moduletest.lib.ClientServer
@@ -60,5 +63,8 @@ include ../../lib/tcp-scenario.ini
 %# segment, the exit comes at 18 segments, 9648. tcp_cubic_hystart_1, the same run with an ISS below 2^31, exits at
 %# the same cwnd: the round ends by a comparison of sequence numbers modulo 2^32 (after(), tcp_cubic.c:389), so the
 %# ISS of 3000000000 must not move the exit.
-%contains: stdout
-HyStart: exiting slow start, ssthresh=10720
+%# The signal ssthresh records each change of ssthresh (TcpConnection.ned:52), the initial value 4294967295 as inf. Its
+%# first two values are the initial one and 10720. A loss before the exit would first set ssthresh to 0.7 of the
+%# flight (rfc9438.txt:678), and 10720 is 0.7 of no flight of whole 536-byte segments.
+%contains-regex: results/General-#0.vec
+^vector (\d+) ClientServer\.client\.tcp\.conn-\d+ ssthresh:vector ETV\n(?:(?!\1\t)[^\n]*\n)*?\1\t\d+\t[0-9.]+\tinf\n\1\t\d+\t[0-9.]+\t10720$

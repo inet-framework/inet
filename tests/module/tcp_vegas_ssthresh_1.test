@@ -1,11 +1,16 @@
 %description:
 Tests that TcpVegas takes its first slow-start threshold from initialSsthresh,
 as the other algorithms with slow start do. The client has initialSsthresh =
-3000, and its state shows ssthresh=3000 from the start.
+3000, and the signal ssthresh records 3000 as its first value, at the
+establishment. How the threshold shows in the segments depends on the slow
+start of Vegas, which its paper defines, so the test checks the threshold
+itself.
 
 %inifile: omnetpp.ini
 [General]
-record-vector-results = false
+# the signal ssthresh of the connection of the client (TcpConnection.ned:52), and no other vector
+**.cli_tcp.conn-*.ssthresh:vector.vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 cmdenv-event-banners=false
@@ -14,7 +19,6 @@ cmdenv-express-mode=false
 *.testing=true
 
 *.tcptester.cmdenv-log-level=DEBUG
-*.cli_tcp.**.cmdenv-log-level=DETAIL
 **.cmdenv-log-level=OFF
 
 *.*_tcp.tcpAlgorithmClass = "TcpVegas"
@@ -27,8 +31,13 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
-%contains-regex: stdout
-TCB: .* ssthresh=3000
+%#--------------------------------------------------------------------------------------------------------------
+%# initialSsthresh is "the first slow-start threshold of each algorithm with slow start, in bytes" (Tcp.ned:536), and
+%# the signal ssthresh records the changes of ssthresh (TcpConnection.ned:52): its first value is 3000. The dump is
+%# not pinned: the growth of the window around the threshold follows the slow start of Vegas (Brakmo and Peterson),
+%# and RFC 5681 only where the paper gives no rule.
+%contains-regex: results/General-#0.vec
+^vector (\d+) TcpTestNet1\.cli_tcp\.conn-\d+ ssthresh:vector ETV\n(?:(?!\1\t)[^\n]*\n)*?\1\t\d+\t[0-9.]+\t3000$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

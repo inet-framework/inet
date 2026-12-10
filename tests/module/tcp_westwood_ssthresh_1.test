@@ -1,11 +1,16 @@
 %description:
 Tests that TcpWestwood takes its first slow-start threshold from
-initialSsthresh, as the other algorithms with slow start do. The client has initialSsthresh =
-3000, and its state shows ssthresh=3000 from the start.
+initialSsthresh, as the other algorithms with slow start do. The client has
+initialSsthresh = 3000. The signal ssthresh records 3000 as its first value,
+at the establishment, and the dump shows its effect: slow start while cwnd
+is 1024 and 2048 bytes, and congestion avoidance from cwnd 3072, where slow
+start with the default threshold would send one segment more at t=1.213.
 
 %inifile: omnetpp.ini
 [General]
-record-vector-results = false
+# the signal ssthresh of the connection of the client (TcpConnection.ned:52), and no other vector
+**.cli_tcp.conn-*.ssthresh:vector.vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 cmdenv-event-banners=false
@@ -14,7 +19,6 @@ cmdenv-express-mode=false
 *.testing=true
 
 *.tcptester.cmdenv-log-level=DEBUG
-*.cli_tcp.**.cmdenv-log-level=DETAIL
 **.cmdenv-log-level=OFF
 
 *.*_tcp.tcpAlgorithmClass = "TcpWestwood"
@@ -27,8 +31,34 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
-%contains-regex: stdout
-TCB: .* ssthresh=3000
+%#--------------------------------------------------------------------------------------------------------------
+%# initialSsthresh is "the first slow-start threshold of each algorithm with slow start, in bytes" (Tcp.ned:536), and
+%# the signal ssthresh records the changes of ssthresh (TcpConnection.ned:52): its first value is 3000.
+%contains-regex: results/General-#0.vec
+^vector (\d+) TcpTestNet1\.cli_tcp\.conn-\d+ ssthresh:vector ETV\n(?:(?!\1\t)[^\n]*\n)*?\1\t\d+\t[0-9.]+\t3000$
+%#--------------------------------------------------------------------------------------------------------------
+%# Westwood changes only the window after a loss: "The probing phase is as the original Reno" (Linux
+%# tcp_westwood.c:22-23, 281-282), so RFC 5681 decides the growth: slow start while cwnd < ssthresh, congestion
+%# avoidance while cwnd > ssthresh (rfc5681.txt:287-290). One segment at first (initialWindow "rfc2001"). B002 and B003
+%# come at cwnd 1024 and 2048, below 3000: slow start adds min(N, SMSS) (rfc5681.txt:292-302), so two and then three
+%# segments go. B004 comes at cwnd 3072, above 3000: congestion avoidance counts the acknowledged bytes and adds up to
+%# SMSS when they reach cwnd (rfc5681.txt:328-333; as Linux tcp_cong_avoid_ai(), tcp_cong.c:470-486). B004
+%# acknowledges 2048 bytes, so cwnd stays below 4096, and with A008 outstanding only two segments go (A009, A010);
+%# equation (3) gives 3413 and the same two segments (rfc5681.txt:347-350). Slow start, with a threshold above 3072,
+%# would grow cwnd to 4096 and send A011 at t=1.213 too.
+%contains: stdout
+[1.001 A003] A.1000 > B.2000: A 1:1025(1024) ack 501 win 16384
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384
+[1.205 A004] A.1000 > B.2000: A 1025:2049(1024) ack 501 win 16384
+[1.205 A005] A.1000 > B.2000: A 2049:3073(1024) ack 501 win 16384
+[1.207 B003] A.1000 < B.2000: A 501:501(0) ack 3073 win 16384
+[1.209 A006] A.1000 > B.2000: A 3073:4097(1024) ack 501 win 16384
+[1.209 A007] A.1000 > B.2000: A 4097:5121(1024) ack 501 win 16384
+[1.209 A008] A.1000 > B.2000: A 5121:6145(1024) ack 501 win 16384
+[1.211 B004] A.1000 < B.2000: A 501:501(0) ack 5121 win 16384
+[1.213 A009] A.1000 > B.2000: A 6145:7169(1024) ack 501 win 16384
+[1.213 A010] A.1000 > B.2000: A 7169:8193(1024) ack 501 win 16384
+[1.215 B005] A.1000 < B.2000: A 501:501(0) ack 7169 win 16384
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

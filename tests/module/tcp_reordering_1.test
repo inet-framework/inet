@@ -6,10 +6,10 @@ arrives: RACK waits the reordering window, the delayed segment is
 acknowledged, and the sender learns that the path reorders. In the burst at
 t=3, four later segments are SACKed first. Because reordering was seen, RACK
 keeps its reordering window of 0.5 ms, and no retransmission goes out; the
-SACK of the fourth segment raises the reordering degree to 5. Without the
-learning (adaptiveReorderingEnabled = false), RACK sets the window to 0 once
-DupThresh segments are SACKed, and it retransmits the delayed segment
-spuriously at t=3.004.
+ACK of the delayed segment, 2500 bytes below the highest SACKed byte, raises
+the reordering degree to 5. Once reordering was seen, RACK keeps its window
+whatever the degree, so the degree changes no segment of this run, and
+adaptiveReorderingEnabled = false gives the same segments.
 
 %inifile: omnetpp.ini
 [General]
@@ -64,11 +64,15 @@ include ../../lib/tcp-scenario.ini
 [3.003 B009] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[2501,4501)
 %contains: stdout
 [3.003 B010] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000
+
+%# ...and its ACK raises the reordering degree to (4501 - 2001 + 499) / 500 = 5 segments (Linux
+%# tcp_check_sack_reordering(), tcp_input.c:1282-1298). With reordering seen, RACK uses its reordering window whatever
+%# the degree (rfc8985.txt:744-750; Linux tcp_rack_reo_wnd(), tcp_recovery.c:9-20), so no segment shows the degree.
+%# Linux reports it in tcpi_reordering (tcp.c:4240), and TcpStatusInfo carries it (reordering, TcpCommand.msg:394),
+%# but the STATUS reply of TcpTestClient does not print it. So this model log line stays the only evidence.
 %contains: stdout
 reordering degree updated to 5
 
 %# ...and nothing is retransmitted
-%not-contains: stdout
-RACK: marked
 %contains: stdout
 [3.004] tcpdump finished, A:11 B:10 segments

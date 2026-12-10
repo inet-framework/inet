@@ -6,7 +6,8 @@ two ACKs of the first flight by 3.5 s, so the timeout at t=4 retransmits
 1:501. The receiver holds all data, so its ACK at t=4.003 acknowledges
 2001 and reports the retransmission by a D-SACK. The ACK covers data
 that the sender sent only once, so the original flight arrived (Linux
-FLAG_ORIG_SACK_ACKED), and the sender restores cwnd 2000 and ssthresh.
+FLAG_ORIG_SACK_ACKED), and the sender restores cwnd 2000 and ssthresh. A
+STATUS request at t=5 reads them.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -31,6 +32,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 2000;6 500"
+*.cli_app.statusRequestScript="5"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -66,12 +68,13 @@ include ../../lib/tcp-scenario.ini
 %contains: stdout
 [4.003 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1,501)
 
-%# ...so F-RTO undoes the reduction of the timeout
-%contains: stdout
-F-RTO: spurious retransmission timeout detected, undoing the RTO response
-
-%contains: stdout
-Undoing spurious cwnd reduction (D-SACK): cwnd=2000, ssthresh=4294967295
+%# ...so F-RTO undoes the reduction of the timeout (Linux tcp_process_loss(), tcp_input.c:3225-3229). The undo restores
+%# ssthresh 4294967295, its value before the timeout, and cwnd to at least 2000, the window before it (Linux
+%# tcp_undo_cwnd_reduction(), tcp_input.c:2857-2865; tcp_reno_undo_cwnd(), tcp_cong.c:523-528); the same ACK may grow
+%# cwnd further in slow start. The delayed ACKs of t=4.503 are old ACKs. Without the undo, the timeout leaves ssthresh
+%# at max(FlightSize / 2, 2*SMSS) = 1000 (rfc5681.txt:376-379) and cwnd at most 1000.
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=(?:[2-9]\d{3}|\d{5,}) ssthresh=4294967295$
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
