@@ -1,14 +1,12 @@
 %description:
-802.11ac VHT spatial multiplexing -- 4 spatial streams. [Optional]
-
-802.11ac optionally allows up to 8 spatial streams; INET models up to 4. This test
-asserts the realistic maximum (4 SS) and CONFORMS; true 5-8 stream support is a
-documented gap (see README). VHT 80 MHz 4SS MCS8 (256-QAM 3/4, short GI) = 1560 Mbps,
-pinned so the rate lookup returns exactly that mode.
+Check the configured VHT mode request at sta1's MAC-to-radio handoff.
+The first QoS data frame must request 80 MHz, four spatial streams, MCS 8,
+short guard interval, and 1560 Mb/s.
 
 %file: Ac_4ss.cc
 
-#include "ProtocolTest.h"
+#include <cmath>
+
 #include "WifiTestSupport.h"
 
 namespace inet {
@@ -19,9 +17,15 @@ Define_ProtocolTest(wifi_11ac_4ss)
     return ProtocolTest("wifi_11ac_4ss")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isVht(c.event, MHz(80), 4); })
-                  .describe("a QoS data frame in VHT mode with 4 spatial streams "
-                            "(INET's maximum; 802.11ac optionally allows up to 8)").within(2.5));
+                  .assertEvent([](const MatchContext& c) {
+                      auto mode = dynamic_cast<const Ieee80211VhtMode *>(txMode(c.event));
+                      return mode != nullptr && mode->getDataMode()->getBandwidth() == MHz(80) &&
+                             mode->getDataMode()->getNumberOfSpatialStreams() == 4 && mode->getVhtMcsIndex() == 8 &&
+                             mode->isVhtShortGuardInterval() &&
+                             std::abs(mode->getDataMode()->getNetBitrate().get() - 1560000000) < 0.5;
+                  })
+                  .describe("the first QoS data frame requests VHT 80 MHz, 4 streams, MCS 8, short GI, 1560 Mb/s")
+                  .within(2.5));
 }
 
 } // namespace protocoltest

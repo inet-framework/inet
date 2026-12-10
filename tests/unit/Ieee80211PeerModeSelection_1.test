@@ -7,10 +7,12 @@ Valid 20 MHz peer state restricts HT output; absent state selects legacy.
 %includes:
 // Author: Miguel González-López
 #include <initializer_list>
+#include <string>
 
 #include "inet/linklayer/ieee80211/mac/rateselection/Ieee80211PeerModeSelection.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/RateSelection.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
+#include "inet/physicallayer/wireless/common/modulation/QbpskModulation.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
 
 using namespace inet;
@@ -105,6 +107,29 @@ static Ieee80211Mib::PeerHtState makePeerState(std::initializer_list<int> mcsInd
     return state;
 }
 
+class TieModeSet : public Ieee80211ModeSet
+{
+  public:
+    TieModeSet(const IIeee80211Mode *legacy, const IIeee80211Mode *request,
+            const IIeee80211Mode *first, const IIeee80211Mode *second) :
+        Ieee80211ModeSet("fallback-tie", {{true, legacy, true}, {false, request}, {false, first}, {false, second}},
+                request, PhyType::HT)
+    {}
+};
+
+static Ieee80211HtMode makeLongGi20MhzMode(const Ieee80211Htmcs *mcs)
+{
+    const auto guardInterval = Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG;
+    auto modulation = new Ieee80211OfdmModulation(Ieee80211Htmcs::getNumberOfTotalSubcarriers(MHz(20), mcs->getMcsIndex()),
+            &QbpskModulation::singleton);
+    auto signal = new Ieee80211HtSignalMode(mcs->getMcsIndex(), modulation,
+            &Ieee80211OfdmCompliantCodes::ofdmConvolutionalCode1_2, MHz(20), guardInterval);
+    auto data = new Ieee80211HtDataMode(mcs, MHz(20), guardInterval);
+    auto preamble = new Ieee80211HtPreambleMode(signal, &Ieee80211OfdmCompliantModes::ofdmHeaderMode6MbpsRate13,
+            Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, data->getNumberOfSpatialStreams());
+    return Ieee80211HtMode("", preamble, data, Ieee80211HtMode::BAND_2_4GHZ);
+}
+
 %file: TestNetwork.ned
 import inet.common.SimpleModule;
 import inet.linklayer.ieee80211.mib.Ieee80211Mib;
@@ -193,11 +218,13 @@ auto longGiFortyPeer = makePeerState({0}, {MHz(20), MHz(40)}, MHz(40));
 ASSERT(selectPeerCompatibleMode(modeSet, &longGiFortyPeer, mcs0_40Long, peer) == mcs0_40Long);
 
 bool outsideModeRejected = false;
+auto mode32Peer = makePeerState({32}, {MHz(40)}, MHz(40));
 try {
-    auto compatiblePeer = makePeerState({0}, {MHz(20)}, MHz(20));
-    selectPeerCompatibleMode(modeSet, &compatiblePeer, modeOutsideSet, peer);
+    selectPeerCompatibleMode(modeSet, &mode32Peer, modeOutsideSet, peer);
 }
-catch (const cRuntimeError&) {
+catch (const cRuntimeError& error) {
+    if (std::string(error.what()).find("is not contained in IEEE 802.11 mode set 'n(mixed-2.4Ghz)'") == std::string::npos)
+        throw;
     outsideModeRejected = true;
 }
 ASSERT(outsideModeRejected);
@@ -256,13 +283,23 @@ const auto *noHtFallback = selectPeerCompatibleMode(modeSet, &noHtFallbackPeer, 
 ASSERT(noHtFallback == legacy6Mbps);
 ASSERT(noHtFallback->getHtMcsIndex() < 0);
 
-// Mode-set traversal and tie-breaks are stable and never depend on pointers.
-auto deterministicPeer = makePeerState({0, 2, 8}, {MHz(20)}, MHz(20));
-const auto *firstSelection = selectPeerCompatibleMode(modeSet, &deterministicPeer, mcs8Short, peer);
-const auto *secondSelection = selectPeerCompatibleMode(modeSet, &deterministicPeer, mcs8Short, peer);
-ASSERT(firstSelection == secondSelection);
-ASSERT(firstSelection->getHtMcsIndex() == 8);
-ASSERT(!firstSelection->isHtShortGuardInterval());
+// Long-GI 20 MHz MCS 1 and 8 both offer 13 Mb/s. Swapping their array
+// positions reverses both address order and the order in the tied catalog.
+auto tiedPeer = makePeerState({1, 8}, {MHz(20)}, MHz(20));
+for (bool reverse : {false, true}) {
+    const auto *mcs1 = &Ieee80211HtmcsTable::htMcs1BW20MHz;
+    const auto *mcs8 = &Ieee80211HtmcsTable::htMcs8BW20MHz;
+    const Ieee80211HtMode tiedModes[] = {makeLongGi20MhzMode(reverse ? mcs8 : mcs1), makeLongGi20MhzMode(reverse ? mcs1 : mcs8)};
+    TieModeSet tieModeSet(legacy6Mbps, mcs2Long, &tiedModes[0], &tiedModes[1]);
+    ASSERT(!isPeerCompatibleMode(&tieModeSet, &tiedPeer, mcs2Long));
+    for (const auto& mode : tiedModes) {
+        ASSERT(isPeerCompatibleMode(&tieModeSet, &tiedPeer, &mode));
+        ASSERT(mode.getDataMode()->getNetBitrate() == Mbps(13));
+        ASSERT(mode.getDataMode()->getNetBitrate() < mcs2Long->getDataMode()->getNetBitrate());
+    }
+    const auto *selected = selectPeerCompatibleMode(&tieModeSet, &tiedPeer, mcs2Long, peer);
+    ASSERT(selected == &tiedModes[reverse ? 1 : 0]);
+}
 
 auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath("mib"));
 auto dcf = check_and_cast<SweepRateSelection *>(getModuleByPath("dcf"));

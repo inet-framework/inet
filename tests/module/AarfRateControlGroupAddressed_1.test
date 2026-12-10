@@ -6,16 +6,93 @@ it. If such a frame were served from adaptive state of its own, that state would
 the first broadcast and then raised once per interval by the periodic increase, with nothing
 able to lower it again.
 
-The source sends a unicast stream to sink and a broadcast stream at the same time. Every rate
-the rate control reports must therefore belong to sink: the count of the aggregate
+The source sends unicast traffic to sink and broadcasts an ARP request.
+The test observes a group-addressed data frame at the radio and checks the
+AARF station table for group addresses. Every rate
+the rate control reports must belong to sink: the count of the aggregate
 datarateChanged statistic must equal the count of sink's own dataratePerStation series, because
 a rate emitted for a group address would be untagged and would show up only in the aggregate.
 
 %#--------------------------------------------------------------------------------------------------------------
+%file: AarfRateControlGroupAddressed.cc
+#include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+class CheckedAarfRateControl : public AarfRateControl
+{
+  public:
+    void checkStations() const
+    {
+        for (const auto& entry : stations)
+            ASSERT(!entry.first.isMulticast());
+    }
+
+  protected:
+    void finish() override
+    {
+        ASSERT(!stations.empty());
+        checkStations();
+    }
+};
+
+Define_Module(CheckedAarfRateControl);
+
+class GroupFrameObserver : public cSimpleModule, public cListener
+{
+  protected:
+    CheckedAarfRateControl *rateControl = nullptr;
+    int groupDataTransmissions = 0;
+
+    void initialize() override
+    {
+        rateControl = check_and_cast<CheckedAarfRateControl *>(getModuleByPath("^.source.wlan[0].mac.dcf.rateControl"));
+        getModuleByPath("^.source.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
+    {
+        const auto *transmission = check_and_cast<Ieee80211Transmission *>(object);
+        std::unique_ptr<Packet> packet(transmission->getPacket()->dup());
+        Ieee80211Radio::popIeee80211PhyHeaderAtFront(packet.get());
+        auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (header != nullptr && header->getReceiverAddress().isMulticast()) {
+            groupDataTransmissions++;
+            rateControl->checkStations();
+        }
+    }
+
+    void finish() override
+    {
+        ASSERT(groupDataTransmissions > 0);
+    }
+};
+
+Define_Module(GroupFrameObserver);
+
 %file: test.ned
+import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple CheckedAarfRateControl extends AarfRateControl
+{
+    parameters:
+        @class(::CheckedAarfRateControl);
+}
+
+simple GroupFrameObserver extends SimpleModule
+{
+    parameters:
+        @class(::GroupFrameObserver);
+}
 
 network AarfRateControlGroupAddressedTest
 {
@@ -24,6 +101,7 @@ network AarfRateControlGroupAddressedTest
         radioMedium: Ieee80211ScalarRadioMedium;
         source: AdhocHost;
         sink: AdhocHost;
+        observer: GroupFrameObserver;
 }
 
 %#--------------------------------------------------------------------------------------------------------------
@@ -54,7 +132,7 @@ cmdenv-express-mode = true
 *.sink.mobility.initialZ = 0m
 
 # a short interval, so an unfed group-addressed state would be raised many times over the run
-*.source.wlan[*].mac.dcf.rateControl.typename = "AarfRateControl"
+*.source.wlan[*].mac.dcf.rateControl.typename = "CheckedAarfRateControl"
 *.source.wlan[*].mac.dcf.rateControl.initialRate = 6Mbps
 *.source.wlan[*].mac.dcf.rateControl.interval = 0.05s
 *.source.wlan[*].mac.dcf.rateSelection.dataFrameBitrate = -1bps
