@@ -1,5 +1,8 @@
 %description:
-After sta1 sends its first DATA frame, the radio medium corrupts the next ACK to sta1: sta1 receives the ACK, but its data part fails to decode. The MAC of sta1 must discard the ACK and retransmit the same DATA frame, with the Retry bit and the same sequence number. sta2 gets the datagram one time. WifiRetransmission.test loses an ACK in a MAC subclass; this test loses it on the air. The MAC of sta1 also drops the ACKs that it overhears for other stations, so the step that observes the discard selects the ACK by the address of sta1.
+The AP receives sta1's DATA and sends its ACK. The radio medium corrupts that ACK
+on the way to sta1. The receive path discards it and the AP successfully receives
+the matching DATA retry, with the same sequence and fragment numbers and Retry set.
+sta2 receives the datagram once. IEEE 802.11-2024, 10.3.2.11 and 10.3.3.
 
 %file: WifiCorruptAck.cc
 #include "WifiTestSupport.h"
@@ -8,30 +11,50 @@ namespace inet {
 namespace protocoltest {
 using namespace ieee80211;
 
-static cValue sequenceOf(const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); }
-static cValue transmitterOf(const PacketEvent& e) { return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()); }
-static bool hasRetry(const PacketEvent& e) { return e.packet->peekAtFront<Ieee80211DataHeader>()->getRetry(); }
-
 Define_ProtocolTest(wifi_corrupt_ack)
 {
+    auto sameData = [](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); };
+    auto treeId = [](const PacketEvent& e) { return cValue(e.treeId); };
+    const auto apDataReception = on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+        .filterPacket("ieee80211mac.type == 32").filterEvent(sameData);
+
     return ProtocolTest("wifi_corrupt_ack")
         .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
                                     .describe("one delivery from UDP of sta2 to the application despite the retry").within(2.5)))
+        .once(on("sta1.udp").signal("packetSentToLower").capture("dataTree", treeId)
+                  .describe("STA sends the test UDP datagram").within(2))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
-                  .assertEvent([](const MatchContext& c) { return !hasRetry(c.event); })
-                  .capture("sequence", sequenceOf)
-                  .capture("sta1", transmitterOf)
-                  .describe("the original DATA frame").within(2))
-        .meanwhile(tap("radioMedium").to("sta1").filterPacket("ieee80211mac.type == 29").nth(1).corrupt()
-                     .describe("the next ACK to sta1"))
-        .once(on("sta1.wlan[0].mac").signal("packetDropped")
-                  .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-                  .describe("the MAC of sta1 discards the corrupted ACK").within(0.001))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
-                  .assertEvent([](const MatchContext& c) {
-                      return hasRetry(c.event) && sequenceOf(c.event).intValue() == c.get("sequence").intValue();
+                  .filterEvent(sameData).assertPacket("ieee80211mac.retry == false")
+                  .capture("sequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
+                  .capture("fragment", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber()); })
+                  .capture("transmitter", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
                   })
-                  .describe("the same DATA frame again, with the Retry bit").within(0.01));
+                  .describe("the original DATA frame carrying the test datagram").within(0.1))
+        .once(EventPattern(apDataReception).assertPacket("ieee80211mac.retry == false")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives the original DATA").within(0.01))
+        .meanwhile(tap("radioMedium").from("ap").to("sta1")
+                        .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {transmitter}")
+                        .nth(1).corrupt().describe("corrupt the AP's ACK for the original DATA at sta1"))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
+                  .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
+                  .capture("ackTree", treeId).describe("AP sends the original DATA's ACK").within(0.001))
+        .once(on("sta1.wlan[0].mac.rx").signal("packetDropped")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("ackTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) { return c.event.packet->hasBitError(); })
+                  .describe("sta1 discards that corrupted ACK").within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
+                  .assertEvent(sameData)
+                  .assertEvent([](const MatchContext& c) {
+                      const auto& data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      return data->getRetry() && data->getSequenceNumber().get() == c.get("sequence").intValue() &&
+                             data->getFragmentNumber() == c.get("fragment").intValue();
+                  })
+                  .describe("sta1 retransmits the same DATA with Retry set").within(0.01))
+        .once(EventPattern(apDataReception).assertPacket("ieee80211mac.retry == true")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives the retry").within(0.001));
 }
 } // namespace protocoltest
 } // namespace inet
