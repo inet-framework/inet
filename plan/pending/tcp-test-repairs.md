@@ -243,8 +243,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     shows the same patches.
   - S6 gets one more item: `tcp_icmp_frag_syn_2` announces `MaxSegSize(760)` after an ICMP
     error, as Linux, but RFC 1191 says PMTU discovery does not change the MSS option.
-- [x] **S2 Tcp for the module tests.** After decision R1 (done on 2026-12-10; the landing waits for
-  the repair of F-g5-1, see S2c result):
+- [x] **S2 Tcp for the module tests.** After decision R1 (done on 2026-12-10; it lands with the
+  repair of F-g5-1, see S9):
   - S2a: classify each value of the base file with a source line (Opus).
   - S2b: change the base file, run the suite, make the cause table of each changed dump line.
   - S2c: pin the explained lines; examine each unexplained line; repair `wrong-1` and `other-11`.
@@ -297,7 +297,12 @@ The second session (from 2026-12-09) works on another machine, with other places
     tests). For S4: `tcp_frto_1` shows its undo only in log lines.
   - End runs (`runs/s2-end`): 854 of 855 module tests pass (`tcp_pmtud_restore_1` fails on
     purpose); the TCP protocol and unit tests equal the S0 baseline. No module test selects
-    `LegacyTcp`.
+    `LegacyTcp`, so step 0 also removes the sentence of the comment of `LegacyTcp.ned` that said
+    so (found at the repair of F-g5-1).
+  - The repair of F-g5-1 (S9, decision R8) goes into the series before the commit that moves the
+    other values: at that place, `defaults.ini` already turns the delayed ACK on, so its test
+    `tcp_gapfill_ack_2` fails without the repair, and the next commit finds `tcp_pmtud_restore_1`
+    repaired. All 856 module tests pass at the end of the series.
 - [ ] **S3 WRONG.** 26 tests. The expected values come from the source lines of `groups.md`. Each
   test that then fails goes to the findings list of S9.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
@@ -343,6 +348,12 @@ The second session (from 2026-12-09) works on another machine, with other places
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
        the out-of-order data gets its ACK after 200 ms (rfc5681.txt:431-433 SHOULD at once; Linux
        tcp_input.c:5643-5650); cause TcpConnectionRcvSegment.cc:752; small.
+       **Repaired** (decision R8, 2026-12-10) by the commit "tcp: fix: a segment that fills a gap
+       and ends with the out-of-order data gets an immediate ACK": the receiver reads before the
+       insert whether out-of-order data waits above rcv_nxt. New test `tcp_gapfill_ack_2`; release
+       note `doc/whatsnew/fixes/tcp-gap-fill-ack.txt`. Evidence: `f-g5-1-evidence.md` and
+       `runs/f-g5-1-*` of the evidence folder (dumps, time-sequence plots, gates). No fingerprint
+       run and no statistical test moves (133 and 104 of the selection of the CI pass).
     2. TLP probes before any RTT sample, and its PTO without SRTT is the RTO (RFC 8985: "MUST skip
        sending a loss probe", rfc8985.txt:995-1003; the PTO SHOULD be 1 s, rfc8985.txt:955-957).
        The finding of `tcp_tlp_3` (A6, S3); eight tests turn TLP off for it.
@@ -424,6 +435,11 @@ Settled by the user on 2026-12-09:
   `tcp_prr_1` turns the delayed ACK and Limited Transmit off for its scenario of one ACK for each
   segment. Each line has a comment with its reason. The S9 repair of the TLP defect turns TLP back
   on in the eight tests.
+- **R8 Repair of F-g5-1** (2026-12-10, "I approve"): the receiver sends an immediate ACK for a
+  segment that fills a gap and ends with the out-of-order data (RFC 5681 section 3.2, Linux
+  `tcp_data_queue()`). The user approved it at gate A after the evidence of the preview: the
+  dumps of `tcp_gapfill_ack_2` and `tcp_pmtud_restore_1` before and after, their time-sequence
+  plots, the diff, and the gates. It lands with S2.
 
 No decision is open.
 
