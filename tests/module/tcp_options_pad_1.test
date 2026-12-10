@@ -3,8 +3,8 @@ Tests the padding of the TCP option area to a multiple of 4 bytes (RFC 9293
 section 3.1). Both sides support SACK. The server aligns no option
 (alignOptions = false), so its SYN-ACK carries MSS and SACK-Permitted without
 NOPs: 6 bytes of options. The server adds two End of Option List bytes, which
-the client reads. Before, the header was 26 bytes long, which the TCP header
-serializer refuses ("must be dividable by 4 bytes").
+the dump shows as EOL. Before, the header was 26 bytes long, which the TCP
+header serializer refuses ("must be dividable by 4 bytes").
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -28,18 +28,11 @@ include ../../lib/defaults.ini
 %#--------------------------------------------------------------------------------------------------------------
 %# An option may begin on any octet boundary (rfc9293.txt:475), and with alignOptions = false no NOP goes before an
 %# option, and End of Option List bytes pad the option area (Tcp.ned:483). The option area is a multiple of 32 bits
-%# (rfc9293.txt:469-471), so MSS (4 bytes) and SACK-Permitted (2 bytes) need two bytes of padding, and the content
-%# after the End of Option List option is zeros (rfc9293.txt:487-488). The line ends after SackPermitted: no NOP and
-%# no other option.
+%# (rfc9293.txt:469-471), so MSS (4 bytes) and SACK-Permitted (2 bytes) need two bytes of padding: an End of Option
+%# List option, the byte 0, where the options do not end with the header (rfc9293.txt:541-553), and zeros after it
+%# (rfc9293.txt:487-488). The dump prints each zero byte as EOL. The line ends after them: no NOP and no other option.
 %contains-regex: stdout
-^\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) SackPermitted$
-%#--------------------------------------------------------------------------------------------------------------
-%# The padding stays a model line of the client, which parses the option area, because no observation of this test
-%# shows it: the tester dump prints no End of Option List option (PacketDump.cc:598-599) and no header length, and the
-%# segments of the test network are not serialized.
-%contains: stdout
-Option type 0 (EOL), length 1
-Option type 0 (EOL), length 1
+^\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) SackPermitted EOL EOL$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
