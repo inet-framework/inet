@@ -1,12 +1,18 @@
 %description:
 Tests that the learned reordering degree delays the start of a recovery with
-lossDetectionMode = "dupthresh" (adaptiveReorderingEnabled = true, as Linux
-tcp_time_to_recover()). The tester delays the first segment of two bursts of
-six segments by 0.3 ms. In the burst at t=2, the third duplicate ACK starts
-a fast retransmission; its D-SACK raises the reordering degree to 6, and
-the ACK of the segment at t=2.5 undoes the reduction. In the burst at t=3,
-five duplicate ACKs arrive, fewer than the reordering degree, so nothing is
-retransmitted.
+lossDetectionMode = "dupthresh" and adaptiveReorderingEnabled = true, which
+grows the reordering degree, the dynamic DupThresh, when SACK reveals
+reordering (Tcp.ned:366-369, 549). The degree comes from a real out-of-order
+SACK, as Linux computes it (tcp_sacktag_one(), tcp_input.c:1648-1655, and
+tcp_check_sack_reordering(), tcp_input.c:1275-1299). The writes at t=1 and
+t=1.5 grow cwnd from the initial window of four segments to ten. In the burst
+of ten segments at t=2, the tester deletes the first segment, 4501:5001, and
+delays the second, 5001:5501, until four later segments have arrived. The
+third duplicate ACK starts a fast retransmission of 4501:5001. The SACK of
+5001:5501 then comes below the highest SACK, 7501, before 5001:5501 was
+retransmitted, so the degree becomes (7501 - 5001) / 500 = 5. In the burst at
+t=2.5, the tester delays the first segment, and four duplicate ACKs arrive,
+fewer than the degree of 5, so nothing is retransmitted.
 
 %inifile: omnetpp.ini
 [General]
@@ -21,7 +27,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="A4 delay 0.0003; A12 delay 0.0003"  # the first segment of each burst of six arrives 0.3 ms late
+# t=2: delete 4501:5001; 5001:5501 arrives after 5501:7501 and before 7501:9501; t=2.5: 9501:10001 arrives last
+*.tcptester.script="A12 delete; A13 delay 0.0002; A18 delay 0.0004; A19 delay 0.0004; A20 delay 0.0004; A21 delay 0.0004; A23 delay 0.0003"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -31,7 +38,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 500;2 3000;2.5 500;3 3000"
+*.cli_app.sendScript="1 2000;1.5 2500;2 5000;2.5 2500"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -51,25 +58,66 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.lossDetectionMode = "dupthresh"
 *.*_tcp.adaptiveReorderingEnabled = true
-*.*_tcp.initialCwnd = 10
-*.*_tcp.lossUndoEnabled = true
+# the upper bound of RFC 5681 section 3.1 for the initial window: four segments of 500 bytes (rfc5681.txt:241-249)
+*.cli_tcp.initialWindow = "rfc3390"
+# Not the subject: an ACK for each segment, which every source allows (RFC 9293 SHLD-19 asks for at least each second
+# full-sized segment, rfc9293.txt:2328-2331). Each ACK of slow start then grows cwnd by one segment in each source
+# (RFC 5681 equation (2), rfc5681.txt:292-300; Linux tcp_slow_start(), tcp_cong.c:456-465).
+*.srv_tcp.delayedAckFrameCount = 1
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# four later segments are SACKed, then the delayed one arrives...
+%# t=1 and t=1.5: slow start grows cwnd only while it is below twice the peak of segments in flight
+%# (cwndLimitedSlowStart, Tcp.ned:534; Linux tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594). Four segments at t=1
+%# give four ACKs, and cwnd grows from 4 to 8 segments; five segments at t=1.5 grow it to 10. So the ten segments of
+%# t=2 leave together, as the window of 5000 bytes allows, and cwnd equals the flight.
 %contains: stdout
-reordering degree updated to 6
+[testing]: [2.001 A012] A.1000 > B.2000: A 4501:5001(500) ack 501 win 5000 # deleting
+[testing]: [2.001 A013] A.1000 > B.2000: A 5001:5501(500) ack 501 win 5000 # removing original
+[testing]: [2.001 A014] A.1000 > B.2000: A 5501:6001(500) ack 501 win 5000
+[testing]: [2.001 A015] A.1000 > B.2000: A 6001:6501(500) ack 501 win 5000
+[testing]: [2.001 A016] A.1000 > B.2000: A 6501:7001(500) ack 501 win 5000
+[testing]: [2.001 A017] A.1000 > B.2000: A 7001:7501(500) ack 501 win 5000
+[testing]: [2.001 A018] A.1000 > B.2000: A 7501:8001(500) ack 501 win 5000 # removing original
+[testing]: [2.001 A019] A.1000 > B.2000: A 8001:8501(500) ack 501 win 5000 # removing original
+[testing]: [2.001 A020] A.1000 > B.2000: A 8501:9001(500) ack 501 win 5000 # removing original
+[testing]: [2.001 A021] A.1000 > B.2000: A P 9001:9501(500) ack 501 win 5000 # removing original
 
-%# five duplicate ACKs in the burst at t=3...
+%# t=2: the receiver acknowledges each out-of-order segment at once (rfc5681.txt:421-422), and the first SACK block
+%# holds the segment that triggered the ACK (rfc2018.txt:254-257). 5001:5501 comes after 5501:7501, so its block
+%# [5001,7501) is in the fifth duplicate ACK.
 %contains: stdout
-[testing]: [3.003 B011] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5001)
-[testing]: [3.003 B012] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,5501)
-[testing]: [3.003 B013] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6001)
-[testing]: [3.003 B014] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,6501)
-[testing]: [3.003 B015] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000   Option(s): NOP NOP SACK[4501,7001)
-[testing]: [3.003 B016] A.1000 < B.2000: A 501:501(0) ack 7001 win 5000 
+[testing]: [2.003 B011] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000   Option(s): NOP NOP SACK[5501,6001)
+[testing]: [2.003 B012] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000   Option(s): NOP NOP SACK[5501,6501)
+[testing]: [2.003 B013] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000   Option(s): NOP NOP SACK[5501,7001)
+[testing]: [2.003 B014] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000   Option(s): NOP NOP SACK[5501,7501)
+[testing]: [2.003 B015] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000   Option(s): NOP NOP SACK[5001,7501)
 
-%# ...and no retransmission
+%# The third duplicate ACK starts the recovery (rfc5681.txt:438-441), which retransmits 4501:5001 first
+%# (rfc6675.txt:431-432). PRR sends nothing more before the SACK of 5001:5501: ssthresh is 5000 / 2 = 2500
+%# (rfc6675.txt:422; Linux tcp_reno_ssthresh(), tcp_cong.c:515-520: cwnd / 2, the same here), and the data in flight
+%# is 2500 at the third and at the fourth duplicate ACK, so only the forced fast retransmission goes
+%# (rfc9937.txt:510-534). So 5001:5501 is never retransmitted, and the next segment of A is the burst of t=2.5.
 %contains: stdout
-[3.004] tcpdump finished, A:17 B:16 segments
+[testing]: [2.005 A022] A.1000 > B.2000: A 4501:5001(500) ack 501 win 5000
+
+%contains: stdout
+[testing]: [2.501 A023] A.1000 > B.2000: A 9501:10001(500) ack 501 win 5000 # removing original
+
+%# The SACK of the never retransmitted 5001:5501 below the highest SACK 7501 gives the degree
+%# (7501 - 5001 + 499) / 500 = 5 (tcp_input.c:1652-1655, 1286-1298).
+%contains: stdout
+reordering degree updated to 5
+
+%# t=2.5: four duplicate ACKs, fewer than the degree of 5, and then the delayed segment...
+%contains: stdout
+[testing]: [2.503 B021] A.1000 < B.2000: A 501:501(0) ack 9501 win 5000   Option(s): NOP NOP SACK[10001,10501)
+[testing]: [2.503 B022] A.1000 < B.2000: A 501:501(0) ack 9501 win 5000   Option(s): NOP NOP SACK[10001,11001)
+[testing]: [2.503 B023] A.1000 < B.2000: A 501:501(0) ack 9501 win 5000   Option(s): NOP NOP SACK[10001,11501)
+[testing]: [2.503 B024] A.1000 < B.2000: A 501:501(0) ack 9501 win 5000   Option(s): NOP NOP SACK[10001,12001)
+[testing]: [2.503 B025] A.1000 < B.2000: A 501:501(0) ack 12001 win 5000
+
+%# ...and no retransmission: the client sent 27 segments, the last at t=2.5
+%contains: stdout
+tcpdump finished, A:27 B:25 segments
