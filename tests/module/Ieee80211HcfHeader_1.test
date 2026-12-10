@@ -2,7 +2,7 @@
 Select Block Ack from an initial Normal Ack DATA header through production HCF.
 Check DATA and RTS Duration/ID with fixed 6 Mbit/s modes. At zero TXOP limit,
 an accepted agreement requires RTS/CTS and reserves the due Basic feedback.
-Without an agreement, the custom policy still uses the configured RTS threshold.
+Without an agreement, the custom policy selects Normal Ack and uses the configured RTS threshold.
 The custom policy must select ACK policy exactly once for the opening DATA.
 
 %extraargs: -r 0..4
@@ -18,10 +18,10 @@ namespace inet::ieee80211 {
 class HeaderAckPolicy : public OriginatorQosAckPolicy {
   public:
     mutable int selections = 0;
-    AckPolicy computeAckPolicy(Packet *, const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *) const override {
+    AckPolicy computeAckPolicy(Packet *, const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const override {
         ASSERT(header->getAckPolicy() == NORMAL_ACK);
         selections++;
-        return BLOCK_ACK;
+        return agreement ? BLOCK_ACK : NORMAL_ACK;
     }
 };
 Define_Module(HeaderAckPolicy);
@@ -42,28 +42,36 @@ class HeaderMac : public Ieee80211Mac {
     int rts = 0;
     int data = 0;
     int responses = 0;
+    int dataAcks = 0;
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         if (getFullPath().find("sender") != std::string::npos) {
-            bool zeroLimitProtection = par("negotiated").boolValue() && par("zeroLimit").boolValue();
+            bool negotiated = par("negotiated").boolValue();
+            bool zeroLimitProtection = negotiated && par("zeroLimit").boolValue();
             // Basic BAR (56 us), Basic Block Ack (228 us), and two SIFS intervals (32 us).
             auto feedbackDuration = SimTime(316, SIMTIME_US);
+            auto normalAckDuration = SimTime(60, SIMTIME_US); // SIFS plus ACK at 6 Mbit/s.
             if (header->getType() == ST_RTS) {
                 rts++;
                 // CTS (44 us), DATA (100 us), and two SIFS intervals (32 us).
                 auto openingDuration = SimTime(176, SIMTIME_US);
-                ASSERT(header->getDurationField() == openingDuration + (zeroLimitProtection ? feedbackDuration : SIMTIME_ZERO));
+                ASSERT(header->getDurationField() == openingDuration +
+                    (zeroLimitProtection ? feedbackDuration : negotiated ? SIMTIME_ZERO : normalAckDuration));
             }
             else if (auto dataHeader = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
                 data++;
-                ASSERT(dataHeader->getAckPolicy() == BLOCK_ACK);
+                ASSERT(dataHeader->getAckPolicy() == (negotiated ? BLOCK_ACK : NORMAL_ACK));
                 bool reservesFeedback = zeroLimitProtection || (par("builtin").boolValue() && rts != 0);
-                ASSERT(header->getDurationField() == (reservesFeedback ? feedbackDuration : SIMTIME_ZERO));
+                ASSERT(header->getDurationField() ==
+                    (reservesFeedback ? feedbackDuration : negotiated ? SIMTIME_ZERO : normalAckDuration));
                 if (!par("builtin").boolValue()) {
                     auto policy = check_and_cast<HeaderAckPolicy *>(getSubmodule("hcf")->getSubmodule("originatorAckPolicy"));
                     ASSERT(policy->selections == 1);
                 }
             }
+        }
+        else if (header->getType() == ST_ACK) {
+            dataAcks++;
         }
         else {
             responses++;
@@ -74,6 +82,14 @@ class HeaderMac : public Ieee80211Mac {
 };
 Define_Module(HeaderMac);
 class HeaderHcf : public Hcf {
+  protected:
+    void sendUp(const std::vector<Packet *>& frames) override {
+        for (auto frame : frames) {
+            take(frame);
+            delete frame;
+        }
+    }
+
   public:
     OriginatorBlockAckAgreement *accepted = nullptr;
     void inject() {
@@ -120,6 +136,10 @@ class HeaderTest : public cSimpleModule {
         }
         ASSERT(sender->rts == (par("rts").boolValue() || sender->par("negotiated").boolValue()));
         ASSERT(receiver->responses == sender->rts);
+        if (!sender->par("negotiated").boolValue()) {
+            wait(SimTime(250, SIMTIME_US));
+            ASSERT(receiver->dataAcks == 1);
+        }
         std::cout << "HCF header assertions passed.\n";
         endSimulation();
     }

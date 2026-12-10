@@ -2,12 +2,14 @@
 Check complete Block Ack Action delivery through the production recipient data service.
 An original Action reaches HCF. Its MAC retry does not reach the agreement handler.
 A new Action with another sequence number remains eligible for dispatch.
-Two management fragments produce one complete Action after the final fragment.
+The reassembly case uses INET's typed Action header on both fragments to
+exercise the data-service reassembly path. It checks ordered reconstruction of
+distinct fragment payloads and clearing of Fragment Number and More Fragments.
 
 %file: ActionDelivery.cc
 // Author: Miguel González-López
 #include "inet/linklayer/ieee80211/mac/recipient/RecipientQosMacDataService.h"
-#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
 
 namespace inet::ieee80211 {
 class ActionDeliveryTest : public cSimpleModule {
@@ -18,27 +20,55 @@ class ActionDeliveryTest : public cSimpleModule {
     void handleMessage(cMessage *message) override {
         delete message;
         auto service = check_and_cast<RecipientQosMacDataService *>(getModuleByPath("^.recipient"));
-        for (int index = 0; index < 6; index++) {
+        for (int index = 0; index < 3; index++) {
             auto header = makeShared<Ieee80211AddbaRequest>();
             header->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
             header->setReceiverAddress(MacAddress("02:00:00:00:00:01"));
-            header->setSequenceNumber(SequenceNumberCyclic(index < 2 ? 10 : index == 2 ? 11 : 12));
+            header->setSequenceNumber(SequenceNumberCyclic(index < 2 ? 10 : 11));
             header->setStartingSequenceNumber(SequenceNumberCyclic(100));
             header->setDialogToken(37);
             header->setTid(5);
             header->setBufferSize(8);
             header->setBlockAckPolicy(true);
-            header->setRetry(index == 1 || index == 5);
-            header->setMoreFragments(index == 3);
-            header->setFragmentNumber(index >= 4 ? 1 : 0);
+            header->setRetry(index == 1);
             auto packet = new Packet("action", header);
-            packet->insertAtBack(makeShared<ByteCountChunk>(B(2)));
             packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
             auto frames = service->managementFrameReceived(packet, header);
-            ASSERT(frames.size() == (index == 0 || index == 2 || index == 4 ? 1 : 0));
+            ASSERT(frames.size() == (index == 1 ? 0 : 1));
             for (auto frame : frames) {
                 ASSERT(frame->peekAtFront<Ieee80211AddbaRequest>() != nullptr);
                 take(frame);
+                delete frame;
+            }
+        }
+        const std::vector<uint8_t> fragments[] = {{0x12, 0x34}, {0x56, 0x78}};
+        for (int index = 0; index < 3; index++) {
+            int fragmentNumber = index == 0 ? 0 : 1;
+            auto header = makeShared<Ieee80211AddbaRequest>();
+            header->setStartingSequenceNumber(SequenceNumberCyclic(100));
+            header->setDialogToken(37);
+            header->setTid(5);
+            header->setBufferSize(8);
+            header->setBlockAckPolicy(true);
+            header->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
+            header->setReceiverAddress(MacAddress("02:00:00:00:00:01"));
+            header->setSequenceNumber(SequenceNumberCyclic(12));
+            header->setMoreFragments(fragmentNumber == 0);
+            header->setFragmentNumber(fragmentNumber);
+            header->setRetry(index == 2);
+            auto packet = new Packet("action-fragment", header);
+            packet->insertAtBack(makeShared<BytesChunk>(fragments[fragmentNumber]));
+            packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+            auto frames = service->managementFrameReceived(packet, header);
+            ASSERT(frames.size() == (index == 1 ? 1 : 0));
+            if (index == 1) {
+                auto frame = frames.front();
+                take(frame);
+                auto reconstructed = frame->popAtFront<Ieee80211AddbaRequest>();
+                ASSERT(reconstructed->getSequenceNumber() == SequenceNumberCyclic(12));
+                ASSERT(reconstructed->getFragmentNumber() == 0 && !reconstructed->getMoreFragments());
+                frame->popAtBack<Ieee80211MacTrailer>(B(4));
+                ASSERT(frame->peekDataAsBytes()->getBytes() == std::vector<uint8_t>({0x12, 0x34, 0x56, 0x78}));
                 delete frame;
             }
         }

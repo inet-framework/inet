@@ -394,7 +394,7 @@ record-scalar-results = false
 **.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 2346B
 **.rtsPolicy.rtsThreshold = 500B
 **.txopProcedure.protectionMechanism = ${protection="single","multiple"}
-**.txopProcedure.txopLimit = 1ms
+**.txopProcedure.txopLimit = 992us
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.wlan[*].radio.receiver.sensitivity = -105dBm
 **.wlan[*].radio.receiver.snirThreshold = 0dB

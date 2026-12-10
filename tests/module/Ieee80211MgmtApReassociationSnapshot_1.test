@@ -52,15 +52,17 @@ class Ieee80211MgmtApReassociationSnapshotAp : public Ieee80211MgmtAp
         auto body = makeShared<Ieee80211ReassociationRequestFrame>();
         body->setCurrentAP(mib->address);
         body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
+        // The injected station uses the same operational rate set as this AP.
+        setSupportedRateElements(body);
         body->setHtCapabilitiesPresent(true);
         body->setHtCapabilities(makeHtCapabilitiesElement(mib->localHtCapabilities));
-        body->setChunkLength(B(1));
+        body->setChunkLength(B(12 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_REASSOCIATIONREQUEST);
+        header->setReceiverAddress(mib->address);
+        header->setAddress3(mib->address);
         header->setTransmitterAddress(address);
         handleReassociationRequestFrame(packet, header);
     }

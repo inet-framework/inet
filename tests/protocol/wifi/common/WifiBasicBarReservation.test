@@ -230,7 +230,7 @@ simple BasicBarReservationAckPolicy extends OriginatorQosAckPolicy
 *.sta1.wlan[0].mac.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = ${10000B,10000B,10000B,850B,850B ! scenario}
 *.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = ${scenario} == "wifi_basic_bar_live_fragment" ? 3000B : 100B
 *.sta1.wlan[0].mac.hcf.originatorAckPolicy.blockAckReqThreshold = ${scenario} == "wifi_basic_bar_live_fragment" ? 2 : 1
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == "wifi_basic_bar_deferred" ? 0.35ms : 4ms
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == "wifi_basic_bar_deferred" ? 352us : 4ms
 **.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "single"
 **.hcf.rtsPolicy.rtsThreshold = 100B
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 1

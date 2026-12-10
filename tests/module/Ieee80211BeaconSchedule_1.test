@@ -45,14 +45,14 @@ class TestMgmtAp : public Ieee80211MgmtAp
         Enter_Method("requestProbe");
         auto request = makeShared<Ieee80211ProbeRequestFrame>();
         request->setSSID("");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        request->setSupportedRates(rates);
-        request->setChunkLength(B(5));
+        setSupportedRateElements(request);
+        request->setChunkLength(B(2) + getSupportedRateElementsLength(request));
         auto packet = new Packet("probe", request);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_PROBEREQUEST);
+        header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(MacAddress("02:00:00:00:00:99"));
+        header->setAddress3(MacAddress::BROADCAST_ADDRESS);
         handleProbeRequestFrame(packet, header);
     }
 
@@ -64,8 +64,10 @@ class TestMgmtAp : public Ieee80211MgmtAp
             targets.push_back(simTime());
             lastBeacon = dynamicPtrCast<const Ieee80211BeaconFrame>(body);
         }
-        else if (subtype == ST_PROBERESPONSE)
+        else if (subtype == ST_PROBERESPONSE) {
+            ASSERT(destination == MacAddress("02:00:00:00:00:99"));
             lastProbe = dynamicPtrCast<const Ieee80211BeaconFrame>(body);
+        }
         Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destination, transactionId);
     }
 };

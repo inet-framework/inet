@@ -2,8 +2,9 @@
 A zero-limit grant sends Basic Block Ack DATA after RTS/CTS under either
 single or multiple protection
 and can close with a due Basic BAR. Check SIFS, the reservation, and the bitmap.
-Shorten the first CTS to exclude the BAR or all DATA. Also test a two-MPDU
-agreement, an unfragmented MSDU and a lost Block Ack response.
+Shorten the first CTS to exclude the BAR or all DATA. Exercise INET's
+partial-batch pacing with a two-MPDU agreement and a three-fragment MSDU.
+Also test an unfragmented MSDU and a lost Block Ack response.
 Check slower Basic Block Ack replies in the original grant and after shortened CTS.
 
 %extraargs: -r 0..25
@@ -58,6 +59,13 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
         });
     };
     auto test = ProtocolTest(name);
+    if (reservation == Reservation::TWO_BUFFERS)
+        test.once(received().filterPacket("has(Ieee80211AddbaResponse)")
+            .assertEvent([](const MatchContext& c) {
+                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
+                return response->getStatusCode() == SC_SUCCESSFUL && response->getBufferSize() == 2 &&
+                       response->getTid() == 6;
+            }).describe("accept the two-MPDU buffer limit for voice").within(1.03));
     if (reservation == Reservation::LOST_BLOCK_ACK)
         test.intercept(tap("radioMedium").from("ap").to("sta1").filterPacket("has(Ieee80211BasicBlockAck)").nth(1)
             .drop().describe("lose the first Block Ack after the protected burst"));
@@ -241,7 +249,7 @@ Define_ProtocolTest(wifi_basic_zero_txop_slow_reply_fresh_grant) { return testBu
 *.sta1.app[1].startTime = 1.020001s
 *.sta1.app[1].sendInterval = 1us
 *.sta1.app[1].stopTime = 1.0200025s
-*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = ${case} == "wifi_basic_zero_txop_slow_ht_reply" ? 6.5Mbps : 6Mbps
 *.sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = 0s
 *.sta1.wlan[0].mac.hcf.zeroLimitBasicBlockAckAirtimeBound = ${62us,62us,62us,62us,62us,62us,62us,62us,62us,62us,0s,0s,78us ! case}
 **.hcf.recipientBlockAckAgreementPolicy.maximumAllowedBufferSize = ${64,64,64,2,64,64,64,64,64,64,64,64,64 ! case}
@@ -250,6 +258,10 @@ Define_ProtocolTest(wifi_basic_zero_txop_slow_reply_fresh_grant) { return testBu
 **.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.hcf.rtsPolicy.rtsThreshold = 3000B
 sim-time-limit = 1.1s
+# The forced HT reply remains a model-specific compatibility control.
+**.wlan[*].opMode = ${case} == "wifi_basic_zero_txop_slow_ht_reply" ? "n(mixed-2.4Ghz)" : "a"
+**.bandName = ${case} == "wifi_basic_zero_txop_slow_ht_reply" ? "2.4 GHz" : "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

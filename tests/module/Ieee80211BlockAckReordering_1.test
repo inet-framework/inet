@@ -177,8 +177,8 @@ class RecipientReorderingTest : public cSimpleModule {
         int scenario = par("scenario");
         std::cout << "Recipient scenario " << scenario << "\n";
         switch (scenario) {
-            case 0: // Two Basic fragments occupy one sequence position.
-                agreements.accept(peer, 5, 100, 1);
+            case 0: // Two Basic MPDU buffers can occupy one sequence position.
+                agreements.accept(peer, 5, 100, 2);
                 checkDelivery(receive(makeData(100, "fragmented-frag0", 0, true)), {});
                 checkWindow(100, 1, peer);
                 checkDelivery(receive(makeData(100, "duplicate-frag0", 0, true)), {});

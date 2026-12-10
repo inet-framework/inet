@@ -15,21 +15,20 @@ using namespace inet::units::values;
 
 Ieee80211HtCapabilities local;
 local.supportedChannelWidths.insert(MHz(20));
-local.rxMcsSupported[0] = true;
-local.rxMcsSupported[1] = true;
-local.rxMcsSupported[2] = true;
-local.rxMcsSupported[3] = true;
-local.txMcsNss.maxMcsPerNss[0] = 3;
+// The HT AP supports the mandatory one- and two-stream EQM sets.
+for (int mcs = 0; mcs < 16; ++mcs)
+    local.rxMcsSupported[mcs] = true;
+local.txMcsNss.maxMcsPerNss[0] = 7;
+local.txMcsNss.maxMcsPerNss[1] = 7;
 local.ldpc = true;
 local.shortGi20 = true;
 local.maxAmpduLengthExponent = 1;
 
 Ieee80211HtCapabilities peer;
 peer.supportedChannelWidths.insert(MHz(20));
-peer.rxMcsSupported[0] = true;
-peer.rxMcsSupported[2] = true;
-peer.rxMcsSupported[3] = true;
-peer.txMcsNss.maxMcsPerNss[0] = 3;
+for (int mcs = 0; mcs < 8; ++mcs)
+    peer.rxMcsSupported[mcs] = true;
+peer.txMcsNss.maxMcsPerNss[0] = 7;
 peer.maxAmpduLengthExponent = 3;
 
 Ieee80211HtOperation operation;
@@ -51,13 +50,12 @@ operation.basicMcsSupported[0] = true;
 auto negotiated = negotiateHtCapabilities(local, peer, operation);
 ASSERT(negotiated.localTxPeerRx.valid);
 ASSERT(negotiated.localRxPeerTx.valid);
-ASSERT(negotiated.localTxPeerRx.supportedMcs[0]);
-ASSERT(!negotiated.localTxPeerRx.supportedMcs[1]);
-ASSERT(negotiated.localTxPeerRx.supportedMcs[2]);
-ASSERT(negotiated.localTxPeerRx.supportedMcs[3]);
-ASSERT(negotiated.localRxPeerTx.supportedMcs[0]);
-ASSERT(!negotiated.localRxPeerTx.supportedMcs[1]);
-ASSERT(negotiated.localRxPeerTx.supportedMcs[2]);
+for (int mcs = 0; mcs < 8; ++mcs) {
+    ASSERT(negotiated.localTxPeerRx.supportedMcs[mcs]);
+    ASSERT(negotiated.localRxPeerTx.supportedMcs[mcs]);
+}
+ASSERT(!negotiated.localTxPeerRx.supportedMcs[8]);
+ASSERT(!negotiated.localRxPeerTx.supportedMcs[8]);
 ASSERT(!negotiated.localTxPeerRx.receiverLdpc);
 ASSERT(negotiated.localRxPeerTx.receiverLdpc);
 ASSERT(negotiated.localTxPeerRx.receiverMaxAmpduLengthExponent == 3);
@@ -76,9 +74,9 @@ peer.txMcsNss = Ieee80211HtMcsNssMap();
 negotiated = negotiateHtCapabilities(local, peer, operation);
 ASSERT(negotiated.localRxPeerTx.valid);
 
-operation.basicMcsSupported[1] = true;
+operation.basicMcsSupported[8] = true;
 ASSERT(!supportsBasicHtMcsSet(peer, operation));
-peer.rxMcsSupported[1] = true;
+peer.rxMcsSupported[8] = true;
 ASSERT(supportsBasicHtMcsSet(peer, operation));
 
 Ieee80211HtCapabilities rxOnly;

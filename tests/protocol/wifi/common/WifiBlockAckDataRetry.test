@@ -165,7 +165,9 @@ cmdenv-stop-batch-on-error = false
 # Request feedback for the first outstanding DATA before another uplink DATA is sent.
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 1
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
+*.ap.wlan[*].mac.hcf.edca.edcaf[3].aifsn = 3
 sim-time-limit = 1.1s
+**.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
 include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout

@@ -71,16 +71,18 @@ for (int ds = 0; ds < 4; ds++) {
 {
     auto header = makeShared<Ieee80211DsssPhyHeader>();
     header->setSignal(0x0A);
-    header->setService(0x04);
-    header->setLengthField(B(0x1234));
+    header->setService(0);
+    // At 1 Mb/s a 582-octet PSDU takes 4656 us (0x1230).
+    // The serializer receives the already encoded LENGTH value in this field.
+    header->setLengthField(B(0x1230));
     header->setFcs(0xABCD);
 
     auto packet = new Packet("dsss", header);
     auto bytes = packet->peekDataAsBytes();
     ASSERT(bytes->getChunkLength() == B(6));
     ASSERT(bytes->getByte(0) == 0x0A);
-    ASSERT(bytes->getByte(1) == 0x04);
-    ASSERT(bytes->getByte(2) == 0x34 && bytes->getByte(3) == 0x12);
+    ASSERT(bytes->getByte(1) == 0);
+    ASSERT(bytes->getByte(2) == 0x30 && bytes->getByte(3) == 0x12);
     ASSERT(bytes->getByte(4) == 0xCD && bytes->getByte(5) == 0xAB);
     delete packet;
     EV << "DSSS PHY header is byte-exact.\n";

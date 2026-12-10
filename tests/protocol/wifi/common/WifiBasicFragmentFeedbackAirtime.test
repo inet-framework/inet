@@ -1,5 +1,5 @@
 %description:
-A partial Basic batch becomes urgent in a 2,500 B payload, 250 B threshold
+A partial Basic batch becomes urgent in a 2,200 B payload, 270 B threshold
 scenario. With airtime-aware feedback enabled, the next fragment can precede
 BAR when both fit. A shorter DATA lifetime requires BAR first even with the
 option enabled. All runs verify BAR and Block Ack in the original grant.
@@ -76,12 +76,12 @@ abstract = false
 seed-set = 9
 sim-time-limit = 0.008s
 *.expectFragment = ${scenario="disabled","fits","shortLifetime"} == "fits"
-**.edcaf[*].msduLifetime = ${scenario} == "shortLifetime" ? 1ms : 10ms
+**.edcaf[*].msduLifetime = ${scenario} == "shortLifetime" ? 1024us : 10240us
 ned-path = ../../../../../showcases
 *.tester.testName = "wifi_basic_fragment_feedback_airtime"
-*.wifiHost1.app[0].messageLength = 2500B
+*.wifiHost1.app[0].messageLength = 2200B
 **.mtu = 12500B
-**.fragmentationThreshold = 250B
+**.fragmentationThreshold = 270B
 *.wifiHost*.wlan[*].mac.qosStation = true
 **.wlan[*].classifier.typename = "QosClassifier"
 **.mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""

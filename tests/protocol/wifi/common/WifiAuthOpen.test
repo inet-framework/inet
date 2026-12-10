@@ -3,7 +3,7 @@ Open-system Authentication: STA sends Auth (type 11) then receives Auth (type 11
 
 %file: WifiAuthOpen.cc
 
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
 
 namespace inet {
 namespace protocoltest {
@@ -13,10 +13,33 @@ Define_ProtocolTest(wifi_auth_open)
     return ProtocolTest("wifi_auth_open")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
+                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:11") &&
+                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
+                             body && body->getSequenceNumber() == 1 && !body->isLast();
+                  })
                   .describe("an Authentication request from STA").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
+                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
+                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:11") &&
+                             body && body->getSequenceNumber() == 2 && body->isLast() &&
+                             body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                  })
+                  .describe("an Authentication response from AP").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 11")
-                  .describe("an Authentication response from AP").within(2.0));
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
+                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:11");
+                  })
+                  .describe("STA receives the response").within(0.01));
 }
 
 } // namespace protocoltest
@@ -26,6 +49,9 @@ Define_ProtocolTest(wifi_auth_open)
 
 [General]
 *.tester.testName = "wifi_auth_open"
+*.ap.wlan[*].mgmt.numAuthSteps = 2
+*.ap.wlan[*].address = "02:00:00:00:00:01"
+*.sta1.wlan[*].address = "02:00:00:00:00:11"
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 

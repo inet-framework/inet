@@ -12,6 +12,7 @@ Check the legacy arithmetic with a successor separately from production group tr
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/linklayer/ieee80211/mac/protectionmechanism/SingleProtectionMechanism.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 namespace inet::ieee80211 {
 class GroupRateSelection : public IQosRateSelection {
@@ -64,18 +65,31 @@ class GroupHcf : public Hcf {
         tracedMechanism.configure(modeSet, &tracedSelection);
         singleProtectionMechanism = &tracedMechanism;
         Ptr<Ieee80211DataOrMgmtHeader> header;
+        Ptr<const Chunk> body;
         if (par("management").boolValue()) {
             auto management = makeShared<Ieee80211MgmtHeader>();
-            management->setType(ST_AUTHENTICATION);
+            management->setType(ST_PROBEREQUEST);
+            management->setAddress3(MacAddress::BROADCAST_ADDRESS);
             header = management;
+            auto probe = makeShared<Ieee80211ProbeRequestFrame>();
+            Ieee80211SupportedRatesElement rates;
+            rates.numRates = 3;
+            rates.rate[0] = 6;
+            rates.rate[1] = 12;
+            rates.rate[2] = 24;
+            probe->setSupportedRates(rates);
+            probe->setChunkLength(B(7));
+            body = probe;
         }
-        else
+        else {
             header = makeShared<Ieee80211DataHeader>();
+            header->setAddress3(mac->getAddress());
+            body = makeShared<ByteCountChunk>(B(26));
+        }
         header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(mac->getAddress());
-        header->setAddress3(mac->getAddress());
         Packet current("group-arithmetic", header);
-        current.insertAtBack(makeShared<ByteCountChunk>(B(26)));
+        current.insertAtBack(body);
         current.insertAtBack(makeShared<Ieee80211MacTrailer>());
         auto successorHeader = makeShared<Ieee80211DataHeader>();
         successorHeader->setType(ST_DATA_WITH_QOS);
@@ -97,7 +111,7 @@ class GroupHcf : public Hcf {
         ASSERT(selection->ackQueries == 1);
         selection->ackQueries = 0;
         auto packet = new Packet("policy-selection", header);
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(26)));
+        packet->insertAtBack(body);
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         processUpperFrame(packet, header);
     }

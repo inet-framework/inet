@@ -102,6 +102,7 @@ Define_ProtocolTest(wifi_11n_compressed_ba_opening_rts_overrun)
 *.radioMedium.propagation.propagationTime = ${delay=1us,10us,10us,1us,1us}
 *.tester.testName = ${test="wifi_11n_compressed_ba_prepared_rts","wifi_11n_compressed_ba_opening_rts","wifi_11n_compressed_ba_opening_rts","wifi_11n_compressed_ba_opening_rts","wifi_11n_compressed_ba_opening_rts_overrun" ! delay}
 *.sta1.app[0].sendInterval = ${interval=500us,3ms,3ms,3ms,3ms ! delay}
+*.sta1.app[0].messageLength = ${length=1000B,1000B,1000B,1012B,1012B ! delay}
 *.sta1.wlan[*].mac.hcf.multipleProtectionResponseRoundTripTimeBound = ${roundTrip=0us,0us,20us,2us,20us ! delay}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
@@ -112,7 +113,7 @@ Define_ProtocolTest(wifi_11n_compressed_ba_opening_rts_overrun)
 **.hcf.rtsPolicy.ctsTimeout = 300us
 **.hcf.originatorAckPolicy.ackTimeout = 300us
 *.sta1.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 800B
-*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${limit=2500us,2500us,2500us,1584us,1584us ! delay}
+*.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${limit=2496us,2496us,2496us,1600us,1600us ! delay}
 *.sta1.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = "multiple"
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 10000B

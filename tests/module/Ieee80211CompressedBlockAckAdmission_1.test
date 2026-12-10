@@ -248,7 +248,7 @@ class AdmissionHcf : public Hcf {
             ASSERT(service()->allocations() == 1 && service()->getNextSequenceNumber(peer, 5) == SequenceNumberCyclic(1));
             ASSERT(committed->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex() == 0);
             ASSERT(lifetime()->findFrame(sourceIds.front()) == nullptr);
-            ASSERT(lifetime()->getDeadline(committed) == (scenario() == 1 ? firstDeadline : simTime() + SimTime(100, SIMTIME_MS)));
+            ASSERT(lifetime()->getDeadline(committed) == (scenario() == 1 ? firstDeadline : simTime() + SimTime(100352, SIMTIME_US)));
             ASSERT(queue()->getNumPackets() == (scenario() == 1 ? 1 : 0));
             ASSERT(queueRemovals == (scenario() == 1 ? 1 : 2));
             ASSERT(aggregationEvents == (scenario() == 1 ? 0 : 1));
@@ -677,8 +677,8 @@ record-scalar-results = false
 *.host.wlan[*].mac.hcf.edca.edcaf[*].cwMin = ${scenario} == 18 ? 0 : -1
 *.host.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 18 ? 0 : -1
 *.host.wlan[*].mac.hcf.edca.edcaf[*].aifsn = ${scenario} == 18 ? 2 : -1
-*.host.wlan[*].mac.hcf.edca.edcaf[*].msduLifetime = ${scenario} == 9 ? 250us : 100ms
-*.host.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 14 ? 0s : 1ms
+*.host.wlan[*].mac.hcf.edca.edcaf[*].msduLifetime = ${scenario} == 9 ? 1024us : 100352us
+*.host.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 14 ? 0s : 992us
 *.host.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${scenario} == 13 || ${scenario} == 17 || ${scenario} == 19 || ${scenario} == 20 || ${scenario} == 21 ? "multiple" : "single"
 *.host.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 500B
 **.mobility.initFromDisplayString = false

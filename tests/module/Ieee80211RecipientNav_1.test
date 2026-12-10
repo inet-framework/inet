@@ -118,7 +118,7 @@ class RecipientNavMac : public Ieee80211Mac {
         Ieee80211Mac::handleLowerPacket(packet);
         rx->receptionStateChanged(physicallayer::IRadio::RECEPTION_STATE_IDLE);
     }
-    void inject(bool data, bool addressedToUs = true) {
+    void inject(bool data, bool addressedToUs = true, bool differentOriginator = false) {
         Enter_Method("inject");
         Ptr<Ieee80211MacHeader> header;
         if (data) {
@@ -136,7 +136,7 @@ class RecipientNavMac : public Ieee80211Mac {
         }
         else {
             auto frame = makeShared<Ieee80211RtsFrame>();
-            frame->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
+            frame->setTransmitterAddress(MacAddress(differentOriginator ? "02:00:00:00:00:04" : "02:00:00:00:00:02"));
             header = frame;
         }
         header->setReceiverAddress(addressedToUs ? getAddress() : MacAddress("02:00:00:00:00:03"));
@@ -245,7 +245,7 @@ class RecipientNavTest : public cSimpleModule {
         ASSERT(rx->isMediumFree());
         mac->inject(false, false);
         ASSERT(!rx->isMediumFree());
-        mac->inject(false);
+        mac->inject(false, true, true);
         wait(SimTime(150, SIMTIME_US));
         ASSERT(mac->types.size() == 3);
         ASSERT(rx->localUpdates == 0);

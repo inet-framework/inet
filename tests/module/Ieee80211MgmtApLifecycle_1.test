@@ -66,20 +66,21 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
         auto packet = new Packet("AssociationRequest");
         auto body = makeShared<Ieee80211AssociationRequestFrame>();
         body->setSSID(ssid.c_str());
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 6;
-        body->setSupportedRates(rates);
+        // The injected station uses the same operational rate set as this AP.
+        setSupportedRateElements(body);
         if (mib->isHtOperationSupported()) {
             body->setHtCapabilitiesPresent(true);
             body->setHtCapabilities(makeHtCapabilitiesElement(mib->localHtCapabilities));
         }
-        body->setChunkLength(B(100));
+        body->setChunkLength(B(6 + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(ST_ASSOCIATIONREQUEST);
         header->setTransmitterAddress(address);
         header->setReceiverAddress(mib->address);
+        header->setAddress3(mib->address);
+        header->setAddress3(mib->address);
         handleAssociationRequestFrame(packet, header);
     }
 

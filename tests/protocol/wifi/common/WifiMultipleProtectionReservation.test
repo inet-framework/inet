@@ -89,7 +89,7 @@ Define_ProtocolTest(wifi_multiple_protection_reservation)
 **.hcf.isBlockAckSupported = false
 **.hcf.rateSelection.dataFrameBitrate = 6Mbps
 **.hcf.rateSelection.responseAckFrameBitrate = 6Mbps
-*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 3ms
+*.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 3008us
 *.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.protectionMechanism = "multiple"
 *.sta1.wlan[0].mac.hcf.multipleProtectionResponseRoundTripTimeBound = 1.000002us
 *.sta1.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = 3000B

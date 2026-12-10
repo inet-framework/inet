@@ -1,5 +1,10 @@
 %description:
-Check Basic agreement cleanup through AP and STA management after a real association. AP reassociation uses identical capability and rate fields. Deletion callbacks require removal of both roles before the first callback. Another peer remains unchanged. Rate callbacks require coherent committed state. The fixture supplies Block Ack agreements and controlled management completion.
+Check agreement cleanup through AP and STA management after a real association.
+The fixture supplies Basic agreements for the legacy QoS BSS and Compressed
+agreements for the HT BSS, with controlled management completion.
+AP reassociation uses identical capability and rate fields. Deletion callbacks
+require removal of both roles before the first callback and preserve the other peer.
+Rate callbacks require coherent committed state.
 
 The handler's waiting phase records a completed eligible DATA transmission until another DATA packet arrives. Reassociation removes this phase. A lone DATA packet in the new association must not cause ADDBA.
 
@@ -32,8 +37,9 @@ class ResetOriginator : public OriginatorBlockAckAgreementHandler {
 };
 class ResetRecipient : public RecipientBlockAckAgreementHandler {
   public:
-    void accept(MacAddress peer) {
+    void accept(MacAddress peer, BlockAckVariant variant) {
         auto agreement = new RecipientBlockAckAgreement(peer, 5, SequenceNumberCyclic(100), 64, SIMTIME_ZERO);
+        agreement->setVariant(variant);
         agreement->addbaResposneSent();
         agreement->calculateExpirationTime();
         blockAckAgreements[{peer, 5}] = agreement;
@@ -61,9 +67,15 @@ class AssociationResetHcf : public Hcf {
         auto recipient = new ResetRecipient();
         originatorBlockAckAgreementHandler = originator;
         recipientBlockAckAgreementHandler = recipient;
+        auto variant = mib->isHtOperationSupported() ? BlockAckVariant::COMPRESSED : BlockAckVariant::BASIC;
+        if (variant == BlockAckVariant::COMPRESSED) {
+            auto associated = mib->findPeerHtState(selected);
+            ASSERT(associated && associated->valid);
+            mib->setPeerHtCapabilities(other, mib->localHtCapabilities, associated->negotiatedCapabilities.operation);
+        }
         for (auto address : {selected, other}) {
             originator->accept(address);
-            recipient->accept(address);
+            recipient->accept(address, variant);
             originator->beginSetupIntent(address, 6);
         }
         subscribe(blockAckAgreementDeletedSignal, this);
@@ -340,8 +352,8 @@ class AssociationResetTest : public cSimpleModule, public cListener {
         auto hcf = check_and_cast<AssociationResetHcf *>(getModuleByPath(useAp ? "^.ap.wlan[0].mac.hcf" : "^.sta.wlan[0].mac.hcf"));
         observed = useAp ? apMib : staMib;
         observedPeer = useAp ? staMib->address : apMib->address;
-        observed->subscribe(Ieee80211Mib::rateStateChangedSignal, this);
         hcf->prepare(observedPeer);
+        observed->subscribe(Ieee80211Mib::rateStateChangedSignal, this);
         if (scenario == 7) {
             auto peerHcf = check_and_cast<AssociationResetHcf *>(getModuleByPath("^.sta.wlan[0].mac.hcf"));
             peerHcf->observeData = true;
@@ -430,11 +442,11 @@ record-scalar-results = false
 *.sta.wlan[0].agent.maxChannelTime = 20ms
 *.ap.wlan[0].address = "02:00:00:00:00:01"
 *.sta.wlan[0].address = "02:00:00:00:00:02"
-**.wlan[0].opMode = ${"g(mixed)","n(mixed-2.4Ghz)"}
+**.wlan[0].opMode = ${mode="g(mixed)","n(mixed-2.4Ghz)"}
 **.wlan[0].mac.qosStation = true
 **.wlan[0].mac.hcf.typename = "AssociationResetHcf"
 **.wlan[0].mac.hcf.isBlockAckSupported = true
-**.wlan[0].mac.hcf.blockAckVariant = "basic"
+**.wlan[0].mac.hcf.blockAckVariant = ${mode} == "g(mixed)" ? "basic" : "compressed"
 **.wlan[0].radio.bandName = "2.4 GHz"
 **.wlan[0].radio.channelNumber = 0
 **.wlan[0].radio.transmitter.power = 100mW

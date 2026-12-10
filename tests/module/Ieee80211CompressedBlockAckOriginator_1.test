@@ -4,11 +4,14 @@ The fixture supplies accepted agreements and numbered frames with known ACK stat
 The fixture supplies peer HT capabilities; it does not test capability negotiation.
 An earlier response acknowledges a sent frame outside the current BAR wait.
 Later and disjoint responses release every current BAR wait for retry.
-Unsent frames, frames outside the active window, other peers, and other TIDs retain their state.
+The earlier response has a clean control and a malformed-bitmap case with a
+set bit for an unsent frame. Both must leave the unsent frame eligible.
+The direct ACK-handler setup also probes the range guard with an injected
+out-of-window frame. Other peers and TIDs retain their state.
 Cases use ordinary sequence numbers and wrap across 4095.
 Scheduling_1 separately checks shifted responses through an active frame sequence.
 
-%extraargs: -r 0..5
+%extraargs: -r 0..7
 
 %file: Originator.cc
 // Author: Miguel González-López
@@ -45,6 +48,7 @@ class OriginatorHcf : public Hcf {
         mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, mib->getHtOperation());
         int start = par("start");
         int offset = par("offset");
+        bool invalidUnsentBit = par("invalidUnsentBit").boolValue();
         delete originatorBlockAckAgreementHandler;
         auto agreements = new OriginatorAgreements();
         originatorBlockAckAgreementHandler = agreements;
@@ -90,7 +94,8 @@ class OriginatorHcf : public Hcf {
         response->setStartingSequenceNumber(SequenceNumberCyclic(start) + offset);
         BitVector bits;
         for (int bit = 0; bit < 64; bit++)
-            bits.appendBit((offset == 0 && (bit == 2 || bit == 5)) || (offset == 6 && bit == 58) || offset == 100);
+            bits.appendBit((offset == 0 && (bit == 2 || (invalidUnsentBit && bit == 5))) ||
+                           (offset == 6 && bit == 58) || offset == 100);
         response->setBlockAckBitmap(bits);
         auto packet = new Packet("supplied-response", response);
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
@@ -131,6 +136,7 @@ module OriginatorHcf extends Hcf {
     parameters:
         int start;
         int offset;
+        bool invalidUnsentBit;
         @class(::inet::ieee80211::OriginatorHcf);
 }
 simple OriginatorTest { parameters: @class(::inet::ieee80211::OriginatorTest); }
@@ -160,7 +166,8 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.start = ${start=100,4094}
-**.wlan[*].mac.hcf.offset = ${offset=0,6,100}
+**.wlan[*].mac.hcf.offset = ${offset=0,0,6,100}
+**.wlan[*].mac.hcf.invalidUnsentBit = ${false,true,false,false ! offset}
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m

@@ -7,6 +7,7 @@
 #include "ProtocolTest.h"
 #include "WifiTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211OfdmMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
 
 namespace inet {
 namespace protocoltest {
@@ -25,8 +26,12 @@ Define_ProtocolTest(wifi_11a_5ghz)
                       if (!isOfdm(c.event))
                           return false;
                       auto m = dynamic_cast<const Ieee80211OfdmMode *>(txMode(c.event));
+                      auto transmitter = check_and_cast<Ieee80211Transmitter *>(
+                          c.event.node->getModuleByPath(".wlan[0].radio.transmitter"));
+                      auto channel = transmitter->getChannel();
                       return m != nullptr &&
-                             m->getDataMode()->getBandwidth() == MHz(20);
+                             m->getDataMode()->getBandwidth() == MHz(20) &&
+                             channel != nullptr && channel->getCenterFrequency() == GHz(5.18);
                   })
                   .describe("a data frame in OFDM mode at 20 MHz (802.11a 5 GHz channel)").within(2.5));
 }
@@ -38,6 +43,9 @@ Define_ProtocolTest(wifi_11a_5ghz)
 
 [General]
 *.tester.testName = "wifi_11a_5ghz"
+**.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.channelNumber = 0 # Channel 36 in the mapped catalog.
+**.centerFrequency = 5.18GHz
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 

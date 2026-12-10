@@ -62,14 +62,20 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
             original = makeShared<Ieee80211BeaconFrame>();
         original->setSSID("serialized");
         Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
+        rates.numRates = 3;
         rates.rate[0] = 6;
+        rates.rate[1] = 12;
+        rates.rate[2] = 24;
         original->setSupportedRates(rates);
-        original->setBeaconInterval(SimTime(100, SIMTIME_MS));
+        original->setBeaconInterval(SimTime(102400, SIMTIME_US));
         Ieee80211HtCapabilities capabilities;
         capabilities.supportedChannelWidths.insert(MHz(20));
-        capabilities.rxMcsSupported[0] = true;
-        capabilities.txMcsNss.maxMcsPerNss[0] = 0;
+        if (secondaryChannelOffset != 0)
+            capabilities.supportedChannelWidths.insert(MHz(40));
+        for (int mcs = 0; mcs < 16; ++mcs)
+            capabilities.rxMcsSupported[mcs] = true;
+        capabilities.txMcsNss.maxMcsPerNss[0] = 7;
+        capabilities.txMcsNss.maxMcsPerNss[1] = 7;
         setHtCapabilities(original, capabilities);
         Ieee80211HtOperation operation;
         operation.primaryChannel = primaryChannel;
@@ -77,7 +83,8 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
         operation.operatingChannelWidth = secondaryChannelOffset == 0 ? MHz(20) : MHz(40);
         operation.basicMcsSupported[0] = true;
         setHtOperation(original, band, operation);
-        original->setChunkLength(B(8 + 2 + 2 + (2 + 10)) + B(3) + getHtMgmtElementsLength(original));
+        original->setChunkLength(B(8 + 2 + 2 + 2 + strlen(original->getSSID())) +
+                                 getSupportedRateElementsLength(original) + getHtMgmtElementsLength(original));
 
         Packet packet("discovery", original);
         auto bytes = packet.peekAllAsBytes()->getBytes();
@@ -91,7 +98,10 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
         physicallayer::Ieee80211Channel channel(band, primaryChannel);
         encoded.addTag<physicallayer::Ieee80211ChannelInd>()->setChannel(&channel);
         auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(probeResponse ? ST_PROBERESPONSE : ST_BEACON);
+        header->setReceiverAddress(probeResponse ? mib->address : MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(address);
+        header->setAddress3(address);
         storeAPInfo(&encoded, header, decoded);
     }
 
@@ -402,8 +412,8 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         ASSERT(mgmt->getCachedAp(address)->channel == 6);
 
         const MacAddress probeAddress("02:00:00:00:00:02");
-        mgmt->storeSerializedDiscovery(probeAddress, 13, true);
-        ASSERT(mgmt->getCachedAp(probeAddress)->channel == 13);
+        mgmt->storeSerializedDiscovery(probeAddress, 12, true);
+        ASSERT(mgmt->getCachedAp(probeAddress)->channel == 12);
 
         // Malformed Beacon and Probe Response HT elements are peer input:
         // neither one may abort the simulation or create a new cache entry.
@@ -477,7 +487,7 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         mgmt->startReassociationForTest(probeAddress);
         mgmt->deliverResponse(probeAddress, true, SC_DATARATE_UNSUP, TestIeee80211MgmtStaDiscovery::ResponseHtForm::LEGACY);
         ASSERT(mgmt->changedChannels.size() == 2);
-        ASSERT(mgmt->changedChannels[0] == 13);
+        ASSERT(mgmt->changedChannels[0] == 12);
         ASSERT(mgmt->changedChannels[1] == 6);
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->getAssociatedAddressForTest() == address);
@@ -494,7 +504,7 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         mgmt->startReassociationForTest(probeAddress);
         mgmt->deliverReassociationTimeoutForTest();
         ASSERT(mgmt->changedChannels.size() == 2);
-        ASSERT(mgmt->changedChannels[0] == 13);
+        ASSERT(mgmt->changedChannels[0] == 12);
         ASSERT(mgmt->changedChannels[1] == 6);
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->getAssociatedAddressForTest() == address);

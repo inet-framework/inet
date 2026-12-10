@@ -167,21 +167,22 @@ ackPolicy.bar = false;
 ASSERT(sequence.hasMoreTxOps(&later, &context));
 txop->endTxop();
 
-// The preceding DATA reserves the 164 us deadline. Test later DATA, RTS, and BAR starts.
+// Inject a reservation ending at the 160 us grant limit. This predicate checks
+// projected start time. Complete exchange admission is handled separately.
 for (int selection : {0, 1, 2}) {
     ackPolicy.bar = selection == 2;
     rtsPolicy.needed = selection != 0;
-    for (double elapsed : {147.0, 148.0, 148.5, 160.0}) {
-        txop->configure("a", us(164), true);
+    for (double elapsed : {143.0, 144.0, 144.5, 160.0}) {
+        txop->configure("a", us(160), true);
         txop->startTxop(AC_VI);
         FrameSequenceContext context(MacAddress("02:00:00:00:00:01"),
             const_cast<physicallayer::Ieee80211ModeSet *>(physicallayer::Ieee80211ModeSet::getModeSet("a")),
             &frames, nullptr, &rtsPolicy, nullptr, new QoSContext(&ackPolicy, nullptr, nullptr, txop));
         context.addStep(new TransmitStep(&selected, SIMTIME_ZERO));
         wait(us(100));
-        txop->recordTransmittedDuration(us(64));
+        txop->recordTransmittedDuration(us(60));
         wait(us(elapsed - 100));
-        ASSERT(sequence.hasMoreTxOps(&later, &context) == (elapsed < 148));
+        ASSERT(sequence.hasMoreTxOps(&later, &context) == (elapsed < 144));
         txop->endTxop();
     }
 }
