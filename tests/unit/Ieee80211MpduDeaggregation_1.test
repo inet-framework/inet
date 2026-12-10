@@ -4,6 +4,7 @@ Cover lengths, alignment, truncation, final padding, and delimiter error flags.
 
 %includes:
 // Author: Miguel González-López
+#include <string>
 #include <tuple>
 #include "inet/common/packet/chunk/BytesChunk.h"
 #include "inet/linklayer/ieee80211/mac/aggregation/MpduDeaggregation.h"
@@ -94,8 +95,14 @@ auto tooLong = makeShared<Ieee80211MpduSubframeHeader>();
 tooLong->setLength(4096);
 Packet overflow("overflow", tooLong);
 bool refusedEncoding = false;
-try { overflow.peekAllAsBytes(); }
-catch (const cRuntimeError&) { refusedEncoding = true; }
+try {
+    overflow.peekAllAsBytes();
+}
+catch (const cRuntimeError& error) {
+    if (std::string(error.what()).find("HT MPDU delimiter length is outside the 12-bit range: 4096") == std::string::npos)
+        throw;
+    refusedEncoding = true;
+}
 ASSERT(refusedEncoding);
 EV << "MPDU traversal checks passed\n";
 

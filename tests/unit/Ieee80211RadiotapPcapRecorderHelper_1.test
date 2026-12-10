@@ -8,6 +8,8 @@ and the PHY tail. An imported frame without FCS gets no FCS flag. The helper
 does not convert other protocols.
 
 %includes:
+#include <vector>
+
 #include "inet/common/FcsInd_m.h"
 #include "inet/common/INETMath.h"
 #include "inet/common/ProtocolTag_m.h"
@@ -37,16 +39,19 @@ static void require(bool condition, const char *message)
         throw cRuntimeError("%s", message);
 }
 
-// An ACK frame with a computed FCS: 14 bytes.
-static Packet *createMacFrame()
+static Packet *createMacFrame(bool includeFcs = true)
 {
     auto packet = new Packet("ack");
     auto ack = makeShared<Ieee80211AckFrame>();
+    ack->setDurationField(SimTime(0x1234, SIMTIME_US));
     ack->setReceiverAddress(MacAddress("02:00:00:00:00:01"));
     packet->insertAtBack(ack);
-    auto trailer = makeShared<Ieee80211MacTrailer>();
-    trailer->setFcsMode(FCS_COMPUTED);
-    packet->insertAtBack(trailer);
+    if (includeFcs) {
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_COMPUTED);
+        trailer->setFcs(0xb806797e);
+        packet->insertAtBack(trailer);
+    }
     packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
     return packet;
 }
@@ -60,16 +65,19 @@ static void addReceptionTags(Packet *packet, const IIeee80211Mode *mode, const I
     packet->addTag<SignalTimeInd>()->setStartTime(SimTime(0.001234567));
 }
 
-static Ptr<const Ieee80211RadiotapHeader> convert(const Ieee80211RadiotapPcapRecorderHelper& helper, Packet *packet, b frontOffset, b backOffset, Direction direction)
+static Ptr<const Ieee80211RadiotapHeader> convert(const Ieee80211RadiotapPcapRecorderHelper& helper, Packet *packet,
+        b frontOffset, b backOffset, Direction direction, const std::vector<uint8_t>& expectedHeader, bool expectFcs = true)
 {
     std::unique_ptr<Packet> record(helper.tryConvertToLinkType(packet, frontOffset, backOffset, LINKTYPE_IEEE802_11_RADIOTAP, &Protocol::ieee80211Mac, direction));
     require(record != nullptr, "the helper must convert an 802.11 frame");
     require(record->getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Radiotap, "the record must have the Radiotap protocol");
     auto header = record->popAtFront<Ieee80211RadiotapHeader>();
-    require(record->getDataLength() == B(14), "the record must hold the MAC frame and nothing else");
-    require(record->peekAtFront<Ieee80211AckFrame>()->getReceiverAddress() == MacAddress("02:00:00:00:00:01"), "the MAC frame must follow the header");
+    std::vector<uint8_t> expectedMac = {0xd4, 0x00, 0x34, 0x12, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    if (expectFcs)
+        expectedMac.insert(expectedMac.end(), {0xb8, 0x06, 0x79, 0x7e});
+    require(record->peekDataAsBytes()->getBytes() == expectedMac, "the record must hold the complete original MAC frame");
     Packet bytes("bytes", header);
-    require(bytes.peekAllAsBytes()->getChunkLength() == header->getChunkLength(), "the header must serialize");
+    require(bytes.peekAllAsBytes()->getBytes() == expectedHeader, "the serialized Radiotap header must match the expected bytes");
     delete packet;
     return header;
 }
@@ -87,7 +95,12 @@ Ieee80211Channel channel36(&Ieee80211CompliantBands::band5GHzMapped20MHz, 0);
 // a received ERP-OFDM frame at 54 Mb/s on channel 6
 auto packet = createMacFrame();
 addReceptionTags(packet, &Ieee80211ErpOfdmCompliantModes::erpOfdmMode54Mbps, &channel6);
-auto header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND);
+const std::vector<uint8_t> erpHeader = {
+    0x00, 0x00, 0x18, 0x00, 0x6f, 0x00, 0x00, 0x00,
+    0xd2, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x10, 0x6c, 0x85, 0x09, 0xc0, 0x00, 0xc3, 0xa1
+};
+auto header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, erpHeader);
 require(header->getPresent() == ((1 << RADIOTAP_TSFT) | (1 << RADIOTAP_FLAGS) | (1 << RADIOTAP_RATE) | (1 << RADIOTAP_CHANNEL) | (1 << RADIOTAP_DBM_ANTSIGNAL) | (1 << RADIOTAP_DBM_ANTNOISE)), "erp: wrong fields");
 require(header->getTsft() == 1234, "erp: wrong TSFT");
 require(header->getFlags() == RADIOTAP_FLAG_FCS_AT_END, "erp: wrong flags");
@@ -100,7 +113,9 @@ EV << "erp: received\n";
 packet = createMacFrame();
 addReceptionTags(packet, &Ieee80211ErpOfdmCompliantModes::erpOfdmMode54Mbps, &channel6);
 packet->setBitError(true);
-header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND);
+auto badHeader = erpHeader;
+badHeader[16] = 0x50; // Flags after the eight-byte TSFT field.
+header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, badHeader);
 require(header->getFlags() == (RADIOTAP_FLAG_FCS_AT_END | RADIOTAP_FLAG_BAD_FCS), "bad: wrong flags");
 EV << "bad: bad FCS\n";
 
@@ -108,7 +123,11 @@ EV << "bad: bad FCS\n";
 packet = createMacFrame();
 addReceptionTags(packet, Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs7BW40MHz, Ieee80211HtMode::BAND_5GHZ,
         Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT), &channel36);
-header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND);
+header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, {
+    0x00, 0x00, 0x1b, 0x00, 0x6b, 0x00, 0x08, 0x00,
+    0xd2, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x10, 0x00, 0x3c, 0x14, 0x40, 0x01, 0xc3, 0xa1, 0x77, 0x05, 0x07
+});
 require(!(header->getPresent() & (1 << RADIOTAP_RATE)) && (header->getPresent() & (1 << RADIOTAP_MCS)), "ht: wrong fields");
 require(header->getMcsKnown() == 0x77 && header->getMcsFlags() == 0x05 && header->getMcsIndex() == 7, "ht: wrong MCS field");
 require(header->getChannelFrequency() == 5180 && header->getChannelFlags() == (RADIOTAP_CHANNEL_OFDM | RADIOTAP_CHANNEL_5GHZ), "ht: wrong channel");
@@ -118,7 +137,12 @@ EV << "ht: received\n";
 packet = createMacFrame();
 addReceptionTags(packet, Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs8BW80MHzNss2, Ieee80211VhtMode::BAND_5GHZ,
         Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211VhtModeBase::HT_GUARD_INTERVAL_SHORT), &channel36);
-header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND);
+header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, {
+    0x00, 0x00, 0x24, 0x00, 0x6b, 0x00, 0x20, 0x00,
+    0xd2, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x10, 0x00, 0x3c, 0x14, 0x40, 0x01, 0xc3, 0xa1,
+    0x45, 0x00, 0x04, 0x04, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+});
 require(!(header->getPresent() & (1 << RADIOTAP_RATE)) && (header->getPresent() & (1 << RADIOTAP_VHT)), "vht: wrong fields");
 require(header->getVhtKnown() == 0x0045 && header->getVhtFlags() == 0x04 && header->getVhtBandwidth() == 4, "vht: wrong VHT field");
 require(header->getVhtMcsNss(0) == 0x82 && header->getVhtMcsNss(1) == 0, "vht: wrong MCS and NSS");
@@ -131,7 +155,9 @@ packet->insertAtBack(makeShared<BitCountChunk>(b(6)));
 packet->addTag<Ieee80211ModeReq>()->setMode(&Ieee80211HrDsssCompliantModes::hrDsssMode11MbpsCckShortPreamble);
 packet->addTag<Ieee80211ChannelReq>()->setChannel(&channel1);
 packet->addTag<SignalPowerReq>()->setPower(mW(20));
-header = convert(helper, packet, B(6), b(6), DIRECTION_OUTBOUND);
+header = convert(helper, packet, B(6), b(6), DIRECTION_OUTBOUND, {
+    0x00, 0x00, 0x0f, 0x00, 0x0e, 0x04, 0x00, 0x00, 0x12, 0x16, 0x6c, 0x09, 0xa0, 0x00, 0x0d
+});
 require(header->getPresent() == ((1 << RADIOTAP_FLAGS) | (1 << RADIOTAP_RATE) | (1 << RADIOTAP_CHANNEL) | (1 << RADIOTAP_DBM_TX_POWER)), "sent: wrong fields");
 require(header->getFlags() == (RADIOTAP_FLAG_FCS_AT_END | RADIOTAP_FLAG_SHORT_PREAMBLE), "sent: wrong flags");
 require(header->getRate() == 22 && header->getTxPower() == 13, "sent: wrong rate or power");
@@ -139,9 +165,9 @@ require(header->getChannelFrequency() == 2412 && header->getChannelFlags() == (R
 EV << "sent: converted\n";
 
 // an imported frame without FCS
-packet = createMacFrame();
+packet = createMacFrame(false);
 packet->addTag<FcsInd>()->setHasFcs(false);
-header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND);
+header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, {0x00, 0x00, 0x09, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00}, false);
 require(header->getFlags() == 0 && header->getPresent() == (1 << RADIOTAP_FLAGS), "imported: wrong flags");
 EV << "imported: no FCS\n";
 
