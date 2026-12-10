@@ -1,12 +1,16 @@
 %description:
-Send one unicast application packet after association. A test-only MAC receiver drops
-one addressed ACK after 1s and emits proof of the fault. Production DCF must retransmit
-the same sequence/fragment with Retry set, and the destination must deliver only once.
+Send one unicast application packet after association. The AP receives the original DATA
+and sends its ACK. A test-only MAC receiver suppresses that ACK before DCF receives it.
+The AP must receive the retry for the same DATA, with the same addresses, sequence and
+fragment and with Retry set. The destination must deliver that datagram only once.
+IEEE 802.11-2024, 10.3.2.11 and 10.3.3.
 
 %file: WifiRetransmission.cc
 // Contributor: Miguel González-López (addressed ACK suppression and retransmission assertions)
 #include "WifiTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/transportlayer/udp/UdpHeader_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -22,7 +26,7 @@ class OneAckLossMac : public Ieee80211Mac
         if (!suppressed && simTime() >= SimTime(1) && header->getType() == ST_ACK &&
                 header->getReceiverAddress() == mib->address) {
             suppressed = true;
-            emit(registerSignal("ackSuppressed"), 1L);
+            emit(registerSignal("ackSuppressed"), packet->getTreeId());
             delete packet;
             return;
         }
@@ -33,24 +37,58 @@ Define_Module(OneAckLossMac);
 
 Define_ProtocolTest(wifi_retransmission)
 {
+    auto sameData = [](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); };
+    auto treeId = [](const PacketEvent& e) { return cValue(e.treeId); };
+    const auto apDataReception = on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+        .filterPacket("ieee80211mac.type == 32").filterEvent(sameData);
+
     return ProtocolTest("wifi_retransmission")
+        .once(on("sta1.udp").signal("packetSentToLower")
+                  .capture("dataTree", treeId)
+                  .capture("payloadId", [](const PacketEvent& e) {
+                      auto headerLength = e.packet->peekAtFront<UdpHeader>()->getChunkLength();
+                      return cValue(e.packet->peekDataAt<ApplicationPacket>(headerLength)->getChunkId());
+                  })
+                  .describe("STA sends the test UDP datagram").within(2))
         .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
-                  .describe("one delivery from UDP to the application despite MAC retry").within(2.5)))
+                  .filterEvent([](const MatchContext& c) {
+                      return c.event.packet->peekData<ApplicationPacket>()->getChunkId() == c.get("payloadId").intValue();
+                  })
+                  .describe("one delivery of the test datagram despite MAC retry").within(1.5)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32")
-                  .assertEvent([](const MatchContext& c) { return !c.event.packet->peekAtFront<Ieee80211DataHeader>()->getRetry(); })
+                  .filterPacket("ieee80211mac.type == 32").filterEvent(sameData)
+                  .assertPacket("ieee80211mac.retry == false")
                   .capture("sequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
                   .capture("fragment", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber()); })
-                  .describe("original data frame").within(2))
-        .once(on("sta1.wlan[0].mac").signal("ackSuppressed").filterValue(1)
-                  .describe("exactly one addressed ACK deliberately suppressed").within(0.1))
+                  .capture("transmitter", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .capture("receiver", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+                  })
+                  .describe("original DATA carrying the test datagram").within(0.1))
+        .once(EventPattern(apDataReception).assertPacket("ieee80211mac.retry == false")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives the original DATA").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
+                  .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
+                  .capture("ackTree", treeId).describe("AP sends the original DATA's ACK").within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("ackSuppressed")
+                  .assertEvent([](const MatchContext& c) { return c.event.value == c.get("ackTree").intValue(); })
+                  .describe("STA suppresses that ACK before DCF sees it").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 32")
+                  .assertEvent(sameData)
                   .assertEvent([](const MatchContext& c) {
                       auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                       return header->getRetry() && header->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                             header->getFragmentNumber() == c.get("fragment").intValue();
-                  }).describe("same sequence and fragment retransmitted with Retry set").within(0.1));
+                             header->getFragmentNumber() == c.get("fragment").intValue() &&
+                             header->getTransmitterAddress().getInt() == static_cast<uint64_t>(c.get("transmitter").intValue()) &&
+                             header->getReceiverAddress().getInt() == static_cast<uint64_t>(c.get("receiver").intValue());
+                  }).describe("STA retransmits the same DATA with Retry set").within(0.01))
+        .once(EventPattern(apDataReception).assertPacket("ieee80211mac.retry == true")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives the retry").within(0.001));
 }
 } // namespace protocoltest
 } // namespace inet
