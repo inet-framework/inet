@@ -699,6 +699,9 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                 }
                 uint32_t oldRcvNxt = state->rcv_nxt;
                 uint32_t oldBufferedBytes = receiveQueue->getAmountOfBufferedBytes();
+                // out-of-order data above rcv_nxt before this arrival: an arrival that moves rcv_nxt then fills
+                // all or part of a gap (RFC 5681 section 3.2)
+                bool hadOutOfOrderData = receiveQueue->hasOutOfOrderData();
                 state->rcv_nxt = receiveQueue->insertBytesFromSegment(tcpSegment, tcpHeader);
                 // the bytes that this arrival added: a duplicate adds none, as Linux
                 // drops it, and a partial duplicate adds its new part
@@ -745,11 +748,15 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                 // In addition, a TCP receiver SHOULD send an immediate ACK
                 // when the incoming segment fills in all or part of a gap in the
                 // sequence space."
-                // The segment filled all of a gap if rcv_nxt moved past its end, and
-                // the first part of a gap if out-of-order data stays above rcv_nxt.
+                // The segment filled all or part of a gap if out-of-order data waited above
+                // rcv_nxt before it and rcv_nxt moved: rcv_nxt moved past its end, or
+                // out-of-order data stays, or the segment ends where the out-of-order data
+                // ended (as a retransmission that repackages it does). Linux sends the ACK at
+                // once while out-of-order data stays, and when the segment empties its
+                // out-of-order queue (tcp_data_queue()).
                 // Set ack_now before the notification below: a data segment that it
                 // sends carries the ACK and clears ack_now.
-                if (state->rcv_nxt != old_rcv_nxt && (tcpHeader->getSequenceNo() + payloadLength != state->rcv_nxt || receiveQueue->hasOutOfOrderData()))
+                if (state->rcv_nxt != old_rcv_nxt && hadOutOfOrderData)
                     state->ack_now = true;
 
                 // A data segment that the notification below sends reports an out-of-order

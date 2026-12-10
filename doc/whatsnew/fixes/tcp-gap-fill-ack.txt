@@ -1,0 +1,3 @@
+A segment that fills a gap and ends with the out-of-order data gets an immediate ACK
+
+When a segment filled the gap below the out-of-order data and ended where that data ended, as a retransmission that repackages the queue does, the receiver delayed its ACK, by 200 ms with the defaults of Tcp. RFC 5681 asks for an immediate ACK when a segment fills all or part of a gap, and Linux sends it. Now the receiver sends the ACK at once. LegacyTcp, which has no delayed ACK, does not change.
