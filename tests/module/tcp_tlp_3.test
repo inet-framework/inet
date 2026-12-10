@@ -1,12 +1,14 @@
 %description:
 Tests a tail loss probe (RFC 8985 section 7, tlpEnabled=true) with new data,
-which takes the place of the RTO. The receiver delays its ACKs (RFC 5681
-section 4.2), so the first flight of four segments gets two ACKs, and the
-tester deletes both. The fifth segment waits for cwnd. Without an RTT sample,
-the probe timeout is the RTO, and the probe goes first (section 8). At t=4
-the probe sends the new segment 2001:2501, and the RTO starts again. The
-receiver holds all data, so the ACK of 2501, which it delays to t=4.203,
-ends the episode, and no RTO occurs.
+which takes the place of the RTO. The client sends 500 bytes at t=1, and
+their ACK gives the RTT sample that a probe needs (section 7.3,
+rfc8985.txt:984-1003): SRTT 0.204 s, RTO 1 s. At t=2 it sends 2500 bytes; cwnd
+holds four segments, so the fifth segment waits. The receiver delays its ACKs
+(RFC 5681 section 4.2), so the flight of four segments gets two ACKs, and the
+tester deletes both. The probe timeout (section 7.2) expires before the RTO,
+and the probe sends the new segment 2501:3001 (rfc8985.txt:1005-1008); then
+the RTO starts again. The receiver holds all data, so the ACK of 3001, which
+it delays by 200 ms, ends the episode, and no RTO occurs.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -20,7 +22,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="b2 delete; b3 delete"  # the ACK of 1001 and the ACK of 2001
+*.tcptester.script="b3 delete; b4 delete"  # the ACK of 1501 and the ACK of 2501
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -30,7 +32,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 2500"
+*.cli_app.sendScript="1 500; 2 2500"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -54,16 +56,34 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
+%# The RTT sample: the receiver delays the ACK of the single segment by 200 ms (delayedAckTimeout, Tcp.ned:511), so it
+%# reaches A at t=1.204. SRTT = 0.204 s, RTTVAR = 0.102 s (rfc6298.txt:133-138), and the RTO of 0.612 s is rounded up
+%# to 1 s (rfc6298.txt:155-156).
 %contains: stdout
-TLP: probing with 500 bytes of new data
+[testing]: [1.001 A003] A.1000 > B.2000: A P 1:501(500) ack 501 win 5000
+%contains: stdout
+[testing]: [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
 
+%# The initial window of RFC 3390 is four segments of 500 bytes (rfc3390.txt:66), and the ACK at t=1 does not grow it,
+%# because one segment in flight does not use it (cwndLimitedSlowStart, Tcp.ned:534). So 2501:3001 waits. The receiver
+%# acknowledges each second full-sized segment at once (rfc5681.txt:591-596), and the tester deletes both ACKs.
 %contains: stdout
-[4.001 A007] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
+[testing]: [2.001 A004] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000
+[testing]: [2.001 A005] A.1000 > B.2000: A 1001:1501(500) ack 501 win 5000
+[testing]: [2.001 A006] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000
+[testing]: [2.001 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
+
+%# The probe timeout is 2*SRTT = 0.408 s (rfc8985.txt:971-973), plus 2 ms, which Linux adds when more than one segment
+%# is in flight (tcp_output.c:3125-3130; include/net/tcp.h:165). It ends before the RTO at t=3, so the RTO does not
+%# shorten it (rfc8985.txt:979-980). The probe at t=2.410 sends the unsent segment (rfc8985.txt:1005-1008), with PSH
+%# on the last buffered segment (rfc9293.txt:2486-2490).
+%contains: stdout
+[testing]: [2.411 A008] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000
 
 %# The probe is one segment, so the receiver delays its ACK by 200 ms (delayedAckTimeout, Tcp.ned:511;
-%# rfc5681.txt:591-596). The ACK comes before the RTO that the probe started again (rfc8985.txt:1037-1039).
+%# rfc5681.txt:591-596). The ACK comes before the RTO that the probe started again (rfc8985.txt:1037-1039, 1064-1065).
 %contains: stdout
-[4.203 B004] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
+[testing]: [2.613 B005] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
 
 %not-contains: stdout
 Performing retransmission
