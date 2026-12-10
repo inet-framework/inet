@@ -102,6 +102,7 @@ class ActionDisposalHcf : public Hcf {
             ASSERT(recovery->getRetryCount(otherPacket, other) == 1);
             queuePendingBeRequest();
             auto selected = edcaf->getInProgressFrames()->getFrameToTransmit();
+            ASSERT(selected != nullptr);
             ASSERT(dynamicPtrCast<const Ieee80211AddbaRequest>(selected->peekAtFront<Ieee80211MacHeader>()) != nullptr);
             ASSERT(edcaf->getInProgressFrames()->getLength() == 1);
             auto request = edcaf->getInProgressFrames()->getFrames(0)->peekAtFront<Ieee80211AddbaRequest>();
@@ -109,6 +110,7 @@ class ActionDisposalHcf : public Hcf {
             ASSERT(request->getFragmentNumber() == other->getFragmentNumber());
             ASSERT(attempts == 0);
             resetPeer(peer);
+            ASSERT(edcaf->getInProgressFrames()->getLength() == 0);
             ASSERT(recovery->getRetryCount(otherPacket, other) == 1);
             ASSERT(ownedActions.empty());
             delete otherPacket;
@@ -234,6 +236,8 @@ class ActionDisposalHcf : public Hcf {
         }
         if (message->isName("delbaAck")) {
             delete message;
+            ASSERT(originatorBlockAckAgreementHandler->getProcedures().at({peer, 0}).state == IOriginatorBlockAckAgreementHandler::ProcedureState::TEARDOWN_PENDING);
+            ASSERT(hasQueuedData(peer, 0) && beAttempts == 0);
             auto header = makeShared<Ieee80211AckFrame>();
             header->setReceiverAddress(mac->getAddress());
             auto packet = new Packet("delba-ack", header);
@@ -374,10 +378,14 @@ class ActionDisposalHcf : public Hcf {
     }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         Enter_Method("transmissionComplete");
-        bool delba = dynamicPtrCast<const Ieee80211Delba>(header) != nullptr;
+        auto delba = dynamicPtrCast<const Ieee80211Delba>(header);
         Hcf::transmissionComplete(packet, header);
-        if (delba && beAdmissions == 1)
+        if (selectedScenario == 8 && delba) {
+            ASSERT(delba->getReceiverAddress() == peer && delba->getTid() == 0 && delba->getInitiator());
+            ASSERT(originatorBlockAckAgreementHandler->getProcedures().at({peer, 0}).state == IOriginatorBlockAckAgreementHandler::ProcedureState::TEARDOWN_PENDING);
+            ASSERT(hasQueuedData(peer, 0) && beAttempts == 0);
             scheduleAfter(SimTime(60, SIMTIME_US), new cMessage("delbaAck"));
+        }
     }
     void originatorProcessRtsProtectionFailed(Packet *packet) override {
         Enter_Method("originatorProcessRtsProtectionFailed");
