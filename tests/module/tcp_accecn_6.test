@@ -4,7 +4,11 @@ changes the classic ECN-setup SYN to ACE 0b101. An AccECN server negotiates
 AccECN as for (1,1,1) (section 3.1.3) and sends ACE 0b010. The classic client
 sees no ECE and uses no ECN, so its ACK of the SYN-ACK has ACE 0b000. Then the
 server sets no ECT and ignores the feedback (Table 4), but it still sends the
-ACE field.
+ACE field. The client writes nothing, and the server writes 1024 bytes at t=2:
+its data segment B002 is Not-ECT, and the ACK of the client, the first ACE field
+after the handshake, arrives while B002 is in flight. Its ACE 0b000, which a
+counter that starts at 5 would read as three CE marks, brings no response: at
+t=3 the server keeps its initial ssthresh.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,7 +21,8 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 1000"
+*.srv_app.sendScript="2.0 1024"
+*.srv_app.statusRequestScript="3.0"
 *.*_tcp.accEcnOptionEnabled = false # the ACE field alone (tcp_accecn_option_* test the option)
 *.cli_tcp.tcpEcnMode = "rfc3168"
 *.srv_tcp.tcpEcnMode = "accecn"
@@ -38,6 +43,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# After ACE 0 on the pure ACK of the SYN-ACK, the server "MUST NOT set ECT on outgoing packets and MUST NOT respond
+%# to AccECN feedback", and "as a Data Receiver, it MUST NOT disable AccECN feedback" (rfc9768.txt:1280-1285). So
+%# B002, the data of the server, is Not-ECT, and it carries the ACE field: r.cep starts at 5 (rfc9768.txt:1147-1149),
+%# and no CE mark arrived, so ACE is 0b101 (E N). B002 is the last buffered segment, with P (rfc9293.txt:2488-2490).
+%# The client sends no data, so no ACK of the server comes before B002.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S E N 0:0(0) win 16384   Option(s): MaxSegSize(1024)# changing ACE bits
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
@@ -45,11 +55,23 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384 
+%# The line of B002 must end after the window: the dump writes the ECN field of an ECT or CE packet after it, so a
+%# server that set ECT on B002 against Note 1 of Table 4 (rfc9768.txt:1282-1284) would add " ECT(0)" or " ECT(1)".
+%contains-regex: postrun-command(1).out
+srv_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[2\.001 B002\] A\.1000 < B\.2000: A P E N 501:1525\(1024\) ack 1 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
+%# The classic client acknowledges B002 with ACE 0b000; the time of its delayed ACK is free (rfc5681.txt:591-596),
+%# so the line leaves it out. It is the first ACK after the handshake, so the first ACE field that the server decodes
+%# as a Data Sender (rfc9768.txt:1336-1341), and it arrives while B002 is in flight. A server that read the ACE field
+%# as a counter from 5 would see three new CE marks and reduce cwnd and ssthresh (rfc3168.txt:968-970), also one that
+%# reacts only while data is in flight. Without a response, ssthresh keeps its initial value, 4294967295
+%# (Tcp.ned:532; "arbitrarily high", rfc5681.txt:267), and slow start grows cwnd from one segment (the initial window
+%# of the scenario) by the 1024 newly acknowledged bytes (rfc5681.txt:292-300).
+%contains: postrun-command(1).out
+A003] A.1000 > B.2000: A 1:1(0) ack 1525 win 16384
 %contains: stdout
-AccECN: the ACK of the SYN-ACK has ACE 0, no ECT and no response to the feedback
+STATUS: cwnd=2048 ssthresh=4294967295
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -1,7 +1,9 @@
 %description:
 Tests softIcmpErrorsAbortSetup with a Parameter Problem (12/0), a soft error
 of RFC 9293 section 3.9.2.2, as Linux tcp_v4_err(): the tester answers the SYN
-of the client with it, and the client aborts the connection in SYN_SENT.
+of the client with it, and the client aborts the connection in SYN_SENT. Its
+application gets TCP_I_CONNECTION_REFUSED at once, and the client sends no SYN
+again.
 
 %inifile: omnetpp.ini
 [General]
@@ -16,16 +18,18 @@ cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
 *.cli_tcp.softIcmpErrorsAbortSetup = true
+*.cli_app.logIndications = true
 *.tcptester.script="A1 icmp 12 0"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%# The tester dump and the indications of the applications, without the state lines of the model.
 %file: postrun.pl
 open FILE, '<test.out';
 while($sor = <FILE>)
 {
-    if ($sor =~ /^\[testing\]: (.*)$/)
+    if ($sor =~ /^\[testing\]: ((?:\[|cli_app: |srv_app: ).*)$/)
     {
         print "$1\n";
     }
@@ -33,11 +37,18 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Parameter Problem is a soft error (rfc9293.txt:2844-2846), and with softIcmpErrorsAbortSetup it aborts a connection
+%# in SYN_SENT (Tcp.ned:603), as Linux ends the socket with the error (tcp_ipv4.c:570-572, 610-622). The application
+%# learns of the failed open by TCP_I_CONNECTION_REFUSED (TcpCommand.msg:48) before anything else happens, and the
+%# client sends nothing more: without the abort, it would send its SYN again after the initial RTO of 3 s, at 3.001,
+%# as tcp_icmp_soft_2 shows.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# answering with an ICMP error
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Hard ICMPv4 error during connection setup -- connection refused
+cli_app: TCP_I_CONNECTION_REFUSED
+%contains: postrun-command(1).out
+tcpdump finished, A:1 B:0 segments
+%not-contains: postrun-command(1).out
+[3.001 A002]
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

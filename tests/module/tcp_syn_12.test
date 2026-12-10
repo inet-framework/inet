@@ -1,10 +1,12 @@
 %description:
 Test connection setup with a forking listener (B): the timeout of the
 connection setup in SYN_RCVD closes the forked connection. The tester
-deletes all of B's SYN-ACKs, and both sides give up after two retransmissions
-(synRetries = 2): both setups time out; the forked connection closes, and B
-keeps one connection, its listener. Before, the forked connection
-returned to LISTEN, and B had two listeners.
+deletes B's SYN-ACKs and A's retransmitted SYNs, so B sees one SYN, and both
+sides give up after two retransmissions (synRetries = 2): both setups time
+out. The forked connection closes and sends nothing more, and B keeps one
+connection, its listener: at t=22 A connects again from the same port, and
+the listener forks a new connection, which the application accepts. Before,
+the forked connection returned to LISTEN, and B had two listeners.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,18 +19,42 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.srv_app.fork=true
+*.srv_app.logIndications=true
 *.cli_tcp.synRetries = 2
 *.srv_tcp.synRetries = 2
-*.tcptester.script="b1 delete;b2 delete;b3 delete;b4 delete;b5 delete;b6 delete;b7 delete;b8 delete;b9 delete;b10 delete"
+*.cli_app.tOpen2=22s
+*.cli_app.active2=true
+*.cli_app.localPort2=1000
+*.tcptester.script="a2 delete;a3 delete;b1 delete;b2 delete;b3 delete"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: grep "^\[testing\]\|finishing with" test.out > test_1.out || true
+%# The tester dump and the indications of the server application, without the state lines of the model.
+%postrun-command: grep "^\[testing\]: \(\[\|srv_app:\)" test.out > test_1.out || true
+%#--------------------------------------------------------------------------------------------------------------
+%# The tester deletes A's retransmitted SYNs, so no SYN of A reaches B at the time of a timer of B. Each side
+%# retransmits after the initial RTO of 3 s and doubles the timeout (rfc6298.txt:261), and the open fails at the
+%# expiry after synRetries retransmissions (Tcp.ned:488): A at 21.000, B's forked connection at 21.002 with no third
+%# SYN-ACK. The forked connection is the child of a listener that still listens, so it closes, as Linux drops the
+%# request socket at its last timeout (inet_connection_sock.c:836, 1136-1137); the application has not accepted it, so
+%# it is not informed, as at an RST in SYN_RCVD (rfc9293.txt:3584-3587), and no srv_app indication follows. The SYN of
+%# the second open comes from the same address and port: a connection left over with this pair would take it, so the
+%# new fork, its SYN-ACK and the indications of a new connection (TcpCommand.msg:44-45) show that only the listener is
+%# left. The ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:480; rfc9293.txt:1038).
 %contains: test_1.out
-[testing]: srv_tcp: SYN_RCVD --> CLOSED  (on TIMEOUT_CONN_ESTAB)
-[]: TcpTestNet1.cli_tcp: finishing with 0 connections open.
-[]: TcpTestNet1.srv_tcp: finishing with 1 connections open.
+[testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
+[testing]: [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
+[testing]: [3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[testing]: [3.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
+[testing]: [9.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[testing]: [9.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
+[testing]: [22.001 A004] A.1000 > B.2000: S 5500000:5500000(0) win 16384   Option(s): MaxSegSize(1024)
+[testing]: [22.003 B004] A.1000 < B.2000: A S 5500500:5500500(0) ack 5500001 win 16384   Option(s): MaxSegSize(1024)
+[testing]: [22.005 A005] A.1000 > B.2000: A 5500001:5500001(0) ack 5500501 win 16384
+[testing]: srv_app: TCP_I_AVAILABLE
+[testing]: srv_app: TCP_I_ESTABLISHED
+[testing]: [22.006] tcpdump finished, A:5 B:4 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

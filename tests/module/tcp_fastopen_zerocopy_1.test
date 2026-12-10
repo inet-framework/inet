@@ -1,9 +1,11 @@
 %description:
 Tests MSG_ZEROCOPY with the data of a Fast Open SYN. The client writes 200 bytes
 with zero copy, which go on its SYN (without a cookie, as the server accepts),
-and the SYN-ACK acknowledges them. The application gets the completion when the
-SYN goes out. Master completed zero-copy writes only in sendSegment(), which
-never sends this data, so the completion never came.
+and the SYN-ACK acknowledges them. The application gets the completion at the
+end of its SEND, as Linux on a device that copies the data; the SYN with the
+data leaves in that SEND, so the completion comes before the SYN reaches the
+tester, and no other completion follows. Master completed zero-copy writes only
+in sendSegment(), which never sends this data, so the completion never came.
 
 %inifile: omnetpp.ini
 [General]
@@ -42,16 +44,22 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# TCP_I_ZEROCOPY_COMPLETION comes at the end of the SEND, as Linux on a device that copies the data
+%# (TcpCommand.msg:55): Linux copies the data without NETIF_F_SG (tcp.c:1154-1157) and completes the notification at
+%# the end of the send call (tcp.c:1418-1420). With MSG_FASTOPEN, the send call sends the SYN with the data itself
+%# (tcp_sendmsg_fastopen(), tcp.c:1180-1184), so the completion comes at t=0, before the tester dumps the SYN 1 ms
+%# later. The ids count the zero-copy SENDs from 0 (TcpZerocopyTag.msg:14-18). The block runs to the end of the run,
+%# so a second completion, for example at the SYN-ACK, fails it.
 %contains: postrun-command(1).out
+cli_app: TCP_I_ZEROCOPY_COMPLETION, id 0
 [0.001 A001] A.1000 > B.2000: S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 201 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 cli_app: TCP_I_ESTABLISHED
 [0.005 A002] A.1000 > B.2000: A 201:201(0) ack 501 win 16384 
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Notifying app: ZEROCOPY_COMPLETION id=0
+srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
+[10.000] tcpdump finished, A:2 B:1 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

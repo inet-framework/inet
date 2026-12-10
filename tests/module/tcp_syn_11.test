@@ -1,10 +1,12 @@
 %description:
 Test connection setup with a forking listener (B): an RST in SYN_RCVD closes
 the forked connection. A sends its SYN and closes at once, so its TCP answers
-B's SYN-ACK with an RST. The forked connection closes, and B keeps one
-connection, its listener. The app does not know the forked connection (no
-ACCEPT yet), so it gets no indication. Before, the forked connection returned
-to LISTEN, and B had two listeners.
+B's SYN-ACK with an RST. The forked connection closes and sends nothing more,
+and B keeps one connection, its listener: at t=1 A connects again from the
+same port, and the listener forks a new connection, which the application
+accepts. The app does not know the first forked connection (no ACCEPT yet), so
+it gets no indication for it. Before, the forked connection returned to LISTEN,
+and B had two listeners.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,16 +19,37 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.srv_app.fork=true
+*.srv_app.logIndications=true
 *.cli_app.tClose=0.0015s
+*.cli_app.tOpen2=1s
+*.cli_app.active2=true
+*.cli_app.localPort2=1000
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: grep "^\[testing\]\|finishing with" test.out > test_1.out || true
+%# The tester dump and the indications of the server application, without the state lines of the model.
+%postrun-command: grep "^\[testing\]: \(\[\|srv_app:\)" test.out > test_1.out || true
+%#--------------------------------------------------------------------------------------------------------------
+%# A has closed in SYN_SENT, which deletes its TCB (rfc9293.txt:3138-3141), so it answers B001 from the CLOSED state
+%# with <SEQ=SEG.ACK><CTL=RST>, seq 1 (rfc9293.txt:3278-3293); no source fixes the window of an RST, and Linux sends 0
+%# (tcp_v4_send_reset() clears the header, tcp_ipv4.c:749). A connection of a passive OPEN returns to LISTEN at an RST
+%# in SYN_RCVD, and the user need not be informed (rfc9293.txt:3584-3587); the forked connection is the child of a
+%# listener that still listens, so it closes, as Linux drops the request socket (tcp_minisocks.c:880-882, 968-969).
+%# So no srv_app indication and no SYN-ACK retransmission (the initial RTO of 3 s) follow A002. The second SYN of A
+%# comes from the same address and port: a connection left over with this pair would take it, so the new fork, its
+%# SYN-ACK and the indications of a new connection (TcpCommand.msg:44-45) show that only the listener is left. The
+%# ISS of each SYN is the clock in 4-microsecond ticks at its time (Tcp.ned:480; rfc9293.txt:1038).
 %contains: test_1.out
-[testing]: srv_tcp: SYN_RCVD --> CLOSED  (on RCV_RST)
-[]: TcpTestNet1.cli_tcp: finishing with 0 connections open.
-[]: TcpTestNet1.srv_tcp: finishing with 1 connections open.
+[testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
+[testing]: [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[testing]: [0.005 A002] A.1000 > B.2000: R 1:1(0) win 0
+[testing]: [1.001 A003] A.1000 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024)
+[testing]: [1.003 B002] A.1000 < B.2000: A S 250500:250500(0) ack 250001 win 16384   Option(s): MaxSegSize(1024)
+[testing]: [1.005 A004] A.1000 > B.2000: A 250001:250001(0) ack 250501 win 16384
+[testing]: srv_app: TCP_I_AVAILABLE
+[testing]: srv_app: TCP_I_ESTABLISHED
+[testing]: [1.006] tcpdump finished, A:4 B:2 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -3,7 +3,9 @@ Tests the zero test of the AccECN option (RFC 9768 section 3.2.3.2.4): the
 tester sets the fields of the option on the SYN-ACK to 0. The client "MAY check
 that the initial value of the EE0B field or the EE1B field is non-zero", and if
 not, it "will switch into a mode that ignores AccECN Options for this
-half-connection": it reads no later option. It still sends the option.
+half-connection": it reads no later option. Tcp makes the check, as Linux does
+on the SYN-ACK (tcp_ecn.h:479-484, 453-464, 150-155), and then reads no option
+(tcp_input.c:401-402). It still sends the option.
 
 %inifile: omnetpp.ini
 [General]
@@ -47,6 +49,11 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.409 A005] A.1000 > B.2000: A P E N 2037:3001(964) ack 501 win 16384 ECT(0) 
 [1.611 B004] A.1000 < B.2000: A E N 501:501(0) ack 3001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=3001)
 %#--------------------------------------------------------------------------------------------------------------
+%# The two model lines below stay, because no observation of this test can show that the client reads no option. The
+%# client gets no CE mark, so the ACE field and the options of the server agree, and reading them changes no segment.
+%# The options change only the byte counters of the client, which Linux reports as tcpi_delivered_e0_bytes and Tcp in
+%# TcpStatusInfo (TcpCommand.msg:448-451): 3000 bytes if the client read the options, 0 if it ignores them. The
+%# STATUS lines of TcpTestClient do not print these counters.
 %contains: stdout
 AccECN option with a zeroed EE0B or EE1B field: the AccECN options are ignored
 %#--------------------------------------------------------------------------------------------------------------
