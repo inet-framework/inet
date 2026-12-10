@@ -50,8 +50,8 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.lossUndoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
 
-# the TCP defaults that this test was written for
-include ../../lib/tcp-legacy.ini
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
 
 %# the needless retransmission is reported by a D-SACK...
 %contains: stdout

@@ -43,8 +43,11 @@ sim-time-limit = 3s
 
 **.app[0].dataTransferMode = "bytecount"
 
-# the TCP defaults that this test was written for
-include ../../lib/tcp-legacy.ini
+# the MSS that this test was written for, a scenario value (the MSS option is at most MMS_R - 40, RFC 9293 section 3.7.1)
+**.tcp.mss = 536
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
 
 %file: test.ned
 
