@@ -197,6 +197,22 @@ void addFillers_phy(std::vector<ChunkFiller>& fillers)
         p->setTail(v.uint(6));
         p->setService(v.u16());
     }});
+    fillers.push_back({"inet::physicallayer::Ieee80211HtPhyHeader", "", [](Chunk *c) {
+        auto p = check_and_cast<physicallayer::Ieee80211HtPhyHeader *>(c);
+        FillValues v;
+        p->setLengthField(B(v.u16()));
+        p->setMcs(v.uint(7));
+        p->setFortyMhz(true);
+        p->setSmoothing(false);
+        p->setNotSounding(false);
+        p->setReserved(false);
+        p->setAggregation(true);
+        p->setStbc(v.uint(2));
+        p->setLdpc(true);
+        p->setShortGuardInterval(true);
+        p->setNumExtensionSpatialStreams(v.uint(2));
+        p->setTail(v.uint(6));
+    }});
 
 }
 

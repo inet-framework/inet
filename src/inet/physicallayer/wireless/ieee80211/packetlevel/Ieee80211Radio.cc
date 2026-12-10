@@ -273,6 +273,11 @@ void Ieee80211Radio::encapsulate(Packet *packet) const
         ofdmHeader->setRate(ofdmMode->getSignalMode()->getRate());
         ofdmHeader->setParity(computeIeee80211OfdmSignalParity(ofdmHeader->getRate(), false, ofdmHeader->getLengthField().get<B>()));
     }
+    else if (auto htHeader = dynamicPtrCast<Ieee80211HtPhyHeader>(phyHeader)) {
+        htHeader->setMcs(mode->getHtMcsIndex());
+        htHeader->setFortyMhz(mode->getDataMode()->getBandwidth() == MHz(40));
+        htHeader->setShortGuardInterval(mode->isHtShortGuardInterval());
+    }
     insertFcs(phyHeader);
     packet->insertAtFront(phyHeader);
 

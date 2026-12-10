@@ -119,9 +119,7 @@ static const std::set<std::string> chunkSkipTypes = {
     "inet::ieee80211::Ieee80211MultiTidBlockAck",
     "inet::ieee80211::Ieee80211MultiTidBlockAckReq",
 
-    // HT / VHT PHY headers: placeholders. The .msg bodies are empty and both serializers
-    // are no-ops (they write and read nothing), so there is no wire format to round-trip.
-    "inet::physicallayer::Ieee80211HtPhyHeader",
+    // The VHT PHY header and serializer are placeholders.
     "inet::physicallayer::Ieee80211VhtPhyHeader",
 };
 
@@ -174,8 +172,7 @@ config.skipSerializerClasses = {
     "inet::TransportPseudoHeaderSerializer",        // used for checksum computation, never a standalone chunk
     "inet::ospf::OspfPacketSerializer",             // OspfPacketBase abstract base; concrete OSPF packets use their own
     "inet::physicallayer::EthernetPhyHeaderBaseSerializer", // abstract PHY base
-    // no-op serializers for the placeholder HT/VHT PHY headers (see chunkSkipTypes)
-    "inet::physicallayer::Ieee80211HtPhyHeaderSerializer",
+    // No-op serializer for the placeholder VHT PHY header (see chunkSkipTypes).
     "inet::physicallayer::Ieee80211VhtPhyHeaderSerializer",
 };
 config.commonSetup = chunkCommonSetup;
