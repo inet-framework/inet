@@ -159,6 +159,10 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 
     short reserveAssociationId(const MacAddress& address) { return mib->reserveAssociationId(address); }
     void cancelAssociationIdReservation(const MacAddress& address) { mib->cancelAssociationIdReservation(address); }
+    bool knowsStation(const MacAddress& address) const
+    {
+        return staList.count(address) != 0 || mib->bssAccessPointData.stations.count(address) != 0;
+    }
     bool hasCommittedAssociationId(const MacAddress& address) const { return mib->bssAccessPointData.associationIds.find(address) != mib->bssAccessPointData.associationIds.end(); }
     bool hasPeerHtState(const MacAddress& address) const { return mib->findPeerHtState(address) != nullptr; }
     short getCommittedAssociationId(const MacAddress& address) const { return mib->bssAccessPointData.associationIds.at(address); }
@@ -338,14 +342,16 @@ class Ieee80211MgmtApTimeoutTest : public cSimpleModule, public cListener
         delayedTransaction = mgmt->getPendingAssociationTransactionId(expectedAssociatedAddress);
         ASSERT(delayedAid == 1);
         mgmt->markAuthenticated(expectedAssociatedAddress);
-        mgmt->submitDuplicateRequest(expectedAssociatedAddress, false);
-        mgmt->submitDuplicateRequest(expectedAssociatedAddress, true);
-        ASSERT(mgmt->getPendingAssociationTransactionId(expectedAssociatedAddress) == delayedTransaction);
-        ASSERT(mgmt->reserveAssociationId(expectedAssociatedAddress) == delayedAid);
-
-        MacAddress notReusedWhilePending("02:00:00:00:00:02");
-        ASSERT(mgmt->reserveAssociationId(notReusedWhilePending) == 2);
-        mgmt->cancelAssociationIdReservation(notReusedWhilePending);
+        const MacAddress notReusedWhilePending("02:00:00:00:00:02");
+        for (bool reassociation : {false, true}) {
+            mgmt->submitDuplicateRequest(expectedAssociatedAddress, reassociation);
+            ASSERT(mgmt->getPendingAssociationTransactionId(expectedAssociatedAddress) == delayedTransaction);
+            ASSERT(!mgmt->hasCommittedAssociationId(expectedAssociatedAddress));
+            ASSERT(mgmt->getStationStatus(expectedAssociatedAddress) == Ieee80211Mib::AUTHENTICATED);
+            ASSERT(associationNotifications == 0);
+            ASSERT(mgmt->reserveAssociationId(notReusedWhilePending) == 2);
+            mgmt->cancelAssociationIdReservation(notReusedWhilePending);
+        }
         wait(SimTime(150, SIMTIME_MS));
         ASSERT(mgmt->hasPendingAssociation(expectedAssociatedAddress));
         ASSERT(mgmt->getPendingAssociationTransactionId(expectedAssociatedAddress) == delayedTransaction);
@@ -413,9 +419,19 @@ class Ieee80211MgmtApTimeoutTest : public cSimpleModule, public cListener
         mgmt->finishAssociationResponse(terminalFailure, FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED, false, terminalFailureTransaction);
         ASSERT(!mgmt->hasPendingAssociation(terminalFailure));
         ASSERT(!mgmt->hasCommittedAssociationId(terminalFailure));
-        ASSERT(mgmt->reserveAssociationId(terminalFailure) == terminalFailureAid);
-        mgmt->cancelAssociationIdReservation(terminalFailure);
-        mgmt->finishAssociationResponse(MacAddress("02:00:00:00:00:0c"), FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED, false, 1);
+        const MacAddress unknown("02:00:00:00:00:0c");
+        ASSERT(mgmt->reserveAssociationId(unknown) == terminalFailureAid);
+        mgmt->cancelAssociationIdReservation(unknown);
+        const auto associationsBeforeUnknown = associationNotifications;
+        const auto departuresBeforeUnknown = disassociationNotifications;
+        ASSERT(!mgmt->knowsStation(unknown));
+        mgmt->finishAssociationResponse(unknown, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED, false, 1);
+        ASSERT(!mgmt->knowsStation(unknown));
+        ASSERT(!mgmt->hasCommittedAssociationId(unknown));
+        ASSERT(!mgmt->hasPeerHtState(unknown));
+        ASSERT(mgmt->getCommittedAssociationId(expectedAssociatedAddress) == sameApAid);
+        ASSERT(associationNotifications == associationsBeforeUnknown);
+        ASSERT(disassociationNotifications == departuresBeforeUnknown);
 
         // Exercise the real AP response path.  With actions "BBA", the tester
         // MAC consumes the AP's first two responses: the same response is
