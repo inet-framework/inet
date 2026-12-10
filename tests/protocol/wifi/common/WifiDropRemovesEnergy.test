@@ -3,6 +3,7 @@ A dropped frame also leaves no energy at its receiver. The radio medium sends a 
 
 %file: WifiDropRemovesEnergy.cc
 #include "WifiTestSupport.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -10,18 +11,41 @@ using namespace ieee80211;
 
 Define_ProtocolTest(wifi_drop_removes_energy)
 {
+    constexpr double copyDelay = 0.00005;
+    auto originalData = [](const MatchContext& c) {
+        return c.event.treeId == c.get("dataTree").intValue();
+    };
     return ProtocolTest("wifi_drop_removes_energy")
-        .intercept(tap("radioMedium").from("sta1").filterPacket("ieee80211mac.type == 32").nth(1).duplicate(0.00005)
+        .intercept(tap("radioMedium").from("sta1").filterPacket("ieee80211mac.type == 32").nth(1).duplicate(copyDelay)
                      .describe("the first DATA frame of sta1, and a copy 50 us later that overlaps it"))
-        .intercept(tap("radioMedium").copiesOnly().to("ap").drop()
+        .intercept(tap("radioMedium").from("sta1").copiesOnly().to("ap").drop()
                      .describe("the copy, for the AP"))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
-                  .describe("sta1 sends the DATA frame").within(2))
-        .meanwhile(never(on("ap.wlan[0].mac").signal("packetDropped")
-                             .describe("the MAC of the AP discards a frame").within(0.001)))
+                  .assertPacket("ieee80211mac.retry == false")
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.treeId)); })
+                  .capture("originalStart", [](const PacketEvent& e) { return cValue(e.time.dbl()); })
+                  .capture("sender", [](const PacketEvent& e) {
+                      auto header = e.packet->peekAtFront<Ieee80211DataHeader>();
+                      return cValue(static_cast<intval_t>(header->getTransmitterAddress().getInt()));
+                  })
+                  .describe("sta1 sends the original DATA frame").within(2))
+        .meanwhile(never(on("ap.wlan[0].mac").signal("packetDropped").filterPacket("ieee80211mac.type == 32")
+                             .filterEvent(originalData).describe("the AP discards a copy of the test DATA frame").within(0.001)))
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
-                  .describe("the AP receives the DATA frame").within(0.001))
+                  .filterEvent(originalData)
+                  .assertPacket("ieee80211mac.retry == false")
+                  .assertEvent([](const MatchContext& c) {
+                      auto timing = c.event.packet->findTag<SignalTimeInd>();
+                      auto originalStart = SimTime(c.get("originalStart").doubleValue());
+                      return !c.event.packet->hasBitError() && timing != nullptr &&
+                             timing->getStartTime() >= originalStart &&
+                             timing->getStartTime() < originalStart + SimTime(copyDelay) &&
+                             timing->getEndTime() - timing->getStartTime() > SimTime(copyDelay);
+                  })
+                  .describe("the AP receives the original DATA uncorrupted with airtime exceeding the copy delay")
+                  .within(0.001))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
+                  .assertPacket("ieee80211mac.receiverAddress.getInt() == {sender}")
                   .describe("the AP acknowledges the DATA frame").within(0.0001));
 }
 } // namespace protocoltest
@@ -29,6 +53,8 @@ Define_ProtocolTest(wifi_drop_removes_energy)
 
 %inifile: test.ini
 [General]
+cmdenv-express-mode = false
+*.radioMedium.cmdenv-log-level = info
 *.tester.testName = "wifi_drop_removes_energy"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.app[0].stopTime = 1.001s
@@ -37,3 +63,6 @@ include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_drop_removes_energy: PASS
+
+%contains: stdout
+TapRadioMedium: dropped 1, corrupted 0, mutated 0, copied 1
