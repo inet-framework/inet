@@ -5,7 +5,10 @@ that the initial value of the EE0B field or the EE1B field is non-zero", and if
 not, it "will switch into a mode that ignores AccECN Options for this
 half-connection": it reads no later option. Tcp makes the check, as Linux does
 on the SYN-ACK (tcp_ecn.h:479-484, 453-464, 150-155), and then reads no option
-(tcp_input.c:401-402). It still sends the option.
+(tcp_input.c:401-402). It still sends the option. The options of the server
+report 3000 bytes that arrived ECT(0), but a STATUS request at t=2 shows that
+the client counted none of them: deliveredE0Bytes (Linux
+tcpi_delivered_e0_bytes) is 0.
 
 %inifile: omnetpp.ini
 [General]
@@ -19,6 +22,7 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 3000"
+*.cli_app.statusRequestScript="2"
 *.*_tcp.tcpEcnMode = "accecn"
 *.tcptester.script="b1 zeroaccecn"
 
@@ -49,16 +53,15 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.409 A005] A.1000 > B.2000: A P E N 2037:3001(964) ack 501 win 16384 ECT(0) 
 [1.611 B004] A.1000 < B.2000: A E N 501:501(0) ack 3001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=3001)
 %#--------------------------------------------------------------------------------------------------------------
-%# The two model lines below stay, because no observation of this test can show that the client reads no option. The
-%# client gets no CE mark, so the ACE field and the options of the server agree, and reading them changes no segment.
-%# The options change only the byte counters of the client, which Linux reports as tcpi_delivered_e0_bytes and Tcp in
-%# TcpStatusInfo (TcpCommand.msg:448-451): 3000 bytes if the client read the options, 0 if it ignores them. The
-%# STATUS lines of TcpTestClient do not print these counters.
+%# The client gets no CE mark, so the ACE field and the options of the server agree, and reading the options changes
+%# no segment. They change only the byte counters of the client, which STATUS prints as Linux tcpi_delivered_e0_bytes,
+%# tcpi_delivered_ce_bytes and tcpi_delivered_e1_bytes (tcp.c:4357-4359; TcpCommand.msg:439-448). A client that read
+%# the options would count 3000 bytes: the field of the last option, AccECN0(e0b=3001), less the initial value 1 of
+%# the counter (rfc9768.txt:1155-1157, 1781-1788; Linux include/net/tcp.h:1077). The client ignores them: Linux
+%# changes the counters only in tcp_accecn_process_option() (tcp_input.c:420, 452), which returns at once after a
+%# zeroed option (tcp_input.c:401-402), so all three keep the zeros of a new socket (sock.c:2308, 2249-2250).
 %contains: stdout
-AccECN option with a zeroed EE0B or EE1B field: the AccECN options are ignored
-%#--------------------------------------------------------------------------------------------------------------
-%not-contains: stdout
-AccECN option: delivered bytes
+STATUS: deliveredE0Bytes=0 deliveredCeBytes=0 deliveredE1Bytes=0
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -1,9 +1,13 @@
 %description:
 Tests that a TCP_NOTSENT_LOWAT that the server sets on its listening socket
-reaches the connections that the listener forks, as Linux copies the mark of
-the listener (sk_clone_lock()). The server listens with fork=true and sets the
-mark 2000 after its listen; the connection that the listener forks for the
-client gets the mark.
+reaches the connections that the listener forks, as Linux copies the listening
+socket, with its mark, into the new one (inet_csk_clone_lock(), sock_copy()).
+The server listens with fork=true and sets the mark 2000 after its listen. The
+connection that the listener forks for the client writes 6000 bytes at t=1, so
+its unsent bytes exceed the mark, and TCP sends one TCP_I_SEND_MSG on that
+connection when the sending brings them to the mark: when it sends 3501:4501,
+after which 2000 bytes are unsent. A forked connection without the mark gets no
+TCP_I_SEND_MSG.
 
 %inifile: omnetpp.ini
 [General]
@@ -16,22 +20,42 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 6000"
+*.srv_app.sendScript="1.0 6000"
 *.*_tcp.mss = 1000
 *.srv_app.fork = true
 *.srv_app.notsentLowat = 2000
+*.srv_app.logIndications = true
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%# The model line below stays, because no observation of this test can show the mark of the forked connection. The
-%# mark changes only when TCP sends TCP_I_SEND_MSG to a writer (Tcp.ned:526), so the forked connection would have to
-%# write, and TcpTestClient writes only on the socket that it opens or listens on, never on a connection that its
-%# listener forks. Tcp prints the line when a connection starts with a mark (TcpConnectionUtil.cc:1268-1273), not when
-%# a socket sets it, and Tcp forks the connection at the SYN of the client. So the line between that SYN and the
-%# SYN-ACK of the server, with the parameter notsentLowat off (-1B), comes from the forked connection.
-%contains-regex: stdout
-\[0\.001 A001\] [^\n]*\n(?:[^\n]*\n)*?\[\]: TCP_NOTSENT_LOWAT: the low-water mark is 2000\n(?:[^\n]*\n)*?\[testing\]: \[0\.003 B001\]
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The forked connection has the mark 2000 of the listener: Linux copies the listening socket into the new one
+%# (inet_connection_sock.c:1199; include/net/sock.h:1846-1848; sock.c:2492, 2226-2230), and with it tp->notsent_lowat
+%# (include/linux/tcp.h:211). TcpTestClient sends the SENDs of a forking listener on the first connection that the
+%# listener forks (TcpTestClient.ned). The write of 6000 bytes at t=1 leaves more unsent bytes than the mark, so TCP
+%# sends no TCP_I_SEND_MSG until they are at or below 2000 again, and then it sends one (Tcp.ned:526): when it sends
+%# 3501:4501. The tester dumps a segment 1 ms after its transmission (the links of TcpTestNet1, TcpTest.ned), so the
+%# indication comes after the dump of 2501:3501 (3000 bytes unsent), with no other indication in between, and right
+%# before the dump of 3501:4501. The times of the segments depend on when the client acknowledges, which the sources
+%# leave free within limits (rfc5681.txt:594-596), so the test pins only the order.
+%contains-regex: postrun-command(1).out
+^\[[^\]\n]*\] A\.1000 < B\.2000: A 2501:3501\(1000\) [^\n]*\n(?:\[[^\n]*\n)*?srv_app: TCP_I_SEND_MSG\n\[[^\]\n]*\] A\.1000 < B\.2000: A 3501:4501\(1000\) ack
+%#--------------------------------------------------------------------------------------------------------------
+%# One TCP_I_SEND_MSG in the whole run (Tcp.ned:526): the unsent bytes exceed the mark only after the write at t=1.
+%not-contains-regex: postrun-command(1).out
+TCP_I_SEND_MSG.*TCP_I_SEND_MSG
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
