@@ -234,6 +234,13 @@ The second session (from 2026-12-09) works on another machine, with other places
     tests give 458 PASS, 1 expected FAIL and 306 skipped packetdrill wrappers; 161 unit tests
     pass.
   - The three re-reviews cost about 326 k Opus tokens for 9 tests, 16 test reviews in all.
+  - Landed through #1636 on 2026-12-10, after the push gates (`runs/s1-gates`: both builds, the
+    script checks, `Selected 0 of 3267` fingerprint tests) and a green CI. The merge queue put
+    the series on 5 newer commits of master, so the commits of S1 on master are `b089034f80`
+    (the dump format), `9a89c92fe8` (the byte content), `f294fb7a04` (`weak-13`), `ee216db3bf`
+    (`other-4`), `103672541e` and `5e19a08f81` (the repairs of the re-reviews) and `e43aff7d91`
+    (this plan). The hashes above are those of the branch before the landing; `git range-diff`
+    shows the same patches.
   - S6 gets one more item: `tcp_icmp_frag_syn_2` announces `MaxSegSize(760)` after an ICMP
     error, as Linux, but RFC 1191 says PMTU discovery does not change the MSS option.
 - [ ] **S2 Tcp for the module tests.** After decision R1:
