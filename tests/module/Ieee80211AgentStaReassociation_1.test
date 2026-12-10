@@ -320,12 +320,15 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         mgmt->terminateCurrentAp(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->hasPendingReassociation());
+        wait(SIMTIME_ZERO);
+        const int scansBeforeTargetFailure = mgmt->scanCommands;
+        ASSERT(scansBeforeTargetFailure == scanCommandsBefore);
         mgmt->deliverFailedReassociationResponse(targetAp);
         wait(0);
         wait(0);
         ASSERT(agent->reassociateConfirms == 4);
         ASSERT(dropListener.count == 2);
-        ASSERT(mgmt->scanCommands == scanCommandsBefore + 1);
+        ASSERT(mgmt->scanCommands == scansBeforeTargetFailure + 1);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress().isUnspecified());
 

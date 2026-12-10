@@ -110,12 +110,16 @@ class Ieee80211MgmtApReassociationSnapshotTest : public cSimpleModule
         const MacAddress staAddress("02:00:00:00:00:09");
 
         mgmt->markAuthenticated(staAddress);
+        ASSERT(!mgmt->hasPendingAssociation(staAddress));
         mgmt->submitReassociationRequest(staAddress);
+        auto pendingTransactionId = mgmt->getPendingTransactionId(staAddress);
+        ASSERT(pendingTransactionId != 0);
         ASSERT(mgmt->getAdvertisedPrimaryChannel() == 7);
         ASSERT(mib->requirePrimaryChannel() == 6);
 
         radio->setChannelNumber(11);
         ASSERT(mib->requirePrimaryChannel() == 11);
+        ASSERT(mgmt->getPendingTransactionId(staAddress) == pendingTransactionId);
         mgmt->finishReassociationResponse(staAddress);
 
         ASSERT(!mgmt->hasPendingAssociation(staAddress));
