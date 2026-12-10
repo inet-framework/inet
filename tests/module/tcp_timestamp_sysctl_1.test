@@ -49,7 +49,7 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384   Option(s): NOP NOP TS(4,2)
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384   Option(s): NOP NOP TS(1000,2)
+[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384   Option(s): NOP NOP TS(1000,2)
 [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384   Option(s): NOP NOP TS(1202,1000)
 srv_tcp: INIT --> LISTEN  (on OPEN_PASSIVE)
 cli_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
@@ -59,7 +59,7 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [2.005 A005] A.1001 > B.2000: A 500001:500001(0) ack 500500 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[3.001 A006] A.1001 > B.2000: A 500001:501001(1000) ack 500500 win 16384 
+[3.001 A006] A.1001 > B.2000: A P 500001:501001(1000) ack 500500 win 16384 
 [3.203 B004] A.1001 < B.2000: A 500500:500500(0) ack 501001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

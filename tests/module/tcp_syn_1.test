@@ -44,8 +44,8 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A 1:101(100) ack 501 win 16384
-[1.001 B002] A.1000 < B.2000: A 501:601(100) ack 1 win 16384
+[1.001 A003] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384
+[1.001 B002] A.1000 < B.2000: A P 501:601(100) ack 1 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 [1.204] tcpdump finished, A:4 B:3 segments

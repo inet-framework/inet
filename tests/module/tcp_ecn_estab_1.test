@@ -41,7 +41,7 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S E 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# removing original
 [2.003 B001] A.1000 < B.2000: A S E 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[2.005 A002] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 ECT(0) 
+[2.005 A002] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 ECT(0) 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [2.207 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384 
 %#--------------------------------------------------------------------------------------------------------------

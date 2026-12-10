@@ -123,7 +123,7 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.008 A005] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000   Option(s): NOP NOP TS(1004,1002)# introducing copy
 [1.010 B004] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP TS(1009,1004)
 [1.012 A006] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000   Option(s): NOP NOP TS(1011,1009)# removing original
-[1.012 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000   Option(s): NOP NOP TS(1011,1009)
+[1.012 A007] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000   Option(s): NOP NOP TS(1011,1009)
 [1.014 B005] A.1000 < B.2000: A 501:501(0) ack 1501 win 5000   Option(s): NOP NOP TS(1013,1004)
 [1.015 A007] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000   Option(s): NOP NOP TS(1011,1009)# introducing copy
 [1.017 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000   Option(s): NOP NOP TS(1016,1011)

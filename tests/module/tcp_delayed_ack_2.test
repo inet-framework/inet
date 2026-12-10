@@ -25,8 +25,8 @@ cmdenv-express-mode=false
 include ../../lib/defaults.ini
 
 %contains: stdout
-[1.001 A003] A.1000 > B.2000: A 1:101(100) ack 501 win 16384
-[1.101 B002] A.1000 < B.2000: A 501:601(100) ack 101 win 16384
+[1.001 A003] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384
+[1.101 B002] A.1000 < B.2000: A P 501:601(100) ack 101 win 16384
 [1.303 A004] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
 
 %contains: stdout

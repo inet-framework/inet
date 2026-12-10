@@ -44,7 +44,7 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1013 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1013)
 [1.205 A004] A.1000 > B.2000: A E N 1013:2037(1024) ack 501 win 16384 ECT(0) 
 [1.407 B003] A.1000 < B.2000: A E N 501:501(0) ack 2037 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=2037)
-[1.409 A005] A.1000 > B.2000: A E N 2037:3001(964) ack 501 win 16384 ECT(0) 
+[1.409 A005] A.1000 > B.2000: A P E N 2037:3001(964) ack 501 win 16384 ECT(0) 
 [1.611 B004] A.1000 < B.2000: A E N 501:501(0) ack 3001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=3001)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

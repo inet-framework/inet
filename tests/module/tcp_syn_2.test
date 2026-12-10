@@ -44,8 +44,8 @@ include ../../lib/defaults.ini
 [testing]: [0.003 A002] A.1000 > B.2000: A S 0:0(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 [testing]: cli_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [testing]: srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[testing]: [1.001 A003] A.1000 > B.2000: A 1:101(100) ack 1 win 16384
-[testing]: [1.001 B003] A.1000 < B.2000: A 1:101(100) ack 1 win 16384
+[testing]: [1.001 A003] A.1000 > B.2000: A P 1:101(100) ack 1 win 16384
+[testing]: [1.001 B003] A.1000 < B.2000: A P 1:101(100) ack 1 win 16384
 [testing]: [1.203 B004] A.1000 < B.2000: A 101:101(0) ack 101 win 16384
 [testing]: [1.203 A004] A.1000 > B.2000: A 101:101(0) ack 101 win 16384
 [testing]: [1.204] tcpdump finished, A:4 B:4 segments

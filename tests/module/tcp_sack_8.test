@@ -63,7 +63,7 @@ include ../../lib/tcp-scenario.ini
 
 %# ...and the connection continues with the next write
 %contains: stdout
-[6.001 A009] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
+[6.001 A009] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
 
 %contains: stdout
 [6.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000

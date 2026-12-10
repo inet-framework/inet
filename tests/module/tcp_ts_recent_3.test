@@ -42,7 +42,7 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[2.001 B003] A.1000 < B.2000: A 501:601(100) ack 4294948297 win 16384   Option(s): NOP NOP TS(2000,1000)# changing the ACK field
+[2.001 B003] A.1000 < B.2000: A P 501:601(100) ack 4294948297 win 16384   Option(s): NOP NOP TS(2000,1000)# changing the ACK field
 [2.003 A004] A.1000 > B.2000: A 1001:1001(0) ack 501 win 16384   Option(s): NOP NOP TS(2002,1202)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout

@@ -53,10 +53,10 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/tcp-scenario.ini
 
 %contains: stdout
-[1.213 A007] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000 # deleting
+[1.213 A007] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000 # deleting
 
 %contains: stdout
-[2.213 A008] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000
+[2.213 A008] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000
 
 %contains: stdout
 [6.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000

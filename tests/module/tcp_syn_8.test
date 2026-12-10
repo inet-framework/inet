@@ -64,7 +64,7 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [93.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 [93.005 A007] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[100.001 A008] A.1000 > B.2000: A 1:101(100) ack 501 win 16384 
+[100.001 A008] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384 
 [100.203 B007] A.1000 < B.2000: A 501:501(0) ack 101 win 16384 
 [100.204] tcpdump finished, A:8 B:7 segments
 %#--------------------------------------------------------------------------------------------------------------

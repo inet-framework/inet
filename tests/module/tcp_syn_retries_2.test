@@ -52,7 +52,7 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 [3.005 A004] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
 srv_tcp: SYN_RCVD --> LISTEN  (on TIMEOUT_CONN_ESTAB)
-[100.001 A005] A.1000 > B.2000: A 1:101(100) ack 501 win 16384 
+[100.001 A005] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384 
 [100.003 B004] A.1000 < B.2000: R 501:501(0) win 0 
 cli_tcp: ESTABLISHED --> CLOSED  (on RCV_RST)
 %#--------------------------------------------------------------------------------------------------------------

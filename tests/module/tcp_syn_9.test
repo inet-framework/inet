@@ -66,8 +66,8 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [0.103 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384
 [0.105 A005] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
 [1.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[1.001 A006] A.1000 > B.2000: A 1:101(100) ack 501 win 16384
-[1.001 B004] A.1000 < B.2000: A 501:601(100) ack 1 win 16384
+[1.001 A006] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384
+[1.001 B004] A.1000 < B.2000: A P 501:601(100) ack 1 win 16384
 [1.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
 [1.003 B005] A.1000 < B.2000: A 601:601(0) ack 1 win 16384
 [1.005 A007] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
