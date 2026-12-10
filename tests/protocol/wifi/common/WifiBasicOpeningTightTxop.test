@@ -44,6 +44,7 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
     bool rateLowered = false;
     int burstRts = 0;
     int64_t openingSourceId = -1;
+    const physicallayer::IIeee80211Mode *admittedDataMode = nullptr;
 
   protected:
     void doBuildInside() override
@@ -67,7 +68,8 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
         bool shortCts = par("shortCts").intValue() != 0;
         auto context = frameSequenceHandler->getContext();
-        if (auto step = dynamic_cast<RtsTransmitStep *>(context->getLastStep())) {
+        auto step = dynamic_cast<RtsTransmitStep *>(context->getLastStep());
+        if (step) {
             auto frames = context->getInProgressFrames();
             auto protectedData = dynamicPtrCast<const Ieee80211DataHeader>(step->getProtectedFrame()->peekAtFront<Ieee80211MacHeader>());
             if (!openingSequence.isSpecified() && protectedData && protectedData->getAMsduPresent() && protectedData->getAckPolicy() == BLOCK_ACK) {
@@ -75,10 +77,11 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
                 openingDatagram = firstDatagramIdentification(step->getProtectedFrame());
                 openingSourceId = frames->peekFrameToTransmit()->getId();
             }
-            if (shortCts && openingSequence.isSpecified() && ++burstRts == 2) {
+            if (shortCts && openingSequence.isSpecified() && burstRts == 1) {
                 auto head = frames->peekFrameToTransmit();
                 if (!head || head->getId() != openingSourceId || frames->containsFrame(head) ||
-                    !protectedData || protectedData->getAMsduPresent() || protectedData->getSequenceNumber() != openingSequence)
+                    !protectedData || protectedData->getAMsduPresent() || protectedData->getSequenceNumber() != openingSequence ||
+                    firstDatagramIdentification(step->getProtectedFrame()) != openingDatagram)
                     throw cRuntimeError("The next RTS must protect a single preview of the still-queued head");
             }
         }
@@ -87,15 +90,20 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
         const physicallayer::IIeee80211Mode *admittedMode = nullptr;
         if (single) {
             admittedMode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-            if (par("shortCts").intValue() == 2)
+            if (par("shortCts").intValue() == 2) {
                 check_and_cast<TightOpeningRateSelection *>(getSubmodule("rateSelection"))->lowerDataMode();
+                rateLowered = true;
+            }
         }
         bool accepted = BlockAckLifecycleHcf::transmitFrame(packet, ifs);
+        if (accepted && step && shortCts && openingSequence.isSpecified())
+            burstRts++;
         if (accepted && single) {
             auto cts = check_and_cast<IReceiveStep *>(context->getStepBeforeLast())->getReceivedFrame()->peekAtFront<Ieee80211CtsFrame>();
             auto sentMode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             if (sentMode != admittedMode || ifs + sentMode->getDuration(packet->getDataLength()) > cts->getDurationField())
                 throw cRuntimeError("Single MSDU must use the admitted mode and fit the received CTS");
+            admittedDataMode = admittedMode;
             if (burstRts != (par("shortCts").intValue() == 1 ? 2 : 1))
                 throw cRuntimeError("Unexpected number of RTS attempts for the queue head: %d", burstRts);
         }
@@ -112,6 +120,7 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
     const SequenceNumberCyclic& getOpeningSequence() const { return openingSequence; }
     int getOpeningDatagram() const { return openingDatagram; }
     bool hasLoweredRate() const { return rateLowered; }
+    const physicallayer::IIeee80211Mode *getAdmittedDataMode() const { return admittedDataMode; }
 };
 Define_Module(TightOpeningHcf);
 
@@ -147,9 +156,12 @@ Define_ProtocolTest(wifi_basic_opening_tight_txop)
         test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211DataHeader)")
             .assertEvent([](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                auto hcf = tightOpeningHcf();
                 return header->getAckPolicy() == BLOCK_ACK && !header->getAMsduPresent() &&
-                    header->getSequenceNumber() == tightOpeningHcf()->getOpeningSequence() &&
-                    firstDatagramIdentification(c.event.packet) == tightOpeningHcf()->getOpeningDatagram();
+                    header->getSequenceNumber() == hcf->getOpeningSequence() &&
+                    firstDatagramIdentification(c.event.packet) == hcf->getOpeningDatagram() &&
+                    hcf->getAdmittedDataMode() && c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode() == hcf->getAdmittedDataMode() &&
+                    (hcf->par("shortCts").intValue() != 2 || hcf->hasLoweredRate());
             }).describe("the AP receives the original queue head as a protected single MSDU").within(0.001));
     return test;
 }
