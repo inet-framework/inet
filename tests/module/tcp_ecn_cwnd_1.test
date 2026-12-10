@@ -2,10 +2,14 @@
 Tests the retransmission timer that an ECN-Echo restarts at a congestion
 window of one segment (RFC 3168 section 6.1.2: "The sending TCP MUST reset the
 retransmit timer on receiving the ECN-Echo packet when the congestion window
-is one"). The tester marks the first data segment CE, and the ACK with ECE
-acknowledges all data and closes the window, so the timer runs with nothing in
-flight. Its expiry is no loss: the sender retransmits nothing and the run
-goes on. Before, retransmitOneSegment() stopped the simulation with the
+is one. The sending TCP will then be able to send a new packet only when the
+retransmit timer expires."). The client writes two segments at t=1, and its
+initial window of one segment lets only the first go. The tester marks it CE.
+The ACK with ECE acknowledges all data, so the timer runs with nothing in
+flight, and the second segment waits in the buffer, although the receive
+window is open. The timer expires one RTO, 1 s, after the ACK. Its expiry is
+no loss: the sender retransmits nothing, sends the second segment, and the
+run goes on. Before, retransmitOneSegment() stopped the simulation with the
 assertion 'bytes != 0'.
 
 %inifile: omnetpp.ini
@@ -21,12 +25,11 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 2000"
-*.srv_app.autoRead=false
-*.srv_app.readScript="30 4000"
 *.tcptester.script="a3 ce"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
-*.srv_tcp.advertisedWindow = 1000
+# Not the subject: an ACK for each segment, which every source allows (RFC 9293 SHLD-19 asks for at least each second
+# full-sized segment, rfc9293.txt:2328-2331), so that the ACK of the single segment comes at once
+*.srv_tcp.delayedAckFrameCount = 1
 *.*_tcp.tcpEcnMode = "rfc3168"
 
 include ../../lib/defaults.ini
@@ -44,14 +47,21 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The initial window of the scenario is one segment (rfc5681.txt:241-242, an upper bound), so A003 goes alone, and
+%# cwnd is one segment when B002 brings ECE (rfc3168.txt:1044-1046). B002 acknowledges all data and opens the window,
+%# but the client sends nothing until its timer expires (rfc3168.txt:997-1000; Tcp.ned:568, eceAtOneSegment "rfc").
+%# The timer restarts at t=1.004 with the RTO of the RTT sample of A003, 4 ms: SRTT + 4 * RTTVAR = 12 ms
+%# (rfc6298.txt:133-139), rounded up to 1 s (rfc6298.txt:157-158). At t=2.004 it expires with nothing in flight: the
+%# client retransmits nothing and sends A004, the first new data after the reduction, with CWR (rfc3168.txt:1002-1006),
+%# ECT(0) (rfc3168.txt:961-964) and P on the last buffered segment (RFC 9293 MUST-61, rfc9293.txt:2488-2490). The ACK
+%# of A004 has no ECE, as the server saw CWR (rfc3168.txt:1071-1073). A sender that sends at once after B002, as Linux
+%# does (Tcp.ned:568, eceAtOneSegment "linux"), sends A004 at t=1.005.
 %contains: postrun-command(1).out
-[1.003 B002] A.1000 < B.2000: A E 501:501(0) ack 1001 win 0 
-%#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[8.000] tcpdump finished, A:5 B:4 segments
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-REXMIT timer expired with nothing in flight: no retransmission, sending new data
+[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 CE # marking CE
+[1.003 B002] A.1000 < B.2000: A E 501:501(0) ack 1001 win 16384
+[2.005 A004] A.1000 > B.2000: A P W 1001:2001(1000) ack 501 win 16384 ECT(0)
+[2.007 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 16384
+[8.000] tcpdump finished, A:4 B:3 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
