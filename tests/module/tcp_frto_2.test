@@ -1,9 +1,10 @@
 %description:
 Tests that F-RTO (RFC 5682, frtoEnabled=true) does not take data that
 the receiver SACKed before the timeout as new evidence. The tester deletes
-the first of three segments, and the receiver SACKs the other two. The
-timeout clears the SACK marks (RFC 2018 section 8). The ACK of the
-retransmission acknowledges 1501, and the data above 501 was sent once.
+the first of three segments, and the receiver SACKs the other two. Two
+duplicate ACKs start no fast retransmit (DupThresh 3, RFC 6675), so the
+timeout comes. It clears the SACK marks (RFC 2018 section 8). The ACK of
+the retransmission acknowledges 1501, and the data above 501 was sent once.
 But the receiver reported that data before the timeout, so the loss was
 real (Linux FLAG_ORIG_SACK_ACKED skips TCPCB_SACKED_ACKED), and the sender
 keeps the reduction.
@@ -50,6 +51,13 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.frtoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# The subject is F-RTO after a retransmission timeout, with data that the receiver SACKed before the timeout (RFC 5682
+# section 3). RACK (RFC 8985) would find the loss by time and repair it in a fast recovery, and TLP (RFC 8985 section
+# 7) acts before each timeout: it sends a probe or skips it, and then it re-arms the timer (rfc8985.txt:1037-1040).
+# So the test uses the DupAck counting of RFC 6675, where two duplicate ACKs start no recovery. RFC 8985 RECOMMENDS
+# RACK-TLP as an alternative to DupAck counting (rfc8985.txt:110-112), and no MUST asks for it.
+*.*_tcp.lossDetectionMode = "dupthresh"
+*.*_tcp.tlpEnabled = false
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini

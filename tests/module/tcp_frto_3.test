@@ -1,12 +1,13 @@
 %description:
 Tests that F-RTO (RFC 5682, frtoEnabled=true) decides at the first new
-ACK after the timeout. The tester deletes the first two of four segments
-and delays the other two by 3.0005 s. The timeout at t=4 retransmits
-1:501, and its ACK at t=4.003 acknowledges only the retransmission. The
-sender has no new data to send, so the episode ends there and the loss is
-real (RFC 5682 step 2.b, Linux tcp_process_loss()). The delayed segments
-then arrive, and the receiver SACKs them, but this does not undo the
-reduction.
+ACK after the timeout. The tester deletes the first three of four
+segments and delays the fourth by 3.2025 s. The timeout at t=4
+retransmits 1:501. The receiver holds no other data, so it delays its ACK
+by 200 ms (RFC 5681 section 4.2), and the ACK at t=4.203 acknowledges
+only the retransmission. The sender has no new data to send, so the
+episode ends there and the loss is real (RFC 5682 step 2.b, Linux
+tcp_process_loss()). The delayed segment then arrives, and the receiver
+SACKs it at t=4.205, but this does not undo the reduction.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -20,7 +21,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a3 delete; a4 delete; a5 delay 3.0005; a6 delay 3.0005"
+*.tcptester.script="a3 delete; a4 delete; a5 delete; a6 delay 3.2025"  # 1501:2001 arrives after the first new ACK
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -50,21 +51,29 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.frtoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# The subject is F-RTO, a response to a retransmission timeout (RFC 5682). TLP (RFC 8985 section 7) acts first: at
+# the probe timeout it sends a probe or skips it, and then it re-arms the timer (rfc8985.txt:1037-1040), so the
+# timeout of the test would move or not come. The test turns TLP off: RFC 8985 RECOMMENDS RACK-TLP
+# (rfc8985.txt:110-112), and no MUST asks for it.
+*.*_tcp.tlpEnabled = false
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the first new ACK acknowledges only the retransmission...
+%# the first new ACK acknowledges only the retransmission. The receiver holds no other data, so it delays the ACK by
+%# delayedAckTimeout, 200 ms (Tcp.ned:511; RFC 5681 section 4.2: at most 500 ms, rfc5681.txt:594-596)...
 %contains: stdout
-[4.003 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
-
-%contains: stdout
-[4.003 B003] A.1000 < B.2000: A 501:501(0) ack 501 win 5000   Option(s): NOP NOP SACK[1001,1501)
+[4.203 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
 
 %contains: stdout
 F-RTO: the first new ACK after the timeout acknowledges no data that was sent once, the loss is real
 
-%# ...so the SACK of the late segments does not undo the reduction
+%# ...then the late segment arrives, and the receiver SACKs it at once (RFC 5681 section 4.2, rfc5681.txt:637-640).
+%# The window keeps the right edge 5501 of B002 (RFC 9293 SHLD-14, rfc9293.txt:2150-2151)...
+%contains: stdout
+[4.205 B003] A.1000 < B.2000: A 501:501(0) ack 501 win 5000   Option(s): NOP NOP SACK[1501,2001)
+
+%# ...but the SACK of the late segment does not undo the reduction
 %not-contains: stdout
 F-RTO: spurious
 

@@ -4,7 +4,10 @@ drops the adjacent segments a12 and a13, and no SACK is in use. The fast
 retransmission of a12 fills the first part of the gap, and the segments
 that follow a13 stay out of order. RFC 5681 section 3.2 says that the
 receiver SHOULD send an immediate ACK for such a segment, so B does not
-delay the ACK of the retransmission.
+delay the ACK of the retransmission. That ACK is a partial ACK, so
+NewReno retransmits 10241:11265 at once (RFC 6582 section 3.2 step 3).
+This segment fills the rest of the gap, and B acknowledges it at once
+too.
 
 %inifile: omnetpp.ini
 [General]
@@ -26,15 +29,21 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
+%# A018 is the fast retransmission at the third duplicate ACK (rfc5681.txt:483-489); Limited Transmit sends nothing at
+%# the first two, because no new data waits (rfc5681.txt:474-477). B011 acknowledges A018 at once, because it "fills
+%# in all or part of a gap" (rfc5681.txt:431-433); a delayed ACK would come at 1.423 (delayedAckTimeout 200 ms,
+%# Tcp.ned:511). B011 does not cover recover, 15360, the highest sequence number sent at the third duplicate ACK
+%# (rfc6582.txt:244-248, 317), so it is a partial ACK, and NewReno retransmits the first unacknowledged segment at
+%# once: A019 (rfc6582.txt:287-290). A019 fills the rest of the gap, so B012 acknowledges all data at once.
 %contains: stdout
 [1.219 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
 [1.221 A018] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
 [1.223 B011] A.1000 < B.2000: A 501:501(0) ack 10241 win 15360
-[2.225 A019] A.1000 > B.2000: A 10241:11265(1024) ack 501 win 16384
-[2.227 B012] A.1000 < B.2000: A 501:501(0) ack 15361 win 16384
+[1.225 A019] A.1000 > B.2000: A 10241:11265(1024) ack 501 win 16384
+[1.227 B012] A.1000 < B.2000: A 501:501(0) ack 15361 win 16384
 
 %contains: stdout
-[2.228] tcpdump finished, A:19 B:12 segments
+[1.228] tcpdump finished, A:19 B:12 segments
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

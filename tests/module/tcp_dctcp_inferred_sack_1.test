@@ -1,14 +1,20 @@
 %description:
 DcTcp without SACK ends the inferred SACKs at an ACK of new data outside
 a fast recovery, as the other classic flavours do (Linux
-tcp_reset_reno_sack()). The tester delays segment a14 and drops a15, so
-the duplicate ACKs B013 and B014 mark two segments as SACKed, and B015
-acknowledges a14 at t=1.016 s. With the marks gone, cwnd 13312 allows two
-segments after B015, and at the fast retransmit three new segments go
-out in recovery, as the inflated window of RFC 5681 allows. Old marks
-lower the count of the bytes in flight by two segments: the sender sends
-four segments after B015, two beyond cwnd, and six in recovery. The trace
-is the same as with TcpReno.
+tcp_reset_reno_sack()). The marks act only in the count of the bytes in
+flight of Linux, so the test selects that count (bytesInFlightRule =
+"linux"). The
+tester delays segment a14 and drops a15, so the duplicate ACKs B013 and B014
+mark two segments as SACKed, and B015 acknowledges a14 at t=1.016 s. At B013
+and B014, Limited Transmit sends a26 and a27. With the marks gone, the 13
+segments in flight fill cwnd 13312, so no segment goes after B015. At the
+next duplicate ACKs, Limited Transmit sends two segments, the third one
+starts the fast retransmit, and one more new segment goes out in recovery,
+as the inflated window of RFC 5681 allows. Old marks would lower the count
+of the bytes in flight by two segments: the sender would send two segments
+after B015, beyond cwnd, and more in recovery. The trace is the same as with
+TcpReno, and as with the count of RFC 5681 (bytesInFlightRule = "rfc"),
+which does not use the marks.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -30,6 +36,11 @@ cmdenv-express-mode=false
 *.*_tcp.tcpAlgorithmClass = "DcTcp"
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.advertisedWindow = 65535
+# the subject: the inferred SACKs of the count of the bytes in flight of Linux (tcp_add_reno_sack(),
+# tcp_reset_reno_sack(), tcp_input.c:2452-2489, 3411-3412; tcp_packets_in_flight(), include/net/tcp.h:1502-1505);
+# the count of RFC 5681 (bytesInFlightRule = "rfc", rfc5681.txt:152-154) does not use them, so it can not show them.
+# In this run the two counts give the same trace, within the limits of RFC 5681 and RFC 3042.
+*.*_tcp.bytesInFlightRule = "linux"
 
 include ../../lib/defaults.ini
 
@@ -37,18 +48,26 @@ include ../../lib/defaults.ini
 [1.015 B014] A.1000 < B.2000: A 501:501(0) ack 11265 win 65535
 [1.016 B015] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511
 
+%# B013 and B014 are the first two duplicate ACKs, and Limited Transmit sends a26 and a27 at them, at t=1.016
+%# (RFC 5681 section 3.2 step 1, rfc5681.txt:473-478). B015 grows cwnd to 13 segments in slow start (RFC 5681
+%# equation (2), rfc5681.txt:300), and 25601 - 12289 = 13 segments are in flight, so nothing goes after B015
+%# (rfc5681.txt:152-154): no segment of A at t=1.018.
 %contains: stdout
-[1.018 A026] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
-[1.018 A027] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 65535
+[1.017 A026] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
+[1.017 A027] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 65535
 [1.019 B016] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511
 
+%# B016 to B025 reach A at t=1.020. Limited Transmit sends a28 and a29 at the first two. The third starts the fast
+%# retransmit, a30, with ssthresh 13312 / 2 = 6656 without the Limited Transmit data and cwnd 6656 + 3 * 1024
+%# (rfc5681.txt:379, 483-491). The seven others inflate cwnd to 16896 (rfc5681.txt:493-496); 27649 - 12289 = 15360
+%# bytes are in flight, so one new segment goes, a31 (rfc5681.txt:520-522).
 %contains: stdout
-[1.020 B025] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511
-[1.021 A028] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 65535
-[1.021 A029] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 65535
-[1.022 A030] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 65535
-[1.022 A031] A.1000 > B.2000: A 27649:28673(1024) ack 501 win 65535
-[1.023 B026] A.1000 < B.2000: A 501:501(0) ack 25601 win 65535
+[1.019 B025] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511
+[1.021 A028] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 65535
+[1.021 A029] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 65535
+[1.021 A030] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 65535
+[1.021 A031] A.1000 > B.2000: A 27649:28673(1024) ack 501 win 65535
+[1.023 B026] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511
 
 %contains: stdout
 [1.044] tcpdump finished, A:67 B:65 segments

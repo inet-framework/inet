@@ -14,7 +14,13 @@ window 2 * 9000 + 2 * 18000 * 1000/8000 = 22500, 51428 bytes (the slow-start
 rule of tcp_rcvbuf_grow() above 1 ms). The out-of-order segments then grow the
 buffer to the window 18000 + their span: 52571, 54857, 57142 and 59428 bytes
 for spans of 5000 to 8000. The clamp of the offer follows the buffer, so the
-SACKs offer more. STATUS reports the buffer (skRcvbuf): 8000 before, 59428
+SACKs offer more. The client sends 17000 bytes, so A019 is its last segment.
+When the retransmission fills the hole, the application reads these 8000
+bytes, less than the space, so Dynamic Right-Sizing does not grow the buffer
+again. With more data, Limited Transmit sends new segments at the duplicate
+ACKs (RFC 5681 section 3.2), and the application then reads more than the
+space at once, so Dynamic Right-Sizing grows the buffer past the out-of-order
+growth and hides it. STATUS reports the buffer (skRcvbuf): 8000 before, 59428
 after. Before the repair of out-of-order growth, the buffer grew only when its
 memory outgrew it (tcp_clamp_window()), to 18240 bytes.
 
@@ -29,7 +35,7 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 20000"
+*.cli_app.sendScript="1.0 17000" # A019 is the last segment, so no new data waits at the duplicate ACKs
 *.*_tcp.mss = 1000
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.sackSupport = true
@@ -72,6 +78,10 @@ while($sor = <FILE>)
 %contains: stdout
 STATUS: skRcvbuf=8000
 %#--------------------------------------------------------------------------------------------------------------
+%# The last out-of-order segment, A019, ends at 17001: the window is 2 * 9000 + (17001 - 9001) = 26000, and the buffer
+%# 26000 * 256 / 112 = 59428 (tcp_input.c:5496, 927-953; include/net/tcp.h:1740-1745). The retransmission then gives
+%# the application 17001 - 9001 = 8000 bytes, not more than the space of 9000, so Dynamic Right-Sizing does not grow
+%# the buffer again (tcp_input.c:979-988).
 %contains: stdout
 STATUS: skRcvbuf=59428
 %#--------------------------------------------------------------------------------------------------------------

@@ -1,11 +1,18 @@
 %description:
-With SACK, the count of the bytes in flight leaves out the SACKed bytes and
-the lost bytes, as Linux tcp_packets_in_flight() does. The tester delays
-segment a14 and drops a15. The ACK B015 of the delayed segment acknowledges
-new data at t=1.016 s, and two segments above the hole stay SACKed. Of the 11
-outstanding segments, 9 are in flight, so cwnd 13312 allows four new
-segments, A026 to A029. Before, the count was snd_nxt - snd_una with SACK,
-and only two segments left.
+With SACK and outside a fast recovery, the count of the bytes in flight is
+snd_nxt - snd_una, by the default rule "rfc" of bytesInFlightRule
+(Tcp.ned:536): RFC 5681 says that a TCP "MUST NOT send data with a sequence
+number higher than the sum of the highest acknowledged sequence number and
+the minimum of cwnd and rwnd" (rfc5681.txt:152-154). So SACKed bytes give no
+room to send. The tester delays segment a14 and drops a15. The duplicate ACKs
+B013 and B014 SACK the two segments above the hole, and Limited Transmit sends
+one new segment for each, A026 and A027 (RFC 5681 section 3.2 step 1,
+rfc5681.txt:473-481). The ACK B015 of the delayed segment acknowledges new
+data at t=1.016 s, and cwnd grows to 13312. 13 segments are outstanding, from
+12289 to 25601 = 12289 + 13312, so no new segment goes. The next segment is
+A028, the retransmission of the hole. The rule "linux", as Linux
+tcp_packets_in_flight(), leaves out the two SACKed segments and sends
+25601:26625 and 26625:27649 at B015.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -34,11 +41,17 @@ include ../../lib/defaults.ini
 %contains: stdout
 [1.016 B015] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511   Option(s): NOP NOP SACK[13313,15361)
 
+%# A026 and A027 go at B013 and B014, which reach the client at t=1.016: Limited Transmit lets the flight grow to
+%# cwnd + 2*SMSS (rfc5681.txt:473-479), and each of the two duplicate ACKs brings new SACK information
+%# (rfc5681.txt:479-481). A028 is the retransmission of 12289:13313 by RACK (RFC 8985): it went at t=1.012 with the
+%# SACKed 13313:15361, B015 gives RACK.rtt = 4.5 ms (rfc8985.txt:694-704), and with two SACKed segments, fewer than
+%# three, the reordering window is min_RTT/4 = 1 ms (rfc8985.txt:350-356). So RACK marks it lost at
+%# t = 1.012 + 0.0045 + 0.001 = 1.0175 (rfc8985.txt:881-884), and A028 reaches the tester at t=1.0185, which the dump
+%# prints as 1.018.
 %contains: stdout
-[1.018 A026] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
-[1.018 A027] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 65535
-[1.018 A028] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 65535
-[1.018 A029] A.1000 > B.2000: A 26625:27649(1024) ack 501 win 65535
+[1.017 A026] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
+[1.017 A027] A.1000 > B.2000: A 24577:25601(1024) ack 501 win 65535
+[1.018 A028] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 65535
 [1.019 B016] A.1000 < B.2000: A 501:501(0) ack 12289 win 64511   Option(s): NOP NOP SACK[13313,16385)
 
 %contains: stdout

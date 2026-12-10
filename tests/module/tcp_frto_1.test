@@ -1,7 +1,8 @@
 %description:
 Tests that F-RTO (RFC 5682, SACK-enhanced, frtoEnabled=true) finds a
-spurious timeout after a delay of the ACKs. The tester delays the four
-ACKs of the first flight by 3.5 s, so the timeout at t=4 retransmits
+spurious timeout after a delay of the ACKs. The receiver sends one ACK
+for each two segments (RFC 5681 section 4.2), and the tester delays the
+two ACKs of the first flight by 3.5 s, so the timeout at t=4 retransmits
 1:501. The receiver holds all data, so its ACK at t=4.003 acknowledges
 2001 and reports the retransmission by a D-SACK. The ACK covers data
 that the sender sent only once, so the original flight arrived (Linux
@@ -19,7 +20,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="b2 delay 3.5; b3 delay 3.5; b4 delay 3.5; b5 delay 3.5"
+*.tcptester.script="b2 delay 3.5; b3 delay 3.5"  # the two ACKs of the first flight
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -49,13 +50,21 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.frtoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# The subject is F-RTO, a response to a retransmission timeout (RFC 5682). TLP (RFC 8985 section 7) acts first: at
+# the probe timeout it sends a probe or skips it, and then it re-arms the timer (rfc8985.txt:1037-1040), so the
+# timeout of the test would move or not come. The test turns TLP off: RFC 8985 RECOMMENDS RACK-TLP
+# (rfc8985.txt:110-112), and no MUST asks for it.
+*.*_tcp.tlpEnabled = false
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the first ACK after the timeout covers data that was sent once...
+%# the first ACK after the timeout covers data that was sent once. It is B004: B002 and B003 are the ACKs of the first
+%# flight, one for each two full-sized segments (RFC 5681 section 4.2, rfc5681.txt:593-594). The duplicate 1:501 gets
+%# an ACK at once (Linux tcp_input.c:5665-5674), with its D-SACK as the first block (RFC 2883 section 4,
+%# rfc2883.txt:178-180)...
 %contains: stdout
-[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1,501)
+[4.003 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000   Option(s): NOP NOP SACK[1,501)
 
 %# ...so F-RTO undoes the reduction of the timeout
 %contains: stdout

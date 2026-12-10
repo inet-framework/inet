@@ -1,12 +1,13 @@
 %description:
 Tests an F-RTO undo (RFC 5682, frtoEnabled=true) at an ACK that does not
-cover the whole flight. The tester delays the ACKs of the first flight:
-the ACK of 1001 arrives at the time of the timeout, and the others 0.5 s
-later. The timeout at t=4 retransmits 1:501. The ACK of 1001 covers
-501:1001, which the sender sent once, so the sender restores cwnd 2000.
-The undo also ends the go-back-N after the timeout: the write of t=4.0003
-goes out as new data 2001:2501, and the sender does not retransmit
-1001:2001.
+cover the whole flight. The receiver sends one ACK for each two segments
+(RFC 5681 section 4.2), and the tester delays both ACKs of the first
+flight: the ACK of 1001 arrives at the time of the timeout, and the ACK
+of 2001 0.5 s later. The timeout at t=4 retransmits 1:501. The ACK of
+1001 covers 501:1001, which the sender sent once, so the sender restores
+cwnd 2000. The undo also ends the go-back-N after the timeout: the write
+of t=4.0003 goes out as new data 2001:2501, and the sender does not
+retransmit 1001:2001.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -20,7 +21,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="b2 delay 3.5; b3 delay 2.9965; b4 delay 3.5; b5 delay 3.5"
+*.tcptester.script="b2 delay 2.9965; b3 delay 3.5"  # b2: the ACK of 1001; b3: the ACK of 2001
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -50,6 +51,11 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.frtoEnabled = true
 *.*_tcp.initialWindow = "rfc3390"
+# The subject is F-RTO, a response to a retransmission timeout (RFC 5682). TLP (RFC 8985 section 7) acts first: at
+# the probe timeout it sends a probe or skips it, and then it re-arms the timer (rfc8985.txt:1037-1040), so the
+# timeout of the test would move or not come. The test turns TLP off: RFC 8985 RECOMMENDS RACK-TLP
+# (rfc8985.txt:110-112), and no MUST asks for it.
+*.*_tcp.tlpEnabled = false
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini

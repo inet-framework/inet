@@ -1,10 +1,10 @@
 %description:
 Tests that the gain g of DcTcp sets the weight of the last window of data
 in alpha (RFC 8257 section 3.3.6). The scenario is the one of
-tcp_dctcp_recovery_count_1, where the window has 1024 of 21504 bytes
-marked and alpha becomes 0.00297619 with the default gain of 1/16. With
+tcp_dctcp_recovery_count_1, where the window has 1024 of 21580 bytes
+marked and alpha becomes 0.00296571 with the default gain of 1/16. With
 g = 1, alpha is the fraction of marked bytes of the last window,
-1024 / 21504.
+1024 / 21580.
 
 %inifile: omnetpp.ini
 [General]
@@ -27,8 +27,13 @@ cmdenv-log-prefix="[%c]: "
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%# The window starts at the ACK of 18421, where the window before it ends and WindowEnd becomes SND.NXT, 25589
+%# (RFC 8257 section 3.3 steps 4, 7 and 8, rfc8257.txt:403-422). The ACK of 25589 does not end it, so it ends at the
+%# ACK of the retransmission, 40001: 40001 - 18421 = 21580 bytes (rfc8257.txt:384-388). Limited Transmit sends the
+%# last 76 bytes at the first duplicate ACK, before the fast retransmission (RFC 5681 section 3.2 step 1,
+%# rfc5681.txt:473-478), so this ACK covers them too. With g = 1, alpha = M = 1024 / 21580 (rfc8257.txt:410-414).
 %contains: stdout
-[]: DCTCP: end of a window of data: 1024 of 21504 bytes marked, alpha=0.047619
+[]: DCTCP: end of a window of data: 1024 of 21580 bytes marked, alpha=0.0474513
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

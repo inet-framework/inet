@@ -78,6 +78,12 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %# the first 8 lines is the precondition - if false, then check is invalid
+%# B009 to B012 are the ACKs of Case 1: no SACK option. A017 is the tail loss probe of RFC 8985 section 7, not a
+%# retransmission timeout: no ACK comes for the last four segments, and no unsent data is left, so the client
+%# retransmits the highest segment sent, 7001:7501 (rfc8985.txt:1006-1013). The probe timeout is 2*SRTT
+%# (rfc8985.txt:971-975), plus 2 ms with more than one segment in flight, as Linux adds TCP_TIMEOUT_MIN_US
+%# (tcp_output.c:3125-3131, include/net/tcp.h:165). SRTT is the round trip over the two 1 ms links, 4 ms, so the
+%# probe leaves 10 ms after B012 reaches the client at t=0.020.
 %contains: postrun-command(1).out
 [0.017 A009] A.1000 > B.2000: A 3501:4001(500) ack 501 win 5000
 [0.017 A010] A.1000 > B.2000: A 4001:4501(500) ack 501 win 5000
@@ -91,10 +97,13 @@ while($sor = <FILE>)
 [0.019 B010] A.1000 < B.2000: A 501:501(0) ack 4501 win 5000
 [0.019 B011] A.1000 < B.2000: A 501:501(0) ack 5001 win 5000
 [0.019 B012] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000
-[1.021 A017] A.1000 > B.2000: A 5501:6001(500) ack 501 win 5000
+[0.031 A017] A.1000 > B.2000: A P 7001:7501(500) ack 501 win 5000
 %#--------------------------------------------------------------------------------------------------------------
+%# The receiver SACKs the probe. RACK then marks 5501:7001 lost (rfc8985.txt:881-884), and the fast recovery of
+%# RFC 9937 retransmits the three segments; the ACK of t=0.041 acknowledges all data. So A sends 16 segments, the
+%# probe and three retransmissions, and B sends 16 segments.
 %contains: stdout
-[1.032] tcpdump finished, A:20 B:16 segments
+[0.042] tcpdump finished, A:20 B:16 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

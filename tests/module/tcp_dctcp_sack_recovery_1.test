@@ -1,12 +1,17 @@
 %description:
 DcTcp with SACK recovers as TcpReno does: in the fast recovery,
-Rfc6675Recovery takes each ACK of new data, and cwnd does not grow. The
-tester drops every second segment from a20 to a34, so the recovery gets
-seven partial ACKs. The recovery ends at B036 with cwnd at ssthresh, 9216.
-The next four ACKs grow cwnd in congestion avoidance to 9661, so nine
-segments go out at t=1.029 s. Before, DcTcp grew cwnd at each partial ACK
-after the first and at the ACK that ended the recovery, to 10393 after
-B040, and sent ten segments. The trace is the same as with TcpReno and
+Rfc6675Recovery takes each ACK of new data, and cwnd does not grow. The test
+uses the recovery of RFC 6675, in which cwnd stays at ssthresh, with its own
+loss detection and without PRR. The tester drops every second segment from
+a20 to a34. Limited Transmit sends a38 and a39 at the first two duplicate
+ACKs, and the third, B021, starts the recovery with ssthresh 9216. The
+recovery gets seven partial ACKs, B031 to B037. At each of them, cwnd stays
+9216: at B031 the sender fills it with the seven lost segments and two new
+ones, and each later partial ACK lets one new segment go. The recovery ends
+at B038 with cwnd at ssthresh, and the next two ACKs grow cwnd in congestion
+avoidance to 9441, so nine segments go out at t=1.029 s. Before, DcTcp grew
+cwnd at each partial ACK after the first and at the ACK that ended the
+recovery, and sent more. The trace is the same as with TcpReno and
 TcpNewReno.
 %inifile: omnetpp.ini
 [General]
@@ -30,17 +35,40 @@ cmdenv-express-mode=false
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.advertisedWindow = 65535
 *.*_tcp.sackSupport = true
+# the subject: the recovery of RFC 6675, in which cwnd stays at ssthresh (rfc6675.txt:422), with its loss detection
+# (DupAcks and IsLost(), rfc6675.txt:375-392) and without PRR (RFC 9937), which sets cwnd at each ACK; RFC 8985 and
+# RFC 9937 recommend RACK and PRR (rfc8985.txt:109-112, rfc9937.txt:391-392), but RFC 6675 stays a standard
+*.*_tcp.lossDetectionMode = "dupthresh"
+*.*_tcp.prrEnabled = false
 
 include ../../lib/defaults.ini
 
+%# B017 and B018 acknowledge new data, and slow start sends a34 to a37. B019 and B020 carry new SACK information, so
+%# they are duplicate ACKs (rfc6675.txt:162-168), and Limited Transmit sends a38 and a39 (rfc6675.txt:395-405). B021
+%# is the third: RecoveryPoint is 37888, and ssthresh = cwnd = 18432 / 2 = 9216, without the Limited Transmit data
+%# (rfc6675.txt:417-429). B026 to B031 reach A at t=1.024: with them, all seven holes are lost (IsLost(), three
+%# SACKed segments above each), and B031 acknowledges the retransmission of 17409. So the sender sends the seven
+%# holes, then two new segments, until the pipe is cwnd, nine segments (rfc6675.txt:299-317, 476-482).
 %contains: stdout
-[1.023 B029] A.1000 < B.2000: A 501:501(0) ack 19457 win 63487   Option(s): NOP NOP SACK[32769,35841)[30721,31745)[28673,29697)[26625,27649)
-[1.023 B030] A.1000 < B.2000: A 501:501(0) ack 21505 win 61439   Option(s): NOP NOP SACK[32769,35841)[30721,31745)[28673,29697)[26625,27649)
-[1.023 B031] A.1000 < B.2000: A 501:501(0) ack 23553 win 59391   Option(s): NOP NOP SACK[32769,35841)[30721,31745)[28673,29697)[26625,27649)
+[1.023 B031] A.1000 < B.2000: A 501:501(0) ack 19457 win 63487   Option(s): NOP NOP SACK[32769,37889)[30721,31745)[28673,29697)[26625,27649)
+[1.025 A041] A.1000 > B.2000: A 19457:20481(1024) ack 501 win 65535
+[1.025 A042] A.1000 > B.2000: A 21505:22529(1024) ack 501 win 65535
+[1.025 A043] A.1000 > B.2000: A 23553:24577(1024) ack 501 win 65535
+[1.025 A044] A.1000 > B.2000: A 25601:26625(1024) ack 501 win 65535
+[1.025 A045] A.1000 > B.2000: A 27649:28673(1024) ack 501 win 65535
+[1.025 A046] A.1000 > B.2000: A 29697:30721(1024) ack 501 win 65535
+[1.025 A047] A.1000 > B.2000: A 31745:32769(1024) ack 501 win 65535
+[1.025 A048] A.1000 > B.2000: A 37889:38913(1024) ack 501 win 65535
+[1.025 A049] A.1000 > B.2000: A 38913:39937(1024) ack 501 win 65535
+[1.027 B032] A.1000 < B.2000: A 501:501(0) ack 21505 win 61439   Option(s): NOP NOP SACK[32769,37889)[30721,31745)[28673,29697)[26625,27649)
 
+%# B032 to B037 each acknowledge one retransmission, so the pipe falls by one segment, and with cwnd at 9216 one new
+%# segment goes at each: a50 to a55. B038 acknowledges 37889, more than RecoveryPoint, and ends the recovery
+%# (rfc6675.txt:461-463) with cwnd 9216; 8192 bytes are in flight, so a56 goes. B039 and B040 grow cwnd by
+%# SMSS*SMSS/cwnd (rfc5681.txt:350) to 9329 and 9441, and with 8192 bytes in flight one segment goes at each: a57
+%# and a58. Nine segments in all, and none more before B041.
 %contains: stdout
-[1.027 B036] A.1000 < B.2000: A 501:501(0) ack 35841 win 65535
-[1.027 B037] A.1000 < B.2000: A 501:501(0) ack 36865 win 65535
+[1.027 B037] A.1000 < B.2000: A 501:501(0) ack 31745 win 60415   Option(s): NOP NOP SACK[32769,37889)
 [1.027 B038] A.1000 < B.2000: A 501:501(0) ack 37889 win 65535
 [1.027 B039] A.1000 < B.2000: A 501:501(0) ack 38913 win 65535
 [1.027 B040] A.1000 < B.2000: A 501:501(0) ack 39937 win 65535

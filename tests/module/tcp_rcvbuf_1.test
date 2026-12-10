@@ -40,6 +40,10 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# B006 SACKs A008 and reaches A at t=1.012. One SACKed segment is fewer than DupThresh, so the reordering window of
+%# RACK is min_RTT / 4 = 1 ms (rfc8985.txt:815-820), and its timer (rfc8985.txt:864-866) marks A007, sent at t=1.008
+%# with A008, lost at 1.008 + 4 ms + 1 ms (rfc8985.txt:876-889): the retransmission A011 goes at t=1.013, not at the
+%# retransmission timeout. B008 acknowledges it; the hole of A009 stays.
 %contains: postrun-command(1).out
 [1.009 A007] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 # deleting
 [1.009 A008] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384 
@@ -47,9 +51,9 @@ while($sor = <FILE>)
 [1.011 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 4000 
 [1.011 B006] A.1000 < B.2000: A 501:501(0) ack 4001 win 4000   Option(s): NOP NOP SACK[5001,6001)
 [1.013 A010] A.1000 > B.2000: A 7001:8001(1000) ack 501 win 16384 
+[1.014 A011] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384
 [1.015 B007] A.1000 < B.2000: A 501:501(0) ack 4001 win 4000   Option(s): NOP NOP SACK[7001,8001)[5001,6001)
-[2.013 A011] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
-[2.015 B008] A.1000 < B.2000: A 501:501(0) ack 6001 win 4000   Option(s): NOP NOP SACK[7001,8001)
+[1.016 B008] A.1000 < B.2000: A 501:501(0) ack 6001 win 4000   Option(s): NOP NOP SACK[7001,8001)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

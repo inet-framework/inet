@@ -44,15 +44,7 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.windowScalingSupport = true
 *.*_tcp.initialWindow = "rfc3390"
 *.*_tcp.initialRto = 1s
-*.*_tcp.limitedTransmitEnabled = true
-*.*_tcp.bytesInFlightRule = "rfc"
-*.*_tcp.lossDetectionMode = "rack"
-*.*_tcp.tlpEnabled = true
-*.*_tcp.prrEnabled = true
 *.*_tcp.tcpEcnMode = "passive"
-*.*_tcp.cwndLimitedCongestionAvoidance = true
-*.*_tcp.rackMinRttWindow = 300s
-*.*_tcp.pmtudEnabled = true
 
 include ../../lib/defaults.ini
 

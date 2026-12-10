@@ -1,12 +1,15 @@
 %description:
 Tests retainSackAfterRto, the SACK marks of Linux after a retransmission
 timeout. The client sends four segments with SACK, and the path drops the first
-and the third (A003, A005); dupthresh = 10 stops a fast retransmit, so the
-retransmission timeout repairs the loss. The path removes the SACK option from
-the ACK of the retransmission (B004). The client keeps the SACKed mark of
-3001:4001 across the timeout, as Linux does and RFC 6675 section 5.1 allows, so
-after 2001:3001 it sends new data (A009, 4001:5001), not the data that the
-server holds. tcp_sack_rto_2 shows the default.
+and the third (A003, A005). The two SACKs let Limited Transmit send the last
+two segments, 4001:6001 (A007, A008; RFC 5681 section 3.2 step 1), and the
+server SACKs them too. The DupThresh loss detection of RFC 6675 with
+dupthresh = 10 stops a fast retransmit, so the retransmission timeout repairs
+the loss. The path removes the SACK option from the ACK of the retransmission
+(B006). The client keeps the SACKed marks of 3001:6001 across the timeout, as
+Linux does and RFC 6675 section 5.1 allows, so after 2001:3001 (A010) it sends
+nothing more: the server holds the rest, and B007 acknowledges 6001.
+tcp_sack_rto_2 shows the default.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,9 +28,14 @@ sim-time-limit = 10s
 *.*_tcp.sackSupport = true
 *.*_tcp.delayedAcksEnabled = false
 *.cli_tcp.initialWindow = "rfc3390"
+# The subject is the timeout: DupThresh loss detection (RFC 6675) with dupthresh = 10 stops a fast retransmit.
+# RACK (RFC 8985, the default) would repair the loss after a reordering window, whatever the dupthresh. TLP is off,
+# because "TLP requires RACK" (RFC 8985 section 4, rfc8985.txt:499).
+*.cli_tcp.lossDetectionMode = "dupthresh"
+*.cli_tcp.tlpEnabled = false
 *.cli_tcp.dupthresh = 10
 *.cli_tcp.retainSackAfterRto = true
-*.tcptester.script="a3 delete; a5 delete; b4 strip 5"
+*.tcptester.script="a3 delete; a5 delete; b6 strip 5"
 
 include ../../lib/defaults.ini
 
@@ -44,15 +52,17 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The timer runs from the first send at t=1.000 (rfc6298.txt:244-247) with the initial RTO of 3 s of
+%# tcp-scenario.ini (rfc6298.txt:123-128), so the timeout resends 1:1001 at t=4.000 (A009). After it, cwnd is one
+%# segment (rfc5681.txt:403-405), and B006 makes it 2000 in slow start (rfc5681.txt:300), so the client may send up to
+%# 2001 + 2000 = 4001 (rfc5681.txt:152-154). B005 announced the right window edge 1 + 16384, and B006 keeps it:
+%# 16385 - 2001 = 14384, as a receiver "SHOULD NOT shrink the window" (rfc9293.txt:2150-2151).
+%# The client keeps the marks and skips the SACKed 3001:4001 (rfc2018.txt:318-320), so A010 is its only segment.
 %contains: postrun-command(1).out
-[4.001 A007] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
-[4.003 B004] A.1000 < B.2000: A 501:501(0) ack 2001 win 15384   Option(s): NOP NOP# removing options
-[4.005 A008] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 
-[4.005 A009] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
-[4.007 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 16384 
-[4.007 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 16384 
-[4.009 A010] A.1000 > B.2000: A P 5001:6001(1000) ack 501 win 16384 
-[4.011 B007] A.1000 < B.2000: A 501:501(0) ack 6001 win 16384 
+[4.001 A009] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384
+[4.003 B006] A.1000 < B.2000: A 501:501(0) ack 2001 win 14384   Option(s): NOP NOP# removing options
+[4.005 A010] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384
+[4.007 B007] A.1000 < B.2000: A 501:501(0) ack 6001 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -1,13 +1,15 @@
 %description:
 Tests the send path after a retransmission timeout with SACK, when the
 receiver holds all data above the next segment to send. The tester deletes
-the first two of four segments, and the receiver SACKs the other two. The
-timeout at t=4 retransmits 1:501. Its ACK at t=4.003 acknowledges 501 and
-SACKs 1001:2001. The sender sends 501:1001. Then it moves snd_nxt over the
-SACKed data to the end of the send queue, and no data is left to send.
-Before the repair, the sender made a segment of zero bytes there, and the
-simulation stopped with "Returning an empty chunk is not allowed". Now the
-sender sends nothing more, and the next write goes out at t=6.
+the first two of four segments, and the receiver SACKs the other two. RACK
+(RFC 8985) then resends 1:501 at t=1.005, and the tester deletes it too (a7),
+so the timeout repairs the loss. The timeout at t=4.005 retransmits 1:501.
+Its ACK at t=4.008 acknowledges 501 and SACKs 1001:2001. The sender sends
+501:1001. Then it moves snd_nxt over the SACKed data to the end of the send
+queue, and no data is left to send. Before the repair, the sender made a
+segment of zero bytes there, and the simulation stopped with "Returning an
+empty chunk is not allowed". Now the sender sends nothing more, and the next
+write goes out at t=6.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -21,7 +23,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="a3 delete; a4 delete"
+*.tcptester.script="a3 delete; a4 delete; a7 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -54,19 +56,28 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
+%# The SACKs reach the client at t=1.004, and RACK marks 1:1001 lost one reordering window later, at t=1.005: two
+%# segments are SACKed, fewer than three, so the window is min_RTT/4 = 1 ms (rfc8985.txt:350-356; Linux
+%# tcp_recovery.c:22-29). The timeout comes 3 s after the resend of t=1.005, the initial RTO of tcp-scenario.ini (no
+%# RTT sample yet, rfc6298.txt:123-128): no segment may go again less than one RTO after its last transmission
+%# (rfc6298.txt:237-239), and Linux restarts the timer when it resends the first segment (tcp_output.c:3787-3794).
+%contains: stdout
+[4.006 A008] A.1000 > B.2000: A 1:501(500) ack 501 win 5000
+
 %# after the timeout, the sender sends the one segment that is not SACKed...
 %contains: stdout
-[4.005 A008] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000
+[4.010 A009] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000
 
 %contains: stdout
-[4.007 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
+[4.012 B005] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
-%# ...and the connection continues with the next write
+%# ...and the connection continues with the next write. The server delays the ACK of this one segment by 200 ms:
+%# the delayed ACK of RFC 5681 section 4.2 (rfc5681.txt:591-592), and the default delayedAckTimeout (Tcp.ned:511).
 %contains: stdout
-[6.001 A009] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
+[6.001 A010] A.1000 > B.2000: A P 2001:2501(500) ack 501 win 5000
 
 %contains: stdout
-[6.003 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
+[6.203 B006] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
