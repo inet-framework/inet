@@ -110,9 +110,10 @@ while($sor = <FILE>)
 %# (rfc5681.txt:379). B005 acknowledges 1000 bytes, and slow start makes cwnd 1000 (rfc5681.txt:300): A007 resends
 %# the lost probe, and A008 sends new data up to 1501 + 1000 (rfc5681.txt:152-154). Then cwnd equals ssthresh, and
 %# the client uses congestion avoidance, as Linux does (tcp_in_slow_start(), include/net/tcp.h:1520-1523; RFC 5681
-%# allows either, rfc5681.txt:287-290), by equation (3) (rfc5681.txt:350): cwnd is 1250 after B006, 1450 after
-%# B007 and 1622 after B008. So B006 and B007 release one segment each (A009 ends at 3001 <= 2001 + 1250, A010 at
-%# 3501 <= 2501 + 1450), and B008 releases A011.
+%# allows either, rfc5681.txt:287-290). B006 and B007 release A009 and A010. The block ends with A010: the next
+%# send depends on how congestion avoidance grows cwnd, and RFC 5681 recommends counting the acknowledged bytes
+%# (rfc5681.txt:328-330), which sends A011 at B007, but allows equation (3) (rfc5681.txt:347-350), which sends it at
+%# B008.
 %contains: postrun-command(1).out
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [0.007 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 5000
@@ -129,14 +130,6 @@ srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.025 B007] A.1000 < B.2000: A 501:501(0) ack 2501 win 5000
 [1.027 A009] A.1000 > B.2000: A 2501:3001(500) ack 501 win 5000
 [1.027 A010] A.1000 > B.2000: A 3001:3501(500) ack 501 win 5000
-[1.029 B008] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
-[1.029 B009] A.1000 < B.2000: A 501:501(0) ack 3501 win 5000
-[1.031 A011] A.1000 > B.2000: A P 3501:4001(500) ack 501 win 5000
-[1.033 B010] A.1000 < B.2000: A 501:501(0) ack 4001 win 5000
-[1.034] tcpdump finished, A:11 B:10 segments
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-[1.034] tcpdump finished, A:11 B:10 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

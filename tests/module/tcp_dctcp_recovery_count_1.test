@@ -73,6 +73,10 @@ while($sor = <FILE>)
 [1.433 A041] A.1000 > B.2000: A E N 38901:39925(1024) ack 501 win 16384 ECT(0) 
 [1.433 A042] A.1000 > B.2000: A P E N 39925:40001(76) ack 501 win 16384 ECT(0)
 [1.433 A043] A.1000 > B.2000: A E N 25589:26613(1024) ack 501 win 16384
+%# A043 is the last line of the block, so the block matches it as a prefix; this block shows that the
+%# retransmission carries no ECT (rfc3168.txt:1102-1104)
+%not-contains: postrun-command(1).out
+[1.433 A043] A.1000 > B.2000: A E N 25589:26613(1024) ack 501 win 16384 ECT
 %#--------------------------------------------------------------------------------------------------------------
 %# The ACK of A043 is 40001, as B received A042 before it: 40001 - 25589 = 14412 bytes in the recovery
 %# (rfc8257.txt:384-388), and the window ends at this ACK, from the ACK of 18421: 21580 bytes (tcp_dctcp_gain_1).
