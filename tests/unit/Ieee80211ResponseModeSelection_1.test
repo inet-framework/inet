@@ -95,13 +95,14 @@ static void assertPeerUnchanged(const Ieee80211Mib::PeerHtState& before,
 
 %file: TestNetwork.ned
 import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mac.rateselection.RateSelection;
 import inet.linklayer.ieee80211.mib.Ieee80211Mib;
 
-simple TestRateSelection extends SimpleModule
+simple TestRateSelection extends RateSelection
 {
     parameters:
         @class(TestRateSelection);
-        string mibModule;
+        rateControlModule = "";
 }
 simple TestQosRateSelection extends SimpleModule
 {
@@ -117,6 +118,7 @@ network TestNetwork
         bMib: Ieee80211Mib;
         aDcf: TestRateSelection { parameters: mibModule = "^.aMib"; }
         bDcf: TestRateSelection { parameters: mibModule = "^.bMib"; }
+        fixedDcf: TestRateSelection { parameters: mibModule = "^.bMib"; useFixedResponseModes = true; }
         aQos: TestQosRateSelection { parameters: mibModule = "^.aMib"; }
         bQos: TestQosRateSelection { parameters: mibModule = "^.bMib"; }
 }
@@ -253,6 +255,25 @@ auto ordinaryRts = makeShared<Ieee80211RtsFrame>();
 ordinaryRts->setReceiverAddress(b);
 ASSERT(aDcf->computeMode(&rtsPacket, ordinaryRts) == legacy12);
 ASSERT(aQos->computeMode(&rtsPacket, ordinaryRts, nullptr) == legacy12);
+// A generic radio can deliver the MAC frame without an IEEE 802.11 mode tag.
+bDcf->configure(catalog, legacy12);
+Packet genericRadioFrame("genericRadioFrame");
+auto genericData = makeShared<Ieee80211DataHeader>();
+genericData->setTransmitterAddress(a);
+genericData->setReceiverAddress(b);
+auto genericRts = makeShared<Ieee80211RtsFrame>();
+genericRts->setTransmitterAddress(a);
+genericRts->setReceiverAddress(b);
+ASSERT(bDcf->computeResponseAckFrameMode(&genericRadioFrame, genericData, ResponseQueryRole::RESPOND) == legacy12);
+ASSERT(bDcf->computeResponseCtsFrameMode(&genericRadioFrame, genericRts, ResponseQueryRole::RESPOND) == legacy12);
+genericRadioFrame.addTag<Ieee80211ModeInd>()->setMode(legacy6);
+ASSERT(bDcf->computeResponseAckFrameMode(&genericRadioFrame, genericData, ResponseQueryRole::RESPOND) == legacy6);
+ASSERT(bDcf->computeResponseCtsFrameMode(&genericRadioFrame, genericRts, ResponseQueryRole::RESPOND) == legacy6);
+auto fixedDcf = check_and_cast<TestRateSelection *>(getModuleByPath("fixedDcf"));
+fixedDcf->configure(catalog, legacy12);
+ASSERT(fixedDcf->computeResponseAckFrameMode(&genericRadioFrame, genericData, ResponseQueryRole::PREDICT) == legacy12);
+ASSERT(fixedDcf->computeResponseCtsFrameMode(&genericRadioFrame, genericRts, ResponseQueryRole::PREDICT) == legacy12);
+configure(nullptr);
 checkExchange(false, mcs1Long, legacy12, mcs1Long);
 checkExchange(true, mcs1Long, legacy12, mcs1Long);
 if (catalogName[0] == 'a') {

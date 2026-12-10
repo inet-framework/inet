@@ -66,6 +66,9 @@ class INET_API RateSelection : public IRateSelection, public SimpleModule, publi
     virtual void ensurePerReceiverModesResolved();
 
     virtual const physicallayer::IIeee80211Mode *getMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header);
+    const physicallayer::IIeee80211Mode *computeAckCtsResponseMode(Packet *packet,
+            const Ptr<const Ieee80211TwoAddressHeader>& header, const physicallayer::IIeee80211Mode *configuredMode,
+            bool cts, ResponseQueryRole role);
     virtual const physicallayer::IIeee80211Mode *computeControlFrameMode(const Ptr<const Ieee80211MacHeader>& header);
     virtual const physicallayer::IIeee80211Mode *computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader);
     virtual const physicallayer::IIeee80211Mode *getPeerCompatibleMode(const MacAddress& peerAddress,
