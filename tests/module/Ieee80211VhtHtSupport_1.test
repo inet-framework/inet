@@ -246,16 +246,22 @@ class VhtHtTest : public cSimpleModule, public cListener {
                     observation.role == ResponseQueryRole::PREDICT && observation.time <= input.start)
                 prediction = &observation;
         ASSERT(prediction != nullptr);
+        const auto earliestResponse = input.start + input.airtime + SimTime(16, SIMTIME_US);
+        const auto latestResponse = earliestResponse + SimTime(1, SIMTIME_US);
         const PhyObservation *actual = nullptr;
         for (const auto& response : peerFrames)
-            if (response.type == type && response.start > input.start) { actual = &response; break; }
+            if (response.type == type && response.start >= earliestResponse && response.start <= latestResponse) {
+                ASSERT(actual == nullptr);
+                actual = &response;
+            }
         ASSERT(actual != nullptr);
         ASSERT(prediction->mode == actual->mode);
         auto peerSelection = &check_and_cast<VhtHtHcf *>(getModuleByPath("^.ap.wlan[0].mac.hcf"))->selection;
         bool responderSelected = false;
         for (const auto& observation : peerSelection->responses)
             if (observation.tree == input.tree && observation.type == type &&
-                    observation.role == ResponseQueryRole::RESPOND && observation.mode == actual->mode)
+                    observation.role == ResponseQueryRole::RESPOND && observation.mode == actual->mode &&
+                    observation.time >= input.start + input.airtime && observation.time <= actual->start)
                 responderSelected = true;
         ASSERT(responderSelected);
         ASSERT(prediction->mode->getDuration(type == ST_ACK ? LENGTH_ACK : LENGTH_CTS) == actual->airtime);
@@ -267,6 +273,12 @@ class VhtHtTest : public cSimpleModule, public cListener {
         // Ordinary ACK and CTS responses in these scenarios use non-HT PPDUs.
         ASSERT(actual->mode->getHtMcsIndex() < 0);
         ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(actual->mode) == nullptr);
+        // A 14-byte ACK or CTS has 134 bits including SERVICE and tail.
+        // Non-HT OFDM uses a 20 us preamble/header and 4 us data symbols.
+        const int bitsPerSymbol = static_cast<int>(actual->mode->getDataMode()->getNetBitrate().get()) / 250000;
+        ASSERT(bitsPerSymbol > 0);
+        const int dataSymbols = (134 + bitsPerSymbol - 1) / bitsPerSymbol;
+        ASSERT(actual->airtime == SimTime(20 + 4 * dataSymbols, SIMTIME_US));
         std::cout << "Response " << type << " predicted and actual rate="
                   << actual->mode->getDataMode()->getNetBitrate() << " duration=" << actual->airtime << "\n";
     }

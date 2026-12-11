@@ -25,7 +25,14 @@ Define_ProtocolTest(wifi_late_cts)
                   .describe("the CTS of the AP at sta1").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
                   .capture("dataSequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
+                  .capture("datagramName", [](const PacketEvent& e) { return cValue(e.packet->getName()); })
                   .describe("sta1 sends the DATA frame").within(0.001))
+        .once(on("sta2.udp").signal("packetSentToUpper")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.packet->isName(c.get("datagramName").stringValue()) &&
+                          c.event.packet->getDataLength() == B(1000);
+                  })
+                  .describe("sta2 UDP delivers the datagram from that DATA frame").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 28 && ieee80211mac.receiverAddress.getInt() == {sta1}")
                   .describe("the copy of the CTS at sta1, which no exchange of sta1 waits for").within(0.003))

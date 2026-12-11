@@ -200,6 +200,20 @@ class FragmentRetirementHcf : public Hcf {
             scheduleAfter(SimTime(20, SIMTIME_US), new cMessage("block-ack"));
     }
 
+    void originatorProcessReceivedFrame(Packet *response, Packet *transmitted) override {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(transmitted->peekAtFront<Ieee80211MacHeader>());
+        bool first = data && !transmitted->isName("earlier-data") && data->getReceiverAddress() == peer &&
+            data->getSequenceNumber() == SequenceNumberCyclic(start) && data->getFragmentNumber() == 0;
+        if (first) {
+            ASSERT(firstCompleted && !firstAcknowledged);
+            ASSERT(dynamicPtrCast<const Ieee80211AckFrame>(response->peekAtFront<Ieee80211MacHeader>()));
+            ASSERT(data->getAckPolicy() == NORMAL_ACK);
+        }
+        Hcf::originatorProcessReceivedFrame(response, transmitted);
+        if (first)
+            firstAcknowledged = true;
+    }
+
     void handleMessage(cMessage *message) override {
         if (message->isName("queue-data")) {
             delete message;
@@ -238,7 +252,7 @@ class FragmentRetirementHcf : public Hcf {
             packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
             processLowerFrame(packet, header);
             if (first)
-                firstAcknowledged = true;
+                ASSERT(firstAcknowledged);
             if (earlier) {
                 auto queue = edca->getEdcaf(AC_VI)->getPendingQueue();
                 queue->removePacket(deferredSuccessor);

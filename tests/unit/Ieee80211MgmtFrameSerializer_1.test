@@ -209,6 +209,9 @@ static void checkMalformedSupportedRates(const std::vector<uint8_t>& prefix)
     ASSERT(std::string(frame->getSSID()) == "P");
     ASSERT(frame->getSupportedRates().numRates == 1);
     ASSERT(frame->getSupportedRates().rate[0] == 6);
+    auto edited = makeShared<Ieee80211ProbeRequestFrame>(*frame);
+    edited->setSSID("Q");
+    assertSerializedBody(edited, appendTrailingInformationElement({0x00, 0x01, 'Q', 0x01, 0x01, 0x0C}));
 }
 
 {

@@ -4,18 +4,45 @@
 %file: N_Amsdu.cc
 
 #include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 
 namespace inet {
 namespace protocoltest {
 
-// A-MSDU aggregation sets the A-MSDU Present bit in the QoS Control field.
-// Packet filter uses ieee80211mac.aMsduPresent (field on Ieee80211DataHeader).
+using namespace ieee80211;
+
 Define_ProtocolTest(wifi_11n_amsdu)
 {
     return ProtocolTest("wifi_11n_amsdu")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40 && ieee80211mac.aMsduPresent == true")
-                  .describe("a QoS data frame with A-MSDU Present bit set").within(2.0));
+                  .capture("aggregateTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 sends a QoS DATA frame marked as an A-MSDU").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("aggregateTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      const auto *packet = c.event.packet;
+                      auto header = packet->peekAtFront<Ieee80211DataHeader>();
+                      if (packet->hasBitError() || !header->getAMsduPresent())
+                          return false;
+                      auto offset = header->getChunkLength();
+                      auto end = packet->getDataLength() - B(4);
+                      int members = 0;
+                      while (offset < end) {
+                          auto subframe = dynamicPtrCast<const Ieee80211MsduSubframeHeader>(packet->peekDataAt<Chunk>(offset));
+                          if (!subframe || subframe->getLength() == 0)
+                              return false;
+                          auto size = subframe->getChunkLength() + B(subframe->getLength());
+                          offset += size;
+                          members++;
+                          if (offset < end) {
+                              offset += B((4 - size.get<B>() % 4) % 4);
+                              if (offset >= end)
+                                  return false;
+                          }
+                      }
+                      return members >= 2 && offset == end;
+                  }).describe("the AP receives the same aggregate with at least two complete subframes").within(0.01));
 }
 
 } // namespace protocoltest

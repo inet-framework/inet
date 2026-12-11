@@ -356,6 +356,8 @@ for (size_t i = 0; i < nLegacyModes.size(); i++) {
     ASSERT(nModeSet->getMode(Mbps(nLegacyRates[i])) == nLegacyModes[i]);
 }
 const auto *nPrimaryMode = nModeSet->getMode(Mbps(6.5));
+ASSERT(nPrimaryMode->getHtMcsIndex() == 0 && !nPrimaryMode->isHtShortGuardInterval());
+ASSERT(nPrimaryMode->getDataMode()->getBandwidth() == MHz(20));
 ASSERT(nModeSet->getReferenceMode() == nPrimaryMode);
 ASSERT(nModeSet->getSifsTime() == nPrimaryMode->getSifsTime());
 ASSERT(nModeSet->getSlotTime() == nPrimaryMode->getSlotTime());
@@ -402,6 +404,8 @@ for (size_t i = 0; i < acLegacyModes.size(); i++) {
     ASSERT(acModeSet->getMode(Mbps(acLegacyRates[i])) == acLegacyModes[i]);
 }
 const auto *acPrimaryMode = acModeSet->getMode(Mbps(6.5));
+ASSERT(acPrimaryMode->getVhtMcsIndex() == 0 && !acPrimaryMode->isVhtShortGuardInterval());
+ASSERT(acPrimaryMode->getDataMode()->getBandwidth() == MHz(20));
 ASSERT(acModeSet->getReferenceMode() == acPrimaryMode);
 ASSERT(acModeSet->getSifsTime() == acPrimaryMode->getSifsTime());
 ASSERT(acModeSet->getSlotTime() == acPrimaryMode->getSlotTime());

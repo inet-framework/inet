@@ -165,4 +165,8 @@ record-vector-results = false
 
 
 %contains: stdout
+Lifetime arbitration verified for scenario 0.
+%contains: stdout
+Lifetime arbitration verified for scenario 1.
+%contains: stdout
 Lifetime arbitration verified for scenario 2.

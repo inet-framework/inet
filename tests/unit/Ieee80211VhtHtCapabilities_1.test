@@ -57,6 +57,14 @@ for (int streamLimit : {1, 2, 3, 4, 8}) {
     ASSERT(mib->getHtOperation().operatingChannelWidth == MHz(20));
     ASSERT(mib->getHtOperation().secondaryChannelOffset == 0);
 }
+// A legacy mode-set change must retire the previously published HT support.
+mib->updateLocalHtCapabilities(Ieee80211ModeSet::getModeSet("a"), {MHz(20)}, 4);
+ASSERT(!mib->isHtOperationSupported());
+ASSERT(std::none_of(mib->localHtCapabilities.rxMcsSupported.begin(),
+        mib->localHtCapabilities.rxMcsSupported.end(), [](bool supported) { return supported; }));
+mib->updateLocalHtCapabilities(catalog, {MHz(20)}, 1);
+ASSERT(mib->isHtOperationSupported());
+ASSERT(mib->localHtCapabilities.rxMcsSupported[7] && !mib->localHtCapabilities.rxMcsSupported[8]);
 EV << "VHT catalog HT capability assembly checks passed.\n";
 
 %contains: stdout

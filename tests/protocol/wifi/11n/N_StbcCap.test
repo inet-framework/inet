@@ -10,6 +10,7 @@ not used" comment; no STBC encoding is ever performed]
 #include "ProtocolTest.h"
 #include "WifiTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -22,12 +23,21 @@ Define_ProtocolTest(wifi_11n_stbc_cap)
     return ProtocolTest("wifi_11n_stbc_cap")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40")
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 sends the selected QoS DATA").within(2.5))
+        .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
+                  .filterPacket("ieee80211mac.type == 40")
                   .filterEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211HtMode *>(txMode(c.event));
-                      return m != nullptr &&
+                      return c.event.treeId == c.get("dataTree").intValue() && !c.event.packet->hasBitError();
+                  }).assertEvent([](const MatchContext& c) {
+                      auto indication = c.event.packet->findTag<Ieee80211ModeInd>();
+                      auto m = indication ? dynamic_cast<const Ieee80211HtMode *>(indication->getMode()) : nullptr;
+                      if (!m)
+                          throw cRuntimeError("Expected the AP to receive the selected DATA in HT mode");
+                      return
                              m->getPreambleMode()->getSignalMode()->getSTBC() > 0;
                   })
-                  .describe("QoS data frame transmitted with STBC enabled").within(2.5));
+                  .describe("QoS data frame transmitted with STBC enabled").within(0.01));
 }
 
 } // namespace protocoltest
@@ -41,5 +51,6 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_stbc_cap "assertion failed for step 1"
 %contains: stdout
 PROTOCOLTEST wifi_11n_stbc_cap: PASS

@@ -86,6 +86,7 @@ class LocalInputRx : public Rx {
     simtime_t firstEnd;
     simtime_t lastStart;
     int overlappingStarts = 0;
+    int rejectedStaleDuplicates = 0;
     simtime_t latestEnd = -1;
     std::vector<bool> relations;
     std::vector<bool> eligible;
@@ -99,10 +100,15 @@ class LocalInputRx : public Rx {
         Rx::receiveSignal(source, signal, object, details);
     }
     bool lowerFrameReceived(Packet *packet) override {
+        bool corruptStale = packet->isName("stale") && packet->hasBitError();
         auto time = packet->findTag<SignalTimeInd>();
         auto start = time ? time->getStartTime() : SimTime(-1);
         auto end = time ? time->getEndTime() : SimTime(-1);
         bool ok = Rx::lowerFrameReceived(packet);
+        if (corruptStale) {
+            ASSERT(!ok);
+            rejectedStaleDuplicates++;
+        }
         if (ok) {
             accepted++;
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
@@ -344,6 +350,7 @@ class LocalInputDriver : public cSimpleModule, public cListener, public ITx::ICa
         else {
             if (scenario == 49) {
                 ASSERT(rx->relations == (std::vector<bool>{false, true, true}));
+                ASSERT(rx->rejectedStaleDuplicates == 1);
             }
             else if (scenario == 29 || scenario == 30) {
                 ASSERT(ackCompletions == 1);

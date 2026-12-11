@@ -46,5 +46,6 @@ Define_ProtocolTest(wifi_11b_pbcc)
 include ../../ini/_b.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11b_pbcc "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_11b_pbcc: PASS

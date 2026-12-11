@@ -76,9 +76,10 @@ class StateCommitSta : public Ieee80211MgmtSta
 {
   public:
     Ptr<const Ieee80211AssociationRequestFrame> request;
-    bool hasBeaconTimer() const {
-        return assocAP.beaconTimeoutMsg != nullptr && assocAP.beaconTimeoutMsg->isScheduled() &&
-                assocAP.beaconTimeoutMsg->getArrivalTime() > simTime();
+    void checkBeaconTimer() const {
+        ASSERT(assocAP.beaconTimeoutMsg != nullptr && assocAP.beaconTimeoutMsg->isScheduled());
+        ASSERT(assocAP.beaconInterval > SIMTIME_ZERO);
+        ASSERT(assocAP.beaconTimeoutMsg->getArrivalTime() == simTime() + 3.5 * assocAP.beaconInterval);
     }
     void refresh(const MacAddress& peer, const Ptr<Ieee80211BeaconFrame>& body)
     {
@@ -203,7 +204,7 @@ class StateCommitTest : public cSimpleModule, public cListener
             apNotifications++;
         }
         else {
-            ASSERT(sta->hasBeaconTimer());
+            sta->checkBeaconTimer();
             ASSERT(mib->getBssRateSet() == *rates);
             staNotifications++;
         }
@@ -297,6 +298,11 @@ class StateCommitTest : public cSimpleModule, public cListener
                     ASSERT(staMib->getBssRateSet().supported.legacyRates == std::set<bps>({Mbps(6)}));
                     ASSERT(staMib->getBssRateSet().basic.legacyRates == std::set<bps>({Mbps(6)}));
                     ASSERT(staMib->getBssRateSet().operational.legacyRates == std::set<bps>({Mbps(6)}));
+                    const auto *peerHt = staMib->findPeerHtState(apMib->address);
+                    ASSERT(peerHt && peerHt->advertisedCapabilities.shortGi20 == expectedShortGi);
+                    const auto *peerRates = staMib->findPeerRateSet(apMib->address);
+                    ASSERT(peerRates && *peerRates == staMib->getBssRateSet());
+                    sta->checkBeaconTimer();
                     ASSERT(staNotifications == before + 1);
                 }
             }

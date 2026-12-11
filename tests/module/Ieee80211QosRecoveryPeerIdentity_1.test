@@ -56,12 +56,17 @@ class QosRecoveryPeerIdentityTest : public cSimpleModule
         ASSERT(recovery->isRetryLimitReached(&first, firstHeader));
         ASSERT(!recovery->isRetryLimitReached(&second, secondHeader));
         recovery->retryLimitReached(&first, firstHeader);
+        ASSERT(recovery->getRetryCountOrZero(&first, firstHeader) == 0);
         ASSERT(recovery->getRetryCount(&second, secondHeader) == 1);
         recovery->ackFrameReceived(&second, secondHeader);
         if (recovery->getRetryCountOrZero(&second, secondHeader) != 0)
             throw cRuntimeError("Acknowledgment must retire the second receiver's retry count");
         // Resolved sequence/fragment identities can be used again after sequence wrap.
-        recovery->rtsFrameTransmissionFailed(firstHeader);
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            recovery->rtsFrameTransmissionFailed(firstHeader);
+            ASSERT(recovery->isRtsFrameRetryLimitReached(&first, firstHeader) == (attempt == 3));
+        }
+        ASSERT(recovery->getRetryCountOrZero(&second, secondHeader) == 0);
         recovery->dropFrame(firstHeader);
         if (recovery->getRetryCountOrZero(&first, firstHeader) != 0)
             throw cRuntimeError("A reused DATA identity must start with zero retries");

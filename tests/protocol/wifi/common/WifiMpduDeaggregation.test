@@ -107,9 +107,4 @@ seed-set = 0
 *.driver.rawBytes = ${rawBytes=false,true}
 **.vector-recording = false
 
-%contains: stdout
-PROTOCOLTEST wifi_mpdu_deaggregation: PASS
-%contains: stdout
-Run statistics: total 4, successful 4
-%not-contains: stdout
-PROTOCOLTEST wifi_mpdu_deaggregation: FAIL
+%postrun-command: python3 ../../check_run_verdicts.py wifi_mpdu_deaggregation wifi_mpdu_deaggregation wifi_mpdu_deaggregation wifi_mpdu_deaggregation

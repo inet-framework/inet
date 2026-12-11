@@ -33,6 +33,7 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
     };
 
     std::vector<SentFrame> sentFrames;
+    size_t completedResponses = 0;
 
   protected:
     virtual void start() override
@@ -142,12 +143,17 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
     void finishResponse(const MacAddress& address, Ieee80211FrameType subtype)
     {
         Enter_Method("finishResponse");
+        ASSERT(sentFrames.size() == completedResponses + 1);
+        const auto& submitted = sentFrames.back();
+        ASSERT(submitted.subtype == subtype && submitted.destAddr == address);
+        ASSERT(submitted.transactionId != 0 && submitted.transactionId == getPendingTransactionId(address));
+        completedResponses++;
         auto response = new Packet(subtype == ST_ASSOCIATIONRESPONSE ? "AssociationResponse" : "ReassociationResponse");
         auto header = makeShared<Ieee80211MgmtHeader>();
-        header->setType(subtype);
-        header->setReceiverAddress(address);
+        header->setType(static_cast<Ieee80211FrameType>(submitted.subtype));
+        header->setReceiverAddress(submitted.destAddr);
         response->insertAtBack(header);
-        response->addTag<Ieee80211MgmtTransactionTag>()->setTransactionId(getPendingTransactionId(address));
+        response->addTag<Ieee80211MgmtTransactionTag>()->setTransactionId(submitted.transactionId);
         frameTransmissionFinished(response, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
         delete response;
     }

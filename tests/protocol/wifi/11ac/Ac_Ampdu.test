@@ -18,6 +18,10 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_11ac_ampdu)
 {
     return ProtocolTest("wifi_11ac_ampdu")
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives QoS DATA for the selected flow").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("Ieee80211MpduSubframeHeader.length >= 0")
                   .describe("a frame containing an A-MPDU subframe header").within(2.0));
@@ -41,5 +45,6 @@ include ../../ini/_ac.ini
 **.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 100
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_ampdu "simulation ended with step 1 pending"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_ampdu: PASS

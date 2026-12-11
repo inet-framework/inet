@@ -44,6 +44,12 @@ class ActionDispatchHcf : public Hcf {
         ASSERT(teardown && teardownTime == SimTime(5, SIMTIME_MS));
         ASSERT(teardown->getReceiverAddress() == peer && teardown->getTid() == 5 && !teardown->getInitiator());
     }
+    void checkAgreementBeforeExpiry() {
+        Enter_Method("checkAgreementBeforeExpiry");
+        ASSERT(recipientBlockAckAgreementHandler->getAgreement(5, peer) != nullptr);
+        ASSERT(inactivityTimer->isScheduled() && inactivityTimer->getArrivalTime() == SimTime(5, SIMTIME_MS));
+        ASSERT(teardown == nullptr);
+    }
     void receiveRequest(bool retry) {
         Enter_Method("receiveRequest");
         auto header = makeShared<Ieee80211AddbaRequest>();
@@ -138,6 +144,11 @@ class ActionDispatchTest : public cSimpleModule {
         if (par("scenario").intValue() == 1) {
             if (simTime() == SimTime(1, SIMTIME_MS)) {
                 hcf->startAgreementDeadlineCheck();
+                scheduleAt(SimTime(4999, SIMTIME_US), message);
+                return;
+            }
+            if (simTime() == SimTime(4999, SIMTIME_US)) {
+                hcf->checkAgreementBeforeExpiry();
                 scheduleAt(SimTime(5001, SIMTIME_US), message);
                 return;
             }

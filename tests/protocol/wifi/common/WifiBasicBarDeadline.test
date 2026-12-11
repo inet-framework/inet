@@ -19,14 +19,31 @@ Define_ProtocolTest(wifi_basic_bar_deadline)
                 auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
                 return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + SimTime(20, SIMTIME_MS)).dbl());
             })
+            .capture("originator", [](const PacketEvent& event) {
+                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+            })
+            .capture("recipient", [](const PacketEvent& event) {
+                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+            })
+            .capture("tid", [](const PacketEvent& event) {
+                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
+            })
+            .capture("sequence", [](const PacketEvent& event) {
+                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+            })
             .describe("one DATA MPDU begins the outstanding Basic batch").within(1.02))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([](const MatchContext& context) {
                 auto afterDeadline = context.event.time - SimTime(context.get("deadline").doubleValue());
-                return afterDeadline >= SimTime(-2, SIMTIME_NS) && afterDeadline < SimTime(5, SIMTIME_MS);
+                auto bar = context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return afterDeadline >= SimTime(-2, SIMTIME_NS) && afterDeadline < SimTime(5, SIMTIME_MS) &&
+                    bar->getTransmitterAddress().getInt() == context.get("originator").intValue() &&
+                    bar->getReceiverAddress().getInt() == context.get("recipient").intValue() &&
+                    bar->getTidInfo() == context.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == context.get("sequence").intValue();
             })
-            .describe("the deadline starts contention for BAR").within(0.035))
+            .describe("BAR for the selected batch is submitted at the deadline").within(0.035))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)").describe("the recipient replies with Block Ack").within(0.002));
 }

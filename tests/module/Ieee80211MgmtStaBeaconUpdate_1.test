@@ -325,6 +325,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         ASSERT(mgmt->getAssocApForTest().htCapabilities.shortGi20);
         ASSERT(mgmt->getAssocApForTest().htCapabilities.shortGi40);
         ASSERT(mgmt->hasBeaconTimeoutForTest());
+        ASSERT(mgmt->getBeaconTimeoutArrivalForTest() == simTime() + 3.5 * mgmt->getAssocApForTest().beaconInterval);
 
         // Verify rate selection selects 40 MHz Short GI MCS 7 (150 Mbps)
         checkUnicastMode(MHz(40), true, 7);
@@ -407,13 +408,18 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         // 9. Subsequent malformed Beacon (invalid secondaryChannelOffset = 2) is rejected
         wait(SimTime(1, SIMTIME_US));
         simtime_t deadlineBeforeMalformed = mgmt->getBeaconTimeoutArrivalForTest();
-        mgmt->deliverBeaconFrame(apAddress, true, 40, 1, true, true,
-                {}, {0, 1, 2, 3, 4, 5, 6, 7}, newBeaconInterval, true);
+        auto generationBeforeMalformed = mgmt->getPeerHtState(apAddress)->generation;
+        mgmt->deliverBeaconFrame(apAddress, true, 40, 1, false, false,
+                {}, {0, 1, 2, 3, 4, 5, 6, 7}, 2 * newBeaconInterval, true);
         // Beacon deadline must NOT be extended for rejected beacon
         ASSERT(mgmt->getBeaconTimeoutArrivalForTest() == deadlineBeforeMalformed);
         // Authoritative state must NOT be corrupted
         ASSERT(mgmt->getAssocApForTest().htOperation.operatingChannelWidth == MHz(40));
         ASSERT(mgmt->hasPeerHtState(apAddress));
+        ASSERT(mgmt->getPeerHtState(apAddress)->generation == generationBeforeMalformed);
+        ASSERT(mgmt->getAssocApForTest().beaconInterval == newBeaconInterval);
+        ASSERT(mgmt->getAssocApForTest().htCapabilities.shortGi20);
+        ASSERT(mgmt->getAssocApForTest().htCapabilities.shortGi40);
         checkUnicastMode(MHz(40), true, 7);
 
         // 10. Probe Response from the associated AP updates the width in use.

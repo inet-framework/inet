@@ -32,5 +32,6 @@ Define_ProtocolTest(wifi_pmf)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_pmf "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_pmf: PASS

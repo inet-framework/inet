@@ -34,6 +34,7 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
     bool delivered = false;
     bool crossBandReceived = false;
     bool expectCrossBand = false;
+    int64_t dataTree = -1;
     int expectedChannelIndex = -1;
     Hz expectedFreq = Hz(NaN);
 
@@ -59,7 +60,7 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
         if (source == mappedRadio) {
             auto packet = check_and_cast<Packet *>(value);
             auto mac = packet->peekAtFront<Ieee80211MacHeader>();
-            if (mac->getType() == ST_DATA && !crossBandReceived) {
+            if (mac->getType() == ST_DATA && packet->getTreeId() == dataTree && !packet->hasBitError() && !crossBandReceived) {
                 crossBandReceived = true;
                 if (expectCrossBand)
                     emit(registerSignal("testCrossBandMatched"), 1L);
@@ -91,6 +92,7 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
                 ASSERT(channel->getCenterFrequency() == expectedFreq);
                 ASSERT(analog->getCenterFrequency() == expectedFreq);
                 dataCarrierChecked = true;
+                dataTree = transmission->getPacket()->getTreeId();
                 emit(registerSignal("testDataCarrierChecked"), 1L);
                 if (!expectCrossBand)
                     emit(registerSignal("testCrossBandMatched"), 1L);

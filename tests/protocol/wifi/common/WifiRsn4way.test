@@ -28,5 +28,6 @@ Define_ProtocolTest(wifi_rsn_4way)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_rsn_4way "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_rsn_4way: PASS

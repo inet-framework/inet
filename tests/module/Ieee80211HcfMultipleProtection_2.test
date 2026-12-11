@@ -148,7 +148,11 @@ class RateProtectionHcf : public Hcf {
         auto channel = transmitter->getChannel();
         mib->setPrimaryChannel(channel->getChannelNumber(), channel->getBand());
         mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, mib->getHtOperation());
-        ASSERT(mib->findPeerHtState(peer) && mib->findPeerHtState(peer)->valid);
+        auto state = mib->findPeerHtState(peer);
+        ASSERT(state && state->valid);
+        const auto& negotiated = state->negotiatedCapabilities;
+        ASSERT(negotiated.operation.primaryChannel == mib->getHtOperation().primaryChannel);
+        ASSERT(negotiated.localTxPeerRx.supportedMcs[0] && negotiated.localRxPeerTx.supportedMcs[0]);
     }
     void seedRecipient(bool compressed = false) {
         Enter_Method("seedRecipient");

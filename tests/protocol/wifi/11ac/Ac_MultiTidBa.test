@@ -76,5 +76,6 @@ include ../../ini/_ac.ini
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_run_verdicts.py wifi_11ac_multi_tid_ba
 %contains: stdout
 PROTOCOLTEST wifi_11ac_multi_tid_ba: PASS

@@ -17,8 +17,18 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_association)
 {
     return ProtocolTest("wifi_association")
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 8")
+                  .capture("beaconTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+                  .describe("the configured AP sends a Beacon").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 8").describe("a Beacon from the AP").within(2.0))
+                  .filterPacket("ieee80211mac.type == 8")
+                  .assertEvent([](const MatchContext& c) {
+                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                      return c.event.treeId == c.get("beaconTree").intValue() && !c.event.packet->hasBitError() &&
+                          header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01");
+                  })
+                  .describe("sta1 receives the configured AP's Beacon").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 11")
                   .assertEvent([](const MatchContext& c) {

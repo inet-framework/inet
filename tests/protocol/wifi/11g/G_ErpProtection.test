@@ -86,5 +86,6 @@ simple ErpProtectionMgmtAp extends Ieee80211MgmtAp
 *.ap.wlan[*].mac.qosStation = false
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11g_erp_protection "simulation ended with step 1 pending"
 %contains: stdout
 PROTOCOLTEST wifi_11g_erp_protection: PASS

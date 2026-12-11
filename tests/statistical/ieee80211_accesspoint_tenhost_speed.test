@@ -190,7 +190,7 @@ Throughput.numSrv = 10
 **.cli.sendInterval = 30ms
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: python3 "$INET_ROOT/tests/statistical/files/check_ieee80211_throughput.py" 'results/General-#0.sca' 10 24.35 2.0 --balance-deviation 25.0
+%postrun-command: python3 "$INET_ROOT/tests/statistical/files/check_ieee80211_throughput.py" 'results/General-#0.sca' 10 24.35 2.0 --balance-deviation 25.0 --measurement-end 50
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 

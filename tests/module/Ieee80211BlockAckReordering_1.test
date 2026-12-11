@@ -198,8 +198,10 @@ class RecipientReorderingTest : public cSimpleModule {
                 checkDelivery(receive(makeData(start, "old")), {});
                 break;
             }
-            case 3: // BAR establishes state before the first DATA.
+            case 3: { // BAR establishes state before the first DATA.
                 agreements.accept(peer, 5, 100, 8);
+                auto agreement = agreements.getAgreement(5, peer);
+                auto expiration = agreement->getExpirationTime();
                 ASSERT(recipient->getReordering()->getBufferCount() == 0);
                 {
                     auto unsupported = makeShared<Ieee80211MultiTidBlockAckReq>();
@@ -213,11 +215,15 @@ class RecipientReorderingTest : public cSimpleModule {
                 checkDelivery(receiveBar(104, peer, 6), {});
                 checkDelivery(receiveBar(104, peer, 5, 1), {});
                 ASSERT(recipient->getReordering()->getBufferCount() == 0);
+                ASSERT(agreements.getAgreement(5, peer) == agreement);
+                ASSERT(agreement->getStartingSequenceNumber() == SequenceNumberCyclic(100));
+                ASSERT(agreement->getBufferSize() == 8 && agreement->getExpirationTime() == expiration);
                 checkDelivery(receiveBar(104, peer), {});
                 checkWindow(104, 0, peer);
                 checkDelivery(receive(makeData(104, "first")), {"first"});
                 checkWindow(105, 0, peer);
                 break;
+            }
             case 4: // BAR releases preceding and consecutive units in cyclic order.
                 agreements.accept(peer, 5, 4093, 8);
                 checkDelivery(receive(makeData(4094, "incomplete-frag0", 0, true)), {});

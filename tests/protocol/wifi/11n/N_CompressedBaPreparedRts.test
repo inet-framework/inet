@@ -83,10 +83,12 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
             .capture("sequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
+            .capture("dataTree", [](const PacketEvent& event) { return cValue(event.treeId); })
             .describe("DATA follows CTS in the same grant").within(0.001));
         test.once(on(receiver).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([](const MatchContext& c) {
-                return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == c.get("sequence").intValue();
+                return c.event.treeId == c.get("dataTree").intValue() && !c.event.packet->hasBitError() &&
+                    c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == c.get("sequence").intValue();
             })
             .describe("the AP receives that DATA").within(0.003));
     }
@@ -106,7 +108,7 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
                 auto offset = sequence.forwardDistanceFrom(reply->getStartingSequenceNumber());
                 return offset < static_cast<int>(reply->getBlockAckBitmap().getSize()) && reply->getBlockAckBitmap().getBit(offset);
             })
-            .describe("the matching Compressed Block Ack confirms the second DATA").within(0.01));
+            .describe("the matching Compressed Block Ack confirms that DATA").within(0.01));
 }
 
 Define_ProtocolTest(wifi_11n_compressed_ba_prepared_rts)
@@ -153,20 +155,4 @@ Define_ProtocolTest(wifi_11n_compressed_ba_opening_rts_overrun)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
-%contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_prepared_rts: PASS
-
-%contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_opening_rts: PASS
-
-%contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_opening_rts_overrun: PASS
-
-%not-contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_prepared_rts: FAIL
-
-%not-contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_opening_rts: FAIL
-
-%not-contains: stdout
-PROTOCOLTEST wifi_11n_compressed_ba_opening_rts_overrun: FAIL
+%postrun-command: python3 ../../check_run_verdicts.py wifi_11n_compressed_ba_prepared_rts wifi_11n_compressed_ba_opening_rts wifi_11n_compressed_ba_opening_rts wifi_11n_compressed_ba_opening_rts wifi_11n_compressed_ba_opening_rts_overrun

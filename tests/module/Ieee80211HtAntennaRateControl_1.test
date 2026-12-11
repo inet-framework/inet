@@ -25,16 +25,13 @@ namespace ieee80211 {
 class RecordingAarfRateControl : public AarfRateControl
 {
   public:
-    std::vector<int> rawHtMcs;
-    int rawWideHtCandidates = 0;
+    std::map<MacAddress, std::vector<const physicallayer::IIeee80211Mode *>> rawHtModes;
 
     virtual const physicallayer::IIeee80211Mode *getRate(const MacAddress& receiverAddress) override
     {
         auto mode = AarfRateControl::getRate(receiverAddress);
         if (mode->getHtMcsIndex() >= 0)
-            rawHtMcs.push_back(mode->getHtMcsIndex());
-        if (mode->getHtMcsIndex() >= 0 && mode->getDataMode()->getBandwidth() == MHz(40))
-            rawWideHtCandidates++;
+            rawHtModes[receiverAddress].push_back(mode);
         return mode;
     }
 };
@@ -66,8 +63,17 @@ Define_Module(RecordingIeee80211Mac);
 
 class CheckingUdpSink : public UdpSink
 {
+  protected:
+    void processPacket(Packet *packet) override {
+        ASSERT(packet->getDataLength() == B(1000));
+        ASSERT(datagrams.emplace(packet->getName()).second);
+        receptions[simTime() < SimTime(65, SIMTIME_MS) ? 0 : 1]++;
+        UdpSink::processPacket(packet);
+    }
+
   public:
-    int getNumReceivedForTest() const { return numReceived; }
+    std::set<std::string> datagrams;
+    int receptions[2] = {};
 };
 
 Define_Module(CheckingUdpSink);
@@ -141,27 +147,29 @@ class Ieee80211HtAntennaRateControlTest : public cSimpleModule, public cListener
         checkBasicMcs(staPeer->negotiatedCapabilities.operation);
         checkCapabilities(apPeer->advertisedCapabilities);
         checkBasicMcs(apPeer->negotiatedCapabilities.operation);
-        for (int mcs = 8; mcs < 77; mcs++) {
-            ASSERT(!staPeer->negotiatedCapabilities.localTxPeerRx.supportedMcs[mcs]);
-            ASSERT(!staPeer->negotiatedCapabilities.localRxPeerTx.supportedMcs[mcs]);
-            ASSERT(!apPeer->negotiatedCapabilities.localTxPeerRx.supportedMcs[mcs]);
-            ASSERT(!apPeer->negotiatedCapabilities.localRxPeerTx.supportedMcs[mcs]);
+        for (int mcs = 0; mcs < 77; mcs++) {
+            ASSERT(staPeer->negotiatedCapabilities.localTxPeerRx.supportedMcs[mcs] == (mcs < 8));
+            ASSERT(staPeer->negotiatedCapabilities.localRxPeerTx.supportedMcs[mcs] == (mcs < 8));
+            ASSERT(apPeer->negotiatedCapabilities.localTxPeerRx.supportedMcs[mcs] == (mcs < 8));
+            ASSERT(apPeer->negotiatedCapabilities.localRxPeerTx.supportedMcs[mcs] == (mcs < 8));
         }
 
         auto rateControl = check_and_cast<RecordingAarfRateControl *>(getModuleByPath("^.sta.wlan[0].mac.dcf.rateControl"));
         bool sawLowMcs = false;
         bool advancedBeyondLowMcs = false;
-        for (int mcs : rateControl->rawHtMcs) {
-            if (mcs <= 7)
+        bool sawWideHt = false;
+        auto candidates = rateControl->rawHtModes.find(apMib->address);
+        ASSERT(candidates != rateControl->rawHtModes.end());
+        for (auto mode : candidates->second) {
+            if (mode->getHtMcsIndex() <= 7)
                 sawLowMcs = true;
-            else if (sawLowMcs) {
+            else if (sawLowMcs)
                 advancedBeyondLowMcs = true;
-                break;
-            }
+            sawWideHt |= mode->getDataMode()->getBandwidth() == MHz(40);
         }
         ASSERT(sawLowMcs);
         ASSERT(advancedBeyondLowMcs);
-        ASSERT(rateControl->rawWideHtCandidates > 0);
+        ASSERT(sawWideHt);
         ASSERT(actualHtDataTransmissions > 0);
         auto mac = check_and_cast<RecordingIeee80211Mac *>(staInterface->getSubmodule("mac"));
         ASSERT(!mac->transmittedDataModes.empty());
@@ -173,7 +181,7 @@ class Ieee80211HtAntennaRateControlTest : public cSimpleModule, public cListener
         }
 
         auto sink = check_and_cast<CheckingUdpSink *>(getModuleByPath("^.server.app[0]"));
-        ASSERT(sink->getNumReceivedForTest() > 0);
+        ASSERT(sink->receptions[0] >= 10 && sink->receptions[1] >= 10);
         std::cout << "HT antenna-limited capabilities, peer-safe data modes, delivery, and no transmitter exception verified.\n";
     }
 };

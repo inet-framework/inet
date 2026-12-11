@@ -120,6 +120,7 @@ include ../../ini/_n.ini
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_qos_delayed_ba "simulation ended with step 2 pending"
 %contains: stdout
 PROTOCOLTEST wifi_qos_delayed_ba_negotiation: PASS
 

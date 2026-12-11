@@ -42,10 +42,10 @@ def run(scaling):
         trajectories[match[1]].append(match[0])
     if any(len(points) < 2 for points in trajectories.values()):
         raise RuntimeError(f"Missing mobility trajectory with window scaling {scaling}. See {log}")
-    received = sink_bytes.search(scalar_file.read_text())
-    if not received or int(received[1]) == 0:
-        raise RuntimeError(f"FTP sink received no data with window scaling {scaling}")
-    return trajectories, int(received[1])
+    received = sink_bytes.findall(scalar_file.read_text())
+    if len(received) != 1 or int(received[0]) == 0:
+        raise RuntimeError(f"Expected one positive FTP sink byte count with window scaling {scaling}, found {received}")
+    return trajectories, int(received[0])
 
 
 enabled, enabled_bytes = run("true")

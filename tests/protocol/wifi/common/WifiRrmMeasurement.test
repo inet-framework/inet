@@ -29,5 +29,6 @@ Define_ProtocolTest(wifi_rrm_measurement)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_rrm_measurement "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_rrm_measurement: PASS

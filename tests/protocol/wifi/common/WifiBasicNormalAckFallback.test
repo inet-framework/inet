@@ -5,6 +5,7 @@ The fallback uses Normal Ack for the same DATA and completes with rate control e
 
 %file: BasicNormalAckFallback.cc
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 
 namespace inet::protocoltest {
@@ -14,6 +15,19 @@ class FallbackRateSelection : public QosRateSelection
     void lowerDataMode() { dataFrameMode = modeSet->getMode(bps(6000000)); }
 };
 Define_Module(FallbackRateSelection);
+
+class FallbackAarfRateControl : public AarfRateControl
+{
+  public:
+    void frameTransmitted(Packet *packet, int retryCount, bool successful, bool givenUp) override
+    {
+        AarfRateControl::frameTransmitted(packet, retryCount, successful, givenUp);
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (data && data->getAckPolicy() == NORMAL_ACK && successful && !givenUp)
+            emit(registerSignal("fallbackRateControlSuccess"), static_cast<intval_t>(packet->getTreeId()));
+    }
+};
+Define_Module(FallbackAarfRateControl);
 
 class NormalAckFallbackHcf : public BlockAckLifecycleHcf
 {
@@ -64,15 +78,23 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
                     data->getAckPolicy() == NORMAL_ACK;
-            }).describe("retry the same DATA through the Normal Ack fallback").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AckFrame)")
-            .describe("complete the retry with a successful ACK").within(0.002));
+            }).capture("retryTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+            .describe("retry the same DATA through the Normal Ack fallback").within(0.01))
+        .once(on("sta1.wlan[0].mac.hcf.rateControl").signal("fallbackRateControlSuccess")
+            .assertEvent([](const MatchContext& c) { return c.event.value == c.get("retryTree").intValue(); })
+            .describe("AARF receives the successful ACK outcome for that retry").within(0.002));
 }
 }
 
 %file: BasicNormalAckFallback.ned
 import inet.linklayer.ieee80211.mac.rateselection.QosRateSelection;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
 import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+simple FallbackAarfRateControl extends AarfRateControl
+{
+    parameters:
+        @class(::inet::protocoltest::FallbackAarfRateControl);
+}
 simple FallbackRateSelection extends QosRateSelection
 {
     parameters:
@@ -91,7 +113,7 @@ module NormalAckFallbackHcf extends BlockAckLifecycleHcf
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.wlan[*].mac.hcf.typename = "NormalAckFallbackHcf"
 *.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 54Mbps
-*.sta1.wlan[*].mac.hcf.rateControl.typename = "AarfRateControl"
+*.sta1.wlan[*].mac.hcf.rateControl.typename = "FallbackAarfRateControl"
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.00016s
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 500us

@@ -36,7 +36,13 @@ class ActionDeliveryTest : public cSimpleModule {
             auto frames = service->managementFrameReceived(packet, header);
             ASSERT(frames.size() == (index == 1 ? 0 : 1));
             for (auto frame : frames) {
-                ASSERT(frame->peekAtFront<Ieee80211AddbaRequest>() != nullptr);
+                auto delivered = frame->peekAtFront<Ieee80211AddbaRequest>();
+                ASSERT(delivered->getTransmitterAddress() == MacAddress("02:00:00:00:00:02"));
+                ASSERT(delivered->getReceiverAddress() == MacAddress("02:00:00:00:00:01"));
+                ASSERT(delivered->getSequenceNumber() == SequenceNumberCyclic(index == 0 ? 10 : 11));
+                ASSERT(delivered->getStartingSequenceNumber() == SequenceNumberCyclic(100));
+                ASSERT(delivered->getDialogToken() == 37 && delivered->getTid() == 5);
+                ASSERT(delivered->getBufferSize() == 8 && delivered->getBlockAckPolicy() && !delivered->getRetry());
                 take(frame);
                 delete frame;
             }

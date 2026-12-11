@@ -5,7 +5,7 @@ feedback from one peer does not move the rate used towards another.
 One source saturates two ad-hoc peers at once: nearSink 20 m away, farSink 1200 m
 away on a link poor enough that frames to it are lost and retried. The rate towards
 the near peer must therefore stay at the initial 54 Mbps, while the rate towards the
-far peer falls well below it, and both peers must keep receiving.
+far peer falls well below it, and both peers must receive throughout the run.
 
 Measured here: 54 Mbps towards the near peer and 24.7 Mbps towards the far one, with
 3653 and 1350 packets delivered.
@@ -17,10 +17,55 @@ blended rate instead of the 54 Mbps its own link supports, delivering 3080 packe
 the near peer and only 380 to the far one.
 
 %#--------------------------------------------------------------------------------------------------------------
+%file: ServiceObserver.cc
+#include "inet/common/Simsignals.h"
+
+using namespace inet;
+using namespace omnetpp;
+
+class ServiceObserver : public cSimpleModule, public cListener
+{
+    cModule *nearSink = nullptr;
+    cModule *farSink = nullptr;
+    int receptions[2][4] = {};
+
+  protected:
+    void initialize() override
+    {
+        nearSink = getModuleByPath("^.nearSink.app[0]");
+        farSink = getModuleByPath("^.farSink.app[0]");
+        nearSink->subscribe(packetReceivedSignal, this);
+        farSink->subscribe(packetReceivedSignal, this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *, cObject *) override
+    {
+        ASSERT(source == nearSink || source == farSink);
+        int window = simTime().inUnit(SIMTIME_MS) / 500;
+        if (window < 4)
+            receptions[source == nearSink ? 0 : 1][window]++;
+    }
+
+    void finish() override
+    {
+        for (const auto& peer : receptions)
+            for (int count : peer)
+                ASSERT(count > 1);
+    }
+};
+
+Define_Module(ServiceObserver);
+
 %file: test.ned
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple ServiceObserver
+{
+    parameters:
+        @class(::ServiceObserver);
+}
 
 network AarfRateControlPerReceiverTest
 {
@@ -30,6 +75,7 @@ network AarfRateControlPerReceiverTest
         source: AdhocHost;
         nearSink: AdhocHost;
         farSink: AdhocHost;
+        observer: ServiceObserver;
 }
 
 %#--------------------------------------------------------------------------------------------------------------

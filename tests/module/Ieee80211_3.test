@@ -71,7 +71,8 @@ ignoring
 %not-contains: results/General-#0.elog
 attempting
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
-%not-contains: test_undisposed.out
-undisposed object: (
+%not-contains: stdout
+undisposed object:
+%not-contains: stderr
+undisposed object:
 %#--------------------------------------------------------------------------------------------------------------

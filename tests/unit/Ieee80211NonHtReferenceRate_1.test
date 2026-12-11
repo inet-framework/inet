@@ -6,6 +6,8 @@ Channel width, guard interval, and spatial stream count do not change it.
 %includes:
 // Author: Miguel González-López
 #include <cmath>
+#include <set>
+#include <tuple>
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211IrMode.h"
@@ -35,35 +37,48 @@ ASSERT(std::isnan(ReferenceRateProbe::computeNonHtReferenceRate(4096, 0.75).get(
 ASSERT(std::isnan(ReferenceRateProbe::computeNonHtReferenceRate(64, NaN).get()));
 
 const double htRates[] = {6, 12, 18, 24, 36, 48, 54, 54};
-int htCount = 0;
+std::set<std::tuple<int, int, bool>> htModes;
 for (const char *name : {"n(mixed-2.4Ghz)"}) {
     auto modeSet = Ieee80211ModeSet::getModeSet(name);
     for (int i = 0; i < modeSet->getNumModes(); i++) {
         const IIeee80211Mode *mode = modeSet->getMode(i);
         if (mode->getHtMcsIndex() >= 0) {
             ASSERT(mode->getModulationClass() == IIeee80211Mode::ModulationClass::HT);
-            ASSERT(mode->getNonHtReferenceRate() == Mbps(htRates[mode->getHtMcsIndex() % 8]));
-            htCount++;
+            auto mcs = mode->getHtMcsIndex();
+            auto width = static_cast<int>(mode->getDataMode()->getBandwidth().get<MHz>());
+            ASSERT(mcs < 32 && (width == 20 || width == 40));
+            ASSERT(mode->getNonHtReferenceRate() == Mbps(htRates[mcs % 8]));
+            auto inserted = htModes.emplace(mcs, width, mode->isHtShortGuardInterval());
+            ASSERT(inserted.second);
         }
         else
             ASSERT(mode->getNonHtReferenceRate() == mode->getDataMode()->getNetBitrate());
     }
 }
-ASSERT(htCount == 128);
+for (int mcs = 0; mcs < 32; mcs++)
+    for (int width : {20, 40})
+        for (bool shortGi : {false, true})
+            ASSERT(htModes.count({mcs, width, shortGi}) == 1);
 
 const double vhtRates[] = {6, 12, 18, 24, 36, 48, 54, 54, 54, 54};
 auto vhtSet = Ieee80211ModeSet::getModeSet("ac");
-int vhtCount = 0;
+std::set<std::tuple<int, int, int, bool>> vhtModes;
+std::set<int> vhtIndices;
 for (int i = 0; i < vhtSet->getNumModes(); i++) {
     const IIeee80211Mode *mode = vhtSet->getMode(i);
     auto vhtMode = dynamic_cast<const Ieee80211VhtMode *>(mode);
     if (vhtMode) {
         ASSERT(mode->getModulationClass() == IIeee80211Mode::ModulationClass::VHT);
-        ASSERT(mode->getNonHtReferenceRate() == Mbps(vhtRates[vhtMode->getDataMode()->getMcsIndex()]));
-        vhtCount++;
+        auto data = vhtMode->getDataMode();
+        auto mcs = data->getMcsIndex();
+        ASSERT(mcs < 10);
+        ASSERT(mode->getNonHtReferenceRate() == Mbps(vhtRates[mcs]));
+        auto inserted = vhtModes.emplace(mcs, data->getBandwidth().get<MHz>(), data->getNumberOfSpatialStreams(), mode->isVhtShortGuardInterval());
+        ASSERT(inserted.second);
+        vhtIndices.insert(mcs);
     }
 }
-ASSERT(vhtCount > 0);
+ASSERT(vhtIndices.size() == 10);
 for (const char *name : {"a", "b", "g(mixed)"}) {
     auto modeSet = Ieee80211ModeSet::getModeSet(name);
     for (int i = 0; i < modeSet->getNumModes(); i++) {

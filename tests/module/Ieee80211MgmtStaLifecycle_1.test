@@ -219,6 +219,13 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         wait(restartOffset); // startup at 40 us
         checkClearedState(true, "reassociation restart");
 
+        mgmt->startActiveScanPhase(timerDelay);
+        wait(SimTime(1, SIMTIME_US));
+        ASSERT(mgmt->isScanningNow() && mgmt->hasScanTimer() && mgmt->isActiveScanSubscribed());
+        ASSERT(!mgmt->isAssociated() && !mgmt->hasPendingAssociation() && !mgmt->hasBeaconTimer());
+        ASSERT(!mgmt->hasCurrentPeerHtState() && mgmt->isApListEmpty());
+        ASSERT(mgmt->getCachedSsid() == "lifecycle-ssid");
+        ASSERT(mgmt->getCachedBssid() == MacAddress("02:00:00:00:00:01"));
         std::cout << "Detailed STA reachable lifecycle teardown and restart cleanliness verified.\n";
     }
 

@@ -134,10 +134,12 @@ Packet rxFlagsCopy("copy", rxFlags);
 require(rxFlagsCopy.peekAllAsBytes()->getBytes() == rxFlagsBytes, "rxFlags: an unchanged header must serialize to its original bytes");
 EV << "rxFlags: skipped\n";
 
-// Bit 18 has no defined size, so the deserializer stops after the Flags field.
-auto unknown = deserialize({0x00, 0x00, 0x14, 0x00, 0x02, 0x00, 0x04, 0x00, 0x10, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+// Bit 18 has no defined size. Bytes resembling an MCS field after it must remain uninterpreted.
+auto unknown = deserialize({0x00, 0x00, 0x14, 0x00, 0x02, 0x00, 0x0c, 0x00, 0x10, 0x17, 0x05, 0x07, 0xaa, 0xaa, 0xaa, 0xaa,
                             0xaa, 0xaa, 0xaa, 0xaa});
 require(unknown->isImproperlyRepresented() && unknown->getFlags() == RADIOTAP_FLAG_FCS_AT_END, "unknown: wrong result");
+require(unknown->getMcsKnown() == 0 && unknown->getMcsFlags() == 0 && unknown->getMcsIndex() == 0,
+        "unknown: MCS fields after the unknown-size field must stay uninterpreted");
 EV << "unknown: stopped\n";
 
 // A second present word moves the fields to offset 12.
