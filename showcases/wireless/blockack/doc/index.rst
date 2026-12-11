@@ -111,12 +111,18 @@ settings.
    :end-at: localPort
    :language: ini
 
-802.11 QoS is enabled in both hosts, and a classifier is included:
+802.11 QoS is enabled in both hosts, and a classifier is included. The classifier puts the traffic
+of the UDP applications (ports 1000 and 2000) into the video access category (AC_VI):
 
 .. literalinclude:: ../omnetpp.ini
    :start-at: qosStation
-   :end-at: classifier
+   :end-at: udpPortUpMap
    :language: ini
+
+In the video access category, the transmit opportunity (TXOP) limit is 3.008 ms by default, so ``host1``
+can send several frames in one TXOP. This way, a block of frames and the block ack request that follows it
+can be sent in one TXOP. (In the default best effort access category, the TXOP limit is 0, and ``host1``
+could send only one data frame per TXOP.)
 
 Block ack support is enabled in both hosts:
 
@@ -163,10 +169,30 @@ Qtenv's packet traffic view:
    :width: 90%
    :align: center
 
+..
+   FIGURE RECIPE
+   config:   NoFragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0143 s; rows from the start to the CTS before Data-6
+   anchor:   AddbaReq and AddbaResponse, then one RTS/CTS before Data-1 to Data-5, BasicBlockAckReq
+             and BasicBlockAck (one TXOP), then RTS and CTS. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
 First, ``host1`` sends a UDP packet, then an ADDBA request frame. ``host2`` replies
 with an ADDBA response frame (both frames are acked). This frame exchange establishes
 the block ack session, and ``host2`` doesn't normal ack the frames from this point forward
-but waits for a block ack request.
+but waits for a block ack request. As the block acked data frames get no immediate ack, ``host1``
+starts the TXOP with an RTS/CTS exchange. The CTS is an immediate response: it tells ``host1`` that the
+receiver got the RTS and that the channel is reserved. Then ``host1`` sends ``Data-1`` to ``Data-5``,
+separated only by short interframe spaces (SIFS), and a block ack request, and ``host2`` replies with a block ack.
+After the block ack, ``host1`` contends for the channel again, and starts the next TXOP, for the next
+block (``Data-6`` to ``Data-10``), with another RTS/CTS exchange.
+
+.. note:: In this two-host network, only ``host1`` starts transmissions, so there are no collisions to avoid (the frames are lost because of the low transmission power), and the RTS/CTS exchanges only add overhead. In networks with several contending stations, they are beneficial: if a transmission collides, usually only the short RTS frame is lost instead of the data frame, and the missing CTS tells the sender right away that the transmission failed.
 
 Here are the ADDBA request and ADDBA response frames displayed in the packet traffic view:
 
@@ -175,9 +201,10 @@ Here are the ADDBA request and ADDBA response frames displayed in the packet tra
    :align: center
 
 It indicates that aggregate MSDUs (aMSDUs) are supported, and the buffer size in both hosts is 64.
+The traffic identifier (``tid``) is 5, which belongs to the video access category.
 
 After sending five UDP packets, ``host1`` sends a block ack request, and ``host2`` replies
-with a block ack. The block ack frame acknowledges the five previous frames. Here is the block ack
+with a block ack. The block ack frame tells which of the five previous frames were received correctly. Here is the block ack
 request frame displayed in Qtenv's packet inspector:
 
 .. figure:: media/blockackreq.png
@@ -198,9 +225,21 @@ which packets were received correctly. Here is the bitmap:
    :width: 70%
    :align: center
 
-The first five entries are used. It acknowledges the five packets, starting from sequence number 1.
+..
+   FIGURE RECIPE
+   config:   NoFragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv object inspector, sorted by name, on the last BasicBlockAck WirelessSignal of
+             list_logged_packets, expanded to encapsulatedPacket > content > full content >
+             Ieee80211BasicBlockAck > blockAckBitmap, cropped from the full content row;
+             stop at 0.00296 s
+   anchor:   start sequence 1; entries [0] to [3] all ones, [4] 1000...; nothing lost. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
 
-.. note:: When there is no fragmentation, only the first bit of the 16-bit entry is used to ack the frame. Here, the first three entries are all ones because the MAC has already passed those packets to the higher layers and has no information about the number of fragments, but it still indicates that the packets were successfully received. (This is an implementation detail.)
+The first five entries are used, starting from sequence number 1 (``Data-1``). All five packets were
+received correctly: the first four entries are all ones, and the fifth one starts with a one.
+
+.. note:: When there is no fragmentation, only the first bit of the 16-bit entry is used to ack the frame. Here, the first four entries are all ones because the MAC has already passed those packets to the higher layers and has no information about the number of fragments, but it still indicates that the packets were successfully received. (This is an implementation detail.)
 
 The block ack also indicates when some of the frames in a block were not received correctly.
 The MAC retransmits those in the next block. Here is a retransmission in the packet traffic view:
@@ -209,16 +248,39 @@ The MAC retransmits those in the next block. Here is a retransmission in the pac
    :width: 100%
    :align: center
 
-First, ``host1`` sends five packets, ``Data-16`` to ``Data-20``. Two of the frames, ``Data-17``
-and ``Data-18``, were not received correctly, as indicated in the block ack's bitmap (starting
-sequence number is 16, corresponding to ``Data-16``):
+..
+   FIGURE RECIPE
+   config:   NoFragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0143 s; rows from the RTS before Data-17 to the second BasicBlockAck after it
+   anchor:   Data-17 to Data-21 in one TXOP; Data-21 lost and sent again before Data-22 to Data-25. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+First, ``host1`` sends five packets, ``Data-17`` to ``Data-21``, in one TXOP. One of the frames, ``Data-21``,
+was not received correctly, as indicated in the block ack's bitmap (starting
+sequence number is 17, corresponding to ``Data-17``):
 
 .. figure:: media/retxblockack2.png
    :width: 70%
    :align: center
 
-The next block starts with ``host1`` retransmitting these two frames, and then transmitting
-three new ones.
+..
+   FIGURE RECIPE
+   config:   NoFragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv object inspector, sorted by name, on the last BasicBlockAck WirelessSignal of
+             list_logged_packets, expanded to encapsulatedPacket > content > full content >
+             Ieee80211BasicBlockAck > blockAckBitmap, cropped from the full content row;
+             stop at 0.0121 s
+   anchor:   start sequence 17; entries [0] to [2] all ones, [3] 1000..., [4] 0000.... If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+The next block, in the next TXOP, starts with ``host1`` retransmitting this frame, and then transmitting
+four new ones.
 
 Fragmentation
 ~~~~~~~~~~~~~
@@ -237,20 +299,59 @@ Here is how the simulation starts displayed in the packet traffic view:
    :width: 100%
    :align: center
 
-After sending a fragment, the block ack session is negotiated. After that, ``host1`` transmits
-the remaining fragments of ``Data-0``, which are normally acked. However, the fragments of the
-next packet, ``Data-1``, are block acked:
+..
+   FIGURE RECIPE
+   config:   Fragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0106 s; rows from the start to the WlanAck of the AddbaResponse
+   anchor:   all 16 fragments of Data-0 normally acked, then AddbaReq and AddbaResponse. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+First, ``host1`` sends all fragments of ``Data-0``, which are normally acked, and then the block ack
+session is negotiated. The fragments of the next packet, ``Data-1``, are block acked. They are sent
+in one burst, after a single RTS/CTS exchange:
 
 .. figure:: media/frag_blockack_messageview_.png
    :width: 100%
    :align: center
 
-In the next block, two fragments of ``Data-1`` are retransmitted, and then several fragments of ``Data-2``
-are sent:
+..
+   FIGURE RECIPE
+   config:   Fragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0106 s; rows from the RTS before Data-1-frag0 to the first BasicBlockAck
+   anchor:   RTS, CTS, Data-1-frag0 to frag15, BasicBlockAckReq, BasicBlockAck. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+After the block ack, ``host1`` contends for the channel again, and sends the fragments of the next
+packets, ``Data-2``, ``Data-3`` and ``Data-4``, each in a TXOP of its own, after an RTS/CTS exchange.
+
+Later, a block starts with retransmitting a lost fragment of ``Data-4``, and then fragments of ``Data-5``
+are sent. ``host1`` doesn't receive the first block ack correctly, so it sends the block ack request again:
 
 .. figure:: media/frag_retx_messageview.png
    :width: 100%
    :align: center
+
+..
+   FIGURE RECIPE
+   config:   Fragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0106 s; rows from the RTS before the resent Data-4-frag7 to the second BasicBlockAck
+   anchor:   Data-4-frag7 resent, then Data-5-frag0 to frag14; BasicBlockAckReq sent twice. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
 
 Here is the block ack bitmap for this block:
 
@@ -258,9 +359,20 @@ Here is the block ack bitmap for this block:
    :width: 90%
    :align: center
 
-The first entry of the bitmap is all ones, indicating that ``Data-1`` was completely received
-(all fragments), even though only two fragments of it were sent in this block. The second
-entry has three zeros. The first zero indicates a lost fragment of ``Data-2``, and the last two correspond to fragments that haven't been sent yet.
+..
+   FIGURE RECIPE
+   config:   Fragmentation   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv object inspector, sorted by name, on the last BasicBlockAck WirelessSignal of
+             list_logged_packets, expanded to encapsulatedPacket > content > full content >
+             Ieee80211BasicBlockAck > blockAckBitmap, cropped from the full content row;
+             stop at 0.0106 s
+   anchor:   start sequence 4; entries 1111111111111111, 1111111111111110 (Data-5 frag15 not sent). If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+The first entry of the bitmap is all ones, indicating that ``Data-4`` was completely received
+(all fragments), even though only one fragment of it was sent in this block. The second
+entry has a zero at the end. It corresponds to the last fragment of ``Data-5``, which hasn't been sent yet.
 
 Mixed Traffic
 ~~~~~~~~~~~~~
@@ -283,20 +395,49 @@ of the 700B packets). The larger packets are normally acked immediately:
    :width: 100%
    :align: center
 
-Here, the block starts with ``Data-6``. ``Data-6`` to ``Data-10``, and also some large packets, are sent.
-``Large-8`` and ``Large-9``, for example, are sent twice because they weren't correctly received
-the first time (there was no ack). The 802.11 MAC sequence numbers are contiguous between
-all the packets sent by the MAC, so the block ack bitmap contains the (already acked) large
+..
+   FIGURE RECIPE
+   config:   MixedTraffic   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv packet traffic view (log inspector, messages mode), log font Ubuntu Mono 11,
+             no digit grouping, columns ID/Kind/Length + Source/Destination/Protocol/Type/Length
+             with widths 54,120,135,144,152,152,135,102,62 px, fast run to the stop time,
+             cropped to the header and the rows without the event number column;
+             stop at 0.0131 s; rows from the start to the first BasicBlockAck
+   anchor:   Data-0 and Large-0 to Large-4 acked normally, Data-1 to Data-5 not, each after an RTS/CTS; Large-2
+             sent twice, Large-3 five times; one BasicBlockAckReq. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
+
+Before the block ack session is set up, ``Data-0`` is acked normally, like any other frame. After that,
+the small packets, ``Data-1`` to ``Data-5``, get no ack, but each large packet is acked right away.
+Each small packet starts a TXOP with an RTS/CTS exchange, as it gets no immediate ack; the large packets
+are sent without one. ``Large-2`` is sent twice and ``Large-3`` five times because they weren't correctly
+received (there was no ack). After ``Data-5``, ``host1`` sends a block ack request,
+and ``host2`` replies with a block ack. The 802.11 MAC sequence numbers are contiguous between
+all the packets sent by the MAC, so the block ack bitmap has entries for the (already acked) large
 packets as well:
 
 .. figure:: media/mixed_blockack.png
    :width: 80%
    :align: center
 
-Furthermore, the block ack is lost, so the not-yet-acked packets in the previous block (``Data-6``
-to ``Data-10``) are retransmitted.
+..
+   FIGURE RECIPE
+   config:   MixedTraffic   # ../omnetpp.ini, Qtenv with --mcp-server-address
+   capture:  Qtenv object inspector, sorted by name, on the last BasicBlockAck WirelessSignal of
+             list_logged_packets, expanded to encapsulatedPacket > content > full content >
+             Ieee80211BasicBlockAck > blockAckBitmap, cropped from the full content row;
+             stop at 0.0131 s
+   anchor:   start sequence 2; entries [0], [2], [8] and [9] zeros, [1] and [3] to [7] 1000...; Data-1, Data-2 and Data-5 lost. If the run shows other
+             frames, pick the example again and rewrite the text and this recipe.
+   stamp:    captured 2026-12-11, INET master 748d112c63
 
-.. note:: Instead of retransmitting the data frames, the originator could send the block ack request again if it didn't receive a block ack. This is currently a limitation of the implementation.
+The starting sequence number is 2, corresponding to ``Data-1``, and the entries of the small and large packets
+alternate. ``Data-1`` (entry 0), ``Data-2`` (entry 2) and ``Data-5`` (entry 8) were lost, so they are
+retransmitted in the next block. The other entries start with a one: ``Data-3`` and ``Data-4`` were received
+correctly, and so were the large packets, which were also acked normally.
+
+.. note:: When the originator doesn't receive a block ack, it sends the block ack request again, at most two times by default (see the :par:`basicBlockAckReqRetryLimit` parameter of :ned:`Hcf`). If there is still no block ack, it retransmits the not-yet-acked data frames.
 
 .. Block ack in only one direction
    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
