@@ -1,6 +1,6 @@
 %description:
 Tests the time that the send buffer limits the sender (STATUS sndbufLimited,
-Linux tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:458). The
+Linux tcpi_sndbuf_limited, TCP_CHRONO_SNDBUF_LIMITED; TcpCommand.msg:460). The
 application tells TCP when its writer is blocked on the send buffer
 (TcpSocket::setWriterBlocked(), Linux SOCK_NOSPACE; TcpCommand.msg:277-281).
 Linux starts the time only in tcp_cwnd_validate(), after tcp_write_xmit() sent
