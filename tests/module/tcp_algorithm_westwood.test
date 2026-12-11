@@ -1,15 +1,63 @@
 %description:
-Test tcp algorithms with PER
+Tests TcpWestwood with packet errors. The client sends 5 MB to the sink over a
+path of 10 Mbps and 10 ms with a queue of 40 packets, and a receive window of
+61 segments, with a packet error rate (PER) of 0 to 5 percent in seven runs,
+and the sink receives all of it in each run. A script reads the results: the
+runs with a PER of 1 percent or more (runs 4 to 6) lose data packets to bit
+errors, and run 0, which has no bit errors, loses them to the overflows of the
+queue; the ssthresh signal of the client in run 0 shows the response to a
+loss: Westwood sets ssthresh from its estimate of the bandwidth times the
+smallest RTT, not from the flight as Reno. The last change of ssthresh in run
+0, which comes 2 s or more after the data begin, is near the bandwidth-delay
+product of the data on the path, 25523 bytes, and far from Reno's half of the
+flight. The scalar file of run 0 shows that the module parameter chooses
+TcpWestwood.
 
 %#################################################################################################################
+
+%# ClientServer (lib/ClientServer.ned) with a propagation delay of 10 ms in place of 0.1 us: with 0.1 us, the
+%# bandwidth-delay product is below two segments, so a Westwood shows only its floor of two segments, whatever its
+%# estimate of the bandwidth.
+%file: test.ned
+import inet.node.inet.StandardHost;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import ned.DatarateChannel;
+
+network WestwoodNet
+{
+    parameters:
+        double per = default(0);
+    types:
+        channel C extends DatarateChannel
+        {
+            datarate = 10Mbps;
+            delay = 10ms;
+            per = parent.per;
+        }
+    submodules:
+        client: StandardHost;
+        server: StandardHost;
+        configurator: Ipv4NetworkConfigurator;
+    connections:
+        client.pppg++ <--> C <--> server.pppg++;
+}
 
 %inifile: omnetpp.ini
 
 [General]
-record-vector-results = false
+# the signals of the connection of the client (TcpConnection.ned:36, 51-52, 57), the overflows of the queue of the
+# client (PacketQueue.ned:94) and the bit errors at the receiver of the server, and no other vector
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.client.tcp.conn-*.unacked:vector.vector-recording = true
+**.client.tcp.conn-*.numRtos:vector.vector-recording = true
+**.client.ppp[*].queue.droppedPacketLengthsQueueOverflow:vector.vector-recording = true
+**.server.ppp[*].ppp.packetDropIncorrectlyReceived:vector(packetBytes).vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 output-scalar-file = "${resultdir}/${configname}-#${runnumber}.sca"
+output-vector-file = "${resultdir}/${configname}-#${runnumber}.vec"
 cmdenv-event-banners=false
 cmdenv-express-mode=true
 
@@ -17,7 +65,7 @@ cmdenv-express-mode=true
 
 ###################################################################
 
-network = inet.test.moduletest.lib.ClientServer
+network = WestwoodNet
 total-stack = 7MiB
 #**.server.numPcapRecorders = 1
 #**.server.pcapRecorder[0].pcapFile = "${resultdir}/server.pcap"
@@ -43,17 +91,20 @@ description = "inet_TCP <---> inet_TCP with algorithms"
 **.client.app[0].connectPort = 1000
 **.client.app[0].tOpen = 0.2s
 **.client.app[0].tSend = 0.4s
-**.client.app[0].sendBytes = 1000000B
+**.client.app[0].sendBytes = 5000000B
 **.client.app[0].sendScript = ""
 **.client.app[0].tClose = 25s
 
+# the receive window of the server, 61 segments of 1448 bytes (window scaling is on, Tcp.ned:488, 501): it limits
+# the flight, so that the queue drops a few packets at each loss, not tens
+**.server.tcp.advertisedWindow = 88328
 **.server.numApps = 1
 **.server.app[0].typename="TcpSinkApp"
 **.server*.app[0].localPort = 1000
 
 # NIC configuration
 **.ppp[*].queue.typename = "DropTailQueue"
-**.ppp[*].queue.packetCapacity = 10
+**.ppp[*].queue.packetCapacity = 40
 
 *.configurator.config=xml("<config><interface hosts='*' address='192.168.1.x' netmask='255.255.255.0'/></config>")
 
@@ -61,26 +112,101 @@ description = "inet_TCP <---> inet_TCP with algorithms"
 %#################################################################################################################
 
 %contains: results/General-#0.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#1.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#2.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#3.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#4.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#5.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
 %contains: results/General-#6.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar WestwoodNet.server.app[0] packetReceived:sum(packetBytes) 5e+06
 
+%file: losses.pl
+# For each run: the data packets that were lost on the way to the server (the bit errors of PER at the receiver of
+# the server, and the overflows of the queue of the client; the queue of the server carries only ACKs), and the
+# retransmission timeouts of the client. For run 0, which has no bit errors (PER 0): the first change of the
+# ssthresh signal of the client, with the flight (the signal unacked) and cwnd before it, whether it comes before
+# the first lost packet, and the lowest cwnd from it until the next change of ssthresh; then the last change of
+# ssthresh, its time, and its ratio to the bandwidth-delay product of the data on the path, 25523 bytes.
+for my $run (0 .. 6) {
+    my (%sca, %id, %samples);
+    open SCA, "<results/General-#$run.sca";
+    while (my $line = <SCA>) { $sca{"$1 $2"} = $3 if $line =~ /^scalar (\S+) (\S+) (\S+)/; }
+    close SCA;
+    my $lost = ($sca{'WestwoodNet.server.ppp[0].ppp packetDropIncorrectlyReceived:count'} || 0)
+        + ($sca{'WestwoodNet.client.ppp[0].queue droppedPacketsQueueOverflow:count'} || 0);
+    open VEC, "<results/General-#$run.vec";
+    while (my $line = <VEC>) {
+        if ($line =~ /^vector (\d+) WestwoodNet\.client\.tcp\.conn-\d+ (\w+):vector /) { $id{$2} = $1; }
+        elsif ($line =~ /^vector (\d+) WestwoodNet\.client\.ppp\[0\]\.queue droppedPacketLengthsQueueOverflow:vector /) { $id{overflow} = $1; }
+        elsif ($line =~ /^vector (\d+) WestwoodNet\.server\.ppp\[0\]\.ppp packetDropIncorrectlyReceived:vector/) { $id{biterror} = $1; }
+        elsif ($line =~ /^(\d+)\t(\d+)\t(\S+)\t(\S+)/) { push @{$samples{$1}}, [$2, $3, $4]; }
+    }
+    close VEC;
+    my @get = map { defined $id{$_} && $samples{$id{$_}} ? $samples{$id{$_}} : [] } ('cwnd', 'ssthresh', 'unacked', 'numRtos', 'overflow', 'biterror');
+    my ($cwnd, $ssthresh, $unacked, $rtos, $overflow, $biterror) = @get;
+    my $timeouts = @$rtos ? $rtos->[-1][2] : 0;
+    print "run $run: lost data packets $lost, timeouts $timeouts\n";
+    next if $run != 0;
+    my @changes = grep { $_->[2] ne 'inf' } @$ssthresh;
+    if (!@changes) { print "run 0: no change of ssthresh\n"; next; }
+    my ($event, $time, $value) = @{$changes[0]};
+    my $next = @changes > 1 ? $changes[1][0] : 1e18;
+    my ($flight, $window) = (0, 0);
+    for (@$unacked) { $flight = $_->[2] if $_->[0] < $event; }
+    for (@$cwnd) { $window = $_->[2] if $_->[0] < $event; }
+    my $firstLoss = 1e18;
+    for (@$overflow, @$biterror) { $firstLoss = $_->[0] if $_->[0] < $firstLoss; }
+    my $lowest = 1e18;
+    for (@$cwnd) { $lowest = $_->[2] if $_->[0] >= $event && $_->[0] < $next && $_->[2] < $lowest; }
+    $lowest = $window if $lowest == 1e18;
+    printf "run 0: the first change of ssthresh: %d, flight %d, cwnd %d, ratio %.3f, before the first lost packet: %s\n",
+        $value, $flight, $window, $value / $flight, $event < $firstLoss ? 'yes' : 'no';
+    print "run 0: lowest cwnd until the next change of ssthresh: $lowest\n";
+    my ($lastTime, $lastValue) = @{$changes[-1]}[1, 2];
+    printf "run 0: the last change of ssthresh: %d at %.3f s, ratio to the bandwidth-delay product: %.2f\n",
+        $lastValue, $lastTime, $lastValue / 25523;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./losses.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The parameter tcpAlgorithmClass chooses the algorithm of each connection (Tcp.ned:533); the listening connection of
+%# the server records its type in the scalar file.
+%contains-regex: results/General-#0.sca
+par WestwoodNet\.server\.tcp\.conn-[0-9]+\.algorithm typename "\\"inet\.transportlayer\.tcp\.flavours\.TcpWestwood\\""
+%# From a PER of 1 %, each of the about 3500 data packets of a run meets a bit error with that probability
+%# (per, in test.ned above), so each of these runs loses data packets.
+%contains-regex: postrun-command(1).out
+run 4: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 5: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 6: lost data packets [1-9][0-9]*, timeouts [0-9]+\n
+%# The overflows of the queue lose data in run 0 (PacketQueue.ned:92-94). Westwood sets ssthresh after a loss from
+%# its estimate of the bandwidth (TcpWestwood.ned:10): the estimate times the smallest RTT, at least two segments
+%# (Linux tcp_westwood.c:217-223), which Linux applies at the end of each recovery and at a timeout
+%# (tcp_westwood.c:246-253). The estimate filters the rate at which the ACKs acknowledge data (tcp_westwood.c:81-96,
+%# 117-146, 163-209). On this path that rate is at most the rate of the data: 10 Mbps times the 1448 bytes of data
+%# in each frame of 1507 bytes (IP 1500, PPP 7; 1448 with the timestamp option, Tcp.ned:490), 1.2011 MB/s; and the
+%# smallest RTT is 2 x 10 ms and the transmission of a data frame and of an ACK frame of 59 bytes, 21.25 ms. Their
+%# product is 25523 bytes, 17.6 segments. While the flight exceeds it, the path runs at its rate. Linux filters that
+%# rate twice with a gain of 1/8 for each window of max(RTT, 50 ms) (tcp_westwood.c:83, 89-95, 140), and the RTT
+%# here is at most 21.25 ms and 40 queued frames, 70 ms: after 2 s at the rate of the path, 28 windows or more, less
+%# than 12 % of an earlier value is left ((7/8)^28 x (1 + 28/7)). The test takes the last change of ssthresh, which
+%# it requires at 2.4 s or later, 2 s or more after the data begin at 0.4 s, and accepts a ratio to 25523 bytes from
+%# 0.80 to 1.20. The receive window lets the flight reach 61 segments, a little more than the path, the frame in
+%# transmission and the queue hold (17.6 + 1 + 40), so Reno's half of the flight at a loss is about 30 segments, a
+%# ratio of 1.7, and fails; so do a zero estimate (the floor of two segments, a ratio of 0.11) and an estimate that
+%# is wrong by a factor of 2 or more, as one in bits.
+%contains-regex: postrun-command(1).out
+run 0: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 0: the first change of ssthresh: [0-9]+, flight [0-9]+, cwnd [0-9]+, ratio [0-9.]+, before the first lost packet: no\nrun 0: lowest cwnd until the next change of ssthresh: [0-9]+\nrun 0: the last change of ssthresh: [0-9]+ at (2\.[4-9]|[3-9]\.|[1-9][0-9]+\.)[0-9]+ s, ratio to the bandwidth-delay product: (0\.[89][0-9]|1\.[01][0-9]|1\.20)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -1,8 +1,11 @@
 %description:
 The application asks for the STATUS of its connection at t=1.5, and the
 reply reaches the application through its TcpSocket. The reply carries the
-SocketInd tag with the socket ID, as every other indication does; without it,
-TcpSocket::processMessage() stops on the assertion belongsToSocket(msg).
+SocketInd tag with the socket ID, as every other indication does. The client
+passes it to its socket only if belongsToSocket() finds that tag, and the
+socket passes it to its callback, which logs a line (logSocketStatus). A
+reply without the tag, or with the ID of another socket, never reaches the
+callback, and the line is missing. The log prefix shows the time of each line.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,15 +20,22 @@ cmdenv-express-mode=false
 *.tcptester.cmdenv-log-level=DEBUG
 *.cli_app.cmdenv-log-level=INFO
 **.cmdenv-log-level=OFF
+cmdenv-log-prefix="[%c] %t: "
 
 # script format: "time numbytes; time numbytes; ..."
 *.cli_app.sendScript="1.0 1024"
 *.cli_app.statusRequestScript="1.5"
+*.cli_app.logSocketStatus=true
 
 include ../../lib/defaults.ini
 
+%# The client prints the STATUS block when the reply arrives, before it dispatches it (TcpTestClient::handleMessage()
+%# of lib/TcpTestClient.cc). It passes the reply to its socket only when belongsToSocket() finds the SocketInd tag
+%# with the ID of the socket (TcpSocket.cc:550-555), else it deletes the reply. The socket passes the reply to the
+%# callback (TcpSocket.cc:522-527), which logs the next line (logSocketStatus in lib/TcpTestClient.ned). The
+%# connection is open, so the state is ESTABLISHED.
 %contains-regex: stdout
-STATUS: caState=[^\n]*
+\] 1\.5: STATUS: caState=[^\n]*\n(\[\] 1\.5: STATUS: [^\n]*\n)*\[\] 1\.5: STATUS: state=ESTABLISHED\n\[testing\] 1\.5: cli_app: the socket got the STATUS reply, state=ESTABLISHED\n
 
 %contains: stdout
 [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384

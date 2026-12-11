@@ -1,8 +1,12 @@
 %description:
 Tests the default of icmpSequenceCheck (false): the hard error of tcp_icmp_seq_1,
-which quotes sequence number 100000, aborts the connection in SYN_SENT, as RFC
-9293 section 3.9.2.2 says for each ICMP error of a connection. A control:
-master behaves the same.
+Protocol Unreachable (3/2), which quotes sequence number 100000, aborts the
+connection in SYN_SENT, as RFC 9293 section 3.9.2.2 says for a hard error. The
+application gets TCP_I_CONNECTION_REFUSED when the error arrives, at t=0.002,
+and the client sends no second SYN. tcp_icmp_seq_1 is the same run with
+icmpSequenceCheck on, in which the client ignores the error and opens the
+connection with its second SYN at t=3.001. The log prefix shows the time of
+each line.
 
 %inifile: omnetpp.ini
 [General]
@@ -13,28 +17,31 @@ cmdenv-event-banners=false
 cmdenv-express-mode=false
 
 *.testing=true
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 sim-time-limit = 10s
+*.cli_app.logIndications = true
 *.tcptester.script="A1 icmp 3 2 100000"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%file: postrun.pl
-open FILE, '<test.out';
-while($sor = <FILE>)
-{
-    if ($sor =~ /^\[testing\]: (.*)$/)
-    {
-        print "$1\n";
-    }
-}
+%# The tester dump and the indications of the client application, with the time of each line.
+%postrun-command: grep "^\[testing\] [0-9.]*: \(\[\|cli_app:\)" test.out > test_1.out || true
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command:  perl ./postrun.pl
-%#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# answering with an ICMP error
+%# Destination Unreachable with code 2 is a hard error, and a TCP SHOULD abort the connection (rfc9293.txt:2856-2860,
+%# SHLD-26); with icmpSequenceCheck false, the error counts whatever sequence number it quotes (Tcp.ned:606). The
+%# tester sends the error at 0.001, and it reaches the client 1 ms later. The application learns of the failed open
+%# by TCP_I_CONNECTION_REFUSED (TcpCommand.msg:48) at once, as Linux ends the socket with the error in SYN_SENT
+%# (tcp_ipv4.c:610-622). The client sends nothing more: without the abort, it would send its SYN again after the
+%# initial RTO of 3 s, at 3.001, as tcp_icmp_seq_1 shows. The model then also sends TCP_I_CLOSED; this test does not
+%# judge it. A TCP may also pass the error itself to the application before the refusal, as TCP_I_ICMPv4_ERROR
+%# (TcpCommand.msg:53), as Linux queues the error (ip_icmp_error()) before it ends the socket (tcp_ipv4.c:619-622); so
+%# the test accepts other indications at 0.002 between the dump line and the refusal.
+%contains-regex: test_1.out
+\[testing\] 0\.001: \[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(\[testing\] 0\.002: cli_app: [^\n]*\n)*\[testing\] 0\.002: cli_app: TCP_I_CONNECTION_REFUSED\n
+%contains-regex: test_1.out
+\[testing\] [0-9.]+: \[[0-9.]+\] tcpdump finished, A:1 B:0 segments\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

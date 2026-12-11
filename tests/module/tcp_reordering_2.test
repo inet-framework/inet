@@ -1,12 +1,17 @@
 %description:
 Tests that the reordering detection does not take one ACK of in-order data
-and of later data as reordering. The client sends six segments at once, and the
-tester drops the fourth and the fifth. The server delays its ACKs: it
-acknowledges the first two segments, holds the ACK of the third, and sends
-it at once at the sixth, with a SACK of the sixth. This ACK acknowledges
-the third segment and SACKs the sixth, but no segment arrived out of order,
-so the reordering degree stays 3 (RFC 8985 step 3 takes the newly
-acknowledged segments in ascending order, Linux compares with prior_fack).
+and of later data as reordering. The client writes 2000 bytes at t=1 and 3000
+bytes at t=2, whose ACKs grow cwnd to 4500 in slow start, and then 4000 bytes
+at t=3, eight segments at once. The tester drops the fourth to the seventh of
+them. The server delays its ACKs: it acknowledges the first two segments,
+holds the ACK of the third, and sends it at once at the eighth, with a SACK of
+the eighth. This ACK acknowledges the third segment and SACKs the eighth, but
+no segment arrived out of order, so the reordering degree stays 3 (RFC 8985
+step 3 takes the newly acknowledged segments in ascending order, Linux
+compares with prior_fack). A detection that compared the third segment with
+the SACK of the same ACK would find a distance of five segments, more than the
+degree of 3, and raise the degree to 5. STATUS at t=2.5 and t=4 gives the
+degree. The log prefix shows the time of each line.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,11 +22,11 @@ network = inet.test.moduletest.lib.TcpTestNet1
 
 cmdenv-event-banners=false
 cmdenv-express-mode=false
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 *.testing=false
 
-*.tcptester.script="A6 delete; A7 delete"  # the fourth and the fifth segment of the burst
+*.tcptester.script="A16 delete; A17 delete; A18 delete; A19 delete"  # the fourth to the seventh segment of the burst of t=3
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -31,8 +36,9 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 3000"
+*.cli_app.sendScript="1 2000;2 3000;3 4000"
 *.cli_app.tClose=-1s
+*.cli_app.statusRequestScript="2.5,4"
 
 *.srv_app.active=false
 *.srv_app.localAddress="10.0.0.2"
@@ -51,19 +57,29 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.lossDetectionMode = "rack"
 *.*_tcp.adaptiveReorderingEnabled = true
-*.*_tcp.initialCwnd = 10
+*.*_tcp.initialWindow = "rfc3390"
 *.srv_tcp.delayedAcksEnabled = true
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# four later segments are SACKed, then the delayed one arrives...
-%# one ACK acknowledges the third segment and SACKs the sixth...
-%contains: stdout
-[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1501 win 4500   Option(s): NOP NOP SACK[2501,3001)
+%# The stimulus: the ACK of the first two segments of t=3 without a SACK, then the ACK of the third, 6001:6501, with the
+%# SACK of the eighth, 8501:9001, which arrived out of order (rfc5681.txt:421-423; rfc2018.txt:245-249, 254-257). The
+%# receiver chooses its window, so the test leaves it free.
+%contains-regex: stdout
+\[3\.003 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 6001 win [0-9]+ *\n\[testing\] 3\.003: \[3\.003 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 6501 win [0-9]+   Option\(s\): NOP NOP SACK\[8501,9001\)\n
 
-%# ...and the reordering degree does not change
-%not-contains: stdout
-reordering degree updated
-%contains: stdout
-[1.009] tcpdump finished, A:10 B:5 segments
+%# The degree starts at 3 (Linux net.ipv4.tcp_reordering, tcp_ipv4.c:3446). At B008 no segment was SACKed before, so
+%# prior_fack is SND.UNA, 6001 (tcp_input.c:4310; include/net/tcp.h:2368-2371), and the newly acknowledged 6001:6501
+%# does not lie below it: no reordering (tcp_input.c:3652, 3754-3756). RFC 8985 also finds none, as it takes the
+%# segments in ascending order of their end (rfc8985.txt:721-728). A detection against the highest SACK of this ACK,
+%# 8501, would give 8501 - 6001 = 2500 bytes, more than the degree of 3 segments, and the degree 5
+%# (tcp_input.c:1282-1298). The recovery of the four lost segments that follows sees no reordering either: its
+%# retransmissions do not count (tcp_input.c:3641-3652). adaptiveReorderingEnabled turns the degree on (Tcp.ned:553).
+%contains-regex: stdout
+\] 2\.5: STATUS: reordering=3\n.*\] 4: STATUS: reordering=3\n
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

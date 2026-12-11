@@ -9,6 +9,10 @@ its ACK covers the flight, so no RTO is necessary. That ACK gives no D-SACK,
 so the probe repaired a loss, but the sender decides only at the first ACK
 above the probe (section 7.4.2). The receiver delays that ACK, so it comes
 at t=6.203, and the sender sets ssthresh and cwnd as a fast recovery does.
+STATUS replies show it: at t=6.1 ssthresh still has its initial value, and
+at t=6.5 ssthresh is 1000 and cwnd 1000, or up to 1500 if slow start or
+congestion avoidance also counts this ACK. The log prefix shows the time of
+each line.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -18,7 +22,7 @@ network = inet.test.moduletest.lib.TcpTestNet1
 
 cmdenv-event-banners=false
 cmdenv-express-mode=false
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 *.testing=false
 
@@ -34,6 +38,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 2000;6 500"
 *.cli_app.tClose=-1s
+*.cli_app.statusRequestScript="0.5,6.1,6.5"
 
 *.srv_app.active=false
 *.srv_app.localAddress="10.0.0.2"
@@ -56,14 +61,11 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the probe retransmits the lost tail...
-%contains: stdout
-TLP: probing by retransmitting the last 500 bytes
-
 %# The ACK of 1001 reaches A at t=1.004, 4 ms after the data, so SRTT is 4 ms (rfc6298.txt:133-135). The probe
 %# timeout restarts at this ACK (rfc8985.txt:935-938); it is 2*SRTT (rfc8985.txt:971-973) plus 2 ms, which Linux
 %# adds when more than one segment is in flight (tcp_output.c:3126-3130; TCP_TIMEOUT_MIN_US, include/net/tcp.h:165).
-%# So it expires at t=1.014. No new data waits, so the probe is the highest-sequence segment (rfc8985.txt:1011-1013).
+%# So it expires at t=1.014. No new data waits, so the probe retransmits the highest-sequence segment, the lost
+%# tail (rfc8985.txt:1011-1013).
 %contains: stdout
 [1.015 A007] A.1000 > B.2000: A P 1501:2001(500) ack 501 win 5000
 
@@ -72,13 +74,26 @@ TLP: probing by retransmitting the last 500 bytes
 %contains: stdout
 [1.017 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000
 
-%# ...and the first ACK above the probe gives the congestion response (rfc8985.txt:1131-1134); it is the ACK of the 500
-%# bytes of t=6, which the receiver delays by 200 ms (delayedAckTimeout, Tcp.ned:515), so it comes at t=6.203
-%contains: stdout
-TLP: the probe repaired a lost tail, cwnd reduced to ssthresh=1000
+%# This ACK covers TLP.end_seq, 2001, but not more, and it has no D-SACK, so the TLP episode goes on and nothing
+%# reacts yet (rfc8985.txt:1125-1136): STATUS at t=6.1 gives the ssthresh of STATUS at t=0.5, before any data. The
+%# first ACK above the probe ends the episode with the congestion response (rfc8985.txt:1114-1121, 1131-1134): the
+%# ACK of the 500 bytes of t=6, which the receiver delays by 200 ms (delayedAckTimeout, Tcp.ned:515), so it reaches
+%# A at t=6.204. The response is that of a fast recovery: ssthresh is at most max(FlightSize / 2, 2*SMSS)
+%# (rfc5681.txt:375-379), with 500 bytes in flight max(250, 1000) = 1000, and equation (4) and Linux keep it at
+%# 2*SMSS or more (tcp_cong.c:519); so it is 1000. cwnd is ssthresh at the ACK that ends the recovery
+%# (rfc5681.txt:525-527; Linux tcp_end_cwnd_reduction(), tcp_input.c:3020-3023), and this ACK, a full ACK, is that
+%# ACK. A TCP may also count this ACK for the growth of cwnd. cwnd then equals ssthresh, so it may use slow start or
+%# congestion avoidance (rfc5681.txt:288-290): slow start adds at most SMSS, min(N, SMSS) = 500 for the N = 500 bytes
+%# of this ACK (rfc5681.txt:292-293, 300-302), and congestion avoidance less, SMSS*SMSS/cwnd = 250 by equation (3)
+%# (rfc5681.txt:350-353). So STATUS at t=6.5 gives ssthresh 1000 and a cwnd from 1000 to 1500.
+%contains-regex: stdout
+\] 0\.5: STATUS: cwnd=[0-9]+ ssthresh=([0-9]+)\n.*\] 6\.1: STATUS: cwnd=[0-9]+ ssthresh=\1\n.*\] 6\.5: STATUS: cwnd=(1[0-4][0-9]{2}|1500) ssthresh=1000\n
 
-%not-contains: stdout
-Performing retransmission
+%# The probe repairs the loss, so no retransmission timeout sends the tail again: A sends the SYN, the ACK, four
+%# segments, the probe and the 500 bytes of t=6, and B the SYN-ACK and three ACKs.
+%contains-regex: stdout
+\] tcpdump finished, A:8 B:4 segments\n
+
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

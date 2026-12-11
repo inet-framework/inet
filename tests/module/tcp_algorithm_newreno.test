@@ -1,15 +1,39 @@
 %description:
-Test tcp algorithms with PER
+Tests TcpNewReno with packet errors. The client sends 1 MB to the sink over a
+link of 10 Mbps with a queue of 10 packets, with a packet error rate (PER) of 0
+to 5 percent in seven runs, and the sink receives all of it in each run. A
+script reads the results: the runs with a PER of 1 percent or more (runs 4 to
+6) lose data packets to bit errors, and run 0, which has no bit errors, loses
+them to the overflows of the queue; the first change of the ssthresh signal of
+the client in run 0 shows the response to a loss: NewReno sets ssthresh to at
+most the half of the flight (RFC 5681). SACK is off, so that NewReno recovers
+by its partial ACKs (RFC 6582): the overflows of run 0 lose several segments of
+one window before the first change of ssthresh, and NewReno repairs them in one
+recovery, with one change of ssthresh and without a retransmission timeout,
+where Reno needs a timeout or a second fast retransmit with a second reduction.
+The scalar file of run 0 shows that the module parameter chooses TcpNewReno.
 
 %#################################################################################################################
 
 %inifile: omnetpp.ini
 
 [General]
-record-vector-results = false
+# the signals of the connection of the client (TcpConnection.ned:31, 35-36, 51-57), the overflows of the queue of
+# the client (PacketQueue.ned:94) and the bit errors at the receiver of the server, and no other vector
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.client.tcp.conn-*.unacked:vector.vector-recording = true
+**.client.tcp.conn-*.numRtos:vector.vector-recording = true
+**.client.tcp.conn-*.rtt:vector.vector-recording = true
+**.client.tcp.conn-*.sndNxt:vector.vector-recording = true
+**.client.tcp.conn-*.rcvAck:vector.vector-recording = true
+**.client.ppp[*].queue.droppedPacketLengthsQueueOverflow:vector.vector-recording = true
+**.server.ppp[*].ppp.packetDropIncorrectlyReceived:vector(packetBytes).vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 output-scalar-file = "${resultdir}/${configname}-#${runnumber}.sca"
+output-vector-file = "${resultdir}/${configname}-#${runnumber}.vec"
 cmdenv-event-banners=false
 cmdenv-express-mode=true
 
@@ -30,6 +54,8 @@ description = "inet_TCP <---> inet_TCP with algorithms"
 *.server*.tcpType = "Tcp"
 *.client*.tcpType = "Tcp"
 **.tcp.tcpAlgorithmClass = "TcpNewReno"
+# no SACK, so that NewReno recovers by its partial ACKs (RFC 6582); the SACK option is optional (rfc2018.txt:128)
+**.tcp.sackSupport = false
 *.per = 0.01 * ${per=0, 0.1, 0.2, 0.5, 1, 2, 5}
 
 
@@ -81,6 +107,96 @@ scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 %contains: results/General-#6.sca
 scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 
+%file: losses.pl
+# For each run: the data packets that were lost on the way to the server (the bit errors of PER at the receiver of
+# the server, and the overflows of the queue of the client; the queue of the server carries only ACKs), and the
+# retransmission timeouts of the client. For run 0, which has no bit errors (PER 0): the first change of the
+# ssthresh signal of the client, with the flight (the signal unacked) and cwnd before it, whether it comes before
+# the first lost packet, the lowest cwnd from it until the next change of ssthresh, the ssthresh 0.1 s after it, and
+# the bandwidth-delay product of the path, 10 Mbps times the smallest RTT sample of the client. Then the lost data
+# packets before that change, and the changes of ssthresh from it until its recovery ends: until the first ACK above
+# the highest sequence number that the client sent before it (the signals sndNxt, the sequence number of each data
+# segment sent, and rcvAck, the ACK number of each segment received).
+for my $run (0 .. 6) {
+    my (%sca, %id, %samples);
+    open SCA, "<results/General-#$run.sca";
+    while (my $line = <SCA>) { $sca{"$1 $2"} = $3 if $line =~ /^scalar (\S+) (\S+) (\S+)/; }
+    close SCA;
+    my $lost = ($sca{'ClientServer.server.ppp[0].ppp packetDropIncorrectlyReceived:count'} || 0)
+        + ($sca{'ClientServer.client.ppp[0].queue droppedPacketsQueueOverflow:count'} || 0);
+    open VEC, "<results/General-#$run.vec";
+    while (my $line = <VEC>) {
+        if ($line =~ /^vector (\d+) ClientServer\.client\.tcp\.conn-\d+ (\w+):vector /) { $id{$2} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.client\.ppp\[0\]\.queue droppedPacketLengthsQueueOverflow:vector /) { $id{overflow} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.server\.ppp\[0\]\.ppp packetDropIncorrectlyReceived:vector/) { $id{biterror} = $1; }
+        elsif ($line =~ /^(\d+)\t(\d+)\t(\S+)\t(\S+)/) { push @{$samples{$1}}, [$2, $3, $4]; }
+    }
+    close VEC;
+    my @get = map { defined $id{$_} && $samples{$id{$_}} ? $samples{$id{$_}} : [] } ('cwnd', 'ssthresh', 'unacked', 'numRtos', 'rtt', 'overflow', 'biterror', 'sndNxt', 'rcvAck');
+    my ($cwnd, $ssthresh, $unacked, $rtos, $rtt, $overflow, $biterror, $sndNxt, $rcvAck) = @get;
+    my $timeouts = @$rtos ? $rtos->[-1][2] : 0;
+    print "run $run: lost data packets $lost, timeouts $timeouts\n";
+    next if $run != 0;
+    my @changes = grep { $_->[2] ne 'inf' } @$ssthresh;
+    if (!@changes) { print "run 0: no change of ssthresh\n"; next; }
+    my ($event, $time, $value) = @{$changes[0]};
+    my $next = @changes > 1 ? $changes[1][0] : 1e18;
+    my ($flight, $window) = (0, 0);
+    for (@$unacked) { $flight = $_->[2] if $_->[0] < $event; }
+    for (@$cwnd) { $window = $_->[2] if $_->[0] < $event; }
+    my $firstLoss = 1e18;
+    for (@$overflow, @$biterror) { $firstLoss = $_->[0] if $_->[0] < $firstLoss; }
+    my $lowest = 1e18;
+    for (@$cwnd) { $lowest = $_->[2] if $_->[0] >= $event && $_->[0] < $next && $_->[2] < $lowest; }
+    $lowest = $window if $lowest == 1e18;
+    my $later = $value;
+    for (@$ssthresh) { $later = $_->[2] if $_->[1] <= $time + 0.1; }
+    my $minRtt = 1e18;
+    for (@$rtt) { $minRtt = $_->[2] if $_->[2] > 0 && $_->[2] < $minRtt; }
+    printf "run 0: the first change of ssthresh: %d, flight %d, cwnd %d, ratio %.3f, before the first lost packet: %s\n",
+        $value, $flight, $window, $value / $flight, $event < $firstLoss ? 'yes' : 'no';
+    print "run 0: lowest cwnd until the next change of ssthresh: $lowest\n";
+    printf "run 0: ssthresh 0.1 s after its first change: %d, bandwidth-delay product: %d\n", $later, 10e6 / 8 * $minRtt;
+    my $lostBefore = grep { $_->[0] < $event } @$overflow, @$biterror;
+    my $highest = -1;
+    for (@$sndNxt) { $highest = $_->[2] if $_->[0] < $event && $_->[2] > $highest; }
+    my $end;
+    for (@$rcvAck) { if ($_->[0] > $event && $_->[2] > $highest) { $end = $_->[0]; last; } }
+    my ($count, $previous) = (0, 'inf');
+    for (@$ssthresh) {
+        $count++ if $_->[0] >= $event && defined $end && $_->[0] <= $end && $_->[2] ne $previous;
+        $previous = $_->[2];
+    }
+    printf "run 0: lost data packets before the first change of ssthresh: %d, changes of ssthresh until its recovery ends: %s\n",
+        $lostBefore, defined $end ? $count : 'no end';
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./losses.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The parameter tcpAlgorithmClass chooses the algorithm of each connection (Tcp.ned:533); the listening connection of
+%# the server records its type in the scalar file.
+%contains-regex: results/General-#0.sca
+par ClientServer\.server\.tcp\.conn-[0-9]+\.algorithm typename "\\"inet\.transportlayer\.tcp\.flavours\.TcpNewReno\\""
+%# From a PER of 1 %, each of the about 700 data packets of a run meets a bit error with that probability
+%# (ClientServer.ned:25), so each of these runs loses data packets.
+%contains-regex: postrun-command(1).out
+run 4: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 5: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 6: lost data packets [1-9][0-9]*, timeouts [0-9]+\n
+%# The overflows of the queue in slow start lose several segments of one window in run 0 (PacketQueue.ned:92-94): the
+%# script counts the drops before the first change of ssthresh, which all come within one RTT after the first drop,
+%# so all fall between snd_una and the recover point of that recovery; the test requires two or more. NewReno
+%# responds with an ssthresh of no more than max(FlightSize / 2, 2*SMSS) (rfc5681.txt:375-379), and at each partial
+%# ACK it retransmits the first unacknowledged segment and stays in fast recovery (rfc6582.txt:287-290, 299-300;
+%# TcpNewReno.ned:10), until an ACK covers recover, the highest sequence number sent when the recovery began
+%# (rfc6582.txt:246-248, 260-261, 273). It reduces ssthresh once for the recovery: three duplicate ACKs whose ACK
+%# does not cover more than recover start no new fast retransmit and do not reset ssthresh (rfc6582.txt:243-250). So
+%# it repairs the lost segments one per RTT, a few tens of milliseconds each, without a retransmission timeout, which
+%# is 1 s or more (rfc6298.txt:157-158), and which the first partial ACK restarts (rfc6582.txt:303-304). Plain Reno
+%# leaves fast recovery at the first partial ACK: it then needs a timeout, or a new fast retransmit with a new
+%# reduction of ssthresh before the recovery ends, and fails either way.
+%contains-regex: postrun-command(1).out
+run 0: lost data packets ([2-9]|[1-9][0-9]+), timeouts 0\nrun 0: the first change of ssthresh: [0-9]+, flight [0-9]+, cwnd [0-9]+, ratio 0\.([0-4][0-9][0-9]|500), before the first lost packet: no\n
+%contains-regex: postrun-command(1).out
+run 0: lost data packets before the first change of ssthresh: ([2-9]|[1-9][0-9]+), changes of ssthresh until its recovery ends: 1\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

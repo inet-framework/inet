@@ -57,6 +57,31 @@ class INET_API TcpTestClient : public cSimpleModule
 
     int ctr;
 
+    // logSocketStatus: the callback of the first socket. It logs a line when the socket passes a STATUS reply to it,
+    // which TcpSocket::processMessage() does only for a reply whose SocketInd tag names this socket; for each other
+    // indication it does what processMessage() does without a callback. Declared before the socket, so that it
+    // outlives the socket, whose destructor calls socketDeleted().
+    class SocketStatusCallback : public TcpSocket::ICallback
+    {
+      public:
+        TcpTestClient *owner = nullptr;
+        virtual void socketDataArrived(TcpSocket *socket, Packet *packet, bool urgent) override { delete packet; }
+        virtual void socketAvailable(TcpSocket *socket, TcpAvailableInfo *availableInfo) override
+        {
+            socket->accept(availableInfo->getNewSocketId());
+        }
+        virtual void socketEstablished(TcpSocket *socket) override {}
+        virtual void socketPeerClosed(TcpSocket *socket) override {}
+        virtual void socketClosed(TcpSocket *socket) override {}
+        virtual void socketFailure(TcpSocket *socket, int code) override {}
+        virtual void socketStatusArrived(TcpSocket *socket, TcpStatusInfo *status) override
+        {
+            owner->printSocketStatus(status);
+        }
+        virtual void socketDeleted(TcpSocket *socket) override {}
+    };
+    SocketStatusCallback socketStatusCallback;
+
     TcpSocket socket;
     TcpSocket extraSockets[NUM_EXTRA];
     // fork=true: the first connection that the listener forks, from its TCP_I_ESTABLISHED on; the SENDs of the
@@ -85,6 +110,7 @@ class INET_API TcpTestClient : public cSimpleModule
     void parseScript(const char *script, Commands& commands);
     void parseStatusRequestScript(const char *script);
     void printStatus(TcpStatusInfo *status);
+    void printSocketStatus(TcpStatusInfo *status);
     std::string makeMsgName();
     void handleSelfMessage(cMessage *msg);
     void scheduleNextSend();
@@ -207,6 +233,11 @@ void TcpTestClient::printStatus(TcpStatusInfo *status)
     EV_INFO << "STATUS: reordering=" << status->getReordering() << "\n";
     // the state of the connection, as Linux tcpi_state; the last line of the block
     EV_INFO << "STATUS: state=" << status->getStateName() << "\n";
+}
+
+void TcpTestClient::printSocketStatus(TcpStatusInfo *status)
+{
+    EV_INFO_C("testing") << getFullName() << ": the socket got the STATUS reply, state=" << status->getStateName() << "\n";
 }
 
 TcpSocket& TcpTestClient::getSendSocket()
@@ -426,6 +457,10 @@ void TcpTestClient::handleSelfMessage(cMessage *msg)
             socket.setReceiveBufferSize(par("socketReceiveBufferSize"));
             socket.setSynRetries(par("socketSynRetries"));
             socket.setTCPAlgorithmClass(par("tcpAlgorithmClass").stringValue());
+            if (par("logSocketStatus").boolValue()) {
+                socketStatusCallback.owner = this;
+                socket.setCallback(&socketStatusCallback);
+            }
 
             if (par("active"))
                 socket.connect(L3Address(connectAddress), connectPort, par("fastOpen"));

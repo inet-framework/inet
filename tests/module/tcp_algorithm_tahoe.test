@@ -1,15 +1,34 @@
 %description:
-Test tcp algorithms with PER
+Tests TcpTahoe with packet errors. The client sends 1 MB to the sink over a
+link of 10 Mbps with a queue of 10 packets, with a packet error rate (PER) of 0
+to 5 percent in seven runs, and the sink receives all of it in each run. A
+script reads the results: the runs with a PER of 1 percent or more (runs 4 to
+6) lose data packets to bit errors, and run 0, which has no bit errors, loses
+them to the overflows of the queue; the first change of the ssthresh signal of
+the client in run 0 shows the response to a loss: at the fast retransmit,
+before any timeout, Tahoe sets ssthresh to at most the half of the flight, and,
+without fast recovery, cwnd to one segment. The scalar file of run 0 shows that
+the module parameter chooses TcpTahoe.
 
 %#################################################################################################################
 
 %inifile: omnetpp.ini
 
 [General]
-record-vector-results = false
+# the signals of the connection of the client (TcpConnection.ned:36, 51-57), the overflows of the queue of the client
+# (PacketQueue.ned:94) and the bit errors at the receiver of the server, and no other vector
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.client.tcp.conn-*.unacked:vector.vector-recording = true
+**.client.tcp.conn-*.numRtos:vector.vector-recording = true
+**.client.tcp.conn-*.rtt:vector.vector-recording = true
+**.client.ppp[*].queue.droppedPacketLengthsQueueOverflow:vector.vector-recording = true
+**.server.ppp[*].ppp.packetDropIncorrectlyReceived:vector(packetBytes).vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 output-scalar-file = "${resultdir}/${configname}-#${runnumber}.sca"
+output-vector-file = "${resultdir}/${configname}-#${runnumber}.vec"
 cmdenv-event-banners=false
 cmdenv-express-mode=true
 
@@ -81,6 +100,79 @@ scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 %contains: results/General-#6.sca
 scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 
+%file: losses.pl
+# For each run: the data packets that were lost on the way to the server (the bit errors of PER at the receiver of
+# the server, and the overflows of the queue of the client; the queue of the server carries only ACKs), and the
+# retransmission timeouts of the client. For run 0, which has no bit errors (PER 0): the first change of the
+# ssthresh signal of the client, with the flight (the signal unacked) and cwnd before it, whether it comes before
+# the first lost packet, the count of timeouts up to it (the signal numRtos at or before its event), the lowest cwnd
+# from it until the next change of ssthresh, the ssthresh 0.1 s after it, and the bandwidth-delay product of the
+# path, 10 Mbps times the smallest RTT sample of the client.
+for my $run (0 .. 6) {
+    my (%sca, %id, %samples);
+    open SCA, "<results/General-#$run.sca";
+    while (my $line = <SCA>) { $sca{"$1 $2"} = $3 if $line =~ /^scalar (\S+) (\S+) (\S+)/; }
+    close SCA;
+    my $lost = ($sca{'ClientServer.server.ppp[0].ppp packetDropIncorrectlyReceived:count'} || 0)
+        + ($sca{'ClientServer.client.ppp[0].queue droppedPacketsQueueOverflow:count'} || 0);
+    open VEC, "<results/General-#$run.vec";
+    while (my $line = <VEC>) {
+        if ($line =~ /^vector (\d+) ClientServer\.client\.tcp\.conn-\d+ (\w+):vector /) { $id{$2} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.client\.ppp\[0\]\.queue droppedPacketLengthsQueueOverflow:vector /) { $id{overflow} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.server\.ppp\[0\]\.ppp packetDropIncorrectlyReceived:vector/) { $id{biterror} = $1; }
+        elsif ($line =~ /^(\d+)\t(\d+)\t(\S+)\t(\S+)/) { push @{$samples{$1}}, [$2, $3, $4]; }
+    }
+    close VEC;
+    my @get = map { defined $id{$_} && $samples{$id{$_}} ? $samples{$id{$_}} : [] } ('cwnd', 'ssthresh', 'unacked', 'numRtos', 'rtt', 'overflow', 'biterror');
+    my ($cwnd, $ssthresh, $unacked, $rtos, $rtt, $overflow, $biterror) = @get;
+    my $timeouts = @$rtos ? $rtos->[-1][2] : 0;
+    print "run $run: lost data packets $lost, timeouts $timeouts\n";
+    next if $run != 0;
+    my @changes = grep { $_->[2] ne 'inf' } @$ssthresh;
+    if (!@changes) { print "run 0: no change of ssthresh\n"; next; }
+    my ($event, $time, $value) = @{$changes[0]};
+    my $next = @changes > 1 ? $changes[1][0] : 1e18;
+    my ($flight, $window) = (0, 0);
+    for (@$unacked) { $flight = $_->[2] if $_->[0] < $event; }
+    for (@$cwnd) { $window = $_->[2] if $_->[0] < $event; }
+    my $firstLoss = 1e18;
+    for (@$overflow, @$biterror) { $firstLoss = $_->[0] if $_->[0] < $firstLoss; }
+    my $lowest = 1e18;
+    for (@$cwnd) { $lowest = $_->[2] if $_->[0] >= $event && $_->[0] < $next && $_->[2] < $lowest; }
+    $lowest = $window if $lowest == 1e18;
+    my $later = $value;
+    for (@$ssthresh) { $later = $_->[2] if $_->[1] <= $time + 0.1; }
+    my $minRtt = 1e18;
+    for (@$rtt) { $minRtt = $_->[2] if $_->[2] > 0 && $_->[2] < $minRtt; }
+    my $timeoutsUpTo = 0;
+    for (@$rtos) { $timeoutsUpTo = $_->[2] if $_->[0] <= $event; }
+    printf "run 0: the first change of ssthresh: %d, flight %d, cwnd %d, ratio %.3f, before the first lost packet: %s, timeouts up to it: %d\n",
+        $value, $flight, $window, $value / $flight, $event < $firstLoss ? 'yes' : 'no', $timeoutsUpTo;
+    print "run 0: lowest cwnd until the next change of ssthresh: $lowest\n";
+    printf "run 0: ssthresh 0.1 s after its first change: %d, bandwidth-delay product: %d\n", $later, 10e6 / 8 * $minRtt;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./losses.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The parameter tcpAlgorithmClass chooses the algorithm of each connection (Tcp.ned:533); the listening connection of
+%# the server records its type in the scalar file.
+%contains-regex: results/General-#0.sca
+par ClientServer\.server\.tcp\.conn-[0-9]+\.algorithm typename "\\"inet\.transportlayer\.tcp\.flavours\.TcpTahoe\\""
+%# From a PER of 1 %, each of the about 700 data packets of a run meets a bit error with that probability
+%# (ClientServer.ned:25), so each of these runs loses data packets.
+%contains-regex: postrun-command(1).out
+run 4: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 5: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 6: lost data packets [1-9][0-9]*, timeouts [0-9]+\n
+%# The overflows of the queue in slow start lose data in run 0 (PacketQueue.ned:92-94). Tahoe has fast retransmit but
+%# no fast recovery (TcpTahoe.ned:10-11). The fast retransmit sends the missing segment again after three duplicate
+%# ACKs, without waiting for the retransmission timer (rfc5681.txt:441-444), so the first change of ssthresh comes
+%# with no timeout before it: a Tahoe that responds only at the RTO fails. It sets ssthresh to no more than
+%# max(FlightSize / 2, 2*SMSS) (rfc5681.txt:375-379). Fast recovery is what keeps a TCP out of slow start after the
+%# fast retransmit (rfc5681.txt:455-458), so Tahoe, without it, goes back to slow start from one segment, as Tahoe
+%# does in the comparison of [FF96] (rfc5681.txt:854-856); the same window of one segment, the loss window LW,
+%# follows a timeout (rfc5681.txt:403-405), which this test excludes. One segment is the MSS of 1460 bytes, or 1448
+%# bytes of data with the timestamp option (Tcp.ned:490). Reno keeps cwnd near ssthresh and fails.
+%contains-regex: postrun-command(1).out
+run 0: lost data packets [1-9][0-9]*, timeouts [0-9]+\nrun 0: the first change of ssthresh: [0-9]+, flight [0-9]+, cwnd [0-9]+, ratio 0\.([0-4][0-9][0-9]|500), before the first lost packet: no, timeouts up to it: 0\nrun 0: lowest cwnd until the next change of ssthresh: (1448|1460)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
