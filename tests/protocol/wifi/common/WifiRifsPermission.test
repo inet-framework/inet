@@ -2,13 +2,15 @@
 Check RIFS permission through real HT management transmission and station publication.
 HT protection modes 0 and 2 require permission. This model selects zero in modes 1 and 3.
 VHT operation advertises zero for every protection mode.
-For mode 2, the AP advertises 40 MHz and the associated STA advertises only 20 MHz.
-The AP radio fixture supplies the 40 MHz capability for this management exchange.
+For mode 2, the AP advertises 40 MHz. The fixture uses an AP width override
+and a 20 MHz STA radio, and observes their management frames.
 
 %extraargs: -r 0..7
 
 %file: RifsPermission.cc
 // Author: Miguel González-López
+#include <set>
+
 #include "ProtocolTest.h"
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
@@ -40,26 +42,46 @@ class RifsFixtureReceiver : public Ieee80211Receiver {
 Define_Module(RifsFixtureReceiver);
 
 class RifsPermissionAudit : public cSimpleModule, public cListener {
-    bool advertised = false;
+    cModule *staMac = nullptr;
+    std::set<msgid_t> advertised;
+    bool beaconReceived = false;
+    bool stationCapabilitiesObserved = false;
     bool published = false;
   protected:
     void initialize() override {
         getModuleByPath("^.ap.wlan[0].mac")->subscribe(packetSentToLowerSignal, this);
+        staMac = getModuleByPath("^.sta1.wlan[0].mac");
+        staMac->subscribe(packetReceivedFromLowerSignal, this);
+        staMac->subscribe(packetSentToLowerSignal, this);
         scheduleAt(SimTime(900, SIMTIME_MS), new cMessage("check-publication"));
     }
-    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override {
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *) override {
         auto packet = dynamic_cast<Packet *>(value);
         if (!packet)
             return;
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        if (source == staMac && signal == packetSentToLowerSignal) {
+            if (header->getType() == ST_ASSOCIATIONREQUEST) {
+                auto body = packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength());
+                ASSERT(body->getHtCapabilitiesPresent());
+                ASSERT(!body->getHtCapabilities().supportedChannelWidth40Mhz);
+                stationCapabilitiesObserved = true;
+            }
+            return;
+        }
         if (header->getType() != ST_BEACON)
             return;
-        auto body = packet->peekAt<Ieee80211BeaconFrame>(header->getChunkLength());
+        if (source == staMac && (packet->hasBitError() || !advertised.count(packet->getTreeId())))
+            return;
+        auto body = packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
         ASSERT(body->getHtOperationPresent());
         ASSERT(body->getHtOperation().secondaryChannelOffset == par("secondaryOffset").intValue());
         if (body->getHtOperation().rifsMode != par("expected").boolValue())
             throw cRuntimeError("Advertised RIFS permission differs from the configured HT/VHT rule");
-        advertised = true;
+        if (source == staMac)
+            beaconReceived = true;
+        else
+            advertised.insert(packet->getTreeId());
     }
     void handleMessage(cMessage *message) override {
         delete message;
@@ -68,7 +90,6 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
         ASSERT(sta->bssStationData.isAssociated);
         auto peer = sta->findPeerHtState(ap->address);
         ASSERT(peer && peer->valid);
-        ASSERT(sta->localHtCapabilities.supportedChannelWidths.count(MHz(40)) == 0);
         auto band = physicallayer::Ieee80211CompliantBands::getBand(par("band").stringValue());
         auto element = makeHtOperationElement(band, peer->negotiatedCapabilities.operation);
         if (element.rifsMode != par("expected").boolValue())
@@ -76,7 +97,7 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
         published = true;
         emit(registerSignal("testRifsPublicationChecked"), 1L);
     }
-    void finish() override { ASSERT(advertised && published); }
+    void finish() override { ASSERT(beaconReceived && stationCapabilitiesObserved && published); }
 };
 Define_Module(RifsPermissionAudit);
 Define_ProtocolTest(wifi_rifs_permission) {
@@ -118,6 +139,7 @@ network = RifsPermissionNetwork
 **.wlan[*].opMode = ${op="n(mixed-2.4Ghz)","ac"}
 **.centerFrequency = ${op} == "ac" ? 5.18GHz : 2.412GHz
 **.wlan[*].radio.channelNumber = 0
+*.sta1.wlan[*].radio.bandwidth = 20MHz
 **.bandName = ${op} == "ac" ? "5 GHz (mapped 20 MHz)" : "2.4 GHz"
 **.wlan[*].mib.htProtectionMode = ${protection=0,1,2,3}
 *.ap.wlan[*].radio.transmitter.typename = "RifsFixtureTransmitter"
