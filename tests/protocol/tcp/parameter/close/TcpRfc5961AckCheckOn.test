@@ -1,6 +1,6 @@
 %description:
 
-Tcp.rfc5961AckCheck:on -- host1 drops a segment with a very old ACK and sends an ACK in reply.
+Tcp.rfc5961AckCheck:on -- host1 drops a segment with a very old ACK and sends an ACK in reply, and it ignores an old ACK inside the range.
 
 The claim (Tcp.ned): "the ACK check of RFC 5961 section 5.2, which RFC 9293 allows (MAY-12) and
 Linux uses: a segment whose ACK lies below SND.UNA - MAX.SND.WND is dropped, and an ACK goes in
@@ -10,9 +10,27 @@ The classes: off (false, the default) and on (true, the value of LinuxTcp). The 
 TcpConnection::processAckInEstabEtc() drops a segment whose ACK is below SND.UNA - MAX.SND.WND
 and sends an ACK, with true; with false, the ACK is an old duplicate, which changes nothing. This test separates "on" from "off".
 
-Host under test: host1, which sends 300000 bytes; host2 offers 65535 bytes. The tap writes the
-ACK number {isn} + 1 + 10000, far below SND.UNA - 65535, into the first ACK of host2 that
-acknowledges more than 200000 bytes. host1 sends no other pure ACK after the handshake. Observation: level 1, host1 sends a pure ACK in the instant of the old ACK.
+RFC 5961 gives the range: "only ACKs that are in the range ((SND.UNA - MAX.SND.WND) <= SEG.ACK <=
+SND.NXT) get through" (rfc5961.txt:606-609), where MAX.SND.WND is "the largest window that the local
+sender has ever received from its peer" (rfc5961.txt:611-612), not the current window SND.WND; an
+ACK below SND.UNA inside the range stays an old duplicate ACK that "can be ignored"
+(rfc9293.txt:3756). Linux accepts it too, when it lies within the bytes acknowledged so far
+(tcp_input.c:4275-4281).
+
+Host under test: host1, which sends 300000 bytes; host2 offers 65535 bytes, so MAX.SND.WND of host1
+is 65535. The tap writes the ACK number {isn} + 1 + 10000, far below SND.UNA - 65535, into the first
+ACK of host2 that acknowledges more than 200000 bytes. Into each ACK of host2 that acknowledges more
+than 230000 bytes and at most 250000, it writes the window of a receiver whose application stops
+reading at 230000: the right edge stays at {isn} + 1 + 230000 + 65535, so the window falls to about
+46000 bytes, below MAX.SND.WND (the window is the buffer space that is free, rfc9293.txt:2116-2119).
+It then writes the ACK number {isn} + 1 + 190000 into the first ACK of host2 that acknowledges more
+than 250000 bytes: below SND.UNA by about 60000 bytes, more than SND.WND but less than MAX.SND.WND,
+so inside the range. host1 sends no other pure ACK after the handshake. Observation: level 1, host1
+sends a pure ACK in the instant of the very old ACK; at the old ACK inside the range, SND.UNA of
+host1 lies above it by more than the window of the last ACK before it (SND.WND) and by at most
+MAX.SND.WND, and host1 sends no pure ACK from the reply to the very old ACK until 0.5 s later, a time
+that covers the old ACK inside the range. A check with SND.WND in place of MAX.SND.WND, and a check
+that drops every ACK below SND.UNA, drop that segment and answer it with that pure ACK.
 
 %# parameter: Tcp.rfc5961AckCheck
 %# class: on
@@ -33,6 +51,10 @@ Define_ProtocolTestProgram()
     return ProtocolTest("TcpRfc5961AckCheckOn")
         .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo > {isn} + 1 + 200000").nth(1).set("tcp.ackNo", "{isn} + 1 + 10000")
                      .describe("the first ACK of host2 above 200000 bytes: an old ACK number"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo > {isn} + 1 + 250000").nth(1).set("tcp.ackNo", "{isn} + 1 + 190000")
+                     .describe("the first ACK of host2 above 250000 bytes: an old ACK number inside the range, below SND.UNA - SND.WND"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo > {isn} + 1 + 230000 && tcp.ackNo <= {isn} + 1 + 250000").set("tcp.window", "{isn} + 1 + 230000 + 65535 - tcp.ackNo")
+                     .describe("each ACK of host2 from 230000 to 250000 bytes: the right edge stays, the window falls below its maximum"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
@@ -45,7 +67,28 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == false && tcp.finBit == false && tcp.rstBit == false && pk.dataLength <= tcp.headerLength")
              .describe("the ACK of host1 in reply")
-             .within(0.001));
+             .within(0.001))
+        // From here on, a guard: the reply to a dropped segment leaves in the event of its arrival,
+        // so the guard must run before the old ACK inside the range arrives.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.synBit == false && tcp.finBit == false && tcp.rstBit == false && pk.dataLength <= tcp.headerLength")
+                             .describe("an ACK of host1 in reply to the old ACK inside the range")
+                             .within(0.5)))
+        // The stimulus of SND.WND: the window of the last ACK before the old ACK inside the range
+        // (RFC 9293 takes the window of an ACK with SND.UNA =< SEG.ACK, rfc9293.txt:3760-3763).
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.ackNo > {isn} + 1 + 230000 && tcp.ackNo <= {isn} + 1 + 250000")
+                                        .capture("lastWindow", "tcp.window")
+                                        .describe("each ACK at host1 with the fallen window")
+                                        .within(0.5)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo == {isn} + 1 + 190000")
+             .describe("the old ACK inside the range at host1")
+             .within(0.4))
+        .act(action()
+                 .describe("the ACK lies below SND.UNA by more than SND.WND and by at most MAX.SND.WND (an old ACK moves neither)")
+                 .assertModule("host1.tcp.conn-*", "state.snd_una > {isn} + 1 + 190000 && state.snd_una - ({isn} + 1 + 190000) > {lastWindow} && "
+                                                   "state.snd_una - ({isn} + 1 + 190000) <= state.max_window"));
 }
 
 %activity:

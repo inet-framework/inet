@@ -1,9 +1,31 @@
 %description:
 Tests icmpSequenceCheck, the rule of Linux (tcp_v4_err()) that RFC 5927 section
-4.1 describes. The tester answers the SYN of the client with Protocol
-Unreachable (3/2), a hard error, but its quoted segment carries sequence number
-100000, outside SND.UNA to SND.MAX (0 to 1). The client ignores the error as
-stale and opens the connection with its next SYN.
+4.1 describes: an ICMP error counts only when the sequence number of its quoted
+segment is in "SND.UNA =< SEG.SEQ < SND.NXT" (rfc5927.txt:540-541); Linux
+counts it in between(seq, snd_una, snd_nxt), which includes SND.NXT
+(tcp_ipv4.c:556-557, tcp.h:321-325). The tester answers the SYN of the client
+with Protocol Unreachable (3/2), a hard error, that quotes the SYN with a
+changed sequence number. The client opens at 1 s, so its ISS is 250000, the
+ISN clock at 1 s, one tick in 4 microseconds (Tcp.ned:484, rfc9293.txt:1022):
+SND.UNA is 250000 and SND.NXT is 250001. The tester adds 100000, 2 or
+4294967295 (-1 modulo 2^32) to the quoted sequence number, or nothing. The test
+has four runs, one for each quoted sequence number:
+- run 0: 350000, far above SND.NXT;
+- run 1: 250002, the nearest value above SND.NXT that both sources ignore
+  (250001, SND.NXT itself, is outside for RFC 5927 and inside for Linux, so no
+  run uses it);
+- run 2: 249999, SND.UNA - 1, the nearest value below SND.UNA; the ISS lies far
+  from 0, so SND.UNA - 1 does not wrap, and a check in modular arithmetic and a
+  check in plain unsigned arithmetic both see it below SND.UNA;
+- run 3: 250000, SND.UNA, the quoted SYN as it was sent, inside the range.
+In runs 0 to 2, the client ignores the error as stale, and it opens the
+connection with its next SYN at 4 s, after its RTO. In run 3, the error counts:
+a hard error aborts the connection (rfc9293.txt:2856-2860, SHLD-26; Linux
+tcp_ipv4.c:610-622 in SYN_SENT), so the client sends no SYN again. A check that
+ignores every error with icmpSequenceCheck on, or whose range excludes SND.UNA,
+fails run 3; a range that reaches below SND.UNA (a lower bound of SND.UNA - 1,
+or no lower bound) fails run 2, and a range that reaches above SND.NXT fails
+run 1.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,16 +39,25 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
+cmdenv-stop-batch-on-error = false
 *.cli_tcp.icmpSequenceCheck = true
-*.tcptester.script="A1 icmp 3 2 100000"
+*.cli_app.tOpen = 1s
+*.tcptester.script = ${script="A1 icmp 3 2 100000", "A1 icmp 3 2 2", "A1 icmp 3 2 4294967295", "A1 icmp 3 2"}
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%extraargs: -r 0..3
+%#--------------------------------------------------------------------------------------------------------------
+%# The lines of the tester of each run, after a line with the number of the run.
 %file: postrun.pl
 open FILE, '<test.out';
 while($sor = <FILE>)
 {
+    if ($sor =~ /^Preparing for running configuration General, (run #\d+)/)
+    {
+        print "$1\n";
+    }
     if ($sor =~ /^\[testing\]: (.*)$/)
     {
         print "$1\n";
@@ -35,16 +66,32 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Run 0 (and runs 1 and 2 the same): the client ignores the error, and its next SYN opens the connection.
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# answering with an ICMP error
-[3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
+[1.001 A001] A.1000 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024)# answering with an ICMP error
+[4.001 A002] A.1000 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[3.003 B001] A.1000 < B.2000: A S 750500:750500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[4.003 B001] A.1000 < B.2000: A S 1000500:1000500(0) ack 250001 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[3.005 A003] A.1000 > B.2000: A 1:1(0) ack 750501 win 16384 
+[4.005 A003] A.1000 > B.2000: A 250001:250001(0) ack 1000501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
-Ignoring the ICMP error: it quotes sequence number 100000, outside SND.UNA=0 to SND.MAX=1
+Ignoring the ICMP error: it quotes sequence number 350000, outside SND.UNA=250000 to SND.MAX=250001
+%#--------------------------------------------------------------------------------------------------------------
+%# Each run, with the lines of the tester only (a line of the tester dump starts with "["): in runs 0 to 2 the
+%# SYN goes again 3 s after the first one, the initial RTO of the client (initialRto, Tcp.ned:558, which
+%# lib/tcp-scenario.ini:25 sets to 3 s); in run 3 no segment follows the SYN until the end of the run.
+%contains-regex: postrun-command(1).out
+run #0\n(?:[^\[\n][^\n]*\n)*\[1\.001 A001\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[4\.001 A002\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #1\n(?:[^\[\n][^\n]*\n)*\[1\.001 A001\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[4\.001 A002\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #2\n(?:[^\[\n][^\n]*\n)*\[1\.001 A001\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[4\.001 A002\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #3\n(?:[^\[\n][^\n]*\n)*\[1\.001 A001\] A\.1000 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[10\.000\] tcpdump finished, A:1 B:0 segments
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Run statistics: total 4, successful 4
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

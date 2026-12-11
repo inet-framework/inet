@@ -1,7 +1,26 @@
 %description:
-Tests icmpSequenceCheck for ICMPv6 (Linux tcp_v6_err()): the tester answers the
-SYN of the client with Port Unreachable (1/4) that quotes sequence number
-100000, and the client ignores the error.
+Tests icmpSequenceCheck for ICMPv6 on an IPv6 connection: the rule of Linux
+(tcp_v6_err()) that RFC 5927 section 4.1 describes. An ICMP error counts only
+when the sequence number of its quoted segment is in "SND.UNA =< SEG.SEQ <
+SND.NXT" (rfc5927.txt:540-541); Linux counts it in between(seq, snd_una,
+snd_nxt), which includes SND.NXT (tcp_ipv6.c:456-457, tcp.h:321-325). The
+tester answers the SYN of the client with Port Unreachable (1/4), a hard error
+(RFC 5461 counts only the codes 0 and 3 of Destination Unreachable of ICMPv6 as
+soft, rfc5461.txt:180-183), that quotes the SYN with a changed sequence number.
+The ISS of the client is 0, so SND.UNA is 0 and SND.NXT is 1. The test has four
+runs, one for each quoted sequence number:
+- run 0: 100000, far above SND.NXT;
+- run 1: 2, the nearest value above SND.NXT that both sources ignore (1, SND.NXT
+  itself, is outside for RFC 5927 and inside for Linux, so no run uses it);
+- run 2: 4294967295, SND.UNA - 1, the nearest value below SND.UNA;
+- run 3: 0, SND.UNA, the quoted SYN as it was sent, inside the range.
+In runs 0 to 2, the client ignores the error as stale, and it opens the
+connection with its next SYN at 3 s, after its RTO. In run 3, the error counts:
+a hard error aborts the connection (rfc5461.txt:216-218; Linux
+tcp_ipv6.c:502-514 in SYN_SENT), so the client sends no SYN again. A check that
+ignores every error with icmpSequenceCheck on, or whose range excludes SND.UNA,
+fails run 3; a range that reaches below SND.UNA fails run 2, and a range that
+reaches above SND.NXT fails run 1.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,16 +34,28 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
+cmdenv-stop-batch-on-error = false
+*.cli_app.localAddress="fd00::1"
+*.cli_app.connectAddress="fd00::2"
+*.srv_app.localAddress="fd00::2"
+*.srv_app.connectAddress="fd00::1"
 *.cli_tcp.icmpSequenceCheck = true
-*.tcptester.script="A1 icmp6 1 4 100000"
+*.tcptester.script = ${script="A1 icmp6 1 4 100000", "A1 icmp6 1 4 2", "A1 icmp6 1 4 4294967295", "A1 icmp6 1 4"}
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%extraargs: -r 0..3
+%#--------------------------------------------------------------------------------------------------------------
+%# The lines of the tester of each run, after a line with the number of the run.
 %file: postrun.pl
 open FILE, '<test.out';
 while($sor = <FILE>)
 {
+    if ($sor =~ /^Preparing for running configuration General, (run #\d+)/)
+    {
+        print "$1\n";
+    }
     if ($sor =~ /^\[testing\]: (.*)$/)
     {
         print "$1\n";
@@ -33,6 +64,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Run 0 (and runs 1 and 2 the same): the client ignores the error, and its next SYN opens the connection.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# answering with an ICMP error
 [3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
@@ -43,6 +75,21 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Ignoring the ICMP error: it quotes sequence number 100000, outside SND.UNA=0 to SND.MAX=1
+%#--------------------------------------------------------------------------------------------------------------
+%# Each run, with the lines of the tester only (a line of the tester dump starts with "["): in runs 0 to 2 the
+%# SYN goes again at 3 s, the initial RTO of the client (initialRto, Tcp.ned:558, which lib/tcp-scenario.ini:25
+%# sets to 3 s); in run 3 no segment follows the SYN until the end of the run.
+%contains-regex: postrun-command(1).out
+run #0\n(?:[^\[\n][^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #1\n(?:[^\[\n][^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #2\n(?:[^\[\n][^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%contains-regex: postrun-command(1).out
+run #3\n(?:[^\[\n][^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[10\.000\] tcpdump finished, A:1 B:0 segments
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Run statistics: total 4, successful 4
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

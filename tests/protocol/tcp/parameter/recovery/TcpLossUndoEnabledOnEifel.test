@@ -1,6 +1,6 @@
 %description:
 
-Tcp.lossUndoEnabled:on-eifel -- the timestamp of the late original undoes the reduction.
+Tcp.lossUndoEnabled:on-eifel -- the timestamp of the late original undoes the reduction, and a real loss keeps it.
 
 The claim (Tcp.ned): "Undo a spurious cwnd/ssthresh reduction when D-SACK (RFC 2883) or
 timestamps (RFC 3522 Eifel) reveal the retransmission was unnecessary".
@@ -12,12 +12,27 @@ them when each retransmission of the episode has a D-SACK (noteDsack()), or when
 a timestamp older than the first retransmission (packetDelayed(), RFC 3522). The undo needs
 SACK. This test separates "on" from "off", without D-SACK.
 
-Host under test: host1, which sends 200000 bytes; the round trip is 40 ms, and the tap delays the 30th data
-segment by 5 ms once, so that the next segments pass it and host2 SACKs them. RACK
-retransmits the 30th segment at the third SACK, before the late original arrives: a spurious
-fast retransmission. host2 sends no D-SACK (precondition: the D-SACK would undo too); the ACK of the late
-original echoes its timestamp, which is older than the retransmission. Observation: level 2,
-after the reduction, the signal ssthresh gives the threshold of before it again, above 1e8.
+Host under test: host1, which sends 200000 bytes with timestamps (observed in its SYN); the round
+trip is 40 ms, and its segments carry 1448 bytes. host2 sends no D-SACK (precondition, set by
+dsackEnabled = false and observed by a guard at host1: the D-SACK would undo too). The test has two
+episodes, on either side of the condition of the claim:
+- a real loss: the tap drops the 30th data segment once. RACK retransmits it, and the reduction
+  stays: the first ACK that acknowledges the segment is the ACK of the retransmission, which echoes
+  its timestamp (rfc7323.txt:925-927), not an older one, so Eifel finds no spurious retransmission
+  (rfc3522.txt:318-322). A TCP that undid at each recovery exit would restore the threshold of slow
+  start, above 1e8, so a guard forbids that value for the rest of the run.
+- a spurious retransmission: the tap delays the 69th data segment by 5 ms once, so that the next
+  segments pass it and host2 SACKs them. RACK retransmits the segment at the third SACK, before the
+  late original arrives, and reduces the threshold below the one of the first episode. The late
+  original then fills the hole at host2, so the ACK of host2 that acknowledges it echoes the
+  timestamp of the original, which is older than the timestamp of the retransmission. That ACK is
+  the first acceptable ACK after the retransmission, and its older echo reveals that the
+  retransmission was unnecessary (rfc3522.txt:315-322). The undo comes at that ACK, as in Linux
+  (tcp_try_undo_partial() at an ACK that moves SND.UNA, tcp_input.c:3379-3383, 3268-3293, with
+  tcp_packet_delayed(), tcp_input.c:2742-2748), and it restores the threshold of before the
+  reduction, the one of the first episode or more (Linux keeps max(ssthresh, 3/4 cwnd) at the start
+  of the recovery and restores it, tcp_input.c:3196-3197, 2857-2864; tcp.h:1540-1550).
+Observation: level 2, the signal ssthresh and the segments at host1, with their timestamps.
 
 %# parameter: Tcp.lossUndoEnabled
 %# class: on-eifel
@@ -27,30 +42,76 @@ after the reduction, the signal ssthresh gives the threshold of before it again,
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The TSval (echo false) or the TSecr (echo true) of the Timestamps option of a segment (RFC 7323
+// section 3.2), or -1 when the segment has no such option.
+static int64_t timestampOf(const Packet *packet, bool echo)
+{
+    const auto& header = tcpHeaderOf(packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto option = dynamic_cast<const inet::tcp::TcpOptionTimestamp *>(header->getHeaderOption(i)))
+            return echo ? option->getEchoedTimestamp() : option->getSenderTimestamp();
+    return -1;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpLossUndoEnabledOnEifel")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).delay(0.005)
-                     .describe("the 30th data segment of host1, the first time: 5 ms late"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 30th data segment of host1, the first time: lost"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 98464 && ipv4.totalLengthField > 100B").nth(1).delay(0.005)
+                     .describe("the 69th data segment of host1, the first time: 5 ms late"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_TIMESTAMP) == 1; })
              .capture("isn", "tcp.sequenceNo")
-             .describe("the SYN of host1")
+             .describe("the SYN of host1, with timestamps")
              .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent([](const MatchContext& context) { return hasDsackBlock(context.event.packet); })
+                             .describe("a D-SACK at host1")))
+        // The first episode: a real loss.
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
-                  .describe("the reduction at the fast retransmission")
+                  .capture("ssthresh1", [](const PacketEvent& event) { return cValue(event.value); })
+                  .describe("the reduction at the fast retransmission of the lost segment")
                   .within(2.0))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterValueAtLeast(1e8)
+                             .describe("an undo of the reduction of the real loss: the threshold of slow start again")))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && pk.dataLength > tcp.headerLength")
+                  .describe("the retransmission of the lost segment")
+                  .within(0.001))
+        // The second episode: a spurious retransmission.
         .once(on("host1.tcp").signal("ssthresh")
-                  .filterValueAtLeast(1e8)
-                  .describe("the undo: the threshold of before the reduction")
-                  .within(0.5));
+                  .filterEvent([](const MatchContext& context) { return context.event.value < context.get("ssthresh1").doubleValue(); })
+                  .describe("the reduction at the fast retransmission of the late segment, below the threshold of the first episode")
+                  .within(2.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 98464 && pk.dataLength > tcp.headerLength")
+                  .capture("retransmitTs", [](const PacketEvent& event) { return cValue((intval_t)timestampOf(event.packet, false)); })
+                  .describe("the retransmission of the late segment, with RetransmitTS")
+                  .within(0.001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo > {isn} + 1 + 98464")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      int64_t tsecr = timestampOf(context.event.packet, true);
+                      return tsecr >= 0 && tsecr < context.get("retransmitTs").intValue();
+                  })
+                  .describe("the first acceptable ACK after the retransmission, the ACK of the late original: it echoes a timestamp older than RetransmitTS")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterEvent([](const MatchContext& context) { return context.event.value >= context.get("ssthresh1").doubleValue(); })
+                  .describe("the undo at that ACK: the threshold of before the reduction")
+                  .within(0.001));
 }
 
 %activity:

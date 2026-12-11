@@ -1,12 +1,20 @@
 %description:
-Test connection setup: A performs active open, and its first five SYNs get
+Test connection setup: A performs active open, and its first six SYNs get
 lost.
 Test that:
 - initial RTO is 3s
-- it doubles with each retransmission
-- the open goes on after 75 s, as RFC 9293 section 3.8.3 asks for at least
-  3 minutes of SYN retransmissions (MUST-23): the sixth SYN, at t=93 s, gets
-  through, and the connection opens
+- it doubles with each retransmission (rfc6298.txt:261, (5.5)), as the
+  maximum RTO of 240 s (Tcp.ned:560) does not cut it: the SYNs go at 0, 3, 9,
+  21, 45, 93 and 189 s
+- the open goes on after 3 minutes, as RFC 9293 section 3.8.3 asks: "R2 for a
+  SYN segment MUST be set large enough to provide retransmission of the
+  segment for at least 3 minutes (MUST-23)" (rfc9293.txt:2023-2026). The
+  seventh SYN, at t=189 s, more than 3 minutes after the first, gets through,
+  and the connection opens. A TCP that gives up the open earlier, after the
+  75 s of BSD or after an R2 of 100 s, sends no SYN at 189 s. The default
+  synRetries of 12 (Tcp.ned:492) allows it.
+The ISS of B, 47250500, is the ISN clock at 189.002 s, one tick in 4
+microseconds (Tcp.ned:484, rfc9293.txt:1022).
 
 %inifile: omnetpp.ini
 [General]
@@ -23,7 +31,7 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tOpen=0s
 
 # delete SYN segments to force their retransmission
-*.tcptester.script="a1 delete;a2 delete;a3 delete;a4 delete;a5 delete"
+*.tcptester.script="a1 delete;a2 delete;a3 delete;a4 delete;a5 delete;a6 delete"
 
 include ../../lib/defaults.ini
 
@@ -48,16 +56,17 @@ srv_tcp: INIT --> LISTEN  (on OPEN_PASSIVE)
 [9.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
 [21.001 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
 [45.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[93.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
+[93.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
+[189.001 A007] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[93.003 B001] A.1000 < B.2000: A S 23250500:23250500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[189.003 B001] A.1000 < B.2000: A S 47250500:47250500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[93.005 A007] A.1000 > B.2000: A 1:1(0) ack 23250501 win 16384 
+[189.005 A008] A.1000 > B.2000: A 1:1(0) ack 47250501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[93.006] tcpdump finished, A:7 B:1 segments
+[189.006] tcpdump finished, A:8 B:1 segments
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
-[93.006] tcpdump finished, A:7 B:1 segments
+[189.006] tcpdump finished, A:8 B:1 segments
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

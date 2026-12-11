@@ -1,10 +1,64 @@
 %description:
-Tests rfc5961AckCheck, the ACK check of RFC 5961 section 5.2. The tester
-subtracts 20000 from the ACK field of a data segment of the server, so the ACK
-lies below SND.UNA - MAX.SND.WND (1001 - 16384). The client drops the segment
-with its data and sends an ACK in reply, and the server sends the data again
-after its RTO. Without the parameter, the client takes such an ACK as an old
-duplicate ACK and accepts the data.
+Tests rfc5961AckCheck, the ACK check of RFC 5961 section 5.2: "The ACK value is
+considered acceptable only if it is in the range of ((SND.UNA - MAX.SND.WND) <=
+SEG.ACK <= SND.NXT). All incoming segments whose ACK value doesn't satisfy the
+above condition MUST be discarded and an ACK sent back" (rfc5961.txt:597-600;
+Tcp.ned:605). MAX.SND.WND is "the largest window that the local sender has
+ever received from its peer" (rfc5961.txt:611-612), not the current window
+SND.WND. The server offers 1500 bytes in its SYN-ACK, so MAX.SND.WND of the
+client is 1500 (Linux takes it from the SYN-ACK too: tcp_ack() of the SYN-ACK,
+tcp_input.c:6900, sets max_window, tcp_input.c:3977-3978). The test has two
+runs. Linux counts in bytes_acked each byte that an ACK moves SND.UNA by, from
+the ISS on, so the SYN counts too (tcp_output.c:4158; tcp_input.c:3908-3913).
+
+Run 0: the server application reads nothing, so after the 1000 bytes of the
+client the server offers 500 bytes, the window less the unread data
+(rfc9293.txt:2116-2119; Tcp.ned:502): SND.WND of the client is 500, and SND.UNA
+is 1001. The tester changes the ACK field of two data segments of the server:
+- at 2 s, it subtracts 1501, so the ACK lies one below SND.UNA - MAX.SND.WND
+  (1001 - 1500 - 1 = 4294966796 modulo 2^32): the client drops the segment
+  with its data and sends an ACK in reply at once, and the server sends the
+  data again after its RTO, at a time that the test leaves free (an RTT sample
+  of the SYN-ACK, which Linux takes, tcp_input.c:3500-3510, gives a shorter
+  RTO than none);
+- at 7 s, it subtracts 800, so the ACK, 201, lies below SND.UNA - SND.WND
+  (501) but inside the range of MAX.SND.WND (from 4294966797): the client takes
+  it as an old duplicate ACK (rfc9293.txt:3756, "it can be ignored") and
+  accepts the data, so its ACK acknowledges 701. Linux accepts it too: its
+  lower bound, SND.UNA - min(MAX.SND.WND, bytes_acked) = 1001 - 1001 = 0,
+  lies below 201 (tcp_input.c:4279-4281).
+A check with SND.WND in place of MAX.SND.WND drops the second segment, and so
+does a check that drops every ACK below SND.UNA: the client then answers it at
+once with an ACK of 601. A check whose lower bound lies one byte or more too
+low takes the first segment.
+
+Run 1: the bound itself, from both sides, with more bytes acknowledged than
+MAX.SND.WND, so that the bound of Linux is the bound of the RFC; in run 0 Linux's
+bound is 0, and an ACK at the bound of the RFC would separate them. The server
+application reads each segment at once, so the server offers 1500 bytes in each
+ACK. The client sends 1000 bytes at 1 s, at 1.5 s and at 1.9 s; the server
+acknowledges the first two, and its data segment at 2 s acknowledges all 3000:
+- at 2 s, the tester changes that ACK field from 3001 to 501. For the client,
+  SND.UNA is 2001 and SND.NXT is 3001, with the 1000 bytes of 1.9 s in flight,
+  so the ACK equals SND.UNA - MAX.SND.WND = 2001 - 1500 = 501, the bound itself,
+  which the RFC accepts ("<="). Linux accepts it too: its bound is SND.UNA -
+  min(MAX.SND.WND, bytes_acked) = 2001 - min(1500, 2001) = 501, and it drops
+  only an ACK before that bound (tcp_input.c:4279-4281). The client accepts the
+  data, so its ACK, at once or after the delayed ACK, acknowledges 601. The
+  client then sends the 1000 bytes of 1.9 s again (in this model after its RTO),
+  and the server acknowledges 3001;
+- at 7 s, the tester changes the ACK field of the next data segment of the
+  server from 3001 to 1500, one below SND.UNA - MAX.SND.WND = 3001 - 1500 =
+  1501 (Linux: 3001 - min(1500, 3001) = 1501): the client drops the segment
+  and answers at once with an ACK of 601, and the server sends the data again
+  after its RTO, at a time that the test leaves free.
+A check with a strict "<", a lower bound that is too high, or SND.NXT in place
+of SND.UNA (3001 - 1500 = 1501) drops the segment of 2 s: the client then
+answers it at once with an ACK of 501. A check whose bound is too low, such as
+min(MAX.SND.WND, bytes_acked) written as max (bound 0), or a check that drops
+only the ACKs below ISS + 1, takes the segment of 7 s.
+Without the parameter, the client takes such an ACK as an old duplicate ACK
+and accepts the data.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,20 +71,31 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 1000"
+*.cli_app.sendScript = ${send="1.0 1000", "1.0 1000;1.5 1000;1.9 1000"}
 *.*_tcp.mss = 1000
 *.cli_tcp.rfc5961AckCheck = true
-*.srv_app.tSend = 2s
-*.srv_app.sendBytes = 100B
-*.tcptester.script="B3 ackadd 4294947296"
+*.srv_tcp.advertisedWindow = 1500
+*.srv_app.autoRead = ${autoRead=false, true ! send}
+*.srv_app.sendScript = "2 100;7 100"
+# run 1: 4294964796 = 2^32 - 2500, so the ACK field 3001 of B004 becomes 501; 4294965795 = 2^32 - 1501, so the ACK
+# field 3001 of B006 becomes 1500
+*.tcptester.script = ${script="B3 ackadd 4294965795;B5 ackadd 4294966496", "B4 ackadd 4294964796;B6 ackadd 4294965795" ! send}
+cmdenv-stop-batch-on-error = false
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%extraargs: -r 0..1
+%#--------------------------------------------------------------------------------------------------------------
+%# The lines of the tester of each run, after a line with the number of the run.
 %file: postrun.pl
 open FILE, '<test.out';
 while($sor = <FILE>)
 {
+    if ($sor =~ /^Preparing for running configuration General, (run #\d+)/)
+    {
+        print "$1\n";
+    }
     if ($sor =~ /^\[testing\]: (.*)$/)
     {
         print "$1\n";
@@ -39,13 +104,48 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384 
-[2.001 B003] A.1000 < B.2000: A P 501:601(100) ack 4294948297 win 16384 # changing the ACK field
-[2.003 A004] A.1000 > B.2000: A 1001:1001(0) ack 501 win 16384 
-[5.001 B004] A.1000 < B.2000: A P 501:601(100) ack 1001 win 16384 
-[5.203 A005] A.1000 > B.2000: A 1001:1001(0) ack 601 win 16384 
+%# MAX.SND.WND: the SYN-ACK offers 1500 bytes; then the server offers 500 bytes (SND.WND) with 1000 bytes unread.
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 1500   Option\(s\): MaxSegSize\(1000\)\n
+%# The first case: the ACK one below SND.UNA - MAX.SND.WND, the segment dropped and an ACK in reply; the data again
+%# after the RTO, whose time is free (RFC 6298 allows an RTT sample of the SYN-ACK, rfc6298.txt:198-200), and its
+%# ACK.
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1000 > B\.2000: A P 1:1001\(1000\) ack 501 win 16384 ?\n\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win 500 ?\n\[2\.001 B003\] A\.1000 < B\.2000: A P 501:601\(100\) ack 4294966796 win 500 # changing the ACK field\n\[2\.003 A004\] A\.1000 > B\.2000: A 1001:1001\(0\) ack 501 win 16384 ?\n\[\d+\.\d{3} B004\] A\.1000 < B\.2000: A P 501:601\(100\) ack 1001 win 500 ?\n\[\d+\.\d{3} A005\] A\.1000 > B\.2000: A 1001:1001\(0\) ack 601 win 16384 ?\n
+%# The second case: the ACK between SND.UNA - MAX.SND.WND and SND.UNA - SND.WND, the data accepted. The ACK of the
+%# accepted data comes at once or after the delayed ACK, which "MUST be less than 0.5 seconds"
+%# (rfc9293.txt:2327-2328, MUST-40). B005 reaches the tester at 7.001 and the client at 7.002 (links of 1 ms,
+%# tests/module/lib/TcpTest.ned:32-35), so the ACK leaves the client before 7.502 and reaches the tester before
+%# 7.503. The dump rounds the time to the ms (%.3f, tests/module/lib/PacketDump.cc:509), so its line shows 7.003 to
+%# 7.503. (A delay of exactly 0.5 s, which MUST-40 forbids, also shows 7.503: the dump can not tell it from a delay
+%# of 0.4995 s or more.)
+%contains-regex: postrun-command(1).out
+\[7\.001 B005\] A\.1000 < B\.2000: A P 601:701\(100\) ack 201 win 500 # changing the ACK field\n\[7\.(?:[0-4]\d\d|50[0-3]) A006\] A\.1000 > B\.2000: A 1001:1001\(0\) ack 701 win 16384 ?\n
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 1, at 2 s: the server reads each segment at once and offers 1500 bytes. The client sent 1000 bytes at 1 s, at
+%# 1.5 s and at 1.9 s; the server acknowledged 2001, and the data of 1.9 s is in flight. The ACK field of B004 becomes
+%# 501 = SND.UNA - MAX.SND.WND = 2001 - 1500, the inclusive lower bound (rfc5961.txt:597-599; Linux, with
+%# min(MAX.SND.WND, bytes_acked) = min(1500, 2001), tcp_input.c:4279-4281): the client accepts the data and acknowledges
+%# 601. B004 reaches the client at 2.002, so its ACK reaches the tester before 2.503 (MUST-40, rfc9293.txt:2327-2328;
+%# the dump rounds to the ms). The ACK can also ride on data, such as the 1000 bytes of 1.9 s sent again. A client that
+%# drops the segment (a strict "<", a bound that is too high, or SND.NXT in place of SND.UNA: 3001 - 1500 = 1501)
+%# answers it at once with an ACK of 501.
+%contains-regex: postrun-command(1).out
+run #1\n(?:[^\n]*\n)*?\[1\.001 A003\] A\.1000 > B\.2000: A P 1:1001\(1000\) ack 501 win 16384 ?\n\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win 1500 ?\n\[1\.501 A004\] A\.1000 > B\.2000: A P 1001:2001\(1000\) ack 501 win 16384 ?\n\[1\.703 B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 1500 ?\n\[1\.901 A005\] A\.1000 > B\.2000: A P 2001:3001\(1000\) ack 501 win 16384 ?\n\[2\.001 B004\] A\.1000 < B\.2000: A P 501:601\(100\) ack 501 win 1500 # changing the ACK field\n\[2\.(?:[0-4]\d\d|50[0-3]) A006\] A\.1000 > B\.2000: A (?:3001:3001\(0\)|P 2001:3001\(1000\)) ack 601 win 16384 ?\n
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 1, at 7 s: the client sent the data of 1.9 s again, and the server acknowledged 3001. The numbers of the client's
+%# segments are free here: when the ACK of 601 rides on the data sent again, one segment of the client less comes
+%# before 7 s. The ACK field
+%# of B006 becomes 1500, one below SND.UNA - MAX.SND.WND = 3001 - 1500 (Linux: 3001 - min(1500, 3001)): the client
+%# drops the segment with its data and sends an ACK in reply at once (rfc5961.txt:599-600), as in run 0, and the server
+%# sends the data again after its RTO, at a time that the test leaves free. A client whose bound is too low
+%# (min(MAX.SND.WND, bytes_acked) written as max gives 0, a check that drops only below ISS + 1 gives 1) takes the data
+%# and acknowledges 701.
+%contains-regex: postrun-command(1).out
+run #1\n(?:[^\n]*\n)*?\[7\.001 B006\] A\.1000 < B\.2000: A P 601:701\(100\) ack 1500 win 1500 # changing the ACK field\n\[7\.003 A\d{3}\] A\.1000 > B\.2000: A 3001:3001\(0\) ack 601 win 16384 ?\n\[\d+\.\d{3} B007\] A\.1000 < B\.2000: A P 601:701\(100\) ack 3001 win 1500 ?\n\[\d+\.\d{3} A\d{3}\] A\.1000 > B\.2000: A 3001:3001\(0\) ack 701 win 16384 ?\n
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Run statistics: total 2, successful 2
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 ACK below SND.UNA - MAX.SND.WND (RFC 5961 section 5.2): dropping the segment and sending an ACK

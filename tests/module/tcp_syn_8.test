@@ -1,14 +1,22 @@
 %description:
-Test connection setup: A performs active open, and its first five ACKs of
+Test connection setup: A performs active open, and its first six ACKs of
 the SYN+ACK get lost.
 
 Test that:
 - initial RTO is 3s
-- it doubles with each retransmission
-- B retries the SYN+ACK also after 75 s (RFC 9293 MUST-23): A acknowledges
-  its sixth SYN+ACK, at t=93 s, and B's side of the connection opens
-- for A, connection setup seems successful at first, and its data at t=100 s
-  arrives
+- it doubles with each retransmission (rfc6298.txt:261, (5.5)), as the
+  maximum RTO of 240 s (Tcp.ned:560) does not cut it: B sends the SYN+ACK at
+  0, 3, 9, 21, 45, 93 and 189 s
+- B retries the SYN+ACK for more than 3 minutes, as RFC 9293 section 3.8.3
+  asks: "R2 for a SYN segment MUST be set large enough to provide
+  retransmission of the segment for at least 3 minutes (MUST-23)"
+  (rfc9293.txt:2023-2026). A acknowledges the seventh SYN+ACK, at t=189 s,
+  and B's side of the connection opens. A TCP that gives up the open
+  earlier, after the 75 s of BSD or after an R2 of 100 s, sends no SYN+ACK at
+  189 s. The default synRetries of 12 (Tcp.ned:492) allows it.
+- for A, connection setup seems successful at first, and its data at t=200 s
+  arrives; A sends nothing before, so no segment of A completes the open of B
+  before 189 s
 
 %inifile: omnetpp.ini
 [General]
@@ -24,11 +32,11 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.srv_app.tOpen=0s
 
-*.cli_app.tSend=100s
+*.cli_app.tSend=200s
 *.cli_app.sendBytes=100B
 
 # delete ACK of SYN multiple times
-*.tcptester.script="a2 delete;a3 delete;a4 delete;a5 delete;a6 delete"
+*.tcptester.script="a2 delete;a3 delete;a4 delete;a5 delete;a6 delete;a7 delete"
 
 include ../../lib/defaults.ini
 
@@ -62,11 +70,13 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [45.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
 [45.005 A006] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
 [93.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-[93.005 A007] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
+[93.005 A007] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
+[189.003 B007] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[189.005 A008] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[100.001 A008] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384 
-[100.203 B007] A.1000 < B.2000: A 501:501(0) ack 101 win 16384 
-[100.204] tcpdump finished, A:8 B:7 segments
+[200.001 A009] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384 
+[200.203 B008] A.1000 < B.2000: A 501:501(0) ack 101 win 16384 
+[200.204] tcpdump finished, A:9 B:8 segments
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Calling finish() at end of Run #0...
@@ -74,7 +84,7 @@ Calling finish() at end of Run #0...
 []: TcpTestNet1.cli_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_app: received 100 bytes in 1 packets
-[testing]: [100.204] tcpdump finished, A:8 B:7 segments
+[testing]: [200.204] tcpdump finished, A:9 B:8 segments
 
 End.
 %#--------------------------------------------------------------------------------------------------------------

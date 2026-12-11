@@ -4,6 +4,13 @@ server without Fast Open (Linux tcp_fastopen_cache_set(): "first kind 34,
 then kind 254 once, then kind 34"). The request of connection 1 (kind 34) has
 no answer, so connection 2 requests with the experimental option (kind 254).
 That request has no answer too, so connection 3 requests with kind 34 again.
+Its request has no answer as well, and connection 4 still requests with kind
+34: Linux tries the experimental option only once. Its cache keeps try_exp,
+which grows only (tcp_metrics.c:603-605): an unanswered request in kind 34
+asks for 1 and one in kind 254 for 2 (tcp_input.c:6760-6764), and only
+try_exp 1 gives the experimental option (tcp_metrics.c:577-578). So after
+connection 2, try_exp stays 2. A client that switches the option after each
+unanswered request sends kind 254 on connection 4.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,10 +32,16 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.active3=true
 *.cli_app.localPort3=1002
 *.cli_app.fastOpen3=true
+*.cli_app.tOpen4=1.5s
+*.cli_app.active4=true
+*.cli_app.localPort4=1003
+*.cli_app.fastOpen4=true
 *.srv_app.tOpen2=0.5s
 *.srv_app.localPort2=2000
 *.srv_app.tOpen3=1s
 *.srv_app.localPort3=2000
+*.srv_app.tOpen4=1.5s
+*.srv_app.localPort4=2000
 
 *.*_tcp.fastopenExpOptionEnabled = true
 *.cli_tcp.fastopenClientEnabled = true
@@ -56,6 +69,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 [1.001 A005] A.1002 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=0)
+%#--------------------------------------------------------------------------------------------------------------
+%contains: postrun-command(1).out
+[1.501 A007] A.1003 > B.2000: S 375000:375000(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=0)
+%#--------------------------------------------------------------------------------------------------------------
+%# The server answers each SYN without a cookie (it has no Fast Open), so each request has no answer.
+%not-contains-regex: postrun-command(1).out
+B\.2000: A S [^\n]*FastOpen
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

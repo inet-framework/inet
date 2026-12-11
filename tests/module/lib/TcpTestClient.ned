@@ -68,6 +68,13 @@ simple TcpTestClient like IApp
         double tSend3 @unit(s) = default(-1s);
         int sendBytes3 @unit(B) = default(0B);
         bool fastOpen3 = default(false);
+        double tOpen4 @unit(s) = default(-1s); // a fourth connection, as the second one
+        string connectAddress4 = default(""); // the address of the server of the fourth connection; "": connectAddress
+        bool active4 = default(false);
+        int localPort4 = default(-1);
+        double tSend4 @unit(s) = default(-1s);
+        int sendBytes4 @unit(B) = default(0B);
+        bool fastOpen4 = default(false);
         @display("i=block/app");
     gates:
         input socketIn;
