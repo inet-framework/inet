@@ -14,10 +14,13 @@ against it. The guard runs beside the transfer and forbids an increase larger th
 segment, so a single violation anywhere in the run fails the check. A step that looked at
 one publication could not say this at all.
 
-The segment size is taken from the run rather than assumed: the first data segment's length
-is captured and used as the bound. That length includes the TCP header, so the bound is
-larger than SMSS by about twenty bytes. The bound is therefore slightly generous, and a
-model that grew the window by two segments would still fail it by a wide margin.
+SMSS is taken from the run rather than assumed: the data of the first data segment, without
+its TCP header, is the bound. SMSS "does not include the TCP/IP headers and options"
+(rfc5681.txt:131-136), and the bound of an increase is SMSS (rfc5681.txt:292-293). Here it is
+1448 bytes, the MSS of 1460 less the 12 bytes of the timestamp option, so a model that grows the
+window by 1460 bytes per acknowledgment fails, and so does one that grows it by the length of a
+segment with its header (1480 bytes). The last step also requires that the window grew at
+least once during the transfer, so the guard saw publications of the window.
 
 **The threshold is read elsewhere.** The check also asks for the threshold to be read
 before any loss. The signal `ssthresh` starts with the initial threshold, published when
@@ -30,27 +33,37 @@ misses the shape, which the check calls a deviation to record rather than a viol
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The previous publication of the window. One program runs once per binary, so file scope
-// is the state this rule needs; the QUIC flow-control check keeps its total the same way.
+// The previous publication of the window, and the number of publications that grew it. One
+// program runs once per binary, so file scope is the state this rule needs; the QUIC
+// flow-control check keeps its total the same way.
 static double previousWindow = -1;
+static int increases = 0;
 
-// True when this publication grew the window by more than one segment since the last one.
+// True when this publication grew the window by more than SMSS since the last one.
 // The guard below forbids exactly that.
-static bool grewByMoreThanOneSegment(const MatchContext& context)
+static bool grewByMoreThanSmss(const MatchContext& context)
 {
     if (!context.event.hasValue)
         return false;
     double window = context.event.value;
-    double oneSegment = context.get("segmentBytes").doubleValue();
-    bool tooFast = previousWindow >= 0 && (window - previousWindow) > oneSegment;
+    double smss = context.get("smss").doubleValue();
+    bool tooFast = previousWindow >= 0 && (window - previousWindow) > smss;
+    if (previousWindow >= 0 && window > previousWindow)
+        increases++;
     previousWindow = window;
     return tooFast;
+}
+
+static bool grewAtLeastOnce(const MatchContext& context)
+{
+    return increases >= 1;
 }
 
 static bool dataSegment(const MatchContext& context)
@@ -58,32 +71,35 @@ static bool dataSegment(const MatchContext& context)
     return context.event.packet != nullptr && context.event.packet->getByteLength() > 100;
 }
 
-static cValue packetBytes(const PacketEvent& event)
+// The data of a segment at the TCP: its length without the TCP header.
+static cValue dataBytes(const PacketEvent& event)
 {
-    return cValue((double)event.packet->getByteLength());
+    return cValue((double)event.packet->getByteLength() - evalPacketField(event.packet, "tcp.headerLength").doubleValueInUnit("B"));
 }
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc5681_slow_start_growth")
-        // Take the segment size from the run. This is the bound the rule uses.
+        // Take SMSS from the run: the data of a full segment, without its header. This is
+        // the bound the rule uses.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
                   .filterEvent(dataSegment)
-                  .capture("segmentBytes", packetBytes)
-                  .describe("host A's first data segment, whose length is the bound")
+                  .capture("smss", dataBytes)
+                  .describe("host A's first data segment, whose data is SMSS")
                   .within(2.0))
         // From here to the end of the transfer, no acknowledgment may grow the window by
-        // more than one segment.
+        // more than SMSS.
         .meanwhile(never(on("host1.tcp").signal("cwnd")
-                             .filterEvent(grewByMoreThanOneSegment)
-                             .describe("a window that grew by more than one segment")
+                             .filterEvent(grewByMoreThanSmss)
+                             .describe("a window that grew by more than SMSS")
                              .within(8.0)))
-        // The transfer really ran inside that window, so the guard held over something.
-        // Several round trips of growth happen before this point.
+        // The transfer really ran inside that window, and the window grew, so the guard held
+        // over something. Several round trips of growth happen before this point.
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterEvent(dataSegment).nth(20)
-                  .describe("the twentieth data segment at host B")
+                  .assertEvent(grewAtLeastOnce)
+                  .describe("the twentieth data segment at host B, after at least one growth of the window")
                   .within(8.0));
 }
 

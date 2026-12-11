@@ -24,8 +24,13 @@ the first segment and SACKs the third. The window grows to 11000 bytes in slow s
 (SND.UNA) does not hold at this ACK, so step (3) runs. With the count of RFC 5681 (SND.NXT - SND.UNA = 9000) the room is 2000 bytes;
 with the pipe of RFC 6675, which leaves out the SACKed segment (8000), it is 3000.
 
-Observation: at that ACK host A sends three new segments, up to the one at 12000. The last step
-requires that all 30000 bytes are acknowledged.
+Observation: at that ACK host A sends three new segments, up to the one at 12000, and not the
+one at 13000: step (3.3) sends while "(cwnd - pipe) >= 1 SMSS" and returns to step (3.2) after
+each segment (rfc6675.txt:407-411), so the room of 3000 bytes gives exactly three segments. A
+sender whose room is off by one SMSS, or that bounds these sends by the Limited Transmit limit of
+RFC 5681, "FlightSize would remain less than or equal to cwnd plus 2*SMSS" (rfc5681.txt:476;
+9000 + 4000 = 13000), also sends the segment at 13000 at that ACK and fails. The next ACK comes
+86 us later. The last step requires that all 30000 bytes are acknowledged.
 
 Expected result: PASS.
 
@@ -67,6 +72,11 @@ Define_ProtocolTestProgram()
                   .filterEvent(carriesData)
                   .first()
                   .describe("the third new segment at that ACK: the room of cwnd beside the pipe, which leaves out the SACKed segment")
+                  .within(0.00001))
+        .never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 13000")
+                  .filterEvent(carriesData)
+                  .describe("a fourth new segment at that ACK, at 13000: the room is three segments")
                   .within(0.00001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")

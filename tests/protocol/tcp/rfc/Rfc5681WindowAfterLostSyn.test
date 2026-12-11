@@ -19,52 +19,68 @@ it), but this check reads the window where the rule speaks of it, on the wire: w
 initial window decides is how much data the sender puts in flight.
 
 What the initial window does decide, and what the wire shows, is how much data the sender may
-put in flight before any of it is acknowledged. That quantity is the window. So the check adds
-up the data host A sends between the start of the transfer and the first acknowledgment that
-covers data, and compares the total with one segment.
+put in flight before any of it is acknowledged. That quantity is the window. The application
+writes its 20000 bytes at once, so a sender puts its whole initial window on the wire at the
+moment of its first data segment. So the check counts the data segments host A sends at that
+moment, before the first acknowledgment that covers data, and requires one segment "consisting
+of at most SMSS bytes" (rfc5681.txt:253-255). SMSS does not include the TCP/IP headers and
+options (rfc5681.txt:131-136), so the data of that segment and its TCP options together are at
+most the MSS that host B announced. Two segments, of any size, fail. The relay discards the
+first SYN, and host A sends the SYN again, which the check observes before the SYN-ACK.
+
+**A tail loss probe is not part of the window.** Host B may delay its ACK of the one segment by
+up to 200 ms (Tcp.ned:515). With timestamps on (Tcp.ned:490), a TCP may take an RTT sample from
+the SYN-ACK of the repeated SYN (rfc6298.txt:188-190). Its probe timeout is then 2*SRTT, far
+below 200 ms, because the inflation for a delayed ACK is a MAY (rfc8985.txt:947, 959-960).
+The probe sends the next unsent segment, outside the congestion window (rfc8985.txt:1049-1052).
+So a correct sender may send a second data segment before the first ACK, but at least 2*SRTT
+after the first one. The check counts only the segments of the first moment, which the window
+limits, and not the probe.
 
 %includes:
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The data host A has put in flight since the transfer began, in bytes on the wire.
-static long bytesInFlight = 0;
-static long segmentSize = 0;
+// The data segments host A sends at the moment of its first data segment, and the largest of
+// them with its TCP options: the data and the option bytes, which SMSS does not include.
+static double firstDataAt = -1;
+static long dataSegments = 0;
+static long largestSegmentWithOptions = 0;
 
-static long fieldOf(const Packet *packet, const char *path)
-{
-    try {
-        return (long)evalPacketField(packet, path).intValue();
-    }
-    catch (const std::exception&) {
-        return -1;
-    }
-}
-
-// Adds up every data segment host A sends. Never matches: this step only counts.
+// Counts the data segments host A sends at the moment of the first one: its initial window,
+// because the application writes all its data at once. A tail loss probe leaves at least
+// 2*SRTT later (rfc8985.txt:947) and the window does not limit it (rfc8985.txt:1049-1052),
+// so a later segment is not counted. Never matches: this step only counts.
 static bool countSentData(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
-    if (packet == nullptr || packet->getByteLength() <= 100)
+    if (packet == nullptr)
         return false;
-    long bytes = packet->getByteLength();
-    if (bytes > segmentSize)
-        segmentSize = bytes;
-    bytesInFlight += bytes;
+    long headerBytes = (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    long dataBytes = packet->getByteLength() - headerBytes;
+    if (dataBytes <= 0)
+        return false;
+    if (firstDataAt < 0)
+        firstDataAt = context.event.time.dbl();
+    if (context.event.time.dbl() != firstDataAt)
+        return false;
+    dataSegments++;
+    largestSegmentWithOptions = std::max(largestSegmentWithOptions, dataBytes + headerBytes - 20);
     return false;
 }
 
-// RFC 5681 section 3.1: one segment. The bound carries one segment of slack, because the
-// wire measurement includes the TCP and IP headers and the rule speaks of payload. Two
-// segments would exceed it by a wide margin.
-static bool atMostOneSegmentInFlight(const MatchContext& context)
+// RFC 5681 section 3.1: "one segment consisting of at most SMSS bytes" (rfc5681.txt:253-255).
+// SMSS does not include the headers and options (rfc5681.txt:131-136), so the data and the
+// option bytes of the segment are at most the MSS that host B announced.
+static bool oneSegmentOfAtMostSmss(const MatchContext& context)
 {
-    return bytesInFlight <= 2 * segmentSize && segmentSize > 0;
+    return dataSegments == 1 && largestSegmentWithOptions <= context.get("peerMss").intValue();
 }
 
 Define_ProtocolTestProgram()
@@ -74,24 +90,37 @@ Define_ProtocolTestProgram()
                        .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                        .nth(1)
                        .drop().describe("host A's first SYN"))
+        // The stimulus: host A sends its SYN, the relay discards it, and host A sends it again.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("host A's first SYN, which the relay discards")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.sequenceNo == {isn}")
+                  .describe("host A's SYN again, after the loss")
+                  .within(20.0))
         // The retransmitted SYN opens the connection, so the handshake completed after a
         // loss, which is the condition the rule is about.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("peerMss", [](const PacketEvent& event) { return cValue((intval_t)tcpMssOptionOf(event.packet)); })
                   .describe("the SYN+ACK, after the first SYN was lost")
-                  .within(20.0))
-        // From here to the first acknowledgment, count what host A puts in flight.
+                  .within(1.0))
+        // From here to the first acknowledgment, count what host A puts in flight at the
+        // moment of its first data segment.
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                              .filterEvent(countSentData)
-                             .describe("every data segment host A sends")
+                             .describe("every data segment host A sends at the moment of the first one")
                              .within(30.0)))
-        // The first acknowledgment that covers data closes the window. What host A sent
-        // before it is the initial window, and RFC 5681 allows one segment.
+        // The first acknowledgment that covers data closes the window. What host A sent at
+        // the first moment before it is the initial window, and RFC 5681 allows one segment
+        // of at most SMSS.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.ackBit == true && tcp.synBit == false")
+                  .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo > {isn} + 1")
                   .first()
-                  .assertEvent(atMostOneSegmentInFlight)
-                  .describe("the first acknowledgment, with one segment in flight before it")
+                  .assertEvent(oneSegmentOfAtMostSmss)
+                  .describe("the first acknowledgment of data, with one segment of at most SMSS before it")
                   .within(30.0));
 }
 

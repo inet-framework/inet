@@ -21,6 +21,10 @@ reaches (socketFailure() instead cancels the app's timer outright) -- so host A'
 no further attempt of its own accord after the initial SYN; tSend, sendBytes and tClose are
 therefore left unset (their defaults are never reached).
 
+The attempt ends at the reset: host A's connection enters CLOSED (rfc9293.txt:3383-3385), and
+for 1.5 s host A sends nothing more to port 7000. A host A that ignored the reset would send
+its SYN again after initialRto, 1 s (Tcp.ned:558), at about 1.1 s, inside that watch.
+
 %includes:
 #include "ProtocolTest.h"
 
@@ -44,12 +48,21 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.rstBit == true && tcp.ackBit == true && tcp.sequenceNo == 0 && tcp.ackNo == {issA} + 1")
                   .describe("host B's RST, ACK answering the SYN, sequence number 0, acknowledging ISS_A + 1").within(0.5))
-        // Observation 3: for 0.3 s after the reset, host A sends nothing more to port
-        // 7000 -- the attempt is abandoned, and no acknowledgment or data follows.
+        // Observation 3: at the reset, host A's connection enters CLOSED: "If the ACK was
+        // acceptable, then signal to the user "error: connection reset", drop the segment,
+        // enter CLOSED state, delete TCB, and return" (rfc9293.txt:3383-3385). CLOSED is the
+        // value 1 of the state signal.
+        .once(on("host1.tcp").signal("state")
+                  .filterValue(1)
+                  .describe("host A's connection enters CLOSED at the reset").within(0.001))
+        // Observation 4: for 1.5 s after the reset, host A sends nothing more to port 7000 --
+        // the attempt is abandoned, and no acknowledgment, data or SYN follows. The window
+        // covers the first SYN retransmission of a host A that ignored the reset: the SYN
+        // timeout is initialRto, 1 s (Tcp.ned:558), so it would come at about 1.1 s.
         .never(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 7000")
                   .describe("anything more from host A to port 7000")
-                  .within(0.3));
+                  .within(1.5));
 }
 
 %activity:

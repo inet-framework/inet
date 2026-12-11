@@ -11,7 +11,16 @@ TCP_I_SEND_MSG when the unsent bytes fall to the mark (TcpConnection::sendData()
 socket option in initConnection(). This test separates "mark" from "off".
 
 Host under test: host1, with 4096 bytes, whose application writes 100000 bytes after the
-handshake. Observation: level 1 at the application: one socketSendReady.
+handshake; the first window sends three segments, so the unsent bytes exceed the mark.
+Observation: level 1 at the application. The unsent bytes are the written bytes that host1 has
+not sent: the end of the write, isn + 1 + 100000, minus the end of the last data segment that
+host1 sent. The application gets no socketSendReady while they exceed 4096 bytes (Tcp.ned:530).
+It gets one when host1 sends the first segment that ends at or beyond isn + 1 + 100000 - 4096,
+before the next ACK arrives at host1 ("and then it sends one"), and no second one: the
+application writes nothing more, so the unsent bytes do not exceed the mark again. Linux wakes
+the writer only when the unsent bytes are below half of the mark (tcp.c:506-516); here the ACK
+that sends the segment at the mark also sends the next two, which leave 88 bytes unsent, so
+that wakeup comes before the next ACK too.
 
 %# parameter: Tcp.notsentLowat
 %# class: mark
@@ -21,6 +30,7 @@ handshake. Observation: level 1 at the application: one socketSendReady.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 #include "TcpTestApp.h"
 
 %global:
@@ -28,19 +38,87 @@ handshake. Observation: level 1 at the application: one socketSendReady.
 using namespace inet;
 using namespace inet::protocoltest;
 
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// The bytes of the segment beyond its TCP header (a segment of the TCP starts with its header).
+static long dataLength(const Packet *packet)
+{
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+}
+
+static bool carriesData(const MatchContext& context)
+{
+    return context.event.packet != nullptr && dataLength(context.event.packet) > 0;
+}
+
+// The sequence number after the segment: host1 sends in order and retransmits nothing here,
+// so the last one is SND.NXT.
+static cValue segmentEnd(const PacketEvent& event)
+{
+    return cValue(evalPacketField(event.packet, "tcp.sequenceNo").intValue() + dataLength(event.packet));
+}
+
+// The written bytes that host1 has not sent: the end of the write minus SND.NXT.
+static long unsentBytes(const MatchContext& context)
+{
+    long writeEnd = context.get("isn").intValue() + 1 + 100000;
+    auto it = context.captures.find("sndNxt");
+    return it == context.captures.end() ? 100000 : writeEnd - it->second.intValue();
+}
+
+static bool aboveTheMark(const MatchContext& context) { return unsentBytes(context) > 4096; }
+
+// The segment after which at most 4096 written bytes are unsent.
+static bool bringsTheUnsentBytesToTheMark(const MatchContext& context)
+{
+    return carriesData(context)
+        && context.get("isn").intValue() + 1 + 100000 - segmentEnd(context.event).intValue() <= 4096;
+}
+
+// No ACK has arrived at host1 since that segment.
+static bool beforeTheNextAck(const MatchContext& context)
+{
+    return context.get("lastAckAt").doubleValue() <= context.get("markReachedAt").doubleValue();
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpNotsentLowatMark")
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
             app.socket().connect(app.addressOf("host2"), 1000);
         }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+              .capture("isn", "tcp.sequenceNo")
+              .describe("the SYN of host1")
+              .within(0.1))
         .once(on("host1.app[0]").signal("socketEstablished").within(0.1))
         .act(action().after(0.001).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
             app.sendData(app.socket(), 100000);
         }))
+        // SND.NXT of host1, and the time of the last ACK at host1
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetSentToLower")
+                                        .filterEvent(carriesData)
+                                        .capture("sndNxt", segmentEnd)))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.srcPort == 1000")
+                                        .capture("lastAckAt", eventTime)))
+        .meanwhile(never(on("host1.app[0]").signal("socketSendReady")
+                             .filterEvent(aboveTheMark)
+                             .describe("a send-ready indication while more than 4096 written bytes are unsent")))
+        .once(on("host1.tcp").signal("packetSentToLower")
+              .filterEvent(bringsTheUnsentBytesToTheMark)
+              .capture("markReachedAt", eventTime)
+              .describe("the first segment of host1 after which at most 4096 written bytes are unsent")
+              .within(3.0))
         .once(on("host1.app[0]").signal("socketSendReady")
-              .describe("the send-ready indication")
-              .within(3.0));
+              .first()
+              .assertEvent(beforeTheNextAck)
+              .describe("the send-ready indication, before the next ACK at host1")
+              .within(1.0))
+        .never(on("host1.app[0]").signal("socketSendReady")
+              .describe("a second send-ready indication")
+              .within(2.0));
 }
 
 %activity:
