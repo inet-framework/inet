@@ -31,7 +31,12 @@ simple QosRateSelection extends SimpleModule
         double responseBlockAckFrameBitrate @unit(bps) = default(-1bps);
         double responseCtsFrameBitrate @unit(bps) = default(-1bps);
 
-        double dataFrameBitrate @unit(bps) = default(-1bps); // Fastest
+        // Bitrate of data frames. With -1bps (the default), a unicast data frame is sent at the
+        // rate that the rate control module selects; without a rate control module it is sent
+        // at the fastest mandatory rate of the mode set: in IEEE 802.11g that is 24 Mbps, not the
+        // 54 Mbps maximum. With -1bps, a group-addressed data frame is sent at the fastest
+        // mandatory rate.
+        double dataFrameBitrate @unit(bps) = default(-1bps);
         double dataFrameBandwidth @unit(Hz) = default(nan Hz); // Unspecified by default
         int dataFrameNumSpatialStreams = default(-1); // Unspecified by default
 
@@ -43,7 +48,10 @@ simple QosRateSelection extends SimpleModule
         // dataFrameNumSpatialStreams. Empty by default (capability inert).
         object dataFrameBitratePerReceiver = default({});
 
-        double mgmtFrameBitrate @unit(bps) = default(-1bps); // Fastest
+        // Bitrate of management frames. With -1bps (the default), the rate is selected by the same
+        // rules as for a data frame with dataFrameBitrate = -1bps and no dataFrameBitratePerReceiver
+        // entry; neither of these two parameters applies to management frames.
+        double mgmtFrameBitrate @unit(bps) = default(-1bps);
         double controlFrameBitrate @unit(bps) = default(-1bps);
         @display("i=block/cogwheel");
 }
