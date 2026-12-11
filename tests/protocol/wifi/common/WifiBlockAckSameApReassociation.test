@@ -2,19 +2,62 @@
 Bidirectional UDP traffic establishes real Basic agreements between an AP and a station.
 Same-AP reassociation retains identical peer rates and HT capabilities, with inactivity disabled.
 Both endpoints must clear both agreement roles before a new traffic batch starts.
+Each endpoint must discard old-peer queued DATA that remains unsent at reset.
 The new batch must establish fresh agreements and reach both UDP destinations.
-Read-only queries observe agreement state; the fixture never supplies agreements or calls reset.
-The fixture requests reassociation before the old traffic completes.
+Read-only queries observe agreement and queue state; the fixture never supplies agreements or calls reset.
 
 %file: SameApReassociation.cc
 // Author: Miguel González-López
+#include <set>
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
 #include "inet/networklayer/common/L3AddressResolver.h"
 #include "inet/networklayer/common/L3AddressTag_m.h"
 #include "inet/transportlayer/common/L4PortTag_m.h"
 
 namespace inet::protocoltest {
+
+class ReassociationQueueObserver : public cListener
+{
+  private:
+    std::set<msgid_t> pending;
+    std::set<msgid_t> discarded;
+
+  public:
+    void observe(BlockAckLifecycleHcf *hcf, const MacAddress& peer)
+    {
+        auto edcaf = check_and_cast<Edcaf *>(hcf->getModuleByPath(".edca.edcaf[3]"));
+        auto queue = edcaf->getPendingQueue();
+        for (int i = 0; i < queue->getNumPackets(); i++) {
+            auto packet = queue->getPacket(i);
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+            if (data && data->getReceiverAddress() == peer && data->getTid() == 6)
+                pending.insert(packet->getTreeId());
+        }
+        hcf->subscribe(packetDroppedSignal, this);
+        hcf->getParentModule()->subscribe(packetSentToLowerSignal, this);
+    }
+
+    bool discardedRemainingData() const { return pending.empty() && !discarded.empty(); }
+
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *details) override
+    {
+        auto tree = check_and_cast<Packet *>(object)->getTreeId();
+        if (signal == packetDroppedSignal) {
+            auto drop = check_and_cast<PacketDropDetails *>(details);
+            if (drop->getReason() == OTHER_PACKET_DROP && pending.erase(tree) != 0)
+                discarded.insert(tree);
+        }
+        else {
+            if (discarded.count(tree) || (!discarded.empty() && pending.count(tree)))
+                throw cRuntimeError("Old queued DATA was transmitted after reassociation began discarding the queue");
+            // A packet handed to the radio before reset was no longer queued.
+            pending.erase(tree);
+        }
+    }
+};
+
 class BlockAckReassociationAgent : public Ieee80211AgentSta
 {
     cMessage *replace = nullptr;
@@ -23,6 +66,8 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
     Ieee80211RateSetState apRates;
     Ieee80211HtCapabilities stationCapabilities;
     Ieee80211HtCapabilities apCapabilities;
+    ReassociationQueueObserver stationQueue;
+    ReassociationQueueObserver apQueue;
     bool scheduled = false;
     int agreementRoles() {
         auto network = getContainingNode(this)->getParentModule();
@@ -71,6 +116,8 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
             apRates = *apMib->findPeerRateSet(stationMib->address);
             stationCapabilities = stationMib->findPeerHtState(apMib->address)->advertisedCapabilities;
             apCapabilities = apMib->findPeerHtState(stationMib->address)->advertisedCapabilities;
+            stationQueue.observe(lifecycleHcf(network, "sta1"), apMib->address);
+            apQueue.observe(lifecycleHcf(network, "ap"), stationMib->address);
             std::cout << "Agreement roles before replacement at " << simTime() << ": " << agreementRoles() << ".\n";
             emit(registerSignal("rolesBeforeReplacement"), long(agreementRoles()));
             sendReassociateRequest(apMib->address);
@@ -97,6 +144,7 @@ class BlockAckReassociationAgent : public Ieee80211AgentSta
                 << "; equal peer parameters=" << equal << ".\n";
             emit(registerSignal("equalPeerParameters"), long(equal));
             emit(registerSignal("rolesAfterReplacement"), long(agreementRoles()));
+            emit(registerSignal("queuedDataDiscarded"), long(stationQueue.discardedRemainingData() + apQueue.discardedRemainingData()));
             verify = new cMessage("verify-fresh-setup");
             // Observe the fresh agreements while both bursts are still active.
             scheduleAt(SimTime(1360, SIMTIME_MS), verify);
@@ -133,6 +181,8 @@ Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
             .describe("peer rates and HT capabilities remain equal").within(0.02))
         .once(on("sta1.wlan[0].agent").signal("rolesAfterReplacement").assertValue(0)
             .describe("both endpoints cleared both old agreement roles").within(0.001))
+        .once(on("sta1.wlan[0].agent").signal("queuedDataDiscarded").assertValue(2)
+            .describe("both endpoints discarded their remaining old queued DATA").within(0.001))
         .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper").filterEvent(isNewBurst("sta2"))
             .describe("new downlink DATA reaches UDP").within(0.4)))
         .meanwhile(atLeastTimes(1, on("wiredSink.udp").signal("packetSentToUpper").filterEvent(isNewBurst("sta1"))
@@ -178,6 +228,7 @@ simple BlockAckReassociationAgent extends Ieee80211AgentSta {
         @signal[rolesBeforeReplacement](type=long);
         @signal[equalPeerParameters](type=long);
         @signal[rolesAfterReplacement](type=long);
+        @signal[queuedDataDiscarded](type=long);
         @signal[rolesAfterFreshSetup](type=long);
 }
 
