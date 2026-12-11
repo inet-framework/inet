@@ -11,17 +11,21 @@ Compare the default with a one-second lifetime through production MAC exchanges.
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include <set>
 
 namespace inet::ieee80211 {
 class CongestionHcf : public Hcf {
   public:
     int delivered = 0;
     int completed = 0;
+    std::set<int64_t> deliveredTrees;
+    std::set<int64_t> completedTrees;
     simtime_t delaySum = 0;
     simtime_t completionSum = 0;
   protected:
     void sendUp(const std::vector<Packet *>& frames) override {
         for (auto packet : frames) {
+            ASSERT(deliveredTrees.insert(packet->getTreeId()).second);
             delivered++;
             delaySum += simTime();
             delete packet;
@@ -30,6 +34,7 @@ class CongestionHcf : public Hcf {
     void originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
             Packet *last, const Ptr<const Ieee80211MacHeader>& lastHeader, AccessCategory ac) override {
         if (header->getType() == ST_ACK && lastHeader->getType() == ST_DATA_WITH_QOS) {
+            ASSERT(completedTrees.insert(last->getTreeId()).second);
             completed++;
             completionSum += simTime();
         }
@@ -73,6 +78,7 @@ class LifetimeCongestionTest : public cSimpleModule, public cListener {
         auto pendingModule = check_and_cast<cModule *>(pending);
         pendingModule->subscribe(cComponent::registerSignal("packetPulled"), this);
         rx->setContentionBlocked(true);
+        std::set<int64_t> injectedTrees;
         for (int i = 0; i < 20; i++) {
             auto header = makeShared<Ieee80211DataHeader>();
             header->setType(ST_DATA_WITH_QOS);
@@ -83,6 +89,7 @@ class LifetimeCongestionTest : public cSimpleModule, public cListener {
             header->setAddress3(header->getReceiverAddress());
             std::string name = "congestion-data-" + std::to_string(i);
             auto packet = new Packet(name.c_str(), header);
+            ASSERT(injectedTrees.insert(packet->getTreeId()).second);
             packet->insertAtBack(makeShared<ByteCountChunk>(B(100)));
             packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
             sender->processUpperFrame(packet, header);
@@ -96,6 +103,8 @@ class LifetimeCongestionTest : public cSimpleModule, public cListener {
         wait(SimTime(50, SIMTIME_MS));
         ASSERT(receiver->delivered == (expires ? 0 : 20));
         ASSERT(sender->completed == (expires ? 0 : 20));
+        if (!expires)
+            ASSERT(receiver->deliveredTrees == injectedTrees && sender->completedTrees == injectedTrees);
         ASSERT(otherDrops == 0);
         std::cout << "CONGESTION lifetime=" << (par("longLifetime").boolValue() ? "1" : "0.512")
             << " blockAck=false delivered=" << receiver->delivered << " lifetimeDisposal=" << lifetimeDrops

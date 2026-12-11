@@ -19,11 +19,13 @@ namespace inet::ieee80211 {
 class CancellationRadio : public physicallayer::Ieee80211Radio {
   public:
     const physicallayer::IIeee80211Mode *appliedMode = nullptr;
+    simtime_t appliedModeTime = SIMTIME_ZERO;
 
   protected:
     void setMode(const physicallayer::IIeee80211Mode *mode) override {
         Ieee80211Radio::setMode(mode);
         appliedMode = mode;
+        appliedModeTime = simTime();
     }
 };
 Define_Module(CancellationRadio);
@@ -47,6 +49,7 @@ class CancellationHcf : public Hcf {
   public:
     int acknowledgments = 0;
     int responses = 0;
+    simtime_t responseCompletionTime = SIMTIME_ZERO;
     bool triggered = false;
     int scenario() const { return par("scenario"); }
     bool sender() const { return getFullPath().find("sender") != std::string::npos; }
@@ -78,6 +81,9 @@ class CancellationHcf : public Hcf {
         }
     }
     void recipientProcessTransmittedControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        ASSERT(!tx->hasTransmission());
+        ASSERT(check_and_cast<CancellationMac *>(mac)->hasPendingConfiguration());
+        responseCompletionTime = simTime();
         responses++;
         Hcf::recipientProcessTransmittedControlResponseFrame(packet, header);
     }
@@ -104,6 +110,7 @@ class CancellationTest : public cSimpleModule {
         ASSERT(!check_and_cast<CancellationMac *>(getModuleByPath("^.receiver.wlan[0].mac"))->hasPendingConfiguration());
         auto radio = check_and_cast<CancellationRadio *>(getModuleByPath("^.receiver.wlan[0].radio"));
         ASSERT(radio->appliedMode == &physicallayer::Ieee80211OfdmCompliantModes::ofdmMode12MbpsCS20MHz);
+        ASSERT(radio->appliedModeTime == receiver->responseCompletionTime);
         std::cout << "Radio response and Tx request checks passed.\n";
     }
 };
