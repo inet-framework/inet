@@ -98,7 +98,8 @@ in the ``General`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`.
 
 ``wifiHost1`` sends 2000-byte UDP packets to ``wifiHost2`` every 0.5 milliseconds,
 which corresponds to about 32 Mbps of application-level traffic. The hosts operate
-in 802.11g mode with 54 Mbps data rate. Here is the traffic configuration in
+in 802.11g mode. No data bitrate is set, so the MAC sends data frames at 24 Mbps,
+the fastest mandatory 802.11g rate. Here is the traffic configuration in
 :download:`omnetpp.ini <../omnetpp.ini>`:
 
 .. literalinclude:: ../omnetpp.ini
