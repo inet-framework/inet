@@ -1,10 +1,23 @@
 %description:
-Tests rtoVarianceFloor=true, the RTO of Linux (tcp_set_rto()). The tester
-delays the ACK of the first data segment, so the client measures an RTT of
-52 ms. With a minimum of 200 ms, the RTO is SRTT + max(4*RTTVAR, minimum) =
-52 + 200 = 252 ms. The tester removes the second data segment, and its
-retransmission comes after 252 ms. RFC 6298 (rtoVarianceFloor=false) gives
-max(52 + 104, 200) = 200 ms.
+Tests rtoVarianceFloor=true, the RTO of Linux (tcp_set_rto()): RTO = SRTT +
+max(4*RTTVAR, minRexmitTimeout) (Tcp.ned:563). The first RTT sample R gives
+SRTT = R and RTTVAR = R/2 (rfc6298.txt:135-136). The client writes
+full-sized segments of 1024 bytes, the MSS of the scenario. The server keeps
+the delayed ACK, and it ACKs each full-sized segment at once
+(delayedAckFrameCount = 1, Tcp.ned:516; RFC 9293 SHLD-19 asks for an ACK for
+at least every second full-sized segment, so an ACK for each one is allowed),
+so the RTT sample holds no delay of the server. In the first connection,
+the tester delays the ACK of the first data segment by 48 ms, so the client
+measures an RTT of 52 ms. 4*RTTVAR = 104 ms is below the minimum of 200 ms,
+so the RTO is 52 + 200 = 252 ms. The tester removes the second data
+segment, and its retransmission comes after 252 ms. RFC 6298
+(rtoVarianceFloor=false) gives max(52 + 104, 200) = 200 ms. In the second
+connection (port 1001, from t=3), the tester delays the ACK of the first
+data segment by 148 ms, so the RTT is 152 ms, and 4*RTTVAR = 304 ms is
+above the minimum: the RTO is 152 + 304 = 456 ms. The ACK restarts the
+timer (rfc6298.txt:252-254) and lets the second segment go; the tester
+removes it, and its retransmission comes 456 ms later. An RTO of SRTT +
+max(RTTVAR, minimum), or of SRTT + minimum, would give 352 ms there.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,11 +30,20 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 500; 2.0 500"
+*.cli_app.sendScript="1.0 1024; 2.0 1024"
+# the second connection: 2048 bytes in two segments at t=3.5
+*.cli_app.tOpen2=3s
+*.cli_app.active2=true
+*.cli_app.localPort2=1001
+*.cli_app.tSend2=3.5s
+*.cli_app.sendBytes2=2048B
+*.srv_app.tOpen2=2.5s
+*.srv_app.localPort2=2000
 *.cli_tcp.rtoVarianceFloor = true
 *.cli_tcp.minRexmitTimeout = 0.2s
-*.srv_tcp.delayedAcksEnabled = false
-*.tcptester.script="b2 delay 0.048; a4 delete"
+# the delayed ACK stays on; an ACK at once for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.srv_tcp.delayedAckFrameCount = 1
+*.tcptester.script="b2 delay 0.048; a4 delete; b5 delay 0.148; a9 delete"
 
 include ../../lib/defaults.ini
 
@@ -39,15 +61,21 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 
-[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 16384 # removing original
-[1.051 B002] A.1000 < B.2000: A 501:501(0) ack 501 win 16384 # introducing copy
-[2.001 A004] A.1000 > B.2000: A P 501:1001(500) ack 501 win 16384 # deleting
-[2.253 A005] A.1000 > B.2000: A P 501:1001(500) ack 501 win 16384 
-[2.255 B003] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384 
+[1.001 A003] A.1000 > B.2000: A P 1:1025(1024) ack 501 win 16384 
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384 # removing original
+[1.051 B002] A.1000 < B.2000: A 501:501(0) ack 1025 win 16384 # introducing copy
+[2.001 A004] A.1000 > B.2000: A P 1025:2049(1024) ack 501 win 16384 # deleting
+[2.253 A005] A.1000 > B.2000: A P 1025:2049(1024) ack 501 win 16384 
+[2.255 B003] A.1000 < B.2000: A 501:501(0) ack 2049 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 new RTO=252ms
+%# the second connection: the ACK of the first segment comes after 152 ms, the second segment goes at 3.652 s,
+%# and its retransmission 456 ms later
+%contains-regex: postrun-command(1).out
+\[3\.501 A008\] A\.1001 > B\.2000: A [0-9]+:[0-9]+\(1024\) [^\n]*\n\[3\.503 B005\] A\.1001 < B\.2000: [^\n]*# removing original\n\[3\.651 B005\] A\.1001 < B\.2000: [^\n]*# introducing copy\n\[3\.653 A009\] A\.1001 > B\.2000: A P ([0-9]+:[0-9]+)\(1024\) [^\n]*# deleting\n\[4\.109 A010\] A\.1001 > B\.2000: A P \1\(1024\) 
+%contains: stdout
+new RTO=456ms
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

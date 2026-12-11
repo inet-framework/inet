@@ -425,6 +425,7 @@ void TcpTestClient::handleSelfMessage(cMessage *msg)
             socket.setAdvertisedWindow(par("socketAdvertisedWindow"));
             socket.setReceiveBufferSize(par("socketReceiveBufferSize"));
             socket.setSynRetries(par("socketSynRetries"));
+            socket.setTCPAlgorithmClass(par("tcpAlgorithmClass").stringValue());
 
             if (par("active"))
                 socket.connect(L3Address(connectAddress), connectPort, par("fastOpen"));

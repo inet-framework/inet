@@ -1,12 +1,34 @@
 %description:
 The STATUS field deliveredBytes counts each delivered byte once (RFC 6937
-DeliveredData: the change of snd_una plus the signed change of the SACKed
-bytes). Reno with SACK sends 65536 bytes; the tester delays one segment and
-drops the next, so SACKs report data above the hole before the retransmission
-fills it. After the transfer, deliveredBytes is 65536. Before, the cumulative
-ACKs added nothing and only the SACKed bytes counted; a count that adds the
-whole cumulative ACK counts the bytes that a SACK reported before a second
-time.
+DeliveredData: "the change in snd.una, plus the (signed) change in SACKd",
+rfc6937.txt:256-258). Reno with SACK sends 65000 bytes: 63 segments of 1024
+bytes and one of 488. The server keeps the delayed ACK of Tcp (Tcp.ned:514-516;
+RFC 5681 asks for it, rfc5681.txt:591), so it ACKs the first segment after
+200 ms (B002) and then every second segment (RFC 9293 SHLD-19). The tester
+delays A014 and drops A015, so the server reports the data above the hole in
+SACK blocks: it ACKs each out-of-order segment at once (rfc5681.txt:421-422),
+and each segment that fills a part of the hole at once (rfc5681.txt:431-433).
+The tester deletes B013, so B014 SACKs two new segments, [17409,19457): "The
+consequence of missing ACKs is that later ACKs will show a larger
+DeliveredData" (rfc6937.txt:266-267). The retransmission of 12289:13313
+fills the hole, and B016 acknowledges 20481. Each segment reaches the client
+1 ms after the tester dumps it (the links of TcpTestNet1).
+
+At 1.2245 s, after B015 and before B016 reach the client, snd.una is 12289
+and the SACK blocks cover [13313,20481), so deliveredBytes is 12288 + 7168 =
+19456. The scenario separates it from the wrong counts:
+- the changes of snd.una alone give 12288;
+- the estimate of RFC 6937 without SACK, 1 SMSS for each duplicate ACK and
+  the change of snd.una less 1 SMSS for each preceding duplicate ACK at a
+  partial ACK (rfc6937.txt:258-262), gives 12288 + 4 x 1024 = 16384 (B011,
+  B012, B014, B015);
+- 1 SMSS for each duplicate ACK without that correction gives 11264 +
+  2 x 1024 (B008, B009) + 1024 (B010) + 4 x 1024 = 18432; without the
+  deletion of B013 it would give the same 19456.
+After the transfer, at t=2, deliveredBytes is 65000, the forward progress
+(rfc6937.txt:267-269). A count that adds the whole cumulative ACK of B016
+counts the 7168 bytes that the SACK blocks reported before a second time and
+gives 72168; a count of segments times the MSS gives 64 x 1024 = 65536.
 
 %inifile: omnetpp.ini
 [General]
@@ -23,20 +45,26 @@ cmdenv-express-mode=false
 **.cmdenv-log-level=OFF
 
 *.cli_app.tSend=1s
-*.cli_app.sendBytes=65536B # 64 1024-byte segments
-*.cli_app.statusRequestScript="2"
+*.cli_app.sendBytes=65000B # 63 1024-byte segments and one of 488 bytes
+*.cli_app.statusRequestScript="1.2245,2"
 
-*.tcptester.script="a14 delay 0.0005; a15 delete"  # two SACKs, then an ACK of new data
+# a hole of two segments, which the SACK blocks report; B013 deleted: B014 SACKs two new segments
+*.tcptester.script="a14 delay 0.0005; a15 delete; b13 delete"
 
 *.*_tcp.tcpAlgorithmClass = "TcpReno"
 *.*_tcp.sackSupport = true
-*.*_tcp.delayedAcksEnabled = false
 *.*_tcp.advertisedWindow = 65535
 
 include ../../lib/defaults.ini
 
+%# the stimulus: the immediate ACKs of the server with SACK blocks above the hole (rfc5681.txt:421-422, 431-433),
+%# B013 deleted, so B014 SACKs [17409,19457); B015 reaches the client before 1.2245 s, and B016, the ACK of the
+%# retransmission that fills the hole, after it
 %contains-regex: stdout
-STATUS: [^\n]* deliveredBytes=65536\n
+\[1\.219 B008\] [^\n]* ack 11265 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,14337\)\n\[1\.219 B009\] [^\n]* ack 11265 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,15361\)\n\[1\.220 B010\] [^\n]* ack 12289 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,15361\)\n.*\[1\.223 B011\] [^\n]* ack 12289 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,16385\)\n\[1\.223 B012\] [^\n]* ack 12289 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,17409\)\n\[1\.223 B013\] [^\n]*# deleting\n\[1\.223 B014\] [^\n]* ack 12289 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,19457\)\n\[1\.223 B015\] [^\n]* ack 12289 win [0-9]+   Option\(s\): NOP NOP SACK\[13313,20481\)\n\[1\.224 B016\] [^\n]* ack 20481 win [0-9]+\n
+%# deliveredBytes at 1.2245 s, during the recovery, and at 2 s, after the transfer
+%contains-regex: stdout
+STATUS: [^\n]* deliveredBytes=19456\n.*STATUS: [^\n]* deliveredBytes=65000\n
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

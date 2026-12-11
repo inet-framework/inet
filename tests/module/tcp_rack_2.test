@@ -1,14 +1,35 @@
 %description:
-Tests the RACK reordering timer (RFC 8985 section 6.3, Linux
-tcp_rack_reo_timeout()). The client sends one segment at t=1, which gives an
-RTT sample of 4 ms, and a burst of three segments at t=2; the tester drops
-the second of them. The three segments left at the same time, so when the
-SACK of the third arrives at t=2.004, the lost segment is not yet older than
-RACK.rtt plus the reordering window. Only one segment is SACKed, fewer than
-DupThresh, so the reordering window is min(min_rtt/4, srtt/8) = 0.5 ms. RACK
-arms the timer, which fires at t=2.0045 and marks the segment lost, and the
-segment goes out again at once. Classic DupThresh detection has only one
-duplicate ACK here, and it waits for the retransmission timeout.
+Tests the RACK reordering timer (RFC 8985 section 6.2 step 5, Linux
+tcp_rack_reo_timeout()). The client writes two segments at t=1 and two at
+t=1.5; the server acknowledges each pair at once. The tester delays the first
+ACK by 2 ms: it reaches the tester at 1.003 and leaves it as a copy at 1.005
+(`# introducing copy`), so it reaches the client at 1.006, and the ACK of t=1.5
+leaves the tester at 1.503. Each link of TcpTestNet1 takes 1 ms, so the RTT
+samples are 6 ms and 4 ms: SRTT is 7/8 * 6 + 1/8 * 4
+= 5.75 ms (rfc6298.txt:135, 144, 151) and RACK.min_RTT is 4 ms. At t=2 the
+client writes three segments, and the tester drops the second (2501:3001); at
+t=2.0005 it writes one more segment (3501:4001). The ACK at t=2.004
+acknowledges the first segment of t=2 and SACKs the third: both were sent
+with the dropped one, so RACK.rtt is 4 ms in each order of the two
+(rfc8985.txt:694-708), and SRTT becomes 5.53125 ms. The ACK at t=2.0045 SACKs
+only the segment of t=2.0005, whose RTT is also 4 ms. Only two segments are
+SACKed, fewer than DupThresh, and no reordering was seen, so the reordering
+window is min(RACK.min_RTT / 4, SRTT) = 1 ms (rfc8985.txt:814-820; Linux
+tcp_recovery.c:28-29, where srtt_us holds 8 * SRTT). The dropped segment is
+lost when Segment.xmit_ts + RACK.rtt + RACK.reo_wnd - now <= 0
+(rfc8985.txt:858), so RACK arms the reordering timer (rfc8985.txt:864-867)
+for 2.000 + 0.004 + 0.001 = 2.005 s, at each of the two ACKs: there it marks
+the segment lost, and the segment goes out again at once, at the tester at
+2.006. The log prefix of a line of the tester shows the exact time at which a
+segment reaches the tester (`[testing] 2.006:`), where the time of the dump
+line has three decimals. So the check reads the time of the retransmission on
+the wire, and no log line of the model. A window of SRTT / 8 would fire at
+about 2.0047 s (at the tester at 2.0057), a window of SRTT / 4 at about
+2.0054 s (2.0064), a timer that counts from the last ACK at 2.0055 s (2.0065),
+and no window would mark the segment at 2.004 s or 2.0045 s without a timer
+(2.005, 2.0055). Classic DupThresh detection has only two duplicate ACKs here,
+and it waits for the retransmission timeout. No tail loss probe goes in
+between, because two segments are SACKed (rfc8985.txt:935-940).
 
 %inifile: omnetpp.ini
 [General]
@@ -19,11 +40,11 @@ network = inet.test.moduletest.lib.TcpTestNet1
 
 cmdenv-event-banners=false
 cmdenv-express-mode=false
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 *.testing=false
 
-*.tcptester.script="A5 delete"
+*.tcptester.script="B2 delay 0.002; A8 delete"
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -33,7 +54,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 500;2 1500"
+*.cli_app.sendScript="1 1000;1.5 1000;2 1500;2.0005 500"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -57,12 +78,13 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the reordering timer fires and RACK marks the dropped segment lost by time...
-%contains: stdout
-RACK-REO timer expired
-%contains: stdout
-RACK: marked 500 bytes lost by time (RACK.rtt=0.004)
-
-%# ...and the segment goes out again at once, not at the retransmission timeout
+%# the stimulus: the segments of t=1 reach the tester at 1.001, and the copy of their ACK, delayed by 2 ms, leaves
+%# it at 1.005, so it reaches the client at 1.006 (6 ms); the segments of t=1.5 reach the tester at 1.501 and
+%# their ACK at 1.503 (4 ms); the segments of t=2 and t=2.0005, with the second one dropped; the ACK at 2.004
+%# acknowledges the first segment of t=2 and SACKs the third, and the ACK at 2.0045 SACKs the segment of t=2.0005
 %contains-regex: stdout
-\[2\.006 [^\n]*A 1001:1501\(500\)
+\[testing\] 1\.001: \[1\.001 A003\] A\.1000 > B\.2000: A 1:501\(500\) ack 501 win [0-9]+\n\[testing\] 1\.001: \[1\.001 A004\] A\.1000 > B\.2000: A P 501:1001\(500\) ack 501 win [0-9]+\n.*\[testing\] 1\.003: \[1\.003 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win [0-9]+ # removing original\n\[testing\] 1\.005: \[1\.005 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win [0-9]+ # introducing copy\n.*\[testing\] 1\.501: \[1\.501 A005\] A\.1000 > B\.2000: A 1001:1501\(500\) ack 501 win [0-9]+\n\[testing\] 1\.501: \[1\.501 A006\] A\.1000 > B\.2000: A P 1501:2001\(500\) ack 501 win [0-9]+\n.*\[testing\] 1\.503: \[1\.503 B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win [0-9]+\n.*\[testing\] 2\.001: \[2\.001 A007\] A\.1000 > B\.2000: A 2001:2501\(500\) ack 501 win [0-9]+\n\[testing\] 2\.001: \[2\.001 A008\] A\.1000 > B\.2000: A 2501:3001\(500\) ack 501 win [0-9]+ # deleting\n\[testing\] 2\.001: \[2\.001 A009\] A\.1000 > B\.2000: A P 3001:3501\(500\) ack 501 win [0-9]+\n\[testing\] 2\.0015: \[2\.002 A010\] A\.1000 > B\.2000: A P 3501:4001\(500\) ack 501 win [0-9]+\n.*\[testing\] 2\.003: \[2\.003 B004\] A\.1000 < B\.2000: A 501:501\(0\) ack 2501 win [0-9]+   Option\(s\): NOP NOP SACK\[3001,3501\)\n\[testing\] 2\.0035: \[2\.003 B005\] A\.1000 < B\.2000: A 501:501\(0\) ack 2501 win [0-9]+   Option\(s\): NOP NOP SACK\[3001,4001\)\n
+%# the reordering timer fires at 2.005 s, and the dropped segment goes out again at once: it reaches the tester at
+%# exactly 2.006 s (the log prefix of the tester), the first segment of A after A010
+%contains-regex: stdout
+\[testing\] 2\.0035: \[2\.003 B005\] [^\n]*\n(?:(?!\[testing\] [0-9.]+: \[[0-9.]+ A)[^\n]*\n)*\[testing\] 2\.006: \[2\.006 A011\] A\.1000 > B\.2000: A 2501:3001\(500\) ack 501 win [0-9]+\n
