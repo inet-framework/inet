@@ -4,53 +4,41 @@ The application sends two datagrams. The second begins the Basic batch
 after agreement setup.
 
 %file: BasicBarDeadline.cc
-#include "BlockAckLifecycleTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
-#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
 Define_ProtocolTest(wifi_basic_bar_deadline)
 {
-    return ProtocolTest("wifi_basic_bar_deadline")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterEvent([](const MatchContext& context) {
-                auto data = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return data && data->getAckPolicy() == BLOCK_ACK;
+    auto test = ProtocolTest("wifi_basic_bar_deadline");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.02, "basic");
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
+            .assertEvent([](const MatchContext& c) {
+                return matchesOpeningData(c, *c.event.packet->peekAtFront<Ieee80211DataHeader>(), BLOCK_ACK);
             })
-            .capture("deadline", [](const PacketEvent& event) {
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + SimTime(20, SIMTIME_MS)).dbl());
-            })
-            .capture("originator", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
-            })
-            .capture("recipient", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
-            })
-            .capture("tid", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
-            })
-            .capture("sequence", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-            })
-            .describe("one DATA MPDU begins the outstanding Basic batch").within(1.02))
+            .capture("openingRequestTree", captureOpeningRequest)
+            .describe("one DATA MPDU begins the outstanding Basic batch").within(0.01))
         .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211DataHeader) && ieee80211mac.ackPolicy == 3")
             .describe("a second DATA transmission before the batch deadline").within(0.019)))
+        .once(openingTransmissionStarted().capture("deadline", [](const PacketEvent& e) {
+            auto transmission = check_and_cast<const IRadio *>(e.module)->getTransmissionInProgress();
+            return cValue((transmission->getEndTime() + SimTime(20, SIMTIME_MS)).raw());
+        }).describe("measure the batch deadline from the selected DATA transmission"))
+        .once(openingDataAtAp(BLOCK_ACK).within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([](const MatchContext& context) {
-                auto afterDeadline = context.event.time - SimTime(context.get("deadline").doubleValue());
-                auto bar = context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+            .assertEvent([](const MatchContext& c) {
+                auto afterDeadline = c.event.time - SimTime::fromRaw(c.get("deadline").intValue());
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
                 return afterDeadline >= SimTime(-2, SIMTIME_NS) && afterDeadline < SimTime(5, SIMTIME_MS) &&
-                    bar->getTransmitterAddress().getInt() == context.get("originator").intValue() &&
-                    bar->getReceiverAddress().getInt() == context.get("recipient").intValue() &&
-                    bar->getTidInfo() == context.get("tid").intValue() &&
-                    bar->getStartingSequenceNumber().get() == context.get("sequence").intValue();
+                    matchesOpeningBar(c, *bar);
             })
-            .describe("BAR for the selected batch is submitted at the deadline").within(0.035))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAck)").describe("the recipient replies with Block Ack").within(0.002));
+            .capture("openingRequestTree", captureOpeningRequest)
+            .describe("BAR for the selected batch is submitted at the deadline").within(0.035));
+    expectOpeningBasicBlockAck(test, apTransmissions);
+    return test;
 }
 }
 
