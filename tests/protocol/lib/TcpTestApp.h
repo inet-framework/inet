@@ -40,6 +40,8 @@ class INET_API TcpTestApp : public SimpleModule, public TcpSocket::ICallback
     virtual void socketPeerClosed(TcpSocket *socket) override;
     virtual void socketClosed(TcpSocket *socket) override;
     virtual void socketFailure(TcpSocket *socket, int code) override;
+    virtual void socketIcmpv4Error(TcpSocket *socket, Indication *errorInd) override;
+    virtual void socketIcmpv6Error(TcpSocket *socket, Indication *errorInd) override;
     virtual void socketStatusArrived(TcpSocket *socket, TcpStatusInfo *status) override { delete status; }
     virtual void socketDeleted(TcpSocket *socket) override {}
     virtual void socketSendMsgArrived(TcpSocket *socket, TcpCommand *tcpCommand) override;

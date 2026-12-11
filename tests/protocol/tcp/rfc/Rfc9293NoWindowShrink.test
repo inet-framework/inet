@@ -5,19 +5,22 @@ RFC 9293 — a receiver does not shrink the window: the right edge never moves t
 Checks RFC9293-WND-3 (should not, SHLD-14) from
 doc/project/evidence/standard/rfc9293/catalog.md. The English procedure is in
 doc/project/evidence/protocol/tcp/checks/window.md#no-window-shrink; the program steps below
-map onto its expected observations. Mapping of the plain mockup: host A = host1, host B =
-host2.
+map onto its expected observations. Mapping of the mockup with a relay: host A = host1, relay
+T = tap, host B = host2.
 
-No relay takes part. The check watches what host B advertises of its own accord over a whole
-transfer. The right edge of the window is the acknowledgment number plus the window field;
-the rule is that this sum never decreases. The watch keeps the largest edge it has seen and
-reports a segment whose edge is smaller, which is the shape of the rule and needs no
-captured value.
+The check watches what host B advertises of its own accord over a whole transfer. The right
+edge of the window is the acknowledgment number plus the window field; the rule is that this
+sum never decreases. The watch keeps the largest edge it has seen and reports a segment whose
+edge is smaller, which is the shape of the rule and needs no captured value.
 
-Bound: the check establishes the rule for the transfer this scenario produces, in which the
-receiving program consumes everything at once. A receiver whose program reads slowly is
-where an implementation is tempted to shrink; that scenario needs a program that stalls, and
-no application in the model offers one.
+The receiving program consumes everything at once, so only data that it can not read yet
+takes the buffer of host B. The relay removes the first data segment of host A once, so the
+segments behind it arrive out of order and wait in the queue of host B until the
+retransmission fills the hole. Meanwhile host B acknowledges ISS_A + 1 with a SACK block of the
+held data, and the acknowledgment number stands still. A receiver that offers its free buffer
+with the held data counted would offer a smaller window then, and move the right edge to the
+left; host B must offer the old edge or more. A step observes that state: an acknowledgment of
+host B for ISS_A + 1 with a SACK block, sent while the held data wait (RFC 2018 section 4).
 
 Expected result: PASS.
 
@@ -43,21 +46,44 @@ static bool rightEdgeMovedLeft(const Packet *frame)
     return false;
 }
 
+// The ACK carries a SACK block: data above the acknowledgment number waits in the queue of
+// the receiver (rfc2018.txt:246-249, 254-260).
+static bool carriesSack(const MatchContext& context)
+{
+    return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) == 1;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc9293_no_window_shrink")
+        // The relay removes the first data segment of host A once, so the segments behind it
+        // wait in the queue of host B.
+        .intercept(tap("tap").from("host1").filterPacket("tcp.destPort == 1000 && ipv4.totalLengthField > 100B").nth(1)
+                     .drop().describe("the first data segment of host A, once"))
         // Observation 1: host A sends its SYN. Record ISS_A, and anchor the watch below.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("issA", "tcp.sequenceNo")
                   .describe("host A's SYN, carrying ISS_A").within(0.5))
         // Observation 2: over the whole transfer, no segment from host B carries a right edge
-        // to the left of one it advertised earlier (RFC9293-WND-3).
-        .never(on("host2.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.ackBit == true")
-                  .filterEvent([](const MatchContext& c) { return rightEdgeMovedLeft(c.event.packet); })
-                  .describe("a segment from host B whose right window edge moved to the left")
-                  .within(1.5));
+        // to the left of one it advertised earlier (RFC9293-WND-3, rfc9293.txt:2150-2151).
+        .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.ackBit == true")
+                             .filterEvent([](const MatchContext& c) { return rightEdgeMovedLeft(c.event.packet); })
+                             .describe("a segment from host B whose right window edge moved to the left")))
+        // Observation 3: the stimulus. Host B acknowledges ISS_A + 1 with a SACK block, while the
+        // segments behind the hole wait in its queue and take its buffer.
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true && tcp.ackNo == {issA} + 1")
+                  .filterEvent(carriesSack)
+                  .describe("an acknowledgment of host B for ISS_A + 1 with a SACK block: data wait behind the hole")
+                  .within(0.5))
+        // Observation 4: the retransmission fills the hole, and host B acknowledges the whole
+        // stream. The guard has watched each acknowledgment of host B until then.
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.ackBit == true && tcp.ackNo >= {issA} + 5001")
+                  .describe("the acknowledgment of the whole 5000-octet stream by host B")
+                  .within(5.0));
 }
 
 %activity:
@@ -69,16 +95,20 @@ EV << "rfc9293_no_window_shrink compiled\n";
 import inet.node.inet.StandardHost;
 import inet.node.ethernet.Eth100M;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.protocoltest.PacketTap;
 
-// The plain mockup: host A -- link L -- host B.
+// The mockup with a relay of doc/project/evidence/protocol/tcp/checks.md#common-mockups:
+// host A -- relay T -- host B.
 network Rfc9293WindowNet
 {
     submodules:
         configurator: Ipv4NetworkConfigurator { @display("p=100,50"); }
-        host1: StandardHost { @display("p=300,100"); }
-        host2: StandardHost { @display("p=500,100"); }
+        host1: StandardHost { @display("p=250,100"); }
+        tap: PacketTap { @display("p=400,100"); }
+        host2: StandardHost { @display("p=550,100"); }
     connections:
-        host1.ethg++ <--> Eth100M <--> host2.ethg++;
+        host1.ethg++ <--> Eth100M <--> tap.a;
+        tap.b <--> Eth100M <--> host2.ethg++;
 }
 
 %inifile: omnetpp.ini

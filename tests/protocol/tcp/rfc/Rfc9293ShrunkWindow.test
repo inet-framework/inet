@@ -14,17 +14,20 @@ and computes the checksum again. The stream is 30000 octets, more than host A's 
 window, so host A has several segments in flight when that acknowledgment arrives and data
 it has not sent yet. The right edge the relay writes falls behind the
 sequence number host A has already reached: the
-usable window is negative, which is the state MUST-34 names. Host B itself never shrinks its
+usable window is negative, which is the state MUST-34 names. A step checks that state: at the
+arrival of that acknowledgment, the end of the data that host A has sent, SND.NXT, lies past
+the acknowledgment number plus 100. Host B itself never shrinks its
 window; the relay is what a peer that does would look like from host A's side.
 
 The other half of the same event, that the sender writes no new data past the new right
 edge, is a separate test: Rfc9293ShrunkWindowNoNewData.test. The two are apart on purpose.
-The model fails that one, and a single test would have hidden whether it survives the
-shrinking at all, which is the stronger requirement of the two.
+That one failed until 2026-09-15, by a test error, and a single test would have hidden whether
+the sender survives the shrinking at all, which is the stronger requirement of the two.
 
 Expected result: PASS.
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
 #include "TcpMutations.h"
 
@@ -32,6 +35,31 @@ Expected result: PASS.
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// SND.NXT of host A: one past the highest octet of data that it has sent. An observer of the
+// segments of host A keeps it. Never a match.
+static long sndNxt = -1;
+
+static bool recordSndNxt(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    const auto& header = tcpHeaderOf(packet);
+    long length = packet->getByteLength() - header->getHeaderLength().get();
+    if (!header->getSynBit() && length > 0)
+        sndNxt = std::max(sndNxt, (long)header->getSequenceNo() + length);
+    return false;
+}
+
+// The usable window is U = SND.UNA + SND.WND - SND.NXT (rfc9293.txt:2227-2229). It is negative
+// at the shrunk acknowledgment when host A has already sent data past SEG.ACK + SEG.WND, the
+// state that MUST-34 names (rfc9293.txt:2150-2153).
+static bool usableWindowIsNegative(const MatchContext& context)
+{
+    const auto& header = tcpHeaderOf(context.event.packet);
+    return sndNxt > (long)header->getAckNo() + (long)header->getWindow();
+}
 
 Define_ProtocolTestProgram()
 {
@@ -43,17 +71,22 @@ Define_ProtocolTestProgram()
                          rewriteTcpHeader(frame, [](TcpHeader& h) { h.setWindow(100); });
                      })
                      .describe("host B's first acknowledgment of data (shrink its window to 100 octets)"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSndNxt)
+                             .describe("every segment that host A sends")))
         // Observation 1: host A sends its SYN. Record ISS_A.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("issA", "tcp.sequenceNo")
                   .describe("host A's SYN, carrying ISS_A").within(0.5))
         // Observation 2: the shrunk acknowledgment reaches host A. Record where it says the
-        // stream stands; the new right edge is that number plus 100.
+        // stream stands; the new right edge is that number plus 100. Host A has already sent
+        // data past that edge, so its usable window is negative.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackBit == true && tcp.window == 100")
                   .capture("una", "tcp.ackNo")
-                  .describe("the shrunk acknowledgment at host A, advertising 100 octets")
+                  .assertEvent(usableWindowIsNegative)
+                  .describe("the shrunk acknowledgment at host A, advertising 100 octets, behind the data that host A has sent")
                   .within(1.0))
         // Observation 3: host A survives the shrinking (RFC9293-WND-4). The connection carries
         // on and the whole stream is acknowledged, so the negative window neither stopped it

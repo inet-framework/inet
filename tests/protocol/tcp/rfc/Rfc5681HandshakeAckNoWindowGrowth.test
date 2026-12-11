@@ -14,7 +14,10 @@ ACK of the SYN-ACK that carries data did, as an ACK of 1 byte, the SYN (BD-15 of
 Some algorithms then grew cwnd at that ACK.
 
 Host A opens the connection and sends 1000 bytes at the same instant, so its ACK of the SYN-ACK
-carries the data. Host B echoes twenty times the data, so it has data to send as soon as the data has
+carries the data (sendDataWithFirstAck). RFC 9293 lets host A choose: "Data or controls that were
+queued for transmission MAY be included" in that ACK. A pure ACK first would establish host B
+without data, and the case of this test would not happen, so a step requires that the first
+segment of host A that acknowledges the SYN-ACK carries the data. Host B echoes twenty times the data, so it has data to send as soon as the data has
 arrived. The segment size is 1000 bytes, without TCP options, and the initial window is 2 segments,
 2000 bytes. This test runs the default algorithm of Tcp; the tests of Tahoe and Westwood have the
 same program with their own algorithm.
@@ -56,9 +59,12 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN-ACK of host B")
                   .within(0.5))
+        // The precondition: the segment that completes the handshake at host B, the first one
+        // that acknowledges the SYN-ACK, carries data (rfc9293.txt:3419-3420; rfc5681.txt:251-252).
         .once(on("host2.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1")
                   .first()
+                  .assertPacket("pk.dataLength > tcp.headerLength")
                   .describe("the ACK of the SYN-ACK, with the data of host A, arrives at host B")
                   .within(0.5))
         .meanwhile(never(on("host2.tcp").signal("cwnd")
@@ -88,6 +94,10 @@ EV << "Rfc5681HandshakeAckNoWindowGrowth compiled\n";
 **.tcp.initialCwnd = 2
 *.linkDelay = 10ms
 *.host1.app[0].typename = "TcpTestApp"
+# Host A sends the data that waits at the end of its open with the ACK of the SYN-ACK, as RFC 9293
+# allows (rfc9293.txt:3419-3420); the default (Tcp.ned:493), set here so that the case does not
+# hang on it.
+*.host1.tcp.sendDataWithFirstAck = true
 *.host2.app[0].echoFactor = 20
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
