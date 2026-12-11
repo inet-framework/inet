@@ -1,30 +1,89 @@
 %description:
-A CTS that no exchange waits for has no effect. sta1 sends its DATA frame with RTS/CTS, and the radio medium sends a copy of the CTS of the AP 2 ms after the original, when sta1 has finished its exchange and the AP has forwarded the datagram to sta2. At 1 ms, the copy would collide with the ACK of sta2. IEEE 802.11-2024 10.3.2.9 counts a CTS only when it starts within the CTSTimeout after an RTS, so sta1 must ignore the copy: it sends nothing because of it, and the run goes on. The stations are not QoS stations, so the Dcf of sta1 receives the copy.
+sta1 sends a DATA frame using RTS/CTS. The radio medium transmits a copy of
+the AP's CTS 2 ms later, after the exchange has finished and the AP has
+forwarded the datagram to sta2. Verify that sta1 receives that exact copy
+while its DCF has no active exchange and transmits nothing after reception
+in this one-datagram fixture. IEEE Std 802.11-2024, 10.3.2.9 requires the
+CTS response to begin within CTSTimeout after the RTS.
 
 %file: WifiLateCts.cc
 #include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/contract/IFrameSequenceHandler.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
+
 using namespace ieee80211;
 
-static cValue transmitterOf(const PacketEvent& e) { return cValue((intval_t)e.packet->peekAtFront<Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt()); }
+static constexpr double ctsCopyDelaySeconds = 0.002;
+
+class StationExchange : public cListener
+{
+  public:
+    bool active = false;
+
+    void receiveSignal(cComponent *, simsignal_t id, cObject *, cObject *) override
+    {
+        active = id == IFrameSequenceHandler::frameSequenceStartedSignal;
+    }
+};
+
+static bool isSelectedCts(const MatchContext& c)
+{
+    auto packet = c.event.packet;
+    auto cts = packet->peekAtFront<Ieee80211CtsFrame>();
+    return c.event.treeId == c.get("ctsTree").intValue() &&
+        cts->getReceiverAddress().getInt() == static_cast<uint64_t>(c.get("sta1").intValue()) &&
+        !packet->hasBitError() && packet->peekData()->isCorrect() && packet->findTag<SignalTimeInd>();
+}
 
 Define_ProtocolTest(wifi_late_cts)
 {
+    auto exchange = std::make_shared<StationExchange>();
     return ProtocolTest("wifi_late_cts")
-        .intercept(tap("radioMedium").from("ap").filterPacket("ieee80211mac.type == 28").nth(1).duplicate(0.002)
+        .act(action().run("sta1.wlan[0].mac.dcf", [exchange](cModule *dcf) {
+            dcf->subscribe(IFrameSequenceHandler::frameSequenceStartedSignal, exchange.get());
+            dcf->subscribe(IFrameSequenceHandler::frameSequenceFinishedSignal, exchange.get());
+        }))
+        .intercept(tap("radioMedium").from("ap").filterPacket("ieee80211mac.type == 28").nth(1).duplicate(ctsCopyDelaySeconds)
                      .describe("the first CTS of the AP, and one copy 2 ms later"))
         .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
                                     .describe("a datagram from UDP of sta2 to the application").within(2.5)))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
-                  .capture("sta1", transmitterOf)
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211RtsFrame)")
+                  .capture("sta1", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211RtsFrame>()->getTransmitterAddress().getInt()));
+                  })
+                  .capture("rtsTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("sta1 sends an RTS for its DATA frame").within(2))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211RtsFrame)")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("rtsTree").intValue() && !c.event.packet->hasBitError();
+                  })
+                  .capture("ctsSendTime", [](const PacketEvent& e) {
+                      auto end = e.packet->getTag<SignalTimeInd>()->getEndTime();
+                      auto sifs = e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
+                      return cValue((end + sifs).raw());
+                  })
+                  .describe("the AP receives the selected RTS").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211CtsFrame)")
+                  .assertEvent([](const MatchContext& c) {
+                      auto cts = c.event.packet->peekAtFront<Ieee80211CtsFrame>();
+                      return cts->getReceiverAddress().getInt() == static_cast<uint64_t>(c.get("sta1").intValue()) &&
+                          c.event.time.raw() == c.get("ctsSendTime").intValue();
+                  })
+                  .capture("ctsTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the AP sends a CTS in response to the selected RTS after SIFS").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 28 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-                  .describe("the CTS of the AP at sta1").within(0.001))
+                  .filterPacket("has(Ieee80211CtsFrame)")
+                  .assertEvent([exchange](const MatchContext& c) { return exchange->active && isSelectedCts(c); })
+                  .capture("ctsStart", [](const PacketEvent& e) {
+                      return cValue(e.packet->getTag<SignalTimeInd>()->getStartTime().raw());
+                  })
+                  .capture("ctsEnd", [](const PacketEvent& e) {
+                      return cValue(e.packet->getTag<SignalTimeInd>()->getEndTime().raw());
+                  })
+                  .describe("sta1 receives the AP's CTS in its active exchange").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
-                  .capture("dataSequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
                   .capture("datagramName", [](const PacketEvent& e) { return cValue(e.packet->getName()); })
                   .describe("sta1 sends the DATA frame").within(0.001))
         .once(on("sta2.udp").signal("packetSentToUpper")
@@ -34,17 +93,27 @@ Define_ProtocolTest(wifi_late_cts)
                   })
                   .describe("sta2 UDP delivers the datagram from that DATA frame").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 28 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-                  .describe("the copy of the CTS at sta1, which no exchange of sta1 waits for").within(0.003))
-        .never(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                   .filterEvent([](const MatchContext& c) {
-                       auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                       return data && data->getSequenceNumber().get() == c.get("dataSequence").intValue();
-                   })
-                   .describe("a repeated transmission of the completed DATA").within(0.01));
+                  .filterPacket("has(Ieee80211CtsFrame)")
+                  .assertEvent([exchange](const MatchContext& c) {
+                      if (exchange->active || !isSelectedCts(c))
+                          return false;
+                      auto signal = c.event.packet->getTag<SignalTimeInd>();
+                      auto delay = SimTime(ctsCopyDelaySeconds).raw();
+                      return signal->getStartTime().raw() == c.get("ctsStart").intValue() + delay &&
+                          signal->getEndTime().raw() == c.get("ctsEnd").intValue() + delay;
+                  })
+                  .describe("sta1 receives the same CTS 2 ms later with no active DCF exchange").within(0.003))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                            .describe("any sta1 MAC transmission after the late CTS in this idle fixture").within(0.01)))
+        .once(on("sta1.wlan[0].mac.dcf").signal("packetReceivedFromPeer")
+                  .filterPacket("has(Ieee80211CtsFrame)")
+                  .assertEvent([exchange](const MatchContext& c) {
+                      return !exchange->active && c.event.treeId == c.get("ctsTree").intValue();
+                  })
+                  .describe("the idle DCF receives the late CTS").within(0.001));
 }
-} // namespace protocoltest
-} // namespace inet
+
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 [General]
