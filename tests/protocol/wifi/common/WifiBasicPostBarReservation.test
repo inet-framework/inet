@@ -1,5 +1,7 @@
 %description:
-A Basic BAR that reserves only its Block Ack reply cannot authorize another DATA transmission within that TXOP.
+Follow the selected Basic DATA and its BAR to the AP in the same TXOP.
+The corresponding Block Ack acknowledges the DATA and carries zero Duration.
+The next DATA for the selected flow uses a new TXOP.
 
 %file: BasicPostBarReservation.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -11,25 +13,75 @@ Define_ProtocolTest(wifi_basic_post_bar_reservation)
     auto txopStart = [](const PacketEvent&) {
         auto root = cSimulation::getActiveSimulation()->getSystemModule();
         auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
-        return cValue(txop->getStart().dbl());
+        return cValue(txop->getStart().raw());
+    };
+    auto packetTree = [](const PacketEvent& e) { return cValue(e.treeId); };
+    auto matchesPeers = [](const MatchContext& c, const Ieee80211TwoAddressHeader& header, bool response) {
+        return header.getTransmitterAddress().getInt() == (uint64_t)c.get(response ? "recipient" : "originator").intValue() &&
+            header.getReceiverAddress().getInt() == (uint64_t)c.get(response ? "originator" : "recipient").intValue();
     };
     return ProtocolTest("wifi_basic_post_bar_reservation")
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02))
-        .once(sent().filterEvent([](const MatchContext& context) {
-            auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
-            return header && header->getAckPolicy() == BLOCK_ACK;
-        }).capture("dataTxop", txopStart).describe("the station opens with Basic DATA").within(0.03))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("has(Ieee80211AddbaResponse) && Ieee80211AddbaResponse.statusCode == 0")
+            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+            .capture("tid", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211AddbaResponse>()->getTid()); })
+            .capture("originator", [](const PacketEvent& e) {
+                return cValue((intval_t)e.packet->peekAtFront<Ieee80211AddbaResponse>()->getReceiverAddress().getInt());
+            })
+            .capture("recipient", [](const PacketEvent& e) {
+                return cValue((intval_t)e.packet->peekAtFront<Ieee80211AddbaResponse>()->getTransmitterAddress().getInt());
+            }).within(1.02))
+        .once(sent().filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000 && ieee80211mac.ackPolicy == 3")
+            .assertEvent([=](const MatchContext& c) {
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return matchesPeers(c, *data, false) && data->getTid() == c.get("tid").intValue();
+            })
+            .capture("sequence", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+            })
+            .capture("fragment", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber());
+            })
+            .capture("dataTree", packetTree).capture("dataTxop", txopStart)
+            .describe("the station opens with Basic DATA").within(0.03))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+            .describe("the AP receives the selected DATA").within(0.002))
         .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([=](const MatchContext& context) {
-                return txopStart(context.event).doubleValue() == context.get("dataTxop").doubleValue();
-            }).describe("the BAR uses this same TXOP").within(0.003))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertEvent([](const MatchContext& context) {
-                return context.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getDurationField() == SIMTIME_ZERO;
-            }).describe("the reply leaves no continuation reservation").within(0.001))
-        .once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& context) {
-            return txopStart(context.event).doubleValue() > context.get("dataTxop").doubleValue();
-        }).describe("the next DATA waits for a new channel grant").within(0.01));
+            .assertEvent([=](const MatchContext& c) {
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return matchesPeers(c, *bar, false) && bar->getTidInfo() == c.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    bar->getFragmentNumber() == c.get("fragment").intValue() &&
+                    txopStart(c.event).intValue() == c.get("dataTxop").intValue();
+            })
+            .capture("barTree", packetTree).describe("the BAR requests feedback for that DATA in the same TXOP").within(0.003))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("barTree").intValue(); })
+            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+            .describe("the AP receives that BAR").within(0.002))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("replyTree", packetTree).describe("the AP submits a Basic Block Ack").within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("replyTree").intValue(); })
+            .assertEvent([=](const MatchContext& c) {
+                auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                return !c.event.packet->hasBitError() && matchesPeers(c, *reply, true) &&
+                    reply->getTidInfo() == c.get("tid").intValue() &&
+                    reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    reply->getFragmentNumber() == c.get("fragment").intValue() &&
+                    reply->getBlockAckBitmap(0).getBit(c.get("fragment").intValue()) &&
+                    reply->getDurationField() == SIMTIME_ZERO;
+            }).describe("the matching reply acknowledges DATA and leaves no continuation reservation").within(0.001))
+        .once(sent().filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+            .filterEvent([=](const MatchContext& c) {
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return matchesPeers(c, *data, false) && data->getTid() == c.get("tid").intValue();
+            })
+            .assertEvent([=](const MatchContext& c) {
+                return txopStart(c.event).intValue() > c.get("dataTxop").intValue();
+            }).describe("the next DATA for the selected flow waits for a new channel grant").within(0.01));
 }
 }
 
