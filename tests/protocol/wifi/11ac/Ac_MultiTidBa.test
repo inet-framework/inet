@@ -1,6 +1,7 @@
 %description:
 Send two classified flows (TIDs 0 and 5) in an ordinary VHT BSS. Verify that
-the AP does not send an unsolicited Multi-TID Block Ack to the originator.
+the AP does not submit an unsolicited Multi-TID Block Ack to the radio for
+the originator during the 1.5 s following the first TID 0 frame sent by sta1.
 Correlate an ordinary Compressed Block Ack with an actual BAR for one
 of those TIDs.
 Traffic in multiple TIDs does not create the PSMP schedule and acknowledgment
@@ -29,10 +30,7 @@ Define_ProtocolTest(wifi_11ac_multi_tid_ba)
                       return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt());
                   })
                   .describe("BE flow reaches the MAC with TID 0").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5001 && Ieee80211DataHeader.tid == 5 && Ieee80211DataHeader.receiverAddress.getInt() == {recipient}")
-                  .describe("VI flow reaches the MAC with TID 5").within(0.5))
-        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+        .meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) {
                       if (!c.event.packet)
                           return false;
@@ -40,7 +38,10 @@ Define_ProtocolTest(wifi_11ac_multi_tid_ba)
                       return ba && ba->getReceiverAddress().getInt() == (uint64_t)c.get("originator").intValue() &&
                              ba->getTransmitterAddress().getInt() == (uint64_t)c.get("recipient").intValue();
                   })
-                  .describe("an unsolicited Multi-TID Block Ack from the AP to sta1").within(1.0)))
+                  .describe("an unsolicited Multi-TID Block Ack from the AP to sta1").within(1.5)))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5001 && Ieee80211DataHeader.tid == 5 && Ieee80211DataHeader.receiverAddress.getInt() == {recipient}")
+                  .describe("VI flow reaches the MAC with TID 5").within(0.5))
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("has(Ieee80211CompressedBlockAckReq)")
                   .assertEvent([](const MatchContext& c) {
