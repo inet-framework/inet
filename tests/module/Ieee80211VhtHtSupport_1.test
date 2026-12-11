@@ -106,6 +106,8 @@ class VhtHtHcf : public Hcf {
     std::vector<simtime_t> admissionTimes;
     std::vector<bool> admissionAccepted;
     std::vector<int> admissionGrant;
+    std::vector<long> admissionTrees;
+    std::vector<simtime_t> admissionDeadlines;
     bool boundary() const { return par("boundary").boolValue(); }
     void channelGranted(IChannelAccess *access) override {
         grants++;
@@ -115,10 +117,12 @@ class VhtHtHcf : public Hcf {
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
         auto controlledRx = check_and_cast<VhtHtRx *>(rx);
         if (boundary() && data) {
-            auto context = frameSequenceHandler->getContext();
-            admissionRemaining.push_back(context->getQoSContext()->txopProcedure->getRemaining());
+            auto txop = frameSequenceHandler->getContext()->getQoSContext()->txopProcedure;
+            admissionRemaining.push_back(txop->getRemaining());
             admissionTimes.push_back(simTime());
             admissionGrant.push_back(grants);
+            admissionTrees.push_back(packet->getTreeId());
+            admissionDeadlines.push_back(txop->getStart() + txop->getLimit());
             controlledRx->admissionQuery = true;
         }
         bool accepted = Hcf::transmitFrame(packet, ifs);
@@ -377,13 +381,9 @@ class VhtHtTest : public cSimpleModule, public cListener {
             ASSERT(!offeredPayloads.empty() && expectedPayloads == offeredPayloads);
             ASSERT(sink->receivedPayloads == expectedPayloads);
         }
-        if (scenario() >= 4) checkResponse(data.front(), ST_ACK, selection, staMac, peerFrames);
         if (scenario() == 4) {
-            auto ack = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& f) {
-                return f.type == ST_ACK && f.start > data.front().start;
-            });
-            ASSERT(ack != peerFrames.end());
-            ASSERT(data.front().duration == data.front().mode->getSifsTime() + ack->airtime);
+            const auto& ack = checkResponse(data.front(), ST_ACK, selection, staMac, peerFrames);
+            ASSERT(data.front().duration == data.front().mode->getSifsTime() + ack.airtime);
         }
         if (scenario() == 5) {
             ASSERT(!rts.empty());
@@ -395,34 +395,31 @@ class VhtHtTest : public cSimpleModule, public cListener {
                 ASSERT(protection.mode->getDataMode()->getBandwidth() == MHz(20));
                 ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(protection.mode) == nullptr);
                 const auto& cts = checkResponse(protection, ST_CTS, selection, staMac, peerFrames);
+                const auto& ack = checkResponse(data[i], ST_ACK, selection, staMac, peerFrames);
                 ASSERT(data[i].start == cts.start + cts.airtime + cts.mode->getSifsTime());
-                ASSERT(protection.duration == 2 * protection.mode->getSifsTime() + cts.airtime +
-                    data[i].airtime + data[i].duration);
+                ASSERT(data[i].duration == data[i].mode->getSifsTime() + ack.airtime);
+                ASSERT(protection.duration == ack.start + ack.airtime - (protection.start + protection.airtime));
             }
         }
         if (scenario() == 6) {
             ASSERT(data.size() == 2);
-            checkResponse(data[1], ST_ACK, selection, staMac, peerFrames);
-            ASSERT(hcf->admissionAccepted.size() >= 2);
-            ASSERT(hcf->admissionAccepted.front());
-            ASSERT(data[1].start > hcf->acknowledgments[0]);
-            auto firstAck = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& frame) {
-                return frame.type == ST_ACK && frame.start > data[0].start;
-            });
-            ASSERT(firstAck != peerFrames.end());
+            ASSERT((hcf->admissionAccepted == std::vector<bool>{true, true}));
+            ASSERT(hcf->admissionTrees[0] == data[0].tree && hcf->admissionTrees[1] == data[1].tree);
+            ASSERT(hcf->admissionGrant[0] == hcf->admissionGrant[1]);
+            ASSERT(hcf->admissionDeadlines[0] == hcf->admissionDeadlines[1]);
+            const auto& firstAck = checkResponse(data[0], ST_ACK, selection, staMac, peerFrames);
+            const auto& secondAck = checkResponse(data[1], ST_ACK, selection, staMac, peerFrames);
             auto sifs = data[1].mode->getSifsTime();
-            auto secondAck = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& frame) {
-                return frame.type == ST_ACK && frame.start > data[1].start;
-            });
-            ASSERT(secondAck != peerFrames.end());
+            ASSERT(data[1].start == firstAck.start + firstAck.airtime + sifs);
+            ASSERT(secondAck.start + secondAck.airtime <= hcf->admissionDeadlines[0]);
             // Both exchanges fit the same positive TXOP, so the first DATA
             // reserves its ACK and the following DATA/ACK exchange.
-            ASSERT(data[0].duration == sifs + firstAck->airtime + sifs + data[1].airtime + sifs + secondAck->airtime);
+            ASSERT(data[0].duration == sifs + firstAck.airtime + sifs + data[1].airtime + sifs + secondAck.airtime);
             bool successorForecast = false;
             for (const auto& observation : selection->responses)
                 if (observation.tree == data[1].tree && observation.type == ST_ACK &&
                         observation.role == ResponseQueryRole::PREDICT && observation.time <= data[0].start) {
-                    ASSERT(observation.mode == firstAck->mode);
+                    ASSERT(observation.mode == secondAck.mode);
                     successorForecast = true;
                 }
             ASSERT(successorForecast);
