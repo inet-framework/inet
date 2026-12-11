@@ -18,7 +18,9 @@ Host under test: host1, which opens a connection to host2 at 0.1 s, and listens 
 host2 requests AccECN (tcpEcnMode "accecn", a precondition) and opens a connection to host1 at
 0.3 s. Each value gives another pair: the ECN bits of the SYN of host1, and those of its
 SYN-ACK. An AccECN SYN-ACK feeds back the IP ECN field of the SYN, here Not-ECT: AE 0, CWR 1,
-ECE 0 (RFC 9768 Table 2). Observation: level 1, the SYN of host1 has no ECN bits, and its SYN-ACK has no ECN bits.
+ECE 0 (RFC 9768 Table 2). Observation: level 1, the SYN of host1 has no ECN bits; the SYN of
+host2 reaches host1 with AE, CWR and ECE set, the request of AccECN (RFC 9768 section 3.1.1);
+and the SYN-ACK of host1 to it has no ECN bits, the answer of a host without ECN (Table 2).
 
 %# parameter: Tcp.tcpEcnMode
 %# class: off
@@ -43,8 +45,18 @@ Define_ProtocolTestProgram()
                   .assertPacket("tcp.aeBit == false && tcp.cwrBit == false && tcp.eceBit == false")
              .describe("the SYN of host1")
              .within(0.5))
+        // The stimulus: an AccECN SYN. "the TCP Client (host A) MUST set the TCP flags
+        // (AE,CWR,ECE) = (1,1,1) in the initial SYN segment" (rfc9768.txt:625-627). A host
+        // without ECN answers it with (0,0,0) (rfc9768.txt:693, Table 2).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .first()
+             .assertPacket("tcp.aeBit == true && tcp.cwrBit == true && tcp.eceBit == true")
+             .capture("peerIsn", "tcp.sequenceNo")
+             .describe("the SYN of host2 at host1, with AE, CWR and ECE")
+             .within(0.5))
         .once(on("host1.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.ackNo == {peerIsn} + 1")
              .first()
                   .assertPacket("tcp.aeBit == false && tcp.cwrBit == false && tcp.eceBit == false")
              .describe("the SYN-ACK of host1 to the AccECN SYN of host2")

@@ -347,6 +347,22 @@ inline bool hasDsackBlock(const Packet *packet)
     return false;
 }
 
+// True if one SACK block of the segment (RFC 2018 section 3: the left edge is the first
+// sequence number of the block, the right edge the sequence number after its last byte)
+// covers the sequence numbers from start up to end, end excluded.
+inline bool hasSackBlockCovering(const Packet *packet, uint32_t start, uint32_t end)
+{
+    const auto& header = tcpHeaderOf(packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto sack = dynamic_cast<const inet::tcp::TcpOptionSack *>(header->getHeaderOption(i)))
+            for (size_t j = 0; j < sack->getSackItemArraySize(); j++) {
+                const auto& block = sack->getSackItem(j);
+                if (inet::tcp::seqLE(block.getStart(), start) && inet::tcp::seqGE(block.getEnd(), end))
+                    return true;
+            }
+    return false;
+}
+
 // Replaces the first option of a kind (inet::tcp::TCPOPTION_SACK, TCPOPTION_TCP_FASTOPEN, ...)
 // with NOP options of the same length, so that the receiver learns nothing from it; the
 // lengths of the headers stay the same. A segment without such an option stays as it is.

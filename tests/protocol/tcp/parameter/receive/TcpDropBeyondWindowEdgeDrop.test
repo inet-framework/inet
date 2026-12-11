@@ -17,8 +17,10 @@ Host under test: host2, with a receive buffer of 131072 bytes (precondition: the
 not limit the data); host2 offers a window of 16384 bytes (advertisedWindow, a precondition), and its application
 does not read. The tap writes 65535 into the window field of each segment of host2, so that
 host1, which sends 50000 bytes, sends beyond the offer of host2. The 12th segment starts at
-15928, within the window, and ends at 17376, beyond it. Observation: level 1, the highest ACK of host2 at 2 s acknowledges 11 segments, 15928 bytes:
-the 12th segment ends beyond the edge, and the unread data are in the queue.
+15928, within the window, and ends at 17376, beyond it. Observation: level 1, the 12th segment
+reaches host2 after the 11 segments before it, which wait unread in the queue; the highest ACK
+of host2 at 2 s acknowledges 11 segments, 15928 bytes: the 12th segment ends beyond the edge,
+and the unread data are in the queue.
 
 %# parameter: Tcp.dropBeyondWindowEdge
 %# class: drop
@@ -45,6 +47,10 @@ Define_ProtocolTestProgram()
             app.socket().bind(1000);
             app.socket().listen();
         }))
+        // The application gets no data, so the received data stay in the queue.
+        .meanwhile(never(on("host2.app[0]").signal("packetReceivedFromLower")
+                             .describe("data at the application of host2")
+                             .within(3.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
@@ -54,6 +60,16 @@ Define_ProtocolTestProgram()
                                         .filterPacket("tcp.ackBit == true")
                                         .captureMax("highestAck", "tcp.ackNo")
                                         .within(3.0)))
+        // The stimulus: the 12th segment, [15928, 17376), reaches the TCP of host2. It starts
+        // within the edge of 16384 and ends beyond it; the 11 segments before it arrived in
+        // order (RCV.NXT is at 15928) and wait unread, so the in-order queue is not empty.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 + 15928 && pk.dataLength > tcp.headerLength")
+             .first()
+             .assertPacket("pk.dataLength == tcp.headerLength + 1448B")
+             .assertModule("host2.tcp.conn-*", "state.rcv_nxt == {isn} + 1 + 15928")
+             .describe("the 12th segment at host2, 1448 bytes at RCV.NXT 15928")
+             .within(1.5))
         .act(action().at(2.0)
                  .describe("the highest ACK of host2")
                  .assertModule("host2.tcp.conn-*", "{highestAck} == {isn} + 1 + 15928"));

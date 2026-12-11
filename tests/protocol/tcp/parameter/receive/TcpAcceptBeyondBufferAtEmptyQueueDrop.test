@@ -12,7 +12,9 @@ empty receive queue whole with true; with false, the segment must end within the
 
 Host under test: host2, with a receive buffer of 1000 bytes (precondition), whose application
 reads at once; the tap writes 65535 into the window field of each segment of host2, so that
-host1 sends segments of 1448 bytes, which are larger than the buffer. Observation: level 1, host2 acknowledges no data in 1 s.
+host1 sends segments of 1448 bytes, which are larger than the buffer. Observation: level 1, the
+first data segment of host1, 1448 bytes at the next sequence number that host2 expects, reaches
+host2 while its receive queue is empty; host2 acknowledges no data in 1 s after it.
 
 %# parameter: Tcp.acceptBeyondBufferAtEmptyQueue
 %# class: drop
@@ -37,6 +39,15 @@ Define_ProtocolTestProgram()
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
+             .within(0.5))
+        // The stimulus: the first data segment reaches the TCP of host2, in order (it starts at
+        // the ISS of host1 plus one, RCV.NXT) and with 1448 bytes, more than the buffer of 1000
+        // bytes; no data came before it, so the receive queue is empty.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("pk.dataLength > tcp.headerLength")
+             .first()
+             .assertPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength == tcp.headerLength + 1448B")
+             .describe("the first data segment of host1 at host2: 1448 bytes at RCV.NXT")
              .within(0.5))
         .never(on("host2.tcp").signal("packetSentToLower")
               .filterPacket("tcp.ackNo > {isn} + 1")

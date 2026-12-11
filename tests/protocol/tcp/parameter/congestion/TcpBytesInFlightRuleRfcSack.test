@@ -13,10 +13,12 @@ test separates "rfc" from "linux" with SACK.
 
 Host A (TcpNewReno with SACK, loss detection "dupthresh" with a DupThresh of 10, so that a few SACKed
 segments start no recovery) sends 1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which
-acknowledges each segment at once; the link has a one-way delay of 5 ms. The tap holds the data segment at the
+acknowledges each segment at once (a delayed ACK for each full-sized segment, delayedAckFrameCount 1, which
+RFC 9293 SHLD-19 allows); the link has a one-way delay of 5 ms. The tap holds the data segment at the
 offset 20000 back for 0.5 ms and removes the next one, so the segments after them arrive first and host B
 SACKs them. Then the held segment arrives, and its ACK acknowledges new data, outside a recovery, while the
-SACKed segments above the hole stay outstanding.
+SACKed segments above the hole stay outstanding. The test observes this: the ACK of the held segment carries
+a SACK block over the segment at 22000 (RFC 2018 section 4), so SACKed data is outstanding at that ACK.
 
 "rfc": at that ACK, host A sends new data only up to SND.UNA plus cwnd (RFC 5681 section 2); RFC 6675 sends by
 its pipe only in a recovery and in Limited Transmit, and an ACK of new data is neither here. "linux": the SACKed
@@ -34,6 +36,7 @@ Host under test: host1.
 %includes:
 #include <algorithm>
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -154,6 +157,20 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        // The stimulus: SACKed data above the hole at the ACK of the held segment. The data
+        // receiver reports the segments that it holds above the hole in SACK blocks
+        // (rfc2018.txt:241-249), so a block over the segment at 22000 shows that the segments
+        // behind the held one arrived first. The "linux" count leaves the SACKed segments out;
+        // without them, it equals the "rfc" count.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 21000")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      uint32_t start = (uint32_t)(context.get("isn").intValue() + 1 + 22000);
+                      return hasSackBlockCovering(context.event.packet, start, start + 1000);
+                  })
+                  .describe("the ACK of the held segment at host A, with a SACK block over the segment at 22000")
+                  .within(1.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 100000")
                   .first()
@@ -174,7 +191,7 @@ EV << "TcpBytesInFlightRuleRfcSack compiled\n";
 *.host1.tcp.lossDetectionMode = "dupthresh"
 *.host1.tcp.dupthresh = 10
 *.host2.tcp.advertisedWindow = 1000000
-*.host2.tcp.delayedAcksEnabled = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 5s

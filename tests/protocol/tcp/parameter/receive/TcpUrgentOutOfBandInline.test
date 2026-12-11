@@ -11,7 +11,9 @@ of the segment plus the urgent pointer, less one, and TcpConnection::extractData
 that byte out of the stream; with false, the receiver ignores the urgent pointer. This test separates "inline" from the other value.
 
 Host under test: host2, whose application reads at once; host1 sends 4344 bytes, and the tap
-sets the URG bit and an urgent pointer of 100 in the first data segment. Observation: the application of host2 receives 4344 bytes.
+sets the URG bit and an urgent pointer of 100 in the first data segment. Observation: level 1,
+the first data segment reaches the TCP of host2 with the URG bit and the urgent pointer 100; the
+application of host2 receives 4344 bytes, the urgent byte too.
 
 %# parameter: Tcp.urgentOutOfBand
 %# class: inline
@@ -46,6 +48,14 @@ Define_ProtocolTestProgram()
         .meanwhile(anyNumberOfTimes(on("host2.app[0]").signal("packetReceivedFromLower")
                                         .captureSum("received", "length")
                                         .within(2.0)))
+        // The stimulus: urgent data. The tap marks the first data segment, and it reaches the
+        // TCP of host2 with the URG bit and the urgent pointer (RFC 9293 section 3.8.5).
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+             .first()
+             .assertPacket("tcp.urgBit == true && tcp.urgentPointer == 100")
+             .describe("the first data segment at host2, with the URG bit and the urgent pointer 100")
+             .within(0.5))
         .act(action().at(1.5)
                  .describe("the bytes that the application of host2 received")
                  .assertModule("host2.app[0]", "{received} == 4344B"));

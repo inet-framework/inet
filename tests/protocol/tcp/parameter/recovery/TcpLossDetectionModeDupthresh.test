@@ -14,8 +14,10 @@ RACK needs SACK; without it, the connection uses DupThresh. This test separates 
 
 Host under test: host1, without the tail loss probe (precondition: the probe would repair the
 loss in both classes), which sends three segments; the round trip is 40 ms, and the tap drops the first segment
-once. host2 SACKs the other two: two duplicate ACKs, one less than DupThresh. Observation: level 1, no retransmission of the first segment in 0.5 s after the first
-transmission; the timer retransmits it after about 1 s.
+once. host2 SACKs the other two: two duplicate ACKs, one less than DupThresh. Observation: level 1, the two
+duplicate ACKs reach host1, the first with a SACK block over the second segment, the second with a SACK block
+over the second and the third segment; then no retransmission of the first segment in 0.5 s; the timer
+retransmits it after about 1 s.
 
 %# parameter: Tcp.lossDetectionMode
 %# class: dupthresh
@@ -25,11 +27,20 @@ transmission; the timer retransmits it after about 1 s.
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// True if the ACK carries a SACK block over the data from the offset from up to the offset to
+// (RFC 2018 section 3), counted from the first data byte of host1.
+static bool sacks(const MatchContext& context, uint32_t from, uint32_t to)
+{
+    uint32_t base = (uint32_t)(context.get("isn").intValue() + 1);
+    return hasSackBlockCovering(context.event.packet, base + from, base + to);
+}
 
 Define_ProtocolTestProgram()
 {
@@ -45,9 +56,26 @@ Define_ProtocolTestProgram()
              .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
              .describe("the first data segment of host1")
              .within(2.0))
+        // The stimulus: two duplicate ACKs with SACK blocks, each sent at the arrival of a
+        // segment above the hole (rfc2018.txt:241-249). Two duplicate ACKs are less than
+        // DupThresh (rfc6675.txt:380), and two SACKed segments are not "more than
+        // (DupThresh - 1) * SMSS bytes" above the first one, so IsLost() is false for it
+        // (rfc6675.txt:248-251, 387-390): no loss recovery starts.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1")
+             .first()
+             .assertEvent([](const MatchContext& context) { return sacks(context, 1448, 2896); })
+             .describe("the first duplicate ACK, with a SACK block over the second segment")
+             .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1")
+             .first()
+             .assertEvent([](const MatchContext& context) { return sacks(context, 1448, 4344); })
+             .describe("the second duplicate ACK, with a SACK block over the second and the third segment")
+             .within(0.5))
         .never(on("host1.tcp").signal("packetSentToLower")
               .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
-              .describe("an early retransmission of the first segment, by the timer")
+              .describe("a retransmission of the first segment before the timer")
               .within(0.5))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
