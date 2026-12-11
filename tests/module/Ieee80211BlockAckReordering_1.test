@@ -297,9 +297,11 @@ class RecipientReorderingTest : public cSimpleModule {
                 checkBasicReceipt(2050, 0, true);
                 checkDelivery(receive(makeData(2050, "fragmented-frag1", 1)), {"fragmented"});
                 break;
-            case 12: // An accepted advance can be exactly half a cycle from the last delivered receipt.
+            case 12: // Compare the BAR with the receive-window start, not the last delivered sequence.
                 agreements.accept(peer, 5, 0, 64);
                 checkDelivery(receive(makeData(0, "first")), {"first"});
+                checkWindow(1, 0, peer);
+                // IEEE 802.11-2016, 10.24.1 and 10.24.4: 2048 is 2047 ahead of 1.
                 checkDelivery(receiveBar(2048, peer), {});
                 checkDelivery(receive(makeData(2049, "fragmented-frag0", 0, true)), {});
                 checkWindow(2048, 1, peer);
