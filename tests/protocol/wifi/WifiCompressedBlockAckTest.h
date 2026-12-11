@@ -18,6 +18,13 @@ inline bool isIntactBlockAckTestFrame(const Packet *packet)
            packet->peekAtBack<Ieee80211MacTrailer>(B(4))->getFcsMode() == FCS_DECLARED_CORRECT;
 }
 
+inline bool usesLegacyOfdmInBlockAckTest(const Packet *packet)
+{
+    auto indication = packet->findTag<Ieee80211ModeInd>();
+    // Both legacy OFDM and ERP-OFDM use a non-HT PPDU in these fixtures.
+    return indication && dynamic_cast<const Ieee80211OfdmMode *>(indication->getMode()) != nullptr;
+}
+
 inline bool matchesBlockAckTestPeers(const MatchContext& c, const Ieee80211TwoAddressHeader& frame, bool response)
 {
     auto transmitter = static_cast<uint64_t>(c.get(response ? "recipient" : "originator").intValue());
@@ -78,10 +85,9 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
         .once(on(ap).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 24")
                   .assertEvent([](const MatchContext& c) {
                       auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                      auto mode = c.event.packet->findTag<Ieee80211ModeInd>();
                       return bar && isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *bar, false) &&
                           bar->getTidInfo() == c.get("tid").intValue() && bar->getFragmentNumber() == 0 &&
-                          c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ && mode && mode->getMode()->getHtMcsIndex() < 0 &&
+                          c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ && usesLegacyOfdmInBlockAckTest(c.event.packet) &&
                           c.event.packet->findTag<SignalTimeInd>() != nullptr;
                   })
                   .capture("responseStart", [](const PacketEvent& e) {
@@ -102,8 +108,7 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                       if (start == apTransmissions->starts.end() || start->second.raw() != c.get("responseStart").intValue())
                           return false;
                       auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                      auto mode = c.event.packet->findTag<Ieee80211ModeInd>();
-                      if (!ba || !mode || mode->getMode()->getHtMcsIndex() >= 0 ||
+                      if (!ba || !usesLegacyOfdmInBlockAckTest(c.event.packet) ||
                           !isIntactBlockAckTestFrame(c.event.packet) || !matchesBlockAckTestPeers(c, *ba, true) ||
                           !ba->getCompressedBitmap() || ba->getMultiTid() || ba->getTidInfo() != c.get("tid").intValue() ||
                           ba->getStartingSequenceNumber().get() != c.get("barSequence").intValue() ||
