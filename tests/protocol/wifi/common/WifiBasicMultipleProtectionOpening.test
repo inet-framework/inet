@@ -9,9 +9,7 @@ When the protected opening cannot fit, the sender uses Normal Ack for that MPDU.
 %extraargs: -r 0..2
 
 %file: BasicMultipleProtectionOpening.cc
-#include "BlockAckLifecycleTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
-#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
 
@@ -20,64 +18,64 @@ using namespace physicallayer;
 struct OpeningEvidence
 {
     simtime_t grant;
-    simtime_t ctsEnd;
-    simtime_t ctsReservationEnd;
     simtime_t dataEnd;
     simtime_t sifs;
-    int sequence = -1;
 };
 
 static ProtocolTest protectedOpening(const char *name, bool sameGrant)
 {
     auto evidence = std::make_shared<OpeningEvidence>();
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
-    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
     auto procedure = [] {
         return check_and_cast<TxopProcedure *>(cSimulation::getActiveSimulation()->getSystemModule()->
             getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
     };
-    return ProtocolTest(name)
-        .once(received().filterPacket("has(Ieee80211AddbaResponse)")
-            .describe("negotiate a Basic agreement").within(1.02))
-        .once(sent().filterEvent([](const MatchContext& c) {
+    auto test = ProtocolTest(name);
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.02, "basic");
+    test.once(sent().filterEvent([](const MatchContext& c) {
             auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
             return type == ST_RTS || type == ST_DATA_WITH_QOS;
         }).assertEvent([=](const MatchContext& c) {
             evidence->grant = procedure()->getStart();
             return evidence->grant == c.event.time;
-        }).assertPacket("has(Ieee80211RtsFrame)").describe("open the first DATA grant after ADDBA with RTS").within(0.01))
-        .once(received().filterPacket("has(Ieee80211CtsFrame)").assertEvent([=](const MatchContext& c) {
-            evidence->ctsEnd = c.event.time;
-            evidence->ctsReservationEnd = c.event.time + c.event.packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
-            return procedure()->getStart() == evidence->grant;
-        }).describe("receive the opening CTS").within(0.001))
-        .once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
+        }).assertPacket("has(Ieee80211RtsFrame)").capture("openingRequestTree", captureOpeningRequest)
+            .describe("open the first DATA grant after ADDBA with RTS").within(0.01));
+    expectOpeningCts(test, apTransmissions);
+    test.once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
             auto packet = c.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
             auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
             evidence->sifs = mode->getSifsTime();
-            evidence->sequence = header->getSequenceNumber().get();
-            evidence->dataEnd = c.event.time + mode->getDuration(packet->getDataLength());
-            return header->getAckPolicy() == BLOCK_ACK && packet->getByteLength() < 3000 &&
-                procedure()->getStart() == evidence->grant && c.event.time == evidence->ctsEnd + evidence->sifs &&
-                evidence->dataEnd <= evidence->ctsReservationEnd;
-        }).describe("send below-threshold Basic DATA at SIFS inside the CTS reservation").within(0.001))
+            return matchesOpeningData(c, *header, BLOCK_ACK) && packet->getByteLength() < 3000 &&
+                procedure()->getStart() == evidence->grant;
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("send below-threshold Basic DATA in the opening grant").within(0.001))
+        .once(openingDataAtAp(BLOCK_ACK).assertEvent([=](const MatchContext& c) {
+            auto propagation = SimTime(1, SIMTIME_NS); // ConstantTimePropagation in this fixture.
+            auto signal = c.event.packet->getTag<SignalTimeInd>();
+            auto start = signal->getStartTime() - propagation;
+            evidence->dataEnd = signal->getEndTime() - propagation;
+            return start.raw() == c.get("openingResponseEnd").intValue() + evidence->sifs.raw() &&
+                evidence->dataEnd.raw() <= c.get("openingReservationEnd").intValue();
+        }).describe("the selected DATA PPDU starts at SIFS and ends inside the CTS reservation").within(0.001))
         .once(sent().filterEvent([](const MatchContext& c) {
             auto header = c.event.packet->peekAtFront<Ieee80211MacHeader>();
             return header->getType() == ST_RTS || dynamicPtrCast<const Ieee80211BasicBlockAckReq>(header) != nullptr;
         }).assertEvent([=](const MatchContext& c) {
             auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-            if (!bar || bar->getStartingSequenceNumber().get() != evidence->sequence)
+            if (!bar || !matchesOpeningBar(c, *bar))
                 return false;
             auto grant = procedure()->getStart();
             return sameGrant ? grant == evidence->grant && c.event.time == evidence->dataEnd + evidence->sifs :
                 grant == c.event.time && grant > evidence->grant && c.event.time > evidence->dataEnd + evidence->sifs;
-        }).describe("send the matching BAR directly in the applicable grant").within(0.01))
-        .once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
-            auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-            return ba->getStartingSequenceNumber().get() == evidence->sequence && ba->getBlockAckBitmap(0).getBit(0) &&
-                (!sameGrant || c.event.time <= evidence->ctsReservationEnd);
-        }).describe("receive a bitmap acknowledging the DATA").within(0.001));
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("send the matching BAR directly in the applicable grant").within(0.01));
+    expectOpeningBasicBlockAck(test, apTransmissions, [sameGrant](const MatchContext& c) {
+        return !sameGrant ||
+            c.event.packet->getTag<SignalTimeInd>()->getEndTime().raw() <= c.get("openingReservationEnd").intValue();
+    });
+    return test;
 }
 
 Define_ProtocolTest(wifi_basic_multiple_protection_opening) { return protectedOpening("wifi_basic_multiple_protection_opening", true); }
@@ -85,22 +83,15 @@ Define_ProtocolTest(wifi_basic_multiple_protection_tight_opening) { return prote
 
 Define_ProtocolTest(wifi_basic_multiple_protection_opening_fallback)
 {
-    return ProtocolTest("wifi_basic_multiple_protection_opening_fallback")
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
-            .assertEvent([](const MatchContext& c) {
-                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
-                return !c.event.packet->hasBitError() && response->getStatusCode() == SC_SUCCESSFUL &&
-                    response->getBlockAckPolicy();
-            }).capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
-            .capture("tid", "Ieee80211AddbaResponse.tid")
-            .describe("negotiate a Basic agreement").within(1.02))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
+    auto test = ProtocolTest("wifi_basic_multiple_protection_opening_fallback");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.02, "basic");
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
             auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
             return type == ST_RTS || type == ST_DATA_WITH_QOS;
         }).assertEvent([](const MatchContext& c) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-            if (!data || data->getAckPolicy() != NORMAL_ACK ||
-                data->getReceiverAddress().getInt() != c.get("peer").intValue() || data->getTid() != c.get("tid").intValue())
+            if (!data || !matchesOpeningData(c, *data, NORMAL_ACK))
                 return false;
             auto dataMode = c.event.packet->getTag<Ieee80211ModeReq>()->getMode();
             auto ctsTime = dataMode->getDuration(LENGTH_CTS); // The fixture requests 24 Mbps CTS and DATA.
@@ -110,9 +101,11 @@ Define_ProtocolTest(wifi_basic_multiple_protection_opening_fallback)
             return dataMode->getDataMode()->getNetBitrate() == bps(24000000) &&
                 rtsTimeAtDataRate + ctsTime + 2 * dataMode->getSifsTime() +
                     dataMode->getDuration(c.event.packet->getDataLength()) > txop->getLimit();
-        }).describe("send Normal Ack DATA when the protected opening cannot fit").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AckFrame)")
-            .describe("acknowledge the fallback DATA immediately").within(0.001));
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("send Normal Ack DATA when the protected opening cannot fit").within(0.01));
+    expectOpeningResponse(test, openingDataAtAp(NORMAL_ACK), "has(Ieee80211AckFrame)", apTransmissions,
+        "the station receives the Normal Ack sent by the AP one SIFS after the selected fallback DATA");
+    return test;
 }
 
 } // namespace inet::protocoltest

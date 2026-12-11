@@ -41,7 +41,7 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
         .act(action().run("sta1.wlan[0].radio", [staTransmissions](cModule *radio) {
             radio->subscribe(transmissionStartedSignal, staTransmissions.get());
         }));
-    expectImmediateCompressedAddba(test, 1.02);
+    expectImmediateAddba(test, 1.02, "compressed");
     for (int i = 0; i < (checkSuccessor ? 2 : 1); i++) {
         test.once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
             .assertEvent([=](const MatchContext& c) {
