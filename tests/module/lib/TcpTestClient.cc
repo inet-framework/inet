@@ -50,7 +50,7 @@ class INET_API TcpTestClient : public cSimpleModule
     Commands rcvBufCommands; // when to set SO_RCVBUF, and its value
     Commands synRetriesCommands; // when to set TCP_SYNCNT, and its value
     std::list<std::pair<std::string, std::string>> tcpParCommands; // tcpParScript: the parameters to set, in time order
-    static const int NUM_EXTRA = 2; // the optional second and third connection (tOpen2, tOpen3)
+    static const int NUM_EXTRA = 3; // the optional second, third and fourth connection (tOpen2, tOpen3, tOpen4)
     Commands extraCommands[NUM_EXTRA]; // the SEND of each extra connection
 
     enum { TEST_OPEN, TEST_SEND, TEST_CLOSE, TEST_ABORT, TEST_STATUS, TEST_READ, TEST_WRITER_BLOCKED, TEST_KEEPALIVE, TEST_NODELAY, TEST_MAXSEG, TEST_PATHMTU, TEST_CORK, TEST_RCVBUF, TEST_SYN_RETRIES, TEST_TCP_PAR, TEST_NOTSENT_LOWAT, TEST_OPEN_EXTRA, TEST_SEND_EXTRA = TEST_OPEN_EXTRA + NUM_EXTRA };
@@ -83,7 +83,10 @@ class INET_API TcpTestClient : public cSimpleModule
     SocketStatusCallback socketStatusCallback;
 
     TcpSocket socket;
-    TcpSocket extraSockets[NUM_EXTRA];
+    TcpSocket extraSockets[NUM_EXTRA - 1]; // the second and the third connection
+    // the fourth connection: initialize() makes it only when tOpen4 asks for it, because the constructor of a
+    // TcpSocket draws a unique number, and a third member would move the IDs of the sockets of the other modules
+    TcpSocket *fourthSocket = nullptr;
     // fork=true: the first connection that the listener forks, from its TCP_I_ESTABLISHED on; the SENDs of the
     // first connection go on it, because a listening socket sends no data (a pointer, because the constructor of
     // an empty TcpSocket draws a unique number, which would move the IDs of the later sockets)
@@ -116,11 +119,12 @@ class INET_API TcpTestClient : public cSimpleModule
     void scheduleNextSend();
     void scheduleNextExtraSend(int i);
     cPar& extraPar(const char *name, int i) { return par((name + std::to_string(i + 2)).c_str()); }
+    TcpSocket& getExtraSocket(int i) { return i < NUM_EXTRA - 1 ? extraSockets[i] : *fourthSocket; }
     bool isForkingListener() { return !par("active").boolValue() && par("fork").boolValue(); }
     TcpSocket& getSendSocket();
 
   public:
-    virtual ~TcpTestClient() { delete acceptedSocket; }
+    virtual ~TcpTestClient() { delete acceptedSocket; delete fourthSocket; }
 
   protected:
     virtual void initialize();
@@ -370,6 +374,10 @@ void TcpTestClient::initialize()
     for (int i = 0; i < NUM_EXTRA; i++) {
         simtime_t tOpenExtra = extraPar("tOpen", i);
         if (tOpenExtra >= SIMTIME_ZERO) {
+            if (i == NUM_EXTRA - 1) {
+                fourthSocket = new TcpSocket();
+                fourthSocket->setOutputGate(gate("socketOut"));
+            }
             Command extraCmd;
             extraCmd.tSend = extraPar("tSend", i);
             extraCmd.numBytes = extraPar("sendBytes", i);
@@ -423,6 +431,10 @@ void TcpTestClient::handleMessage(cMessage *msg)
             extraSocket.processMessage(msg);
             return;
         }
+    }
+    if (fourthSocket != nullptr && fourthSocket->belongsToSocket(msg)) {
+        fourthSocket->processMessage(msg);
+        return;
     }
     if (socket.belongsToSocket(msg)) {
         socket.processMessage(msg);
@@ -562,18 +574,19 @@ void TcpTestClient::handleSelfMessage(cMessage *msg)
                 int i = msg->getKind() - TEST_OPEN_EXTRA;
                 const char *localAddress = par("localAddress");
                 const char *connectAddress = *extraPar("connectAddress", i).stringValue() ? extraPar("connectAddress", i).stringValue() : par("connectAddress").stringValue();
-                extraSockets[i].bind(*localAddress ? L3Address(localAddress) : L3Address(), extraPar("localPort", i));
-                extraSockets[i].setAutoRead(par("autoRead"));
+                TcpSocket& extraSocket = getExtraSocket(i);
+                extraSocket.bind(*localAddress ? L3Address(localAddress) : L3Address(), extraPar("localPort", i));
+                extraSocket.setAutoRead(par("autoRead"));
                 if (extraPar("active", i))
-                    extraSockets[i].connect(L3Address(connectAddress), par("connectPort"), extraPar("fastOpen", i));
+                    extraSocket.connect(L3Address(connectAddress), par("connectPort"), extraPar("fastOpen", i));
                 else
-                    extraSockets[i].listenOnce();
+                    extraSocket.listenOnce();
                 scheduleNextExtraSend(i);
                 delete msg;
             }
             else if (msg->getKind() >= TEST_SEND_EXTRA && msg->getKind() < TEST_SEND_EXTRA + NUM_EXTRA) {
                 int i = msg->getKind() - TEST_SEND_EXTRA;
-                extraSockets[i].send(check_and_cast<Packet *>(msg));
+                getExtraSocket(i).send(check_and_cast<Packet *>(msg));
                 scheduleNextExtraSend(i);
             }
             else

@@ -12,14 +12,22 @@ The classes: random ("", the default: a key from the RNG), fixed (a key of Linux
 Tcp::generateFastOpenCookie() reads the key at each cookie that it makes or checks. The cookie
 of Linux comes from a Linux run of the packetdrill script fastopen/server/simple1.pkt (inet-gpl):
 the key a0bf63f7-ed803d81-cd641d30-cebc4a90 gives the client 10.248.0.2 at the server
-192.168.0.2 the cookie 00abaaabe8e954c2 (the script sets these addresses itself). This test separates "random" from "fixed".
+192.168.0.2 the cookie 00abaaabe8e954c2 (the script sets these addresses itself). This test separates "random" from "fixed",
+and from any key that does not come from the RNG: it has three runs with the seed sets 0, 1 and 0. The
+cookie of seed set 1 must differ from that of seed set 0: a fixed built-in key, such as a key of zeros
+or a hash without a key, gives the same cookie in both, because the addresses are the same. The third
+run, with seed set 0 again, must give the cookie of the first run: a key from the RNG of the simulation
+is the same for the same seed set, and a key from outside it, such as std::random_device or the clock,
+differs from run to run, so the run can not be repeated.
 
 Host under test: host2, a Fast Open server; host1 is a Fast Open client (preconditions). host1
 has the address 10.248.0.2 and host2 192.168.0.2, as in the Linux run, with the router between
 them. host1 opens connection 1 at 0.1 s with Fast Open, which requests a cookie; at 0.5 s it opens
 connection 2 with Fast Open and sends 500 bytes, which go on the SYN when host1 has a cookie
 of host2. Observation: level 1, the cookie of connection 1 has 8 bytes and is not the cookie of the
-Linux key; the SYN-ACK of connection 2 acknowledges its 500 bytes.
+Linux key; the SYN-ACK of connection 2 acknowledges its 500 bytes; the test prints the cookie of each
+run: the cookie of seed set 1 is not that of seed set 0, and the second run with seed set 0 gives the
+cookie of the first.
 
 %# parameter: Tcp.fastopenKey
 %# class: random
@@ -56,6 +64,7 @@ Define_ProtocolTestProgram()
                   .first()
                   .assertEvent([](const MatchContext& context) {
                       std::string cookie = tcpFastOpenCookieOf(context.event.packet);
+                      std::cout << "TcpFastopenKeyRandom: the cookie of host2 is " << cookie << "\n";
                       return cookie.size() == 16 && cookie != "00abaaabe8e954c2";
                   })
                   .describe("the SYN-ACK of connection 1: a cookie of 8 bytes, not that of the Linux key")
@@ -87,6 +96,7 @@ EV << "TcpFastopenKeyRandom compiled\n";
 
 [General]
 *.host2.tcp.fastopenKey = ""    # the parameter under test
+seed-set = ${seed=0,1,0}
 network = inet.protocoltest.TapRouterNetwork
 *.configurator.config = xml("<config><interface hosts='host1' names='eth0' address='10.248.0.2' netmask='255.255.255.0'/><interface hosts='router' names='eth0' address='10.248.0.1' netmask='255.255.255.0'/><interface hosts='router' names='eth1' address='192.168.0.1' netmask='255.255.255.0'/><interface hosts='host2' names='eth0' address='192.168.0.2' netmask='255.255.255.0'/></config>")
 *.host2.tcp.fastopenServerEnabled = true
@@ -96,5 +106,15 @@ network = inet.protocoltest.TapRouterNetwork
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
-%contains: stdout
-PROTOCOLTEST TcpFastopenKeyRandom: PASS
+%extraargs: -r 0..2
+
+%# The three runs pass, and each prints a cookie. Run 1 (seed set 1) gives another cookie than run 0 (seed set 0):
+%# not a fixed key.
+%contains-regex: stdout
+run #0\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is ([0-9a-f]{16})\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n(?:(?!run #)[\s\S])*Preparing for running configuration General, run #1\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is (?!\1)[0-9a-f]{16}\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n
+%# Run 2 (seed set 0 again) gives the cookie of run 0: a key from the RNG of the simulation (Tcp.ned:596), not from
+%# a source outside it.
+%contains-regex: stdout
+run #0\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is ([0-9a-f]{16})\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n[\s\S]*Preparing for running configuration General, run #2\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is \1\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n
+%not-contains: stdout
+PROTOCOLTEST TcpFastopenKeyRandom: FAIL

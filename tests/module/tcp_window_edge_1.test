@@ -1,11 +1,48 @@
 %description:
-Tests dropBeyondWindowEdge, the window-edge check of Linux (tcp_sequence()).
-The server offers 2000 bytes from a buffer of 10000 bytes and reads nothing.
-After the first 1000 bytes, the highest window edge offered is 2001. The tester
-adds 1000 bytes to the second segment, which then ends at 3001: the server drops
-it whole, because 1000 unread bytes wait in its receive queue, and the client
-sends the data again after its RTO. Without the parameter, the buffer takes the
-whole segment.
+Tests dropBeyondWindowEdge, the window-edge check of Linux (tcp_sequence()):
+"a segment whose data ends beyond the highest window edge offered is dropped
+whole, unless it starts within that edge and the in-order receive queue is
+empty" (Tcp.ned:511; Linux tcp_input.c:4819-4831). The server offers 2000
+bytes from a buffer of 10000 bytes. After the first 1000 bytes, the highest
+window edge offered is 2001. The tester adds data to the second segment, which
+then starts at 1001, within the edge, and ends beyond it. The test has three
+runs, which differ in the receive queue and in the added data:
+- run 0: the tester adds 1000 bytes (1001:3001). The server reads nothing, so
+  1000 unread bytes wait in its receive queue. The server drops the segment
+  whole, and the client sends the data again after its RTO. Without the
+  parameter, the buffer takes the whole segment.
+- run 1: the tester adds 2000 bytes (1001:4001). At 1.205 s, after its ACK of
+  1001 left and before the long segment arrives, the server application reads
+  the 1000 bytes, so the in-order receive queue is empty. The read sends no
+  window update (windowUpdateAfterRead is false, Tcp.ned:508), so the highest
+  edge offered stays 2001. After the read, the server could offer 2000 bytes,
+  the advertised window less the unread data (Tcp.ned:502), an edge of 3001,
+  and the segment ends beyond that edge too, so only the exception of the empty
+  queue keeps it whole. The server keeps the segment whole, as Linux queues an
+  in-order segment with its end (tcp_input.c:5603, 5620-5637, 5508), and its
+  ACK acknowledges 4001. A check without the exception of the empty queue drops
+  it as in run 0 and acknowledges 1001. A check that takes the edge from the
+  window at the arrival (3001) in place of the highest edge offered keeps it
+  whole by the same exception, so run 2 separates that check. The client did
+  not send the bytes that the tester added, so it takes the ACK of 4001 as an
+  ACK of data not yet sent and answers with an ACK (rfc9293.txt:3757-3758),
+  which the server answers as an unacceptable segment (rfc9293.txt:3523-3524);
+  the two sides exchange ACKs until the end of the run at 1.3 s.
+- run 2: the tester adds 500 bytes (1001:2501). At 1.205 s the server
+  application reads 500 of the 1000 bytes, so 500 unread bytes wait in the
+  in-order receive queue: Linux removes a received segment from that queue
+  only when the application has read it to its end (tcp.c:2894-2900). The read
+  sends no window update, so the highest edge offered stays 2001. After the
+  read, the server could offer 1500 bytes, an edge of 2501 (Tcp.ned:502), and
+  the segment ends at that edge, beyond the highest edge offered. Linux takes
+  the highest edge that it advertised, rcv_mwnd_seq (tcp.h:936-947), and the
+  queue is not empty, so the server drops the segment whole and answers it
+  with an ACK of 1001 (tcp_input.c:4819-4831, 6327-6347). The run ends at
+  2 s, which leaves room for an ACK delayed by less than 0.5 s (MUST-40,
+  rfc9293.txt:2327-2328) and comes before the client sends the data again
+  after its RTO. A check that takes the edge from the window at the arrival
+  (2501) keeps the segment and acknowledges 2501; the window test of RFC 9293
+  keeps 1001:2001 or the whole segment and acknowledges 2001 or 2501.
 
 %inifile: omnetpp.ini
 [General]
@@ -24,15 +61,25 @@ cmdenv-log-prefix="[%c]: "
 *.srv_tcp.receiveBufferSize = 10000B
 *.srv_tcp.dropBeyondWindowEdge = true
 *.srv_app.autoRead=false
-*.tcptester.script="A4 data 1000"
+*.srv_app.readScript = ${read="", "1.205 1000", "1.205 500"}
+sim-time-limit = ${limit=10s, 1.3s, 2s ! read}
+cmdenv-stop-batch-on-error = false
+*.tcptester.script = ${script="A4 data 1000", "A4 data 2000", "A4 data 500" ! read}
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%extraargs: -r 0..2
+%#--------------------------------------------------------------------------------------------------------------
+%# The lines of the tester of each run, after a line with the number of the run.
 %file: postrun.pl
 open FILE, '<test.out';
 while($sor = <FILE>)
 {
+    if ($sor =~ /^Preparing for running configuration General, (run #\d+)/)
+    {
+        print "$1\n";
+    }
     if ($sor =~ /^\[testing\]: (.*)$/)
     {
         print "$1\n";
@@ -41,6 +88,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Run 0: the server drops the long segment and acknowledges 1001 at once.
 %contains: postrun-command(1).out
 [1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
 [1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 1000 
@@ -51,6 +99,20 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 The segment ends beyond the highest window edge offered (2001): dropping it
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 1: the same segments up to the long one, 1001:4001 here, and the next segment of the server acknowledges
+%# 4001. The time of that ACK and its window are free here: the subject is the ACK number.
+%contains-regex: postrun-command(1).out
+run #1\n(?:[^\n]*\n)*?\[1\.001 A003\] A\.1000 > B\.2000: A 1:1001\(1000\) ack 501 win 16384 ?\n\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win 1000 ?\n\[1\.205 A004\] A\.1000 > B\.2000: A P 1001:4001\(3000\) ack 501 win 16384 # adding data\n\[1\.\d{3} B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 4001 win \d+ ?\n
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 2: the same segments up to the long one, 1001:2501 here, and the next segment of the server acknowledges
+%# 1001: the server dropped the segment whole. The time of that ACK and its window are free here, as in run 1, and the
+%# client sends no segment between them (its RTO ends after the run).
+%contains-regex: postrun-command(1).out
+run #2\n(?:[^\n]*\n)*?\[1\.001 A003\] A\.1000 > B\.2000: A 1:1001\(1000\) ack 501 win 16384 ?\n\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win 1000 ?\n\[1\.205 A004\] A\.1000 > B\.2000: A P 1001:2501\(1500\) ack 501 win 16384 # adding data\n\[1\.\d{3} B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win \d+ ?\n
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Run statistics: total 3, successful 3
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

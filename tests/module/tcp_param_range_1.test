@@ -1,7 +1,15 @@
 %description:
-Tests the range check of the Tcp parameters: mss = 0 stops the simulation with
-an error at the open, because an MSS below 88 (Linux TCP_MIN_MSS) leaves no
-room for the options.
+Tests the range check of the Tcp parameter mss at its bound. The smallest MSS
+is 88 (Tcp.ned:485 "at least 88 (Linux TCP_MIN_MSS)"; Linux tcp.h:82
+TCP_MIN_MSS 88U, and tcp.c:3830 refuses a TCP_MAXSEG below it), because a
+smaller MSS leaves no room for the options. The test has two runs:
+- run 0, mss = 88, the bound itself: no error; the client announces the MSS
+  88 in its SYN and sends its data in segments of 88 bytes;
+- run 1, mss = 87, one below the bound: the run stops with the error of the
+  range check, and it does not finish.
+A check that refuses only 0, or only the values below the 48 of Linux
+TCP_MIN_SND_MSS (tcp.h:72), accepts 87 and fails run 1; a check that refuses
+88 too fails run 0.
 
 %inifile: omnetpp.ini
 [General]
@@ -10,20 +18,56 @@ ned-path = .;../../../../src;../../lib
 
 cmdenv-event-banners=false
 cmdenv-express-mode=false
+cmdenv-stop-batch-on-error = false
 
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 5s
 *.cli_app.sendScript="1.0 20000"
-*.cli_tcp.mss = 0
+*.cli_tcp.mss = ${mss=88,87}
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
+%extraargs: -r 0..1
 %exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%# The tester dump of each run, after a line with the number of the run.
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^Preparing for running configuration General, (run #\d+)/)
+    {
+        print "$1\n";
+    }
+    if ($sor =~ /^\[testing\]: (\[.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 0: the SYN carries the MSS 88, and the first data segment has 88 bytes (RFC 9293 section 3.7.1: the
+%# MSS bounds the segment text that the host sends).
+%contains: postrun-command(1).out
+run #0
+[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(88)
+%contains: postrun-command(1).out
+[1.001 A003] A.1000 > B.2000: A 1:89(88) ack 501 win 16384 
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Run statistics: total 2, successful 1, errors 1
+%contains: stdout
+Calling finish() at end of Run #0...
+%not-contains: stdout
+Calling finish() at end of Run #1...
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "<!>" test.* > test_err.out || true
 %contains: test_err.out
-mss must be -1 or at least 88, but it is 0
+mss must be -1 or at least 88, but it is 87
+%not-contains: test_err.out
+but it is 88
 %#--------------------------------------------------------------------------------------------------------------

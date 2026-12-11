@@ -1,9 +1,15 @@
 %description:
 Tests timestampSupport as the host-wide sysctl net.ipv4.tcp_timestamps (D-4 of
 the staged landing): the parameter is @mutable, and each connection reads it at
-its open. The first connection of the client uses timestamps; at 1.5 s the
-client application turns the parameter off (tcpParScript), so the SYN of the
-second connection has no TS option.
+its open (Tcp.ned:490). The first connection of the client uses timestamps; at
+1.5 s the client application turns the parameter off (tcpParScript), so the
+SYN of the second connection has no TS option. The first connection, open
+since before the change, keeps its timestamps: its data at 3.5 s carries the
+TS option, as "the TSopt MUST be sent in every non-<RST> segment for the
+duration of the connection" (rfc7323.txt:666-668). Its TSecr is 1202, the
+TSval of the last segment of the server on that connection (B002), which the
+client keeps as TS.Recent (rfc7323.txt:918-930). A TCP that read the parameter
+at each segment would send that segment without the option.
 
 %inifile: omnetpp.ini
 [General]
@@ -16,7 +22,7 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 1000"
+*.cli_app.sendScript="1.0 1000;3.5 100"
 *.*_tcp.timestampSupport = true
 *.cli_app.tcpParScript="1.5 timestampSupport false"
 *.cli_app.tOpen2=2s
@@ -61,6 +67,11 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [3.001 A006] A.1001 > B.2000: A P 500001:501001(1000) ack 500500 win 16384 
 [3.203 B004] A.1001 < B.2000: A 500500:500500(0) ack 501001 win 16384 
+%#--------------------------------------------------------------------------------------------------------------
+%# The data of the first connection after the change; the TSval is the clock of the client, whose rate the
+%# sources leave free (rfc7323.txt:1271, 1 ms to 1 s per tick), so the check does not fix it.
+%contains-regex: postrun-command(1).out
+\[3\.501 A007\] A\.1000 > B\.2000: A P 1001:1101\(100\) ack 501 win 16384   Option\(s\): NOP NOP TS\(\d+,1202\)\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Parameter timestampSupport of TcpTestNet1.cli_tcp set to false

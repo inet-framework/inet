@@ -427,7 +427,7 @@ import inet.transportlayer.contract.ITcp;
 //    the fallback paths, and the experimental option of Appendix A
 //    (`fastopenExpOptionEnabled`). RFC 7413 leaves the cookie to the server: with
 //    `fastopenKey` set, the cookie is that of Linux (SipHash-2-4 over the address
-//    pair); with it empty, the default, an internal hash makes it.
+//    pair); with it empty, the default, the same hash with a key from the RNG.
 //
 // <b>8. Recognized on the wire but not implemented</b>
 //
