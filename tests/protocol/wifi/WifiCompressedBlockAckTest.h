@@ -4,7 +4,9 @@
 #define __INET_PROTOCOLTEST_WIFI_WIFICOMPRESSEDBLOCKACKTEST_H
 
 #include "WifiTestSupport.h"
+#include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet::protocoltest {
 
@@ -27,7 +29,11 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
 {
     const char *sta = "sta1.wlan[0].mac";
     const char *ap = "ap.wlan[0].mac";
+    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
     return ProtocolTest(testName)
+        .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
+            radio->subscribe(transmissionStartedSignal, apTransmissions.get());
+        }))
         .once(on(ap).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
                   .assertEvent([](const MatchContext& c) {
                       auto request = c.event.packet->peekAtFront<Ieee80211AddbaRequest>();
@@ -75,7 +81,13 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                       auto mode = c.event.packet->findTag<Ieee80211ModeInd>();
                       return bar && isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *bar, false) &&
                           bar->getTidInfo() == c.get("tid").intValue() && bar->getFragmentNumber() == 0 &&
-                          c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ && mode && mode->getMode()->getHtMcsIndex() < 0;
+                          c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ && mode && mode->getMode()->getHtMcsIndex() < 0 &&
+                          c.event.packet->findTag<SignalTimeInd>() != nullptr;
+                  })
+                  .capture("responseStart", [](const PacketEvent& e) {
+                      auto barEnd = e.packet->getTag<SignalTimeInd>()->getEndTime();
+                      auto sifs = e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
+                      return cValue((barEnd + sifs).raw());
                   })
                   .capture("barSequence", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<Ieee80211CompressedBlockAckReq>()->getStartingSequenceNumber().get());
@@ -85,7 +97,10 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                   .describe("the AP sends a Block Ack in response to the selected BAR").within(0.02))
         .once(on(sta).signal("packetReceivedFromLower")
                   .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("baTree").intValue(); })
-                  .assertEvent([](const MatchContext& c) {
+                  .assertEvent([apTransmissions](const MatchContext& c) {
+                      auto start = apTransmissions->starts.find(c.event.treeId);
+                      if (start == apTransmissions->starts.end() || start->second.raw() != c.get("responseStart").intValue())
+                          return false;
                       auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                       auto mode = c.event.packet->findTag<Ieee80211ModeInd>();
                       if (!ba || !mode || mode->getMode()->getHtMcsIndex() >= 0 ||
@@ -98,7 +113,7 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                       auto dataSequence = SequenceNumberCyclic(c.get("dataSequence").intValue());
                       auto offset = dataSequence.forwardDistanceFrom(ba->getStartingSequenceNumber());
                       return bitmap.getSize() == 64 && offset < 64 && bitmap.getBit(offset);
-                  }).describe("sta1 receives the same Compressed Block Ack with the selected DATA receipt bit").within(0.02));
+                  }).describe("sta1 receives the Compressed Block Ack sent one SIFS after the selected BAR, with the selected DATA receipt bit").within(0.02));
 }
 
 } // namespace inet::protocoltest

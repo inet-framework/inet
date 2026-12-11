@@ -2,7 +2,8 @@
 Exercise a configured accepting Compressed Block Ack peer. Correlate ADDBA
 addresses, dialog token and TID, then observe the AP receiving the UDP DATA
 and BAR and the STA receiving the same solicited Block Ack with the DATA's
-receipt bit set. Acceptance is a fixture prerequisite.
+receipt bit set. The Block Ack starts one SIFS after the BAR ends at the AP.
+Acceptance is a fixture prerequisite.
 Exercise both the explicitly configured Compressed profile and the NED default.
 
 %extraargs: -r 0..1
