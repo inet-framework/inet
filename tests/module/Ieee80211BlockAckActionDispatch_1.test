@@ -50,7 +50,7 @@ class ActionDispatchHcf : public Hcf {
         ASSERT(inactivityTimer->isScheduled() && inactivityTimer->getArrivalTime() == SimTime(5, SIMTIME_MS));
         ASSERT(teardown == nullptr);
     }
-    void receiveRequest(bool retry) {
+    void receiveRequest(bool retry, int requestedWindow = 8) {
         Enter_Method("receiveRequest");
         auto header = makeShared<Ieee80211AddbaRequest>();
         header->setTransmitterAddress(peer);
@@ -60,7 +60,7 @@ class ActionDispatchHcf : public Hcf {
         header->setTid(5);
         header->setDialogToken(37);
         header->setBlockAckPolicy(true);
-        header->setBufferSize(8);
+        header->setBufferSize(requestedWindow);
         header->setStartingSequenceNumber(SequenceNumberCyclic(100));
         auto packet = new Packet("request", header);
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
@@ -70,8 +70,11 @@ class ActionDispatchHcf : public Hcf {
     }
     void checkNegotiatedWindow() {
         Enter_Method("checkNegotiatedWindow");
-        receiveRequest(false);
-        ASSERT(response != nullptr && response->getBufferSize() == 8);
+        receiveRequest(false, 32);
+        ASSERT(response != nullptr && response->getStatusCode() == SC_SUCCESSFUL);
+        ASSERT(response->getBufferSize() == 8);
+        ASSERT(response->getDialogToken() == 37 && response->getTid() == 5);
+        ASSERT(response->getReceiverAddress() == peer);
         auto agreement = recipientBlockAckAgreementHandler->getAgreement(5, peer);
         ASSERT(agreement != nullptr && agreement->getBufferSize() == 8);
         auto data = makeShared<Ieee80211DataHeader>();

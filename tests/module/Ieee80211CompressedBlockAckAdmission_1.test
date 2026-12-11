@@ -271,6 +271,7 @@ class AdmissionHcf : public Hcf {
             delete removed;
             ASSERT(!service()->isPreparationValid(*preparation, simTime()));
             ASSERT(service()->commitPreparedFrame(*preparation) == nullptr);
+            ASSERT(preparation->packet.get() == preview);
             ASSERT(service()->allocations() == 0 && queue()->getNumPackets() == 1);
         }
         else if (scenario() == 4) {
@@ -281,6 +282,7 @@ class AdmissionHcf : public Hcf {
             service()->setEligibility([](const Packet *) { return true; }, [](Packet *) { return false; });
             ASSERT(!service()->isPreparationValid(*preparation, simTime()));
             ASSERT(service()->commitPreparedFrame(*preparation) == nullptr);
+            ASSERT(preparation->packet.get() == preview);
             unchanged();
         }
     }

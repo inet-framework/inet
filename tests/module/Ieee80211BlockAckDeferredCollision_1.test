@@ -37,12 +37,18 @@ class DeferredCollisionOriginator : public OriginatorBlockAckAgreementHandler {
 };
 
 class DeferredCollisionHcf : public Hcf {
+    Tid preparedTid = 0;
+    int teardownReason = 0;
+
   public:
     int videoAccepted = 0;
     int bestEffortAccepted = 0;
     int delbas = 0;
+    simtime_t teardownSubmittedAt = SIMTIME_MAX;
     void prepare(bool expire, Tid tid) {
         Enter_Method("prepare");
+        preparedTid = tid;
+        teardownReason = expire ? 39 : 37;
         delete originatorBlockAckAgreementHandler;
         auto handler = new DeferredCollisionOriginator();
         originatorBlockAckAgreementHandler = handler;
@@ -66,8 +72,13 @@ class DeferredCollisionHcf : public Hcf {
     }
   protected:
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
-        if (dynamicPtrCast<const Ieee80211Delba>(header))
+        if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header)) {
+            ASSERT(delba->getReceiverAddress() == MacAddress("02:00:00:00:00:02"));
+            ASSERT(delba->getInitiator() && delba->getTid() == preparedTid);
+            ASSERT(delba->getReasonCode() == teardownReason);
+            teardownSubmittedAt = simTime();
             delbas++;
+        }
         Hcf::processMgmtFrame(packet, header);
     }
     bool transmitFrame(Packet *frame, simtime_t ifs) override {
@@ -87,13 +98,18 @@ Define_Module(DeferredCollisionHcf);
 class DeferredCollisionTest : public cSimpleModule, public cListener {
     int collisions = 0;
     int bestEffortRetryDrops = 0;
+    int64_t firstBestEffortTreeId = -1;
+    simtime_t bestEffortDropAt = SIMTIME_MAX;
   protected:
     void receiveSignal(cComponent *, simsignal_t, unsigned long count, cObject *) override { collisions += count; }
     void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
         auto drop = check_and_cast<PacketDropDetails *>(details);
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(check_and_cast<Packet *>(object)->peekAtFront<Ieee80211MacHeader>());
-        if (drop->getReason() == RETRY_LIMIT_REACHED && header && header->getTid() == 0)
+        if (drop->getReason() == RETRY_LIMIT_REACHED && header && header->getTid() == 0) {
+            ASSERT(check_and_cast<Packet *>(object)->getTreeId() == firstBestEffortTreeId);
             bestEffortRetryDrops++;
+            bestEffortDropAt = simTime();
+        }
     }
     void accept(DeferredCollisionHcf *hcf, Tid tid) {
         auto header = makeShared<Ieee80211DataHeader>();
@@ -104,6 +120,8 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
         header->setTransmitterAddress(MacAddress("02:00:00:00:00:01"));
         header->setAddress3(header->getReceiverAddress());
         auto frame = new Packet(tid == 5 ? "video-data" : "best-effort-data", header);
+        if (tid == 0 && firstBestEffortTreeId < 0)
+            firstBestEffortTreeId = frame->getTreeId();
         frame->insertAtBack(makeShared<ByteCountChunk>(B(100)));
         frame->insertAtBack(makeShared<Ieee80211MacTrailer>());
         hcf->processUpperFrame(frame, header);
@@ -145,6 +163,7 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
         if (scenario == 2) {
             ASSERT(!hcf->hasAgreement(0));
             ASSERT(hcf->delbas == 1);
+            ASSERT(hcf->teardownSubmittedAt >= bestEffortDropAt && hcf->teardownSubmittedAt <= simTime());
             ASSERT(!hcf->eligible(AC_BE));
             ASSERT(hcf->queued(AC_BE) == 1);
             ASSERT(hcf->bestEffortAccepted == 0);

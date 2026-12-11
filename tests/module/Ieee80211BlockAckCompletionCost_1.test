@@ -9,6 +9,8 @@ The measurements describe these traffic shapes. They do not estimate agreement-r
 %file: CompletionCost.cc
 // Author: Miguel González-López
 #include <iostream>
+#include <set>
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/common/TimeTag_m.h"
@@ -73,6 +75,8 @@ class CompletionCostTest : public cSimpleModule, public cListener {
     MacAddress originatorAddress;
     MacAddress recipientAddress;
     std::set<std::pair<int, int>> pendingRequests;
+    std::set<int> sentSequences;
+    std::set<int> receivedSequences;
     int sent = 0;
     int received = 0;
     int requests = 0;
@@ -89,10 +93,17 @@ class CompletionCostTest : public cSimpleModule, public cListener {
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override {
         auto packet = check_and_cast<Packet *>(value);
         if (source == sender) {
+            auto payload = packet->peekAtFront<ApplicationPacket>();
+            ASSERT(payload->getChunkLength() == B(700));
+            ASSERT(sentSequences.insert(payload->getSequenceNumber()).second);
             sent++;
             return;
         }
         if (source == sink) {
+            auto payload = packet->peekAtFront<ApplicationPacket>();
+            ASSERT(payload->getChunkLength() == B(700));
+            ASSERT(sentSequences.count(payload->getSequenceNumber()) == 1);
+            ASSERT(receivedSequences.insert(payload->getSequenceNumber()).second);
             received++;
             payloadBytes += packet->getByteLength();
             auto creation = packet->peekAtFront<Chunk>()->getTag<CreationTimeTag>()->getCreationTime();
@@ -149,6 +160,7 @@ class CompletionCostTest : public cSimpleModule, public cListener {
             << " delbaCompletion=" << hcf->delbaCompletion << " deliveryDelaySum=" << deliveryDelay
             << " goodputBps=" << payloadBytes * 8 / 0.1 << "\n";
         ASSERT(sent == 12 && received == 12 && payloadBytes == 8400 && drops == 0);
+        ASSERT(sentSequences == receivedSequences);
         ASSERT(requests == (par("gaps").boolValue() ? 3 : 1));
         ASSERT(responses == requests && delbas == requests && pendingRequests.empty());
         std::cout << "Block Ack completion cost assertions passed.\n";
