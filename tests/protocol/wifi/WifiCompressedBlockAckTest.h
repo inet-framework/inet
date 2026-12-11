@@ -32,12 +32,15 @@ inline bool matchesBlockAckTestPeers(const MatchContext& c, const Ieee80211TwoAd
     return frame.getTransmitterAddress().getInt() == transmitter && frame.getReceiverAddress().getInt() == receiver;
 }
 
+// The caller captures "originator", "recipient", "tid", and "dataSequence".
+inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const std::shared_ptr<RadioTransmissionStarts>& apTransmissions);
+
 inline ProtocolTest testCompressedBlockAck(const char *testName)
 {
     const char *sta = "sta1.wlan[0].mac";
     const char *ap = "ap.wlan[0].mac";
     auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
-    return ProtocolTest(testName)
+    auto test = ProtocolTest(testName)
         .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
             radio->subscribe(transmissionStartedSignal, apTransmissions.get());
         }))
@@ -81,8 +84,15 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                   })
                   .capture("dataSequence", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-                  }).describe("the AP receives uplink DATA under that agreement").within(1.0))
-        .once(on(ap).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 24")
+                  }).describe("the AP receives uplink DATA under that agreement").within(1.0));
+    return expectSolicitedCompressedBlockAck(std::move(test), apTransmissions);
+}
+
+inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const std::shared_ptr<RadioTransmissionStarts>& apTransmissions)
+{
+    const char *sta = "sta1.wlan[0].mac";
+    const char *ap = "ap.wlan[0].mac";
+    return test.once(on(ap).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 24")
                   .assertEvent([](const MatchContext& c) {
                       auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                       return bar && isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *bar, false) &&
