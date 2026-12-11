@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires production QoS aggregation selection, transmission, receive integration, and Block Ack progress.
@@ -47,5 +45,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_ampdu "deadline missed for step 1"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_ampdu: PASS

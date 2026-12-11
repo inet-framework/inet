@@ -65,10 +65,9 @@ The authentication check does not establish WEP cryptography.
 
 The comparison records isolate each test at its related fix and that fix's parent. The BAR and inactivity records use the same lifecycle commit. Each record identifies its inputs, observations, controls, and executed source revisions. These Basic compatibility tests do not establish full standards conformance.
 
-Of the 30 expected failures, 17 are retained unsupported-feature probes or explicit limitations;
-13 are deferred repairs declared by maintainer decision. Five of those 13 retain explicit
-`TESTABILITY GAP` assertions. `Ac_Ldpc` checks the VHT coding-observation gap separately;
-the historical `Ac_LdpcStbcCap` filename now covers STBC only.
+The deferred repairs include explicit `TESTABILITY GAP` assertions where a fixture
+cannot observe the feature. `Ac_Ldpc` checks the VHT coding-observation gap separately.
+The historical `Ac_LdpcStbcCap` filename now covers STBC only.
 
 ## Outcome semantics
 
@@ -84,6 +83,12 @@ the runner classifies that observed verdict; it does not turn a failing assertio
 The integrated runner can exit 1 for an all-FAIL selection even when every individual failure
 is expected. Inspect individual verdicts as well as process status. The audit report records
 this behavior for the focused deferred-repair runs.
+
+Fixtures that invoke `check_feature_probe.py` require a zero simulator exit status and
+the documented probe failure reason. The fixture passes when the guard confirms the
+limitation, and the simulator output retains the original `PROTOCOLTEST ...: FAIL`
+verdict. A nonzero process exit fails the fixture before the guard runs. A new success
+or a different probe failure causes the guard to fail with a diagnostic.
 
 A future implementation alone cannot make an unconditional testability-gap assertion pass:
 it must also supply the missing observation and a faithful assertion. Expected failures do not

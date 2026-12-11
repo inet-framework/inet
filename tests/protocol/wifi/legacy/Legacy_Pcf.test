@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Track the missing PCF scheduling stimulus after confirming the baseline DCF
 uplink. Ieee80211Mac has no point coordinator or contention-free period
@@ -33,5 +31,3 @@ include ../../ini/_legacy.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_legacy_pcf "assertion failed for step 0" "TESTABILITY GAP: No point coordinator or contention-free period configuration"
-%contains: stdout
-PROTOCOLTEST wifi_legacy_pcf: PASS

@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Track the missing operating-mode-change stimulus after the baseline VHT
 uplink is active. The Operating Mode Notification procedure requires a
@@ -33,5 +31,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_opmode_notification "assertion failed for step 0" "TESTABILITY GAP: No operating-mode change with notification-capable peers"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_opmode_notification: PASS

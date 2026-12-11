@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Track the absent group-assignment stimulus after the baseline VHT uplink is
 active. A Group ID Management frame requires an assignment or position change
@@ -33,5 +31,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_group_id_mgmt "assertion failed for step 0" "TESTABILITY GAP: No group assignment to an eligible VHT MU beamformee"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_group_id_mgmt: PASS

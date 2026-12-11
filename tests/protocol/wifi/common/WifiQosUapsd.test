@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 Deferred EOSP presence probe. The fixture has no negotiated U-APSD power-save
 service period or trigger. Ordinary QoS delivery does not require EOSP.
@@ -29,7 +28,4 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_qos_uapsd "deadline missed for step 0"
-%contains: stdout
-PROTOCOLTEST wifi_qos_uapsd: PASS
