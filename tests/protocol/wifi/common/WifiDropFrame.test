@@ -1,5 +1,9 @@
 %description:
-The radio medium drops the first DATA frame of sta1 for the AP, and corrupts the next one for the AP. A dropped frame does not exist for the AP: its radio does not start a reception, and its MAC gets nothing. A corrupted frame exists: the radio of the AP receives it, and the MAC discards it. The third attempt reaches the AP, and sta2 gets the datagram one time. The two rules count separately: the first rule takes the first frame, so the first frame that the second rule counts is the retransmission.
+The radio medium drops sta1's first DATA attempt for the AP. Check that the AP radio starts
+no reception for that attempt and the AP MAC sees no matching frame. The medium corrupts the
+first retry, which the AP radio receives with a bit error and the MAC discards. Check that
+sta2 receives the datagram once. WifiDropRemovesEnergy separately checks the interference
+effect of a drop with an overlapping transmission.
 
 %file: WifiDropFrame.cc
 #include <map>
