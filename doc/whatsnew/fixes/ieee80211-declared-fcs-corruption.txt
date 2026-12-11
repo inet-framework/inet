@@ -1,0 +1,3 @@
+Byte and bit corruption of a declared Wi-Fi FCS
+
+When interference damages a declared MAC FCS, byte and bit corruption mark the trailer incorrect so the receiver can discard the frame. A computed FCS still supports flipping its modeled wire bits or bytes.
