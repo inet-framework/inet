@@ -12,8 +12,21 @@ offer at least twice the window that is still open, with true; with false, the n
 with the next ACK. Only an explicit READ, without auto-read, is such a read. This test separates "on" from "off".
 
 Host under test: host2, whose application does not read (no auto-read); host1 sends 100000
-bytes, and the window of host2 falls below one segment; host1 sends no segment into it. At 0.6
-s, the application of host2 reads 65535 bytes. Observation: level 1, host2 sends an ACK with an open window in the instant of the read.
+bytes, and the window of host2 falls below one segment; host1 sends no segment into it. At 0.5
+s, the application of host2 reads 100 bytes; at 0.6 s, it reads 65535 bytes. Linux sends the
+ACK when "new_window && new_window >= 2 * rcv_window_now" (tcp.c:1583-1595). Observation:
+level 1:
+- the open window, the first window of host2 below one segment (375 bytes here), is captured;
+  host1 sends nothing into it, so it stays open until the reads;
+- the read of 100 bytes hands 100 bytes to the application; after it, the receiver can offer at most the open window plus 100 bytes,
+  less than twice the open window, which is more than 100 bytes, so host2 sends no ACK until
+  the second read;
+- after the read of 65535 bytes, all the data of the buffer of 65535 bytes is read, and host2
+  sends at once an ACK whose window is at least twice the open window and the whole buffer:
+  65535 bytes, or 65160, the largest multiple of the MSS of 1448 bytes, as Linux selects a
+  window without window scaling (tcp_output.c:3394-3395); so more than 65535 - 1448 bytes.
+An ACK at the read that still carries the open window fails the last check, and an ACK after
+each read, without the test of twice the open window, fails the second.
 
 %# parameter: Tcp.windowUpdateAfterRead
 %# class: on
@@ -40,12 +53,30 @@ Define_ProtocolTestProgram()
         }))
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.window < 1448")
+             .capture("open", "tcp.window")
              .describe("the ACK of host2 that leaves less than one segment open")
              .within(0.5))
+        // A small read: at most open + 100 bytes, less than 2 * open, so no ACK (tcp.c:1594-1595).
+        .act(action().at(0.5).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(100); })
+                 .describe("the application of host2 reads 100 bytes"))
+        .once(on("host2.app[0]").signal("packetReceivedFromLower")
+             .first()
+                  .assertEvent([](const MatchContext& context) { return context.event.packet->getByteLength() == 100; })
+             .describe("100 bytes reach the application of host2")
+             .within(0.001))
+        .never(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.ackBit == true")
+             .describe("a segment of host2 after the small read")
+             .within(0.09))
         .act(action().at(0.6).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(65535); })
                  .describe("the application of host2 reads 65535 bytes"))
+        // The window of the ACK: at least twice the open window (tcp.c:1594-1595), and the whole
+        // buffer, 65535, or 65160 when rounded down to the MSS (tcp_output.c:3394-3395). Such a
+        // window shows that the read emptied the buffer.
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.window > 0")
+             .filterPacket("tcp.ackBit == true && tcp.synBit == false")
+             .first()
+                  .assertPacket("tcp.window >= 2 * {open} && tcp.window > 65535 - 1448")
              .describe("the window update of host2")
              .within(0.001));
 }

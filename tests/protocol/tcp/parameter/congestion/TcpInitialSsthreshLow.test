@@ -9,9 +9,23 @@ The classes: high (the default 4294967295, "arbitrarily high"), low (a value tha
 reaches), invalid (0, or above 4294967295). The code: the algorithms read it at the start
 (TcpClassicAlgorithmBase, TcpTahoe, TcpVegas, TcpWestwood), and TcpAlgorithmBase checks it. This test separates "low" from "high".
 
-Host under test: host1, with 8000, which sends 100000 bytes without a loss; the round trip is
-40 ms. Observation: level 2, the largest value of the signal cwnd stays below 30000 bytes,
-because above 8000 bytes the window grows by about one segment for each round trip.
+Host under test: host1 (TcpNewReno, the default), with 8000, which sends 100000 bytes without
+a loss in segments of 1448 bytes (SMSS); the round trip is 40 ms. Observation: level 2:
+- the signal ssthresh of host1 starts with 8000, the first threshold, and has no other value,
+  because no congestion event comes;
+- slow start ends at the threshold: slow start runs while cwnd < ssthresh and adds at most
+  SMSS for each ACK (RFC 5681 section 3.1), so the first value of cwnd at or above 8000 bytes
+  is at most 8000 + SMSS = 9448 bytes;
+- from there on, congestion avoidance grows the window by at most SMSS for each window of
+  acknowledged data ("cwnd MUST NOT be increased by more than SMSS bytes per RTT", RFC 5681
+  section 3.1): at each ACK, the growth of cwnd since the end of slow start is at most SMSS
+  times the acknowledged bytes since then over the window, plus one SMSS for a sender that
+  adds a whole SMSS at once (the byte counting that RFC 5681 recommends);
+- the window still grows: at the ACK of the last byte, the largest cwnd is at least one SMSS
+  above the first value at or above 8000 bytes.
+A threshold of 16000 or 20000 bytes gives another first value of ssthresh, and its slow
+start beyond 8000 bytes adds SMSS for each ACK of 2896 bytes, where congestion avoidance
+allows about 500 bytes; a window that never grows ends at the first value.
 
 %# parameter: Tcp.initialSsthresh
 %# class: low
@@ -27,6 +41,53 @@ because above 8000 bytes the window grows by about one segment for each round tr
 using namespace inet;
 using namespace inet::protocoltest;
 
+static const double SSTHRESH = 8000;     // the parameter under test
+static const double SMSS = 1448;         // the MSS 1460 of host2 less the Timestamps option
+
+static long highestAck = -1;             // the highest ACK number that host1 has received
+static double lastCwnd = -1;             // the last value of cwnd of host1
+static bool congestionAvoidance = false; // cwnd has reached the threshold
+static double growth = 0;                // the growth of cwnd since then
+static double allowed = 0;               // SMSS for each window of data acknowledged since then
+
+// Observer of the ACKs of host2 at host1; never a match. The ACK arrives before host1 changes
+// cwnd for it, so its bytes count with the window before the change.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    long ackNumber;
+    try {
+        if (!evalPacketField(packet, "tcp.ackBit").boolValue())
+            return false;
+        ackNumber = (long)evalPacketField(packet, "tcp.ackNo").intValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+    if (highestAck >= 0 && ackNumber > highestAck && congestionAvoidance)
+        allowed += (ackNumber - highestAck) * SMSS / lastCwnd;
+    if (ackNumber > highestAck)
+        highestAck = ackNumber;
+    return false;
+}
+
+// True when cwnd grows faster in congestion avoidance than RFC 5681 allows.
+static bool growsFasterThanCongestionAvoidance(const MatchContext& context)
+{
+    double value = context.event.value;
+    if (congestionAvoidance && value > lastCwnd)
+        growth += value - lastCwnd;
+    if (!congestionAvoidance && value >= SSTHRESH)
+        congestionAvoidance = true;
+    lastCwnd = value;
+    if (congestionAvoidance && growth > allowed + SMSS) {
+        EV_INFO << "cwnd grew by " << growth << " bytes since the end of slow start, where congestion avoidance allows "
+                << allowed + SMSS << " bytes\n";
+        return true;
+    }
+    return false;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpInitialSsthreshLow")
@@ -35,14 +96,43 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The record of ssthresh starts with the first threshold when the connection opens
+        // (Tcp.ned:536: "the first slow-start threshold ... in bytes").
+        .once(on("host1.tcp").signal("ssthresh")
+             .first()
+             .assertValue(SSTHRESH)
+             .describe("the first value of ssthresh of host1: 8000")
+             .within(0.5))
+        // No congestion event: the threshold stays 8000.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .describe("another value of ssthresh of host1")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host2 at host1")
+                             .within(3.0)))
+        // rfc5681.txt:333-343: "during congestion avoidance, cwnd MUST NOT be increased by
+        // more than SMSS bytes per RTT".
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(growsFasterThanCongestionAvoidance)
+                             .describe("a growth of cwnd above 8000 bytes by more than SMSS for each window of acknowledged data")
+                             .within(3.0)))
         .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
                                         .captureMax("largestCwnd", "value")
                                         .within(3.0)))
+        // rfc5681.txt:287-294: slow start while cwnd < ssthresh, at most SMSS for each ACK.
+        .once(on("host1.tcp").signal("cwnd")
+             .filterValueAtLeast(SSTHRESH)
+             .first()
+             .assertValueAtMost(SSTHRESH + SMSS)
+             .capture("slowStartEnd", [](const PacketEvent& event) { return cValue(event.value); })
+             .describe("the first value of cwnd at or above 8000 bytes: the end of slow start")
+             .within(1.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.ackNo == {isn} + 100001")
              .first()
-                  .assertPacket("{largestCwnd} < 30000")
-             .describe("the ACK of the last byte, after a congestion window below 30000 bytes")
+                  .assertPacket("{largestCwnd} >= {slowStartEnd} + 1448")
+             .describe("the ACK of the last byte, after a growth of the window in congestion avoidance")
              .within(3.0));
 }
 

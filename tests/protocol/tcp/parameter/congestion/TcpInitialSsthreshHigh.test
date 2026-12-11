@@ -3,15 +3,21 @@
 Tcp.initialSsthresh:high -- slow start goes on until a loss.
 
 The claim (Tcp.ned): "the first slow-start threshold of each algorithm with slow start, in
-bytes; RFC 5681 section 3.1: it "SHOULD be set arbitrarily high"".
+bytes; RFC 5681 section 3.1: it "SHOULD be set arbitrarily high"; 1 to 4294967295. The
+default, 4294967295, is no threshold: the signal ssthresh records it as inf".
 
 The classes: high (the default 4294967295, "arbitrarily high"), low (a value that slow start
 reaches), invalid (0, or above 4294967295). The code: the algorithms read it at the start
 (TcpClassicAlgorithmBase, TcpTahoe, TcpVegas, TcpWestwood), and TcpAlgorithmBase checks it. This test separates "high" from "low".
 
 Host under test: host1, which sends 100000 bytes without a loss; the round trip is 40 ms.
-Observation: level 2, the largest value of the signal cwnd: slow start doubles the window
-each round trip, past 30000 bytes.
+Observation: level 2, the signal ssthresh of host1 starts with inf, the record of no
+threshold, and has no other value, because no congestion event comes; the largest value of
+the signal cwnd passes 30000 bytes: slow start grows the window by one SMSS for each ACK, about
+1.5 times each round trip with an ACK for each second segment. In 100000 bytes the window
+reaches only about 55000 bytes: a finite threshold above that (65535, the largest window
+without scaling) gives the same windows, and one of 40000 still passes 30000 bytes. Each
+gives a finite first value of ssthresh.
 
 %# parameter: Tcp.initialSsthresh
 %# class: high
@@ -20,6 +26,7 @@ each round trip, past 30000 bytes.
 %# expected-result: PASS
 
 %includes:
+#include <limits>
 #include "ProtocolTest.h"
 
 %global:
@@ -35,6 +42,18 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The record of ssthresh starts with the first threshold when the connection opens;
+        // Tcp.ned:536: the default 4294967295 "is no threshold: the signal ssthresh records it
+        // as inf".
+        .once(on("host1.tcp").signal("ssthresh")
+             .first()
+             .assertValue(std::numeric_limits<double>::infinity())
+             .describe("the first value of ssthresh of host1: inf, no threshold")
+             .within(0.5))
+        // No congestion event: the threshold stays inf, so slow start goes on to the end.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .describe("another value of ssthresh of host1")
+                             .within(3.0)))
         .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
                                         .captureMax("largestCwnd", "value")
                                         .within(3.0)))

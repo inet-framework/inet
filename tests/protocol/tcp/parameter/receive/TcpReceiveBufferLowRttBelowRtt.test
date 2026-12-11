@@ -14,8 +14,28 @@ relative growth of the bytes read. This test separates "below-rtt" from "above-r
 
 Host under test: host2, with window auto-tuning and a receive buffer of 131072 bytes
 (preconditions), whose application reads at once; host1 sends 20000000 bytes; the round trip
-is 40 ms. Observation: level 3, at 0.7 s, the receive buffer of host2 is above 1200000 bytes (about
-1330000); a value of 30 ms, also below the RTT, gives the same.
+is 40 ms.
+Linux grows the buffer at a read after one receive RTT, when the bytes c that the application read
+in that RTT pass the last such value: the window is 2c, and it grows by 2c * rtt / threshold when
+the receive RTT is below the threshold, else by 4c times the relative growth of c
+(tcp_input.c:927-939); the buffer is that window over the payload ratio of a segment, at most
+tcp_rmem[2] (tcp_space_from_win(), tcp_input.c:946-948), and the clamp of the offer follows it
+(tcp_input.c:949-954), so the offer is the window, whatever the ratio. The ratio is less than 1;
+it starts at 1/2, the clamp of half the buffer (Tcp.ned:505), and Linux measures it from the
+segments it receives; for a ratio between 1/2 and 1, the buffer is between once and twice the
+window. host1 is in slow start (RFC 5681 section 3.1: SMSS for each ACK, an ACK for
+each second segment), so c grows by about 1.5 each RTT while the offer allows it.
+Here the receive RTT, 40 ms, is above 1 ms: the window is 2c * (1 + 2g), where g is the
+relative growth of c, about 0.5. In the last two receive RTTs before 0.7 s, which end at about
+0.62 and 0.66 s, host2 reads about 91 and 140 segments, c = 131768 and 202720 bytes, so g is
+0.54, the window about 842000 bytes, and the buffer between 842000 and 1684000 bytes.
+Observation: level 3, at 0.7 s, the receive buffer of host2 is above 800000 and below 2500000
+bytes (about 1330000 with the payload ratio of the model, 162/256). The proportional branch,
+which a reversed or missing comparison takes, grows the window by 2c * 40 ms / 1 ms = 80c at
+each step: already at the step that ends at about 0.46 s, c = 26064 bytes gives a window of
+82c = 2137000 bytes, more than 2500000 bytes of buffer at any ratio below 0.85, and the
+buffer never shrinks; the proportional branch with the value of the above-rtt test gives
+about 440000. A value of 30 ms, also below the RTT, gives the same.
 
 %# parameter: Tcp.receiveBufferLowRtt
 %# class: below-rtt
@@ -36,7 +56,8 @@ Define_ProtocolTestProgram()
     return ProtocolTest("TcpReceiveBufferLowRttBelowRtt")
         .act(action().at(0.7)
                  .describe("the receive buffer of host2 at 0.7 s")
-                 .assertModule("host2.tcp.conn-*", "state.rcvBufferSize > 1200000"));
+                 // 2c * (1 + 2g) over a ratio between 1/2 and 1 (tcp_input.c:927, 939, 946-948)
+                 .assertModule("host2.tcp.conn-*", "state.rcvBufferSize > 800000 && state.rcvBufferSize < 2500000"));
 }
 
 %activity:

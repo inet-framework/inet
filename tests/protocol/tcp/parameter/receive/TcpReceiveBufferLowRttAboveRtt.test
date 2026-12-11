@@ -13,9 +13,39 @@ receive RTT over the value when the RTT is below the value, else by twice the wi
 relative growth of the bytes read. This test separates "above-rtt" from "below-rtt".
 
 Host under test: host2, with window auto-tuning and a receive buffer of 131072 bytes
-(preconditions), whose application reads at once; host1 sends 20000000 bytes; the round trip
-is 40 ms. Observation: level 3, at 0.7 s, the receive buffer of host2 is at most 600000 bytes (about
-440000); 100 ms gives about 900000, in proportion to the RTT.
+(preconditions), whose application reads at once, and which acknowledges each segment at once
+(delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows: the delayed ACK timer of 200 ms, shorter
+than the round trip, would otherwise split the flights of host1); host1 sends 20000000 bytes; the
+round trip is 400 ms, so the RTT term is large enough to show: 0.4 of the window.
+Linux grows the buffer at a read one receive RTT after its last measurement, when the bytes c
+that the application read since then pass the last such value: the window is 2c, and it grows by
+2c * rtt / threshold when the receive RTT is below the threshold, else by 4c times the relative
+growth of c (tcp_input.c:927-939); the buffer is that window over the payload ratio of a
+segment, at most tcp_rmem[2] (tcp_space_from_win(), tcp_input.c:946-948), and the clamp of the
+offer follows it (tcp_input.c:949-954), so the offer reaches the window, whatever the ratio.
+Here the receive RTT, about 400 ms, is below 1 s: the window is 2c * (1 + 0.4) = 2.8c.
+host1 is in slow start, and each round trip brings one flight of segments, with more than 50 ms
+between two flights. The measurement falls at the first read at least one receive RTT after the
+last one (tcp_input.c:974-988): at the first segment of a flight, or a few segments into it when
+the receive RTT is longer than the spacing of two flights (400.26 ms). A receive RTT sample
+counts whole milliseconds of the timestamp clock (tcp_input.c:876-889), and a lower sample
+replaces the receive RTT at once (tcp_input.c:829-835): the first segment of a flight echoes the
+ACK of the first segment of the flight before, so its sample is that spacing, rounded to the
+millisecond. So the measurement falls at most about 1 ms, 8 segments at 0.123 ms each, into a
+flight, and c is the bytes of a flight, up to 8 segments more or less. The test records each
+flight and the largest window that host2 offers while it arrives (the window field times 1024,
+the shift count 10). Observation: level 1, for each flight of at least 150 segments before 5.1 s
+whose next flight arrived whole (at least 3 flights), the largest offer in the next flight is
+2.60 to 3.00 times the bytes of the flight: 2.8 within 7 %, which covers the 8 segments (5.3 % of
+150 segments) and the rounding of the field (1024 bytes, 0.5 %). 150 segments make a window of at
+least 2.8c = 608160 bytes, more than the buffer of 131072 bytes, so the buffer grows whatever the
+payload ratio.
+A host2 without the RTT term offers 2c (2.0 times; with 1000 s: 2.00), and a term of half the
+size (2 s: 2.38 to 2.40), of about 2.4 times the size (410 ms: 3.93 to 4.04) or of 10 times the
+size (2c * (1 + 4) = 10c) fails too; with 8 segments more, 2c and 2.4c stay below 2.54 times the
+bytes of a flight, and with 8 segments less, 3.95c stays above 3.7 times. The slow-start branch,
+which a reversed or missing comparison takes, gives 4c or more (1 ms: 5.8 to 6.3); a buffer that
+does not grow keeps the offer at 65536 bytes.
 
 %# parameter: Tcp.receiveBufferLowRtt
 %# class: above-rtt
@@ -25,18 +55,115 @@ is 40 ms. Observation: level 3, at 0.7 s, the receive buffer of host2 is at most
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The flights of host1 at host2. In slow start the segments of one round trip arrive together,
+// and more than 50 ms pass between two flights (the round trip is 400 ms; the largest flight
+// that ends before 5.1 s, about 1000 segments, takes 125 ms at 100 Mb/s). For each flight: its
+// bytes of data, and the largest window that host2 offers while it arrives (the window field
+// times 1024, the shift count 10).
+struct Flight
+{
+    double start = 0;
+    double bytes = 0;
+    double largestOffer = 0;
+};
+
+static std::vector<Flight> flights;
+static double lastArrival = -1;
+
+static bool recordSegment(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    double bytes = packet->getByteLength() - (double)B(tcpHeaderOf(packet)->getHeaderLength()).get();
+    if (bytes <= 0)
+        return false;
+    double now = context.event.time.dbl();
+    if (flights.empty() || now - lastArrival > 0.050)
+        flights.push_back(Flight{now});
+    lastArrival = now;
+    flights.back().bytes += bytes;
+    return true;
+}
+
+static bool recordOffer(const MatchContext& context)
+{
+    const auto& header = tcpHeaderOf(context.event.packet);
+    if (flights.empty() || header->getSynBit())
+        return false;
+    flights.back().largestOffer = std::max(flights.back().largestOffer, header->getWindow() * 1024.0);
+    return true;
+}
+
+// Each flight k of at least 150 segments, whose next flight arrived whole: the largest offer in
+// flight k + 1 over the bytes of flight k. Dynamic Right-Sizing measures the bytes c of one
+// receive RTT at the first read one receive RTT after its last measurement, which falls at or
+// up to 8 segments after the start of flight k + 1 (tcp_input.c:974-988), and it sets the window
+// to 2c(1 + rtt / receiveBufferLowRtt) (tcp_input.c:927-936), which the offer reaches in flight
+// k + 1 (tcp_input.c:946-953). The bytes of a flight differ from c by up to 8 segments.
+struct Ratios
+{
+    int checked = 0;
+    double lowest = 1e9;
+    double highest = 0;
+};
+
+static Ratios computeRatios()
+{
+    Ratios ratios;
+    for (size_t k = 0; k + 2 < flights.size(); k++) {
+        if (flights[k].bytes < 150 * 1448)
+            continue;
+        double ratio = flights[k + 1].largestOffer / flights[k].bytes;
+        ratios.checked++;
+        ratios.lowest = std::min(ratios.lowest, ratio);
+        ratios.highest = std::max(ratios.highest, ratio);
+    }
+    return ratios;
+}
+
+static void logFlights()
+{
+    for (const auto& flight : flights)
+        EV_INFO << "the flight at " << flight.start << " s: " << flight.bytes << " bytes; the largest offer in it: " << flight.largestOffer << " bytes\n";
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpReceiveBufferLowRttAboveRtt")
-        .act(action().at(0.7)
-                 .describe("the receive buffer of host2 at 0.7 s")
-                 .assertModule("host2.tcp.conn-*", "state.rcvBufferSize <= 600000"));
+        // The precondition: the shift count 10, the smallest that represents receiveBufferMax,
+        // 32 MiB (Tcp.ned:489), so the window field counts units of 1024 bytes.
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertEvent([](const MatchContext& context) { return tcpWindowScaleOptionOf(context.event.packet) == 10; })
+             .describe("the SYN-ACK of host2: the shift count 10")
+             .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetReceivedFromLower")
+                                        .filterEvent(recordSegment)
+                                        .describe("each data segment at host2: the bytes of its flight")))
+        .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetSentToLower")
+                                        .filterEvent(recordOffer)
+                                        .describe("each segment of host2: the largest offer in the flight")))
+        .act(action().at(5.1).describe("the end of the observation, just before the flight at 5.103 s"))
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .first()
+             .capture("checked", [](const PacketEvent&) { logFlights(); return cValue((intval_t)computeRatios().checked); })
+             .capture("lowest", [](const PacketEvent&) { return cValue(computeRatios().lowest); })
+             .capture("highest", [](const PacketEvent&) { return cValue(computeRatios().highest); })
+             .describe("the next segment of host2, the first ACK of the flight at 5.103 s: the ratios of the flights before it")
+             .within(0.1))
+        // 2c(1 + rtt / receiveBufferLowRtt) = 2c(1 + 400 ms / 1 s) = 2.8c (tcp_input.c:927-936),
+        // within 7 % for the 8 segments by which a flight may differ from c, and the rounding of
+        // the field.
+        .act(action()
+                 .describe("the largest offer after each flight of 150 segments or more: 2.60 to 3.00 times its bytes, for at least 3 flights")
+                 .assertModule("host2.tcp", "{checked} >= 3 && {lowest} >= 2.60 && {highest} <= 3.00"));
 }
 
 %activity:
@@ -48,9 +175,10 @@ EV << "TcpReceiveBufferLowRttAboveRtt compiled\n";
 *.host2.tcp.receiveBufferLowRtt = 1s    # the parameter under test
 *.host2.tcp.windowAutoTuning = true
 *.host2.tcp.receiveBufferSize = 131072B
-*.linkDelay = 10ms
+*.linkDelay = 100ms
+*.host2.tcp.delayedAckFrameCount = 1
 *.host1.app[0].sendBytes = 20000000B
-sim-time-limit = 0.8s
+sim-time-limit = 5.5s
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

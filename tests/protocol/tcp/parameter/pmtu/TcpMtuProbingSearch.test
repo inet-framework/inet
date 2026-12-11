@@ -15,9 +15,43 @@ segments; the ACK of the probe raises the MSS. This test separates "search" from
 
 Host under test: host1; host1 sends 1000000 bytes to host2; the path carries 1500 bytes, and the MSS of the handshake
 is 1460 (1448 bytes of data with the Timestamps option). A frame carries 52 bytes of IP, TCP and
-option headers more than its data: 1500 bytes of IP for 1448 bytes of data. Observation: level 1, the first data segment carries 1024 bytes, the
-base MSS (1076 bytes of IP); later, a segment has more than 1400 bytes of IP. The search
-stops when its range is narrower than 8 bytes, at about 1493 bytes.
+option headers more than its data: 1500 bytes of IP for 1448 bytes of data. Observation: level 1:
+- the first data segment carries 1024 bytes, the base MSS (1076 bytes of IP);
+- the first frame above 1076 bytes is a single probe of 1288 bytes: the search halves its range,
+  (search_high + search_low) >> 1 (Linux tcp_output.c:2712-2713), and the first range is 1076 to
+  1500, so the first probe carries 1288 - 52 = 1236 bytes of data;
+- until an ACK at host1 covers the probe, no other frame above 1076 bytes leaves host1: one probe
+  at a time (tcp_output.c:2700-2706, probe_size), and the MSS stays until the ACK of the probe
+  raises it (tcp_input.c:3737-3739, 3100-3102);
+- the ACK of the probe raises the MSS to the probe and no further: "Set search_low to the probe
+  size. If the probe size is larger than the eff_pmtu, raise eff_pmtu to the probe size"
+  (rfc4821.txt:1032-1034); Linux takes the smaller of the MSS of the path and the MSS of
+  search_low (tcp_output.c:2092-2093). So the next frame above 1288 bytes is the second probe,
+  of 1394 bytes, the middle of 1288 and 1500, and until an ACK at host1 covers it, no other frame
+  above 1288 bytes leaves host1;
+- the data after the ACK of the first probe goes at the raised MSS, 1236 bytes of data in frames
+  of 1288 bytes: the ACK raises eff_pmtu (rfc4821.txt:1032-1034), and Linux sets the MSS of its
+  data at that ACK (tcp_input.c:3100-3102). Before an ACK covers the second probe, at least one
+  data frame of exactly 1288 bytes leaves host1 besides the first probe: Linux sends a probe
+  only when cwnd holds two more segments than are in flight, and only with more data queued
+  than the probe (tcp_output.c:2714, 2729-2731, 2738-2744), so right after the second probe it
+  sends at least one data segment at the MSS of the first probe (tcp_output.c:2983-2992);
+- no frame of host1 has more than 1493 bytes of IP. The search stops when its range is narrower
+  than 8 bytes (tcp_output.c:2715-2721; ip-sysctl.rst:719-722): from 1076 to 1500, the probes have
+  1288, 1394, 1447, 1473, 1486 and 1493 bytes of IP, and after the last one the range from 1493
+  to 1500 is 7 bytes wide. Linux searches again only after 10 minutes (ip-sysctl.rst:714-717);
+- the data segments after the ACK of the probe of 1493 bytes have 1493 bytes of IP: at least 10
+  frames of 1493 bytes leave host1.
+A sender that switches its data to the negotiated MSS without a probe sends a first frame above
+1076 bytes of 1500 bytes; a sender that raises its MSS before the ACK of a probe, or that sends
+several probes at once, sends a second frame above 1076 or 1288 bytes before that ACK; a sender
+that raises its MSS at the ACK of a probe to the negotiated MSS, 1448 bytes of data, or to the
+end of the range, sends frames of 1500 bytes; a sender that sends the probes but keeps its data
+at the base MSS until the last probe, or that raises it one probe late, sends no data frame of
+1288 bytes before the ACK of the second probe; a sender that raises it below the probe, for
+example 12 bytes short for the timestamp option (frames of 1276 bytes), sends no data frame of
+1288 bytes either; a sender that keeps its data at the base MSS for the whole run sends only one
+frame of 1493 bytes.
 
 %# parameter: Tcp.mtuProbing
 %# class: search
@@ -36,15 +70,76 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpMtuProbingSearch")
+        .meanwhile(anyNumberOfTimes(on("host1.eth[0].mac").signal("packetSentToLower")
+                                        .filterPacket("ipv4.totalLengthField > 1076B")
+                                        .captureCount("large")
+                                        .describe("each frame of host1 above the base MSS")))
+        .meanwhile(anyNumberOfTimes(on("host1.eth[0].mac").signal("packetSentToLower")
+                                        .filterPacket("ipv4.totalLengthField > 1288B")
+                                        .captureCount("aboveFirstProbe")
+                                        .describe("each frame of host1 above the first probe")))
+        .meanwhile(anyNumberOfTimes(on("host1.eth[0].mac").signal("packetSentToLower")
+                                        .filterPacket("ipv4.totalLengthField == 1288B")
+                                        .captureCount("atFirstProbe")
+                                        .describe("each frame of host1 of exactly 1288 bytes: the first probe, and data at its MSS")))
+        // The search ends at the probe of 1493 bytes (tcp_output.c:2712-2721), and the ACK of a
+        // probe raises the MSS to the probe, not above it (rfc4821.txt:1032-1034;
+        // tcp_output.c:2092-2093).
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("ipv4.totalLengthField > 1493B")
+                             .describe("a frame of host1 above 1493 bytes, the last probe of the search")))
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
              .filterPacket("ipv4.totalLengthField > 100B")
              .first()
                   .assertPacket("ipv4.totalLengthField == 1076B")
              .describe("the first frame of data of host1")
              .within(0.5))
+        // The stimulus of the raise: a single segment larger than the MSS (Tcp.ned:578), the
+        // middle of 1076 and 1500 (tcp_output.c:2712-2713).
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
-             .filterPacket("ipv4.totalLengthField > 1400B")
-             .describe("a frame above 1400 bytes of IP, after the search")
+             .filterPacket("ipv4.totalLengthField > 1076B")
+             .first()
+                  .assertPacket("ipv4.totalLengthField == 1288B")
+             .capture("probe", "tcp.sequenceNo")
+             .describe("the first frame above the base MSS: the probe of 1288 bytes")
+             .within(1.0))
+        // The peer acknowledges the probe, 1236 bytes of data; until then the probe is the only
+        // frame above 1076 bytes (tcp_output.c:2700-2706; tcp_input.c:3737-3739).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo >= {probe} + 1236")
+             .first()
+                  .assertPacket("{large} == 1")
+             .describe("the first ACK at host1 that covers the probe: no other frame above the base MSS before it")
+             .within(1.0))
+        // The ACK raised the MSS to the probe, 1236 bytes of data (rfc4821.txt:1032-1034;
+        // tcp_output.c:2092-2093), so the next frame above 1288 bytes is the second probe, the
+        // middle of 1288 and 1500 (tcp_output.c:2712-2713).
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField > 1288B")
+             .first()
+                  .assertPacket("ipv4.totalLengthField == 1394B")
+             .capture("secondProbe", "tcp.sequenceNo")
+             .describe("the first frame above the first probe: the second probe, of 1394 bytes")
+             .within(1.0))
+        // The peer acknowledges the second probe, 1342 bytes of data; until then the data stays
+        // at 1288 bytes (tcp_output.c:2700-2706; tcp_input.c:3737-3739, 3100-3102). The data
+        // already goes at 1288 bytes: besides the first probe, at least one data frame of exactly
+        // 1288 bytes left before this ACK (rfc4821.txt:1032-1034; tcp_input.c:3100-3102;
+        // tcp_output.c:2714, 2729-2731, 2738-2744, 2983-2992). The step at the ACK of the first
+        // probe showed that no other frame above 1076 bytes left before that ACK, so that data
+        // frame left after it.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo >= {secondProbe} + 1342")
+             .first()
+                  .assertPacket("{aboveFirstProbe} == 1 && {atFirstProbe} >= 2")
+             .describe("the first ACK at host1 that covers the second probe: no other frame above 1288 bytes before it, and data frames of 1288 bytes")
+             .within(1.0))
+        // The last probe has 1493 bytes (tcp_output.c:2715-2721; ip-sysctl.rst:719-722), and
+        // its ACK raises the MSS to it, so the 10th frame of 1493 bytes is a data segment.
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField == 1493B")
+             .nth(10)
+             .describe("the 10th frame of 1493 bytes of IP: data at the MSS of the last probe")
              .within(1.5));
 }
 

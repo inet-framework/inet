@@ -1,18 +1,32 @@
 %description:
 
-TcpCubic.cntClamp:linux -- before the first loss, the window grows by one segment for each 20 ACKs or faster.
+TcpCubic.cntClamp:linux -- before the first loss, the window grows by one segment for each 20 acknowledged segments.
 
 The claim (TcpCubic.ned): "cap on the per-increment ACK count while no W_max is known: before
-the first loss, and after each RTO, which clears W_max".
+the first loss, and after each RTO, which clears W_max". Linux, whose value 20 this is, counts
+the acknowledged segments, not the ACKs: "if (ca->last_max_cwnd == 0 && ca->cnt > 20)
+ca->cnt = 20;" (tcp_cubic.c:293-294), and tcp_cong_avoid_ai() adds one segment to the window
+each time the acknowledged segments reach cnt (tcp_cong.c:478-483).
 
 The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
-(below 0). The code: while no W_max is known, the ACK count of one increment is at most the
-value (TcpCubic::update()). This test separates "linux" from the other value.
+(below 0). The code: while no W_max is known, the count of acknowledged segments of one
+increment is at most the value (TcpCubic::update()). This test separates "linux" from the other value.
 
 Host under test: host1, with TcpCubic, an initial threshold of 8000 bytes and without the
 Reno-friendly estimate (preconditions: the estimate grows faster than the clamp), which sends
-without a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms.
-Observation: level 3, at 1.5 s, the window is below 100000 bytes (about 39000): about one segment for each 20 ACKs.
+without a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms, and a segment
+carries 1448 bytes. In congestion avoidance no W_max is known, so K is 0 and the origin is the
+window at the start of the epoch (tcp_cubic.c:237-239); the cubic target grows by
+C * t^3 = 0.4 * 1.2^3 < 1 segment until 1.5 s, while the window grows by about 5 % each round
+trip, so the window stays above the target, cnt is 100 * cwnd (tcp_cubic.c:283-286), and the
+clamp gives the count, 20.
+Observation: level 2, the signal cwnd of host1 and the ACKs that host1 receives: in congestion
+avoidance (cwnd at or above 8000 bytes), each increment adds one segment, 1448 bytes, and the
+k-th increment after the first comes after 20 * k acknowledged segments, give or take 2
+segments for the segments that one ACK acknowledges; until 1.5 s, at least 10 increments
+come. No clamp gives one increment for about 100 * cwnd segments, a clamp of 50 one for 50
+segments, a clamp of 15 one for 15, and a count of ACKs one for 40 segments with an ACK for
+each second segment.
 
 %# parameter: TcpCubic.cntClamp
 %# class: linux
@@ -21,12 +35,64 @@ Observation: level 3, at 1.5 s, the window is below 100000 bytes (about 39000): 
 %# expected-result: PASS
 
 %includes:
+#include <cmath>
 #include "ProtocolTest.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+static const double SSTHRESH = 8000;     // the initial threshold of host1
+static const double SMSS = 1448;         // the MSS 1460 of host2 less the Timestamps option
+static const int CNT_CLAMP = 20;         // the parameter under test
+
+static long highestAck = -1;             // the highest ACK number that host1 has received
+static double lastCwnd = -1;             // the last value of cwnd of host1
+static long firstIncrementAck = -1;      // highestAck at the first increment in congestion avoidance
+static int increments = 0;               // the increments of cwnd in congestion avoidance
+
+// Observer of the ACKs of host2 at host1; never a match.
+static bool recordAck(const MatchContext& context)
+{
+    try {
+        const Packet *packet = context.event.packet;
+        if (evalPacketField(packet, "tcp.ackBit").boolValue()) {
+            long ackNumber = (long)evalPacketField(packet, "tcp.ackNo").intValue();
+            if (ackNumber > highestAck)
+                highestAck = ackNumber;
+        }
+    }
+    catch (const std::exception&) {
+    }
+    return false;
+}
+
+// True when an increment of cwnd in congestion avoidance breaks the rule of the clamp: one
+// segment for each CNT_CLAMP acknowledged segments (tcp_cubic.c:293-294; tcp_cong.c:478-483).
+static bool breaksClamp(const MatchContext& context)
+{
+    double value = context.event.value;
+    bool increment = lastCwnd >= SSTHRESH && value > lastCwnd;
+    double step = value - lastCwnd;
+    lastCwnd = value;
+    if (!increment)
+        return false;
+    increments++;
+    if (step != SMSS) {
+        EV_INFO << "increment " << increments << " adds " << step << " bytes, not one segment\n";
+        return true;
+    }
+    if (firstIncrementAck < 0) {
+        firstIncrementAck = highestAck;
+        return false;
+    }
+    double segments = (highestAck - firstIncrementAck) / SMSS;
+    double expected = CNT_CLAMP * (increments - 1);
+    EV_INFO << "increment " << increments << ": " << segments << " segments acknowledged since the first increment, "
+            << expected << " by the clamp\n";
+    return std::fabs(segments - expected) > 2;
+}
 
 Define_ProtocolTestProgram()
 {
@@ -36,9 +102,23 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
-        .act(action().at(1.5)
-                 .describe("the window at 1.5 s")
-                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd < 100000"));
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host2 at host1")
+                             .within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(breaksClamp)
+                             .describe("an increment of cwnd in congestion avoidance that is not one segment for each 20 acknowledged segments")
+                             .within(2.0)))
+        // No loss: W_max stays unknown, and the clamp stays in force.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent([](const MatchContext& context) { return context.event.value != SSTHRESH; })
+                             .describe("a congestion event of host1: a value of ssthresh other than 8000")
+                             .within(2.0)))
+        .once(on("host1.tcp").signal("cwnd")
+             .filterEvent([](const MatchContext&) { return increments >= 10; })
+             .describe("the 10th increment of cwnd in congestion avoidance")
+             .within(1.4));
 }
 
 %activity:
