@@ -17,11 +17,15 @@ using namespace inet::ieee80211;
 %global:
 static void checkDecodedLength(const std::vector<uint8_t>& bytes, int expectedLength)
 {
-    Packet input("input", makeShared<BytesChunk>(bytes));
+    const std::vector<uint8_t> payload = {0x18, 0xab, 0x00, 0xfe, 0x4e};
+    auto encodedFrame = bytes;
+    encodedFrame.insert(encodedFrame.end(), payload.begin(), payload.end());
+    Packet input("input", makeShared<BytesChunk>(encodedFrame));
     auto header = input.popAtFront<Ieee80211MpduSubframeHeader>(B(4));
     ASSERT(header->getLength() == expectedLength);
     ASSERT(header->getChunkLength() == B(4));
-    ASSERT(input.getDataLength() == B(0));
+    ASSERT(input.getDataLength() == B(payload.size()));
+    ASSERT(input.peekDataAsBytes()->getBytes() == payload);
 }
 
 %activity:

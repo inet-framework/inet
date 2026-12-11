@@ -130,7 +130,11 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
 
     bool isAssociated() const { return mib->bssStationData.isAssociated; }
     MacAddress getAssociatedAddress() const { return assocAP.address; }
-    bool hasBeaconTimer() const { return assocAP.beaconTimeoutMsg != nullptr; }
+    simtime_t beaconDeadline() const
+    {
+        return assocAP.beaconTimeoutMsg && assocAP.beaconTimeoutMsg->isScheduled() ?
+            assocAP.beaconTimeoutMsg->getArrivalTime() : SIMTIME_ZERO;
+    }
     bool hasPendingReassociation() const { return assocTimeoutMsg != nullptr && reassociationInProgress; }
 
   protected:
@@ -245,16 +249,18 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         // A same-AP preflight refusal does not change the management-owned
         // association state, so the agent must not restart scanning.
         mgmt->setAssociated(currentAp);
+        auto beaconDeadlineBefore = mgmt->beaconDeadline();
+        ASSERT(beaconDeadlineBefore == simTime() + SimTime(1, SIMTIME_S));
         mgmt->forcePreflightRefusal = true;
         int scanCommandsBefore = mgmt->scanCommands;
         mgmt->requestReassociation(currentAp);
-        wait(0);
+        wait(SimTime(1, SIMTIME_NS));
         ASSERT(agent->reassociateConfirms == 1);
         ASSERT(dropListener.count == 1);
         ASSERT(mgmt->scanCommands == scanCommandsBefore);
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
-        ASSERT(mgmt->hasBeaconTimer());
+        ASSERT(mgmt->beaconDeadline() == beaconDeadlineBefore);
 
         // Association success uses the same completion ordering and state
         // visibility as reassociation success.

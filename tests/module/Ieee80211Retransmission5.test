@@ -100,3 +100,5 @@ For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLR
 %not-contains: stdout
 undisposed object:
 %#--------------------------------------------------------------------------------------------------------------
+%not-contains: stderr
+undisposed object:

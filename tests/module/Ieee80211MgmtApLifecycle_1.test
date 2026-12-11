@@ -143,6 +143,7 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         auto mgmt = check_and_cast<TestIeee80211MgmtAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
         auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.ap.wlan[0].mib"));
         const MacAddress staAddress("02:00:00:00:00:09");
+        const MacAddress pendingAddress("02:00:00:00:00:0A");
 
         // 1. Initial State: station authenticates and associates
         mgmt->submitAuthenticationRequest(staAddress);
@@ -155,7 +156,13 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(mgmt->getStationStatus(staAddress) == Ieee80211Mib::ASSOCIATED);
         ASSERT(mgmt->hasCommittedAid(staAddress));
         ASSERT(mgmt->hasPeerHtState(staAddress));
+        ASSERT(mib->findPeerHtState(staAddress)->advertisedCapabilities.rxMcsSupported[0]);
         std::cout << "Station successfully associated before AP shutdown.\n";
+
+        mgmt->submitAuthenticationRequest(pendingAddress);
+        mgmt->submitAssociationRequest(pendingAddress);
+        ASSERT(mgmt->getPendingTransactionId(pendingAddress) != 0);
+        ASSERT(!mgmt->hasCommittedAid(pendingAddress));
 
         // 2. AP is shut down at t=10us via ScenarioManager
         wait(SimTime(15, SIMTIME_US)); // wait until t=15us (AP is down)
@@ -165,6 +172,15 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(mib->bssAccessPointData.associationIds.empty());
         ASSERT(mgmt->isStaListEmpty());
         ASSERT(!mgmt->hasPeerHtState(staAddress));
+        ASSERT(mgmt->getPendingTransactionId(pendingAddress) == 0);
+        bool missingReservation = false;
+        try {
+            mib->commitAssociationId(pendingAddress);
+        }
+        catch (const cRuntimeError& error) {
+            missingReservation = std::string(error.what()).find("No IEEE 802.11 association ID is reserved") != std::string::npos;
+        }
+        ASSERT(missingReservation);
         std::cout << "AP lifecycle teardown cleared all station, AID, and peer HT states.\n";
 
         // 3. AP is restarted at t=20us via ScenarioManager
@@ -200,6 +216,7 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(mgmt->getStationStatus(staAddress) == Ieee80211Mib::ASSOCIATED);
         ASSERT(mgmt->hasCommittedAid(staAddress));
         ASSERT(mgmt->hasPeerHtState(staAddress));
+        ASSERT(mib->findPeerHtState(staAddress)->advertisedCapabilities.rxMcsSupported[0]);
         std::cout << "Former station successfully re-authenticated and re-associated after AP restart.\n";
     }
 };

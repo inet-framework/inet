@@ -327,4 +327,10 @@ record-vector-results = false
 Block Ack DATA selection assertions passed.
 
 %contains: stdout
+Compound compatibility scenario 1 passed.
+
+%contains: stdout
+Compound compatibility scenario 2 passed.
+
+%contains: stdout
 Compound compatibility scenario 3 passed.

@@ -24,6 +24,7 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
   public:
     int terminalCallbacks = 0;
     int associationResponseCallbacks = 0;
+    short responseAid = 0;
     FrameTransmissionStatus lastStatus = FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED;
 
     virtual void start() override
@@ -40,7 +41,7 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
         mib->bssAccessPointData.stations[address] = Ieee80211Mib::AUTHENTICATED;
     }
 
-    short submitAssociationRequest(const MacAddress& address)
+    void submitAssociationRequest(const MacAddress& address)
     {
         Enter_Method("submitAssociationRequest");
         auto packet = new Packet("AssociationRequest");
@@ -57,7 +58,6 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
         header->setAddress3(mib->address);
         header->setTransmitterAddress(address);
         handleAssociationRequestFrame(packet, header);
-        return mib->reserveAssociationId(address);
     }
 
     bool hasPendingAssociation(const MacAddress& address) const
@@ -72,6 +72,17 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
     }
 
     short reserveAssociationId(const MacAddress& address) { return mib->reserveAssociationId(address); }
+    void checkNoAssociationIdReservation(const MacAddress& address)
+    {
+        bool missing = false;
+        try {
+            mib->commitAssociationId(address);
+        }
+        catch (const cRuntimeError& error) {
+            missing = std::string(error.what()).find("No IEEE 802.11 association ID is reserved") != std::string::npos;
+        }
+        ASSERT(missing);
+    }
     void cancelAssociationIdReservation(const MacAddress& address) { mib->cancelAssociationIdReservation(address); }
 
     bool hasCommittedAssociationId(const MacAddress& address) const
@@ -92,8 +103,10 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
         if (responseFrame != nullptr) {
             const auto& header = responseFrame->peekAtFront(b(-1), Chunk::PF_ALLOW_NULLPTR);
             const auto& mgmtHeader = dynamicPtrCast<const Ieee80211MgmtHeader>(header);
-            if (mgmtHeader != nullptr && (mgmtHeader->getType() == ST_ASSOCIATIONRESPONSE || mgmtHeader->getType() == ST_REASSOCIATIONRESPONSE))
+            if (mgmtHeader != nullptr && (mgmtHeader->getType() == ST_ASSOCIATIONRESPONSE || mgmtHeader->getType() == ST_REASSOCIATIONRESPONSE)) {
                 associationResponseCallbacks++;
+                responseAid = responseFrame->peekDataAt<Ieee80211AssociationResponseFrame>(mgmtHeader->getChunkLength())->getAid();
+            }
         }
         Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
     }
@@ -185,9 +198,11 @@ class Ieee80211MgmtApHcfRtsTimeoutTest : public cSimpleModule, public cListener
             initialCw[i] = edcafs[i]->getCw();
         expectedAddress = MacAddress("02:00:00:00:00:09");
         mgmt->markAuthenticated(expectedAddress);
-        short associationId = mgmt->submitAssociationRequest(expectedAddress);
+        mgmt->submitAssociationRequest(expectedAddress);
         uint64_t transactionId = mgmt->getPendingAssociationTransactionId(expectedAddress);
-        ASSERT(associationId == 1);
+        MacAddress reusable("02:00:00:00:00:0a");
+        ASSERT(mgmt->reserveAssociationId(reusable) == 2);
+        mgmt->cancelAssociationIdReservation(reusable);
         ASSERT(transactionId != 0);
         ASSERT(mgmt->hasPendingAssociation(expectedAddress));
         ASSERT(mgmt->getStationStatus(expectedAddress) == Ieee80211Mib::AUTHENTICATED);
@@ -218,6 +233,7 @@ class Ieee80211MgmtApHcfRtsTimeoutTest : public cSimpleModule, public cListener
         ASSERT(hcfDrops == 1);
         ASSERT(mgmt->terminalCallbacks == 1);
         ASSERT(mgmt->associationResponseCallbacks == 1);
+        ASSERT(mgmt->responseAid == 1);
         ASSERT(mgmt->lastStatus == FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
         ASSERT(associationNotifications == 0);
         ASSERT(!mgmt->hasPendingAssociation(expectedAddress));
@@ -226,8 +242,8 @@ class Ieee80211MgmtApHcfRtsTimeoutTest : public cSimpleModule, public cListener
 
         // A failed transaction releases its reservation so another STA can
         // reuse the same AID.
-        MacAddress reusable("02:00:00:00:00:0a");
-        ASSERT(mgmt->reserveAssociationId(reusable) == associationId);
+        mgmt->checkNoAssociationIdReservation(expectedAddress);
+        ASSERT(mgmt->reserveAssociationId(reusable) == 1);
         mgmt->cancelAssociationIdReservation(reusable);
 
         std::cout << "HCF management RTS retry exhaustion and typed AP terminal cleanup verified.\n";

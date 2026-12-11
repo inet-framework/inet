@@ -12,6 +12,7 @@ The measurements describe these traffic shapes. They do not estimate agreement-r
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/common/TimeTag_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -69,6 +70,9 @@ Define_Module(CompletionCostHcf);
 class CompletionCostTest : public cSimpleModule, public cListener {
     cModule *sender = nullptr;
     cModule *sink = nullptr;
+    MacAddress originatorAddress;
+    MacAddress recipientAddress;
+    std::set<std::pair<int, int>> pendingRequests;
     int sent = 0;
     int received = 0;
     int requests = 0;
@@ -100,10 +104,20 @@ class CompletionCostTest : public cSimpleModule, public cListener {
             return;
         }
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
-        if (dynamicPtrCast<const Ieee80211AddbaRequest>(header))
+        if (auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(header)) {
+            ASSERT(request->getTransmitterAddress() == originatorAddress);
+            ASSERT(request->getReceiverAddress() == recipientAddress);
+            ASSERT(request->getTid() == 0 && request->getBlockAckPolicy());
+            ASSERT(pendingRequests.emplace(request->getTid(), request->getDialogToken()).second);
             requests++;
-        if (dynamicPtrCast<const Ieee80211AddbaResponse>(header))
+        }
+        if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
+            ASSERT(response->getTransmitterAddress() == recipientAddress);
+            ASSERT(response->getReceiverAddress() == originatorAddress);
+            ASSERT(response->getStatusCode() == 0 && response->getBlockAckPolicy());
+            ASSERT(pendingRequests.erase({response->getTid(), response->getDialogToken()}) == 1);
             responses++;
+        }
         if (dynamicPtrCast<const Ieee80211Delba>(header))
             delbas++;
         if (dynamicPtrCast<const Ieee80211MgmtHeader>(header))
@@ -114,6 +128,8 @@ class CompletionCostTest : public cSimpleModule, public cListener {
             delete message;
             sender = getModuleByPath("^.host1.app[0]");
             sink = getModuleByPath("^.host2.app[0]");
+            originatorAddress = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.host1.wlan[0].mac"))->getAddress();
+            recipientAddress = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.host2.wlan[0].mac"))->getAddress();
             sender->subscribe(packetSentSignal, this);
             sink->subscribe(packetReceivedSignal, this);
             for (const char *path : {"^.host1.wlan[0].mac.hcf", "^.host2.wlan[0].mac.hcf"}) {
@@ -134,7 +150,7 @@ class CompletionCostTest : public cSimpleModule, public cListener {
             << " goodputBps=" << payloadBytes * 8 / 0.1 << "\n";
         ASSERT(sent == 12 && received == 12 && payloadBytes == 8400 && drops == 0);
         ASSERT(requests == (par("gaps").boolValue() ? 3 : 1));
-        ASSERT(responses == requests && delbas == requests);
+        ASSERT(responses == requests && delbas == requests && pendingRequests.empty());
         std::cout << "Block Ack completion cost assertions passed.\n";
         endSimulation();
     }

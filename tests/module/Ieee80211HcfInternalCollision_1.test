@@ -17,11 +17,12 @@ namespace ieee80211 {
 class TestIeee80211HcfInternalCollision : public Hcf
 {
   public:
-    void injectManagementCollisions(AccessCategory ac, int retryLimit, const MacAddress& receiverAddress)
+    int64_t injectManagementCollisions(AccessCategory ac, int retryLimit, const MacAddress& receiverAddress)
     {
         Enter_Method("injectManagementCollisions");
         auto edcaf = edca->getEdcaf(ac);
         auto packet = new Packet("internally-collided-management");
+        auto treeId = packet->getTreeId();
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(ST_ASSOCIATIONRESPONSE);
         header->setReceiverAddress(receiverAddress);
@@ -50,6 +51,7 @@ class TestIeee80211HcfInternalCollision : public Hcf
             ASSERT(edcaf->getMgmtAndNonQoSRecoveryProcedure()->getRetryCount(frame, frameHeader) == (attempt == retryLimit ? 0 : attempt));
         }
         ASSERT(edcaf->getInProgressFrames()->getLength() == 0);
+        return treeId;
     }
 
     int getStationShortRetryCount(AccessCategory ac) const
@@ -63,14 +65,15 @@ Define_Module(TestIeee80211HcfInternalCollision);
 class TestIeee80211MgmtApInternalCollision : public Ieee80211MgmtAp
 {
   public:
-    int terminalCallbacks = 0;
-    FrameTransmissionStatus lastStatus = FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED;
+    std::vector<std::pair<int64_t, FrameTransmissionStatus>> outcomes;
 
   protected:
     virtual void frameTransmissionFinished(const Packet *responseFrame, FrameTransmissionStatus status) override
     {
-        terminalCallbacks++;
-        lastStatus = status;
+        auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
+        ASSERT(header->getType() == ST_ASSOCIATIONRESPONSE);
+        ASSERT(header->getReceiverAddress() == MacAddress("02:00:00:00:00:09"));
+        outcomes.emplace_back(responseFrame->getTreeId(), status);
         Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
     }
 };
@@ -90,18 +93,20 @@ class Ieee80211HcfInternalCollisionTest : public cSimpleModule
         ASSERT(hcf->getStationShortRetryCount(AccessCategory::AC_BE) == 0);
         ASSERT(hcf->getStationShortRetryCount(AccessCategory::AC_VO) == 0);
 
-        hcf->injectManagementCollisions(AC_VO, 2, MacAddress("02:00:00:00:00:09"));
+        const auto peer = MacAddress("02:00:00:00:00:09");
+        auto checkCollision = [&](AccessCategory ac, int retryLimit, size_t expectedCount) {
+            auto treeId = hcf->injectManagementCollisions(ac, retryLimit, peer);
+            ASSERT(mgmt->outcomes.size() == expectedCount);
+            ASSERT(mgmt->outcomes.back().first == treeId);
+            ASSERT(mgmt->outcomes.back().second == FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
+        };
+        checkCollision(AC_VO, 2, 1);
 
         ASSERT(hcf->getStationShortRetryCount(AccessCategory::AC_BE) == 0);
         ASSERT(hcf->getStationShortRetryCount(AccessCategory::AC_VO) == 2);
-        ASSERT(mgmt->terminalCallbacks == 1);
-        ASSERT(mgmt->lastStatus == FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
         // Synthetic losing-AC dispatch, not a claim that VO loses normal priority arbitration.
-        hcf->injectManagementCollisions(AC_VI, 2, MacAddress("02:00:00:00:00:09"));
-        ASSERT(mgmt->terminalCallbacks == 2);
-        hcf->injectManagementCollisions(AC_BK, 1, MacAddress("02:00:00:00:00:09"));
-        ASSERT(mgmt->terminalCallbacks == 3);
-        ASSERT(mgmt->lastStatus == FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
+        checkCollision(AC_VI, 2, 2);
+        checkCollision(AC_BK, 1, 3);
         std::cout << "HCF AC_VO management internal-collision retry ownership verified.\n";
         // Injected collisions scheduled contention; stop before an empty queue
         // can be granted the channel. Arbitration is outside this fixture.

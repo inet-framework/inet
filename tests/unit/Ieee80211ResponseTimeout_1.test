@@ -37,6 +37,12 @@ class TestRateSelection : public SimpleModule, public IRateSelection, public IQo
     }
 
   public:
+    void selectLegacyOfdmResponse()
+    {
+        responseMode = physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(Mbps(6));
+        ASSERT(responseMode != nullptr);
+    }
+
     virtual const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *packet,
             const Ptr<const Ieee80211RtsFrame>& rtsFrame, ResponseQueryRole role) override
     { ASSERT(role == ResponseQueryRole::PREDICT); return responseMode; }
@@ -260,6 +266,21 @@ ASSERT(nQosAck->calculateAckTimeout() == SimTime(54, SIMTIME_US));
 ASSERT(acQosAck->calculateAckTimeout() == SimTime(49, SIMTIME_US));
 ASSERT(nQosAck->calculateBlockAckTimeout() == SimTime(54, SIMTIME_US));
 ASSERT(acQosAck->calculateBlockAckTimeout() == SimTime(49, SIMTIME_US));
+
+// Keep the two transmitting mode sets fixed and change only the selected
+// response. A 20 MHz legacy OFDM response contributes 20 us.
+for (const char *name : {"nRateSelection", "acRateSelection"})
+    check_and_cast<TestRateSelection *>(cSimulation::getActiveSimulation()->getModuleByPath(name))->selectLegacyOfdmResponse();
+ASSERT(nAck->calculateAckTimeout() == SimTime(50, SIMTIME_US));
+ASSERT(acAck->calculateAckTimeout() == SimTime(45, SIMTIME_US));
+ASSERT(nRts->calculateCtsTimeout() == SimTime(50, SIMTIME_US));
+ASSERT(acRts->calculateCtsTimeout() == SimTime(45, SIMTIME_US));
+ASSERT(nQosRts->calculateCtsTimeout() == SimTime(50, SIMTIME_US));
+ASSERT(acQosRts->calculateCtsTimeout() == SimTime(45, SIMTIME_US));
+ASSERT(nQosAck->calculateAckTimeout() == SimTime(50, SIMTIME_US));
+ASSERT(acQosAck->calculateAckTimeout() == SimTime(45, SIMTIME_US));
+ASSERT(nQosAck->calculateBlockAckTimeout() == SimTime(50, SIMTIME_US));
+ASSERT(acQosAck->calculateBlockAckTimeout() == SimTime(45, SIMTIME_US));
 
 EV << "ACK, CTS, QoS CTS, and QoS BlockAck response timeouts use SIFS + slot + 24 us.\n";
 

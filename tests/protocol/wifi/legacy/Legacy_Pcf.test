@@ -28,5 +28,6 @@ Define_ProtocolTest(wifi_legacy_pcf)
 include ../../ini/_legacy.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_legacy_pcf "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_legacy_pcf: PASS

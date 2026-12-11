@@ -215,10 +215,14 @@ class PreparedDataTest : public cSimpleModule, public cListener {
             assertSources(0);
             ASSERT(removals == 0 && pulls == 0 && aggregates == 0);
         }
+        ASSERT(service->lifetime()->getNumFrames() == queue->getNumPackets());
         while (!queue->isEmpty()) {
             auto packet = queue->getPacket(0);
+            auto packetId = packet->getId();
+            ASSERT(service->lifetime()->findFrame(packetId) == packet);
             queue->removePacket(packet);
             deleteCommitted(packet);
+            ASSERT(service->lifetime()->findFrame(packetId) == nullptr);
         }
         ASSERT(otherQueue->isEmpty() && service->lifetime()->getNumFrames() == 0);
         std::cout << "Prepared QoS DATA assertions passed: aggregate=" << aggregate()

@@ -46,6 +46,7 @@ class SchedulingRecipientAgreements : public RecipientBlockAckAgreementHandler {
 class SchedulingRecipient : public Hcf {
   public:
     std::vector<int> delivered;
+    int agreementDeletions = 0;
     bool checkedBitmap = false;
     bool orderedReceipt = false;
     void publishPrimaryChannel() {
@@ -121,8 +122,10 @@ class SchedulingRecipient : public Hcf {
     bool retired() const { return recipientBlockAckAgreementHandler->getAgreements().empty(); }
   protected:
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *details) override {
-        if (signal == blockAckAgreementDeletedSignal)
+        if (signal == blockAckAgreementDeletedSignal) {
             ASSERT((delivered == std::vector<int>{1, 2}));
+            agreementDeletions++;
+        }
         else
             Hcf::receiveSignal(source, signal, value, details);
     }
@@ -331,14 +334,7 @@ class SchedulingHcf : public Hcf {
             ASSERT(edcaf->getEdcaRetryCount() == 1);
             ASSERT(edcaf->getCw() == 1);
             auto frame = edcaf->getInProgressFrames()->getFrames(0);
-            bool absent = false;
-            try {
-                edcaf->getRecoveryProcedure()->getRetryCount(frame, frame->peekAtFront<Ieee80211DataHeader>());
-            }
-            catch (const cRuntimeError& error) {
-                absent = std::string(error.what()).find("retry counter entry doesn't exist") != std::string::npos;
-            }
-            ASSERT(absent);
+            ASSERT(edcaf->getRecoveryProcedure()->getRetryCountOrZero(frame, frame->peekAtFront<Ieee80211DataHeader>()) == 0);
         }
     }
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
@@ -478,14 +474,7 @@ class SchedulingHcf : public Hcf {
             ASSERT(edcaf->getEdcaRetryCount() == before + 1);
             ASSERT(edcaf->getCw() > cw);
             auto data = edcaf->getInProgressFrames()->getFrames(0);
-            bool absent = false;
-            try {
-                edcaf->getRecoveryProcedure()->getRetryCount(data, data->peekAtFront<Ieee80211DataHeader>());
-            }
-            catch (const cRuntimeError& error) {
-                absent = std::string(error.what()).find("retry counter entry doesn't exist") != std::string::npos;
-            }
-            ASSERT(absent);
+            ASSERT(edcaf->getRecoveryProcedure()->getRetryCountOrZero(data, data->peekAtFront<Ieee80211DataHeader>()) == 0);
         }
     }
     bool isReceptionInProgress() override { return responsePending || Hcf::isReceptionInProgress(); }
@@ -549,6 +538,7 @@ class SchedulingHcf : public Hcf {
                 ASSERT(dataCount == burst() + (scenario() == 4 || scenario() == 18 ? 8 : scenario() == 5 || scenario() == 6 || scenario() == 12 || scenario() == 14 ? 1 : 0));
             else {
                 ASSERT(recipient->checkedBitmap && recipient->retired());
+                ASSERT(recipient->agreementDeletions == 1);
                 ASSERT((recipient->delivered == std::vector<int>{1, 2}));
                 ASSERT(dataCount > 3);
                 ASSERT(expired > 0);

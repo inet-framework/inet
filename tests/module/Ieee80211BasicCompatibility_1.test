@@ -83,6 +83,7 @@ class BasicCompatibilityMac : public Ieee80211Mac {
     }
 
     void finish() override {
+        auto peerMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("BasicCompatibilityNetwork.host2.wlan[0].mac"));
         bool complete = false;
         bool fragment = false;
         for (const auto& [peer, ht] : peerStates)
@@ -95,7 +96,8 @@ class BasicCompatibilityMac : public Ieee80211Mac {
                     << " addba=" << exchange.acceptedAddba << " data=" << exchange.data
                     << " fragments=" << exchange.fragments << " bar=" << exchange.bar
                     << " positive=" << exchange.positiveResponses << " fragmentBits=" << exchange.fragmentResponses << "\n";
-            bool valid = exchange.acceptedAddba > 0 && exchange.data > 0 && exchange.bar > 0 && exchange.positiveResponses > 0;
+            bool valid = key.first == peerMac->getAddress() && exchange.acceptedAddba > 0 &&
+                exchange.data > 0 && exchange.bar > 0 && exchange.positiveResponses > 0;
             complete |= valid;
             fragment |= valid && exchange.fragments > 0 && exchange.fragmentResponses > 0;
         }

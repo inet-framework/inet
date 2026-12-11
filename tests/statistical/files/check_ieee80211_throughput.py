@@ -50,6 +50,7 @@ def main():
     parser.add_argument("expected_rate", type=float)
     parser.add_argument("max_deviation", type=float)
     parser.add_argument("--balance-deviation", type=float)
+    parser.add_argument("--measurement-end", type=float, help="expected end of sustained traffic, in seconds")
     args = parser.parse_args()
     if args.sink_count < 1:
         parser.error("at least one sink is required")
@@ -63,7 +64,13 @@ def main():
         return
 
     received_bytes = [scalars[sink, BYTES_RECEIVED] for sink in sinks]
-    duration = max(scalars[sink, LAST_RECEPTION] for sink in sinks)
+    last_receptions = {sink: scalars[sink, LAST_RECEPTION] for sink in sinks}
+    if args.measurement_end is not None:
+        for sink, last_reception in last_receptions.items():
+            if not args.measurement_end - 1 <= last_reception <= args.measurement_end:
+                print(f"{sink} last received at {last_reception:g}s, outside the final second of the workload")
+                return
+    duration = max(last_receptions.values())
     rate = 100 * sum(received_bytes) * 8 / (LINK_RATE_BPS * duration)
     low = args.expected_rate - args.max_deviation
     high = args.expected_rate + args.max_deviation

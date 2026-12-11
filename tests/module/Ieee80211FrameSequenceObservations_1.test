@@ -38,6 +38,7 @@ class ObservationSequence : public IFrameSequence {
 };
 class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICallback {
   public:
+    ObservationTest() : cSimpleModule(65536) {}
     FrameSequenceHandler handler;
     int kind = 0;
     int starts = 0;
@@ -64,7 +65,8 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
         ASSERT(starts == finishes + 1);
         auto context = handler.getContext();
         ASSERT(context != nullptr && handler.isSequenceRunning());
-        ASSERT(context->getDuration() == SIMTIME_ZERO);
+        auto expectedDuration = kind == 2 ? SimTime(32, SIMTIME_US) : SIMTIME_ZERO;
+        ASSERT(context->getDuration() == expectedDuration);
         ASSERT(context->getNumSteps() == (kind == 2 ? 2 : 0));
         if (kind == 2) {
             ASSERT(dynamic_cast<ReceiveStep *>(context->getLastStep()) != nullptr);
@@ -74,7 +76,7 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
             ASSERT(context->getLastStep() == nullptr);
         durationFilter.receiveSignal(nullptr, simTime(), const_cast<FrameSequenceContext *>(context), nullptr);
         countFilter.receiveSignal(nullptr, simTime(), const_cast<FrameSequenceContext *>(context), nullptr);
-        ASSERT(durationValue->value == 0);
+        ASSERT(SimTime(durationValue->value) == expectedDuration);
         ASSERT(countValue->value == (kind == 2 ? 2 : 0));
         finishes++;
     }
@@ -88,7 +90,7 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
     void originatorProcessReceivedFrame(Packet *, Packet *) override { ASSERT(kind == 2); }
     void scheduleStartRxTimer(simtime_t) override { ASSERT(kind == 2); timers++; }
   protected:
-    void initialize() override {
+    void activity() override {
         durationFilter.addDelegate(durationValue);
         countFilter.addDelegate(countValue);
         for (kind = 0; kind < 3; kind++) {
@@ -98,9 +100,11 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
             handler.startFrameSequence(new ObservationSequence(kind), context, this);
             if (kind == 2) {
                 ASSERT(handler.isSequenceRunning());
-                check_and_cast<TransmitStep *>(handler.getContext()->getLastStep())->setPpduEnd(simTime());
+                check_and_cast<TransmitStep *>(handler.getContext()->getLastStep())->setPpduEnd(simTime() + SimTime(16, SIMTIME_US));
+                wait(SimTime(16, SIMTIME_US));
                 handler.transmissionComplete();
                 ASSERT(timers == 1);
+                wait(SimTime(16, SIMTIME_US));
                 handler.processResponse(new Packet("ACK", makeShared<Ieee80211AckFrame>()));
                 ASSERT(submissions == 2);
             }

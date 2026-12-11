@@ -217,25 +217,38 @@ auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
     ASSERT(rts->getTransmitterAddress().isUnspecified());
     ASSERT(bar->getTransmitterAddress().isUnspecified());
     auto checkPair = [&](const IIeee80211Mode *forecast, const IIeee80211Mode *response,
-            const IIeee80211Mode *expectedForecast, const IIeee80211Mode *expectedResponse, units::values::b length) {
-        ASSERT(forecast == expectedForecast);
-        ASSERT(response == expectedResponse);
-        if (expectedForecast == expectedResponse)
-            ASSERT(forecast->getDuration(length) == response->getDuration(length));
+            const IIeee80211Mode *expectedMode, units::values::b length) {
+        ASSERT(forecast == expectedMode && response == expectedMode);
+        const int signalExtensionUs = catalogName[0] == 'a' ? 0 : 6;
+        int durationUs;
+        if (expectedMode == mcs0Long || expectedMode == mcs1Long) {
+            // These 20 MHz mixed HT CTS frames have a 36 us preamble/header.
+            ASSERT(length == B(14));
+            durationUs = expectedMode == mcs1Long ? 48 : 60;
+        }
+        else {
+            ASSERT(expectedMode == legacy6 || expectedMode == legacy12);
+            // Non-HT OFDM uses a 20 us preamble/header and 4 us symbols.
+            const int bitsPerSymbol = expectedMode == legacy6 ? 24 : 48;
+            const int dataBits = 16 + length.get() + 6;
+            durationUs = 20 + 4 * ((dataBits + bitsPerSymbol - 1) / bitsPerSymbol);
+        }
+        const auto duration = SimTime(durationUs + signalExtensionUs, SIMTIME_US);
+        ASSERT(forecast->getDuration(length) == duration && response->getDuration(length) == duration);
     };
     checkPair(senderDcf->computeResponseAckFrameMode(&outgoing, data, ResponseQueryRole::PREDICT),
-            recipientDcf->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, ackMode, B(14));
+            recipientDcf->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, B(14));
     checkPair(senderDcf->computeResponseCtsFrameMode(&outgoing, rts, ResponseQueryRole::PREDICT),
-            recipientDcf->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, ctsMode, B(14));
+            recipientDcf->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, B(14));
     checkPair(senderQos->computeResponseAckFrameMode(&outgoing, data, ResponseQueryRole::PREDICT),
-            recipientQos->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, ackMode, B(14));
+            recipientQos->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, B(14));
     checkPair(senderQos->computeResponseCtsFrameMode(&outgoing, rts, ResponseQueryRole::PREDICT),
-            recipientQos->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, ctsMode, B(14));
+            recipientQos->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, B(14));
     // IEEE 802.11-2024 10.6.6.1 and 10.6.6.5.2: an ordinary Basic BA
     // to this HT BAR uses a non-HT response at the primary reference rate.
     if (checkBlockAck)
         checkPair(senderQos->computeResponseBlockAckFrameMode(&outgoing, bar, ResponseQueryRole::PREDICT),
-                recipientQos->computeResponseBlockAckFrameMode(&received, receivedBar, ResponseQueryRole::RESPOND), ackMode, ackMode, B(152));
+                recipientQos->computeResponseBlockAckFrameMode(&received, receivedBar, ResponseQueryRole::RESPOND), ackMode, B(152));
     if (senderPeer)
         assertPeerUnchanged(senderBefore, *senderMib->findPeerHtState(recipientAddress));
     if (recipientPeer)

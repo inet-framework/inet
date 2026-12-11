@@ -41,6 +41,8 @@ class NegotiationTest : public cSimpleModule, public IProcedureCallback {
         request->setBlockAckTimeoutValue(SimTime(40, SIMTIME_MS));
         handler.processReceivedAddbaRequest(request, &policy, this);
         ASSERT(response != nullptr);
+        ASSERT(response->getReceiverAddress() == peer && response->getTid() == 5);
+        ASSERT(response->getStatusCode() == 0 && response->getBlockAckPolicy());
         ASSERT(response->getDialogToken() == 37);
         ASSERT(response->getBufferSize() == 64);
         ASSERT(response->getBlockAckTimeoutValue() == SimTime(20, SIMTIME_MS));
@@ -52,7 +54,9 @@ class NegotiationTest : public cSimpleModule, public IProcedureCallback {
         std::cout << "Block Ack negotiation assertions passed.\n";
     }
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
+        ASSERT(response == nullptr);
         response = dynamicPtrCast<const Ieee80211AddbaResponse>(header);
+        ASSERT(response != nullptr);
         delete packet;
     }
     void transmitControlResponseFrame(Packet *, const Ptr<const Ieee80211MacHeader>&,

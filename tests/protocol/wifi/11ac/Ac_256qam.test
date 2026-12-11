@@ -6,24 +6,34 @@
 #include "ProtocolTest.h"
 #include "WifiTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
 namespace protocoltest {
 
 using namespace inet::physicallayer;
 
-// VHT MCS8 (256-QAM 3/4) at 80 MHz 1SS = 390 Mbps.
-// getMcsIndex() on the VHT data mode returns the MCS index (8 or 9 for 256-QAM).
+// VHT MCS8 (256-QAM 3/4) at 20 MHz 1SS = 78 Mbps.
 Define_ProtocolTest(wifi_11ac_256qam)
 {
     return ProtocolTest("wifi_11ac_256qam")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211VhtMode *>(txMode(c.event));
-                      return m != nullptr && m->getDataMode()->getMcsIndex() >= 8;
-                  })
-                  .describe("a QoS data frame using 256-QAM (VHT MCS >= 8)").within(2.5));
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 transmits the selected QoS DATA").within(2.5))
+        .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
+                  .filterPacket("ieee80211mac.type == 40")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto indication = c.event.packet->findTag<Ieee80211ModeInd>();
+                      auto mode = indication ? dynamic_cast<const Ieee80211VhtMode *>(indication->getMode()) : nullptr;
+                      if (!mode || c.event.packet->hasBitError())
+                          return false;
+                      auto data = mode->getDataMode();
+                      return data->getMcsIndex() == 8 && data->getBandwidth() == MHz(20) &&
+                          data->getNumberOfSpatialStreams() == 1 &&
+                          data->getModulation()->getSubcarrierModulation()->getConstellationSize() == 256;
+                  }).describe("the AP receives that DATA at VHT MCS 8 with 256-QAM").within(0.01));
 }
 
 } // namespace protocoltest
@@ -33,15 +43,12 @@ Define_ProtocolTest(wifi_11ac_256qam)
 
 [General]
 *.tester.testName = "wifi_11ac_256qam"
-# Fix the data rate to VHT 80 MHz 1SS MCS8 (256-QAM 3/4 = 390 Mbps).
-# Without dataFrameBandwidth and dataFrameNumSpatialStreams, INET's mode lookup
-# at 390 Mbps picks the first table match -- which is 20 MHz 6SS MCS6 at 390 Mbps.
-# Pinning bandwidth=80MHz and NSS=1 ensures the lookup returns 80MHz 1SS MCS8.
-*.sta*.wlan[*].mac.*.rateSelection.dataFrameBitrate = 390Mbps
-*.sta*.wlan[*].mac.*.rateSelection.dataFrameBandwidth = 80MHz
+# Match the shared 20 MHz radio channel so the test observes actual reception.
+*.sta*.wlan[*].mac.*.rateSelection.dataFrameBitrate = 78Mbps
+*.sta*.wlan[*].mac.*.rateSelection.dataFrameBandwidth = 20MHz
 *.sta*.wlan[*].mac.*.rateSelection.dataFrameNumSpatialStreams = 1
-*.ap.wlan[*].mac.*.rateSelection.dataFrameBitrate = 390Mbps
-*.ap.wlan[*].mac.*.rateSelection.dataFrameBandwidth = 80MHz
+*.ap.wlan[*].mac.*.rateSelection.dataFrameBitrate = 78Mbps
+*.ap.wlan[*].mac.*.rateSelection.dataFrameBandwidth = 20MHz
 *.ap.wlan[*].mac.*.rateSelection.dataFrameNumSpatialStreams = 1
 include ../../ini/_ac.ini
 include ../../ini/_base.ini

@@ -55,17 +55,20 @@ class CompletionDriver : public cSimpleModule, public cListener, public ITx::ICa
         callbacks++;
         ASSERT(!tx->hasTransmission());
         ASSERT(!rx->hasAck());
+        ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
     }
     void receiveSignal(cComponent *, simsignal_t signal, cObject *, cObject *) override {
         Enter_Method_Silent();
         if (signal == transmissionStartedSignal) {
             ASSERT(!rx->hasAck());
+            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
             if (scenario == 3)
                 scheduleAfter(SimTime(1, SIMTIME_US), new cMessage("abort"));
         }
         else {
             ASSERT(callbacks == 1);
             ASSERT(!tx->hasTransmission());
+            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
             completions++;
         }
     }

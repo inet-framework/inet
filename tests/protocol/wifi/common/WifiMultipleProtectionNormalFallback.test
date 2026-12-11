@@ -19,6 +19,7 @@ using namespace physicallayer;
 struct NormalAckEvidence
 {
     int sequence = -1;
+    int64_t dataTree = -1;
     simtime_t grant;
     simtime_t deadline;
     simtime_t endpoint;
@@ -51,6 +52,7 @@ Define_ProtocolTest(wifi_multiple_protection_normal_fallback)
                         return false;
                 }
                 evidence->sequence = header->getSequenceNumber().get();
+                evidence->dataTree = c.event.treeId;
                 evidence->grant = grant;
                 evidence->deadline = deadline;
                 evidence->endpoint = endpoint;
@@ -60,7 +62,8 @@ Define_ProtocolTest(wifi_multiple_protection_normal_fallback)
         test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence](const MatchContext& c) {
-                return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == evidence->sequence;
+                return c.event.treeId == evidence->dataTree && !c.event.packet->hasBitError() &&
+                    c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == evidence->sequence;
             }).describe("the AP receives that DATA").within(0.01));
         test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("ieee80211mac.type == 29")

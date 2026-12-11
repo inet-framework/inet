@@ -23,6 +23,10 @@ using namespace ieee80211;
 Define_ProtocolTest(wifi_11n_ampdu)
 {
     return ProtocolTest("wifi_11n_ampdu")
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("AP successfully receives QoS DATA for the selected flow").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) {
                       return c.event.packet != nullptr &&
@@ -68,5 +72,6 @@ include ../../ini/_n.ini
 **.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_ampdu "simulation ended with step 1 pending"
 %contains: stdout
 PROTOCOLTEST wifi_11n_ampdu: PASS

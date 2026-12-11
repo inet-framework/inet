@@ -41,6 +41,7 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
   public:
     std::vector<FrameTransmissionStatus> statuses;
     std::vector<uint64_t> transactionIds;
+    std::vector<short> responseAids;
 
     void markAuthenticated(const MacAddress& address)
     {
@@ -93,6 +94,17 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
 
     uint64_t getPendingAssociationTransactionId(const MacAddress& address) const { return staList.at(address).pendingAssociationTransactionId; }
     short reserveAssociationId(const MacAddress& address) { return mib->reserveAssociationId(address); }
+    void checkNoAssociationIdReservation(const MacAddress& address)
+    {
+        bool missing = false;
+        try {
+            mib->commitAssociationId(address);
+        }
+        catch (const cRuntimeError& error) {
+            missing = std::string(error.what()).find("No IEEE 802.11 association ID is reserved") != std::string::npos;
+        }
+        ASSERT(missing);
+    }
     void cancelAssociationIdReservation(const MacAddress& address) { mib->cancelAssociationIdReservation(address); }
     short getCommittedAssociationId(const MacAddress& address) const
     {
@@ -107,6 +119,10 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
         statuses.push_back(status);
         auto transactionTag = responseFrame == nullptr ? nullptr : responseFrame->findTag<Ieee80211MgmtTransactionTag>();
         transactionIds.push_back(transactionTag == nullptr ? 0 : transactionTag->getTransactionId());
+        if (responseFrame != nullptr) {
+            auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
+            responseAids.push_back(responseFrame->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength())->getAid());
+        }
         Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
     }
 };
@@ -141,6 +157,7 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule
         ASSERT(!mgmt->hasPendingAssociation(station));
         ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::AUTHENTICATED);
         ASSERT(mgmt->getCommittedAssociationId(station) == 0);
+        mgmt->checkNoAssociationIdReservation(station);
         ASSERT(mgmt->reserveAssociationId(reusable) == 1);
         mgmt->cancelAssociationIdReservation(reusable);
 
@@ -160,6 +177,7 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule
         ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::ASSOCIATED);
         auto committedAid = mgmt->getCommittedAssociationId(station);
         ASSERT(committedAid == 1);
+        ASSERT((mgmt->responseAids == std::vector<short>{1, committedAid}));
 
         managementQueue->setPacketCapacityForTest(-1);
         compoundQueue->setPacketCapacityForTest(0);
