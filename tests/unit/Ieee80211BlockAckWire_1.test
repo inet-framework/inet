@@ -36,11 +36,15 @@ static Ptr<Chunk> decode(const std::vector<uint8_t>& bytes)
     return Chunk::deserialize(stream, typeid(Ieee80211MacHeader));
 }
 
-static void requireWriteFailure(const Ptr<const Chunk>& header)
+static void requireWriteFailure(const Ptr<const Chunk>& header, const char *diagnostic)
 {
     bool rejected = false;
     try { encode(header); }
-    catch (const cRuntimeError&) { rejected = true; }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find(diagnostic) == std::string::npos)
+            throw;
+        rejected = true;
+    }
     ASSERT(rejected);
 }
 
@@ -190,7 +194,7 @@ for (bool response : {false, true}) {
                 dynamicPtrCast<Ieee80211CompressedBlockAck>(header)->setFragmentNumber(1);
             else
                 dynamicPtrCast<Ieee80211CompressedBlockAckReq>(header)->setFragmentNumber(1);
-            requireWriteFailure(header);
+            requireWriteFailure(header, response ? "Compressed Block Ack Fragment Number must be zero" : "Compressed BAR Fragment Number must be zero");
         }
         else {
             for (int reserved : {1, 2, 3}) {
@@ -198,7 +202,7 @@ for (bool response : {false, true}) {
                     dynamicPtrCast<Ieee80211BasicBlockAck>(header)->setReserved(reserved);
                 else
                     dynamicPtrCast<Ieee80211BasicBlockAckReq>(header)->setReserved(reserved);
-                requireWriteFailure(header);
+                requireWriteFailure(header, response ? "Basic Block Ack reserved fields must encode Type 0" : "Basic BAR reserved fields must encode Type 0");
             }
         }
         for (size_t length : {size_t(17), expected.size() - 1}) {
@@ -223,7 +227,7 @@ for (bool response : {false, true}) {
 for (int bits : {0, 63, 65}) {
     auto ba = makeShared<Ieee80211CompressedBlockAck>();
     ba->setBlockAckBitmap(bits == 0 ? BitVector() : BitVector(0u, bits));
-    requireWriteFailure(ba);
+    requireWriteFailure(ba, "Compressed Block Ack bitmap must contain 64 bits");
 }
 EV << "Block Ack wire checks passed\n";
 

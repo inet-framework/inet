@@ -75,8 +75,9 @@ const IIeee80211Mode *modes[] = {
 };
 const Protocol *protocols[] = {&Protocol::ieee80211DsssPhy, &Protocol::ieee80211HrDsssPhy,
     &Protocol::ieee80211OfdmPhy, &Protocol::ieee80211ErpOfdmPhy};
+const std::vector<uint8_t> payload = {0x4a, 0xbc, 0x7d};
 for (int i = 0; i < 4; i++) {
-    Packet packet("radio", makeShared<ByteCountChunk>(B(3)));
+    Packet packet("radio", makeShared<BytesChunk>(payload));
     packet.addTag<Ieee80211ModeReq>()->setMode(modes[i]);
     radio.encapsulate(&packet);
     ASSERT(packet.getTag<PacketProtocolTag>()->getProtocol() == protocols[i]);
@@ -100,13 +101,17 @@ for (int i = 0; i < 4; i++) {
     radio.decapsulate(&packet);
     ASSERT(!packet.hasBitError());
     ASSERT(packet.getDataLength() == B(3));
+    ASSERT(packet.peekDataAsBytes()->getBytes() == payload);
     ASSERT(packet.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Mac);
 }
 
 const auto *ht = Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs7BW40MHz,
         Ieee80211HtMode::BAND_2_4GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED,
         Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT);
-Packet htPacket("ht-signal", makeShared<ByteCountChunk>(B(0x1234)));
+std::vector<uint8_t> htPayload(0x1234, 0x5c);
+htPayload.front() = 0xa2;
+htPayload.back() = 0xe7;
+Packet htPacket("ht-signal", makeShared<BytesChunk>(htPayload));
 htPacket.addTag<Ieee80211ModeReq>()->setMode(ht);
 radio.encapsulate(&htPacket);
 ASSERT(htPacket.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211HtPhy);
@@ -128,6 +133,7 @@ for (bool corruptCrc : {false, true}) {
     radio.decapsulate(&received);
     ASSERT(received.hasBitError() == corruptCrc);
     ASSERT(received.getDataLength() == B(0x1234));
+    ASSERT(received.peekDataAsBytes()->getBytes() == htPayload);
     ASSERT(received.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Mac);
 }
 
@@ -136,7 +142,8 @@ TestOfdmReceiver bitReceiver;
 TestOfdmRadio bitRadio;
 bitRadio.configure(&bitTransmitter, &bitReceiver);
 for (int length : {1, 3}) {
-    Packet transmitted("signal", makeShared<ByteCountChunk>(B(length)));
+    std::vector<uint8_t> payloadBytes(payload.begin(), payload.begin() + length);
+    Packet transmitted("signal", makeShared<BytesChunk>(payloadBytes));
     transmitted.addTag<Ieee80211ModeReq>()->setMode(ofdm);
     bitRadio.encapsulate(&transmitted);
     auto headerBytes = transmitted.peekDataAt<BytesChunk>(b(0), B(5))->getBytes();
@@ -157,15 +164,20 @@ for (int length : {1, 3}) {
             ASSERT(!macReceiver.isFcsOk(&received));
             ASSERT(!macReceiver.lowerFrameReceived(received.dup()));
         }
-        if (!received.hasBitError())
+        if (!received.hasBitError()) {
             ASSERT(received.getDataLength() == B(length));
+            ASSERT(received.peekDataAsBytes()->getBytes() == payloadBytes);
+        }
     }
 }
 // Noncompliant reception uses the configured mode, not the standard RATE table.
-bitReceiver.configureNonCompliant(ofdm);
-for (int length : {1, 3}) {
-    Packet transmitted("noncompliant-signal", makeShared<ByteCountChunk>(B(length)));
-    transmitted.addTag<Ieee80211ModeReq>()->setMode(ofdm);
+const auto *alternateOfdm = &Ieee80211OfdmCompliantModes::getCompliantMode(3, MHz(20));
+ASSERT(ofdm->getDataMode()->getPaddingLength(B(3)) != alternateOfdm->getDataMode()->getPaddingLength(B(3)));
+auto checkNoncompliant = [&](const Ieee80211OfdmMode *configuredMode, int length) {
+    bitReceiver.configureNonCompliant(configuredMode);
+    std::vector<uint8_t> payloadBytes(payload.begin(), payload.begin() + length);
+    Packet transmitted("noncompliant-signal", makeShared<BytesChunk>(payloadBytes));
+    transmitted.addTag<Ieee80211ModeReq>()->setMode(configuredMode);
     bitRadio.encapsulate(&transmitted);
     for (bool corruptParity : {false, true}) {
         // RATE 0, reserved 0, length 1/3, and independently calculated even parity.
@@ -179,10 +191,14 @@ for (int length : {1, 3}) {
         ASSERT(received.hasBitError() == corruptParity);
         if (!corruptParity) {
             ASSERT(received.getDataLength() == B(length));
+            ASSERT(received.peekDataAsBytes()->getBytes() == payloadBytes);
             ASSERT(received.getTag<PacketProtocolTag>()->getProtocol() == &Protocol::ieee80211Mac);
         }
     }
-}
+};
+checkNoncompliant(ofdm, 1);
+checkNoncompliant(ofdm, 3);
+checkNoncompliant(alternateOfdm, 3);
 EV << "Radio PHY identity and SIGNAL validation verified.\n";
 
 %contains: stdout

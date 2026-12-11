@@ -171,9 +171,12 @@ header = convert(helper, packet, b(0), b(0), DIRECTION_INBOUND, {0x00, 0x00, 0x0
 require(header->getFlags() == 0 && header->getPresent() == (1 << RADIOTAP_FLAGS), "imported: wrong flags");
 EV << "imported: no FCS\n";
 
-// another protocol
+// Reject the protocol and the link type independently.
 packet = createMacFrame();
-require(helper.tryConvertToLinkType(packet, b(0), b(0), LINKTYPE_ETHERNET, &Protocol::ethernetMac, DIRECTION_INBOUND) == nullptr, "other: must not convert");
+require(helper.tryConvertToLinkType(packet, b(0), b(0), LINKTYPE_IEEE802_11_RADIOTAP, &Protocol::ethernetMac, DIRECTION_INBOUND) == nullptr,
+        "other: Radiotap conversion must reject another protocol");
+require(helper.tryConvertToLinkType(packet, b(0), b(0), LINKTYPE_ETHERNET, &Protocol::ieee80211Mac, DIRECTION_INBOUND) == nullptr,
+        "other: 802.11 conversion must reject another link type");
 delete packet;
 EV << "other: not converted\n";
 

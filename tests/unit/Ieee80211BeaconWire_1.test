@@ -71,10 +71,27 @@ for (bool probe : {false, true}) {
         ASSERT(decoded->getChannelNumber() == channel);
         ASSERT(decoded->getBeaconInterval() == SimTime(99328, SIMTIME_US));
     }
-    for (const auto& suffix : std::vector<std::vector<uint8_t>>{{3,0}, {3,2,1,2}, {3,1,0}, {3,1}, {3,1,1,3,1,2}}) {
+    struct DsssCase {
+        std::vector<uint8_t> suffix;
+        int retainedChannel;
+        bool complete;
+        bool correct;
+    };
+    for (const auto& test : std::vector<DsssCase>{
+            {{3,1,1}, 1, true, true},
+            {{3,0}, -1, true, false},
+            {{3,2,1,2}, -1, true, false},
+            {{3,1,0}, 0, true, false},
+            {{3,1}, -1, false, false},
+            {{3,1,1,3,1,2}, 1, true, false}}) {
         auto bytes = prefix;
-        bytes.insert(bytes.end(), suffix.begin(), suffix.end());
-        ASSERT(decode(probe, bytes)->isIncorrect());
+        bytes.insert(bytes.end(), test.suffix.begin(), test.suffix.end());
+        auto decoded = decode(probe, bytes);
+        ASSERT(decoded->isCorrect() == test.correct);
+        ASSERT(decoded->isComplete() == test.complete);
+        ASSERT(decoded->getChannelNumber() == test.retainedChannel);
+        ASSERT(decoded->getBeaconInterval() == SimTime(99328, SIMTIME_US));
+        ASSERT(decoded->getSupportedRates().numRates == 1 && decoded->getSupportedRates().rate[0] == 1);
     }
 }
 ASSERT(RC_MESH_PATH_ERROR_NO_FORWARDING_INFORMATION == 62);

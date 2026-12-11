@@ -48,11 +48,17 @@ for (int length : {0, 1, 2, 3, 4, 4095}) {
         appendMember(packet, 20);
     }
     auto result = inspect(&packet, B(0), B(packet.getDataLength()));
-    ASSERT(result.first);
-    ASSERT(result.second.size() == (length ? 5 : 2));
-    ASSERT(std::get<0>(result.second.front()));
-    for (const auto& chunk : result.second)
-        ASSERT(std::get<1>(chunk) + std::get<2>(chunk) <= packet.getDataLength());
+    std::vector<std::tuple<bool, B, B, bool>> expected = {
+        {true, B(0), B(4), true},
+        {true, B(4), B(4), true}
+    };
+    if (length) {
+        B finalDelimiter(8 + ((length + 3) / 4) * 4);
+        expected.emplace_back(false, B(8), B(length), true);
+        expected.emplace_back(true, finalDelimiter, B(4), true);
+        expected.emplace_back(false, finalDelimiter + B(4), B(20), true);
+    }
+    ASSERT(result.first && result.second == expected);
     auto bytes = packet.peekAllAsBytes()->getBytes();
     Packet independent("wire", makeShared<BytesChunk>(bytes));
     ASSERT(inspect(&independent, B(0), B(bytes.size())) == result);
@@ -89,7 +95,8 @@ auto refused = inspect(&missingMember, B(0), B(4));
 ASSERT(!refused.first && refused.second.size() == 1 && !std::get<3>(refused.second.front()));
 for (int size : {0, 1, 2, 3}) {
     Packet shortInput("short", makeShared<BytesChunk>(std::vector<uint8_t>(size, 0)));
-    ASSERT(inspect(&shortInput, B(0), B(size)).second.empty());
+    auto result = inspect(&shortInput, B(0), B(size));
+    ASSERT(result.first == (size == 0) && result.second.empty());
 }
 auto tooLong = makeShared<Ieee80211MpduSubframeHeader>();
 tooLong->setLength(4096);
