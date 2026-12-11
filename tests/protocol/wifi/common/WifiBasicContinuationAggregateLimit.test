@@ -3,32 +3,57 @@ A protected Basic continuation aggregates only the queued MSDUs that fit the Blo
 Repeat with room for a pair and a data service that permits only one MSDU.
 Check that a packet-based ACK policy can accept or refuse an aggregate independently of the inherited size limit.
 Check that a policy-rejected three-MSDU candidate can be reduced to the permitted pair.
+Match the Basic ADDBA dialogue, measure the SIFS gap between the transmitted
+DATA PPDUs in the same grant, and check the queued MSDU identities and order
+at AP reception. The selection and grant are INET scheduling expectations.
 
 %extraargs: -r 0..5
 
 %file: BasicContinuationAggregateLimit.cc
-#include "BlockAckLifecycleTestSupport.h"
-#include "inet/linklayer/ieee8022/Ieee8022SnapHeader_m.h"
+#include "WifiBasicOpeningTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosMacDataService.h"
-#include "inet/networklayer/ipv4/Ipv4Header_m.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
-#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/queueing/contract/IPacketQueue.h"
 
 namespace inet::protocoltest {
-static std::vector<int> aggregateDatagrams(const Packet *packet)
+static const B payloadLength(1000);
+static const B msduLength(8 + 20 + 8 + 1000); // LLC/SNAP, IPv4, UDP, and application payload.
+
+static Ptr<const ApplicationPacket> applicationPayloadEndingAt(const Packet *packet, b end)
 {
-    std::vector<int> datagrams;
-    auto offset = packet->peekAtFront<Ieee80211DataHeader>()->getChunkLength();
-    while (offset < packet->getDataLength() - B(4)) {
-        auto subframe = packet->peekDataAt<Ieee80211MsduSubframeHeader>(offset);
-        auto payload = offset + subframe->getChunkLength();
-        auto ip = payload + packet->peekDataAt<Ieee8022LlcSnapHeader>(payload)->getChunkLength();
-        datagrams.push_back(packet->peekDataAt<Ipv4Header>(ip)->getIdentification());
-        auto length = subframe->getChunkLength() + B(subframe->getLength());
+    if (end < payloadLength || end > packet->getDataLength())
+        return nullptr;
+    return dynamicPtrCast<const ApplicationPacket>(packet->peekDataAt<Chunk>(end - payloadLength, payloadLength));
+}
+
+static std::vector<intval_t> msduPayloadIds(const Packet *packet)
+{
+    auto header = packet->peekAtFront<Ieee80211DataHeader>();
+    auto offset = header->getChunkLength();
+    auto end = packet->getDataLength() - B(4);
+    if (!header->getAMsduPresent()) {
+        auto payload = applicationPayloadEndingAt(packet, end);
+        return end - offset == msduLength && payload ? std::vector<intval_t>{payload->getChunkId()} : std::vector<intval_t>{};
+    }
+
+    std::vector<intval_t> ids;
+    while (offset < end) {
+        auto subframe = dynamicPtrCast<const Ieee80211MsduSubframeHeader>(packet->peekDataAt<Chunk>(offset));
+        if (!subframe || B(subframe->getLength()) != msduLength)
+            return {};
+        auto length = subframe->getChunkLength() + msduLength;
+        auto subframeEnd = offset + length;
+        auto payload = applicationPayloadEndingAt(packet, subframeEnd);
+        if (subframeEnd > end || !payload)
+            return {};
+        ids.push_back(payload->getChunkId());
+        if (subframeEnd == end)
+            return ids;
         offset += length + B((4 - length.get<B>() % 4) % 4);
     }
-    return datagrams;
+    return {};
 }
 
 class AggregateAckPolicy : public OriginatorQosAckPolicy
@@ -46,13 +71,13 @@ class ContinuationAckPolicy : public OriginatorQosAckPolicy
 {
   public:
     bool preparingContinuation = false;
-    mutable std::vector<int> rejectedDatagrams;
+    mutable std::vector<intval_t> rejectedDatagrams;
 
   protected:
     void recordRejection(const Packet *packet) const
     {
         if (preparingContinuation)
-            rejectedDatagrams = aggregateDatagrams(packet);
+            rejectedDatagrams = msduPayloadIds(packet);
     }
 };
 
@@ -124,55 +149,126 @@ class SingleMsduHcf : public BlockAckLifecycleHcf
 };
 Define_Module(SingleMsduHcf);
 
+static Edcaf *continuationEdcaf()
+{
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    return check_and_cast<Edcaf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3]"));
+}
+
+class ContinuationQueue : public cListener
+{
+  public:
+    simtime_t grant = -1;
+    simtime_t ctsEnd;
+    simtime_t sifs;
+    std::vector<intval_t> queuedIds;
+    std::vector<intval_t> selectedIds;
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *object, cObject *) override
+    {
+        if (simTime() < SimTime(1020, SIMTIME_MS))
+            return;
+        auto packet = check_and_cast<const Packet *>(object);
+        auto cts = dynamicPtrCast<const Ieee80211CtsFrame>(packet->peekAtFront<Ieee80211MacHeader>());
+        auto station = check_and_cast<Ieee80211Mac *>(source);
+        auto access = continuationEdcaf();
+        auto txopStart = access->getTxopProcedure()->getStart();
+        if (!cts || cts->getReceiverAddress() != station->getAddress() ||
+            txopStart < SIMTIME_ZERO || !isIntactBlockAckTestFrame(packet))
+            return;
+
+        // The continuation is still queued at CTS reception. The opening
+        // frame may already have moved to the in-progress queue before RTS.
+        grant = txopStart;
+        ctsEnd = packet->getTag<SignalTimeInd>()->getEndTime();
+        sifs = packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
+        queuedIds.clear();
+        auto opening = access->getInProgressFrames()->peekInProgressFrameToTransmitExcluding(nullptr, simTime());
+        if (opening && opening->peekAtFront<Ieee80211MacHeader>()->getType() == ST_DATA_WITH_QOS)
+            queuedIds = msduPayloadIds(opening);
+        auto queue = access->getPendingQueue();
+        for (int i = 0; i < queue->getNumPackets(); ++i) {
+            auto candidate = queue->getPacket(i);
+            auto header = candidate->peekAtFront<Ieee80211MacHeader>();
+            if (header->getType() != ST_DATA_WITH_QOS)
+                continue;
+            if (auto payload = applicationPayloadEndingAt(candidate, candidate->getDataLength() - B(4)))
+                queuedIds.push_back(payload->getChunkId());
+        }
+    }
+
+    bool selectAfterOpening(const Packet *opening, size_t count)
+    {
+        auto openingIds = msduPayloadIds(opening);
+        if (openingIds.empty() || queuedIds.size() < openingIds.size() + count ||
+            !std::equal(openingIds.begin(), openingIds.end(), queuedIds.begin()))
+            return false;
+        auto first = queuedIds.begin() + openingIds.size();
+        selectedIds.assign(first, first + count);
+        return true;
+    }
+};
+
 static ProtocolTest checkContinuation(const char *name, bool aggregate, bool rejectAggregate = false, bool checkPrefix = false)
 {
-    auto rejectedDatagrams = std::make_shared<std::vector<int>>();
-    auto basicData = [](simtime_t earliest = SIMTIME_ZERO) {
-        return on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([earliest](const MatchContext& context) {
-            auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
-            return context.event.time >= earliest && header && header->getAckPolicy() == BLOCK_ACK;
-        });
-    };
-    auto test = ProtocolTest(name)
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211AddbaResponse)").describe("the station obtains a Basic agreement").within(1.019))
-        .once(basicData(SimTime(1020, SIMTIME_MS))
-            .assertEvent([checkPrefix, rejectAggregate, rejectedDatagrams](const MatchContext& c) {
-                if (!checkPrefix && !rejectAggregate)
-                    return true;
-                auto root = getSimulation()->getSystemModule();
-                auto policy = check_and_cast<ContinuationAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
-                *rejectedDatagrams = policy->rejectedDatagrams;
-                if (rejectAggregate)
-                    return rejectedDatagrams->size() >= 2 &&
-                        !c.event.packet->peekAtFront<Ieee80211DataHeader>()->getAMsduPresent();
-                return rejectedDatagrams->size() == 3;
-            })
-            .capture("continuationTime", [](const PacketEvent& event) {
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
-            }).describe("the station sends Basic DATA in the second burst").within(0.03));
-    return test.once(basicData().assertEvent([aggregate, rejectAggregate, checkPrefix, rejectedDatagrams](const MatchContext& context) {
-            auto packet = context.event.packet;
+    auto queue = std::make_shared<ContinuationQueue>();
+    auto test = ProtocolTest(name);
+    test.act(action().run("sta1.wlan[0].mac", [queue](cModule *mac) {
+        mac->subscribe(packetReceivedFromLowerSignal, queue.get());
+    }));
+    expectImmediateAddba(test, 1.019, "basic");
+    return test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+        .filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
+        .filterEvent([](const MatchContext& c) { return c.event.time >= SimTime(1020, SIMTIME_MS); })
+        .assertEvent([queue, aggregate, rejectAggregate, checkPrefix](const MatchContext& c) {
+            auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            if (!matchesOpeningData(c, *header, BLOCK_ACK) || header->getFragmentNumber() != 0 ||
+                queue->grant != continuationEdcaf()->getTxopProcedure()->getStart() ||
+                !queue->selectAfterOpening(c.event.packet, aggregate ? 2 : 1))
+                return false;
+            if (!rejectAggregate && !checkPrefix)
+                return true;
+
+            auto root = cSimulation::getActiveSimulation()->getSystemModule();
+            auto policy = check_and_cast<ContinuationAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
+            const auto& rejected = policy->rejectedDatagrams;
+            return (checkPrefix ? rejected.size() == 3 : rejected.size() >= 2 && !header->getAMsduPresent()) &&
+                std::equal(queue->selectedIds.begin(), queue->selectedIds.end(), rejected.begin());
+        })
+        .capture("openingRequestTree", captureOpeningRequest)
+        .describe("the first Basic DATA of the protected grant uses the queued prefix").within(0.03))
+        .once(openingTransmissionStarted().assertEvent([queue](const MatchContext& c) {
+            return openingTransmission(c)->getStartTime() == queue->ctsEnd + queue->sifs;
+        }).capture("openingPpduEnd", [](const PacketEvent& e) {
+            auto radio = check_and_cast<const IRadio *>(e.module);
+            return cValue(radio->getTransmissionInProgress()->getEndTime().raw());
+        }).describe("the station transmits the selected first DATA after CTS at SIFS"))
+        .once(openingDataAtAp(BLOCK_ACK).within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("ieee80211mac.type == 40 || has(Ieee80211BasicBlockAckReq) || has(Ieee80211RtsFrame)")
+            .assertEvent([queue, aggregate](const MatchContext& c) {
+                auto packet = c.event.packet;
+                auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+                auto sequence = SequenceNumberCyclic(c.get("dataSequence").intValue()) + 1;
+                return header && matchesOpeningData(c, *header, BLOCK_ACK) &&
+                    header->getSequenceNumber() == sequence && header->getFragmentNumber() == 0 &&
+                    header->getAMsduPresent() == aggregate && packet->getByteLength() == (aggregate ? 2132 : 1066) &&
+                    continuationEdcaf()->getTxopProcedure()->getStart() == queue->grant;
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("continuationSequence", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+            }).describe("the configured service sends the next Basic DATA in the same grant").within(0.001))
+        .once(openingTransmissionStarted().assertEvent([queue](const MatchContext& c) {
+            return openingTransmission(c)->getStartTime().raw() == c.get("openingPpduEnd").intValue() + queue->sifs.raw();
+        }).describe("the continuation PPDU starts one SIFS after the actual opening PPDU end"))
+        .once(selectedOpeningRequestAtAp().assertEvent([queue, aggregate](const MatchContext& c) {
+            auto packet = c.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
-            auto delta = context.event.time - SimTime(context.get("continuationTime").doubleValue());
-            if (checkPrefix) {
-                if (!header->getAMsduPresent())
-                    return false;
-                auto sentDatagrams = aggregateDatagrams(packet);
-                if (sentDatagrams.size() != 2 || rejectedDatagrams->size() != 3 ||
-                    !std::equal(sentDatagrams.begin(), sentDatagrams.end(), rejectedDatagrams->begin()))
-                    return false;
-            }
-            if (rejectAggregate && !header->getAMsduPresent()) {
-                auto payload = header->getChunkLength();
-                auto ip = payload + packet->peekDataAt<Ieee8022LlcSnapHeader>(payload)->getChunkLength();
-                if (packet->peekDataAt<Ipv4Header>(ip)->getIdentification() != rejectedDatagrams->front())
-                    return false;
-            }
-            return header->getAMsduPresent() == aggregate && packet->getByteLength() == (aggregate ? 2132 : 1066) &&
-                delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
-        }).describe("DATA selected by the configured service continues after SIFS").within(0.001));
+            return matchesOpeningData(c, *header, BLOCK_ACK) &&
+                header->getSequenceNumber().get() == c.get("continuationSequence").intValue() &&
+                header->getFragmentNumber() == 0 && header->getAMsduPresent() == aggregate &&
+                msduPayloadIds(packet) == queue->selectedIds;
+        }).describe("the AP receives the expected continuation MSDUs in queue order").within(0.001));
 }
 
 Define_ProtocolTest(wifi_basic_continuation_aggregate_limit)
