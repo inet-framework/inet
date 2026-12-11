@@ -86,8 +86,11 @@ class LocalInputRx : public Rx {
     simtime_t firstEnd;
     simtime_t lastStart;
     int overlappingStarts = 0;
+    int receptionsWithoutTiming = 0;
+    int rejectedCorruptFirstFrames = 0;
     int rejectedStaleDuplicates = 0;
     simtime_t latestEnd = -1;
+    std::vector<int> acceptedSequences;
     std::vector<bool> relations;
     std::vector<bool> eligible;
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override {
@@ -101,7 +104,11 @@ class LocalInputRx : public Rx {
     }
     bool lowerFrameReceived(Packet *packet) override {
         bool corruptStale = packet->isName("stale") && packet->hasBitError();
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        bool corruptFirst = data && data->getSequenceNumber().get() == 100 && !corruptStale && packet->hasBitError();
         auto time = packet->findTag<SignalTimeInd>();
+        if (!time)
+            receptionsWithoutTiming++;
         auto start = time ? time->getStartTime() : SimTime(-1);
         auto end = time ? time->getEndTime() : SimTime(-1);
         bool ok = Rx::lowerFrameReceived(packet);
@@ -109,11 +116,15 @@ class LocalInputRx : public Rx {
             ASSERT(!ok);
             rejectedStaleDuplicates++;
         }
+        if (corruptFirst) {
+            ASSERT(!ok);
+            rejectedCorruptFirstFrames++;
+        }
         if (ok) {
             accepted++;
-            auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
             if (data)
                 lastAcceptedSequence = data->getSequenceNumber().get();
+            acceptedSequences.push_back(data ? data->getSequenceNumber().get() : -1);
             related = packet->getTag<Ieee80211InterframeInd>()->getRelated();
             relations.push_back(related);
             eligible.push_back(precedingFrame.has_value());
@@ -368,21 +379,27 @@ class LocalInputDriver : public cSimpleModule, public cListener, public ITx::ICa
                     ASSERT(!rx->eligible[1]);
             }
             else if (scenario == 10 || scenario == 11) {
-                ASSERT(rx->overlappingStarts >= 1);
-                ASSERT(rx->relations.size() >= 2);
-                ASSERT(!rx->relations[rx->relations.size() - 2]);
-                ASSERT(rx->relations.back());
+                ASSERT(rx->overlappingStarts == 1);
+                ASSERT(rx->acceptedSequences == (std::vector<int>{102, 103}));
+                ASSERT(rx->relations == (std::vector<bool>{false, true}));
             }
             else if (scenario == 15 || scenario == 17) {
                 ASSERT(rx->accepted == 1);
                 ASSERT(!rx->related);
+                if (scenario == 15)
+                    ASSERT(rx->rejectedCorruptFirstFrames == 1 && rx->lastAcceptedSequence == 101);
                 if (scenario == 17)
                     ASSERT(interruptedFirstReception && rx->lastAcceptedSequence == 101);
             }
             else {
                 ASSERT(rx->accepted == 2);
                 ASSERT(!rx->relations.front());
-                if (scenario != 14)
+                if (scenario == 14) {
+                    ASSERT(rx->receptionsWithoutTiming == 1 && rx->firstEnd == SimTime(-1));
+                    ASSERT(rx->acceptedSequences == (std::vector<int>{100, 101}));
+                    ASSERT(rx->eligible == (std::vector<bool>{false, true}));
+                }
+                else
                     ASSERT(rx->lastStart - rx->firstEnd == gap);
                 bool expected = scenario == 0 || scenario == 1 || scenario == 4 || scenario == 27 || scenario == 28 ||
                     (scenario >= 19 && scenario <= 26 && (scenario - 19) % 4 < 2) ||

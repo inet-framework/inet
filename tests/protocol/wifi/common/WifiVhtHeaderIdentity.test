@@ -10,10 +10,10 @@ Two seed-zero runs select long GI and short GI without byte conversion.
 #include "inet/common/ProtocolTag_m.h"
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
-#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 using namespace inet;
 using namespace inet::physicallayer;
@@ -50,7 +50,9 @@ class WifiVhtHeaderIdentityDriver : public cSimpleModule, public cListener
     void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override {
         Enter_Method_Silent();
         ASSERT(signal == transmissionStartedSignal && !checked && selected != nullptr);
-        const auto packet = check_and_cast<const ITransmission *>(object)->getPacket();
+        const auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
+        ASSERT(transmission->getMode() == selected);
+        const auto packet = transmission->getPacket();
         const auto header = packet->peekAtFront<Ieee80211PhyHeader>();
         ASSERT(dynamicPtrCast<const Ieee80211VhtPhyHeader>(header) != nullptr);
         ASSERT(dynamicPtrCast<const Ieee80211HtPhyHeader>(header) == nullptr);

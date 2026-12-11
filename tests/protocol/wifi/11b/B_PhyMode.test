@@ -1,5 +1,6 @@
 %description:
-802.11b HR/DSSS-CCK PHY (11 Mbps). [Required]
+Check default 11 Mb/s CCK selection for the uplink between compatible 802.11b
+stations by observing the mode of the same received DATA frame.
 
 %file: B_PhyMode.cc
 
@@ -13,9 +14,16 @@ Define_ProtocolTest(wifi_11b_cck_phy)
 {
     return ProtocolTest("wifi_11b_cck_phy")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isHrDsss(c.event); })
-                  .describe("a data frame transmitted in HR/DSSS-CCK mode").within(2.5));
+                  .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 sends the uplink UDP DATA").within(2.5))
+        .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto mode = c.event.packet->findTag<Ieee80211ModeInd>();
+                      return !c.event.packet->hasBitError() && mode &&
+                          mode->getMode() == &Ieee80211HrDsssCompliantModes::hrDsssMode11MbpsCckLongPreamble;
+                  }).describe("the AP receives that DATA at 11 Mb/s CCK").within(0.01));
 }
 
 } // namespace protocoltest
