@@ -130,6 +130,7 @@ Define_ProtocolTest(wifi_basic_post_bar_fragment_retry_too_long) { return postBa
 *.sta1.app[0].stopTime = 1.003s
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 4ms
+*.sta1.wlan[0].mac.hcf.basicPostBarResponseRoundTripTimeBound = 2us
 **.hcf.rtsPolicy.rtsThreshold = 100B
 **.hcf.rateSelection.responseBlockAckFrameBitrate = 6Mbps
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 1
