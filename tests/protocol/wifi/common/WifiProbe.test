@@ -1,6 +1,7 @@
 %description:
-Observe active scanning by sta1 and its addressed Probe Response in this
-infrastructure fixture. The time windows bound the fixture's observations.
+Follow the selected Probe Request from sta1 to the AP and the addressed
+Probe Response from the AP back to sta1 in this active scan.
+The time windows bound the fixture's observations.
 
 %file: WifiProbe.cc
 
@@ -16,11 +17,22 @@ Define_ProtocolTest(wifi_probe)
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 4")
                   .capture("station", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
+                  .capture("requestTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("a ProbeReq from STA").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("requestTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("the AP receives that Probe Request").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 5 && ieee80211mac.receiverAddress.getInt() == {station}")
+                  .capture("responseTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the AP sends a Probe Response to the requesting station").within(0.5))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 5 && ieee80211mac.receiverAddress.getInt() == {station}")
-                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
-                  .describe("a ProbeResp to STA").within(0.5));
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("responseTree").intValue() && !c.event.packet->hasBitError();
+                  })
+                  .describe("the station receives that Probe Response").within(0.01));
 }
 
 } // namespace protocoltest
