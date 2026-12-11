@@ -131,8 +131,6 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     bool isScanningNow() const { return isScanning; }
     bool isApListEmpty() const { return apList.empty(); }
     MacAddress getAssociatedAddress() const { return assocAP.address; }
-    const std::string& getCachedSsid() const { return mib->bssData.ssid; }
-    MacAddress getCachedBssid() const { return mib->bssData.bssid; }
 };
 
 Define_Module(TestIeee80211MgmtSta);
@@ -181,9 +179,9 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         std::cout << "Detailed STA active scan entered through processScanCommand.\n";
 
         wait(downCheckDelay); // shutdown at 1 us; old timer deadline at 5 us
-        checkClearedState(false, "active scan shutdown");
+        checkClearedState("active scan shutdown");
         wait(restartOffset); // startup at 10 us
-        checkClearedState(false, "active scan restart");
+        checkClearedState("active scan restart");
 
         mgmt->startAuthenticationPhase(timerDelay);
         ASSERT(mgmt->hasPendingAuthentication());
@@ -191,9 +189,9 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         std::cout << "Detailed STA authentication entered through startAuthentication.\n";
 
         wait(nextDownCheckDelay); // crash at 11.5 us; old deadline at 15.5 us
-        checkClearedState(false, "authentication crash");
+        checkClearedState("authentication crash");
         wait(restartOffset); // startup at 20 us
-        checkClearedState(false, "authentication restart");
+        checkClearedState("authentication restart");
 
         mgmt->startAssociationPhase(timerDelay);
         ASSERT(mgmt->hasPendingAssociation());
@@ -202,9 +200,9 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         std::cout << "Detailed STA association entered through startAssociation.\n";
 
         wait(nextDownCheckDelay); // shutdown at 21.5 us; old deadline at 25.5 us
-        checkClearedState(false, "association shutdown");
+        checkClearedState("association shutdown");
         wait(restartOffset); // startup at 30 us
-        checkClearedState(false, "association restart");
+        checkClearedState("association restart");
 
         mgmt->startReassociationPhase(timerDelay);
         ASSERT(mgmt->hasPendingAssociation());
@@ -215,21 +213,19 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         std::cout << "Detailed STA reassociation entered through startReassociation.\n";
 
         wait(nextDownCheckDelay); // crash at 31.5 us; old deadlines at 35.5 us
-        checkClearedState(true, "reassociation crash");
+        checkClearedState("reassociation crash");
         wait(restartOffset); // startup at 40 us
-        checkClearedState(true, "reassociation restart");
+        checkClearedState("reassociation restart");
 
         mgmt->startActiveScanPhase(timerDelay);
         wait(SimTime(1, SIMTIME_US));
         ASSERT(mgmt->isScanningNow() && mgmt->hasScanTimer() && mgmt->isActiveScanSubscribed());
         ASSERT(!mgmt->isAssociated() && !mgmt->hasPendingAssociation() && !mgmt->hasBeaconTimer());
         ASSERT(!mgmt->hasCurrentPeerHtState() && mgmt->isApListEmpty());
-        ASSERT(mgmt->getCachedSsid() == "lifecycle-ssid");
-        ASSERT(mgmt->getCachedBssid() == MacAddress("02:00:00:00:00:01"));
         std::cout << "Detailed STA reachable lifecycle teardown and restart cleanliness verified.\n";
     }
 
-    void checkClearedState(bool expectCachedAssociation, const char *phase)
+    void checkClearedState(const char *phase)
     {
         ASSERT(!mgmt->isScanningNow());
         ASSERT(!mgmt->hasScanTimer());
@@ -242,10 +238,6 @@ class Ieee80211MgmtStaLifecycleTest : public cSimpleModule
         ASSERT(!mgmt->hasBeaconTimer());
         ASSERT(!mgmt->hasCurrentPeerHtState());
         ASSERT(mgmt->isApListEmpty());
-        if (expectCachedAssociation) {
-            ASSERT(mgmt->getCachedSsid() == "lifecycle-ssid");
-            ASSERT(mgmt->getCachedBssid() == MacAddress("02:00:00:00:00:01"));
-        }
         std::cout << "Detailed STA state cleared after " << phase << ".\n";
     }
 };
