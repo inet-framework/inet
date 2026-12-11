@@ -364,7 +364,9 @@ void Ieee80211MgmtAp::handleAssociationRequestFrame(Packet *packet, const Ptr<co
         clearPendingAssociation(sta);
     if (!sta || mib->bssAccessPointData.stations[sta->address] == Ieee80211Mib::NOT_AUTHENTICATED) {
         const auto& body = makeShared<Ieee80211AssociationResponseFrame>();
-        body->setStatusCode(SC_NOT_AUTHENTICATED);
+        // IEEE 802.11-2024, 11.3.5.3(b) and Table 9-80: NOT_AUTHENTICATED
+        // is the SME result. The response has no corresponding Status Code.
+        body->setStatusCode(SC_UNSPECIFIED);
         body->setAid(0);
         setSupportedRateElements(body);
         body->setChunkLength(B(6) + getSupportedRateElementsLength(body));
@@ -457,7 +459,8 @@ void Ieee80211MgmtAp::handleReassociationRequestFrame(Packet *packet, const Ptr<
         clearPendingAssociation(sta);
     if (!sta || mib->bssAccessPointData.stations[sta->address] == Ieee80211Mib::NOT_AUTHENTICATED) {
         const auto& body = makeShared<Ieee80211ReassociationResponseFrame>();
-        body->setStatusCode(SC_NOT_AUTHENTICATED);
+        // IEEE 802.11-2024, 11.3.5.5(b) and Table 9-80: use the general refusal.
+        body->setStatusCode(SC_UNSPECIFIED);
         body->setAid(0);
         setSupportedRateElements(body);
         body->setChunkLength(B(6) + getSupportedRateElementsLength(body));
