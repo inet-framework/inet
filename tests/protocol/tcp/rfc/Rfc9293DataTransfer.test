@@ -17,8 +17,13 @@ fourth, SYN-anchored observation.
 The data block is 5000 octets, so the stream occupies sequence numbers ISS_A + 1 to
 ISS_A + 5000, and the acknowledgment of the whole stream is ISS_A + 5001. The effective send
 MSS is read from the run, as RFC 9293 section 3.7.1 defines it: the MSS option of host B's
-SYN+ACK less the options that host A's data segment carries. With the default options
-that is 1460 - 12 = 1448 octets.
+SYN+ACK less the options that host A's data segment carries ("Eff.snd.MSS = min(SendMSS+20,
+MMS_S) - TCPhdrsize - IPoptionsize", rfc9293.txt:1745-1751). Host B announces an MSS of 1000
+octets, less than the 1460 octets that host A's own MSS and the MTU of 1500 octets give, so only
+the option that host A receives gives the expected length: with the timestamp option on each
+segment, 1000 - 12 = 988 octets. A host A that ignores the option of host B ("TCP endpoints
+MUST implement both sending and receiving the MSS Option (MUST-14)", rfc9293.txt:1734-1735) and
+cuts its segments by its own MSS sends 1448 octets.
 
 Deviation on observations 3 and 4: the data length (RFC9293-SEG-1's octet count) is
 computed as ipv4.totalLengthField - ipv4.headerLength - tcp.headerLength, by the helper
@@ -59,11 +64,13 @@ Define_ProtocolTestProgram()
                   .capture("issA", "tcp.sequenceNo")
                   .describe("host A's SYN, carrying ISS_A").within(0.5))
         // Observation 2: host A receives host B's SYN+ACK. Record the value of its MSS
-        // option as SendMSS, the send MSS of host A (RFC 9293 section 3.7.1).
+        // option as SendMSS, the send MSS of host A (RFC 9293 section 3.7.1). It is the 1000
+        // octets of host B, below the 1460 of host A, so that the option decides the length.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .assertEvent([](const MatchContext& c) { return tcpMssOptionOf(c.event.packet) == 1000; })
                   .capture("sendMss", [](const PacketEvent& e) { return cValue((intval_t)tcpMssOptionOf(e.packet)); })
-                  .describe("host B's SYN+ACK, whose MSS option is host A's send MSS").within(0.5))
+                  .describe("host B's SYN+ACK, whose MSS option of 1000 octets is host A's send MSS").within(0.5))
         // Observation 3: after the send time, host A sends a segment with sequence number
         // ISS_A + 1 that carries exactly one effective send MSS of data and has ACK set
         // (RFC9293-SEG-1: a full segment is the effective send MSS and not more;
@@ -145,6 +152,10 @@ seed-set = 0
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpEchoApp"
 *.host2.app[0].localPort = 1000
+
+# Host B announces a smaller MSS than host A's own 1460 octets, so that host A's segment length
+# follows the option it receives (MUST-14, MUST-16).
+*.host2.tcp.mss = 1000
 
 %contains: stdout
 PROTOCOLTEST rfc9293_data_transfer: PASS

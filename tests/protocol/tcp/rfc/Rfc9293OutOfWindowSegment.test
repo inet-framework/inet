@@ -15,11 +15,28 @@ checksum again, so that the sequence number is the only thing host B can object 
 offset is far larger than any window either host advertises, so the segment falls outside
 the window whichever edge it is measured against.
 
+Host A sends 1000 octets, one segment, and closes at 2 s, so the moved segment is the only
+segment in flight: no other data segment of host A follows it and draws a duplicate
+acknowledgment that names ISS_A + 1 too (rfc9293.txt:2334-2337). Host A sends nothing more
+until a timer expires: the retransmission timer of 1 s (rfc6298.txt:122-124), or a tail loss
+probe, which needs an RTT sample (rfc8985.txt:995-1003) and waits about two round trips.
+Host B answers a segment out of order at once ("A TCP receiver SHOULD send an immediate
+duplicate ACK when an out-of-order segment arrives", rfc5681.txt:420-421), so the reply
+comes before any other segment of host A: the test counts the segments of host A that reach
+host B after the moved one and requires none before the reply. Both hosts offer SACK
+(sackSupport, Tcp.ned:491), and the test observes SACK-Permitted on the SYN of host A and on
+the SYN-ACK of host B (rfc2018.txt:105-110, 233-239), so SACK is in use. The reply carries no
+SACK option: host B holds no data out of order, and a SACK block reports only data that the
+receiver holds in its queue (rfc2018.txt:241-244); a host B that queued the moved segment
+would report it. A host B that took the moved segment as data would acknowledge more than
+ISS_A + 1.
+
 Expected result: PASS.
 
 %includes:
 #include "ProtocolTest.h"
 #include "TcpMutations.h"
+#include "inet/transportlayer/tcp_common/TcpHeader_m.h"
 
 %global:
 
@@ -35,26 +52,49 @@ Define_ProtocolTestProgram()
                          rewriteTcpHeader(frame, [](TcpHeader& h) { h.setSequenceNo(h.getSequenceNo() + 100000); });
                      })
                      .describe("the first data segment (add 100000 to its sequence number)"))
-        // Observation 1: host A sends its SYN. Record ISS_A.
+        // Observation 1: host A sends its SYN. Record ISS_A. The SYN carries SACK-Permitted, so
+        // host B may send SACK options on this connection (rfc2018.txt:105-110, 233-239).
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& c) { return tcpOptionCount(c.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
                   .capture("issA", "tcp.sequenceNo")
-                  .describe("host A's SYN, carrying ISS_A").within(0.5))
+                  .describe("host A's SYN, carrying ISS_A and SACK-Permitted").within(0.5))
+        // The SYN-ACK of host B carries SACK-Permitted too, so SACK is in use in both directions
+        // (Tcp.ned:491), and a host B that queued the moved segment would report it in a SACK
+        // block of its reply ("SACK options SHOULD be included in all ACKs which do not ACK the
+        // highest sequence number in the data receiver's queue", rfc2018.txt:241-242).
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.ackNo == {issA} + 1")
+                  .first()
+                  .assertEvent([](const MatchContext& c) { return tcpOptionCount(c.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("host B's SYN-ACK, carrying SACK-Permitted").within(0.5))
         // Observation 2: the crafted segment reaches host B, carrying the moved sequence
         // number. This confirms the stimulus.
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.sequenceNo == {issA} + 100001")
                   .describe("the out-of-window segment at host B's TCP")
                   .within(1.0))
+        // Every segment of host A that reaches host B after the moved one, for observation 3.
+        .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetReceivedFromLower")
+                                        .captureCount("laterSegments")
+                                        .describe("a segment of host A at host B's TCP after the moved one")
+                                        .within(0.5)))
         // Observation 3: host B answers with an empty acknowledgment that repeats where the
-        // stream stands, ISS_A + 1, and carries no data (RFC9293-SEGA-2).
+        // stream stands, ISS_A + 1, and carries no data (RFC9293-SEGA-2, rfc9293.txt:3523-3527),
+        // before any other segment of host A reaches it, so that it is the reply to the moved
+        // segment. It carries no SACK block: host B holds no data out of order (RFC9293-SEGA-1).
         // The observation point is host B's interface and not its TCP module: the emptiness
         // of the segment is read from the IPv4 total length, and TCP hands a segment down
         // before the network layer adds that header.
         .once(on("host2.eth[0].mac").signal("packetSentToLower")
                   .filterPacket("tcp.ackBit == true && tcp.ackNo == {issA} + 1 && tcp.rstBit == false")
                   .filterEvent([](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) == 0; })
-                  .describe("host B's empty acknowledgment, still expecting ISS_A + 1")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.get("laterSegments").intValue() == 0
+                          && tcpOptionCount(c.event.packet, inet::tcp::TCPOPTION_SACK) == 0;
+                  })
+                  .describe("host B's empty acknowledgment, still expecting ISS_A + 1, before any other segment of host A, without a SACK block")
                   .within(0.5))
         // Observation 4: host B never answers with a reset (RFC9293-RST-2).
         // The guard runs beside the next step: the modern loss recovery (SACK, RACK) can
@@ -67,8 +107,8 @@ Define_ProtocolTestProgram()
         // an acknowledgment of the whole stream after it retransmits the segment that host B
         // could not use.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.ackBit == true && tcp.ackNo >= {issA} + 5001")
-                  .describe("the cumulative acknowledgment of the whole 5000-octet stream")
+                  .filterPacket("tcp.ackBit == true && tcp.ackNo >= {issA} + 1001")
+                  .describe("the cumulative acknowledgment of the whole 1000-octet stream")
                   .within(8.0));
 }
 
@@ -111,17 +151,19 @@ seed-set = 0
 # is never optional, MUST-2). The relay computes them again after every change it makes.
 **.checksumMode = "computed"
 
-# The scenario constants of checks.md#common-mockups. Host B only receives: echoFactor = 0
-# keeps the reverse direction free of data, so that the segments from host B are pure
-# acknowledgments and an observation about them cannot be confused with an echo.
+# The scenario constants of checks.md#common-mockups, but with one segment of data and a late
+# close, so that the moved segment is the only segment of host A in flight. Host B only
+# receives: echoFactor = 0 keeps the reverse direction free of data, so that the segments
+# from host B are pure acknowledgments and an observation about them cannot be confused with
+# an echo.
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
 *.host1.app[0].connectAddress = "host2"
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
 *.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 5000B
-*.host1.app[0].tClose = 0.4s
+*.host1.app[0].sendBytes = 1000B
+*.host1.app[0].tClose = 2s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpEchoApp"
 *.host2.app[0].localPort = 1000

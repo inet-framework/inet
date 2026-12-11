@@ -11,18 +11,18 @@ The common mockups, the scenario constants and the index are in [`checks.md`](..
 
 ### Value arithmetic
 
-Write `ISS_A` for host A's initial sequence number. The data block is 5000 octets, so the stream occupies sequence numbers `ISS_A + 1` to `ISS_A + 5000`, and the acknowledgment of the whole stream is `ISS_A + 5001`. Write `SendMSS` for the value of the MSS option in host B's SYN+ACK. RFC 9293 §3.7.1 gives the effective send MSS of a segment as `SendMSS` less the TCP options that the segment carries (on a path whose MMS is not smaller). Write `L` for the data length of host A's first data segment.
+Write `ISS_A` for host A's initial sequence number. The data block is 5000 octets, so the stream occupies sequence numbers `ISS_A + 1` to `ISS_A + 5000`, and the acknowledgment of the whole stream is `ISS_A + 5001`. Write `SendMSS` for the value of the MSS option in host B's SYN+ACK. RFC 9293 §3.7.1 gives the effective send MSS of a segment as `SendMSS` less the TCP options that the segment carries (on a path whose MMS is not smaller). Host B announces an MSS of 1000 octets, less than host A's own MSS, so that only the option that host A receives gives the length: a host A that ignores the option (MUST-14) and cuts by its own MSS sends longer segments. Write `L` for the data length of host A's first data segment.
 
 ### Procedure
 
-1. Build the common mockup and open the connection as above.
+1. Build the common mockup and open the connection as above. Host B announces an MSS of 1000 octets.
 2. Let host A send the 5000-octet data block at the send time.
 3. Observe host A's data segments and the acknowledgments that return to host A.
 
 ### Expected observations
 
 1. Host A sends its SYN. Record its sequence number as `ISS_A`. *(Confirms the connection stimulus.)*
-2. Host A receives host B's SYN+ACK. Record the value of its MSS option as `SendMSS`.
+2. Host A receives host B's SYN+ACK, with an MSS option of 1000 octets. Record its value as `SendMSS`.
 3. After the send time, host A sends a segment with sequence number `ISS_A + 1` that has ACK set and carries exactly one effective send MSS of data (RFC9293-SEG-1: a full segment is the effective send MSS and not more; RFC9293-ACK-2). Record its data length as `L`.
 4. Host A sends a segment with sequence number `ISS_A + 1 + L` that carries data: the stream continues where the first segment ended, with no gap.
 5. Host A receives a segment with ACK set whose acknowledgment field equals `ISS_A + 5001` (RFC9293-ACK-1, RFC9293-DATA-1: the receiver accepted the whole stream in order).

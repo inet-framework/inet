@@ -121,6 +121,60 @@ inline uint16_t expectedTcpChecksum(const Packet *frame)
     return internetChecksum(stream.getData());
 }
 
+#ifdef INET_WITH_IPv6
+// The checksum that RFC 9293 defines for the segment in this IPv6 frame: the one's complement of
+// the one's complement sum (RFC 1071) over the pseudo header of RFC 8200 section 8.1, then the
+// TCP header with a zero checksum field, then the data. The pseudo header is the source and the
+// destination address (16 bytes each), the Upper-Layer Packet Length (32 bits), 24 zero bits and
+// the Next Header value of TCP, 6 (rfc8200.txt:1473-1490); the length is the Payload Length of
+// the IPv6 header less the extension headers (rfc8200.txt:1510-1519). The pseudo header and the
+// sum are built here byte by byte, not by the serializer and the checksum code of the model,
+// so that a wrong pseudo header of the model gives a different value.
+inline uint16_t expectedTcpChecksumIpv6(const Packet *frame)
+{
+    std::unique_ptr<Packet> copy(frame->dup());
+    while (dynamicPtrCast<const Ipv6Header>(copy->peekAtFront<Chunk>()) == nullptr)
+        copy->removeAtFront<Chunk>(copy->peekAtFront<Chunk>()->getChunkLength());
+    auto ipv6 = copy->removeAtFront<Ipv6Header>();
+    B segmentLength = ipv6->getPayloadLength();
+    while (dynamicPtrCast<const TcpHeader>(copy->peekAtFront<Chunk>()) == nullptr) {
+        B extensionLength = copy->peekAtFront<Chunk>()->getChunkLength();
+        segmentLength -= extensionLength;
+        copy->removeAtFront<Chunk>(extensionLength);
+    }
+    auto tcp = copy->removeAtFront<TcpHeader>();
+    const auto& data = copy->peekDataAt(B(0), segmentLength - tcp->getChunkLength(), Chunk::PF_ALLOW_EMPTY | Chunk::PF_ALLOW_INCORRECT);
+
+    std::vector<uint8_t> bytes;
+    for (const Ipv6Address& address : {ipv6->getSrcAddress(), ipv6->getDestAddress()})
+        for (int i = 0; i < 4; i++)
+            for (int shift = 24; shift >= 0; shift -= 8)
+                bytes.push_back((address.words()[i] >> shift) & 0xFF);
+    uint32_t length = (uint32_t)segmentLength.get();
+    for (int shift = 24; shift >= 0; shift -= 8)
+        bytes.push_back((length >> shift) & 0xFF);
+    bytes.insert(bytes.end(), {0, 0, 0, 6});
+
+    // The header of the copy carries a zero checksum, and it is marked as computed so that it
+    // can be serialized at all. Neither change touches the frame on the wire.
+    tcp->setChecksum(0);
+    tcp->setChecksumMode(CHECKSUM_COMPUTED);
+    MemoryOutputStream stream;
+    Chunk::serialize(stream, tcp);
+    if (data->getChunkLength() > b(0))
+        Chunk::serialize(stream, data);
+    const auto& segment = stream.getData();
+    bytes.insert(bytes.end(), segment.begin(), segment.end());
+
+    uint32_t sum = 0;
+    for (size_t i = 0; i < bytes.size(); i += 2)
+        sum += (bytes[i] << 8) | (i + 1 < bytes.size() ? bytes[i + 1] : 0);
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    return (uint16_t)~sum;
+}
+#endif
+
 // The checksum field of the TCP header of a frame, as it stands.
 inline uint16_t tcpChecksumField(const Packet *frame)
 {

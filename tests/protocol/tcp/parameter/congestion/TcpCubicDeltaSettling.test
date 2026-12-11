@@ -1,6 +1,7 @@
 %description:
 
-TcpCubic.delta:settling -- the RTT samples count after the settling time of an epoch.
+TcpCubic.delta:settling -- the RTT samples of the first 10 ms of an epoch are ignored, and the
+later ones count.
 
 The claim (TcpCubic.ned): "settling time from the start of each epoch of congestion avoidance
 (its first ACK), during which RTT samples are ignored".
@@ -9,9 +10,32 @@ The classes: settling (10ms, the default) and long (a time longer than the run),
 (below 0). The code: the RTT samples of the first delta of an epoch are ignored
 (TcpCubic::processRttSample()); the smallest sample is cubic_delay_min. This test separates "settling" from the other value.
 
-Host under test: host1, with TcpCubic and an initial threshold of 8000 bytes, so its epoch of
-congestion avoidance starts at once; the round trip is 40 ms until 0.5 s, when an action
-shortens it to 4 ms. Observation: level 3, at 1 s, the smallest RTT sample is below 10 ms: the samples after the change count.
+Host under test: host1, with TcpCubic and an initial threshold of 13068 bytes, which sends to
+host2 over links of 10 Mbps with a delay of 10 ms each, a round trip of about 43 ms. The window
+reaches the threshold exactly, from 10172 to 13068 bytes, at the last ACK of a round of slow
+start, so the next ACK, the first of congestion avoidance, starts the epoch: in a TcpCubic that
+overshoots, and in one that caps slow start at ssthresh and passes the rest of an ACK to
+congestion avoidance, as Linux (tcp_cong.c:456-464; tcp_cubic.c:329-334), because the cap leaves
+nothing of that ACK. RFC 9438 asks for slow start while cwnd "is no more than ssthresh"
+(rfc9438.txt:840-841), and in a slow start that ends "when cwnd exceeds ssthresh"
+(rfc5681.txt:293-295) the window grows once more at that next ACK, and the ACK after it starts the
+epoch. The test accepts each of the two starts. 30 ms after that last ACK of slow start, between two
+rounds, an action gives each link a delay of 0.5 ms: then no data of host1 is on its way (a
+precondition), so no segment overtakes another, and the data that host1 sends from the first
+ACK of the epoch on comes back acknowledged after about 5 ms. The RTT samples of these ACKs are
+below 10 ms, from about 5 ms after the start of the epoch on.
+
+The test computes the samples from the wire: the time from the first transmission of an
+acknowledged segment to the ACK. An ACK can acknowledge several segments; the oldest one gives
+the largest sample, the newest one the smallest (Linux takes the newest, tcp_input.c:3715), and
+the test accepts each. Observation: level 3, the smallest RTT sample (cubic_delay_min), read
+just before the first ACK that comes 10 ms or more after the start of the epoch, is not below the
+smallest sample up to the start, although ACKs with smaller samples came in the first 10 ms; read
+just before the first ACK that comes 15 ms or more after the start, it is at most the smallest
+sample of the ACKs from 10 ms after the later start (the ACK after the first ACK of congestion
+avoidance) to 15 ms after the first start. A model without the settling time (delta 0) fails the
+first check, and one with a settling time of 15 ms or more (100 ms, or a time that never ends)
+fails the second.
 
 %# parameter: TcpCubic.delta
 %# class: settling
@@ -20,33 +44,291 @@ shortens it to 4 ms. Observation: level 3, at 1 s, the smallest RTT sample is be
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <vector>
 #include "ProtocolTest.h"
+#include "PacketField.h"
+#include "inet/transportlayer/tcp/TcpConnection.h"
+#include "inet/transportlayer/tcp/flavours/TcpCubicState_m.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The wire, as host1 and host2 see it, kept by observers that run beside the ordered steps. The
+// engine offers every event to the running guards first, so a step reads values that already
+// include its own event. An RTT sample of an ACK of new data is the time from the first
+// transmission of an acknowledged segment to the ACK: the oldest acknowledged segment gives the
+// largest sample, the newest one the smallest.
+struct Sample { double time; double oldest; double newest; };
+static std::map<uint32_t, std::pair<double, bool>> sends; // start -> (first send time, sent again)
+static std::map<uint32_t, uint32_t> ends;                 // start -> end
+static uint32_t sentMax = 0;          // one past the highest byte that host1 has sent
+static uint32_t receivedMax = 0;      // one past the highest byte that host2 has received
+static bool haveAck = false;
+static uint32_t highestAck = 0;
+static double lastNewAckTime = -1;    // the time of the last ACK of new data at host1
+static std::vector<Sample> samples;
+static double cwndBefore = 0;         // the last cwnd that host1 signalled, before the current ACK
+static double slowStartEnd = -1;
+static double changeTime = -1;
+static bool forwardEmptyAtChange = false;
+static int newAcksBeforeChange = 0;
+static double epochStart = -1;
+
+static const double threshold = 13068;   // the initial threshold of the ini file
+static const double settlingTime = 0.010; // the parameter under test
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool isAck(const Packet *packet)
+{
+    try {
+        return evalPacketField(packet, "tcp.ackBit").boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+// At a TCP module a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// The smallest RTT sample of the TcpCubic connection of host1, -1 before the first sample.
+static double delayMin()
+{
+    cModule *tcpModule = getSimulation()->getSystemModule()->getModuleByPath("host1.tcp");
+    double value = -2;
+    for (cModule::SubmoduleIterator it(tcpModule); !it.end(); ++it)
+        if (auto connection = dynamic_cast<tcp::TcpConnection *>(*it))
+            if (auto state = dynamic_cast<const tcp::TcpCubicStateVariables *>(connection->getState()))
+                value = state->cubic_delay_min.dbl();
+    return value;
+}
+
+// Observer: every data segment that host1 sends. Never a match.
+static bool recordSend(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    uint32_t seq = (uint32_t)fieldOf(packet, "tcp.sequenceNo");
+    double now = context.event.time.dbl();
+    auto it = sends.find(seq);
+    if (it == sends.end()) {
+        sends[seq] = {now, false};
+        ends[seq] = seq + length;
+    }
+    else if (it->second.first != now)
+        it->second.second = true;
+    if (sentMax == 0 || tcp::seqGreater(seq + length, sentMax))
+        sentMax = seq + length;
+    return false;
+}
+
+// Observer: every data segment that host2 receives. Never a match.
+static bool recordReceive(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    uint32_t end = (uint32_t)fieldOf(packet, "tcp.sequenceNo") + length;
+    if (receivedMax == 0 || tcp::seqGreater(end, receivedMax))
+        receivedMax = end;
+    return false;
+}
+
+// Observer: every ACK that host1 receives. An ACK of new data gives a sample, unless it
+// acknowledges a segment that was sent again (Karn's algorithm). Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000 || !isAck(packet))
+        return false;
+    uint32_t ack = (uint32_t)fieldOf(packet, "tcp.ackNo");
+    double now = context.event.time.dbl();
+    if (!haveAck) {
+        haveAck = true;
+        highestAck = ack;
+        return false;
+    }
+    if (!tcp::seqGreater(ack, highestAck))
+        return false;
+    double oldest = -1, newest = -1;
+    bool resent = false;
+    for (auto it = sends.find(highestAck); it != sends.end() && tcp::seqLE(ends[it->first], ack); ++it) {
+        if (oldest < 0)
+            oldest = now - it->second.first;
+        newest = now - it->second.first;
+        resent = resent || it->second.second;
+    }
+    highestAck = ack;
+    lastNewAckTime = now;
+    if (oldest >= 0 && !resent)
+        samples.push_back({now, oldest, newest});
+    return false;
+}
+
+// Observer: the window of host1. Never a match.
+static bool recordCwnd(const MatchContext& context)
+{
+    cwndBefore = context.event.value;
+    return false;
+}
+
+static bool isNewDataAck(const MatchContext& context)
+{
+    return lastNewAckTime == context.event.time.dbl();
+}
+
+// The smallest sample of the ACKs from 'from' (included) to 'to' (excluded), each ACK with its
+// largest (oldest) or smallest (newest) sample.
+static double smallestSample(double from, double to, bool oldest)
+{
+    double smallest = std::numeric_limits<double>::infinity();
+    for (const auto& sample : samples)
+        if (sample.time >= from && sample.time < to)
+            smallest = std::min(smallest, oldest ? sample.oldest : sample.newest);
+    return smallest;
+}
+
+// The first ACK of the epoch: it comes after the change of the delays, no ACK of new data came
+// between the last ACK of slow start and the change, no data of host1 was on its way at the
+// change, and the window is at the threshold.
+static bool startsTheEpoch(const MatchContext& context)
+{
+    EV_INFO << "slow start ends at " << slowStartEnd << ", change at " << changeTime << ", forward path empty "
+            << forwardEmptyAtChange << ", ACKs of new data before the change " << newAcksBeforeChange
+            << ", cwnd before this ACK " << cwndBefore << "\n";
+    return changeTime >= 0 && forwardEmptyAtChange && newAcksBeforeChange == 0 && cwndBefore >= threshold;
+}
+
+// Just before the first ACK that comes settlingTime or more after the start: the ACKs before
+// it in the settling time had smaller samples than every sample up to the start, and the
+// smallest sample is still one of the samples up to the start.
+static bool settlingSamplesIgnored(const MatchContext& context)
+{
+    double beforeLow = smallestSample(0, epochStart + 1e-12, false);
+    double beforeHigh = smallestSample(0, epochStart + 1e-12, true);
+    double settlingHigh = smallestSample(epochStart + 1e-12, epochStart + settlingTime, true);
+    double value = delayMin();
+    EV_INFO << "smallest sample up to the start " << beforeLow << " to " << beforeHigh << ", in the settling time at most "
+            << settlingHigh << ", cubic_delay_min " << value << "\n";
+    return settlingHigh < beforeLow && value >= beforeLow - 1e-9 && value <= beforeHigh + 1e-9;
+}
+
+// The ACK of new data after the first ACK of congestion avoidance: the epoch starts there in a
+// TcpCubic that is in slow start while cwnd is no more than ssthresh (rfc9438.txt:840-841) and
+// whose slow start grows past ssthresh (rfc5681.txt:293-295). -1 when there is none.
+static double laterStart()
+{
+    for (const auto& sample : samples)
+        if (sample.time > epochStart + 1e-12)
+            return sample.time;
+    return -1;
+}
+
+// Just before the first ACK that comes 15 ms or more after the start: the smallest sample is at
+// most the smallest sample of the ACKs from settlingTime after the later start to 15 ms after the
+// start, which are smaller than every sample up to the start. So the samples from settlingTime
+// on count, whichever of the two ACKs started the epoch.
+static bool laterSamplesCount(const MatchContext& context)
+{
+    double beforeLow = smallestSample(0, epochStart + 1e-12, false);
+    double start2 = laterStart();
+    double laterHigh = smallestSample(start2 + settlingTime, epochStart + 0.015, true);
+    double value = delayMin();
+    EV_INFO << "the later start " << start2 << ", smallest sample from 10 ms after it to 15 ms after the start at most "
+            << laterHigh << ", cubic_delay_min " << value << "\n";
+    return start2 > 0 && start2 + settlingTime < epochStart + 0.015 && laterHigh < beforeLow && value >= 0
+        && value <= laterHigh + 1e-9;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpCubicDeltaSettling")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSend)
+                             .describe("every data segment that host1 sends")
+                             .within(30.0)))
+        .meanwhile(never(on("host2.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordReceive)
+                             .describe("every data segment that host2 receives")
+                             .within(30.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK that host1 receives")
+                             .within(30.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(recordCwnd)
+                             .describe("every window of host1")
+                             .within(30.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
-        .act(action().at(0.5)
-                 .describe("all links get a delay of 1 ms: the round trip falls from 40 ms to 4 ms")
+        .once(on("host1.tcp").signal("cwnd")
+                  .filterValueAtLeast(threshold)
+                  .first()
+                  .capture("slowStartEnd", [](const PacketEvent& event) { slowStartEnd = event.time.dbl(); return cValue(slowStartEnd); })
+                  .describe("the window reaches the threshold: the last ACK of slow start")
+                  .within(1.0))
+        .act(action().after(0.030)
+                 .describe("between two rounds, all links get a delay of 0.5 ms")
                  .run("tap", [](cModule *tap) {
+                     changeTime = simTime().dbl();
+                     forwardEmptyAtChange = receivedMax == sentMax;
+                     for (const auto& sample : samples)
+                         if (sample.time > slowStartEnd)
+                             newAcksBeforeChange++;
                      cModule *network = tap->getParentModule();
                      for (cModule *node : {network->getSubmodule("host1"), network->getSubmodule("host2")})
-                         node->gate("ethg$o", 0)->getChannel()->par("delay").setValue(cValue(0.001, "s"));
+                         node->gate("ethg$o", 0)->getChannel()->par("delay").setValue(cValue(0.0005, "s"));
                      for (const char *name : {"a$o", "b$o"})
-                         tap->gate(name)->getChannel()->par("delay").setValue(cValue(0.001, "s"));
+                         tap->gate(name)->getChannel()->par("delay").setValue(cValue(0.0005, "s"));
                  }))
-        .act(action().at(1.0)
-                 .describe("the smallest RTT sample at 1 s")
-                 .assertModule("host1.tcp.conn-*", "state.cubic_delay_min < 0.01"));
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent(isNewDataAck)
+                  .assertEvent(startsTheEpoch)
+                  .capture("epochStart", [](const PacketEvent& event) { epochStart = event.time.dbl(); return cValue(epochStart); })
+                  .describe("the first ACK of congestion avoidance, which starts the epoch")
+                  .within(0.1))
+        // The model reads the ACK after this signal, so the state is that of the ACKs before it.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& context) {
+                      return isNewDataAck(context) && context.event.time.dbl() >= epochStart + settlingTime;
+                  })
+                  .assertEvent(settlingSamplesIgnored)
+                  .describe("the first ACK 10 ms or more after the start: the samples before it were ignored")
+                  .within(0.1))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& context) {
+                      return isNewDataAck(context) && context.event.time.dbl() >= epochStart + 0.015;
+                  })
+                  .assertEvent(laterSamplesCount)
+                  .describe("the first ACK 15 ms or more after the start: the samples from 10 ms on counted")
+                  .within(0.1));
 }
 
 %activity:
@@ -58,7 +340,15 @@ EV << "TcpCubicDeltaSettling compiled\n";
 *.host1.tcp.conn-*.algorithm.delta = 10ms    # the parameter under test
 *.host1.tcp.tcpAlgorithmClass = "TcpCubic"
 *.linkDelay = 10ms
-*.host1.tcp.initialSsthresh = 8000
+*.linkDatarate = 10Mbps
+# Slow start ends at the last ACK of a round: from the default initial window of 4380 bytes (RFC
+# 3390), the window grows from 10172 to 13068 bytes there, and the threshold is that window, so
+# that the window meets it exactly. A TcpCubic that caps slow start at ssthresh and passes the
+# rest of the ACK to congestion avoidance (Linux tcp_slow_start(), tcp_cong.c:456-464, and
+# cubictcp_cong_avoid(), tcp_cubic.c:329-334) has nothing left at that ACK, as one that
+# overshoots, so both start the epoch at the next ACK.
+*.host1.tcp.initialWindow = "rfc3390"
+*.host1.tcp.initialSsthresh = 13068
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 1.5s
 include ../../parameter/ini/_bulk.ini

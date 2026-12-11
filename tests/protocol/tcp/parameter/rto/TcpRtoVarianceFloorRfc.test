@@ -9,8 +9,12 @@ The classes: rfc (false, the default) and linux (true; LinuxTcp). The code:
 TcpAlgorithmBase::rttMeasurementComplete(). This test separates "rfc" from "linux".
 
 Host under test: host1, with the minimum of 1 s, which sends 10000 bytes on a path with a
-round trip of 100 ms. Observation: level 2, the signal rto after the first measurement is
-max(0.1 + 4 * 0.05, 1) = 1 s.
+round trip of 100 ms. Its initial RTO is 3 s, the value of RFC 1122 that RFC 6298 (2.1) still
+allows, so that the RTO before the first measurement differs from the expected value. The
+first measurement R gives SRTT = R and RTTVAR = R/2 (RFC 6298 (2.2)). Observation: level 2,
+the signal rtt gives the first measurement R, below 1/3 s; the signal rto of the same
+measurement is max(R + 4 * R/2, 1) = 1 s. The rule of Linux, R + max(4 * R/2, 1) = R + 1, is
+at least 1.1 s, and the initial RTO is 3 s.
 
 %# parameter: Tcp.rtoVarianceFloor
 %# class: rfc
@@ -29,11 +33,21 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpRtoVarianceFloorRfc")
+        // The first measurement R: RFC 6298 (2.2) sets SRTT <- R and RTTVAR <- R/2
+        // (rfc6298.txt:132-139). The round trip is 4 * 25 ms; R is below 1/3 s, so
+        // SRTT + 4 RTTVAR = 3R is below the minimum of 1 s.
+        .once(on("host1.tcp").signal("rtt")
+                  .first()
+                  .assertValueBetween(0.099, 0.33)
+                  .describe("the first RTT measurement R, below 1/3 s")
+                  .within(1.0))
+        // The RTO of this measurement: 3R rounded up to the minimum (rfc6298.txt:157-158),
+        // 1 s. The rule of Linux gives R + 1 s, at least 1.1 s; the initial RTO is 3 s.
         .once(on("host1.tcp").signal("rto")
                   .first()
                   .assertValueBetween(0.99, 1.01)
-                  .describe("the RTO after the first measurement, the minimum")
-                  .within(1.0));
+                  .describe("the RTO of the first measurement, the minimum")
+                  .within(0.001));
 }
 
 %activity:
@@ -43,6 +57,9 @@ EV << "TcpRtoVarianceFloorRfc compiled\n";
 
 [General]
 *.host1.tcp.rtoVarianceFloor = false    # the parameter under test
+# RFC 6298 (2.1): an implementation "MAY still use this value (or any other value > 1
+# second)" (rfc6298.txt:127-129); the initial RTO then differs from the expected RTO.
+*.host1.tcp.initialRto = 3s
 *.linkDelay = 25ms
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

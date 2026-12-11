@@ -5,6 +5,14 @@ TcpHeaderSerializer::serializeOption()/deserializeOption() for an empty
 cookie byte breaks the round-trip (falsification: proves the test actually
 reads the cookie bytes, not just the length).
 
+The wire bytes come from RFC 7413 section 4.1.1, not from the serializer of the
+model: "Kind 1 byte: value = 34" (rfc7413.txt:409), then the Length byte, then the
+cookie, "0, or 4 to 16 bytes (Length - 2)" (rfc7413.txt:413); a cookie request
+carries an empty cookie (rfc7413.txt:266-267), so its Length is 2. The test checks
+the bytes that the serializer writes against this layout (wireBytesOk), and
+parses the same two shapes written by hand as raw bytes (raw ...), so that a
+serializer and a parser that agree on a wrong kind or a wrong length byte fail.
+
 %includes:
 #include "inet/transportlayer/tcp_common/TcpHeaderSerializer.h"
 #include "inet/transportlayer/tcp_common/TcpHeader_m.h"
@@ -33,6 +41,24 @@ static TcpOptionTcpFastOpen *makeOption(const std::vector<uint8_t>& cookie)
     return opt;
 }
 
+// The option of RFC 7413 section 4.1.1: kind 34, the length 2 + the cookie, then the cookie.
+static std::vector<uint8_t> wireBytes(const std::vector<uint8_t>& cookie)
+{
+    std::vector<uint8_t> bytes = {34, (uint8_t)(2 + cookie.size())};
+    bytes.insert(bytes.end(), cookie.begin(), cookie.end());
+    return bytes;
+}
+
+static bool cookieMatches(const TcpOptionTcpFastOpen *fo, const std::vector<uint8_t>& cookie)
+{
+    if (fo == nullptr || fo->getCookieArraySize() != cookie.size())
+        return false;
+    for (size_t i = 0; i < cookie.size(); i++)
+        if (fo->getCookie(i) != cookie[i])
+            return false;
+    return true;
+}
+
 static void roundtrip(const char *label, const std::vector<uint8_t>& cookie)
 {
     TestTcpHeaderSerializer ser;
@@ -40,19 +66,28 @@ static void roundtrip(const char *label, const std::vector<uint8_t>& cookie)
 
     MemoryOutputStream out;
     ser.serializeOption(out, opt);
+    bool wireOk = out.getData() == wireBytes(cookie);
 
     MemoryInputStream in(out.getData());
     TcpOption *result = ser.deserializeOption(in);
     auto *fo = check_and_cast<TcpOptionTcpFastOpen *>(result);
 
-    bool match = fo->getCookieArraySize() == cookie.size();
-    for (size_t i = 0; match && i < cookie.size(); i++)
-        if (fo->getCookie(i) != cookie[i])
-            match = false;
-
-    EV << label << ": length=" << fo->getLength() << " cookieSize=" << fo->getCookieArraySize()
-       << " match=" << (match ? "yes" : "no") << "\n";
+    EV << label << ": wireBytesOk=" << (wireOk ? "yes" : "no") << " length=" << fo->getLength()
+       << " cookieSize=" << fo->getCookieArraySize() << " match=" << (cookieMatches(fo, cookie) ? "yes" : "no") << "\n";
     delete opt;
+    delete result;
+}
+
+// Parses the option written by hand as raw bytes of RFC 7413 section 4.1.1.
+static void parseRaw(const char *label, const std::vector<uint8_t>& cookie)
+{
+    TestTcpHeaderSerializer ser;
+    MemoryInputStream in(wireBytes(cookie));
+    TcpOption *result = ser.deserializeOption(in);
+    auto *fo = dynamic_cast<TcpOptionTcpFastOpen *>(result);
+
+    EV << label << ": isFastOpen=" << (fo != nullptr ? "yes" : "no") << " kind=" << result->getKind()
+       << " length=" << result->getLength() << " match=" << (cookieMatches(fo, cookie) ? "yes" : "no") << "\n";
     delete result;
 }
 
@@ -60,6 +95,9 @@ static void roundtrip(const char *label, const std::vector<uint8_t>& cookie)
 
 roundtrip("empty cookie (request)", {});
 roundtrip("8-byte cookie", {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08});
+
+parseRaw("raw empty cookie (request)", {});
+parseRaw("raw 8-byte cookie", {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08});
 
 {
     // Falsification: flip a bit in the serialized cookie before deserializing.
@@ -87,7 +125,9 @@ roundtrip("8-byte cookie", {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08});
 EV << ".\n";
 
 %contains: stdout
-empty cookie (request): length=2 cookieSize=0 match=yes
-8-byte cookie: length=10 cookieSize=8 match=yes
+empty cookie (request): wireBytesOk=yes length=2 cookieSize=0 match=yes
+8-byte cookie: wireBytesOk=yes length=10 cookieSize=8 match=yes
+raw empty cookie (request): isFastOpen=yes kind=34 length=2 match=yes
+raw 8-byte cookie: isFastOpen=yes kind=34 length=10 match=yes
 corrupted cookie: match=no
 .
