@@ -1,5 +1,7 @@
 %description:
 An incomplete Basic Block Ack batch reaches a configured 20 ms deadline without further arrivals.
+The application sends two datagrams. The second begins the Basic batch
+after agreement setup.
 
 %file: BasicBarDeadline.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -32,6 +34,9 @@ Define_ProtocolTest(wifi_basic_bar_deadline)
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
             .describe("one DATA MPDU begins the outstanding Basic batch").within(1.02))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("has(Ieee80211DataHeader) && ieee80211mac.ackPolicy == 3")
+            .describe("a second DATA transmission before the batch deadline").within(0.019)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([](const MatchContext& context) {
@@ -53,6 +58,7 @@ Define_ProtocolTest(wifi_basic_bar_deadline)
 [General]
 *.tester.testName = "wifi_basic_bar_deadline"
 *.sta1.wlan[*].mac.hcf.basicBlockAckReqMaxDelay = 20ms
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.blockAckReqThreshold = 2
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.00016s
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 4ms

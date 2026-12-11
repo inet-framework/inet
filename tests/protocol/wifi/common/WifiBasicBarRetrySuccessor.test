@@ -34,6 +34,26 @@ class RetrySuccessorHcf : public BlockAckLifecycleHcf
     bool expirySet = false;
 
   protected:
+    void initialize(int stage) override
+    {
+        BlockAckLifecycleHcf::initialize(stage);
+        if (stage == INITSTAGE_LOCAL)
+            subscribe(packetDroppedSignal, this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override
+    {
+        if (source == this && signal == packetDroppedSignal) {
+            auto packet = check_and_cast<Packet *>(object);
+            auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+            if (header && expiringSequence.isSpecified() && header->getSequenceNumber() == expiringSequence &&
+                header->getFragmentNumber() == 1)
+                ASSERT(check_and_cast<PacketDropDetails *>(details)->getReason() == LIFETIME_EXPIRED);
+        }
+        else
+            BlockAckLifecycleHcf::receiveSignal(source, signal, object, details);
+    }
+
     bool transmitFrame(Packet *packet, simtime_t ifs) override
     {
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());

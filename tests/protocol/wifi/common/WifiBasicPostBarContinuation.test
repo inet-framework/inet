@@ -1,8 +1,9 @@
 %description:
 RTS/CTS opens an EDCA Basic burst.
-The Basic BAR reserves the reply and the next eligible DATA exchange.
+The Basic BAR reserves the reply and the next eligible DATA PPDU.
 The successor transmits after SIFS within the original TXOP when the BAR
 reservation covers the round trip, and defers otherwise.
+The same-grant BAR and continuation exercise INET's selected scheduling policy.
 
 %extraargs: -r 0..4
 
@@ -14,6 +15,15 @@ reservation covers the round trip, and defers otherwise.
 namespace inet::protocoltest {
 static ProtocolTest protectedContinuation(const char *name, bool continuationFits = true)
 {
+    auto activeTxop = [] {
+        auto network = getSimulation()->getSystemModule();
+        auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+        return edca->getChannelOwner()->getTxopProcedure();
+    };
+    auto roundTrip = []() -> simtime_t {
+        simtime_t delay = getSimulation()->getSystemModule()->getModuleByPath("radioMedium.propagation")->par("propagationTime");
+        return 2 * delay;
+    };
     auto blockAckData = [] {
         return on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& context) {
             auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
@@ -22,33 +32,63 @@ static ProtocolTest protectedContinuation(const char *name, bool continuationFit
     };
     return ProtocolTest(name)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211AddbaResponse)").describe("the station obtains a Basic agreement").within(1.02))
+            .filterPacket("has(Ieee80211AddbaResponse)")
+            .assertEvent([](const MatchContext& c) {
+                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
+                return !c.event.packet->hasBitError() && response->getStatusCode() == SC_SUCCESSFUL &&
+                    response->getBlockAckPolicy();
+            })
+            .capture("tid", "Ieee80211AddbaResponse.tid")
+            .capture("originator", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
+            .capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
+            .describe("the station obtains a Basic agreement").within(1.02))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& context) {
                 auto header = context.event.packet->peekAtFront<Ieee80211MacHeader>();
                 return header->getType() == ST_RTS || header->getType() == ST_DATA_WITH_QOS;
-            }).assertPacket("has(Ieee80211RtsFrame)").describe("the first opening frame is RTS").within(0.01))
+            }).assertPacket("has(Ieee80211RtsFrame) && ieee80211mac.receiverAddress.getInt() == {peer}")
+            .capture("rtsEnd", [](const PacketEvent& event) {
+                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                return cValue((event.time + mode->getDuration(event.packet->getDataLength())).dbl());
+            })
+            .describe("the first opening frame is RTS for the agreement peer").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211CtsFrame)").describe("the station receives CTS").within(0.001))
-        .once(blockAckData().capture("expectedBar", [](const PacketEvent& event) {
+            .filterPacket("has(Ieee80211CtsFrame) && ieee80211mac.receiverAddress.getInt() == {originator}")
+            .assertEvent([=](const MatchContext& context) {
+                auto packet = context.event.packet;
+                auto mode = packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+                auto elapsed = context.event.time - SimTime(context.get("rtsEnd").doubleValue());
+                return !packet->hasBitError() && elapsed == mode->getSifsTime() + mode->getDuration(LENGTH_CTS) + roundTrip();
+            }).describe("the station receives CTS in response to its RTS").within(0.001))
+        .once(blockAckData().assertEvent([](const MatchContext& c) {
+            auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            return data->getReceiverAddress().getInt() == c.get("peer").intValue() &&
+                data->getTid() == c.get("tid").intValue();
+        }).capture("sequence", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+        }).capture("expectedBar", [](const PacketEvent& event) {
             auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
-        }).capture("grant", [](const PacketEvent&) {
-            auto network = getSimulation()->getSystemModule();
-            auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
-            return cValue(edca->getChannelOwner()->getTxopProcedure()->getStart().dbl());
+        }).capture("grant", [=](const PacketEvent&) {
+            return cValue(activeTxop()->getStart().dbl());
+        }).capture("grantEnd", [=](const PacketEvent&) {
+            auto txop = activeTxop();
+            return cValue((txop->getStart() + txop->getLimit()).dbl());
         }).describe("the opening DATA uses Basic Block Ack").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([](const MatchContext& context) {
+            .assertEvent([=](const MatchContext& context) {
                 auto delta = context.event.time - SimTime(context.get("expectedBar").doubleValue());
                 auto mode = context.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                auto network = getSimulation()->getSystemModule();
-                auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
-                auto txop = edca->getChannelOwner()->getTxopProcedure();
-                return delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) &&
+                auto txop = activeTxop();
+                auto bar = context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return bar->getReceiverAddress().getInt() == context.get("peer").intValue() &&
+                    bar->getTidInfo() == context.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
+                    txop->getStart() == SimTime(context.get("grant").doubleValue()) &&
+                    delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) &&
                     context.event.time + mode->getDuration(context.event.packet->getDataLength()) +
-                        context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField() < txop->getStart() + txop->getLimit();
+                        bar->getDurationField() <= txop->getStart() + txop->getLimit();
             })
             .capture("barEnd", [](const PacketEvent& event) {
                 auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
@@ -64,29 +104,76 @@ static ProtocolTest protectedContinuation(const char *name, bool continuationFit
             .capture("reservation", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getDurationField().dbl());
             })
-            .assertEvent([](const MatchContext& context) {
-                simtime_t delay = getSimulation()->getSystemModule()->getModuleByPath("radioMedium.propagation")->par("propagationTime");
+            .assertEvent([=](const MatchContext& context) {
                 auto barEnd = SimTime(context.get("barEnd").doubleValue());
                 auto mode = context.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
                 auto elapsed = context.event.time - barEnd;
-                return elapsed == mode->getSifsTime() + mode->getDuration(LENGTH_BASIC_BLOCKACK) + 2 * delay;
+                auto ba = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                return !context.event.packet->hasBitError() &&
+                    ba->getTransmitterAddress().getInt() == context.get("peer").intValue() &&
+                    ba->getReceiverAddress().getInt() == context.get("originator").intValue() &&
+                    ba->getTidInfo() == context.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
+                    ba->getBlockAckBitmap(0).getBit(0) &&
+                    elapsed <= SimTime(context.get("barDuration").doubleValue()) &&
+                    elapsed == mode->getSifsTime() + mode->getDuration(LENGTH_BASIC_BLOCKACK) + roundTrip();
             }).describe("the station receives Block Ack after the configured round trip").within(0.001))
-        .once(blockAckData().assertEvent([=](const MatchContext& context) {
-            auto network = getSimulation()->getSystemModule();
-            auto edca = check_and_cast<Edca *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211DataHeader)")
+          .assertEvent([=](const MatchContext& context) {
             auto packet = context.event.packet;
+            auto data = packet->peekAtFront<Ieee80211DataHeader>();
+            auto expectedSequence = SequenceNumberCyclic(context.get("sequence").intValue()) + 1;
+            if (data->getReceiverAddress().getInt() != context.get("peer").intValue() ||
+                    data->getTid() != context.get("tid").intValue() || data->getAckPolicy() != BLOCK_ACK ||
+                    data->getSequenceNumber() != expectedSequence)
+                return false;
             auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-            auto gap = context.event.time - SimTime(context.get("responseEnd").doubleValue());
+            auto responseEnd = SimTime(context.get("responseEnd").doubleValue());
+            auto exchange = mode->getSifsTime() + mode->getDuration(packet->getDataLength());
             auto reservation = SimTime(context.get("reservation").doubleValue());
-            auto txop = edca->getChannelOwner()->getTxopProcedure();
-            auto sameGrant = txop->getStart() == SimTime(context.get("grant").doubleValue());
-            if (!continuationFits)
-                return !sameGrant;
-            auto end = context.event.time + mode->getDuration(packet->getDataLength());
             auto barReservationEnd = SimTime(context.get("barEnd").doubleValue()) + SimTime(context.get("barDuration").doubleValue());
-            return sameGrant && gap == mode->getSifsTime() && gap + mode->getDuration(packet->getDataLength()) <= reservation &&
-                end <= barReservationEnd && end <= txop->getStart() + txop->getLimit();
-        }).describe("the successor fits the BAR reservation and TXOP or uses a fresh grant").within(0.01));
+            auto grantEnd = SimTime(context.get("grantEnd").doubleValue());
+            auto fits = exchange <= reservation && responseEnd + exchange <= std::min(barReservationEnd, grantEnd);
+            auto sameGrant = activeTxop()->getStart() == SimTime(context.get("grant").doubleValue());
+            if (!continuationFits)
+                return !sameGrant && !fits;
+            return sameGrant && fits && context.event.time == responseEnd + mode->getSifsTime();
+        }).capture("successorSequence", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+          })
+          .capture("successorGrant", [=](const PacketEvent&) { return cValue(activeTxop()->getStart().dbl()); })
+          .capture("successorGrantEnd", [=](const PacketEvent&) {
+              auto txop = activeTxop();
+              return cValue((txop->getStart() + txop->getLimit()).dbl());
+          }).capture("successorEnd", [](const PacketEvent& event) {
+              auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+              return cValue((event.time + mode->getDuration(event.packet->getDataLength())).dbl());
+          }).describe(continuationFits ? "the successor fits the BAR reservation and TXOP" :
+              "the successor exceeds the remaining reservation and uses a fresh grant").within(0.01))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([=](const MatchContext& context) {
+                auto packet = context.event.packet;
+                auto bar = packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                auto expectedBar = SimTime(context.get("successorEnd").doubleValue()) + mode->getSifsTime();
+                auto delta = context.event.time - expectedBar;
+                return bar->getReceiverAddress().getInt() == context.get("peer").intValue() &&
+                    bar->getTidInfo() == context.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == context.get("successorSequence").intValue() &&
+                    activeTxop()->getStart() == SimTime(context.get("successorGrant").doubleValue()) &&
+                    delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
+            }).describe("the successor BAR requests feedback in the successor's TXOP").within(0.002))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertEvent([](const MatchContext& context) {
+                auto ba = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                return !context.event.packet->hasBitError() &&
+                    ba->getTransmitterAddress().getInt() == context.get("peer").intValue() &&
+                    ba->getReceiverAddress().getInt() == context.get("originator").intValue() &&
+                    ba->getTidInfo() == context.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == context.get("successorSequence").intValue() &&
+                    ba->getBlockAckBitmap(0).getBit(0) &&
+                    context.event.time <= SimTime(context.get("successorGrantEnd").doubleValue());
+            }).describe("the successor's feedback completes within its TXOP").within(0.001));
 }
 
 Define_ProtocolTest(wifi_basic_post_bar_continuation)
@@ -120,11 +207,4 @@ sim-time-limit = 1.1s
 **.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
 include ../../ini/_blockackLifecycle.ini
 
-%contains: stdout
-PROTOCOLTEST wifi_basic_post_bar_continuation: PASS
-
-%contains: stdout
-PROTOCOLTEST wifi_basic_post_bar_continuation_default_rts: PASS
-
-%contains: stdout
-PROTOCOLTEST wifi_basic_post_bar_unbudgeted_propagation: PASS
+%postrun-command: python3 ../../check_run_verdicts.py wifi_basic_post_bar_continuation wifi_basic_post_bar_continuation_default_rts wifi_basic_post_bar_continuation wifi_basic_post_bar_continuation_default_rts wifi_basic_post_bar_unbudgeted_propagation

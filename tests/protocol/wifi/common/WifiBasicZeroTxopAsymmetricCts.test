@@ -56,6 +56,7 @@ struct CtsReservation
     simtime_t observedCtsDuration;
     simtime_t ctsEnd;
     simtime_t reservationEnd;
+    simtime_t firstCtsBudget;
     msgid_t dataTree = -1;
     int sequence = -1;
 };
@@ -93,14 +94,16 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
     }).describe("first RTS for queued Basic DATA").within(1.03));
     test.once(recordCts().describe("accept the first CTS").within(0.001));
     if (slowerCts) {
-        test.never(data().describe("DATA within the short reservation").within(0.00005));
-        test.once(sent().filterPacket("has(Ieee80211RtsFrame)").assertEvent([=](const MatchContext& c) {
+        test.once(sent().filterPacket("has(Ieee80211RtsFrame) || has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
+            if (!dynamicPtrCast<const Ieee80211RtsFrame>(c.event.packet->peekAtFront<Ieee80211MacHeader>()))
+                return false;
             auto hcf = senderHcf();
             auto protectedData = hcf->getProtectedData();
             auto modeSet = physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)");
             auto predictedCtsDuration = modeSet->getMode(bps(24000000))->getDuration(LENGTH_CTS);
             auto correction = reservation->observedCtsDuration - predictedCtsDuration;
             auto duration = c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+            reservation->firstCtsBudget = reservation->reservationEnd - reservation->ctsEnd;
             return correction > SIMTIME_ZERO && duration == reservation->rtsDuration + correction &&
                 hcf->getVoiceTxopStart() > reservation->rtsGrant && protectedData->getTreeId() == reservation->dataTree &&
                 protectedData->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == reservation->sequence;
@@ -110,9 +113,11 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
     test.once(data().assertEvent([=](const MatchContext& c) {
         auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
         auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+        auto airtime = mode->getDuration(c.event.packet->getDataLength());
         return c.event.treeId == reservation->dataTree && header->getSequenceNumber().get() == reservation->sequence &&
             c.event.time == reservation->ctsEnd + mode->getSifsTime() &&
-            c.event.time + mode->getDuration(c.event.packet->getDataLength()) <= reservation->reservationEnd;
+            c.event.time + airtime <= reservation->reservationEnd &&
+            (!slowerCts || mode->getSifsTime() + airtime > reservation->firstCtsBudget);
     }).describe("Basic DATA at SIFS inside the live reservation").within(0.001));
     return test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([](const MatchContext& c) {
         return c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getBlockAckBitmap(0).getBit(0);

@@ -182,18 +182,22 @@ static ProtocolTest testBurst(const char *name, Reservation reservation)
         return evidence->feedbackGrant == evidence->grant && c.event.time == evidence->dataEnd + sifs &&
             reservationEnd <= evidence->dataReservationEnd;
     }).describe("send the Basic BAR at SIFS only when the reservation covers its reply").within(0.01));
-    if (multipleProtection) {
+    if (multipleProtection || reservation == Reservation::LOST_BLOCK_ACK) {
         test.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertEvent([evidence, sameGrantFeedback](const MatchContext& c) {
+            .assertEvent([evidence, sameGrantFeedback, multipleProtection](const MatchContext& c) {
                 auto packet = c.event.packet;
                 auto mode = packet->getTag<Ieee80211ModeReq>()->getMode();
                 auto nominalReplyEnd = evidence->nominalFeedbackReplyStart + mode->getDuration(packet->getDataLength());
                 return packet->peekAtFront<Ieee80211BasicBlockAck>()->getStartingSequenceNumber().get() == evidence->sequence &&
-                    nominalReplyEnd <= evidence->feedbackReservationEnd &&
-                    (!sameGrantFeedback || (nominalReplyEnd <= evidence->holderReservationEnd && nominalReplyEnd <= evidence->ctsReservationEnd));
-            }).describe("fit the BAR, SIFS and actual reply airtime within the applicable reservations").within(0.01));
+                    (!multipleProtection || (nominalReplyEnd <= evidence->feedbackReservationEnd &&
+                    (!sameGrantFeedback || (nominalReplyEnd <= evidence->holderReservationEnd && nominalReplyEnd <= evidence->ctsReservationEnd))));
+            }).capture("firstReplyTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+            .describe("the AP submits the selected reply within the applicable reservation").within(0.01));
     }
     if (reservation == Reservation::LOST_BLOCK_ACK) {
+        test.meanwhile(never(received().filterPacket("has(Ieee80211BasicBlockAck)")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("firstReplyTree").intValue(); })
+            .describe("receive the intentionally lost first Block Ack").within(0.002)));
         test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([evidence](const MatchContext& c) {
             evidence->feedbackGrant = procedure()->getStart();
             return evidence->feedbackGrant == c.event.time && evidence->feedbackGrant > evidence->grant &&

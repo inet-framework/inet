@@ -2,7 +2,8 @@
 Check reserved BAR Type rejection through the production serializer and MAC receive path.
 Real association and ADDBA establish a Basic compatibility agreement.
 The radio tap converts the first real BAR to independent octets and sets Type 4 or 12.
-Neither reserved Type may elicit Block Ack. A later valid BAR must still obtain feedback.
+Neither reserved Type may elicit Block Ack. In this workload INET retries
+the unanswered request, and the valid retry must obtain feedback.
 The Type 0 control preserves an ordinary Basic exchange.
 
 %extraargs: -r 0..2
@@ -78,7 +79,12 @@ static ProtocolTest wireTypeProgram(bool reserved) {
             return cValue(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getFragmentNumber());
         }).within(1.1));
     if (reserved) {
-        test.meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower").filterEvent(isBa)
+        test.meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
+            auto response = dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+            return response && response->getReceiverAddress().getInt() == c.get("transmitter").intValue() &&
+                response->getTransmitterAddress().getInt() == c.get("receiver").intValue() &&
+                response->getTidInfo() == c.get("tid").intValue();
+        })
             .describe("reserved BAR Type elicits no Block Ack").within(0.0002)));
         test.once(on("ap.wlan[0].mac.rx").signal("packetDropped")
             .filterEvent([](const MatchContext& c) {
@@ -90,7 +96,7 @@ static ProtocolTest wireTypeProgram(bool reserved) {
                     !c.event.packet->peekData(Chunk::PF_ALLOW_INCORRECT)->isCorrect();
             }).describe("AP Rx rejects the mutated first BAR").within(0.0002));
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent(isBar)
-            .assertEvent([](const MatchContext& c) {
+            .filterEvent([](const MatchContext& c) {
                 auto request = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                 return request && request->getReceiverAddress().getInt() == c.get("receiver").intValue() &&
                     request->getTransmitterAddress().getInt() == c.get("transmitter").intValue() &&

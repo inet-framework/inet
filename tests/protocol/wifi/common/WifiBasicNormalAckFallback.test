@@ -5,8 +5,10 @@ The fallback uses Normal Ack for the same DATA and completes with rate control e
 
 %file: BasicNormalAckFallback.cc
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
 #include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::protocoltest {
 class FallbackRateSelection : public QosRateSelection
@@ -29,6 +31,20 @@ class FallbackAarfRateControl : public AarfRateControl
 };
 Define_Module(FallbackAarfRateControl);
 
+class FallbackAckPolicy : public OriginatorQosAckPolicy
+{
+  public:
+    bool checkingRetry = false;
+    mutable std::set<int64_t> blockAckCandidates;
+
+    AckPolicy computeAckPolicy(Packet *packet, const Ptr<const Ieee80211DataHeader>& header, OriginatorBlockAckAgreement *agreement) const override
+    {
+        auto policy = OriginatorQosAckPolicy::computeAckPolicy(packet, header, agreement);
+        if (checkingRetry && policy == BLOCK_ACK)
+            blockAckCandidates.insert(packet->getTreeId());
+        return policy;
+    }
+};
 class NormalAckFallbackHcf : public BlockAckLifecycleHcf
 {
   protected:
@@ -40,6 +56,7 @@ class NormalAckFallbackHcf : public BlockAckLifecycleHcf
         selection->buildInside();
     }
 };
+Define_Module(FallbackAckPolicy);
 Define_Module(NormalAckFallbackHcf);
 
 Define_ProtocolTest(wifi_basic_normal_ack_fallback)
@@ -50,6 +67,7 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
             .nth(1).mutate([](Packet *packet) {
                 auto root = cSimulation::getActiveSimulation()->getSystemModule();
                 check_and_cast<FallbackRateSelection *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.rateSelection"))->lowerDataMode();
+                check_and_cast<FallbackAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"))->checkingRetry = true;
                 std::vector<Ptr<Chunk>> prefix;
                 while (!dynamicPtrCast<const Ieee80211MacHeader>(packet->peekAtFront<Chunk>()))
                     prefix.push_back(packet->removeAtFront<Chunk>(packet->peekAtFront<Chunk>()->getChunkLength()));
@@ -70,14 +88,31 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
             return data && data->getAckPolicy() == BLOCK_ACK;
         }).capture("sequence", [](const PacketEvent& e) {
             return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-        }).describe("transmit the original Basic DATA").within(1.05))
+        }).capture("originalTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+          .assertEvent([](const MatchContext& c) {
+              auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+              return mode->getDataMode()->getNetBitrate() > bps(6000000);
+          })
+          .describe("transmit the original Basic DATA").within(1.05))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertEvent([](const MatchContext& c) {
+                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                auto offset = (c.get("sequence").intValue() - ba->getStartingSequenceNumber().get() + 4096) % 4096;
+                return !c.event.packet->hasBitError() && offset < 64 && !ba->getBlockAckBitmap(offset).getBit(0);
+            })
             .describe("receive the negative bitmap").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211DataHeader)")
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                    data->getAckPolicy() == NORMAL_ACK;
+                auto requestedMode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                auto root = getSimulation()->getSystemModule();
+                auto access = check_and_cast<Edcaf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3]"));
+                auto policy = check_and_cast<FallbackAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
+                return c.event.treeId == c.get("originalTree").intValue() &&
+                    data->getSequenceNumber().get() == c.get("sequence").intValue() &&
+                    requestedMode->getDataMode()->getNetBitrate() == bps(6000000) && data->getAckPolicy() == NORMAL_ACK &&
+                    policy->blockAckCandidates.count(c.event.treeId) &&
+                    requestedMode->getDuration(c.event.packet->getDataLength()) > access->getTxopProcedure()->getLimit();
             }).capture("retryTree", [](const PacketEvent& e) { return cValue(e.treeId); })
             .describe("retry the same DATA through the Normal Ack fallback").within(0.01))
         .once(on("sta1.wlan[0].mac.hcf.rateControl").signal("fallbackRateControlSuccess")
@@ -89,10 +124,12 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
 %file: BasicNormalAckFallback.ned
 import inet.linklayer.ieee80211.mac.rateselection.QosRateSelection;
 import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
+import inet.linklayer.ieee80211.mac.originator.OriginatorQosAckPolicy;
 import inet.protocoltest.wifi.BlockAckLifecycleHcf;
 simple FallbackAarfRateControl extends AarfRateControl
 {
     parameters:
+        @signal[fallbackRateControlSuccess](type=long);
         @class(::inet::protocoltest::FallbackAarfRateControl);
 }
 simple FallbackRateSelection extends QosRateSelection
@@ -100,6 +137,11 @@ simple FallbackRateSelection extends QosRateSelection
     parameters:
         rateControlModule = default("^.rateControl");
         @class(::inet::protocoltest::FallbackRateSelection);
+}
+simple FallbackAckPolicy extends OriginatorQosAckPolicy
+{
+    parameters:
+        @class(::inet::protocoltest::FallbackAckPolicy);
 }
 module NormalAckFallbackHcf extends BlockAckLifecycleHcf
 {
@@ -114,6 +156,7 @@ module NormalAckFallbackHcf extends BlockAckLifecycleHcf
 *.sta1.wlan[*].mac.hcf.typename = "NormalAckFallbackHcf"
 *.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 54Mbps
 *.sta1.wlan[*].mac.hcf.rateControl.typename = "FallbackAarfRateControl"
+*.sta1.wlan[*].mac.hcf.originatorAckPolicy.typename = "FallbackAckPolicy"
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = 1.00016s
 **.hcf.edca.edcaf[*].txopProcedure.txopLimit = 500us

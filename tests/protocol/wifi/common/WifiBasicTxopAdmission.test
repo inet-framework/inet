@@ -24,6 +24,7 @@ class BasicTxopAdmissionHcf : public Hcf
     int basicReplies = 0;
     int continuedBasicData = 0;
     int refusedBasicData = 0;
+    std::set<std::tuple<MacAddress, MacAddress, int, int, int>> sentBasicFragments;
     bool checkExchange = false;
 
   protected:
@@ -41,16 +42,38 @@ class BasicTxopAdmissionHcf : public Hcf
             checkExchange = false;
         }
         auto rts = dynamic_cast<RtsTransmitStep *>(context->getLastStep());
-        auto data = dynamicPtrCast<const Ieee80211DataHeader>(
-            (rts ? rts->getProtectedFrame() : packet)->peekAtFront<Ieee80211MacHeader>());
+        auto candidate = rts ? rts->getProtectedFrame() : packet;
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(candidate->peekAtFront<Ieee80211MacHeader>());
         bool basic = data && data->getAckPolicy() == BLOCK_ACK;
         bool continuation = dataInGrant > 0;
         auto budget = rx->getTxnavRemaining();
+        bool eligibleOverBudget = false;
+        if (basic && continuation) {
+            auto agreement = originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid());
+            auto prepared = context->getQoSContext()->preparedData.get();
+            auto start = simTime() + ifs;
+            bool valid = agreement && agreement->getIsAddbaResponseReceived() &&
+                (prepared && prepared->frame == candidate ? validatePreparedData(*prepared, start) :
+                    context->getInProgressFrames()->containsFrame(candidate) && isFrameEligible(candidate, true) &&
+                        !edca->getLifetimeHandler()->isExpired(candidate, start));
+            if (valid) {
+                auto dataMode = modeSet->getMode(bps(24e6)); // Fixed DATA bitrate in this legacy fixture.
+                auto cost = dataMode->getDuration(candidate->getDataLength());
+                if (rts) {
+                    // This is a lower bound even when control frames use a slower rate.
+                    auto fastest = modeSet->getMode(bps(54e6));
+                    cost += fastest->getDuration(packet->getDataLength()) +
+                        fastest->getDuration(LENGTH_CTS) + 2 * dataMode->getSifsTime();
+                }
+                eligibleOverBudget = start + cost > currentGrant + txop->getLimit() || cost >= budget;
+            }
+        }
         if (!Hcf::transmitFrame(packet, ifs)) {
             if (basic && continuation) {
                 if (checkExchange)
                     throw cRuntimeError("The continuation was refused after its RTS had been submitted");
-                refusedBasicData++;
+                if (eligibleOverBudget)
+                    refusedBasicData++;
             }
             return false;
         }
@@ -63,9 +86,13 @@ class BasicTxopAdmissionHcf : public Hcf
             dataInGrant++;
         if (basic && !rts) {
             basicData++;
+            sentBasicFragments.emplace(data->getReceiverAddress(), data->getTransmitterAddress(), data->getTid(),
+                data->getSequenceNumber().get(), data->getFragmentNumber());
             if (continuation) {
                 continuedBasicData++;
                 auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                if (mode->getDataMode()->getNetBitrate() != bps(24e6))
+                    throw cRuntimeError("Continuation did not use the fixed DATA rate");
                 auto start = simTime() + ifs;
                 auto end = start + mode->getDuration(packet->getDataLength());
                 if (end > currentGrant + txop->getLimit())
@@ -81,8 +108,23 @@ class BasicTxopAdmissionHcf : public Hcf
 
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override
     {
-        if (dynamicPtrCast<const Ieee80211BasicBlockAck>(packet->peekAtFront<Ieee80211MacHeader>()))
-            basicReplies++;
+        auto response = dynamicPtrCast<const Ieee80211BasicBlockAck>(packet->peekAtFront<Ieee80211MacHeader>());
+        auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(request->peekAtFront<Ieee80211MacHeader>());
+        if (response && bar && !packet->hasBitError() && response->getTransmitterAddress() == bar->getReceiverAddress() &&
+            response->getReceiverAddress() == bar->getTransmitterAddress() && response->getTidInfo() == bar->getTidInfo() &&
+            response->getStartingSequenceNumber() == bar->getStartingSequenceNumber()) {
+            for (auto it = sentBasicFragments.begin(); it != sentBasicFragments.end(); ) {
+                const auto& [peer, station, tid, sequence, fragment] = *it;
+                int offset = (sequence - response->getStartingSequenceNumber().get() + 4096) % 4096;
+                if (peer == response->getTransmitterAddress() && station == response->getReceiverAddress() &&
+                    tid == response->getTidInfo() && offset < 64 && response->getBlockAckBitmap(offset).getBit(fragment)) {
+                    basicReplies++;
+                    it = sentBasicFragments.erase(it);
+                }
+                else
+                    ++it;
+            }
+        }
         Hcf::originatorProcessReceivedFrame(packet, request);
     }
 
@@ -93,7 +135,7 @@ class BasicTxopAdmissionHcf : public Hcf
         std::cout << "Basic TXOP admission: DATA=" << basicData << " replies=" << basicReplies
                   << " continued=" << continuedBasicData << " refused=" << refusedBasicData << "\n";
         if (basicData == 0 || basicReplies == 0 || refusedBasicData == 0)
-            throw cRuntimeError("Expected Basic DATA, feedback, and a refused continuation");
+            throw cRuntimeError("Expected Basic DATA, matching feedback, and a refused eligible continuation over budget");
         if ((continuedBasicData > 0) != par("expectContinuation").boolValue())
             throw cRuntimeError("Unexpected result for admitted Basic DATA continuations");
     }

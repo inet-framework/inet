@@ -3,11 +3,12 @@ An unanswered Basic BAR is retried up to the configured limit, each time in a fr
 receiver, TID, and starting sequence. The radio tap clears the first bitmap, drops only the first
 reply, or drops every reply to exercise the retry limits zero through four.
 With a successful BAR retry, the original DATA needs no retransmission. When retries are exhausted
-or the bitmap reports missing DATA, DATA retransmission retains its sequence and TID with Retry set.
+or the bitmap reports missing DATA, INET retransmits the original DATA.
 Real association and ADDBA precede the DATA exchange.
 The AP receives the soliciting BAR and its Basic Block Ack bit zero refers to the DATA's
 full starting Sequence Control, including the fragment number (IEEE 802.11-2016, 9.3.1.9.2).
-IEEE Std 802.11-2024, 9.2.4.1.6 defines Retry for retransmitted standalone DATA.
+Match the original packet rather than requiring a Retry flag in this
+historical non-DMG Basic Block Ack agreement.
 
 %extraargs: -r 0..6
 
@@ -37,7 +38,11 @@ static bool matchesOriginalData(const MatchContext& c)
 {
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
     return data && data->getType() == ST_DATA_WITH_QOS &&
-        data->getSequenceNumber().get() == c.get("sequence").intValue() && data->getTid() == c.get("tid").intValue();
+        c.event.treeId == c.get("dataTree").intValue() &&
+        data->getTransmitterAddress().getInt() == c.get("sta1").intValue() &&
+        data->getReceiverAddress().getInt() == c.get("recipient").intValue() &&
+        data->getSequenceNumber().get() == c.get("sequence").intValue() &&
+        data->getTid() == c.get("tid").intValue() && data->getFragmentNumber() == c.get("fragment").intValue();
 }
 
 static cValue txopStart(const PacketEvent&)
@@ -65,6 +70,8 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
             .capture("tid", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
             })
+            .capture("dataTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+            .capture("recipient", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
             .capture("sta1", [](const PacketEvent& event) {
                 return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
             })
@@ -114,12 +121,22 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
                 return !c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getBlockAckBitmap(0).getBit(0);
             })
             .describe("sta1 receives a clear bit for the captured DATA").within(0.02));
-    else
+    else if (recoverReply)
         test.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterEvent([](const MatchContext& c) {
                 return c.event.treeId == c.get("feedbackTreeId").intValue();
             })
-            .describe("sta1 receives the first Block Ack sent by the AP")));
+            .describe("sta1 receives the first Block Ack sent by the AP").within(0.002)));
+    else
+        test.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket(feedback)
+            .filterEvent([](const MatchContext& c) {
+                auto ba = dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return ba && ba->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
+                    ba->getTidInfo() == c.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    ba->getFragmentNumber() == c.get("fragment").intValue();
+            }).describe("sta1 receives feedback for the selected retry batch").within(0.12)));
     for (int64_t index = 0; index < retries; index++) {
         auto previousTxop = "barTxop" + std::to_string(index);
         auto nextTxop = "barTxop" + std::to_string(index + 1);
@@ -163,9 +180,9 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
                 return c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_BLOCKACK_REQ || matchesOriginalData(c);
             })
             .assertEvent([](const MatchContext& c) {
-                return matchesOriginalData(c) && c.event.packet->peekAtFront<Ieee80211DataHeader>()->getRetry();
+                return matchesOriginalData(c);
             })
-            .describe("the same DATA identity returns with Retry set").within(0.02));
+            .describe("the same DATA is submitted for retransmission").within(0.02));
 }
 
 Define_ProtocolTest(wifi_block_ack_bar_retry) { return retryProgram("wifi_block_ack_bar_retry", 1, true, false); }

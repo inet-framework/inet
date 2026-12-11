@@ -15,11 +15,21 @@ Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
     auto sent = [] { return on("wifiHost1.wlan[0].mac").signal("packetSentToLower"); };
     auto received = [] { return on("wifiHost1.wlan[0].mac").signal("packetReceivedFromLower"); };
     auto expectFragment = cSimulation::getActiveSimulation()->getSystemModule()->par("expectFragment").boolValue();
-    auto txopStart = [] {
-        auto root = cSimulation::getActiveSimulation()->getSystemModule();
-        auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("wifiHost1.wlan[0].mac.hcf.edca.edcaf[2].txopProcedure"));
-        return txop->getStart();
+    auto shortLifetime = cSimulation::getActiveSimulation()->getSystemModule()->par("shortLifetime").boolValue();
+    struct Evidence {
+        MacAddress station;
+        MacAddress peer;
+        simtime_t expiry;
+        simtime_t grantDeadline;
+        simtime_t siblingExchange;
+        const physicallayer::IIeee80211Mode *dataMode = nullptr;
     };
+    auto evidence = std::make_shared<Evidence>();
+    auto access = [] {
+        auto root = cSimulation::getActiveSimulation()->getSystemModule();
+        return check_and_cast<Edcaf *>(root->getModuleByPath("wifiHost1.wlan[0].mac.hcf.edca.edcaf[2]"));
+    };
+    auto txopStart = [=] { return access()->getTxopProcedure()->getStart(); };
     auto sameGrant = [=](const MatchContext& context) {
         return txopStart().dbl() == context.get("txop").doubleValue();
     };
@@ -27,6 +37,28 @@ Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
         .once(sent().filterEvent([](const MatchContext& context) {
             auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
             return header && header->getAckPolicy() == BLOCK_ACK && header->getFragmentNumber() == 0;
+        }).assertEvent([=](const MatchContext& c) {
+            auto first = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            auto frames = access()->getInProgressFrames();
+            for (int i = 0; i < frames->getLength(); ++i) {
+                auto pending = frames->getFrames(i);
+                auto sibling = dynamicPtrCast<const Ieee80211DataHeader>(pending->peekAtFront<Ieee80211MacHeader>());
+                if (sibling && sibling->getSequenceNumber() == first->getSequenceNumber() &&
+                    sibling->getTid() == first->getTid() && sibling->getReceiverAddress() == first->getReceiverAddress() &&
+                    sibling->getFragmentNumber() == 1) {
+                    evidence->station = first->getTransmitterAddress();
+                    evidence->peer = first->getReceiverAddress();
+                    evidence->expiry = std::min(frames->getLifetimeDeadline(c.event.packet), frames->getLifetimeDeadline(pending));
+                    evidence->grantDeadline = txopStart() + access()->getTxopProcedure()->getLimit();
+                    evidence->dataMode = txMode(c.event);
+                    if (!evidence->dataMode)
+                        return false;
+                    evidence->siblingExchange = evidence->dataMode->getSifsTime() +
+                        evidence->dataMode->getDuration(pending->getDataLength());
+                    return !frames->isExpired(pending, c.event.time);
+                }
+            }
+            return false;
         }).capture("sequence", [](const PacketEvent& event) {
             return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
         }).capture("tid", [](const PacketEvent& event) {
@@ -37,7 +69,8 @@ Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
         test.once(sent().assertEvent([=](const MatchContext& context) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
             return sameGrant(context) && data && data->getSequenceNumber().get() == context.get("sequence").intValue() &&
-                data->getTid() == context.get("tid").intValue() && data->getFragmentNumber() == 1;
+                data->getTid() == context.get("tid").intValue() && data->getFragmentNumber() == 1 &&
+                data->getReceiverAddress() == evidence->peer && txMode(context.event) == evidence->dataMode;
         }).describe("the next fragment starts in the original grant").within(0.001));
     auto barEvent = sent();
     if (expectFragment)
@@ -45,11 +78,21 @@ Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
     return test.once(barEvent.assertEvent([=](const MatchContext& context) {
             auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
             return sameGrant(context) && bar && bar->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
-                bar->getTidInfo() == context.get("tid").intValue();
+                bar->getTidInfo() == context.get("tid").intValue() && bar->getReceiverAddress() == evidence->peer;
         }).describe("the BAR follows the admitted DATA in the original grant").within(0.006))
         .once(received().filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
-            .assertEvent(sameGrant)
+            .assertEvent([=](const MatchContext& c) {
+                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                auto endWithSibling = c.event.time + (expectFragment ? SIMTIME_ZERO : evidence->siblingExchange);
+                std::cout << "Feedback end=" << c.event.time << " with sibling=" << endWithSibling
+                    << " expiry=" << evidence->expiry << " grant deadline=" << evidence->grantDeadline << '\n';
+                return sameGrant(c) && !c.event.packet->hasBitError() && ba->getTransmitterAddress() == evidence->peer &&
+                    ba->getReceiverAddress() == evidence->station && ba->getTidInfo() == c.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    ba->getBlockAckBitmap(0).getBit(0) && (!expectFragment || ba->getBlockAckBitmap(0).getBit(1)) &&
+                    c.event.time < evidence->expiry && endWithSibling <= evidence->grantDeadline &&
+                    (shortLifetime ? endWithSibling >= evidence->expiry : endWithSibling < evidence->expiry);
+            })
             .describe("the matching Block Ack completes in the original grant").within(0.001));
 }
 }
@@ -62,6 +105,7 @@ network BasicFragmentFeedbackNetwork extends FragmentationShowcase
 {
     parameters:
         bool expectFragment;
+        bool shortLifetime;
     submodules:
         tester: ProtocolTester;
 }
@@ -76,10 +120,12 @@ abstract = false
 seed-set = 9
 sim-time-limit = 0.008s
 *.expectFragment = ${scenario="disabled","fits","shortLifetime"} == "fits"
-**.edcaf[*].msduLifetime = ${scenario} == "shortLifetime" ? 400us : 10ms
+*.shortLifetime = ${scenario} == "shortLifetime"
+**.edcaf[*].msduLifetime = ${scenario} == "shortLifetime" ? 500us : 10ms
 ned-path = ../../../../../showcases
 *.tester.testName = "wifi_basic_fragment_feedback_airtime"
 *.wifiHost1.app[0].messageLength = 2500B
+*.wifiHost*.wlan[*].radio.transmitter.power = ${scenario} == "shortLifetime" ? 0.08mW : 2mW
 **.mtu = 12500B
 **.fragmentationThreshold = 250B
 *.wifiHost*.wlan[*].mac.qosStation = true

@@ -32,7 +32,14 @@ static ProtocolTest opening(const char *name, bool expectRts)
     }).assertEvent([=](const MatchContext& c) {
         *grant = procedure()->getStart();
         auto header = c.event.packet->peekAtFront<Ieee80211MacHeader>();
-        if (*grant != c.event.time)
+        std::string scenario = getEnvir()->getConfigEx()->getVariable("scenario");
+        if (!scenario.empty() && scenario.front() == '"')
+            scenario = scenario.substr(1, scenario.size() - 2);
+        auto expectedProtection = scenario == "zeroMultiple" || scenario == "positiveMultiple" ?
+            TxopProcedure::MULTIPLE_PROTECTION : TxopProcedure::SINGLE_PROTECTION;
+        auto expectedLimit = scenario == "positiveSingle" || scenario == "positiveMultiple" ? SimTime(4, SIMTIME_MS) : SIMTIME_ZERO;
+        if (*grant != c.event.time || procedure()->getProtectionMechanism() != expectedProtection ||
+            procedure()->getLimit() != expectedLimit)
             return false;
         if (expectRts)
             return header->getType() == ST_RTS;
