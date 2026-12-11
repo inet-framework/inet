@@ -1,12 +1,54 @@
 %description:
 
-Carrier sense test for Ieee80211 out of range concurrent and synchronized mutual transmission.
+Both ad hoc radios transmit concurrently without attempting the peer's arrival
+while their own transmission is active.
+
+%file: ConcurrentTransmissionRadio.cc
+#include "inet/physicallayer/wireless/common/signal/WirelessSignal.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+class ConcurrentTransmissionRadio : public Ieee80211Radio
+{
+  protected:
+    int observedPeerArrivals = 0;
+
+    void startReception(cMessage *timer, IRadioSignal::SignalPart part) override
+    {
+        const auto *arrival = check_and_cast<const WirelessSignal *>(timer->getControlInfo());
+        const auto *incoming = arrival->getTransmission();
+        const auto *local = getTransmissionInProgress();
+        ASSERT(incoming->getTransmitterRadio() != this);
+        ASSERT(local != nullptr && getTransmissionState() == TRANSMISSION_STATE_TRANSMITTING);
+        ASSERT(local->getStartTime() == incoming->getStartTime());
+        Ieee80211Radio::startReception(timer, part);
+        ASSERT(getReceptionsInProgress().empty());
+        observedPeerArrivals++;
+    }
+
+    void finish() override
+    {
+        Ieee80211Radio::finish();
+        ASSERT(observedPeerArrivals > 0);
+    }
+};
+
+Define_Module(ConcurrentTransmissionRadio);
 
 %file: test.ned
 
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadio;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+module ConcurrentTransmissionRadio extends Ieee80211ScalarRadio
+{
+    parameters:
+        @class(::ConcurrentTransmissionRadio);
+}
 
 network Test
 {
@@ -23,7 +65,6 @@ network Test
 record-vector-results = false
 network = Test
 sim-time-limit = 100us
-record-eventlog = true
 ned-path = .;../../../../src
 
 **.arp.typename = "GlobalArp"
@@ -44,6 +85,7 @@ ned-path = .;../../../../src
 
 # radio
 **.radio.receiver.energyDetection = -100dBm
+*.host*.wlan[0].radio.typename = "ConcurrentTransmissionRadio"
 
 # ping app
 *.host*.numApps = 1
@@ -64,12 +106,6 @@ ned-path = .;../../../../src
 %#--------------------------------------------------------------------------------------------------------------
 %# remove colorizing
 %subst: /\x1B\[[0-9;]*m//
-%#--------------------------------------------------------------------------------------------------------------
-%contains: results/General-#0.elog
-ignoring
-%#--------------------------------------------------------------------------------------------------------------
-%not-contains: results/General-#0.elog
-attempting
 %#--------------------------------------------------------------------------------------------------------------
 %not-contains: stdout
 undisposed object:

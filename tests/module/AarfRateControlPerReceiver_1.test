@@ -18,28 +18,66 @@ the near peer and only 380 to the far one.
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: ServiceObserver.cc
+#include <memory>
 #include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
 using namespace omnetpp;
 
 class ServiceObserver : public cSimpleModule, public cListener
 {
     cModule *nearSink = nullptr;
     cModule *farSink = nullptr;
+    Ieee80211Mac *nearMac = nullptr;
+    Ieee80211Mac *farMac = nullptr;
     int receptions[2][4] = {};
+    int nearDataTransmissions = 0;
+    bool sawFarInitialRate = false;
+    bool sawFarRetry = false;
+    bool sawFarReducedRate = false;
 
   protected:
     void initialize() override
     {
         nearSink = getModuleByPath("^.nearSink.app[0]");
         farSink = getModuleByPath("^.farSink.app[0]");
+        nearMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.nearSink.wlan[0].mac"));
+        farMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.farSink.wlan[0].mac"));
         nearSink->subscribe(packetReceivedSignal, this);
         farSink->subscribe(packetReceivedSignal, this);
+        getModuleByPath("^.source.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
     }
 
-    void receiveSignal(cComponent *source, simsignal_t, cObject *, cObject *) override
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override
     {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
+            std::unique_ptr<Packet> packet(transmission->getPacket()->dup());
+            Ieee80211Radio::popIeee80211PhyHeaderAtFront(packet.get());
+            auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+            if (!header)
+                return;
+            auto bitrate = transmission->getMode()->getDataMode()->getNetBitrate();
+            if (header->getReceiverAddress() == nearMac->getAddress()) {
+                ASSERT(bitrate == bps(54000000));
+                nearDataTransmissions++;
+            }
+            else if (header->getReceiverAddress() == farMac->getAddress()) {
+                if (!sawFarInitialRate) {
+                    ASSERT(!header->getRetry() && bitrate == bps(54000000));
+                    sawFarInitialRate = true;
+                }
+                sawFarRetry |= header->getRetry();
+                if (sawFarRetry && bitrate < bps(30000000))
+                    sawFarReducedRate = true;
+            }
+            return;
+        }
         ASSERT(source == nearSink || source == farSink);
         int window = simTime().inUnit(SIMTIME_MS) / 500;
         if (window < 4)
@@ -48,6 +86,7 @@ class ServiceObserver : public cSimpleModule, public cListener
 
     void finish() override
     {
+        ASSERT(nearDataTransmissions > 0 && sawFarInitialRate && sawFarRetry && sawFarReducedRate);
         for (const auto& peer : receptions)
             for (int count : peer)
                 ASSERT(count > 1);

@@ -1,6 +1,7 @@
 %description:
 Send a 49-symbol short-GI PSDU in each of the HT-mixed and VHT formats through
-two packet-level radios. Check transmission parts, medium occupancy and delivery.
+two packet-level radios. Check the DATA symbol duration separately from the
+rounded HT-mixed and VHT TXTIME contribution that INET uses for medium occupancy.
 
 %file: test.cc
 #include "inet/common/ProtocolTag_m.h"
@@ -50,10 +51,10 @@ class TimingProbe : public cSimpleModule, public cListener
         auto duration = transmission->getEndTime() - transmission->getStartTime();
         ASSERT(transmission->getPreambleDuration() == SimTime(isVht ? 36 : 28, SIMTIME_US));
         ASSERT(transmission->getHeaderDuration() == SimTime(8, SIMTIME_US));
-        if (transmission->getDataDuration() != SimTime(180, SIMTIME_US) ||
-            duration != SimTime(isVht ? 224 : 216, SIMTIME_US))
-            EV << "mismatch: " << (isVht ? "VHT" : "HT") << " DATA " << transmission->getDataDuration()
-               << ", total " << duration << "\n";
+        // 49 short-GI symbols are 176.4 us before the TXTIME adjustment.
+        ASSERT(transmission->getMode()->getDataMode()->getDuration(B(isVht ? 3120 : 1560)) == SimTime(176400, SIMTIME_NS));
+        ASSERT(transmission->getDataDuration() == SimTime(180, SIMTIME_US));
+        ASSERT(duration == SimTime(isVht ? 224 : 216, SIMTIME_US));
         departures++;
     }
 
@@ -175,6 +176,3 @@ seed-set = 0
 
 %contains: stdout
 HT and VHT short-GI departures and deliveries verified
-
-%not-contains: stdout
-mismatch:
