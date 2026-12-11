@@ -368,14 +368,6 @@ jobs:
           # builds, the collection of the tests, the selection) starts and ends
           PYTHONUNBUFFERED=1 opp_run_protocol_tests "${args[@]}" -l INFO
           echo "::endgroup::"
-
-          if [ "$RECORDS" = true ] && [ "$SPLIT" = 0 ]; then
-            echo "::group::Making the build tables of the test map"
-            # the build tables of this build go into the records, and the job test-map writes the map from the records
-            # of all splits
-            opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run --records $RUNNER_TEMP/records/test-map-records-$SPLIT -o $RUNNER_TEMP/map-of-split-0
-            echo "::endgroup::"
-          fi
       - uses: actions/upload-artifact@v7
         # a group whose tests did not pass never lands, so its records are of no use
         if: env.RECORDS == 'true'
@@ -437,11 +429,25 @@ jobs:
           # each artifact holds the folder test-map-records-<split>: with merge-multiple, one artifact and more artifacts
           # give the same folders (without it, download-artifact extracts a single artifact into the path itself)
           merge-multiple: true
+      - run: mkdir -p /home/runner/work/ccache
+      - uses: actions/cache/restore@v5
+        # fw mounts its shared ccache there
+        if: runner.environment == 'github-hosted'
+        with:
+          path: /home/runner/work/ccache
+          key: native-coverage-ccache-${{ github.run_id }}
+          restore-keys: native-coverage-ccache
       - uses: ./inet/.github/actions/packages
+        with:
+          coverage: true
       - name: Write the test map
+        env:
+          MODE: coverage
         run: |
-          # the header of the map gives the environment of the test jobs: the commits, the compiler and the features
-          source $GITHUB_WORKSPACE/inet/_scripts/github/configure-omnetpp.sh
+          # The build tables of the map come from the coverage build of the test job, and this job makes the same build
+          # again, with the ccache of the coverage build (plan/pending/build-tables-in-map-jobs.md). The header of the
+          # map gives the environment of the test jobs: the commits, the compiler and the features.
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-omnetpp.sh
 
           echo "::group::Installing opp_repl"
           python3 -m venv $GITHUB_WORKSPACE/venv
@@ -449,9 +455,9 @@ jobs:
           python3 -m pip install "opp_repl @ git+https://github.com/omnetpp/opp_repl.git@$OPP_REPL_COMMIT"
           echo "::endgroup::"
 
-          source $GITHUB_WORKSPACE/inet/_scripts/github/configure-inet.sh
+          source $GITHUB_WORKSPACE/inet/_scripts/github/build-inet.sh
 
-          # a full map needs the records of all splits, and split 0 gives the build tables
+          # a full map needs the records of all splits
           args=()
           for split in $(seq 0 $((SPLIT_COUNT - 1))); do
             if [ ! -d $RUNNER_TEMP/records/test-map-records-$split ]; then
@@ -460,8 +466,17 @@ jobs:
             fi
             args+=(--records $RUNNER_TEMP/records/test-map-records-$split)
           done
-          opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run "${args[@]}" \
-            --build-tables $RUNNER_TEMP/records/test-map-records-0/build-tables.json.gz -o $RUNNER_TEMP/test-map
+
+          # llvm-cov needs a profile to list the functions of the build. An empty profile lists all of them. The merged
+          # profiles of the runs can hold a function of INET with another hash, from another build of its header, and
+          # llvm-cov then leaves the function out.
+          mkdir -p $INET_ROOT/coverage/profiles
+          : > $RUNNER_TEMP/empty.proftext
+          # the LLVM tools of the version of the compiler, which the action packages installs
+          llvm_profdata=llvm-profdata-$(clang -dumpversion | cut -d . -f 1)
+          $llvm_profdata merge -sparse -o $INET_ROOT/coverage/profiles/empty.profdata $RUNNER_TEMP/empty.proftext
+
+          opp_update_test_map --load $INET_ROOT -p inet --no-build --no-run "${args[@]}" -o $RUNNER_TEMP/test-map
           jq . $RUNNER_TEMP/test-map/header.json
           jq -r '"The map of \(.commit) has \(.runs) runs of the protocol tests."' $RUNNER_TEMP/test-map/header.json >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
