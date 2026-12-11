@@ -1,11 +1,19 @@
 %description:
 Tests that the loss window after a retransmission timeout is one full-sized
 segment of data (RFC 5681 section 3.1), also with the timestamp option, which
-takes 12 bytes of each segment. The client (TcpReno, MSS 500, timestamps)
-loses its first flight of four segments. After the timeout, the window
-holds whole segments of 488 bytes: the ACK of the retransmission lets two
-segments go, and no segment of the remaining 12 bytes of an MSS follows
-them.
+takes 12 bytes of each segment. The client (TcpNewReno, MSS 500, timestamps,
+so a full-sized segment carries 488 bytes) loses its first flight of four
+segments. After the timeout, cwnd is the loss window, "1 full-sized segment",
+from which slow start starts (rfc5681.txt:403-408), and the SMSS "does not
+include the TCP/IP headers and options" (rfc5681.txt:135-136), so cwnd is
+488, not 500. The status query at 4.1 s, between the retransmission and its
+ACK, shows it. The ACK of the retransmission adds 488 bytes, in slow start
+min(N, SMSS) (rfc5681.txt:300), and in congestion avoidance SMSS*SMSS/cwnd
+(rfc5681.txt:350), so cwnd is 976, two whole segments: the query at 4.206 s,
+after the two segments, shows cwnd 976, with no room for the remaining 12
+bytes of an MSS. The test does not check ssthresh, which "MUST be set to no
+more than" max(FlightSize / 2, 2*SMSS) = 976 (rfc5681.txt:375-379) and so has
+more than one allowed value.
 
 %inifile: omnetpp.ini
 [General]
@@ -20,6 +28,7 @@ cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
 *.cli_app.sendScript="1.0 2000"
+*.cli_app.statusRequestScript="4.1,4.206"
 *.*_tcp.mss = 500
 *.*_tcp.timestampSupport = true
 *.cli_tcp.initialWindow = "rfc3390"
@@ -46,6 +55,9 @@ while($sor = <FILE>)
 [4.205 A008] A.1000 > B.2000: A 489:977(488) ack 501 win 16384   Option(s): NOP NOP TS(4204,4202)
 [4.205 A009] A.1000 > B.2000: A 977:1465(488) ack 501 win 16384   Option(s): NOP NOP TS(4204,4202)
 [4.207 B003] A.1000 < B.2000: A 501:501(0) ack 1465 win 16384   Option(s): NOP NOP TS(4206,4204)
+%# the status of the client at 4.1 s (after the timeout) and at 4.206 s (after the ACK of the retransmission)
+%contains-regex: stdout
+STATUS: cwnd=488 ssthresh=[0-9]+\n.*STATUS: cwnd=976 ssthresh=[0-9]+\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

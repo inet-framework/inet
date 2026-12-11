@@ -1,8 +1,14 @@
 %description:
 Tests pushSegmentsOnWriteBoundary, the PSH of Linux at the end of a write
-(tcp_mark_push()). The client writes 300 bytes, and 1500 bytes at t=1.1. The
-segment that ends each write has PSH; the full-sized segment in the middle of
-the second write has none.
+(tcp_mark_push()). The client writes 300 bytes at t=1.0, 1000 bytes with
+MSG_MORE at t=1.1, and 1500 bytes at t=1.3. Linux marks the last skb of a
+write with PSH only when the write has no MSG_MORE (tcp_push(),
+tcp.c:750-751; Tcp.ned:529: "on the segment that ends a write without
+MSG_MORE"). So the segment that ends the first write has PSH, and so does
+the segment that ends the third write. The segment that ends the second
+write (A004) has none, although it empties the send queue, where the rule
+of the last buffered segment (Tcp.ned:523) would set PSH. The full-sized
+segment in the middle of the third write (A005) has none either.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,7 +21,7 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 300; 1.1 1500"
+*.cli_app.sendScript="1.0 300; 1.1 1000 more; 1.3 1500"
 *.*_tcp.mss = 1000
 *.cli_tcp.pushSegmentsOnWriteBoundary = true
 
@@ -35,12 +41,14 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:301(300) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 301 win 16384 
-[1.205 A004] A.1000 > B.2000: A 301:1301(1000) ack 501 win 16384 
-[1.407 B003] A.1000 < B.2000: A 501:501(0) ack 1301 win 16384 
-[1.409 A005] A.1000 > B.2000: A P 1301:1801(500) ack 501 win 16384 
-[1.611 B004] A.1000 < B.2000: A 501:501(0) ack 1801 win 16384 
+[1.001 A003] A.1000 > B.2000: A P 1:301(300) ack 501 win 16384
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 301 win 16384
+[1.205 A004] A.1000 > B.2000: A 301:1301(1000) ack 501 win 16384
+[1.407 B003] A.1000 < B.2000: A 501:501(0) ack 1301 win 16384
+[1.409 A005] A.1000 > B.2000: A 1301:2301(1000) ack 501 win 16384
+[1.611 B004] A.1000 < B.2000: A 501:501(0) ack 2301 win 16384
+[1.613 A006] A.1000 > B.2000: A P 2301:2801(500) ack 501 win 16384
+[1.815 B005] A.1000 < B.2000: A 501:501(0) ack 2801 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

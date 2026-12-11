@@ -1,10 +1,22 @@
 %description:
 Tests that the algorithm of a connection is its submodule `algorithm`, of
-the NED type that tcpAlgorithmClass names. The client has Tcp, with its
-default TcpNewReno. The server has LinuxTcp, with TcpCubic, and the
-connection that its listener forks has the type of the listener's
-algorithm. The log prefix shows the path and the NED type of the module
-that writes each line.
+the NED type that tcpAlgorithmClass names (Tcp.ned:533). The client has Tcp,
+with its default TcpNewReno. The server has LinuxTcp, whose tcpAlgorithmClass
+is TcpCubic, but its listener chooses TcpVegas in its open command
+(TcpSocket::setTCPAlgorithmClass(); Tcp.ned:533: "the open command of a socket
+can choose another one"). The listener forks a new connection for the SYN
+(fork = true: listen(), TcpTestClient.ned:21), and the listener itself, conn-3,
+keeps listening. The connection that the listener forks has the
+type of the listener's algorithm, TcpVegas, not the TcpCubic of the module
+parameter: Linux gives a listener the algorithm of TCP_CONGESTION and sets
+icsk_ca_setsockopt (tcp_cong.c:256-257), and a child keeps the algorithm of
+such a listener (tcp_minisocks.c:517-521). The log prefix shows the path and
+the NED type of the module that writes each line.
+
+The check requires an algorithm line of TcpVegas from a server connection other
+than the listener conn-3, which only the fork makes (without the fork, conn-3
+itself carries the data), and no algorithm line of the server that names TcpCubic.
+So a fork that takes the algorithm of the module parameter fails.
 
 %inifile: omnetpp.ini
 [General]
@@ -44,6 +56,9 @@ cmdenv-log-prefix="{%d|%y} "
 *.srv_app.tClose=-1s
 
 *.srv_tcp.typename = "LinuxTcp"
+*.srv_app.tcpAlgorithmClass = "TcpVegas"
+# the listener forks a connection for the SYN (TcpTestClient.ned:21)
+*.srv_app.fork = true
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: postrun.pl
@@ -61,8 +76,12 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 {TcpTestNet1.cli_tcp.conn-0.algorithm|inet.transportlayer.tcp.flavours.TcpNewReno}
-%contains: postrun-command(1).out
-{TcpTestNet1.srv_tcp.conn-3.algorithm|inet.transportlayer.tcp.flavours.TcpCubic}
+%# the forked connection: a server connection other than the listener conn-3, with TcpVegas
+%contains-regex: postrun-command(1).out
+\{TcpTestNet1\.srv_tcp\.conn-(?!3\.)[0-9]+\.algorithm\|inet\.transportlayer\.tcp\.flavours\.TcpVegas\}
+%# no connection of the server has the TcpCubic of the module parameter
+%not-contains-regex: postrun-command(1).out
+\{TcpTestNet1\.srv_tcp\.[^|}]*\|[^}]*TcpCubic\}
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -1,11 +1,20 @@
 %description:
 Tests the receive RTT of Linux with timestamps (tcp_rcv_rtt_measure_ts()).
 The client of LinuxTcp sends 30000 bytes at t=1; the server reports its
-receive RTT at t=1.5 through the status query. Each data segment of at least
-one MSS with a new TSecr gives a sample, now minus TSecr: the first one
-echoes the SYN-ACK and includes the idle time, the next ones the ACKs of the
-server, so the estimate falls to the RTT of the path, 4 ms (1 ms each way
-between each host and the tester).
+receive RTT through the status query at t=1.004, between the first and the
+second flight, and at t=1.5. Each data segment of at least one MSS with a new
+TSecr gives a sample, now minus TSecr (tcp_input.c:893-909). An estimate
+takes the first sample, and each sample that is smaller, as it is
+(tcp_input.c:834-835). The first flight echoes the SYN-ACK (TSecr 2) and
+arrives at 1.002, so its sample is 1000 ms and includes the idle time: rcvRtt
+is 1 s at 1.004. The second flight echoes the ACKs of the server (TSecr 1002)
+and arrives at 1.006; its sample, 4 ms, is smaller, so at t=1.5 the estimate
+is the RTT of the path, 4 ms (1 ms each way between each host and the
+tester). The window-based estimator (tcp_rcv_rtt_measure(),
+tcp_input.c:858-874) gives no sample here: its first measurement ends when
+rcv_nxt passes the right edge of the window at its start, 64 KB later, and
+only 30000 bytes come. So a receiver without the timestamp samples reports 0
+at t=1.004.
 
 %inifile: omnetpp.ini
 [General]
@@ -45,10 +54,10 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tClose=-1s
 
 *.*_tcp.typename = "LinuxTcp"
-*.srv_app.statusRequestScript="1.5"
+*.srv_app.statusRequestScript="1.004,1.5"
 sim-time-limit = 3s
 
 %#--------------------------------------------------------------------------------------------------------------
 %contains-regex: stdout
-STATUS: rcvRtt=0\.004 rcvSpace=
+STATUS: rcvRtt=1 rcvSpace=.*STATUS: rcvRtt=0\.004 rcvSpace=
 %#--------------------------------------------------------------------------------------------------------------
