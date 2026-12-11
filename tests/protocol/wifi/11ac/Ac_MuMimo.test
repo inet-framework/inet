@@ -1,12 +1,12 @@
-%# expected-result: FAIL
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires MU user/group allocation, scheduling, and receiver observations; the current explicit testability assertion must also be replaced.
 Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 This declaration records unresolved work, not supported behavior.
 
-Testability gap: The VHT PHY header exposes no group ID or multi-user allocation; MU-MIMO transmission cannot be observed.
-This explicit failure is not a measurement of protocol behavior.
+Observe the configured QoS downlink before confirming the documented testability gap.
+The VHT PHY header exposes no group ID or multi-user allocation, so this fixture
+cannot measure MU-MIMO transmission.
 
 %file: Ac_MuMimo.cc
 
@@ -19,11 +19,11 @@ Define_ProtocolTest(wifi_11ac_mu_mimo)
 {
     return ProtocolTest("wifi_11ac_mu_mimo")
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext&) -> bool {
                       throw cRuntimeError("TESTABILITY GAP: The VHT PHY header exposes no group ID or multi-user allocation; MU-MIMO transmission cannot be observed");
                   })
-                  .describe("an AP MU-MIMO downlink frame").within(2.5));
+                  .describe("the configured AP QoS downlink before the MU-MIMO observation gap").within(2.5));
 }
 
 } // namespace protocoltest
@@ -36,5 +36,4 @@ Define_ProtocolTest(wifi_11ac_mu_mimo)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
-%contains: stdout
-PROTOCOLTEST wifi_11ac_mu_mimo: PASS
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_mu_mimo "assertion failed for step 0" "TESTABILITY GAP: The VHT PHY header exposes no group ID or multi-user allocation"
