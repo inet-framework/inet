@@ -72,10 +72,25 @@ static std::vector<uint8_t> makeRawResponse(uint16_t wireAid, const std::vector<
 }
 
 template<typename Frame>
-static Ptr<const Frame> deserializeFrame(const std::vector<uint8_t>& bytes)
+static Ptr<const Frame> deserializeFrame(const std::vector<uint8_t>& bytes, int flags = 0)
 {
     Packet packet("response", makeShared<BytesChunk>(bytes));
-    return packet.popAtFront<Frame>(B(bytes.size()));
+    return packet.popAtFront<Frame>(B(bytes.size()), flags);
+}
+
+template<typename Operation>
+static void requireFailure(Operation operation, const char *diagnostic)
+{
+    bool rejected = false;
+    try {
+        operation();
+    }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find(diagnostic) == std::string::npos)
+            throw;
+        rejected = true;
+    }
+    ASSERT(rejected);
 }
 
 %activity:
@@ -106,35 +121,19 @@ for (int i = 0; i < 8; i++) {
 }
 
 auto zeroRateFrame = makeResponse(0);
-bool zeroRateSerializationRejected = false;
-try {
-    serializeFrame(zeroRateFrame);
-}
-catch (const cRuntimeError&) {
-    zeroRateSerializationRejected = true;
-}
-ASSERT(zeroRateSerializationRejected);
+requireFailure([&]() { serializeFrame(zeroRateFrame); }, "Malformed Supported Rates element length: 0");
 
+const int allowInvalid = Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE;
 auto nineRateRaw = makeRawResponse(0xC001, {1, 2, 3, 4, 5, 6, 7, 8, 9});
-bool nineRateDeserializationRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(nineRateRaw);
-}
-catch (const cRuntimeError&) {
-    nineRateDeserializationRejected = true;
-}
-ASSERT(nineRateDeserializationRejected);
+auto invalidPrimary = deserializeFrame<Ieee80211AssociationResponseFrame>(nineRateRaw, allowInvalid);
+ASSERT(invalidPrimary->isIncorrect() && invalidPrimary->isComplete());
+ASSERT(invalidPrimary->getAid() == 1 && invalidPrimary->getSupportedRates().numRates == 0);
 
 auto truncatedPrimary = makeRawResponse(0xC001, {1});
 truncatedPrimary[7] = 2;
-bool truncatedPrimaryRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(truncatedPrimary);
-}
-catch (const cRuntimeError&) {
-    truncatedPrimaryRejected = true;
-}
-ASSERT(truncatedPrimaryRejected);
+invalidPrimary = deserializeFrame<Ieee80211AssociationResponseFrame>(truncatedPrimary, allowInvalid);
+ASSERT(invalidPrimary->isIncorrect() && !invalidPrimary->isComplete());
+ASSERT(invalidPrimary->getAid() == 1 && invalidPrimary->getSupportedRates().numRates == 0);
 
 // An eight-rate primary element and a five-rate Extended Supported Rates
 // element preserve both rate values and basic membership.
@@ -163,52 +162,28 @@ for (int i = 0; i < 5; i++) {
     ASSERT(splitDecoded->getExtendedSupportedRates().basicRate[i] == (i == 1 || i == 4));
 }
 
-auto extendedZero = makeRawResponse(0xC001, {1});
-extendedZero.push_back(50);
-extendedZero.push_back(0);
-bool extendedZeroRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(extendedZero);
+struct RatesSuffixCase {
+    std::vector<uint8_t> suffix;
+    bool complete;
+    bool correct;
+    bool hasExtendedRates;
+};
+for (const auto& test : std::vector<RatesSuffixCase>{
+        {{50, 1, 2}, true, true, true},
+        {{50, 0}, true, false, false},
+        {{50, 2, 2}, false, false, false},
+        {{50, 1, 2, 50, 1, 3}, true, false, true},
+        {{1, 1, 2}, true, false, false}}) {
+    auto bytes = makeRawResponse(0xC001, {1});
+    bytes.insert(bytes.end(), test.suffix.begin(), test.suffix.end());
+    auto frame = deserializeFrame<Ieee80211AssociationResponseFrame>(bytes, allowInvalid);
+    ASSERT(frame->isCorrect() == test.correct && frame->isComplete() == test.complete);
+    ASSERT(frame->getAid() == 1);
+    ASSERT(frame->getSupportedRates().numRates == 1 && frame->getSupportedRates().rate[0] == 0.5);
+    ASSERT(frame->getExtendedSupportedRatesPresent() == test.hasExtendedRates);
+    if (test.hasExtendedRates)
+        ASSERT(frame->getExtendedSupportedRates().numRates == 1 && frame->getExtendedSupportedRates().rate[0] == 1);
 }
-catch (const cRuntimeError&) {
-    extendedZeroRejected = true;
-}
-ASSERT(extendedZeroRejected);
-
-auto extendedTruncated = makeRawResponse(0xC001, {1});
-extendedTruncated.push_back(50);
-extendedTruncated.push_back(2);
-extendedTruncated.push_back(2);
-bool extendedTruncatedRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(extendedTruncated);
-}
-catch (const cRuntimeError&) {
-    extendedTruncatedRejected = true;
-}
-ASSERT(extendedTruncatedRejected);
-
-auto extendedDuplicate = makeRawResponse(0xC001, {1});
-extendedDuplicate.insert(extendedDuplicate.end(), {50, 1, 2, 50, 1, 3});
-bool extendedDuplicateRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(extendedDuplicate);
-}
-catch (const cRuntimeError&) {
-    extendedDuplicateRejected = true;
-}
-ASSERT(extendedDuplicateRejected);
-
-auto primaryDuplicate = makeRawResponse(0xC001, {1});
-primaryDuplicate.insert(primaryDuplicate.end(), {1, 1, 2});
-bool primaryDuplicateRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(primaryDuplicate);
-}
-catch (const cRuntimeError&) {
-    primaryDuplicateRejected = true;
-}
-ASSERT(primaryDuplicateRejected);
 
 // IEEE Std 802.11-2024, 9.2.2, 9.3.3.6/Table 9-65,
 // 9.3.3.8/Table 9-67, and 9.4.1.8/Figure 9-146 require the marked
@@ -246,54 +221,25 @@ ASSERT(deserializeFrame<Ieee80211ReassociationResponseFrame>(unsuccessfulReassoc
 
 for (uint16_t invalidWireAid : {uint16_t(1), uint16_t(0x8001), uint16_t(0xC000), uint16_t(0xC7D8)}) {
     auto invalidWire = makeRawResponse(invalidWireAid, {1});
-    bool rejected = false;
-    try {
-        deserializeFrame<Ieee80211AssociationResponseFrame>(invalidWire);
-    }
-    catch (const cRuntimeError&) {
-        rejected = true;
-    }
-    ASSERT(rejected);
-    rejected = false;
-    try {
-        deserializeFrame<Ieee80211ReassociationResponseFrame>(invalidWire);
-    }
-    catch (const cRuntimeError&) {
-        rejected = true;
-    }
-    ASSERT(rejected);
+    const char *diagnostic = (invalidWireAid & 0xC000) == 0xC000 ?
+            "Malformed successful Association Response AID:" : "missing marker 0xC000";
+    requireFailure([&]() { deserializeFrame<Ieee80211AssociationResponseFrame>(invalidWire); }, diagnostic);
+    requireFailure([&]() { deserializeFrame<Ieee80211ReassociationResponseFrame>(invalidWire); }, diagnostic);
 }
 
 for (short invalidLogicalAid : {short(0), short(2008)}) {
     auto invalidAssociation = makeResponse(1, SC_SUCCESSFUL, invalidLogicalAid);
-    bool rejected = false;
-    try {
-        serializeFrame(invalidAssociation);
-    }
-    catch (const cRuntimeError&) {
-        rejected = true;
-    }
-    ASSERT(rejected);
     auto invalidReassociation = makeReassociationResponse(invalidLogicalAid);
-    rejected = false;
-    try {
-        serializeFrame(invalidReassociation);
-    }
-    catch (const cRuntimeError&) {
-        rejected = true;
-    }
-    ASSERT(rejected);
+    auto diagnostic = "Malformed successful Association Response AID: " + std::to_string(invalidLogicalAid);
+    requireFailure([&]() { serializeFrame(invalidAssociation); }, diagnostic.c_str());
+    requireFailure([&]() { serializeFrame(invalidReassociation); }, diagnostic.c_str());
 }
 
 auto unsuccessfulWithAid = makeRawResponse(1, {1}, SC_DATARATE_UNSUP);
-bool unsuccessfulAidRejected = false;
-try {
-    deserializeFrame<Ieee80211AssociationResponseFrame>(unsuccessfulWithAid);
-}
-catch (const cRuntimeError&) {
-    unsuccessfulAidRejected = true;
-}
-ASSERT(unsuccessfulAidRejected);
+requireFailure([&]() { deserializeFrame<Ieee80211AssociationResponseFrame>(unsuccessfulWithAid); },
+        "Malformed unsuccessful Association Response AID: expected zero, got 0x0001");
+requireFailure([&]() { deserializeFrame<Ieee80211ReassociationResponseFrame>(unsuccessfulWithAid); },
+        "Malformed unsuccessful Association Response AID: expected zero, got 0x0001");
 
 // IEEE Std 802.11-2024, 9.4.2.3 reserves FF for the HT BSS membership selector.
 auto maximumRateFrame = makeResponse(1);
@@ -337,14 +283,7 @@ auto unrepresentableRateFrame = makeResponse(1);
 auto unrepresentableRates = unrepresentableRateFrame->getSupportedRates();
 unrepresentableRates.rate[0] = 65;
 unrepresentableRateFrame->setSupportedRates(unrepresentableRates);
-bool unrepresentableRateRejected = false;
-try {
-    serializeFrame(unrepresentableRateFrame);
-}
-catch (const cRuntimeError&) {
-    unrepresentableRateRejected = true;
-}
-ASSERT(unrepresentableRateRejected);
+requireFailure([&]() { serializeFrame(unrepresentableRateFrame); }, "Unsupported Supported Rate value: 65 Mb/s");
 
 const double nLegacyRates[] = {1, 2, 5.5, 6, 11, 12, 24};
 const auto *nModeSet = physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)");

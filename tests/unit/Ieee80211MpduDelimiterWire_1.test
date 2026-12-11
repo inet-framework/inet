@@ -51,7 +51,9 @@ for (int length : {-1, 4096}) {
     try {
         output.peekDataAsBytes();
     }
-    catch (const cRuntimeError&) {
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find("HT MPDU delimiter length is outside the 12-bit range: " + std::to_string(length)) == std::string::npos)
+            throw;
         rejected = true;
     }
     ASSERT(rejected);

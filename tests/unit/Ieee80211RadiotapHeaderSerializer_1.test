@@ -129,9 +129,11 @@ check(ampdu, {0x00, 0x00, 0x14, 0x00, 0x02, 0x00, 0x10, 0x00, 0x10, 0x00, 0x00, 
 std::vector<uint8_t> rxFlagsBytes = {0x00, 0x00, 0x0f, 0x00, 0x02, 0x40, 0x08, 0x00, 0x10, 0x00, 0x34, 0x12, 0x17, 0x05, 0x07};
 auto rxFlags = deserialize(rxFlagsBytes);
 require(rxFlags->isImproperlyRepresented(), "rxFlags: the header must be improperly represented");
-require(rxFlags->getFlags() == RADIOTAP_FLAG_FCS_AT_END && rxFlags->getMcsIndex() == 7, "rxFlags: the represented fields must be read");
+require(rxFlags->getFlags() == RADIOTAP_FLAG_FCS_AT_END &&
+        rxFlags->getMcsKnown() == 0x17 && rxFlags->getMcsFlags() == 0x05 && rxFlags->getMcsIndex() == 7,
+        "rxFlags: the represented fields must be read");
 Packet rxFlagsCopy("copy", rxFlags);
-require(rxFlagsCopy.peekAllAsBytes()->getBytes() == rxFlagsBytes, "rxFlags: an unchanged header must serialize to its original bytes");
+require(rxFlagsCopy.peekAllAsBytes()->getBytes() == rxFlagsBytes, "rxFlags: an unchanged header must retain its original captured bytes");
 EV << "rxFlags: skipped\n";
 
 // Bit 18 has no defined size. Bytes resembling an MCS field after it must remain uninterpreted.
@@ -157,7 +159,9 @@ bool refused = false;
 try {
     computeIeee80211RadiotapHeaderLength(1 << 14);
 }
-catch (cRuntimeError& e) {
+catch (const cRuntimeError& error) {
+    if (std::string(error.what()).find("The Radiotap present word 0x00004000 has fields that Ieee80211RadiotapHeader does not represent") == std::string::npos)
+        throw;
     refused = true;
 }
 require(refused, "length: bit 14 must be refused");
