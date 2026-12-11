@@ -4,30 +4,24 @@ Repair requires production QoS aggregation selection, transmission, receive inte
 Evidence and deferred-repair decision: doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
 This declaration records unresolved work, not supported behavior.
 
-Observe a VHT A-MPDU subframe. Aggregation construction exists, but the production
-originator invocation is commented out and the default policy never aggregates.
+Observe a complete aggregate in INET's modeled delimiter representation for
+fixture-sized MPDUs. Require at least two QoS MPDUs carrying the selected UDP
+flow at the station's VHT MAC-to-radio handoff. The first transmission may
+already be an aggregate. The probe confirms association, MAC input, and
+selected VHT traffic before accepting the aggregate timeout as a limitation.
 
 %file: Ac_Ampdu.cc
 
-#include "ProtocolTest.h"
+#include "WifiAmpduProbeSupport.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
 Define_ProtocolTest(wifi_11ac_ampdu)
 {
-    return ProtocolTest("wifi_11ac_ampdu")
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
-                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
-                  .describe("AP successfully receives QoS DATA for the selected flow").within(2.0))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("Ieee80211MpduSubframeHeader.length >= 0")
-                  .describe("a frame containing an A-MPDU subframe header").within(0.1));
+    return testModeledAmpdu<physicallayer::Ieee80211VhtMode>("wifi_11ac_ampdu");
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
@@ -37,11 +31,11 @@ Define_ProtocolTest(wifi_11ac_ampdu)
 **.wlan[*].mac.hcf.blockAckVariant = "compressed"
 *.ap.wlan[*].mac.hcf.isBlockAckSupported = true
 *.sta1.app[0].sendInterval = 0.1ms
+*.sta1.app[0].localPort = 4000
 include ../../ini/_ac.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 10000B
-**.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
-**.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = 100
+**.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_ampdu "deadline missed for step 1"
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_ampdu "deadline missed for step 3"
