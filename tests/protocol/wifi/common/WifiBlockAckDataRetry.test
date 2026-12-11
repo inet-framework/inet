@@ -4,9 +4,9 @@ receiver, TID, and starting sequence. The radio tap clears the first bitmap, dro
 reply, or drops every reply to exercise the retry limits zero through four.
 With a successful BAR retry, the original DATA needs no retransmission. When retries are exhausted
 or the bitmap reports missing DATA, INET retransmits the original DATA.
-Real association and ADDBA precede the DATA exchange.
-The AP receives the soliciting BAR and its Basic Block Ack bit zero refers to the DATA's
-full starting Sequence Control, including the fragment number (IEEE 802.11-2016, 9.3.1.9.2).
+The AP receives the original DATA and each soliciting BAR. The AP's SIFS Basic Block Ack uses
+the DATA's TID and full Sequence Control, and the station's received feedback must be the same
+packet with the expected receipt bit (IEEE 802.11-2016, 9.3.1.9.2).
 Match the original packet rather than requiring a Retry flag in this
 historical non-DMG Basic Block Ack agreement.
 
@@ -15,8 +15,15 @@ historical non-DMG Basic Block Ack agreement.
 %file: BlockAckDataRetry.cc
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
+#include "WifiBlockAckTestSupport.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 
 namespace inet::protocoltest {
+
+static const char *stationMac = "sta1.wlan[0].mac";
+static const char *apMac = "ap.wlan[0].mac";
+static const char *feedbackFilter = "ieee80211mac.type == 25 && ieee80211mac.receiverAddress.getInt() == {originator}";
+
 static void clearBitmap(Packet *packet)
 {
     std::vector<Ptr<Chunk>> prefix;
@@ -39,8 +46,7 @@ static bool matchesOriginalData(const MatchContext& c)
     auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
     return data && data->getType() == ST_DATA_WITH_QOS &&
         c.event.treeId == c.get("dataTree").intValue() &&
-        data->getTransmitterAddress().getInt() == c.get("sta1").intValue() &&
-        data->getReceiverAddress().getInt() == c.get("recipient").intValue() &&
+        matchesBlockAckTestPeers(c, *data, false) &&
         data->getSequenceNumber().get() == c.get("sequence").intValue() &&
         data->getTid() == c.get("tid").intValue() && data->getFragmentNumber() == c.get("fragment").intValue();
 }
@@ -49,14 +55,94 @@ static cValue txopStart(const PacketEvent&)
 {
     auto root = cSimulation::getActiveSimulation()->getSystemModule();
     auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
-    return cValue(txop->getStart().dbl());
+    return cValue(txop->getStart().raw());
+}
+
+static cValue packetTree(const PacketEvent& e)
+{
+    return cValue(e.treeId);
+}
+
+template<typename Header>
+static bool matchesFeedbackFields(const MatchContext& c, const Header& header, bool response)
+{
+    return matchesBlockAckTestPeers(c, header, response) && header.getTidInfo() == c.get("tid").intValue() &&
+        header.getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+        header.getFragmentNumber() == c.get("fragment").intValue();
+}
+
+static void expectBarAtAp(ProtocolTest& test, bool retry, bool guardRecovery = false)
+{
+    test.once(on(stationMac).signal("packetSentToLower")
+            .filterEvent([retry](const MatchContext& c) {
+                return c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_BLOCKACK_REQ ||
+                    (retry && matchesOriginalData(c));
+            })
+            .assertEvent([retry](const MatchContext& c) {
+                auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return bar && matchesFeedbackFields(c, *bar, false) &&
+                    (!retry || txopStart(c.event).intValue() > c.get("barGrant").intValue());
+            })
+            .capture("barTree", packetTree)
+            .capture("barGrant", txopStart)
+            .describe(retry ? "retry the selected BAR in a fresh TXOP" : "send a Basic BAR for the original DATA").within(0.02));
+    if (guardRecovery)
+        test.meanwhile(never(on(stationMac).signal("packetSentToLower")
+            .filterEvent([](const MatchContext& c) {
+                auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return matchesOriginalData(c) || (bar && matchesFeedbackFields(c, *bar, false));
+            }).describe("retry the original DATA or send another matching BAR while feedback is due").within(0.01)));
+    test.once(on(apMac).signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("barTree").intValue(); })
+            .assertEvent([](const MatchContext& c) {
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return isIntactBlockAckTestFrame(c.event.packet) && matchesFeedbackFields(c, *bar, false);
+            })
+            .capture("feedbackStart", [](const PacketEvent& e) {
+                auto end = e.packet->getTag<SignalTimeInd>()->getEndTime();
+                auto sifs = e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
+                return cValue((end + sifs).raw());
+            })
+            .describe("the AP receives that Basic BAR intact").within(0.02));
+}
+
+static void expectFeedbackFromAp(ProtocolTest& test, const char *treeKey)
+{
+    test.once(on(apMac).signal("packetSentToLower").filterPacket("ieee80211mac.type == 25")
+            .assertEvent([](const MatchContext& c) {
+                auto ba = dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return ba && matchesFeedbackFields(c, *ba, true) &&
+                    ba->getBlockAckBitmap(0).getBit(c.get("fragment").intValue());
+            })
+            .capture(treeKey, packetTree)
+            .describe("the AP submits Basic Block Ack for that BAR with the original DATA bit set").within(0.001))
+        .once(on("ap.wlan[0].radio").signal("transmissionStateChanged").filterValue(IRadio::TRANSMISSION_STATE_TRANSMITTING)
+            .assertEvent([tree = std::string(treeKey)](const MatchContext& c) {
+                auto radio = check_and_cast<const IRadio *>(c.event.module);
+                auto transmission = radio->getTransmissionInProgress();
+                return transmission && transmission->getPacket()->getTreeId() == c.get(tree.c_str()).intValue() &&
+                    transmission->getStartTime().raw() == c.get("feedbackStart").intValue();
+            })
+            .describe("the AP transmits that Block Ack one SIFS after the selected BAR").within(0.001));
+}
+
+static void expectFeedbackAtStation(ProtocolTest& test, bool receivedBit)
+{
+    test.once(on(stationMac).signal("packetReceivedFromLower").filterPacket(feedbackFilter)
+        .assertEvent([receivedBit](const MatchContext& c) {
+            auto ba = dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+            return ba && c.event.treeId == c.get("feedbackTree").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                matchesFeedbackFields(c, *ba, true) && ba->getBlockAckBitmap(0).getBit(c.get("fragment").intValue()) == receivedBit;
+        })
+        .describe(receivedBit ? "sta1 receives the AP's matching positive Block Ack for the retried BAR" :
+            "sta1 receives the matching Block Ack with the original DATA bit cleared by the tap").within(0.01));
 }
 
 static ProtocolTest retryProgram(const char *name, int64_t retries, bool recoverReply, bool negativeBitmap)
 {
     auto test = ProtocolTest(name);
-    const char *feedback = "ieee80211mac.type == 25 && ieee80211mac.receiverAddress.getInt() == {sta1}";
-    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+    expectImmediateAddba(test, 1.05, "basic");
+    test.once(on(stationMac).signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                 return data && data->getAckPolicy() == BLOCK_ACK;
@@ -67,115 +153,54 @@ static ProtocolTest retryProgram(const char *name, int64_t retries, bool recover
             .capture("fragment", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber());
             })
-            .capture("tid", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
-            })
-            .capture("dataTree", [](const PacketEvent& event) { return cValue(event.treeId); })
-            .capture("recipient", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
-            .capture("sta1", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
-            })
+            .capture("dataTree", packetTree)
             .assertEvent([](const MatchContext& c) {
                 const auto& data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return !data->getRetry() && !data->getMoreFragments() && data->getFragmentNumber() == 0;
+                return matchesBlockAckTestPeers(c, *data, false) && data->getTid() == c.get("tid").intValue() &&
+                    !data->getRetry() && !data->getAMsduPresent() && !data->getMoreFragments() && data->getFragmentNumber() == 0;
             })
-            .describe("first standalone DATA under the accepted agreement").within(1.05))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("ieee80211mac.type == 24")
+            .describe("first standalone DATA under the accepted agreement").within(0.02))
+        .once(on(apMac).signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
             .assertEvent([](const MatchContext& c) {
-                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
-                return bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    bar->getFragmentNumber() == c.get("fragment").intValue() &&
-                    bar->getTidInfo() == c.get("tid").intValue();
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return matchesOriginalData(c) && data->getAckPolicy() == BLOCK_ACK && isIntactBlockAckTestFrame(c.event.packet);
             })
-            .capture("barTree", [](const PacketEvent& event) { return cValue(event.treeId); })
-            .capture("barTxop0", txopStart)
-            .describe("BAR requests feedback for the outstanding DATA").within(0.02))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("barTree").intValue(); })
-            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
-            .describe("AP successfully receives that BAR").within(0.02));
-    auto reply = tap("radioMedium").from("ap").to("sta1").filterPacket(feedback);
+            .describe("the AP receives the original Block Ack-policy DATA intact").within(0.02));
+    expectBarAtAp(test, false);
+    auto reply = tap("radioMedium").from("ap").to("sta1").filterPacket(feedbackFilter);
     if (negativeBitmap)
         test.meanwhile(reply.nth(1).mutate(clearBitmap).describe("clear the first feedback bitmap at the originator"));
     else if (recoverReply)
         test.meanwhile(reply.nth(1).drop().describe("lose the first Block Ack at the originator"));
     else
         test.meanwhile(reply.drop().describe("lose every Block Ack at the originator"));
-    test.once(on("ap.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket(feedback)
-            .capture("feedbackTreeId", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.treeId));
-            })
-            .assertEvent([](const MatchContext& c) {
-                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    ba->getFragmentNumber() == c.get("fragment").intValue() &&
-                    ba->getTidInfo() == c.get("tid").intValue() && ba->getBlockAckBitmap(0).getBit(0);
-            })
-            .describe("the AP acknowledges the captured DATA at the full starting Sequence Control").within(0.02));
+    expectFeedbackFromAp(test, recoverReply ? "firstFeedbackTree" : "feedbackTree");
     if (negativeBitmap)
-        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket(feedback)
-            .assertEvent([](const MatchContext& c) {
-                return !c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getBlockAckBitmap(0).getBit(0);
-            })
-            .describe("sta1 receives a clear bit for the captured DATA").within(0.02));
+        expectFeedbackAtStation(test, false);
     else if (recoverReply)
-        test.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+        test.meanwhile(never(on(stationMac).signal("packetReceivedFromLower")
             .filterEvent([](const MatchContext& c) {
-                return c.event.treeId == c.get("feedbackTreeId").intValue();
+                return c.event.treeId == c.get("firstFeedbackTree").intValue();
             })
             .describe("sta1 receives the first Block Ack sent by the AP").within(0.002)));
     else
-        test.meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket(feedback)
+        test.meanwhile(never(on(stationMac).signal("packetReceivedFromLower")
+            .filterPacket(feedbackFilter)
             .filterEvent([](const MatchContext& c) {
                 auto ba = dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return ba && ba->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
-                    ba->getTidInfo() == c.get("tid").intValue() &&
-                    ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    ba->getFragmentNumber() == c.get("fragment").intValue();
+                return ba && matchesFeedbackFields(c, *ba, true);
             }).describe("sta1 receives feedback for the selected retry batch").within(0.12)));
     for (int64_t index = 0; index < retries; index++) {
-        auto previousTxop = "barTxop" + std::to_string(index);
-        auto nextTxop = "barTxop" + std::to_string(index + 1);
-        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                .filterEvent([](const MatchContext& c) {
-                    return c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_BLOCKACK_REQ || matchesOriginalData(c);
-                })
-                .assertEvent([previousTxop](const MatchContext& c) {
-                    auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                    return bar && bar->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
-                        bar->getTidInfo() == c.get("tid").intValue() && bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                        txopStart(c.event).doubleValue() > c.get(previousTxop.c_str()).doubleValue();
-                })
-                .capture(nextTxop.c_str(), txopStart)
-                .describe("retry the same BAR in a new TXOP before retrying its DATA").within(0.02));
+        expectBarAtAp(test, true, recoverReply);
+        expectFeedbackFromAp(test, "feedbackTree");
     }
-    if (recoverReply)
-        return test.once(on("sta1.wlan[0].mac").source("sta1.wlan[0].mac")
-                .filterEvent([](const MatchContext& c) {
-                    if (!c.event.packet || (c.event.kind != EventKind::ReceivedFromLower && c.event.kind != EventKind::SentToLower))
-                        return false;
-                    auto header = c.event.packet->peekAtFront<Ieee80211MacHeader>();
-                    return (c.event.kind == EventKind::ReceivedFromLower && header->getType() == ST_BLOCKACK &&
-                            header->getReceiverAddress().getInt() == c.get("sta1").intValue()) ||
-                        (c.event.kind == EventKind::SentToLower && (header->getType() == ST_BLOCKACK_REQ || matchesOriginalData(c)));
-                })
-                .assertEvent([](const MatchContext& c) {
-                    if (c.event.kind != EventKind::ReceivedFromLower)
-                        return false;
-                    auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                    return reply->getTidInfo() == c.get("tid").intValue() &&
-                        reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                        reply->getFragmentNumber() == c.get("fragment").intValue() &&
-                        reply->getBlockAckBitmap(0).getBit(0);
-                })
-                .describe("the BAR retry receives a Block Ack").within(0.01))
-            .never(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent(matchesOriginalData)
+    if (recoverReply) {
+        expectFeedbackAtStation(test, true);
+        return test.never(on(stationMac).signal("packetSentToLower").filterEvent(matchesOriginalData)
                 .describe("DATA acknowledged by the retried BAR is not sent again").within(0.03));
-    return test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+    }
+    return test.once(on(stationMac).signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 return c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_BLOCKACK_REQ || matchesOriginalData(c);
             })
