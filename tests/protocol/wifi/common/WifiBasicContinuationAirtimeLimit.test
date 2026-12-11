@@ -4,7 +4,7 @@ When a queued aggregate exceeds the remaining TXOP airtime, a 1,066-byte single-
 %extraargs: -r 0..1
 
 %file: BasicContinuationAirtimeLimit.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/contract/IOriginatorQosMacDataService.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -56,18 +56,20 @@ static ProtocolTest checkAirtime(const char *name, bool aggregate)
             return context.event.time >= earliest && header && header->getAckPolicy() == BLOCK_ACK;
         });
     };
-    return ProtocolTest(name)
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211AddbaResponse)").describe("the station obtains a Basic agreement").within(1.019))
-        .once(basicData(SimTime(1020, SIMTIME_MS)).assertEvent([](const MatchContext& context) {
+    auto test = ProtocolTest(name);
+    expectImmediateAddba(test, 1.019, "basic");
+    return test.once(basicData(SimTime(1020, SIMTIME_MS)).assertEvent([](const MatchContext& context) {
                 auto hcf = check_and_cast<ContinuationAirtimeHcf *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.hcf"));
                 return hcf->precedingTreeId == context.event.treeId && hcf->aggregateLength == B(2132);
-            }).capture("continuationTime", [](const PacketEvent& event) {
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
-            }).capture("grant", [=](const PacketEvent&) {
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("grant", [=](const PacketEvent&) {
                 return cValue(access()->getTxopProcedure()->getStart().dbl());
             }).describe("the station sends the first Basic DATA").within(0.03))
+        .once(openingTransmissionStarted()
+            .capture("openingEnd", [](const PacketEvent& event) {
+                auto radio = check_and_cast<const IRadio *>(event.module);
+                return cValue(radio->getTransmissionInProgress()->getEndTime().raw());
+            }).describe("the selected opening DATA reaches the PHY"))
         .once(basicData().assertEvent([=](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
@@ -75,16 +77,18 @@ static ProtocolTest checkAirtime(const char *name, bool aggregate)
             auto txop = access()->getTxopProcedure();
             auto hcf = check_and_cast<ContinuationAirtimeHcf *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.hcf"));
             auto start = SimTime(context.get("grant").doubleValue());
-            auto delta = context.event.time - SimTime(context.get("continuationTime").doubleValue());
             auto deadline = start + txop->getLimit();
             auto feedback = 2 * mode->getSifsTime() + mode->getDuration(LENGTH_BLOCKACKREQ) + mode->getDuration(LENGTH_BASIC_BLOCKACK);
             auto aggregateEnd = context.event.time + mode->getDuration(hcf->aggregateLength) + feedback;
             return header->getAMsduPresent() == aggregate && packet->getByteLength() == (aggregate ? 2132 : 1066) &&
                 mode->getDataMode()->getNetBitrate() == bps(6000000) &&
                 (aggregate ? aggregateEnd <= deadline : aggregateEnd > deadline && context.event.treeId == hcf->singleTreeId) &&
-                delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) &&
                 txop->getStart() == start &&
                 context.event.time + mode->getDuration(packet->getDataLength()) + feedback <= deadline;
+        }).capture("openingRequestTree", captureOpeningRequest)
+        .capture("continuationSifs", [](const PacketEvent& event) {
+            auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            return cValue(mode->getSifsTime().raw());
         }).capture("peer", [](const PacketEvent& event) {
             return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
         }).capture("tid", [](const PacketEvent& event) {
@@ -94,7 +98,11 @@ static ProtocolTest checkAirtime(const char *name, bool aggregate)
         }).capture("feedbackStart", [](const PacketEvent& event) {
             auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
-        }).describe("the candidate that fits continues after SIFS").within(0.004))
+        }).describe("the candidate that fits is selected for continuation").within(0.004))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& context) {
+            return openingTransmission(context)->getStartTime().raw() ==
+                context.get("openingEnd").intValue() + context.get("continuationSifs").intValue();
+        }).describe("the selected continuation transmits one SIFS after the opening DATA"))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([](const MatchContext& context) {
                 auto packet = context.event.packet;
