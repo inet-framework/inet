@@ -13,9 +13,18 @@ the marked segment.
 
 Host under test: host1, with DcTcp and the delayed ACK (the default), which listens at the
 port 1000; host2 connects with classic ECN (tcpEcnMode "rfc3168") and sends 30000 bytes at
-0.2 s, and the tap marks the 5th data segment of host2 CE. Observation: level 1, host1 sends no
-ACK of exactly three segments, as the delayed ACK of unmarked data, and then an ACK of exactly
-five segments.
+0.2 s, and the tap marks the 5th data segment of host2 CE. The segments come back to back, about
+0.12 ms apart, so a delayed ACK covers two of them. Observation: level 1, host1 sends no ACK of
+exactly three segments, as the delayed ACK of unmarked data; the 5th segment arrives CE, and
+host1 sends an ACK of exactly five segments with ECE: the change from false to true. Then the
+6th segment arrives without CE, and host1 acknowledges it at once, with an ACK of exactly six
+segments without ECE: the change from true to false (rfc8257.txt:300-301), before the 7th
+segment arrives. "When sending an ACK, the ECE flag MUST be set if and only if DCTCP.CE is
+true" (rfc8257.txt:293-294). The receiver MAY send two ACKs at a change, one for the earlier
+data in the old state (rfc8257.txt:305-310); the steps accept it, because the first ACK of each
+pair acknowledges fewer segments. A receiver that sends no immediate ACK when CE clears and
+acknowledges the 6th and the 7th segment together fails, and so does one that keeps ECE on the
+ACK of the 6th segment.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: dctcp-receiver
@@ -46,10 +55,37 @@ Define_ProtocolTestProgram()
                              .filterPacket("tcp.ackNo == {isn2} + 1 + 3 * 1448")
                              .describe("an ACK of exactly three segments: no delayed ACK")
                              .within(1.0)))
+        // The stimulus of the first change: the 5th segment arrives at host1 with CE.
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("tcp.sequenceNo == {isn2} + 1 + 4 * 1448 && ipv4.totalLengthField > 100B")
+             .first()
+             .assertPacket("ipv4.ecn == 3")
+             .describe("the 5th data segment of host2 at host1, with CE")
+             .within(1.0))
+        // DCTCP.CE becomes true: an immediate ACK with ECE (rfc8257.txt:293-298).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackNo == {isn2} + 1 + 5 * 1448")
-             .describe("the ACK of host1 of exactly five segments")
-             .within(1.0));
+             .first()
+             .assertPacket("tcp.eceBit == true")
+             .describe("the ACK of host1 of exactly five segments, with ECE")
+             .within(1.0))
+        // The stimulus of the second change: the 6th segment arrives without CE.
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("tcp.sequenceNo == {isn2} + 1 + 5 * 1448 && ipv4.totalLengthField > 100B")
+             .first()
+             .assertPacket("ipv4.ecn != 3")
+             .describe("the 6th data segment of host2 at host1, without CE")
+             .within(1.0))
+        // DCTCP.CE becomes false: an immediate ACK without ECE (rfc8257.txt:293-294, 300-301).
+        // The 7th segment arrives about 0.12 ms after the 6th; 0.1 ms ends the step before it,
+        // so a delayed ACK of the 6th and the 7th segment, or one by the delayed-ACK timer,
+        // fails.
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.ackNo == {isn2} + 1 + 6 * 1448")
+             .first()
+             .assertPacket("tcp.eceBit == false")
+             .describe("the immediate ACK of host1 of exactly six segments, without ECE")
+             .within(0.0001));
 }
 
 %activity:

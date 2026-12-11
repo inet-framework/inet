@@ -8,8 +8,15 @@ The classes: auto (-1, the default), with a facet for IPv4 and one for IPv6; exp
 more); invalid (0 to 87, and below -1). The code: TcpConnection::initConnection() and
 resolveAddressFamilyMss(). This test separates "explicit" from "auto".
 
-Host under test: host1, the active opener. Observation: level 1, the MSS option of the SYN of
-host1 is 536.
+Host under test: host1, the active opener, which sends 10000 bytes. Observation: level 1, the
+MSS option of the SYN of host1 is 536 (the announced part of the claim); host2 announces 1460
+(the default for IPv4, Tcp.ned:485), so the limit of what host1 sends comes from its own
+parameter only; no segment of host1 carries more than 536 bytes of data (the sent part of the
+claim), until host2 acknowledges all 10000 bytes. The bound accepts 524 bytes, the MSS less the
+12 bytes of the Timestamps option (the sender "MUST reduce the TCP data length to account for
+any IP or TCP options that it is including", rfc6691.txt:87-89), as Linux does with TCP_MAXSEG,
+which limits its own MSS and the MSS of the peer (tcp_output.c:4117-4120, tcp_input.c:4517-4521).
+A host1 that announces 536 but sends segments of 1448 bytes, the limit of host2, fails.
 
 %# parameter: Tcp.mss
 %# class: explicit
@@ -33,8 +40,28 @@ Define_ProtocolTestProgram()
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .first()
                   .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 536; })
+                  .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host1, with the MSS 536")
-                  .within(0.5));
+                  .within(0.5))
+        // The precondition: host2 lets host1 send 1460 bytes, so a limit below it comes from
+        // the parameter of host1.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 1460; })
+                  .describe("the SYN-ACK of host2, with the MSS 1460")
+                  .within(0.5))
+        // "the largest segment text that this host sends" (Tcp.ned:485): no data segment of
+        // host1 carries more than 536 bytes.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("pk.dataLength - tcp.headerLength > 536B")
+                             .describe("a segment of host1 with more than 536 bytes of data")
+                             .within(2.0)))
+        // The whole transfer went under the guard.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 10000")
+                  .describe("the ACK of host2 of all 10000 bytes")
+                  .within(2.0));
 }
 
 %activity:

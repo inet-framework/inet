@@ -7,7 +7,19 @@ The claim (Tcp.ned): "false: no NOPs, and End of Option List bytes pad the optio
 The classes: aligned (true, the default), packed (false). The code: the NOP before each option
 (TcpConnection::addSacks() and the options of the SYN). This test separates "packed" from "aligned".
 
-Host under test: host1. Observation: level 1, the SYN of host1 has no NOP option.
+Host under test: host1, with the options of the SYN that Tcp turns on by default: MSS,
+Window Scale, SACK-Permitted and Timestamps (Tcp.ned:488, 490, 491). Observation: level 1,
+the SYN of host1 carries each of the four options once and no NOP option; the options take 4 +
+3 + 2 + 10 = 19 bytes, so one End of Option List byte pads the option area to the 32-bit
+boundary, after the last option (rfc9293.txt:549-553), and the header is 40 bytes long. A
+packed SYN that leaves out an option, pads with NOPs, has no End of Option List byte, or pads
+with more than the one byte that the boundary needs, fails.
+The claim holds for each segment, not only the SYN: no segment of host1 carries a NOP option,
+from its SYN to the ACK of its last data byte. With timestamps, each later segment of host1
+carries the Timestamps option (rfc7323.txt:666-668), 10 bytes, so on the first data segment two
+End of Option List bytes pad the options to 12 bytes, after the Timestamps option, and the header
+is 32 bytes long. A host1 that packs only the SYN and sends NOP NOP Timestamps on its later
+segments fails.
 
 %# parameter: Tcp.alignOptions
 %# class: packed
@@ -24,15 +36,85 @@ Host under test: host1. Observation: level 1, the SYN of host1 has no NOP option
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The data length of a segment at the TCP module: the segment less its header.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// True when the End of Option List options of the segment come after all other options: "This
+// is used at the end of all options, not the end of each option" (rfc9293.txt:549-553).
+static bool endOfOptionListIsLast(const Packet *packet)
+{
+    const auto& header = tcpHeaderOf(packet);
+    bool seenEnd = false;
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++) {
+        bool end = header->getHeaderOption(i)->getKind() == inet::tcp::TCPOPTION_END_OF_OPTION_LIST;
+        if (seenEnd && !end)
+            return false;
+        seenEnd = seenEnd || end;
+    }
+    return true;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAlignOptionsPacked")
+        // Packed: no segment of host1 carries a NOP option (Tcp.ned:487), from the SYN to the end.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent([](const MatchContext& context) {
+                                 return context.event.packet != nullptr
+                                     && tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_NO_OPERATION) > 0;
+                             })
+                             .describe("a segment of host1 with a NOP option")))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .first()
-                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_NO_OPERATION) == 0; })
-                  .describe("the SYN of host1, without NOP options")
-                  .within(0.5));
+                  .capture("isn", "tcp.sequenceNo")
+                  // The options that alignment would pad, each once (Tcp.ned:485, 488, 490, 491).
+                  .assertEvent([](const MatchContext& context) {
+                      const Packet *packet = context.event.packet;
+                      return tcpOptionCount(packet, inet::tcp::TCPOPTION_MAXIMUM_SEGMENT_SIZE) == 1
+                          && tcpOptionCount(packet, inet::tcp::TCPOPTION_WINDOW_SCALE) == 1
+                          && tcpOptionCount(packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1
+                          && tcpOptionCount(packet, inet::tcp::TCPOPTION_TIMESTAMP) == 1;
+                  })
+                  // Packed: no NOP; 19 bytes of options, one End of Option List byte after the
+                  // last of them, and a header of 20 + 20 bytes (Tcp.ned:487; rfc9293.txt:549-553).
+                  .assertEvent([](const MatchContext& context) {
+                      const Packet *packet = context.event.packet;
+                      return tcpOptionCount(packet, inet::tcp::TCPOPTION_NO_OPERATION) == 0
+                          && tcpOptionCount(packet, inet::tcp::TCPOPTION_END_OF_OPTION_LIST) == 1
+                          && endOfOptionListIsLast(packet);
+                  })
+                  .assertPacket("tcp.headerLength == 40B")
+                  .describe("the SYN of host1, with MSS, Window Scale, SACK-Permitted and Timestamps, without NOP options, and one End of Option List byte at the end")
+                  .within(0.5))
+        // A data segment carries the Timestamps option (rfc7323.txt:666-668), 10 bytes, and End of
+        // Option List bytes after it pad the options to 12 bytes: a header of 20 + 12 bytes
+        // (Tcp.ned:487; rfc9293.txt:549-553).
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false")
+                  .filterEvent([](const MatchContext& context) {
+                      return context.event.packet != nullptr && dataLengthOf(context.event.packet) > 0;
+                  })
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      const Packet *packet = context.event.packet;
+                      int timestamps = tcpOptionCount(packet, inet::tcp::TCPOPTION_TIMESTAMP);
+                      int ends = tcpOptionCount(packet, inet::tcp::TCPOPTION_END_OF_OPTION_LIST);
+                      return timestamps == 1 && ends == 2
+                          && (int)tcpHeaderOf(packet)->getHeaderOptionArraySize() == timestamps + ends
+                          && endOfOptionListIsLast(packet);
+                  })
+                  .assertPacket("tcp.headerLength == 32B")
+                  .describe("the first data segment of host1, with Timestamps and two End of Option List bytes after it")
+                  .within(1.0))
+        // The guard covers the whole transfer: the ACK of the last of the 10000 bytes of host1.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 10000")
+                  .describe("the ACK of the last data byte of host1")
+                  .within(2.0));
 }
 
 %activity:

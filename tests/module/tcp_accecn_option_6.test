@@ -5,7 +5,34 @@ precedence to the SACK option" if fewer than two SACK blocks would fit. The
 tester removes A028, A030 and A032, marks A034 CE and A036 ECT(1). With
 timestamps, three SACK blocks leave no room for the option, so the ACKs from
 B017 have two SACK blocks and the option with the fields that changed: EE0B,
-then also ECEB, then also EE1B.
+then also ECEB, then also EE1B. The receiver "SHOULD include a field for every
+byte counter that has changed at some time during the connection"
+(rfc9768.txt:2005-2007), and an option may omit only unchanged fields from its
+tail (rfc9768.txt:1717-1721, Table 5).
+The ACK B020 of A036 is the tightest case: TS (10 bytes), two SACK blocks (18)
+and the option with three fields (11) take 39 of the 40 bytes. Its fields
+encode the counters (rfc9768.txt:1774-1777), which start at r.e0b = r.e1b = 1
+and r.ceb = 0 (rfc9768.txt:1148-1149) and count the payload bytes of each
+codepoint (rfc9768.txt:1122-1125): e0b = 1 + 25288 + 4 * 1012 = 29337 (the data up
+to A027 and A029, A031, A033, A035), ceb = 1012 (A034), e1b = 1 + 1012 = 1013
+(A036). With three fields, both orders have the same length, so the receiver
+may use either (rfc9768.txt:1693-1694): AccECN0 with EE0B, ECEB, EE1B or
+AccECN1 with EE1B, ECEB, EE0B; the one byte of padding may be a NOP before
+or after one of the options or an End of Option List byte after them
+(rfc9293.txt:549-553, 566-567). ACE (AE, CWR, ECE) is 0b110, A W N, the 3 low
+bits of r.cep = 5 + 1 CE packet (rfc9768.txt:1148, 1186-1188). The first SACK block holds A036, the segment that
+triggered the ACK, and the second repeats the most recent other block
+(rfc2018.txt:254-260, 267-269). B019, the ACK of A035, carries the two fields EE0B and ECEB
+(e0b = 28325 + 1012 = 29337); AccECN0 is the shorter order for them.
+From B015 to B019 an option may also carry unchanged fields at its tail:
+the rules "allow it to omit unchanged fields from the tail of the option"
+(rfc9768.txt:1717-1718), and Linux sends each field that fits
+(tcp_output.c:921-945). So the test accepts, on each of them, AccECN0 with
+the fields that changed and any unchanged fields after them (ceb = 0
+before A034, e1b = 1 before A036; rfc9768.txt:1148-1149), or AccECN1 with
+all three fields, which also include EE0B, and pads with NOP options
+between and after the options (rfc9293.txt:566-567) or with End of Option
+List bytes at the end (rfc9293.txt:549-553).
 
 %inifile: omnetpp.ini
 [General]
@@ -39,11 +66,10 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.431 B015] A.1000 < B.2000: A E N 501:501(0) ack 25289 win 15372   Option(s): TS(1430,1424) SACK[26301,27313) NOP NOP NOP AccECN0(e0b=26301)
-[1.431 B016] A.1000 < B.2000: A E N 501:501(0) ack 25289 win 15372   Option(s): TS(1430,1424) SACK[28325,29337)[26301,27313) NOP NOP NOP AccECN0(e0b=27313)
-[1.431 B017] A.1000 < B.2000: A E N 501:501(0) ack 25289 win 15372   Option(s): TS(1430,1424) SACK[30349,31361)[28325,29337) NOP NOP NOP AccECN0(e0b=28325)
-[1.431 B018] A.1000 < B.2000: A W N 501:501(0) ack 25289 win 15372   Option(s): TS(1430,1424) SACK[30349,32373)[28325,29337) AccECN0(e0b=28325,ceb=1012)
+%# B015 to B019: the fields that changed, any unchanged fields at the tail of AccECN0, or AccECN1 with all three
+%# fields, and the padding; then B020, the ACK of A036 with the three fields in either order. Each line ends where it ends.
+%contains-regex: postrun-command(1).out
+^\[1\.431 B015\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)* TS\(1430,1424\)( NOP)* SACK\[26301,27313\)( NOP)* (AccECN0\(e0b=26301(,ceb=0(,e1b=1)?)?\)|AccECN1\(e1b=1,ceb=0,e0b=26301\))( NOP)*( EOL)*\n\[1\.431 B016\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)* TS\(1430,1424\)( NOP)* SACK\[28325,29337\)\[26301,27313\)( NOP)* (AccECN0\(e0b=27313(,ceb=0(,e1b=1)?)?\)|AccECN1\(e1b=1,ceb=0,e0b=27313\))( NOP)*( EOL)*\n\[1\.431 B017\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)* TS\(1430,1424\)( NOP)* SACK\[30349,31361\)\[28325,29337\)( NOP)* (AccECN0\(e0b=28325(,ceb=0(,e1b=1)?)?\)|AccECN1\(e1b=1,ceb=0,e0b=28325\))( NOP)*( EOL)*\n\[1\.431 B018\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)* TS\(1430,1424\)( NOP)* SACK\[30349,32373\)\[28325,29337\)( NOP)* (AccECN0\(e0b=28325,ceb=1012(,e1b=1)?\)|AccECN1\(e1b=1,ceb=1012,e0b=28325\))( NOP)*( EOL)*\n\[1\.431 B019\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)* TS\(1430,1424\)( NOP)* SACK\[30349,33385\)\[28325,29337\)( NOP)* (AccECN0\(e0b=29337,ceb=1012(,e1b=1)?\)|AccECN1\(e1b=1,ceb=1012,e0b=29337\))( NOP)*( EOL)*\n\[1\.431 B020\] A\.1000 < B\.2000: A W N 501:501\(0\) ack 25289 win 15372   Option\(s\):( NOP)? TS\(1430,1424\)( NOP)? SACK\[30349,34397\)\[28325,29337\)( NOP)? (AccECN0\(e0b=29337,ceb=1012,e1b=1013\)|AccECN1\(e1b=1013,ceb=1012,e0b=29337\))( NOP)?( EOL)?\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -13,9 +13,15 @@ This is the first test of the TCP suite that reads a control variable instead of
 The congestion window never travels on the link: it is a limit the sender keeps. The tester
 observes it through the `cwnd` scalar signal, which the ini names in `stateSignals`.
 
-The segment size here is 536 bytes, set in the ini: the value RFC 1122 gives for a host
-that learns nothing else. 536 falls in the lowest band of the table, so the bound
-is 4 * 536 = 2144 bytes.
+The MSS here is 536 bytes on both hosts, set in the ini: the value RFC 1122 gives for a host
+that learns nothing else. Each segment carries the Timestamps option (NOP NOP TS, 12 bytes),
+and the sender "MUST reduce the TCP data length to account for any IP or TCP options that it is
+including" (rfc6691.txt:87-89), so the largest segment text, the SMSS, is 536 - 12 = 524 bytes;
+the SMSS "does not include the TCP/IP headers and options" (rfc5681.txt:131-136). 524 falls in
+the lowest band of the table: IW = 4 * SMSS = 2096 bytes "and MUST NOT be more than 4
+segments" (rfc5681.txt:241-249). Should a reader take the SMSS as 536, a window of 4 * 536 =
+2144 bytes would still put a 5th segment of 48 bytes in flight after four of 524, so the
+segment count holds both readings, and four segments of 524 bytes are 2096 bytes in both.
 
 **The window is measured on the wire, not read from the signal.** The signal `cwnd` starts
 with the initial window, published when the connection is established
@@ -26,50 +32,75 @@ after the establishment, and it would pass for the wrong reason, because the gro
 still inside the bound.
 
 What the initial window decides, and what the wire shows, is how much data the sender may put
-in flight before any of it is acknowledged. So the check adds up the data host A sends up to
-the first acknowledgment and compares the total with the bound of the table.
+in flight before any of it is acknowledged. So the check counts the data segments of host A and
+adds up their segment text, every segment with data, up to the first acknowledgment of its
+data, and compares the count with 4 segments and the total with 2096 bytes. Host A
+establishes its connection at the SYN/ACK, so this flight also shows that the SYN/ACK did not
+grow the window of host A beyond the bound.
+
+The other half of RFC5681-IW-2 is the acknowledgment of the SYN/ACK: "the SYN/ACK and the
+acknowledgment of the SYN/ACK MUST NOT increase the size of the congestion window"
+(rfc5681.txt:251-252). That acknowledgment reaches host B, which sends no data here, so the
+wire can not show its window. The check reads the congestion window of the connection of host
+B (state.snd_cwnd) 10 ms after the acknowledgment of its SYN/ACK has arrived, before any data:
+it is at most 2096 bytes. The initial window of Tcp is "rfc3390" by default, min(4 * SMSS,
+max(2 * SMSS, 4380 bytes)) (Tcp.ned:534), which is 4 * SMSS = 2096 bytes here, the bound
+itself, so any growth at that acknowledgment, even by one byte, exceeds the bound.
 
 The bound governs the initial window alone. After the transfer starts, slow start grows the
 window past it, which is what the same section of RFC 5681 requires, and no step here
 forbids that.
 
-Expected result: PASS. The bound is an upper bound, so a smaller window conforms.
+Expected result: PASS. The bound is an upper bound, so a smaller window conforms. A host A that
+sends a 5th segment before the first acknowledgment fails, and so does a host B that grows its
+window at the acknowledgment of its SYN/ACK.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// RFC 5681 §3.1, the lowest band of the table: SMSS <= 1095 gives IW <= 4 * SMSS.
-const long SMSS = 536;
-const long IW_BOUND = 4 * SMSS;   // 2144 bytes
+// RFC 5681 §3.1, the lowest band of the table: SMSS <= 1095 gives IW = 4 * SMSS bytes, and
+// not more than 4 segments (rfc5681.txt:248-249). The SMSS is the MSS 536 less the 12 bytes
+// of the Timestamps option of each segment (rfc6691.txt:87-89).
+const long SMSS = 536 - 12;
+const long IW_SEGMENTS = 4;
+const long IW_BOUND = IW_SEGMENTS * SMSS;   // 2096 bytes
 
-// The data host A has put in flight since the transfer began, in bytes on the wire.
-static long bytesInFlight = 0;
-static long segmentSize = 0;
+// The data host A has put in flight since the transfer began: its segments, and their text.
+static long dataInFlight = 0;
+static long dataSegments = 0;
 
-// Adds up every data segment host A sends. Never matches: this step only counts.
+// The segment text of a segment as the TCP module sends it: the length less the TCP header.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// Counts every segment of host A that carries data, whatever its size. Never matches: this
+// step only counts.
 static bool countSentData(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
-    if (packet == nullptr || packet->getByteLength() <= 100)
+    if (packet == nullptr)
         return false;
-    long bytes = packet->getByteLength();
-    if (bytes > segmentSize)
-        segmentSize = bytes;
-    bytesInFlight += bytes;
+    long bytes = dataLengthOf(packet);
+    if (bytes > 0) {
+        dataSegments++;
+        dataInFlight += bytes;
+    }
     return false;
 }
 
-// RFC 5681 section 3.1 bounds the initial window by the table. The bound carries one segment
-// of slack, because the wire measurement includes the TCP and IP headers and the rule speaks
-// of payload.
+// RFC 5681 section 3.1 bounds the initial window by the table: at most 4 segments and at most
+// 4 * SMSS bytes of segment text before the first acknowledgment of data.
 static bool withinTheInitialWindowBound(const MatchContext& context)
 {
-    return segmentSize > 0 && bytesInFlight <= IW_BOUND + segmentSize;
+    return dataSegments > 0 && dataSegments <= IW_SEGMENTS && dataInFlight <= IW_BOUND;
 }
 
 Define_ProtocolTestProgram()
@@ -80,13 +111,37 @@ Define_ProtocolTestProgram()
                              .filterEvent(countSentData)
                              .describe("every data segment host A sends")
                              .within(20.0)))
-        // The first acknowledgment closes the initial window. What went out before it is
-        // that window, and RFC 5681 bounds it by the table of section 3.1.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .capture("issA", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(1.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.ackBit == true && tcp.synBit == false")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .capture("issB", "tcp.sequenceNo")
+                  .describe("the SYN/ACK of host B at host A")
+                  .within(1.0))
+        // RFC5681-IW-2 at host B: the acknowledgment of its SYN/ACK arrives, and it must not
+        // grow the window (rfc5681.txt:251-252). Host B sends no data, so the window is read
+        // from its connection, 10 ms later and before any data. Its initial window is the bound
+        // (Tcp.ned:534), so any growth exceeds the bound.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo == {issB} + 1")
+                  .first()
+                  .describe("the acknowledgment of the SYN/ACK at host B")
+                  .within(1.0))
+        .act(action().after(0.01)
+                 .describe("the congestion window of host B after the acknowledgment of its SYN/ACK: at most 4 * SMSS = 2096 bytes")
+                 .assertModule("host2.tcp.conn-*", "state.snd_cwnd <= 2096"))   // IW_BOUND
+        // The first acknowledgment of data of host A closes its initial window. What went out
+        // before it is that window, and RFC 5681 bounds it by the table of section 3.1.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo > {issA} + 1")
                   .first()
                   .assertEvent(withinTheInitialWindowBound)
-                  .describe("the first acknowledgment, with the initial window in flight before it")
+                  .describe("the first acknowledgment of data, with at most 4 segments and 2096 bytes in flight before it")
                   .within(20.0));
 }
 

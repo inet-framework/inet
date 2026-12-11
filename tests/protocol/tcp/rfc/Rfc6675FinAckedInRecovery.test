@@ -1,11 +1,23 @@
 %description:
 
-RFC 6675 -- the acknowledgment of the FIN that ends a loss recovery. Host A sends four data segments and
-closes the connection at once, so the FIN goes alone behind the data, before host B has answered. The relay
+RFC 6675 -- the acknowledgment of the FIN that ends a loss recovery. Host A sends four data segments, its
+whole initial window, and closes the connection at once. The MSS of 1000 bytes gives segments of 988 bytes
+with the timestamps, and for such an SMSS the default initial window of Tcp, RFC 3390 (Tcp.ned:534), is four
+segments, the bound of RFC 5681 (rfc5681.txt:241-249). The relay
 removes the first data segment once. The three segments behind it make host B repeat its acknowledgment with
 SACK blocks, host A finds the loss and enters the SACK recovery, and it sends the first segment again. The
-acknowledgment of that segment covers the whole window and the FIN: it is a cumulative acknowledgment past
-the recovery point, which ends the recovery (RFC 6675 section 5, step A).
+FIN follows the 3952 bytes of data, so its sequence number is that of the first data segment plus 3952
+(rfc9293.txt:988-991), and host B acknowledges it with that number plus 1.
+
+The four segments fill the congestion window, so the FIN may go at two times. A TCP may send it at once,
+behind the data, before host B has answered; the model does so, in a segment of its own. A TCP may also hold
+it while the segments in flight fill the window, as Linux does (tcp_output.c:2327-2330: nothing goes while the
+packets in flight reach cwnd), and send it at an ACK, for example at the ACK that starts the recovery, after
+the retransmission of the first segment (RFC 6675 step (4.3), rfc6675.txt:431-432). The test accepts both
+orders. When the FIN went before the repair, the acknowledgment of the repair covers the whole window and the
+FIN: it is a cumulative acknowledgment past the recovery point, which ends the recovery (RFC 6675 section 5,
+step A). When the FIN goes after the repair, the recovery point is the end of the data, and the acknowledgment
+of the data can end the recovery before the FIN is acknowledged.
 
 The model keeps the data in a retransmission queue. A FIN that rides on a data segment is in the queue, a FIN
 that goes alone (sendFin()) is not, so when the FIN is acknowledged, snd_una is one past the end of the queue.
@@ -13,13 +25,31 @@ The acknowledgment of the FIN discards the data and the recovery ends with that 
 build, a discard of the queue up to snd_una past the end of the queue stops the run with an assertion of
 TcpSackRexmitQueue::discardUpTo(), and the line of the verdict does not appear.
 
-The test follows the segments: the FIN alone, the repair of the first segment after it, and the acknowledgment
-of the FIN. At the end the connection of host A has seen the acknowledgment of its FIN and holds no data in
-flight.
+The recovery of RFC 6675 uses the SACK option of RFC 2018 (rfc6675.txt:92-94), so the test first observes
+that SACK is in use: the SYN of host A and the SYN-ACK of host B carry SACK-Permitted, so each host may send
+SACK options on the connection (rfc2018.txt:105-110, 233-239; sackSupport, Tcp.ned:491), and a duplicate
+acknowledgment of host B, before the repair, carries a SACK block that covers the second data segment, above
+the hole ("SACK options SHOULD be included in all ACKs which do not ACK the highest sequence number in the data
+receiver's queue", rfc2018.txt:241-242). A host that does not negotiate SACK, or a host B that sends no SACK
+block, fails, so a recovery of NewReno without SACK (RFC 6582) does not pass for one of RFC 6675.
+
+The test follows the segments: the first data segment, the duplicate acknowledgment with the SACK block, the
+repair, and the acknowledgment of the FIN. No step of host A stands between the first data segment and the
+repair, because the FIN may go before the repair or after it; the step of the duplicate acknowledgment
+watches what host A receives, so it does not depend on the FIN. The repair comes within 0.1 s of that
+duplicate acknowledgment, in the loss recovery (the connection of host A is in it when it sends the
+repair), and no retransmission timeout of host A expires in the whole run: the timeout is at least 1 s
+(minRexmitTimeout, Tcp.ned:559), so a repair by the timer would come about 1 s after the first data segment,
+and the SACK recovery is the only way to the repair in time. At the end the connection of host A has seen the
+acknowledgment of its FIN, holds no data in flight, and is no longer in the loss recovery: "An incoming
+cumulative ACK for a sequence number greater than RecoveryPoint signals the end of loss recovery, and the loss
+recovery phase MUST be terminated" (rfc6675.txt:461-463). A sender that stays in the recovery after the
+acknowledgment of its FIN fails.
 
 %includes:
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -36,11 +66,6 @@ static bool dataSegment(const MatchContext& context)
     return context.event.packet != nullptr && dataLengthOf(context.event.packet) > 0;
 }
 
-static bool noData(const MatchContext& context)
-{
-    return context.event.packet != nullptr && dataLengthOf(context.event.packet) == 0;
-}
-
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc6675_fin_acked_in_recovery")
@@ -49,33 +74,65 @@ Define_ProtocolTestProgram()
                        .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
                        .minBytes(100).nth(1)
                        .drop().describe("the first data segment of host A"))
+        // The repair must come from the SACK recovery, not from the retransmission timer.
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a retransmission timeout of host A")))
+        // SACK is in use: both SYNs carry SACK-Permitted, so each host may send SACK options on
+        // the connection (rfc2018.txt:105-110, 233-239; sackSupport, Tcp.ned:491).
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("the SYN of host A, with SACK-Permitted")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("the SYN-ACK of host B, with SACK-Permitted")
+                  .within(0.5))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
                   .capture("lostSeq", "tcp.sequenceNo")
                   .describe("the first data segment of host A, which the relay removes")
                   .within(1.0))
-        // The FIN carries no data: it goes alone, behind the data.
-        .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == true")
-                  .filterEvent(noData)
-                  .capture("finSeq", "tcp.sequenceNo")
-                  .describe("the FIN of host A, alone behind the data")
-                  .within(1.0))
-        // The SACK recovery finds the loss and sends the first segment again.
+        // Host B repeats its acknowledgment of lostSeq for the segments behind the hole, with a
+        // SACK block of the second segment, lostSeq + 988 to lostSeq + 1976 ("SACK options SHOULD
+        // be included in all ACKs which do not ACK the highest sequence number in the data
+        // receiver's queue", rfc2018.txt:241-242). The step watches what host A receives, so it
+        // does not depend on when host A sends its FIN.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {lostSeq}")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      uint32_t start = (uint32_t)(context.get("lostSeq").intValue() + 988);
+                      return hasSackBlockCovering(context.event.packet, start, start + 988);
+                  })
+                  .describe("the first duplicate acknowledgment of host B, with a SACK block of the second data segment")
+                  .within(0.1))
+        // The SACK recovery finds the loss and sends the first segment again, in the loss
+        // recovery, and well before a timeout of at least 1 s (Tcp.ned:559). The FIN may go
+        // before this repair or after it, so no step of host A stands between the first data
+        // segment and the repair.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {lostSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
+                  .assertModule("host1.tcp.conn-*", "state.lossRecovery == true")
                   .describe("the repair of the first segment, sent in the SACK recovery")
-                  .within(1.0))
-        // The repair fills the hole: host B acknowledges the data and the FIN with one cumulative acknowledgment.
+                  .within(0.1))
+        // The FIN follows the 3952 bytes of data, so it takes the sequence number lostSeq + 3952
+        // (rfc9293.txt:988-991), and its acknowledgment is lostSeq + 3953. Host B acknowledges the
+        // FIN when the repair has filled the hole.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {finSeq} + 1")
-                  .describe("the acknowledgment of the FIN, which ends the recovery")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {lostSeq} + 3952 + 1")
+                  .describe("the acknowledgment of the FIN, lostSeq + 3953")
                   .within(1.0))
+        // The acknowledgment is past the recovery point, so the recovery has ended
+        // (rfc6675.txt:461-463).
         .act(action().after(0.1)
-                 .describe("host A has seen the acknowledgment of its FIN and no data is in flight")
-                 .assertModule("host1.tcp.conn-*", "state.fin_ack_rcvd == true && state.snd_una == state.snd_max"));
+                 .describe("host A has seen the acknowledgment of its FIN, no data is in flight, and the loss recovery has ended")
+                 .assertModule("host1.tcp.conn-*", "state.fin_ack_rcvd == true && state.snd_una == state.snd_max && state.lossRecovery == false"));
 }
 
 %activity:
@@ -112,10 +169,13 @@ seed-set = 0
 **.ipv4.arp.typename = "GlobalArp"
 
 # The default algorithm, TcpNewReno, with SACK on, as the defaults of Tcp set them.
-# The initial window is four segments, which are the whole transfer. The application closes
-# the connection at once (a negative tClose is a close right after the send), so the FIN goes
-# alone behind the data.
-**.tcp.initialCwnd = 4
+# The MSS of both hosts is 1000 bytes. With the timestamps (Tcp.ned:490), a segment carries
+# 1000 - 12 = 988 bytes, the SMSS, and the default initial window (Tcp.ned:534) is
+# min(4 * 988, max(2 * 988, 4380)) = 3952 bytes, four segments, as RFC 5681 allows for an SMSS
+# of at most 1095 bytes (rfc5681.txt:241-249). The four segments are the whole transfer. The
+# application closes the connection at once (a negative tClose is a close right after the
+# send), so the FIN follows the data, at once or when the congestion window lets it go.
+**.tcp.mss = 1000
 
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
@@ -123,7 +183,7 @@ seed-set = 0
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
 *.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 5792B
+*.host1.app[0].sendBytes = 3952B
 *.host1.app[0].tClose = -1s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpSinkApp"
