@@ -1,13 +1,15 @@
 %description:
 IEEE Std 802.11-2024, 10.23.2.9(a)(1): an AC_BE zero-limit TXOP can carry the successive
 fragments of one MSDU. Check the configured INET continuation policy in the
-no-loss workload, including SIFS and Duration/ID for each correlated fragment and ACK. A separate bounded-delay
-run exercises the fresh-grant fallback.
+no-loss workload, including SIFS and Duration/ID for each correlated fragment and ACK.
+For multiple protection, check the opening RTS or DATA reservation and the remaining
+reservation on subsequent DATA. A separate bounded-delay run checks the fresh-grant fallback.
 
 %extraargs: -r 0..6
 
 %file: N_TxopFragments.cc
 #include <algorithm>
+#include <array>
 #include "WifiTestSupport.h"
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
@@ -20,6 +22,16 @@ namespace inet::protocoltest {
 using namespace ieee80211;
 using namespace physicallayer;
 
+struct FragmentExchange
+{
+    simtime_t dataEnd;
+    simtime_t dataAirtime;
+    simtime_t duration;
+    simtime_t ackAirtime;
+
+    simtime_t reservationEnd() const { return dataEnd + duration; }
+};
+
 struct FragmentEvidence
 {
     int sequence = -1;
@@ -27,43 +39,74 @@ struct FragmentEvidence
     bool multiple = false;
     simtime_t grant;
     simtime_t ackEnd;
-    simtime_t reservedUntil;
-    simtime_t secondReservedUntil;
-    simtime_t finalReservedUntil;
+    simtime_t roundTrip;
+    simtime_t rtsEnd;
+    simtime_t rtsDuration;
+    simtime_t ctsAirtime;
+    std::array<FragmentExchange, 3> fragments;
 };
 
-static TxopProcedure *txop(const MatchContext& c)
+static TxopProcedure *txop(const PacketEvent& e)
 {
-    auto module = c.event.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure");
+    auto module = e.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure");
     return check_and_cast<TxopProcedure *>(module);
 }
 
-static simtime_t reservationEnd(const MatchContext& c, const Ptr<const Ieee80211DataHeader>& header)
+static bool matchesDuration(simtime_t field, simtime_t expected, const char *description)
 {
-    auto packet = c.event.packet;
-    return c.event.time + packet->getTag<Ieee80211ModeReq>()->getMode()->getDuration(packet->getDataLength()) +
-        header->getDurationField();
+    auto unit = SimTime(1, SIMTIME_US).raw();
+    auto rounded = SimTime::fromRaw((std::max(SIMTIME_ZERO, expected).raw() + unit - 1) / unit * unit);
+    if (field == rounded)
+        return true;
+    std::cout << description << ": Duration/ID is " << field << " s, expected " << rounded << " s\n";
+    return false;
 }
 
-static bool preservesReservation(const MatchContext& c, const Ptr<const Ieee80211DataHeader>& header,
-                                 simtime_t previousEnd)
+static bool checkMultipleProtection(const FragmentEvidence& evidence, simtime_t sifs, bool fallback)
 {
-    auto packet = c.event.packet;
-    auto dataEnd = c.event.time + packet->getTag<Ieee80211ModeReq>()->getMode()->getDuration(packet->getDataLength());
-    auto minimumEnd = std::max(previousEnd, dataEnd);
-    auto end = dataEnd + header->getDurationField();
-    // The remaining NAV is rounded up to a whole microsecond.
-    return end >= minimumEnd && end < minimumEnd + SimTime(1, SIMTIME_US);
+    const auto& fragments = evidence.fragments;
+    // 9.2.5.2(b)(1): three DATA/ACK exchanges and the intervening SIFS intervals.
+    auto burst = 5 * sifs + 3 * evidence.roundTrip;
+    for (const auto& fragment : fragments)
+        burst += fragment.dataAirtime + fragment.ackAirtime;
+
+    bool usesRts = evidence.ctsAirtime > SIMTIME_ZERO;
+    auto reservation = fragments[0].reservationEnd();
+    if (usesRts) {
+        if (!matchesDuration(evidence.rtsDuration, 2 * sifs + evidence.ctsAirtime + evidence.roundTrip + burst, "Opening RTS"))
+            return false;
+        reservation = evidence.rtsEnd + evidence.rtsDuration;
+    }
+    else if (!matchesDuration(fragments[0].duration, burst - fragments[0].dataAirtime, "Opening DATA"))
+        return false;
+
+    // 9.2.5.2(b)(2): preserve the holder's reservation until a new grant starts.
+    for (size_t i = usesRts ? 0 : 1; i < (fallback ? 2 : fragments.size()); i++) {
+        const auto& fragment = fragments[i];
+        if (!matchesDuration(fragment.duration, reservation - fragment.dataEnd, "DATA remaining reservation"))
+            return false;
+        reservation = std::max(reservation, fragment.reservationEnd());
+    }
+    return true;
 }
 
 static void expectFragmentAck(ProtocolTest& test, const std::shared_ptr<RadioTransmissionStarts>& apTransmissions,
-                             simtime_t sifs, std::function<bool(const MatchContext&)> checkReservation, const char *description)
+                             const std::shared_ptr<FragmentEvidence>& evidence, size_t index, simtime_t sifs,
+                             std::function<bool(const MatchContext&)> checkReservation, const char *description)
 {
     const char *ap = "ap.wlan[0].mac";
     test.once(on(ap).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
-            .assertEvent([](const MatchContext& c) {
-                return c.event.treeId == c.get("dataTree").intValue() &&
-                    !c.event.packet->hasBitError() && c.event.packet->peekData()->isCorrect();
+            .assertEvent([evidence, index](const MatchContext& c) {
+                if (c.event.treeId != c.get("dataTree").intValue() ||
+                    c.event.packet->hasBitError() || !c.event.packet->peekData()->isCorrect())
+                    return false;
+                auto time = c.event.packet->getTag<SignalTimeInd>();
+                simtime_t propagation = c.event.node->getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
+                auto& fragment = evidence->fragments[index];
+                fragment.dataEnd = time->getEndTime() - propagation;
+                fragment.dataAirtime = time->getEndTime() - time->getStartTime();
+                fragment.duration = c.event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField();
+                return true;
             })
             .capture("responseStart", [sifs](const PacketEvent& e) {
                 return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + sifs).raw());
@@ -74,11 +117,15 @@ static void expectFragmentAck(ProtocolTest& test, const std::shared_ptr<RadioTra
             .describe("the AP submits the selected fragment's ACK").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
             .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
-            .assertEvent([apTransmissions](const MatchContext& c) {
+            .assertEvent([apTransmissions, evidence, index](const MatchContext& c) {
                 auto start = apTransmissions->starts.find(c.event.treeId);
-                return c.event.treeId == c.get("ackTree").intValue() &&
-                    start != apTransmissions->starts.end() && start->second.raw() == c.get("responseStart").intValue() &&
-                    !c.event.packet->hasBitError() && c.event.packet->peekData()->isCorrect();
+                if (c.event.treeId != c.get("ackTree").intValue() ||
+                    start == apTransmissions->starts.end() || start->second.raw() != c.get("responseStart").intValue() ||
+                    c.event.packet->hasBitError() || !c.event.packet->peekData()->isCorrect())
+                    return false;
+                auto time = c.event.packet->getTag<SignalTimeInd>();
+                evidence->fragments[index].ackAirtime = time->getEndTime() - time->getStartTime();
+                return true;
             })
             .assertEvent(std::move(checkReservation)).describe(description).within(0.003));
 }
@@ -89,73 +136,106 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
     auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
     auto treeId = [](const PacketEvent& e) { return cValue(e.treeId); };
     auto sifs = Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)")->getSifsTime();
-    auto fallback = cSimulation::getActiveSimulation()->getEnvir()->getConfigEx()->getActiveRunNumber() == 6;
+    auto run = cSimulation::getActiveSimulation()->getEnvir()->getConfigEx()->getActiveRunNumber();
+    bool fallback = run == 6;
     auto test = ProtocolTest("wifi_qos_txop_fragments")
         .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
             radio->subscribe(transmissionStartedSignal, apTransmissions.get());
-        }))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
+        }));
+    if (run == 3 || run == 5) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
+            .capture("rtsTree", treeId)
+            .capture("rtsGrant", [](const PacketEvent& e) { return cValue(txop(e)->getStart().raw()); })
+            .capture("rtsTransmitter", [](const PacketEvent& e) {
+                return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211RtsFrame>()->getTransmitterAddress().getInt()));
+            }).describe("the station submits the multiple-protection RTS").within(2))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 27")
+                .assertEvent([evidence](const MatchContext& c) {
+                    if (c.event.treeId != c.get("rtsTree").intValue() || c.event.packet->hasBitError())
+                        return false;
+                    auto end = c.event.packet->getTag<SignalTimeInd>()->getEndTime();
+                    simtime_t propagation = c.event.node->getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
+                    evidence->rtsEnd = end - propagation;
+                    evidence->rtsDuration = c.event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField();
+                    return true;
+                })
+                .capture("ctsStart", [sifs](const PacketEvent& e) {
+                    return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + sifs).raw());
+                }).describe("the AP receives that RTS").within(0.003))
+            .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 28")
+                .assertPacket("ieee80211mac.receiverAddress.getInt() == {rtsTransmitter}")
+                .capture("ctsTree", treeId).describe("the AP submits CTS for the selected RTS").within(0.003))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
+                .assertEvent([apTransmissions, evidence](const MatchContext& c) {
+                    auto start = apTransmissions->starts.find(c.event.treeId);
+                    if (c.event.treeId != c.get("ctsTree").intValue() || start == apTransmissions->starts.end() ||
+                        start->second.raw() != c.get("ctsStart").intValue() || c.event.packet->hasBitError())
+                        return false;
+                    auto time = c.event.packet->getTag<SignalTimeInd>();
+                    evidence->ctsAirtime = time->getEndTime() - time->getStartTime();
+                    return true;
+                }).describe("the station receives that SIFS CTS").within(0.003));
+    }
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->sequence = header->getSequenceNumber().get();
                 evidence->receiver = header->getReceiverAddress();
-                auto procedure = txop(c);
+                auto procedure = txop(c.event);
                 evidence->grant = procedure->getStart();
                 evidence->multiple = procedure->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION;
-                evidence->reservedUntil = reservationEnd(c, header);
+                evidence->roundTrip = c.event.node->getModuleByPath(".wlan[0].mac.hcf")->par("zeroLimitFragmentRoundTripTime");
+                if (evidence->ctsAirtime > SIMTIME_ZERO && evidence->grant.raw() != c.get("rtsGrant").intValue())
+                    return false;
+                if (evidence->multiple && evidence->ctsAirtime == SIMTIME_ZERO && evidence->grant != c.event.time)
+                    return false;
                 return procedure->getLimit() == 0 && header->getFragmentNumber() == 0 && header->getMoreFragments();
             })
             .capture("transmitter", [](const PacketEvent& e) {
                 return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
             }).capture("dataTree", treeId).describe("fragment zero opens a grant").within(2));
-    expectFragmentAck(test, apTransmissions, sifs, [evidence](const MatchContext& c) {
+    expectFragmentAck(test, apTransmissions, evidence, 0, sifs, [evidence](const MatchContext& c) {
         evidence->ackEnd = c.event.time;
-        return evidence->reservedUntil > c.event.time;
+        return evidence->fragments[0].reservationEnd() > c.event.time;
     }, "fragment zero reserves airtime after its own ACK");
     test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence, sifs](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                evidence->secondReservedUntil = reservationEnd(c, header);
                 return header->getSequenceNumber().get() == evidence->sequence && header->getReceiverAddress() == evidence->receiver &&
                     header->getFragmentNumber() == 1 && header->getMoreFragments() &&
-                    txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs &&
-                    (!evidence->multiple || preservesReservation(c, header, evidence->reservedUntil));
+                    txop(c.event)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs;
             }).capture("dataTree", treeId).describe("fragment one follows the ACK by SIFS in the same grant").within(0.003));
-    expectFragmentAck(test, apTransmissions, sifs, [evidence](const MatchContext& c) {
+    expectFragmentAck(test, apTransmissions, evidence, 1, sifs, [evidence](const MatchContext& c) {
         evidence->ackEnd = c.event.time;
-        return evidence->multiple || c.event.time == evidence->reservedUntil;
+        return evidence->multiple || c.event.time == evidence->fragments[0].reservationEnd();
     }, "single protection reserves the next exchange");
     test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence, sifs, fallback](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                evidence->finalReservedUntil = reservationEnd(c, header);
                 if (header->getSequenceNumber().get() != evidence->sequence || header->getReceiverAddress() != evidence->receiver ||
                     header->getFragmentNumber() != 2 || header->getMoreFragments())
                     return false;
-                if (evidence->multiple && !fallback && !preservesReservation(c, header, evidence->secondReservedUntil))
-                    return false;
-                return fallback ? txop(c)->getStart() > evidence->grant && c.event.time > evidence->ackEnd + sifs :
-                    txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs;
+                return fallback ? txop(c.event)->getStart() > evidence->grant && c.event.time > evidence->ackEnd + sifs :
+                    txop(c.event)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs;
             })
-            .capture("finalDuration", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().dbl());
-            }).capture("dataTree", treeId).describe("fragment two uses the expected grant").within(0.003));
-    expectFragmentAck(test, apTransmissions, sifs, [evidence, sifs, fallback](const MatchContext& c) {
+            .capture("dataTree", treeId).describe("fragment two uses the expected grant").within(0.003));
+    expectFragmentAck(test, apTransmissions, evidence, 2, sifs, [evidence, sifs, fallback](const MatchContext& c) {
         evidence->ackEnd = c.event.time;
-        auto ackMode = c.event.packet->getTag<Ieee80211ModeInd>()->getMode();
-        auto ackCoverage = sifs + ackMode->getDuration(c.event.packet->getDataLength());
-        if (SimTime(c.get("finalDuration").doubleValue()) < ackCoverage)
+        const auto& final = evidence->fragments[2];
+        auto ackCoverage = sifs + final.ackAirtime;
+        if (final.duration < ackCoverage || (evidence->multiple && !checkMultipleProtection(*evidence, sifs, fallback)))
             return false;
         if (fallback)
-            return true;
+            return matchesDuration(final.duration, ackCoverage + evidence->roundTrip, "Fresh-grant final DATA");
         return evidence->multiple ||
-            (c.event.time == evidence->secondReservedUntil && c.event.time == evidence->finalReservedUntil);
-    }, "the final DATA field covers SIFS plus its ACK airtime");
+            (matchesDuration(final.duration, ackCoverage, "Single-protection final DATA") &&
+             c.event.time == evidence->fragments[1].reservationEnd() && c.event.time == final.reservationEnd());
+    }, "the fragment Duration/ID fields match the protection rules");
     return test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence, sifs](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return header->getSequenceNumber().get() != evidence->sequence && header->getFragmentNumber() == 0 &&
-                    txop(c)->getStart() > evidence->grant && c.event.time > evidence->ackEnd + sifs;
+                    txop(c.event)->getStart() > evidence->grant && c.event.time > evidence->ackEnd + sifs;
             }).describe("the next MSDU uses a fresh grant").within(0.02));
 }
 
