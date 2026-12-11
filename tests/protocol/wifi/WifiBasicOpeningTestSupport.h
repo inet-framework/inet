@@ -5,6 +5,7 @@
 
 #include "BlockAckLifecycleTestSupport.h"
 #include "WifiBlockAckTestSupport.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 
 namespace inet::protocoltest {
 
@@ -20,6 +21,26 @@ inline std::shared_ptr<RadioTransmissionStarts> observeOpeningApTransmissions(Pr
 inline cValue captureOpeningRequest(const PacketEvent& e)
 {
     return cValue(e.treeId);
+}
+
+inline const ITransmission *openingTransmission(const MatchContext& c)
+{
+    return check_and_cast<const IRadio *>(c.event.module)->getTransmissionInProgress();
+}
+
+inline EventPattern openingTransmissionStarted()
+{
+    return on("sta1.wlan[0].radio").signal("transmissionStateChanged")
+        .filterValue(IRadio::TRANSMISSION_STATE_TRANSMITTING)
+        .assertEvent([](const MatchContext& c) {
+            auto transmission = openingTransmission(c);
+            return transmission && transmission->getPacket()->getTreeId() == c.get("openingRequestTree").intValue();
+        }).within(0.001);
+}
+
+inline bool startsAfterOpeningCts(const MatchContext& c)
+{
+    return openingTransmission(c)->getStartTime().raw() == c.get("openingResponseEnd").intValue() + c.get("openingResponseSifs").intValue();
 }
 
 inline EventPattern selectedOpeningRequestAtAp()
@@ -58,6 +79,9 @@ inline void expectOpeningResponse(ProtocolTest& test, EventPattern request, cons
             .assertEvent([checkResponse](const MatchContext& c) { return !checkResponse || checkResponse(c); })
             .capture("openingResponseEnd", [](const PacketEvent& e) {
                 return cValue(e.packet->getTag<SignalTimeInd>()->getEndTime().raw());
+            })
+            .capture("openingResponseSifs", [](const PacketEvent& e) {
+                return cValue(e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime().raw());
             })
             .capture("openingReservationEnd", [](const PacketEvent& e) {
                 auto end = e.packet->getTag<SignalTimeInd>()->getEndTime();

@@ -17,7 +17,7 @@ static TxopProcedure *procedure()
     return check_and_cast<TxopProcedure *>(network->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
 }
 
-static ProtocolTest opening(const char *name, bool expectRts)
+static ProtocolTest opening(const char *name, bool expectRts, bool atRtsThreshold = false)
 {
     auto grant = std::make_shared<simtime_t>();
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
@@ -49,9 +49,24 @@ static ProtocolTest opening(const char *name, bool expectRts)
         expectOpeningCts(test, apTransmissions);
         test.once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
             auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-            return procedure()->getStart() == *grant && matchesOpeningData(c, *header, BLOCK_ACK);
+            if (procedure()->getStart() != *grant || !matchesOpeningData(c, *header, BLOCK_ACK))
+                return false;
+            if (!atRtsThreshold)
+                return true;
+            auto rtsPolicy = c.event.module->getModuleByPath(".hcf.rtsPolicy");
+            return c.event.packet->getDataLength() > B(rtsPolicy->par("rtsThreshold").intValue());
         }).capture("openingRequestTree", captureOpeningRequest)
-            .describe("send DATA with Basic Block Ack in the opening grant").within(0.002));
+            .describe(atRtsThreshold ? "the selected Basic DATA PSDU exceeds the RTS threshold" :
+                "send DATA with Basic Block Ack in the opening grant").within(0.002))
+            .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+                if (startsAfterOpeningCts(c))
+                    return true;
+                std::cout << "Opening DATA PPDU starts at " << openingTransmission(c)->getStartTime()
+                          << ", CTS ended at " << SimTime::fromRaw(c.get("openingResponseEnd").intValue())
+                          << ", SIFS is " << SimTime::fromRaw(c.get("openingResponseSifs").intValue()) << endl;
+                return false;
+            })
+                .describe("the selected DATA PPDU starts one SIFS after reception of the opening CTS"));
     }
     test.once(openingDataAtAp(BLOCK_ACK).within(0.002));
     test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
@@ -66,7 +81,7 @@ static ProtocolTest opening(const char *name, bool expectRts)
 }
 
 Define_ProtocolTest(wifi_basic_opening_rts_default) { return opening("wifi_basic_opening_rts_default", true); }
-Define_ProtocolTest(wifi_basic_opening_rts_threshold) { return opening("wifi_basic_opening_rts_threshold", true); }
+Define_ProtocolTest(wifi_basic_opening_rts_threshold) { return opening("wifi_basic_opening_rts_threshold", true, true); }
 Define_ProtocolTest(wifi_basic_opening_rts_direct) { return opening("wifi_basic_opening_rts_direct", false); }
 
 } // namespace inet::protocoltest
