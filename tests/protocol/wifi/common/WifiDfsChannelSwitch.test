@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 DFS channel evacuation is not modeled. This deferred presence probe checks
 for the announcement action only. The fixture has no radar event or channel
@@ -29,7 +28,4 @@ Define_ProtocolTest(wifi_dfs_channel_switch)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_dfs_channel_switch "deadline missed for step 0"
-%contains: stdout
-PROTOCOLTEST wifi_dfs_channel_switch: PASS

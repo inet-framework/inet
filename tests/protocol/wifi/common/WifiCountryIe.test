@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 Deferred Country element presence probe of a serialized AP Beacon. AP
 management has no regulatory-domain configuration or Country element
@@ -63,7 +62,4 @@ Define_ProtocolTest(wifi_country_ie)
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_country_ie "assertion failed for step 0" "the predicate does not hold"
-%contains: stdout
-PROTOCOLTEST wifi_country_ie: PASS

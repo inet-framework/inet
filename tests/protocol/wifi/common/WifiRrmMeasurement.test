@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 Deferred Radio Measurement Request presence probe. The fixture has no
 measurement requester or measurement stimulus.
@@ -28,7 +27,4 @@ Define_ProtocolTest(wifi_rrm_measurement)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_rrm_measurement "deadline missed for step 0"
-%contains: stdout
-PROTOCOLTEST wifi_rrm_measurement: PASS

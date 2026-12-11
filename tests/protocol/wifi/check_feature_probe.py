@@ -19,13 +19,14 @@ def main():
             sys.exit(f"{name}: simulation batch did not finish normally ({stats})")
     verdicts = re.findall(rf"^PROTOCOLTEST {re.escape(name)}: (PASS|FAIL)$", output, flags=re.MULTILINE)
     if verdicts == ["PASS"]:
-        return
+        sys.exit(f"{name}: feature probe now passes, review the documented limitation")
     failure = re.search(
         rf"^PROTOCOLTEST {re.escape(name)}: FAIL\n  reason: ({re.escape(expected_reason)} \[[^\n]*)$",
         output, flags=re.MULTILINE,
     )
     if verdicts != ["FAIL"] or failure is None or (details and details[0] not in failure[1]):
-        sys.exit(f"{name}: expected the feature probe to pass or report {expected_reason}")
+        sys.exit(f"{name}: expected the feature probe to report {expected_reason}")
+    print(f"{name}: confirmed the documented feature limitation ({expected_reason})")
 
 
 if __name__ == "__main__":

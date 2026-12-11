@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 Deferred TPC Report presence probe. The fixture has no TPC Request
 stimulus or production TPC Report response.
@@ -28,7 +27,4 @@ Define_ProtocolTest(wifi_tpc)
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_tpc "deadline missed for step 0"
-%contains: stdout
-PROTOCOLTEST wifi_tpc: PASS

@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Track optional HT STBC selection after the AP receives the selected uplink in
 HT mode. The expected feature failure records the currently unavailable
@@ -52,5 +50,3 @@ include ../../ini/_n.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11n_stbc_cap "assertion failed for step 1" "the predicate does not hold"
-%contains: stdout
-PROTOCOLTEST wifi_11n_stbc_cap: PASS

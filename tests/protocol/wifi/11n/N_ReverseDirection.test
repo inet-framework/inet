@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires HT Control RDG representation, a production grant trigger, and TXOP handling; the current explicit testability assertion must also be replaced.
@@ -39,5 +37,3 @@ include ../../ini/_n.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11n_reverse_direction "assertion failed for step 0" "TESTABILITY GAP: The MAC header exposes no HT Control RDG field"
-%contains: stdout
-PROTOCOLTEST wifi_11n_reverse_direction: PASS

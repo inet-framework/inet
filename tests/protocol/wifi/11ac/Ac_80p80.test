@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires noncontiguous channel representation and end-to-end PHY observation; the current explicit testability assertion must also be replaced.
@@ -42,5 +40,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_80p80 "assertion failed for step 0" "TESTABILITY GAP: No two-segment channel representation"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_80p80: PASS

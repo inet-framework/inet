@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Track the missing VHT sounding stimulus after the baseline uplink is active.
 A VHT NDP Announcement is required only in an initiated sounding exchange.
@@ -34,5 +32,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_beamforming "assertion failed for step 0" "TESTABILITY GAP: No trigger for a negotiated VHT sounding exchange"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_beamforming: PASS

@@ -1,4 +1,3 @@
-%# expected-result: FAIL
 %description:
 Deferred protected-management-frame presence probe. This fixture has no
 PMF capability negotiation or protection keys. An ordinary unprotected
@@ -36,7 +35,4 @@ Define_ProtocolTest(wifi_pmf)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
-%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_pmf "deadline missed for step 0"
-%contains: stdout
-PROTOCOLTEST wifi_pmf: PASS

@@ -1,5 +1,3 @@
-%# expected-result: FAIL
-%ignore-exitcode: true
 %description:
 Observe a Beacon containing VHT Operation (element ID 192) in its management body.
 This checks element presence, not VHT Capabilities or the completeness of VHT negotiation.
@@ -31,5 +29,3 @@ include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
 %postrun-command: python3 ../../check_feature_probe.py wifi_11ac_vht_ie "assertion failed for step 0" "the predicate does not hold"
-%contains: stdout
-PROTOCOLTEST wifi_11ac_vht_ie: PASS
