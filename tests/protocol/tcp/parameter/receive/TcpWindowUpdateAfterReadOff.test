@@ -13,8 +13,12 @@ with the next ACK. Only an explicit READ, without auto-read, is such a read. Thi
 
 Host under test: host2, whose application does not read (no auto-read); host1 sends 100000
 bytes, and the window of host2 falls below one segment; host1 sends no segment into it. At 0.6
-s, the application of host2 reads 65535 bytes. Observation: level 1, host2 sends no ACK in 0.3 s after the read, before the next window probe
-of host1.
+s, the application of host2 reads 65535 bytes. Observation: level 1, host2 sends no ACK in 0.3
+s from the read on, before the next window probe of host1; the guard starts at the read,
+because "on" sends the update while TCP handles the READ (Linux sends it in the read call,
+tcp.c:1598-1600), before the data reaches the application; and the read handed at least 2896
+bytes to the application, so the receiver can then offer at least two segments, more than
+twice the window of less than one segment that is still open.
 
 %# parameter: Tcp.windowUpdateAfterRead
 %# class: off
@@ -39,16 +43,31 @@ Define_ProtocolTestProgram()
             app.socket().bind(1000);
             app.socket().listen();
         }))
+        // Without auto-read, only a READ hands data to the application, so this sum is the
+        // data of the read.
+        .meanwhile(anyNumberOfTimes(on("host2.app[0]").signal("packetReceivedFromLower")
+                                        .captureSum("read", "length")
+                                        .describe("the data at the application of host2")))
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.window < 1448")
              .describe("the ACK of host2 that leaves less than one segment open")
              .within(0.5))
         .act(action().at(0.6).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(65535); })
                  .describe("the application of host2 reads 65535 bytes"))
+        // The guard starts at the read: "on" sends the update while TCP handles the READ, as
+        // Linux sends it in the read call (tcp.c:1598-1600), before the data reaches the
+        // application.
         .never(on("host2.tcp").signal("packetSentToLower")
               .filterPacket("tcp.ackBit == true && tcp.synBit == false")
-              .describe("an ACK of host2")
-              .within(0.3));
+              .describe("an ACK of host2 from the read on")
+              .within(0.3))
+        // The stimulus: the read frees the buffer. It handed at least 2896 bytes to the
+        // application, so the free space, rounded down to whole segments, is at least two
+        // segments, more than twice the open window of less than one segment: the condition of
+        // the update of Linux (new_window >= 2 * rcv_window_now, tcp.c:1576-1595; Tcp.ned:508).
+        .act(action()
+                 .describe("the data of the read at the application of host2: at least 2896 bytes")
+                 .assertModule("host2.tcp", "{read} >= 2896B"));
 }
 
 %activity:

@@ -12,7 +12,11 @@ socket from FIN_WAIT_2 on, as in Linux. This test separates "bare" from the othe
 
 Host under test: host1, an AccECN client (tcpEcnMode "accecn"; host2 "accecn-passive":
 preconditions), which closes the connection at 0.5 s; host2 closes too. No packet was CE-marked,
-so the ACE field holds 5 (RFC 9768 section 3.2.2.1): AE 1, CWR 0, ECE 1. Observation: level 1, the ACK of host1 to the FIN of host2 has no ACE field: AE, CWR and ECE are 0.
+so the ACE field holds 5 (RFC 9768 sections 3.2.1 and 3.2.2.2): AE 1, CWR 0, ECE 1.
+Observation: level 1, the FIN of host1 carries ACE 5, so host1 is in AccECN mode and writes the
+ACE field; host2 acknowledges that FIN before it sends its own FIN, so host1 is in FIN_WAIT_2
+then, where Linux keeps only a time-wait socket (tcp_input.c:7266-7313); the ACK of host1 to
+the FIN of host2 has no ACE field: AE, CWR and ECE are 0.
 
 %# parameter: Tcp.accEcnBareTimeWaitAck
 %# class: bare
@@ -31,14 +35,34 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAccEcnBareTimeWaitAckBare")
+        // The precondition: host1 is in AccECN mode. It initializes r.cep to 5
+        // (rfc9768.txt:1147-1149) and encodes r.cep in the ACE field (AE, CWR, ECE) of each
+        // ACK with SYN=0 after the handshake (rfc9768.txt:1161-1163, 1331-1334); no packet
+        // is CE-marked here, so its FIN carries ACE 5.
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.finBit == true")
+             .first()
+             .assertPacket("tcp.ackBit == true && tcp.aeBit == true && tcp.cwrBit == false && tcp.eceBit == true")
+             .capture("finSeq", "tcp.sequenceNo")
+             .describe("the FIN of host1, with ACE 5")
+             .within(1.0))
+        // The ACK of the FIN of host1 comes without a FIN, so host1 enters FIN_WAIT_2 before
+        // the FIN of host2 arrives; there Linux turns the closed socket into a time-wait socket
+        // (tcp_input.c:7266-7313), which sends the ACK of the FIN by tcp_v4_send_ack(). With
+        // the FIN on the same segment, Linux acknowledges it from the full socket.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.finBit == false && tcp.ackNo == {finSeq} + 1")
+             .describe("the ACK of host2 to the FIN of host1, without a FIN")
+             .within(0.5))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.finBit == true")
+             .capture("peerFinSeq", "tcp.sequenceNo")
              .describe("the FIN of host2")
              .within(1.0))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackBit == true")
              .first()
-                  .assertPacket("tcp.aeBit == false && tcp.cwrBit == false && tcp.eceBit == false")
+                  .assertPacket("tcp.ackNo == {peerFinSeq} + 1 && tcp.aeBit == false && tcp.cwrBit == false && tcp.eceBit == false")
              .describe("the ACK of host1 to the FIN")
              .within(0.01));
 }

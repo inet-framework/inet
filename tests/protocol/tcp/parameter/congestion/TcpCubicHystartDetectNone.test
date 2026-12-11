@@ -18,10 +18,21 @@ host2 and a round trip of 40 ms. host2 has a window of 1000000 bytes and acknowl
 second segment (the delayed ACK), so its ACKs come 2.4 ms apart, more than the ACK delta of 2
 ms: they form no ACK train, and only the queue at the bottleneck can end slow start. Connection B at 2 s: to a TCP
 sink on the router, where only the ACK-train detector can act. The path to the router has
-100 Mbps and no bottleneck; the router has no delayed ACK, and its window of 260000 bytes is
-a little larger than the path holds (about 240000 bytes), so the ACKs come back to back and
-the queue stays below the delay threshold of 4 ms. Observation: level 3, at 1.9 s, HyStart of connection A found no exit; at 3.9 s, HyStart of
-connection B found no exit. At each time, the newest connection is the one under test.
+100 Mbps and no bottleneck; the router acknowledges each segment at once (a delayed ACK for
+each full-sized segment, delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows), and its window
+of 260000 bytes is a little larger than the path holds (about 240000 bytes), so the ACKs come
+back to back and the queue stays below the delay threshold of 4 ms. With no detector, neither
+connection may find the exit, so the test observes the stimulus of each detector before each
+check (Linux tcp_cubic.c:396-445; TcpHystartStimulus.h gives the derivation). Observation:
+level 3, in slow start of connection A at a window of at least 16 segments, the queue at the
+bottleneck keeps each RTT sample of A more than the delay threshold (an eighth of the smallest
+sample, at least 4 ms and at most 16 ms) above the smallest sample for two rounds of HyStart,
+so the delay detector would end slow start; at 1.9 s, HyStart of connection A found no exit,
+and it started a round after that stimulus, so it was active; then, in slow start of connection
+B at a window of at least 16 segments, the ACKs of the router come at most 2 ms apart (the ACK
+delta) for longer than a round of HyStart and the smallest RTT after it, so the ACK-train
+detector would end slow start; at 3.9 s, HyStart of connection B found no exit, and it started
+a round after that stimulus. At each time, the newest connection is the one under test.
 
 %# parameter: TcpCubic.hystartDetect
 %# class: none
@@ -30,7 +41,9 @@ connection B found no exit. At each time, the newest connection is the one under
 %# expected-result: PASS
 
 %includes:
+#include <memory>
 #include "ProtocolTest.h"
+#include "TcpHystartStimulus.h"
 
 %global:
 
@@ -39,13 +52,39 @@ using namespace inet::protocoltest;
 
 Define_ProtocolTestProgram()
 {
+    auto connectionA = std::make_shared<TcpHystartStimulus>("host1.tcp.conn-*", 1000);
+    auto connectionB = std::make_shared<TcpHystartStimulus>("host1.tcp.conn-*", 2000);
     return ProtocolTest("TcpCubicHystartDetectNone")
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetSentToLower")
+                                        .filterEvent([connectionA, connectionB](const MatchContext& context) {
+                                            connectionA->recordSegment(context);
+                                            return connectionB->recordSegment(context);
+                                        })
+                                        .describe("each data segment of connections A and B")))
+        // The stimulus of the delay detector for connection A: each RTT sample more than the
+        // delay threshold above the smallest one, in slow start from 16 segments on, for two
+        // whole rounds.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent([connectionA](const MatchContext& context) { return connectionA->atQueue(context); })
+                  .describe("the queue at the bottleneck: RTT samples of connection A above the delay threshold, in slow start, for two rounds")
+                  .capture("stimulusOfA", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                  .within(1.8))
+        // HyStart found no exit, and it was active: it started a round after the stimulus
+        // (hystart_round_start, the time of the last round start, TcpCubicState.msg).
         .act(action().at(1.9)
                  .describe("connection A, to host2 through the bottleneck")
-                 .assertModule("host1.tcp.conn-*", "state.hystart_found == false"))
+                 .assertModule("host1.tcp.conn-*", "state.hystart_found == false && state.hystart_round_start > {stimulusOfA}"))
+        // The stimulus of the ACK-train detector for connection B: ACKs at most 2 ms apart,
+        // the default ACK delta, in slow start from 16 segments on, for a whole round and the
+        // smallest RTT after its start.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent([connectionB](const MatchContext& context) { return connectionB->atAckTrain(context, -1, 0.002); })
+                  .describe("ACKs of the router at most 2 ms apart, in slow start of connection B, for a round and the smallest RTT")
+                  .capture("stimulusOfB", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                  .within(1.9))
         .act(action().at(3.9)
                  .describe("connection B, to the router without a queue")
-                 .assertModule("host1.tcp.conn-*", "state.hystart_found == false"));
+                 .assertModule("host1.tcp.conn-*", "state.hystart_found == false && state.hystart_round_start > {stimulusOfB}"));
 }
 
 %activity:
@@ -68,7 +107,7 @@ network = inet.protocoltest.TapRouterNetwork
 *.router.app[0].typename = "TcpEchoApp"
 *.router.app[0].localPort = 2000
 *.router.app[0].echoFactor = 0
-*.router.tcp.delayedAcksEnabled = false
+*.router.tcp.delayedAckFrameCount = 1
 *.router.tcp.advertisedWindow = 260000
 *.host1.numApps = 2
 *.host1.app[1].typename = "TcpSessionApp"

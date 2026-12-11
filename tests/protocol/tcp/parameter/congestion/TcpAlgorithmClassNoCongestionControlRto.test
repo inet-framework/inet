@@ -11,10 +11,18 @@ keeps the window. This facet comes from the coverage gap loop: no test reached t
 to one segment at a timeout.
 
 Host under test: host1, with TcpNoCongestionControl, without SACK and without TLP
-(preconditions); host1 sends 100000 bytes at 0.2 s, and the tap drops the 15th data segment the
-first time. Observation: level 1 and 2, the timer of RFC 6298 retransmits the segment, within
-1.6 s and so before the fixed timeout of 2 s of DumbTcp, and host1 signals no window below 1e9
-bytes, which the other algorithms do.
+(preconditions); host1 sends 15 segments, 21720 bytes, at 0.2 s, and the tap drops the 15th data
+segment, the last, the first time. No segment follows the lost one, so host2 sends no duplicate
+ACK, and only the timer can repair the loss: Tcp.ned:544 gives each algorithm class but DumbTcp
+the fast retransmit of RFC 5681 ("The TCP sender SHOULD use the "fast retransmit" algorithm",
+rfc5681.txt:438), which a lost segment with later segments behind it would meet first.
+Observation: level 1 and 2, the timer of RFC 6298 retransmits the segment, within 1.6 s and so
+before the fixed timeout of 2 s of DumbTcp: the second transmission of the segment comes after
+the first timeout of host1 (the signal numRtos); at that retransmission the window of the
+connection (state.snd_cwnd) is still above 1e9 bytes, where the other algorithms set it to one
+segment; and host1 signals no window below 1e9 bytes.
+TcpNoCongestionControl signals no window at all, because its window never changes, so the
+window at the retransmission is read from the connection.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: nocc-rto
@@ -34,7 +42,7 @@ Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAlgorithmClassNoCongestionControlRto")
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
-                     .describe("the 15th data segment of host1, the first time"))
+                     .describe("the 15th data segment of host1, the last, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
@@ -44,10 +52,22 @@ Define_ProtocolTestProgram()
                              .filterValueAtMost(1e9)
                              .describe("a window below 1e9 bytes")
                              .within(4.0)))
+        // The stimulus: the retransmission timer expires, and the earliest segment that has not
+        // been acknowledged goes again (rfc6298.txt:258-259, rule 5.4). The count of the
+        // timeouts of host1.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("numRtos")
+                                        .captureCount("timeouts")
+                                        .describe("each timeout of host1")))
+        // The second transmission of the 15th segment follows the first timeout: no segment
+        // follows it, so no duplicate ACK can start a fast retransmit (Tcp.ned:544;
+        // rfc5681.txt:438-440). The window then is the largest, as the NED comment of
+        // TcpNoCongestionControl says ("the congestion window stays very large").
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && pk.dataLength > tcp.headerLength")
                   .nth(2)
-                  .describe("the retransmission of the 15th segment, by the timer")
+                  .assertPacket("{timeouts} == 1")
+                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd >= 1000000000")
+                  .describe("the retransmission of the 15th segment, by the timer, with the window above 1e9 bytes")
                   .within(1.6));
 }
 
@@ -58,7 +78,7 @@ EV << "TcpAlgorithmClassNoCongestionControlRto compiled\n";
 
 [General]
 *.host1.tcp.tcpAlgorithmClass = "TcpNoCongestionControl"    # the parameter under test
-*.host1.app[0].sendBytes = 100000B
+*.host1.app[0].sendBytes = 21720B    # 15 segments of 1448 bytes
 *.host1.tcp.sackSupport = false
 *.host1.tcp.tlpEnabled = false
 include ../../parameter/ini/_bulk.ini
