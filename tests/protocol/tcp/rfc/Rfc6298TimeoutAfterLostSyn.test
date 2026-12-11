@@ -11,9 +11,10 @@ document it replaced, so a model written against the older text is likely to kee
 value it had.
 
 **How the rule is observed.** The written procedure reads the timeout of host A at the first
-data send. The model publishes no signal that carries it: `TcpBaseAlg` emits `rto` only from
-`receivedDataAck`, which has not run at that point in this scenario, because nothing has been
-acknowledged yet. The timeout is read behaviourally instead. The relay discards the first
+data send. The model publishes no signal that carries it: `TcpAlgorithmBase` emits `rto` only
+when an RTT measurement completes, and host A has none at that point in this scenario: it
+takes no sample from the handshake, whose SYN went twice, and nothing has been acknowledged
+yet. The timeout is read behaviourally instead. The relay discards the first
 data segment as well, and the interval until host A sends it again **is** the timeout that
 was in force at the first data send.
 
@@ -21,19 +22,14 @@ The scenario needs both losses on one path, which is two rules on one relay: the
 and then the first data segment. Each rule counts its own occurrences, so neither shifts the
 other's numbering.
 
-**The model conforms.** The run drops both frames and host A retries the SYN:
-
-    PacketTap dropping SYN (selected #1)
-    PacketTap dropping tcpseg(l=500) (selected #2)
-
-and the interval to the retransmission of the data segment is three seconds. The model
-reaches the value RFC 6298 section 5.7 demands, although it reaches it for a different
-reason than the rule gives: three seconds is the model's timeout from the start, the default
-of `rexmit_timeout` in `TcpBaseAlgState.msg`, and the SYN loss does not lower it. A model
-whose initial timeout were below three seconds would have to raise it here, and this check
-would then be measuring the rule rather than the default. That distinction belongs in the
-results, not in the verdict: the observable the standard names is the value, and the value
-is right.
+**The precondition is observed.** The rule applies when the timer expires while host A waits
+for the acknowledgment of its SYN, with an RTO below three seconds. The first two steps observe
+it: host A sends its SYN again, less than three seconds after the first one. The initial RTO of
+the scenario is 1 s (`initialRto`, the default of `Tcp`, as RFC 6298 (2.1) recommends), so the
+second SYN leaves 1 s after the first. A TCP whose timeout were three seconds from the start
+would leave the rule nothing to do, and the test fails at the second SYN. A TCP that keeps the
+RTO of the SYN, 1 s or 2 s after the backoff, sends the data again after 1 s or 2 s and fails
+the last step: only the re-initialization of rule 5.7 gives three seconds.
 
 %includes:
 #include "ProtocolTest.h"
@@ -62,6 +58,13 @@ static bool threeSecondsAfterTheDataSend(const MatchContext& context)
 
 static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
 
+// RFC 6298 (5.7) applies when the TCP "is using an RTO less than 3 seconds"
+// (rfc6298.txt:269-272): the timer of the SYN expires before three seconds.
+static bool belowThreeSecondsAfterTheFirstSyn(const MatchContext& context)
+{
+    return context.event.time.dbl() - context.get("synSentAt").doubleValue() < 3.0;
+}
+
 Define_ProtocolTestProgram()
 {
     // Two rules on one relay. The first loses the SYN, the second loses the first data
@@ -75,6 +78,20 @@ Define_ProtocolTestProgram()
                        .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
                        .minBytes(100).nth(1)
                        .drop().describe("host A's first data segment"))
+        // The precondition: the timer expires while host A waits for the acknowledgment of
+        // its SYN, with an RTO below three seconds. The initial RTO is 1 s (Tcp.ned:558;
+        // rfc6298.txt:122-125), so the second SYN leaves 1 s after the first.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("synSentAt", eventTime)
+                  .describe("host A's first SYN")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent(belowThreeSecondsAfterTheFirstSyn)
+                  .describe("host A's second SYN, at the timer of the SYN, less than three seconds after the first")
+                  .within(3.5))
         // The retransmitted SYN opens the connection, so the handshake completed after a
         // loss, which is the condition the rule is about.
         .once(on("host1.tcp").signal("packetReceivedFromLower")

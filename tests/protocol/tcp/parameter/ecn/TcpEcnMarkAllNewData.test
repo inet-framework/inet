@@ -12,7 +12,9 @@ ACKs, FINs, retransmissions and window probes of an AccECN or a DCTCP connection
 
 Host under test: host2, the receiver of an AccECN connection (tcpEcnMode "accecn-passive"; host1
 "accecn": preconditions), which sends only pure ACKs. Observation: level 1, the first pure ACK
-of host2 after the handshake reaches host1 with the IP ECN field Not-ECT.
+of host2 after the handshake reaches host1 with the IP ECN field Not-ECT. Its ACE field is 5 (AE
+1, CWR 0, ECE 1): host2 is in AccECN mode, and no CE mark has arrived (RFC 9768 sections 3.2.1
+and 3.2.2.2); without AccECN the field would not have AE set.
 
 %# parameter: Tcp.ecnMarkAll
 %# class: new-data
@@ -36,11 +38,15 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The ACE field shows the AccECN mode of host2: in AccECN mode a Data Receiver starts
+        // with r.cep = 5 (rfc9768.txt:1147-1149) and encodes its 3 least significant bits into
+        // ACE (rfc9768.txt:1331-1334); no packet of this run is CE, so ACE is 0b101.
         .once(on("host1.eth[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == false && tcp.ackNo > {isn} + 1")
                   .first()
                   .assertPacket("ipv4.ecn == 0")
-                  .describe("the first ACK of data of host2 at host1")
+                  .assertPacket("tcp.aeBit == true && tcp.cwrBit == false && tcp.eceBit == true")
+                  .describe("the first ACK of data of host2 at host1: Not-ECT, ACE 5")
                   .within(0.5));
 }
 

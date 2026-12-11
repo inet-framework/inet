@@ -9,8 +9,9 @@ The classes: on (true), off (false). This test separates "off" from "on": with "
 of the copy starts its SACK option with a D-SACK block.
 
 Host under test: host2, the receiver; both hosts support SACK. Peer: host1 sends one segment
-of 1000 bytes, and the tap delivers a copy of it 2 ms later. Observation: level 1, the first
-ACK of host2 after the copy has no D-SACK block.
+of 1000 bytes, and the tap delivers a copy of it 2 ms later. Observation: level 1, the SYN of
+host1 and the SYN-ACK of host2 each carry SACK-Permitted, so SACK is in use (RFC 2018 sections
+2 and 4); the first ACK of host2 after the copy has no D-SACK block.
 
 %# parameter: Tcp.dsackEnabled
 %# class: off
@@ -33,6 +34,21 @@ Define_ProtocolTestProgram()
         .intercept(tap("tap").from("host1").filterPacket("tcp.synBit == false && ipv4.totalLengthField > 100B").nth(1)
                      .duplicate(0.002)
                      .describe("the data segment, and a copy of it 2 ms later"))
+        // The precondition: SACK is in use. SACK-Permitted "may be sent in a SYN" by a TCP that
+        // can receive SACK options (rfc2018.txt:128-130), and a receiver that "has not received
+        // a SACK-Permitted option ... MUST NOT send SACK options" (rfc2018.txt:233-239).
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("the SYN of host1 at host2, with SACK-Permitted")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+                  .describe("the SYN-ACK of host2 at host1, with SACK-Permitted")
+                  .within(0.5))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
                   .describe("the data segment at host2")
