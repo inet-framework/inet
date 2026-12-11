@@ -1,11 +1,27 @@
 %description:
 Tests TcpCubic HyStart. During slow start over a bottleneck link, HyStart
-detects that the pipe is full (ACK-train or delay-increase) and exits slow start
-early by setting ssthresh, before any packet loss forces a congestion event.
+detects that the pipe is full and exits slow start early by setting ssthresh
+to cwnd, before any packet loss forces a congestion event. Here the ACK-train
+detector fires: the ACKs of a round come back to back, and the train grows
+longer than half the smallest RTT sample. The queue may already drop packets
+at that time; the sender has not yet seen a duplicate ACK. A script reads the
+vectors of the client: the first change of its ssthresh signal, from its
+initial value, is the exit of HyStart, at the cwnd of that time, which is 16
+segments or more. The script also replays the ACK train of Linux HyStart over
+the ACKs and the data segments of the client, and shows that the exit comes at
+the ACK where the train first passes the threshold of Linux, which lies from
+half the smallest RTT sample to that plus 0.5 ms.
 
 %inifile: omnetpp.ini
 [General]
-record-vector-results = false
+# the signals ssthresh and cwnd of the connection of the client (TcpConnection.ned:51-52), the ACK number of each
+# segment that it receives (rcvAck, TcpConnection.ned:35) and the sequence number of each data segment that it sends
+# (sndNxt, TcpConnection.ned:31; TcpConnectionUtil.cc:465-466), and no other vector
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.client.tcp.conn-*.rcvAck:vector.vector-recording = true
+**.client.tcp.conn-*.sndNxt:vector.vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 network = inet.test.moduletest.lib.ClientServer
@@ -49,7 +65,87 @@ cmdenv-express-mode=false
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# HyStart must find the slow-start exit point and set ssthresh before the first
-%# loss-driven congestion event.
-%contains: stdout
-HyStart:
+%#--------------------------------------------------------------------------------------------------------------
+%file: exit.pl
+# The first change of the ssthresh signal of the client, and the cwnd signal before the event of that change. Then a
+# replay of the ACK train of Linux HyStart (tcp_cubic.c:389-425, 467-472) over the ACKs that the client receives up to
+# that event, with the send times of its data segments: each sample is [event, time, value].
+my (%id, %samples);
+open FILE, '<results/General-#0.vec';
+while (my $line = <FILE>) {
+    if ($line =~ /^vector (\d+) ClientServer\.client\.tcp\.conn-\d+ (ssthresh|cwnd|rcvAck|sndNxt):vector /) { $id{$2} = $1; }
+    elsif ($line =~ /^(\d+)\t(\d+)\t(\S+)\t(\S+)/) { push @{$samples{$1}}, [$2, $3, $4]; }
+}
+close FILE;
+my %v = map { $_ => (defined $id{$_} && $samples{$id{$_}} ? $samples{$id{$_}} : []) } ('ssthresh', 'cwnd', 'rcvAck', 'sndNxt');
+my @ss = @{$v{ssthresh}};
+print "the initial ssthresh: $ss[0][2]\n";
+my ($event, $value);
+for my $s (@ss) { if ($s->[2] ne 'inf') { ($event, $value) = ($s->[0], $s->[2]); last } }
+if (!defined $event) { print "no change of ssthresh\n"; exit; }
+sub before { my ($name, $e) = @_; my $x = 'none'; for (@{$v{$name}}) { $x = $_->[2] if $_->[0] < $e } return $x; }
+print "the first change of ssthresh: $value, cwnd before it: ", before('cwnd', $event), "\n";
+# Every data segment of the client is full-sized up to the exit (536 bytes, the MSS of this test), so a segment that
+# starts at seq ends at seq + 536. sentAt gives the time when the client sent the segment that starts at seq.
+my $mss = 536;
+sub sentAt { my ($seq) = @_; for (@{$v{sndNxt}}) { return $_->[1] if $_->[2] >= $seq } return undef; }
+my ($una, $endSeq, $start, $lastAck, $gapsOk, $train, $previous, $dmin, $duplicate, $exitAck, $exitTime) = (undef, -1, 0, 0, 0, 0, 0);
+for my $a (@{$v{rcvAck}}) {
+    my ($e, $t, $ack) = @$a;
+    last if $e > $event;
+    if (!defined $una) { $una = $ack; next; }     # the SYN-ACK
+    if ($ack <= $una) { $duplicate = 1; next; }   # no new data
+    $una = $ack;
+    # the RTT sample of Linux: the RTT of the last segment that the ACK acknowledges (tcp_input.c:3483, 3715), and the
+    # smallest sample so far (tcp_cubic.c:467-469)
+    my $rtt = $t - sentAt($ack - $mss);
+    $dmin = $rtt if !defined $dmin || $rtt < $dmin;
+    # a new round when the ACK acknowledges data that the client sent after the start of the round: round_start and
+    # last_ack become the time of this ACK, end_seq the snd_nxt before this ACK (tcp_cubic.c:118-127, 389-390)
+    if ($ack > $endSeq) { ($start, $lastAck, $gapsOk, $train, $previous) = ($t, $t, 1, 0, 0); $endSeq = before('sndNxt', $e) + $mss; }
+    # the detector checks the train only at a cwnd of 16 segments or more (tcp_cubic.c:57, 393-394), and the train goes
+    # on while each ACK comes at most 2 ms after the last one of the train (tcp_cubic.c:58, 400-401)
+    if (before('cwnd', $e) >= 16 * $mss) {
+        if ($t - $lastAck <= 0.002) { $lastAck = $t; } else { $gapsOk = 0; }
+        ($previous, $train) = ($train, $t - $start);
+    }
+    ($exitAck, $exitTime) = ($ack, $t) if $e == $event;
+}
+if (!defined $exitAck) { print "the change of ssthresh comes at no ACK of new data\n"; exit; }
+printf "the exit at the ACK of %d at %.6f s: the ACK train of its round %.3f ms, at the check before it %.3f ms, the smallest RTT sample %.3f ms\n",
+    $exitAck, $exitTime, $train * 1000, $previous * 1000, $dmin * 1000;
+print "a duplicate ACK before the exit: ", $duplicate ? 'yes' : 'no', "\n";
+print "the train reaches the exit with gaps of at most 2 ms: ", $gapsOk ? 'yes' : 'no', "\n";
+print "the train is longer than half the smallest RTT sample: ", $train > $dmin / 2 ? 'yes' : 'no', "\n";
+print "at the check before the exit, the train is at most (the smallest RTT sample + 1 ms) / 2: ", $previous <= ($dmin + 0.001) / 2 ? 'yes' : 'no', "\n";
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./exit.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The signal ssthresh records each change of ssthresh, the initial value 4294967295 as inf (TcpConnection.ned:52).
+%# HyStart acts only at a cwnd of hystartLowWindow, 16 segments, or more (TcpCubic.ned:28; tcp_cubic.c:57, 392-394),
+%# and its exit sets ssthresh to cwnd (Linux tcp_cubic.c:423, 443). So the first change of ssthresh is to the cwnd of
+%# that time, and that cwnd is at least 16 segments of 536 bytes, 8576 bytes. A response to a loss would first set
+%# ssthresh to 0.7 of the flight (rfc9438.txt:663-668, 678), below cwnd; so would a HyStart that never exits, or that
+%# exits only after a loss. A HyStart that ignores the low window and exits below 16 segments fails too.
+%#
+%# The stimulus. The bottleneck link of 10 Mbps sends a segment of 536 bytes in about 0.47 ms, so the ACKs of slow
+%# start come back to back, one for each two segments (rfc5681.txt:592-594), about 0.93 ms apart. That is an ACK
+%# train: the ACK-train detector of Linux (tcp_cubic.c:396-425) counts each ACK that comes at most 2 ms after the last
+%# one (hystart_ack_delta_us, tcp_cubic.c:58, 400-401; hystartAckDelta, TcpCubic.ned:24), and exits when the train,
+%# from the start of the round, is longer than the threshold (tcp_cubic.c:413): delay_min, the smallest RTT sample
+%# (tcp_cubic.c:467-469), plus a cushion for pacing of at most 1 ms (hystart_ack_delay(), tcp_cubic.c:372-381), halved
+%# without pacing (tcp_cubic.c:410-411). So the threshold lies from delay_min / 2 to (delay_min + 1 ms) / 2, and Linux
+%# exits at the first ACK of the round where the train passes it. A round starts at the ACK that acknowledges data sent
+%# after the start of the last round (tcp_cubic.c:118-127, 389-390), at any cwnd. The RTT sample of Linux is the RTT of
+%# the last segment that the ACK acknowledges (tcp_input.c:3483, 3715). The delay detector needs 8 samples of a round
+%# (tcp_cubic.c:432-433), so it can not exit before the ACK train here, which passes its threshold at the second or
+%# the third ACK of the round. Up to the exit, each ACK acknowledges new data: the first duplicate ACK of the lost
+%# segments comes after it.
+%#
+%# The script replays this train over the ACKs and the data segments of the client. The exit is at an ACK whose train
+%# reaches it with gaps of at most 2 ms and is longer than delay_min / 2, and at the check before it, in the same round,
+%# the train was at most (delay_min + 1 ms) / 2. An exit with no train (at the first ACK of a round, or at the first ACK
+%# at 16 segments when the last ACK of the train came more than 2 ms before it), or an exit at a later ACK, after the
+%# train had passed every threshold that Linux can have, fails.
+%contains-regex: postrun-command(1).out
+\Athe initial ssthresh: inf\nthe first change of ssthresh: (857[6-9]|85[89][0-9]|8[6-9][0-9]{2}|9[0-9]{3}|[1-9][0-9]{4,}), cwnd before it: \1\nthe exit at the ACK of [0-9]+ at [0-9.]+ s: [^\n]*\na duplicate ACK before the exit: no\nthe train reaches the exit with gaps of at most 2 ms: yes\nthe train is longer than half the smallest RTT sample: yes\nat the check before the exit, the train is at most \(the smallest RTT sample \+ 1 ms\) / 2: yes\n

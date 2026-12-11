@@ -1,15 +1,37 @@
 %description:
-Test TcpCubic congestion control with PER
+Tests TcpCubic with packet errors. The client sends 1 MB to the sink over a
+link of 10 Mbps with a queue of 15 packets, with a packet error rate (PER) of 0
+to 5 percent in seven runs, and the sink receives all of it in each run. A
+script reads the results: the runs with a PER of 1 percent or more (runs 4 to
+6) lose data packets to bit errors, and run 0, which has no bit errors, loses
+them to the overflows of the queue; the first change of the ssthresh signal of
+the client in run 0 shows the response to a loss: CUBIC sets ssthresh to beta =
+0.7 times the flight, not to the half of Reno. The script takes the flight
+before the first ACK that reports the loss, so data that the sender sends
+after it, such as Limited Transmit data, does not count. The scalar file of
+run 0 shows that the module parameter chooses TcpCubic.
 
 %#################################################################################################################
 
 %inifile: omnetpp.ini
 
 [General]
-record-vector-results = false
+# the signals of the connection of the client (TcpConnection.ned:36-37, 40, 51-57), the overflows of the queue of the
+# client (PacketQueue.ned:94) and the bit errors at the receiver of the server, and no other vector
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.client.tcp.conn-*.ssthresh:vector.vector-recording = true
+**.client.tcp.conn-*.unacked:vector.vector-recording = true
+**.client.tcp.conn-*.dupAcks:vector.vector-recording = true
+**.client.tcp.conn-*.rcvSacks:vector.vector-recording = true
+**.client.tcp.conn-*.numRtos:vector.vector-recording = true
+**.client.tcp.conn-*.rtt:vector.vector-recording = true
+**.client.ppp[*].queue.droppedPacketLengthsQueueOverflow:vector.vector-recording = true
+**.server.ppp[*].ppp.packetDropIncorrectlyReceived:vector(packetBytes).vector-recording = true
+**.vector-recording = false
 ned-path = .;../../../../src;../../lib
 
 output-scalar-file = "${resultdir}/${configname}-#${runnumber}.sca"
+output-vector-file = "${resultdir}/${configname}-#${runnumber}.vec"
 cmdenv-event-banners=false
 cmdenv-express-mode=true
 
@@ -51,9 +73,10 @@ description = "inet_TCP CUBIC"
 **.server.app[0].typename="TcpSinkApp"
 **.server.app[0].localPort = 1000
 
-# NIC configuration
+# NIC configuration: a queue of 15 packets, so that slow start, of CUBIC or of RFC 5681, has a flight of more than 20
+# segments when the first loss shows (see the check of run 0)
 **.ppp[*].queue.typename = "DropTailQueue"
-**.ppp[*].queue.packetCapacity = 10
+**.ppp[*].queue.packetCapacity = 15
 
 *.configurator.config=xml("<config><interface hosts='*' address='192.168.1.x' netmask='255.255.255.0'/></config>")
 
@@ -81,6 +104,103 @@ scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 %contains: results/General-#6.sca
 scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
 
+%file: losses.pl
+# For each run: the data packets that were lost on the way to the server, in all and apart (the bit errors of PER at
+# the receiver of the server, and the overflows of the queue of the client; the queue of the server carries only
+# ACKs), and the retransmission timeouts of the client. For run 0, which has no bit errors (PER 0): the first change of the
+# ssthresh signal of the client, whether it comes at or after the first ACK that reports a loss (the first ACK with a
+# SACK block, signal rcvSacks, or the first duplicate ACK, signal dupAcks), the timeouts before it, whether it comes
+# before the first lost packet; the flight (the signal unacked) and cwnd before the first ACK that reports a loss, and
+# the ratio of ssthresh to that flight; the lowest cwnd from the change until the next change of ssthresh, the
+# ssthresh 0.1 s after it, and the bandwidth-delay product of the path, 10 Mbps times the smallest RTT sample of the
+# client.
+for my $run (0 .. 6) {
+    my (%sca, %id, %samples);
+    open SCA, "<results/General-#$run.sca";
+    while (my $line = <SCA>) { $sca{"$1 $2"} = $3 if $line =~ /^scalar (\S+) (\S+) (\S+)/; }
+    close SCA;
+    my $bitErrors = $sca{'ClientServer.server.ppp[0].ppp packetDropIncorrectlyReceived:count'} || 0;
+    my $overflows = $sca{'ClientServer.client.ppp[0].queue droppedPacketsQueueOverflow:count'} || 0;
+    my $lost = $bitErrors + $overflows;
+    open VEC, "<results/General-#$run.vec";
+    while (my $line = <VEC>) {
+        if ($line =~ /^vector (\d+) ClientServer\.client\.tcp\.conn-\d+ (\w+):vector /) { $id{$2} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.client\.ppp\[0\]\.queue droppedPacketLengthsQueueOverflow:vector /) { $id{overflow} = $1; }
+        elsif ($line =~ /^vector (\d+) ClientServer\.server\.ppp\[0\]\.ppp packetDropIncorrectlyReceived:vector/) { $id{biterror} = $1; }
+        elsif ($line =~ /^(\d+)\t(\d+)\t(\S+)\t(\S+)/) { push @{$samples{$1}}, [$2, $3, $4]; }
+    }
+    close VEC;
+    my @get = map { defined $id{$_} && $samples{$id{$_}} ? $samples{$id{$_}} : [] } ('cwnd', 'ssthresh', 'unacked', 'numRtos', 'rtt', 'overflow', 'biterror', 'dupAcks', 'rcvSacks');
+    my ($cwnd, $ssthresh, $unacked, $rtos, $rtt, $overflow, $biterror, $dupacks, $sacks) = @get;
+    my $timeouts = @$rtos ? $rtos->[-1][2] : 0;
+    print "run $run: lost data packets $lost (bit errors $bitErrors, overflows $overflows), timeouts $timeouts\n";
+    next if $run != 0;
+    my @changes = grep { $_->[2] ne 'inf' } @$ssthresh;
+    if (!@changes) { print "run 0: no change of ssthresh\n"; next; }
+    my ($event, $time, $value) = @{$changes[0]};
+    my $next = @changes > 1 ? $changes[1][0] : 1e18;
+    my $report = 1e18;
+    for (@$sacks, @$dupacks) { $report = $_->[0] if $_->[2] > 0 && $_->[0] < $report; }
+    my ($flight, $window, $timeoutsBefore) = (0, 0, 0);
+    for (@$unacked) { $flight = $_->[2] if $_->[0] < $report; }
+    for (@$cwnd) { $window = $_->[2] if $_->[0] < $report; }
+    for (@$rtos) { $timeoutsBefore = $_->[2] if $_->[0] < $event; }
+    my $firstLoss = 1e18;
+    for (@$overflow, @$biterror) { $firstLoss = $_->[0] if $_->[0] < $firstLoss; }
+    my $lowest = 1e18;
+    for (@$cwnd) { $lowest = $_->[2] if $_->[0] >= $event && $_->[0] < $next && $_->[2] < $lowest; }
+    $lowest = $window if $lowest == 1e18;
+    my $later = $value;
+    for (@$ssthresh) { $later = $_->[2] if $_->[1] <= $time + 0.1; }
+    my $minRtt = 1e18;
+    for (@$rtt) { $minRtt = $_->[2] if $_->[2] > 0 && $_->[2] < $minRtt; }
+    printf "run 0: the first change of ssthresh: %d, at or after the first ACK that reports a loss: %s, timeouts before it: %d, before the first lost packet: %s\n",
+        $value, $event >= $report ? 'yes' : 'no', $timeoutsBefore, $event < $firstLoss ? 'yes' : 'no';
+    printf "run 0: before the first ACK that reports a loss: flight %d, cwnd %d; the ratio of ssthresh to that flight: %.3f\n",
+        $flight, $window, $flight ? $value / $flight : 0;
+    print "run 0: lowest cwnd until the next change of ssthresh: $lowest\n";
+    printf "run 0: ssthresh 0.1 s after its first change: %d, bandwidth-delay product: %d\n", $later, 10e6 / 8 * $minRtt;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./losses.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The parameter tcpAlgorithmClass chooses the algorithm of each connection (Tcp.ned:533); the listening connection of
+%# the server records its type in the scalar file.
+%contains-regex: results/General-#0.sca
+par ClientServer\.server\.tcp\.conn-[0-9]+\.algorithm typename "\\"inet\.transportlayer\.tcp\.flavours\.TcpCubic\\""
+%# From a PER of 1 %, each of the about 700 data packets of a run meets a bit error with that probability
+%# (ClientServer.ned:25), so each of these runs loses data packets to bit errors. The script counts the bit errors apart
+%# from the overflows of the queue, which come also without bit errors (run 0), so a PER without effect fails here.
+%contains-regex: postrun-command(1).out
+run 4: lost data packets [1-9][0-9]* \(bit errors [1-9][0-9]*, overflows [0-9]+\), timeouts [0-9]+\nrun 5: lost data packets [1-9][0-9]* \(bit errors [1-9][0-9]*, overflows [0-9]+\), timeouts [0-9]+\nrun 6: lost data packets [1-9][0-9]* \(bit errors [1-9][0-9]*, overflows [0-9]+\), timeouts [0-9]+\n
+%# The overflows of the queue in slow start lose data in run 0 (PacketQueue.ned:92-94), and CUBIC responds with
+%# ssthresh = flight_size * beta_cubic (rfc9438.txt:663-668, 678), beta_cubic = 0.7 (rfc9438.txt:642; beta,
+%# TcpCubic.ned:16), when the ACKs report the loss, before any timeout. The flight_size is that of RFC 5681
+%# (rfc9438.txt:646-647), which leaves out the data that Limited Transmit sends on the first two duplicate ACKs
+%# (rfc5681.txt:484-486). So the script divides ssthresh by D, the flight before the first ACK that reports the loss
+%# (with a SACK block or as a duplicate ACK): data sent after that ACK does not count. From that ACK until the
+%# retransmission, SND.UNA stays at the first hole, and that ACK acknowledges at most one more segment, because the
+%# receiver acknowledges at least each second full-sized segment and an out-of-order segment at once
+%# (rfc5681.txt:592-594, 637-640). The bases that the sources allow then give:
+%# - the flight of RFC 5681 at the start of the recovery: from D less one segment to D, a ratio from 0.7 * (1 - one
+%#   segment / D) to 0.700;
+%# - cwnd, which RFC 9438 also allows (rfc9438.txt:663-668), if cwnd does not grow while the flight is smaller: the
+%#   sender used cwnd up to the first ACK that reports the loss, so cwnd is from D to less than D + one segment, and
+%#   after that ACK the flight is smaller than cwnd; a ratio from 0.700 to below 0.7 * (1 + one segment / D);
+%# - Linux, which takes cwnd in whole segments times 717/1024 and rounds down (tcp_cubic.c:352): up to one segment less
+%#   than 0.7 cwnd, a ratio from 0.700 less one segment / D.
+%# A segment carries at most 1460 bytes, the MSS for IPv4 (Tcp.ned:485). With a flight D of 29200 bytes (20 segments)
+%# or more, one segment is at most 0.05 of D, so the test accepts a ratio of ssthresh to D from 0.650 to 0.735, and D
+%# of 29200 bytes or more. The queue of 15 packets gives that margin: the first packet is lost when the window passes
+%# the queue and the path, about 17 segments (the path holds about 2, the bandwidth-delay product that the script
+%# prints), and until the first report comes back, about one round later, slow start doubles the window when it grows
+%# by each acknowledged segment, as CUBIC does (D about 33 segments), and grows it by half when it grows by one segment
+%# for each ACK of two segments (rfc5681.txt:291-300; RFC 9438 allows it, rfc9438.txt:840-843; D about 25 segments).
+%# Reno's half (at most 0.525), a beta of 0.8 (at least 0.75), no response, or a response only at a timeout, fails. A
+%# ratio that divided by the flight at the change, with Limited Transmit data in it, would not separate:
+%# 0.7 * (F - 2) / F is below 0.650 for F below 28 segments.
+%contains-regex: postrun-command(1).out
+run 0: lost data packets [1-9][0-9]* \(bit errors 0, overflows [1-9][0-9]*\), timeouts [0-9]+\nrun 0: the first change of ssthresh: [0-9]+, at or after the first ACK that reports a loss: yes, timeouts before it: 0, before the first lost packet: no\nrun 0: before the first ACK that reports a loss: flight (29[2-9][0-9]{2}|[3-9][0-9]{4}|[1-9][0-9]{5,}), cwnd [0-9]+; the ratio of ssthresh to that flight: 0\.(6[5-9][0-9]|7[0-2][0-9]|73[0-5])\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

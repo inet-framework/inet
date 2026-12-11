@@ -51,6 +51,7 @@ simple TcpTestClient like IApp
         string readScript = default(""); // with autoRead=false: "time bytes; time bytes; ..." -- at each time, issue a READ of at most that many bytes
         string statusRequestScript = default(""); // comma-separated list of times ("1.5,3.0") at which to issue a TCP_C_STATUS query on the socket; the reply is logged as a block of "STATUS:" lines, which ends with the line "STATUS: state=..."
         bool logIndications = default(false); // log each indication of TCP (with the number of bytes of its data) in the "testing" category
+        bool logSocketStatus = default(false); // give the first socket a callback that logs "<name>: the socket got the STATUS reply, state=<state>" in the "testing" category when the socket passes a STATUS reply to it (TcpSocket::processMessage(), only for a reply whose SocketInd tag names the socket); for each other indication the callback does what the socket does without a callback
         bool logData = default(false); // log the first bytes (at most 8) of each data packet that arrives, as "received data: ..."
         bool fastOpen = default(false); // active open: request TCP Fast Open (RFC 7413) for the connection
         double tOpen2 @unit(s) = default(-1s); // the open of a second connection of this application (and Tcp module), for example to use the Fast Open cookie that the first connection got; -1s: no second connection

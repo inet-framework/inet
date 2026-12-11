@@ -1,9 +1,11 @@
 %description:
 Each side announces its own receive limit in the MSS option (RFC 9293
 section 3.7.1). Host A (client) has an MSS of 536, host B (server) one of
-1460. The SYN-ACK of host B announces 1460, not the 536 of host A. Both
-sides then send segments of at most 536 bytes: the minimum of the two
-values.
+1460. The SYN of host A announces 536, and the SYN-ACK of host B announces
+1460, not the 536 of host A. Both sides then send segments of at most 536
+bytes: the minimum of the two values. The client sends 2048 bytes at t=1 and
+the server 1200 bytes at t=2; each sends full segments of 536 bytes and the
+rest in a last short segment.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,20 +17,39 @@ cmdenv-express-mode=false
 
 *.testing=true
 
-*.tcptester.cmdenv-log-level=DEBUG
-*.srv_tcp.**.cmdenv-log-level=INFO
-**.cmdenv-log-level=OFF
+cmdenv-log-prefix="[%c]: "
 
 *.cli_app.tSend=1s
 *.cli_app.sendBytes=2048B
+*.srv_app.tSend=2s
+*.srv_app.sendBytes=1200B
 
 *.cli_tcp.mss = 536
 *.srv_tcp.mss = 1460
 
 include ../../lib/defaults.ini
 
-%contains: stdout
-Tcp Header Option MSS(=1460) sent
+%# The tester dump; then the data segments alone, without the time and the counter of each line.
+%postrun-command: grep "^\[testing\]: \[" test.out > test_1.out || true
+%postrun-command: grep "^\[testing\]: \[" test.out | grep -v "([0]) \|tcpdump finished" | sed "s/^\[testing\]: \[[^]]*\] //" > test_2.out || true
+
+%# Each SYN announces the MSS of its own host (Tcp.ned:485), which the MSS option gives from the receive side of
+%# that host, not from the value of the peer (rfc9293.txt:1775-1776, 1782-1785). With a receive MSS of 536, the
+%# default of RFC 9293, a TCP MAY leave the option out (rfc9293.txt:1737-1739, MAY-3); Tcp sends it in every SYN by
+%# default (sendMssOption, Tcp.ned:486), as Linux, which always puts it in the SYN (tcp_syn_options(),
+%# tcp_output.c:988, 997). So the SYN of A carries MaxSegSize(536).
+%contains: test_1.out
+[testing]: [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(536)
+[testing]: [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1460)
+[testing]: [0.005 A002]
+
+%# A segment carries at most the effective send MSS, the smaller of the MSS that the peer announced and the
+%# limit of the sending host (rfc9293.txt:1745-1751, 1755-1757): 536 for A, by its own MSS (Tcp.ned:485), and 536
+%# for B, by the MSS that A announced. While data waits, a sender sends a full segment (rfc9293.txt:2236-2240), so
+%# A sends 2048 bytes as 3 x 536 + 440, and B 1200 bytes as 2 x 536 + 128; no other data segment goes. The PSH of
+%# a last segment is not the subject, so the test accepts each segment with or without it.
+%contains-regex: test_2.out
+\AA\.1000 > B\.2000: A (P )?1:537\(536\) [^\n]*\nA\.1000 > B\.2000: A (P )?537:1073\(536\) [^\n]*\nA\.1000 > B\.2000: A (P )?1073:1609\(536\) [^\n]*\nA\.1000 > B\.2000: A (P )?1609:2049\(440\) [^\n]*\nA\.1000 < B\.2000: A (P )?501:1037\(536\) [^\n]*\nA\.1000 < B\.2000: A (P )?1037:1573\(536\) [^\n]*\nA\.1000 < B\.2000: A (P )?1573:1701\(128\) [^\n]*\n\Z
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

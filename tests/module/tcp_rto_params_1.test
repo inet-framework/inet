@@ -3,7 +3,9 @@ Tests initialRto, maxRexmitTimeout and maxRexmitCount. The client has an
 initial RTO of 1 s (3 s by default), an upper limit of 1.5 s and two
 retransmissions. The tester removes the data segment and its
 retransmissions: the first retransmission comes after 1 s, the second after
-1.5 s (not 2 s), and at the third timeout the connection aborts.
+1.5 s (not 2 s), and at the third timeout (t=5) the connection aborts: the
+client sends no third retransmission, and the application gets
+TCP_I_TIMED_OUT at t=5. The log prefix shows the time of each line.
 
 %inifile: omnetpp.ini
 [General]
@@ -14,36 +16,38 @@ cmdenv-event-banners=false
 cmdenv-express-mode=false
 
 *.testing=true
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 *.cli_app.sendScript="1.0 500"
 *.cli_tcp.initialRto = 1s
 *.cli_tcp.maxRexmitTimeout = 1.5s
 *.cli_tcp.maxRexmitCount = 2
+*.cli_app.logIndications = true
 *.tcptester.script="a3 delete; a4 delete; a5 delete"
 
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%file: postrun.pl
-open FILE, '<test.out';
-while($sor = <FILE>)
-{
-    if ($sor =~ /^\[testing\]: (.*)$/)
-    {
-        print "$1\n";
-    }
-}
+%# The tester dump and the indications of the client application, with the time of each line.
+%postrun-command: grep "^\[testing\] [0-9.]*: \(\[\|cli_app:\)" test.out > test_1.out || true
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command:  perl ./postrun.pl
-%#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
-[2.001 A004] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
-[3.501 A005] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
-%#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Retransmission count exceeds 2, aborting connection
+%# The data goes at 1 s. The first timeout is 1 s: the initial RTO (initialRto, Tcp.ned:558; rfc6298.txt:122-124),
+%# and also the lower bound of an RTO from the RTT sample of the handshake (rfc6298.txt:157-158). Then the timer
+%# doubles (rfc6298.txt:261) to 2 s, which the upper limit of 1.5 s cuts (maxRexmitTimeout, Tcp.ned:560; the value
+%# breaks the lower bound of 60 s of rfc6298.txt:179-180 on purpose, and the comment of the parameter names it).
+%contains: test_1.out
+[testing] 1.001: [1.001 A003] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
+[testing] 2.001: [2.001 A004] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
+[testing] 3.501: [3.501 A005] A.1000 > B.2000: A P 1:501(500) ack 501 win 16384 # deleting
+%# After two retransmissions the connection aborts (maxRexmitCount, Tcp.ned:561): the second retransmission waits
+%# for its ACK one timeout, 1.5 s, and the abort comes at its expiry, 3.5 + 1.5 = 5 s, without a third
+%# retransmission. RFC 9293 measures R2 as a count of retransmissions "with the current RTO and corresponding
+%# backoffs as a conversion factor", and closes the connection at R2 (rfc9293.txt:1990-1992, 1998-1999); Linux
+%# checks the limit at each expiry, before it retransmits (tcp_timer.c:604), and tells the application by
+%# ETIMEDOUT (tcp_timer.c:77-79). No RST follows: Linux sends none at this abort (tcp_write_err(),
+%# tcp_timer.c:296), and the run ends at 5 s.
+%contains-regex: test_1.out
+\[testing\] 3\.501: \[3\.501 A005\] [^\n]*\n\[testing\] 5: cli_app: TCP_I_TIMED_OUT\n\[testing\] 5: \[5\.000\] tcpdump finished, A:5 B:1 segments\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

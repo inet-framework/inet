@@ -9,7 +9,19 @@ retransmission comes as a duplicate. The receiver delays the ACK of
 2501:3001 (RFC 5681 section 4.2), so it reports the duplicate by a D-SACK
 on the ACK of 3001 at t=2.007. The sender counts that D-SACK, all
 retransmissions of the episode are now proven needless, and at this ACK
-of new data it restores cwnd 2000 and ssthresh.
+of new data it restores cwnd 2000 and ssthresh. STATUS replies show it: at
+t=2.006, after the ACK of 2501 and before the D-SACK, the reduction holds;
+at t=2.5 ssthresh is back, and cwnd is 2000, or 2500 if slow start also
+counts this ACK. A second run (run 1) deletes the first segment of the burst
+in place of delaying it: its retransmission is needed, the ACK of 3001 ends
+the recovery without a D-SACK, and at t=2.5 ssthresh stays at the reduced
+value. A third run (run 2) grows cwnd to 4000 and sends a burst of eight
+segments; the first one arrives 0.3 ms late and the tester deletes the second
+one. The sender retransmits both in one recovery, and only the first
+retransmission comes back as a D-SACK. The undo needs a D-SACK for each
+retransmission of the episode, so ssthresh stays at the reduced value 2000,
+also after the ACK that ends the recovery and after a later ACK of new data.
+The log prefix shows the time of each line.
 
 %inifile: omnetpp.ini
 [General]
@@ -20,11 +32,13 @@ network = inet.test.moduletest.lib.TcpTestNet1
 
 cmdenv-event-banners=false
 cmdenv-express-mode=false
-cmdenv-log-prefix="[%c]: "
+cmdenv-log-prefix="[%c] %t: "
 
 *.testing=false
 
-*.tcptester.script="A4 delay 0.0003"  # the first segment of the burst arrives 0.3 ms late
+# run 0: the first segment of the burst arrives 0.3 ms late; run 1: the tester deletes it; run 2: a burst of eight
+# segments, whose first segment arrives 0.3 ms late and whose second one the tester deletes
+*.tcptester.script = ${script="A4 delay 0.0003", "A4 delete", "A7 delay 0.0003; A8 delete"}
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -34,8 +48,15 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
-*.cli_app.sendScript="1 500;2 2500;3 500"
+# run 2: the write at t=1 grows cwnd to 4000, and the write at t=1.01 sends the burst
+*.cli_app.sendScript=${send="1 500;2 2500;3 500", "1 500;2 2500;3 500", "1 2000;1.01 4000;3 500" ! script}
 *.cli_app.tClose=-1s
+*.cli_app.statusRequestScript=${status="1.5,2.006,2.5", "1.5,2.006,2.5", "1.009,1.016,1.5,3.5" ! script}
+
+# run 2: the receiver acknowledges each segment at once (RFC 9293 SHLD-19 asks for at least each second one,
+# rfc9293.txt:2328-2332; delayedAckFrameCount, Tcp.ned:516), so that each ACK of the write at t=1 acknowledges one
+# segment, and the slow start of RFC 5681 and of Linux grow cwnd alike
+*.srv_tcp.delayedAckFrameCount = ${frames=2, 2, 1 ! script}
 
 *.srv_app.active=false
 *.srv_app.localAddress="10.0.0.2"
@@ -58,15 +79,103 @@ cmdenv-log-prefix="[%c]: "
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the D-SACK of the needless retransmission (RFC 2883 section 4, rfc2883.txt:178-180) comes on the ACK of 3001: the
-%# receiver delays the ACK of 2501:3001, which arrives first (RFC 5681 section 4.2, rfc5681.txt:591-596), and the
-%# duplicate gets an ACK at once (Linux tcp_input.c:5665-5674)...
+%extraargs: -r 0..2
+%#--------------------------------------------------------------------------------------------------------------
+%# The lines of each run into a file of its own: run-0.out, run-1.out and run-2.out.
+%file: split.pl
+my $out;
+open FILE, '<test.out';
+while (my $line = <FILE>) {
+    open $out, '>', "run-$1.out" if $line =~ /^Preparing for running configuration General, run #(\d+)/;
+    print $out $line if $out;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./split.pl
+%#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
+Run statistics: total 3, successful 3
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 0: the D-SACK of the needless retransmission (RFC 2883 section 4, rfc2883.txt:178-180) comes on the ACK of
+%# 3001: the receiver delays the ACK of 2501:3001, which arrives first (RFC 5681 section 4.2, rfc5681.txt:591-596), and
+%# the duplicate gets an ACK at once (Linux tcp_input.c:5665-5674)...
+%contains: run-0.out
 [2.007 B007] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000   Option(s): NOP NOP SACK[501,1001)
 
-%# ...and this ACK of new data undoes the reduction
-%contains: stdout
-Undoing spurious cwnd reduction (D-SACK): cwnd=2000, ssthresh=4294967295
+%# STATUS at t=1.5 gives the values before the reduction: cwnd is the initial window of 2000 (initialWindow "rfc3390",
+%# min(4*MSS, max(2*MSS, 4380))), which the ACK of 1:501 does not grow, because one segment of four does not use the
+%# window (cwndLimitedSlowStart, Tcp.ned:538; Linux tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594); ssthresh has
+%# its initial value. In the recovery, at t=2.006, after the ACK of 2501 (B006, at A at t=2.004) and before the D-SACK,
+%# ssthresh is reduced: at most max(FlightSize / 2, 2*SMSS) (rfc5681.txt:375-379), with the 2000 bytes in flight before
+%# the Limited Transmit segment, which stays out of FlightSize (rfc5681.txt:483-486), and not below 2*SMSS, so 1000, as
+%# Linux max(cwnd / 2, 2 segments) (tcp_cong.c:519). An undo at the ACK of 2501, before any D-SACK, fails here. The
+%# D-SACK on the ACK of 3001 (B007, at A at t=2.008) proves the only retransmission needless, and Linux then restores
+%# the values before the reduction (tcp_try_undo_dsack(), tcp_input.c:2922-2933): ssthresh the value before the
+%# recovery, the initial one (tcp_input.c:2857-2865, 3089; include/net/tcp.h:1540-1549), and cwnd the one before, 2000
+%# (tcp_cong.c:527). This ACK acknowledges new data with cwnd below ssthresh, so slow start may then add at most SMSS
+%# (rfc5681.txt:292-293): cwnd is 2000 or 2500 at t=2.5.
+%contains-regex: run-0.out
+\] 1\.5: STATUS: cwnd=2000 ssthresh=([0-9]+)\n.*\] 2\.006: STATUS: cwnd=[0-9]+ ssthresh=1000\n.*\] 2\.5: STATUS: cwnd=(2000|2500) ssthresh=\1\n
+
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 1: the tester deletes the first segment of the burst, so its retransmission is needed. The burst, the three
+%# SACKs, the Limited Transmit segment and the fast retransmit are as in run 0. The retransmission fills the hole, so
+%# B acknowledges it at once (rfc5681.txt:641-643): the ACK of 3001 at t=2.007 is the full ACK that ends the recovery,
+%# and it carries no D-SACK.
+%contains: run-1.out
+[2.001 A004] A.1000 > B.2000: A 501:1001(500) ack 501 win 5000 # deleting
+%contains-regex: run-1.out
+\[2\.007 B007\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 5000\n
+
+%# Without a D-SACK for each retransmission of the episode, and without timestamps, nothing shows the reduction
+%# needless, so it stays: Linux undoes at the end of the recovery or at a D-SACK only when the D-SACKs cover every
+%# retransmission (tcp_may_undo(), tcp_try_undo_dsack(), tcp_input.c:2872-2875, 2922-2933; undo_retrans counts each
+%# retransmission, tcp_output.c:3713-3715), or when an echoed timestamp predates the retransmission
+%# (tcp_packet_delayed(), tcp_input.c:2723-2727, 2747-2748). So STATUS gives ssthresh 1000 at t=2.006 and at t=2.5. A
+%# TCP that restores the values before the reduction at the end of each recovery, with or without a D-SACK, gives the
+%# initial ssthresh at t=2.5 and fails. (The model sends 501:1001 a third time at t=2.008, when the SACK of 2501:3001,
+%# B006, arrives before the ACK of 3001: RACK orders the two segments that left at t=2.004 by their sequence numbers,
+%# rfc8985.txt:686-692. B reports that copy by a D-SACK at t=2.011. It covers one of the two retransmissions, so it
+%# proves none of the episode needless; the test does not judge the third copy.)
+%contains-regex: run-1.out
+\] 1\.5: STATUS: cwnd=2000 ssthresh=[0-9]+\n.*\] 2\.006: STATUS: cwnd=[0-9]+ ssthresh=1000\n.*\] 2\.5: STATUS: cwnd=[0-9]+ ssthresh=1000\n
+
+%#--------------------------------------------------------------------------------------------------------------
+%# Run 2: two retransmissions in one recovery, and a D-SACK for one of them. The write at t=1 sends four segments, the
+%# initial window of 2000, and B acknowledges each one at once (delayedAckFrameCount 1). The four segments fill the
+%# window, so it may grow (cwndLimitedSlowStart, Tcp.ned:538; Linux tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594),
+%# by one SMSS for each ACK of one segment, by RFC 5681 (rfc5681.txt:291-300) as by Linux (tcp_slow_start(),
+%# tcp_cong.c:456-465): cwnd is 4000 at t=1.009, and ssthresh has its initial value. The write at t=1.01 sends eight
+%# segments, 2001:6001, A007 to A014. The tester holds the first one, 2001:2501, for 0.3 ms, and deletes the second one,
+%# 2501:3001. B reports each of the six later segments at once by a duplicate ACK with SACK (rfc5681.txt:637-640). At
+%# the third one, three segments above both holes are SACKed, so both holes count as lost: by RACK, whose reordering
+%# window is then 0 (rfc8985.txt:815-819), and by RFC 6675 (IsLost(), rfc6675.txt:245-252). The sender enters a
+%# recovery with ssthresh max(FlightSize / 2, 2*SMSS) (rfc5681.txt:375-379), 2000 for the flight of 4000, as Linux
+%# max(cwnd / 2, 2 segments) (tcp_cong.c:515-519); no Limited Transmit data counts, because the application has no
+%# data until t=3. PRR then allows one segment for each segment that a duplicate ACK delivers (rfc9937.txt:518-526), so
+%# the sender retransmits 2001:2501 at the third duplicate ACK and 2501:3001 at the fourth (A015 and A016), at t=1.014,
+%# before the ACK of the late original (B012, at A at t=1.0143).
+%contains-regex: run-2.out
+\[1\.011 A007\] A\.1000 > B\.2000: A 2001:2501\(500\) ack 501 win 5000 # removing original\n.*\[1\.011 A008\] A\.1000 > B\.2000: A 2501:3001\(500\) ack 501 win 5000 # deleting\n.*\[1\.015 A015\] A\.1000 > B\.2000: A 2001:2501\(500\) ack 501 win 5000\n.*\[1\.015 A016\] A\.1000 > B\.2000: A 2501:3001\(500\) ack 501 win 5000\n
+%# The original of 2001:2501 has arrived, so its retransmission comes as a duplicate: B reports it at once by a D-SACK
+%# (RFC 2883 section 4, rfc2883.txt:177-185; Linux tcp_input.c:5665-5674), and the window that B offers is its own; the
+%# SACK block for 3001:6001 after it is a SHOULD of RFC 2018 (rfc2018.txt:262), which Linux sends, so the test accepts
+%# the D-SACK block with it or alone. The retransmission of 2501:3001 fills the hole, so B acknowledges all the data at
+%# once (rfc5681.txt:641-643), with no D-SACK: of the two retransmissions, only the first one comes back as a D-SACK.
+%contains-regex: run-2.out
+\[1\.017 B013\] A\.1000 < B\.2000: A 501:501\(0\) ack 2501 win [0-9]+   Option\(s\): NOP NOP SACK\[2001,2501\)(\[3001,6001\))?\n.*\[1\.017 B014\] A\.1000 < B\.2000: A 501:501\(0\) ack 6001 win [0-9]+\n
+%not-contains: run-2.out
+SACK[2501,3001)
+%# The undo needs a D-SACK for each retransmission of the episode: Linux counts each retransmission (undo_retrans,
+%# tcp_output.c:3713-3715) and each D-SACK of one (the D-SACK below SND.UNA, tcp_input.c:1514-1518), and undoes at a
+%# D-SACK or at the end of the recovery only when the count is 0 (tcp_try_undo_dsack(), tcp_input.c:2922-2933;
+%# tcp_may_undo(), tcp_input.c:2872-2875). Here one retransmission stays without a D-SACK, and without timestamps
+%# nothing else shows the reduction needless, so it stays: STATUS gives ssthresh 2000 at t=1.016, in the recovery and
+%# before the D-SACK (B013, at A at t=1.018), at t=1.5, after the D-SACK and the ACK of 6001, which ends the recovery,
+%# and at t=3.5, after one more ACK of new data (B015, the ACK of the write at t=3). A TCP that undoes at the first
+%# D-SACK, or at the first ACK of new data after a D-SACK, or at the end of each recovery, restores the initial
+%# ssthresh and fails at t=1.5 and at t=3.5.
+%contains-regex: run-2.out
+\] 1\.009: STATUS: cwnd=4000 ssthresh=[0-9]+\n.*\] 1\.016: STATUS: cwnd=[0-9]+ ssthresh=2000\n.*\] 1\.5: STATUS: cwnd=[0-9]+ ssthresh=2000\n.*\[3\.003 B015\] A\.1000 < B\.2000: A 501:501\(0\) ack 6501 win [0-9]+\n.*\] 3\.5: STATUS: cwnd=[0-9]+ ssthresh=2000\n
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
