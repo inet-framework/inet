@@ -1,15 +1,13 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
-Probe for a VHT NDP Announcement at sta1's MAC-to-radio handoff. The
-Sounding Dialog Token distinguishes VHT from HE and ranging announcements.
-The model has no VHT sounding request or negotiated beamforming capability,
-so the fixture can only serve as an expected-failure frame presence probe.
+Track the missing VHT sounding stimulus after the baseline uplink is active.
+A VHT NDP Announcement is required only in an initiated sounding exchange.
+This fixture cannot request such an exchange or negotiate beamforming support.
 
 %file: Ac_Beamforming.cc
 
 #include "ProtocolTest.h"
-#include "inet/common/MemoryOutputStream.h"
-#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -18,28 +16,11 @@ Define_ProtocolTest(wifi_11ac_beamforming)
 {
     return ProtocolTest("wifi_11ac_beamforming")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterEvent([](const MatchContext& c) {
-                      if (c.event.packet == nullptr)
-                          return false;
-                      auto header = dynamicPtrCast<const ieee80211::Ieee80211MacHeader>(c.event.packet->peekAtFront());
-                      return header != nullptr && header->getType() == 0x15;
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext&) -> bool {
+                      throw cRuntimeError("TESTABILITY GAP: No trigger for a negotiated VHT sounding exchange");
                   })
-                  .assertEvent([](const MatchContext& c) {
-                      // IEEE Std 802.11-2024, 9.3.1.19, Figures 9-75 and 9-76.
-                      constexpr size_t tokenOffset = 16;
-                      constexpr size_t fixedLength = tokenOffset + 1;
-                      const B fcsLength(4);
-                      const auto *packet = c.event.packet;
-                      if (packet->getDataLength() < B(fixedLength + 2) + fcsLength)
-                          return false;
-                      MemoryOutputStream stream;
-                      // The MAC may use a declared FCS, which has no serialized value.
-                      Chunk::serialize(stream, packet->peekDataAt(B(0), packet->getDataLength() - fcsLength));
-                      const auto& bytes = stream.getData();
-                      return bytes.size() >= fixedLength + 2 && (bytes.size() - fixedLength) % 2 == 0 &&
-                             (bytes[tokenOffset] & 0x03) == 0;
-                  })
-                  .describe("sta1 sends a VHT NDP Announcement control frame with a STA Info field").within(2.5));
+                  .describe("the associated station sends uplink traffic before the sounding probe").within(2.5));
 }
 
 } // namespace protocoltest
@@ -52,5 +33,6 @@ Define_ProtocolTest(wifi_11ac_beamforming)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_beamforming "assertion failed for step 0" "TESTABILITY GAP: No trigger for a negotiated VHT sounding exchange"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_beamforming: PASS

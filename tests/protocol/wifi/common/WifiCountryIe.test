@@ -1,8 +1,9 @@
 %# expected-result: FAIL
 %description:
-Check the serialized AP Beacon body for a Country element with the Country
-String and at least one complete triplet. AP management currently has no
-regulatory-domain configuration or Country element generation path.
+Deferred Country element presence probe of a serialized AP Beacon. AP
+management has no regulatory-domain configuration or Country element
+generation path. This open BSS fixture does not establish a condition
+that requires a Country element.
 
 %file: WifiCountryIe.cc
 
@@ -19,32 +20,31 @@ Define_ProtocolTest(wifi_country_ie)
                   .filterPacket("ieee80211mac.type == 8")
                   .assertEvent([](const MatchContext& c) {
                       auto beacon = managementBody<ieee80211::Ieee80211BeaconFrame>(c.event);
-                      if (beacon == nullptr)
-                          return false;
+                      ASSERT(beacon != nullptr);
                       MemoryOutputStream stream;
                       Chunk::serialize(stream, beacon);
                       const auto& bytes = stream.getData();
                       constexpr size_t fixedBeaconFieldsLength = 12; // Timestamp, interval, capability information.
+                      ASSERT(bytes.size() >= fixedBeaconFieldsLength);
                       for (size_t i = fixedBeaconFieldsLength; i + 2 <= bytes.size(); ) {
                           size_t length = bytes[i + 1];
                           size_t elementStart = i + 2;
                           size_t elementEnd = elementStart + length;
-                          if (elementEnd > bytes.size())
-                              return false;
+                          ASSERT(elementEnd <= bytes.size());
                           if (bytes[i] == 7) {
                               // IEEE Std 802.11-2024, 9.4.2.7 and Annex C (dot11CountryString).
                               constexpr size_t countryStringLength = 3;
                               constexpr size_t tripletLength = 3;
-                              if (length < countryStringLength + tripletLength || length % 2 != 0)
-                                  return false;
+                              ASSERT(length >= countryStringLength + tripletLength && length % 2 == 0);
                               size_t padding = (length - countryStringLength) % tripletLength;
                               auto environment = bytes[elementStart + 2];
                               bool operatingClassTable = 1 <= environment && environment <= 6; // Annex E, Tables E-1 through E-6.
                               bool noncountry = bytes[elementStart] == 'X' && bytes[elementStart + 1] == 'X' && environment == 'X';
-                              return bytes[elementStart] >= 'A' && bytes[elementStart] <= 'Z' &&
+                              ASSERT(bytes[elementStart] >= 'A' && bytes[elementStart] <= 'Z' &&
                                      bytes[elementStart + 1] >= 'A' && bytes[elementStart + 1] <= 'Z' &&
                                      (environment == ' ' || environment == 'O' || environment == 'I' || operatingClassTable || noncountry) &&
-                                     (padding == 0 || (padding == 1 && bytes[elementEnd - 1] == 0));
+                                     (padding == 0 || (padding == 1 && bytes[elementEnd - 1] == 0)));
+                              return true;
                           }
                           i = elementEnd;
                       }
@@ -63,5 +63,7 @@ Define_ProtocolTest(wifi_country_ie)
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
+%postrun-command: python3 ../../check_feature_probe.py wifi_country_ie "assertion failed for step 0" "the predicate does not hold"
 %contains: stdout
 PROTOCOLTEST wifi_country_ie: PASS

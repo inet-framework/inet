@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires production QoS aggregation selection, transmission, receive integration, and Block Ack progress.
@@ -20,39 +21,57 @@ namespace protocoltest {
 
 using namespace ieee80211;
 
+static bool isSelectedAmpduFlow(const Ptr<const Chunk>& subframe, const MatchContext& c)
+{
+    Packet mpdu("observed-mpdu", subframe);
+    auto header = dynamicPtrCast<const Ieee80211DataHeader>(mpdu.peekAtFront());
+    if (!header || header->getType() != ST_DATA_WITH_QOS ||
+            header->getTransmitterAddress().getInt() != static_cast<uint64_t>(c.get("transmitter").intValue()) ||
+            header->getReceiverAddress().getInt() != static_cast<uint64_t>(c.get("receiver").intValue()))
+        return false;
+    mpdu.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+    return matchesWithCaptures("udp.srcPort == 4000 && udp.destPort == 5000", c.captures, &mpdu);
+}
+
 Define_ProtocolTest(wifi_11n_ampdu)
 {
     return ProtocolTest("wifi_11n_ampdu")
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .filterPacket("ieee80211mac.type == 40 && udp.srcPort == 4000 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .capture("transmitter", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .capture("receiver", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+                  })
                   .describe("AP successfully receives QoS DATA for the selected flow").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterEvent([](const MatchContext& c) {
-                      return c.event.packet != nullptr &&
-                             dynamicPtrCast<const Ieee80211MpduSubframeHeader>(c.event.packet->peekAtFront()) != nullptr;
+                      auto packet = c.event.packet;
+                      if (!packet || !isHt(c.event) || !dynamicPtrCast<const Ieee80211MpduSubframeHeader>(packet->peekAtFront()))
+                          return false;
+                      bool carriesSelectedFlow = false;
+                      MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
+                              [](const auto&, B, bool) {},
+                              [&](const auto& subframe, B) {
+                                  carriesSelectedFlow |= isSelectedAmpduFlow(subframe, c);
+                              });
+                      return carriesSelectedFlow;
                   })
                   .assertEvent([](const MatchContext& c) {
                       const auto *packet = c.event.packet;
-                      if (!isHt(c.event))
-                          return false;
                       int members = 0;
                       int flowMembers = 0;
                       bool complete = MpduDeaggregation::visitSubframes(packet, B(0), B(packet->getDataLength()),
                               [](const auto&, B, bool) {},
                               [&](const auto& subframe, B) {
                                   members++;
-                                  Packet mpdu("observed-mpdu", subframe);
-                                  auto header = dynamicPtrCast<const Ieee80211DataHeader>(mpdu.peekAtFront());
-                                  if (header != nullptr && header->getType() == ST_DATA_WITH_QOS) {
-                                      mpdu.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
-                                      if (matchesWithCaptures("udp.destPort == 5000", c.captures, &mpdu))
-                                          flowMembers++;
-                                  }
+                                  flowMembers += isSelectedAmpduFlow(subframe, c);
                               });
                       return complete && members >= 2 && flowMembers == members;
                   })
-                  .describe("an HT A-MPDU carrying at least two QoS MPDUs of the UDP flow").within(2.0));
+                  .describe("an HT A-MPDU carrying at least two QoS MPDUs of the UDP flow").within(0.1));
 }
 
 } // namespace protocoltest
@@ -63,15 +82,16 @@ Define_ProtocolTest(wifi_11n_ampdu)
 [General]
 *.tester.testName = "wifi_11n_ampdu"
 *.sta*.wlan[*].mac.hcf.isBlockAckSupported = true
-**.wlan[*].mac.hcf.blockAckVariant = "basic"
+**.wlan[*].mac.hcf.blockAckVariant = "compressed"
 *.ap.wlan[*].mac.hcf.isBlockAckSupported = true
 *.sta1.app[0].sendInterval = 0.1ms
+*.sta1.app[0].localPort = 4000
 include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 **.hcf.originatorMacDataService.fragmentationPolicy.fragmentationThreshold = 10000B
 **.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_11n_ampdu "simulation ended with step 1 pending"
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_ampdu "deadline missed for step 1"
 %contains: stdout
 PROTOCOLTEST wifi_11n_ampdu: PASS

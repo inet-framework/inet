@@ -1,8 +1,7 @@
 %# expected-result: FAIL
 %description:
-Observe a QoS data frame ending a service period (EOSP). The real EOSP field
-exists; no U-APSD buffering/trigger procedure is established by the current model.
-This is a presence probe, not a complete U-APSD exchange test.
+Deferred EOSP presence probe. The fixture has no negotiated U-APSD power-save
+service period or trigger. Ordinary QoS delivery does not require EOSP.
 
 %file: WifiQosUapsd.cc
 
@@ -30,6 +29,7 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_qos_uapsd "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_qos_uapsd: PASS

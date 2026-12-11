@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires explicit short-preamble selection and compatible transmitter/receiver behavior.
@@ -21,7 +22,7 @@ Define_ProtocolTest(wifi_11b_short_preamble)
 {
     return ProtocolTest("wifi_11b_short_preamble")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32")
+                  .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
                   .capture("dataTree", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.treeId)); })
                   .describe("sta1 sends the first DATA frame").within(2.5))
         .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
@@ -33,8 +34,7 @@ Define_ProtocolTest(wifi_11b_short_preamble)
                       auto preamble = mode ? dynamic_cast<const Ieee80211HrDsssPreambleMode *>(mode->getPreambleMode()) : nullptr;
                       if (c.event.packet->hasBitError() || preamble == nullptr ||
                               mode->getDataMode()->getNetBitrate() != bps(11000000))
-                          return false;
-                      std::cout << "AP received the selected 11 Mb/s HR/DSSS DATA.\n";
+                          throw cRuntimeError("Expected successful 11 Mb/s HR/DSSS reception before probing the preamble");
                       return preamble->getPreambleType() == IEEE80211_HRDSSS_PREAMBLE_TYPE_SHORT;
                   })
                   .describe("the AP radio receives that 11 Mb/s HR/DSSS DATA with short preamble").within(0.01));
@@ -52,6 +52,6 @@ Define_ProtocolTest(wifi_11b_short_preamble)
 include ../../ini/_b.ini
 include ../../ini/_base.ini
 
-%postrun-command: awk '/^AP received the selected 11 Mb\/s HR\/DSSS DATA\.$/ { received = 1 } /^PROTOCOLTEST wifi_11b_short_preamble: PASS$/ { valid = received } /^PROTOCOLTEST wifi_11b_short_preamble: FAIL$/ { getline; valid = received && /^  reason: assertion failed for step 1 \[/ } END { if (!valid) { print "Expected 11 Mb/s HR/DSSS DATA reception before checking the preamble"; exit 1 } }' test.out
+%postrun-command: python3 ../../check_feature_probe.py wifi_11b_short_preamble "assertion failed for step 1" "the predicate does not hold"
 %contains: stdout
 PROTOCOLTEST wifi_11b_short_preamble: PASS

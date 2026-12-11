@@ -1,7 +1,9 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
-Observe a data subtype carrying CF-Poll from the AP. PS-Poll is a different
-control subtype and is not evidence for PCF. Ieee80211Mac explicitly excludes PCF.
+Track the missing PCF scheduling stimulus after confirming the baseline DCF
+uplink. Ieee80211Mac has no point coordinator or contention-free period
+configuration for a CF-Poll exchange.
 
 %file: Legacy_Pcf.cc
 
@@ -13,9 +15,11 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_legacy_pcf)
 {
     return ProtocolTest("wifi_legacy_pcf")
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("(ieee80211mac.type & 48) == 32 && (ieee80211mac.type & 2) != 0")
-                  .describe("a data subtype with CF-Poll from AP (PCF)").within(2.5));
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext&) -> bool {
+                      throw cRuntimeError("TESTABILITY GAP: No point coordinator or contention-free period configuration");
+                  }).describe("the associated station sends DCF traffic before the PCF probe").within(2.5));
 }
 
 } // namespace protocoltest
@@ -28,6 +32,6 @@ Define_ProtocolTest(wifi_legacy_pcf)
 include ../../ini/_legacy.ini
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_legacy_pcf "deadline missed for step 0"
+%postrun-command: python3 ../../check_feature_probe.py wifi_legacy_pcf "assertion failed for step 0" "TESTABILITY GAP: No point coordinator or contention-free period configuration"
 %contains: stdout
 PROTOCOLTEST wifi_legacy_pcf: PASS

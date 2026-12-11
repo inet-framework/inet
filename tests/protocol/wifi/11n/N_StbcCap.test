@@ -1,9 +1,9 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
-802.11n STBC (Space-Time Block Coding): a frame is transmitted with STBC enabled
-(getSTBC() > 0 in the HT signal mode). [NOT-MODELED -- INET's Ieee80211HtSignalMode::
-getSTBC() is hardcoded to return 0 with an explicit "Limitation: We assume that STBC is
-not used" comment; no STBC encoding is ever performed]
+Track optional HT STBC selection after the AP receives the selected uplink in
+HT mode. The expected feature failure records the currently unavailable
+positive STBC indication. Ordinary mixed-format HT reception is a prerequisite.
 
 %file: N_StbcCap.cc
 
@@ -22,7 +22,7 @@ Define_ProtocolTest(wifi_11n_stbc_cap)
 {
     return ProtocolTest("wifi_11n_stbc_cap")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("sta1 sends the selected QoS DATA").within(2.5))
         .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
@@ -51,6 +51,6 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_11n_stbc_cap "assertion failed for step 1"
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_stbc_cap "assertion failed for step 1" "the predicate does not hold"
 %contains: stdout
 PROTOCOLTEST wifi_11n_stbc_cap: PASS

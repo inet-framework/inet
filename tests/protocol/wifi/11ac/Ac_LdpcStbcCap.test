@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Inspect the modeled transmission mode on QoS DATA received by the AP radio.
 VHT STBC selection is unavailable, and Ieee80211VhtSignalMode reports zero.
@@ -16,7 +17,7 @@ Define_ProtocolTest(wifi_11ac_ldpc_stbc_cap)
 {
     return ProtocolTest("wifi_11ac_ldpc_stbc_cap")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .capture("dataTree", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.treeId)); })
                   .describe("sta1 sends the first QoS DATA frame").within(2.5))
         .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
@@ -26,8 +27,7 @@ Define_ProtocolTest(wifi_11ac_ldpc_stbc_cap)
                       auto indication = c.event.packet->findTag<Ieee80211ModeInd>();
                       auto mode = indication ? dynamic_cast<const Ieee80211VhtMode *>(indication->getMode()) : nullptr;
                       if (c.event.packet->hasBitError() || mode == nullptr)
-                          return false;
-                      std::cout << "AP received the selected VHT DATA.\n";
+                          throw cRuntimeError("Expected successful VHT reception before probing STBC");
                       return mode->getPreambleMode()->getSignalMode()->getSTBC() > 0;
                   })
                   .describe("the AP radio receives that QoS DATA with a positive VHT STBC indication").within(0.01));
@@ -44,6 +44,6 @@ include ../../ini/_ac.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
-%postrun-command: awk '/^AP received the selected VHT DATA\.$/ { received = 1 } /^PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: PASS$/ { valid = received } /^PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: FAIL$/ { getline; valid = received && /^  reason: assertion failed for step 1 \[/ } END { if (!valid) { print "Expected VHT DATA reception before checking STBC"; exit 1 } }' test.out
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_ldpc_stbc_cap "assertion failed for step 1" "the predicate does not hold"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_ldpc_stbc_cap: PASS

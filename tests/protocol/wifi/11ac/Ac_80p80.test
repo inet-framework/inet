@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires noncontiguous channel representation and end-to-end PHY observation; the current explicit testability assertion must also be replaced.
@@ -22,7 +23,7 @@ Define_ProtocolTest(wifi_11ac_80p80)
 {
     return ProtocolTest("wifi_11ac_80p80")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext&) -> bool {
                       throw cRuntimeError("TESTABILITY GAP: No two-segment channel representation is exposed by the VHT mode API; bandwidth alone cannot establish 80+80 MHz");
                   })
@@ -40,5 +41,6 @@ Define_ProtocolTest(wifi_11ac_80p80)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_80p80 "assertion failed for step 0" "TESTABILITY GAP: No two-segment channel representation"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_80p80: PASS

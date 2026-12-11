@@ -1,8 +1,9 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
-Observe the specific management action for Ac_OpModeNotification. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Track the missing operating-mode-change stimulus after the baseline VHT
+uplink is active. The Operating Mode Notification procedure requires a
+mode change and capable peers (IEEE 802.11-2024, 11.40).
 
 %file: Ac_OpModeNotification.cc
 
@@ -15,8 +16,10 @@ Define_ProtocolTest(wifi_11ac_opmode_notification)
 {
     return ProtocolTest("wifi_11ac_opmode_notification")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterEvent([](const MatchContext& c) { return isManagementAction(c.event, 21, 2); })
-                  .describe("a VHT Operating Mode Notification action frame").within(2.0));
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext&) -> bool {
+                      throw cRuntimeError("TESTABILITY GAP: No operating-mode change with notification-capable peers");
+                  }).describe("the associated station sends uplink traffic before the mode-change probe").within(2.5));
 }
 
 } // namespace protocoltest
@@ -29,5 +32,6 @@ Define_ProtocolTest(wifi_11ac_opmode_notification)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_opmode_notification "assertion failed for step 0" "TESTABILITY GAP: No operating-mode change with notification-capable peers"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_opmode_notification: PASS

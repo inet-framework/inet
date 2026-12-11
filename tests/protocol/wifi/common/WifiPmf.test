@@ -1,7 +1,8 @@
 %# expected-result: FAIL
 %description:
-Observe a management frame with the real protectedFrame flag set. The flag exists
-but is unused by production management. This presence probe does not validate cryptography.
+Deferred protected-management-frame presence probe. This fixture has no
+PMF capability negotiation or protection keys. An ordinary unprotected
+management exchange is valid in this configuration.
 
 %file: WifiPmf.cc
 
@@ -17,9 +18,12 @@ Define_ProtocolTest(wifi_pmf)
                   .filterEvent([](const MatchContext& c) {
                       if (!c.event.packet) return false;
                       auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>(b(-1), Chunk::PF_ALLOW_NULLPTR);
-                      return header && header->getProtectedFrame();
+                      if (!header || !header->getProtectedFrame())
+                          return false;
+                      auto type = header->getType();
+                      return type == ieee80211::ST_DEAUTHENTICATION || type == ieee80211::ST_DISASSOCIATION;
                   })
-                  .describe("a PMF-protected management frame from AP").within(2.5));
+                  .describe("a protected Deauthentication or Disassociation from the AP").within(2.5));
 }
 
 } // namespace protocoltest
@@ -32,6 +36,7 @@ Define_ProtocolTest(wifi_pmf)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_pmf "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_pmf: PASS

@@ -1,8 +1,7 @@
 %# expected-result: FAIL
 %description:
-Observe the specific management action for WifiQosAddts. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Deferred ADDTS presence probe. The fixture has no TSPEC admission request
+stimulus. Ordinary traffic alone does not require ADDTS.
 
 %file: WifiQosAddts.cc
 
@@ -29,5 +28,7 @@ Define_ProtocolTest(wifi_qos_addts)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
+%postrun-command: python3 ../../check_feature_probe.py wifi_qos_addts "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_qos_addts: PASS
