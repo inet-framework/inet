@@ -26,9 +26,10 @@ ned-path = .;../../../../src;../../lib
 **.mobility.constraintAreaMaxX = 1m
 **.mobility.constraintAreaMaxY = 1m
 **.mobility.constraintAreaMaxZ = 1m
-**.wlan[*].mac.hcf.edca.edcaf[*].msduLifetime = inf * 1s
+*.host.wlan[0].mac.hcf.edca.edcaf[3].msduLifetime = inf * 1s
 
 %exitcode: 1
-%postrun-command: grep '<!>' test.out test.err > lifetime-error.out || true
-%contains: lifetime-error.out
-msduLifetime must be positive and finite
+%contains-regex: stderr
+msduLifetime must be positive and finite[^\n]*LifetimeInvalidNetwork\.host\.wlan\[0\]\.mac\.hcf\.edca[^\n]*during network initialization
+%not-contains: stdout
+Running simulation...
