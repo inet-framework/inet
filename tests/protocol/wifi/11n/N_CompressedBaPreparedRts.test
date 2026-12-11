@@ -1,6 +1,8 @@
 %description:
 Check successive RTS-protected QoS DATA transmissions and Compressed Block
 Ack feedback after ADDBA, including completion of a reserved opening exchange.
+Match the ADDBA dialog and trace each RTS to the AP's SIFS CTS response and
+the station's subsequent DATA transmission.
 The AP receives the selected BAR and transmits its matching Block Ack after SIFS.
 The single-protection overrun case checks that a single fresh MSDU under the
 agreement can finish after the positive TXOP limit (IEEE 802.11-2024 10.23.2.9).
@@ -27,30 +29,24 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
         return check_and_cast<TxopProcedure *>(event.node->getModuleByPath(".wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
     };
     auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
-    auto test = ProtocolTest(testName);
-    if (checkSuccessor)
-        test.act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
+    auto staTransmissions = std::make_shared<RadioTransmissionStarts>();
+    auto treeId = [](const PacketEvent& e) { return cValue(e.treeId); };
+    auto test = ProtocolTest(testName)
+        .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
             radio->subscribe(transmissionStartedSignal, apTransmissions.get());
+        }))
+        .act(action().run("sta1.wlan[0].radio", [staTransmissions](cModule *radio) {
+            radio->subscribe(transmissionStartedSignal, staTransmissions.get());
         }));
-    test.once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
-            .assertEvent([](const MatchContext& c) {
-                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
-                return response->getStatusCode() == 0 && response->getBlockAckPolicy();
-            })
-            .capture("recipient", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211AddbaResponse>()->getTransmitterAddress().getInt()));
-            })
-            .capture("originator", [](const PacketEvent& event) {
-                return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211AddbaResponse>()->getReceiverAddress().getInt()));
-            })
-            .capture("tid", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211AddbaResponse>()->getTid());
-            }).within(1.02));
+    expectImmediateCompressedAddba(test, 1.02);
     for (int i = 0; i < (checkSuccessor ? 2 : 1); i++) {
         test.once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
             .assertEvent([=](const MatchContext& c) {
-                return !checkOpeningOverrun || txop(c.event)->getStart() == c.event.time;
+                auto rts = c.event.packet->peekAtFront<Ieee80211RtsFrame>();
+                return matchesBlockAckTestPeers(c, *rts, false) &&
+                    (!checkOpeningOverrun || txop(c.event)->getStart() == c.event.time);
             })
+            .capture("rtsTree", treeId)
             .capture("grant", [=](const PacketEvent& event) { return cValue(txop(event)->getStart().dbl()); })
             .capture("rtsDuration", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211RtsFrame>()->getDurationField().dbl());
@@ -61,13 +57,33 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
                 return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + rts->getDurationField()).dbl());
             })
             .describe("RTS starts a grant for Block Ack DATA").within(0.01));
+        test.once(on(receiver).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 27")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("rtsTree").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+            })
+            .capture("ctsStart", [](const PacketEvent& event) {
+                auto end = event.packet->getTag<SignalTimeInd>()->getEndTime();
+                auto mode = event.packet->getTag<Ieee80211ModeInd>()->getMode();
+                return cValue((end + mode->getSifsTime()).raw());
+            }).describe("the AP receives the selected RTS").within(0.001));
+        test.once(on(receiver).signal("packetSentToLower").filterPacket("ieee80211mac.type == 28")
+            .assertPacket("ieee80211mac.receiverAddress.getInt() == {originator}")
+            .capture("ctsTree", treeId).describe("the AP submits CTS for the selected RTS").within(0.001));
         test.once(on(sender).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 28")
-            .capture("ctsArrival", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .assertPacket("ieee80211mac.receiverAddress.getInt() == {originator}")
+            .assertEvent([apTransmissions](const MatchContext& c) {
+                auto start = apTransmissions->starts.find(c.event.treeId);
+                return c.event.treeId == c.get("ctsTree").intValue() && start != apTransmissions->starts.end() &&
+                    start->second.raw() == c.get("ctsStart").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+            })
+            .capture("ctsEnd", [](const PacketEvent& event) {
+                return cValue(event.packet->getTag<SignalTimeInd>()->getEndTime().raw());
+            })
             .capture("ctsAirtime", [](const PacketEvent& event) {
                 auto mode = event.packet->getTag<Ieee80211ModeInd>()->getMode();
                 return cValue(mode->getDuration(LENGTH_CTS).dbl());
             })
-            .describe("the station receives CTS").within(0.001));
+            .describe("the station receives the CTS sent one SIFS after the selected RTS").within(0.001));
         test.once(on(sender).signal("packetSentToLower")
             .filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
             .assertEvent([=](const MatchContext& c) {
@@ -77,7 +93,7 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
                 if (!matchesBlockAckTestPeers(c, *frame, false) ||
                     frame->getTid() != c.get("tid").intValue() || frame->getRetry() ||
                     txop(event)->getStart() != SimTime(c.get("grant").doubleValue()) ||
-                    event.time != SimTime(c.get("ctsArrival").doubleValue()) + mode->getSifsTime())
+                    event.time != SimTime::fromRaw(c.get("ctsEnd").intValue()) + mode->getSifsTime())
                     return false;
                 simtime_t roundTrip = event.node->getModuleByPath(".wlan[0].mac.hcf")->par("multipleProtectionResponseRoundTripTimeBound");
                 auto dataAirtime = mode->getDuration(event.packet->getDataLength());
@@ -92,7 +108,8 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
                 }
                 return dataEnd <= deadline && (roundTrip == 0 || dataEnd <= rtsEnd);
             })
-            .capture("dataTreeId", [](const PacketEvent& event) { return cValue(static_cast<intval_t>(event.treeId)); })
+            .capture("dataTreeId", treeId)
+            .capture("dataStart", [](const PacketEvent& event) { return cValue(event.time.raw()); })
             .capture("deadline", [=](const PacketEvent& event) {
                 return cValue((txop(event)->getStart() + txop(event)->getLimit()).dbl());
             })
@@ -101,8 +118,10 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
             })
             .describe("DATA follows CTS in the same grant").within(0.001));
         test.once(on(receiver).signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
-            .assertEvent([=](const MatchContext& c) {
-                if (c.event.treeId != c.get("dataTreeId").intValue() || c.event.packet->hasBitError() ||
+            .assertEvent([checkOpeningOverrun, staTransmissions](const MatchContext& c) {
+                auto start = staTransmissions->starts.find(c.event.treeId);
+                if (c.event.treeId != c.get("dataTreeId").intValue() || start == staTransmissions->starts.end() ||
+                    start->second.raw() != c.get("dataStart").intValue() || c.event.packet->hasBitError() ||
                     c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() != c.get("dataSequence").intValue())
                     return false;
                 if (!checkOpeningOverrun)

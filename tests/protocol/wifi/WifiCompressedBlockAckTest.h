@@ -35,16 +35,11 @@ inline bool matchesBlockAckTestPeers(const MatchContext& c, const Ieee80211TwoAd
 // The caller captures "originator", "recipient", "tid", and "dataSequence".
 inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const std::shared_ptr<RadioTransmissionStarts>& apTransmissions);
 
-inline ProtocolTest testCompressedBlockAck(const char *testName)
+inline void expectImmediateCompressedAddba(ProtocolTest& test, double requestWindow)
 {
     const char *sta = "sta1.wlan[0].mac";
     const char *ap = "ap.wlan[0].mac";
-    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
-    auto test = ProtocolTest(testName)
-        .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
-            radio->subscribe(transmissionStartedSignal, apTransmissions.get());
-        }))
-        .once(on(ap).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
+    test.once(on(ap).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
                   .assertEvent([](const MatchContext& c) {
                       auto request = c.event.packet->peekAtFront<Ieee80211AddbaRequest>();
                       auto network = c.event.node->getParentModule();
@@ -66,7 +61,7 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                   })
                   .capture("tid", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<Ieee80211AddbaRequest>()->getTid());
-                  }).describe("the Compressed-profile AP receives the immediate ADDBA request").within(2.5))
+                  }).describe("the Compressed-profile AP receives the immediate ADDBA request").within(requestWindow))
         .once(on(sta).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
                   .assertEvent([](const MatchContext& c) {
                       auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
@@ -74,8 +69,18 @@ inline ProtocolTest testCompressedBlockAck(const char *testName)
                           response->getDialogToken() == c.get("dialog").intValue() &&
                           response->getTid() == c.get("tid").intValue() && response->getBlockAckPolicy() &&
                           response->getStatusCode() == SC_SUCCESSFUL;
-                  }).describe("the configured accepting peer replies to the selected ADDBA request").within(0.1))
-        .once(on(ap).signal("packetReceivedFromLower")
+                  }).describe("the configured accepting peer replies to the selected ADDBA request").within(0.1));
+}
+
+inline ProtocolTest testCompressedBlockAck(const char *testName)
+{
+    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
+    auto test = ProtocolTest(testName)
+        .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
+            radio->subscribe(transmissionStartedSignal, apTransmissions.get());
+        }));
+    expectImmediateCompressedAddba(test, 2.5);
+    test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000 && ieee80211mac.ackPolicy == 3")
                   .assertEvent([](const MatchContext& c) {
                       auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
