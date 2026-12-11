@@ -10,6 +10,7 @@ No changed mode-duration helper supplies the expected value.
 // Author: Miguel González-López
 #include "../../LocalInterframeTestSupport.h"
 #include "ProtocolTest.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
@@ -19,6 +20,7 @@ No changed mode-duration helper supplies the expected value.
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmitterAnalogModel.h"
 #include "inet/mobility/contract/IMobility.h"
+#include "inet/transportlayer/udp/UdpHeader_m.h"
 
 namespace inet::protocoltest {
 using namespace physicallayer;
@@ -51,14 +53,20 @@ class ExtensionTransmitter : public LocalInterframeTransmitterBase {
 };
 Define_Module(ExtensionTransmitter);
 class ExtensionRadio : public Ieee80211Radio {
+  public:
+    mutable msgid_t lastModifiedTimingTree = -1;
   protected:
     void decapsulate(Packet *packet) const override {
         int scenario = par("scenario");
-        if (scenario == 3)
+        if (scenario == 3) {
+            ASSERT(packet->findTag<SignalTimeInd>() != nullptr);
             packet->removeTagIfPresent<SignalTimeInd>();
+            lastModifiedTimingTree = packet->getTreeId();
+        }
         if (scenario == 4) {
             auto time = packet->getTagForUpdate<SignalTimeInd>();
             time->setEndTime(time->getStartTime() - SimTime(1, SIMTIME_US));
+            lastModifiedTimingTree = packet->getTreeId();
         }
         Ieee80211Radio::decapsulate(packet);
     }
@@ -67,7 +75,10 @@ Define_Module(ExtensionRadio);
 class HtSignalExtensionAudit : public cSimpleModule, public cListener {
     cModule *radio = nullptr;
     cModule *sink = nullptr;
+    cModule *senderUdp = nullptr;
     cModule *recipientRadio = nullptr;
+    msgid_t dataTree = -1;
+    int64_t payloadId = -1;
     bool delivered = false;
     bool checked = false;
     bool extensionChecked = false;
@@ -75,13 +86,25 @@ class HtSignalExtensionAudit : public cSimpleModule, public cListener {
     void initialize() override {
         radio = getModuleByPath("^.sta1.wlan[0].radio");
         radio->subscribe(transmissionStartedSignal, this);
+        senderUdp = getModuleByPath("^.sta1.udp");
+        senderUdp->subscribe(packetSentToLowerSignal, this);
         sink = getModuleByPath("^.sta2.app[0]");
         sink->subscribe(packetReceivedSignal, this);
         recipientRadio = getModuleByPath("^.ap.wlan[0].radio");
         recipientRadio->subscribe(packetSentToUpperSignal, this);
     }
     void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override {
+        if (source == senderUdp) {
+            auto packet = check_and_cast<Packet *>(value);
+            auto headerLength = packet->peekAtFront<UdpHeader>()->getChunkLength();
+            payloadId = packet->peekDataAt<ApplicationPacket>(headerLength)->getChunkId();
+            dataTree = packet->getTreeId();
+            return;
+        }
         if (source == sink) {
+            auto packet = check_and_cast<Packet *>(value);
+            if (packet->peekData<ApplicationPacket>()->getChunkId() != payloadId)
+                return;
             delivered = true;
             emit(registerSignal("testPayloadDelivered"), 1L);
             return;
@@ -91,8 +114,12 @@ class HtSignalExtensionAudit : public cSimpleModule, public cListener {
             auto packet = check_and_cast<Packet *>(value);
             auto header = packet->peekAtFront<Ieee80211MacHeader>();
             auto mode = packet->getTag<Ieee80211ModeInd>();
-            if (extensionChecked || header->getType() != ST_DATA_WITH_QOS || mode->getMode()->getHtMcsIndex() < 0)
+            if (extensionChecked || packet->getTreeId() != dataTree ||
+                header->getType() != ST_DATA_WITH_QOS || mode->getMode()->getHtMcsIndex() < 0)
                 return;
+            ASSERT(!packet->hasBitError());
+            if (scenario >= 3)
+                ASSERT(check_and_cast<ExtensionRadio *>(recipientRadio)->lastModifiedTimingTree == dataTree);
             auto expected = scenario >= 3 ? SimTime(-1) : scenario == 1 || scenario == 2 ? SIMTIME_ZERO : SimTime(6, SIMTIME_US);
             ASSERT(actualExtension(mode.get(), 0) == expected);
             extensionChecked = true;
@@ -100,7 +127,8 @@ class HtSignalExtensionAudit : public cSimpleModule, public cListener {
             return;
         }
         auto transmission = dynamic_cast<const Ieee80211Transmission *>(value);
-        if (!transmission || transmission->getMode()->getHtMcsIndex() < 0 || checked)
+        if (!transmission || transmission->getPacket()->getTreeId() != dataTree ||
+            transmission->getMode()->getHtMcsIndex() < 0 || checked)
             return;
         auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
         auto mac = transmission->getPacket()->peekAt<Ieee80211MacHeader>(phy->getChunkLength());

@@ -26,13 +26,16 @@ Define_ProtocolTest(wifi_duplicate_with_retry)
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
                   .capture("sequence", sequenceOf)
                   .capture("sta1", transmitterOf)
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("the original DATA frame at the AP").within(2))
         .meanwhile(exactlyTimes(2, on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
                                     .describe("an ACK from the AP").within(0.002)))
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
                   .notBefore(0.001)
                   .assertEvent([](const MatchContext& c) {
-                      return hasRetry(c.event) && sequenceOf(c.event).intValue() == c.get("sequence").intValue();
+                      return c.event.treeId == c.get("dataTree").intValue() && hasRetry(c.event) &&
+                          sequenceOf(c.event).intValue() == c.get("sequence").intValue() &&
+                          transmitterOf(c.event).intValue() == c.get("sta1").intValue();
                   })
                   .describe("the copy at the AP, 1 ms after the original, with the Retry bit and the same sequence number").within(0.0011))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
