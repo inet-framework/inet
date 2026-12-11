@@ -4,21 +4,28 @@ RFC 9438 section 5.8 -- TcpCubic does not grow its congestion window in congesti
 limits the sender.
 
 RFC 9438 section 5.8: "A flow is application limited if it is currently sending less than what is allowed by the
-congestion window. [...] CUBIC does not increase its congestion window if a flow is application limited." Linux does
-the same in each phase: bictcp_cong_avoid() returns at once when tcp_is_cwnd_limited() is false. `TcpCubic::slowStart()`
+congestion window. [...] CUBIC does not increase its congestion window if a flow is application limited."
+(rfc9438.txt:1098-1105). Linux does the same in each phase: cubictcp_cong_avoid() returns at once when
+tcp_is_cwnd_limited() is false (net/ipv4/tcp_cubic.c:321-327). `TcpCubic::slowStart()`
 had the check, and `TcpCubic::congestionAvoidance()` had none (BD-64 of the defect list), so a flow that never used
 its window grew it by one segment for each `cnt` ACKs.
 
-Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK, 40 ms after the
-segment leaves at the latest, and long before the next segment. The sender is limited by the application: at most one
-segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes (`initialCwnd = 2`, no TCP options).
-The connection is in congestion avoidance from the start (`initialSsthresh = 2000`, equal to the initial window). The
-count of ACKs for one segment of growth is at most 2 (`cntClamp = 2`, no W_max yet, and no Reno-friendly estimate).
-Without the check in congestion avoidance, cwnd grows to 3000 bytes at the second ACK and to 4000 bytes at the fourth.
-The link has a one-way delay of 10 ms.
+Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
+delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches host A
+about 0.23 s after the segment leaves, long before the next segment. The sender is limited by the application: at most
+one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes (`initialCwnd = 2`, no TCP
+options). The threshold is below the initial window (`initialSsthresh = 1000`), so the connection is in congestion
+avoidance from the first ACK: RFC 9438 uses slow start while cwnd is no more than ssthresh (rfc9438.txt:840-841), and
+Linux while cwnd < ssthresh (include/net/tcp.h:1520-1522). With a threshold equal to the window, a CUBIC that follows
+RFC 9438 would be in slow start, and its check of slow start would hold cwnd (include/net/tcp.h:1593-1594) without the
+check under test. RFC 5681 lets a sender that knows its path set the initial threshold with care
+(rfc5681.txt:271-274). The count of ACKs for one segment of growth is 2 (`cntClamp = 2`, no W_max yet, no Reno-friendly
+estimate, and at least 2, as in Linux, net/ipv4/tcp_cubic.c:318). Without the check in congestion avoidance, cwnd grows
+to 3000 bytes at the second ACK and to 4000 bytes at the fourth. The link has a one-way delay of 10 ms.
 
-Observation: host A publishes no value of cwnd other than the initial window, 2000 bytes, until the ACK of the fourth
-segment arrives.
+Observation: at its first segment, host A has cwnd 2000 and ssthresh 1000 (read from the state of the connection), so
+it is in congestion avoidance. Host A then publishes no value of cwnd other than the initial window, 2000 bytes, until
+the ACK of the fourth segment arrives.
 
 Expected result: PASS.
 
@@ -55,7 +62,8 @@ Define_ProtocolTestProgram()
         }))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
-                  .describe("the first single segment of host A")
+                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd == 2000 && state.ssthresh == 1000")
+                  .describe("the first single segment of host A, with cwnd 2000 above ssthresh 1000: congestion avoidance")
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("cwnd")
                              .filterEvent(notInitialWindow)
@@ -85,7 +93,7 @@ EV << "Rfc9438CongestionAvoidanceApplicationLimited compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 **.tcp.initialCwnd = 2
-**.tcp.initialSsthresh = 2000
+**.tcp.initialSsthresh = 1000    # below the initial window: congestion avoidance from the first ACK
 **.tcp.tcpAlgorithmClass = "TcpCubic"
 *.host1.tcp.conn-*.algorithm.cntClamp = 2
 *.host1.tcp.conn-*.algorithm.tcpFriendliness = false

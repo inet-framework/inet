@@ -15,6 +15,12 @@ doc/project/evidence/protocol/tcp/standards.md.
 No step asserts an absolute sequence number. Each side picks its own initial sequence
 number (RFC9293-ISS-1), so every expectation is a captured value plus an offset.
 
+RFC9293-SEQ-1 covers the data too: "If SYN is set, the sequence number is the initial
+sequence number (ISN) and the first data octet is ISN+1" (rfc9293.txt:330-333). So host A's
+final ACK carries ISS_A + 1, the next sequence number after the SYN (observation 3), and host
+A's first segment with data carries ISS_A + 1 as the number of its first data octet
+(observation 4). A host A that numbers its first data octet ISS_A, or ISS_A + 2, fails.
+
 Deviation on observation 1: the header-length and checksum conditions (RFC9293-HDR-1,
 RFC9293-CKSUM-1) cannot be observed at host1.tcp's own outbound signal, so this observation
 moves to host1.eth[0].mac. TCP's checksum, when checksumMode = "computed", is inserted by
@@ -28,6 +34,21 @@ Observation 3 needs only the header length, which has no such timing dependency,
 at host1.tcp. The captured header length is reported in the run: 24 octets means host A's
 SYN carries the MSS option (RFC9293-OPT-1, a "should"); this test does not assert either
 value, since the option's absence would be a note, not a failure.
+
+RFC9293-CKSUM-1 covers each segment: "The TCP checksum is never optional. The sender MUST
+generate it (MUST-2)" (rfc9293.txt:458-459), and the sum covers the header and the text
+(rfc9293.txt:407-408). So a guard, from the start of the run, compares the checksum of each
+segment of host A at its interface with the value that RFC 9293 defines (TcpMutations.h,
+expectedTcpChecksumIpv4), and observation 4 keeps the run going through a segment of host A with
+data and on to host A's acknowledgment of host B's FIN, its last segment. A sender that fills
+the checksum of its SYN and leaves 0, or a wrong value, in its later segments fails. The test
+builds the pseudo header (rfc9293.txt:417-448) and the sum byte by byte, without the
+pseudo-header serializer and the checksum code of the model, so a fault in that code gives
+another value and fails. Host A sends 101 bytes of real data (dataTransferMode "bytestream",
+whose bytes count up, TcpSessionApp.ned:92-93): a checksum that leaves the data words out
+differs, and since 101 is odd, a segment of host A carries an odd number of data octets, whose
+last octet the sum pads with zeros on its right (rfc9293.txt:410-413). Observation 4 waits for
+such a segment.
 
 Observation 3 reads the header length against the options the ACK carries. Both SYNs carry
 the timestamp option by default, and RFC 7323 section 3.2 then puts it on every segment that
@@ -44,6 +65,13 @@ its options, padded to whole words (RFC9293-HDR-1), and without options it is 20
 using namespace inet;
 using namespace inet::protocoltest;
 
+// True when the checksum field of the segment holds the value RFC 9293 defines for it, built
+// byte by byte by the test (TcpMutations.h, expectedTcpChecksumIpv4).
+static bool carriesTheRfc9293Checksum(const Packet *frame)
+{
+    return tcpChecksumField(frame) == expectedTcpChecksumIpv4(frame);
+}
+
 // RFC9293-HDR-1: the data offset counts the fixed 20 octets and the options, and nothing else.
 static bool headerLengthMatchesOptions(const MatchContext& context)
 {
@@ -53,7 +81,19 @@ static bool headerLengthMatchesOptions(const MatchContext& context)
 
 Define_ProtocolTestProgram()
 {
+    auto hasOddData = [](const MatchContext& c) { return (long)tcpSegmentDataLength(c.event.packet) % 2 == 1; };
+    // At host1.tcp the packet is the segment alone, its header and its data, without IP.
+    auto hasDataAtTcp = [](const MatchContext& c) {
+        return c.event.packet->getByteLength() > evalPacketField(c.event.packet, "tcp.headerLength").doubleValueInUnit("B");
+    };
     return ProtocolTest("rfc9293_connection_establishment")
+        // Observation 4 (RFC9293-CKSUM-1, every segment): no segment of host A, from the start of
+        // the run, carries a checksum other than the value RFC 9293 defines (rfc9293.txt:407-408,
+        // 458-459). Observed at the MAC, as observation 1 (see the %description deviation note).
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("tcp.destPort == 1000")
+                             .filterEvent([](const MatchContext& c) { return !carriesTheRfc9293Checksum(c.event.packet); })
+                             .describe("a segment of host A whose checksum is not the value RFC 9293 defines")))
         // Observation 1: host A sends the SYN. Record ISS_A and the header length. This
         // also confirms the stimulus -- without the SYN the rest of the check would pass
         // vacuously. A header of at least 20 octets and a nonzero checksum cover HDR-1 and
@@ -81,12 +121,42 @@ Define_ProtocolTestProgram()
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.ackNo == {issA} + 1")
                   .capture("issB", "tcp.sequenceNo")
                   .describe("host B's SYN+ACK acknowledging ISS_A + 1").within(0.5))
-        // Observation 3: host A's final ACK acknowledges ISS_B + 1, with a 20-octet header:
-        // no option, five words.
+        // Observation 3: host A's final ACK acknowledges ISS_B + 1, and its header is 20 octets
+        // and its options, padded to whole words (RFC9293-HDR-1): with the timestamp option of
+        // RFC 7323, 32 octets. Its sequence number is ISS_A + 1, the next one after the SYN
+        // (RFC9293-SEQ-1, rfc9293.txt:330-333).
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {issB} + 1")
                   .assertEvent(headerLengthMatchesOptions)
-                  .describe("host A's final ACK acknowledging ISS_B + 1, whose header is 20 octets and its options").within(0.5));
+                  .assertPacket("tcp.sequenceNo == {issA} + 1")
+                  .describe("host A's final ACK acknowledging ISS_B + 1, with the sequence number ISS_A + 1, whose header is 20 octets and its options").within(0.5))
+        // Observation 4 reads host A's first segment with data: its first data octet is
+        // ISS_A + 1 (RFC9293-SEQ-1, rfc9293.txt:330-333). The step observes host1.tcp, where the
+        // segment leaves before it reaches the MAC, so the next step still sees the same
+        // segment at the MAC.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(hasDataAtTcp)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {issA} + 1")
+                  .describe("host A's first segment with data, whose first data octet is ISS_A + 1")
+                  .within(0.5))
+        // Observation 4 goes on through a segment of host A with an odd number of data octets
+        // (the 101 bytes can not all go in segments of an even length), and through host A's
+        // acknowledgment of host B's FIN, its last segment; the guard above judges each one.
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000")
+                  .filterEvent(hasOddData)
+                  .describe("host A's segment with an odd number of data octets")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.finBit == true")
+                  .capture("finB", "tcp.sequenceNo")
+                  .describe("host B's FIN")
+                  .within(1.0))
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == false && tcp.ackNo == {finB} + 1")
+                  .describe("host A's acknowledgment of host B's FIN, its last segment")
+                  .within(0.5));
 }
 
 %activity:
@@ -127,14 +197,17 @@ seed-set = 0
 # src/inet/transportlayer/tcp/Tcp.cc), so the checksum field would stay at its unset 0.
 **.checksumMode = "computed"
 
-# The scenario constants of checks.md#common-mockups.
+# The scenario constants of checks.md#common-mockups. Host A sends real bytes that count up
+# (TcpSessionApp.ned:92-93), and an odd number of them, so that the sum covers data words that
+# are not zero and a last octet that needs the pad (rfc9293.txt:410-413).
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
 *.host1.app[0].connectAddress = "host2"
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
 *.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 100B
+*.host1.app[0].dataTransferMode = "bytestream"
+*.host1.app[0].sendBytes = 101B
 *.host1.app[0].tClose = 0.4s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpEchoApp"
