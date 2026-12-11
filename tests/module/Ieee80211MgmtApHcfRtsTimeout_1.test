@@ -15,6 +15,7 @@ transaction, release its reserved AID, and emit no association notification.
 #include "inet/linklayer/ieee80211/mac/contract/FrameTransmissionDetails_m.h"
 #include "inet/linklayer/ieee80211/mac/contract/IRecoveryProcedure.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtTransactionTag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -25,6 +26,8 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
     int terminalCallbacks = 0;
     int associationResponseCallbacks = 0;
     short responseAid = 0;
+    MacAddress responseRecipient;
+    uint64_t responseTransactionId = 0;
     FrameTransmissionStatus lastStatus = FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED;
 
     virtual void start() override
@@ -106,6 +109,8 @@ class TestIeee80211MgmtApHcf : public Ieee80211MgmtAp
             if (mgmtHeader != nullptr && (mgmtHeader->getType() == ST_ASSOCIATIONRESPONSE || mgmtHeader->getType() == ST_REASSOCIATIONRESPONSE)) {
                 associationResponseCallbacks++;
                 responseAid = responseFrame->peekDataAt<Ieee80211AssociationResponseFrame>(mgmtHeader->getChunkLength())->getAid();
+                responseRecipient = mgmtHeader->getReceiverAddress();
+                responseTransactionId = responseFrame->getTag<Ieee80211MgmtTransactionTag>()->getTransactionId();
             }
         }
         Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
@@ -234,6 +239,7 @@ class Ieee80211MgmtApHcfRtsTimeoutTest : public cSimpleModule, public cListener
         ASSERT(mgmt->terminalCallbacks == 1);
         ASSERT(mgmt->associationResponseCallbacks == 1);
         ASSERT(mgmt->responseAid == 1);
+        ASSERT(mgmt->responseRecipient == expectedAddress && mgmt->responseTransactionId == transactionId);
         ASSERT(mgmt->lastStatus == FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
         ASSERT(associationNotifications == 0);
         ASSERT(!mgmt->hasPendingAssociation(expectedAddress));

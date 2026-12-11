@@ -409,12 +409,14 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         wait(SimTime(1, SIMTIME_US));
         simtime_t deadlineBeforeMalformed = mgmt->getBeaconTimeoutArrivalForTest();
         auto generationBeforeMalformed = mgmt->getPeerHtState(apAddress)->generation;
+        auto secondaryChannelOffsetBeforeMalformed = mgmt->getAssocApForTest().htOperation.secondaryChannelOffset;
         mgmt->deliverBeaconFrame(apAddress, true, 40, 1, false, false,
                 {}, {0, 1, 2, 3, 4, 5, 6, 7}, 2 * newBeaconInterval, true);
         // Beacon deadline must NOT be extended for rejected beacon
         ASSERT(mgmt->getBeaconTimeoutArrivalForTest() == deadlineBeforeMalformed);
         // Authoritative state must NOT be corrupted
         ASSERT(mgmt->getAssocApForTest().htOperation.operatingChannelWidth == MHz(40));
+        ASSERT(mgmt->getAssocApForTest().htOperation.secondaryChannelOffset == secondaryChannelOffsetBeforeMalformed);
         ASSERT(mgmt->hasPeerHtState(apAddress));
         ASSERT(mgmt->getPeerHtState(apAddress)->generation == generationBeforeMalformed);
         ASSERT(mgmt->getAssocApForTest().beaconInterval == newBeaconInterval);

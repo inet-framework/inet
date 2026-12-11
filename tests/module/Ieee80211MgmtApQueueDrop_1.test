@@ -31,6 +31,19 @@ class TestIeee80211MgmtApQueueDrop : public Ieee80211MgmtAp
   public:
     std::vector<FrameTransmissionStatus> statuses;
     std::vector<uint64_t> transactionIds;
+    std::vector<uint64_t> submittedTransactionIds;
+    std::vector<short> submittedAids;
+
+    virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body, int subtype,
+            const MacAddress& destAddr, uint64_t transactionId = 0) override
+    {
+        if (subtype == ST_ASSOCIATIONRESPONSE) {
+            ASSERT(transactionId != 0 && transactionId == getPendingAssociationTransactionId(destAddr));
+            submittedTransactionIds.push_back(transactionId);
+            submittedAids.push_back(check_and_cast<const Ieee80211AssociationResponseFrame *>(body.get())->getAid());
+        }
+        Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
+    }
 
     void markAuthenticated(const MacAddress& address)
     {
@@ -74,9 +87,15 @@ class TestIeee80211MgmtApQueueDrop : public Ieee80211MgmtAp
   protected:
     virtual void frameTransmissionFinished(const Packet *frame, FrameTransmissionStatus status) override
     {
+        ASSERT(frame != nullptr);
+        auto header = frame->peekAtFront<Ieee80211MgmtHeader>();
+        ASSERT(header->getType() == ST_ASSOCIATIONRESPONSE);
+        auto transaction = frame->getTag<Ieee80211MgmtTransactionTag>();
+        ASSERT(statuses.size() < submittedTransactionIds.size());
+        ASSERT(transaction->getTransactionId() == submittedTransactionIds.at(statuses.size()));
+        ASSERT(transaction->getTransactionId() == getPendingAssociationTransactionId(header->getReceiverAddress()));
         statuses.push_back(status);
-        auto transactionTag = frame == nullptr ? nullptr : frame->findTag<Ieee80211MgmtTransactionTag>();
-        transactionIds.push_back(transactionTag == nullptr ? 0 : transactionTag->getTransactionId());
+        transactionIds.push_back(transaction->getTransactionId());
         Ieee80211MgmtAp::frameTransmissionFinished(frame, status);
     }
 };
@@ -103,14 +122,16 @@ class Ieee80211MgmtApQueueDropTest : public cSimpleModule
             wait(SimTime(1, SIMTIME_US));
         ASSERT(mgmt->statuses.size() == 1);
         ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION);
-        ASSERT(mgmt->transactionIds.back() != 0);
-        auto firstTransactionId = mgmt->transactionIds.back();
+        ASSERT(mgmt->submittedTransactionIds.size() == 1 && mgmt->submittedAids.size() == 1);
+        auto firstTransactionId = mgmt->submittedTransactionIds.front();
+        auto firstAid = mgmt->submittedAids.front();
+        ASSERT(firstAid > 0);
         ASSERT(!mgmt->hasPendingAssociation(station));
         ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::AUTHENTICATED);
 
         // The existing packetDroppedSignal is delivered before deletion, so the reservation
         // is released synchronously and can be reused by another STA.
-        ASSERT(mgmt->reserveAssociationId(reusable) == 1);
+        ASSERT(mgmt->reserveAssociationId(reusable) == firstAid);
         mgmt->cancelAssociationIdReservation(reusable);
 
         // A retransmitted request is not mistaken for the dropped transaction.

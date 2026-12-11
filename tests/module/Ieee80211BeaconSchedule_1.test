@@ -173,7 +173,9 @@ void TestBeaconSchedule::activity()
         auto previousBeacon = ap->lastBeacon;
         wait(0.11); // Longer than one 97-TU beacon interval.
         ASSERT(ap->lastBeacon != previousBeacon);
+        auto previousProbe = ap->lastProbe;
         ap->requestProbe();
+        ASSERT(ap->lastProbe != nullptr && ap->lastProbe != previousProbe);
         int expectedChannel = band == &mappedBand ? 1 : -1;
         for (const auto& body : {ap->lastBeacon, ap->lastProbe}) {
             ASSERT(body->getChannelNumber() == expectedChannel);

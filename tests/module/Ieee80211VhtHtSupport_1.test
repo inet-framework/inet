@@ -14,6 +14,7 @@ These checks retain the model's short-GI duration limit.
 
 %file: VhtHtSupport.cc
 // Author: Miguel González-López
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/applications/udpapp/UdpSink.h"
 #include <algorithm>
 #include "inet/common/packet/chunk/ByteCountChunk.h"
@@ -75,6 +76,7 @@ class VhtHtSelection : public IQosRateSelection {
 class VhtHtRx : public Rx {
   public:
     bool admissionQuery = false;
+    bool hasValidFrameCheckSequence(Packet *packet) const { return isFcsOk(packet); }
     simtime_t getTxnavRemaining() const override {
         return admissionQuery ? SimTime(10, SIMTIME_MS) : Rx::getTxnavRemaining();
     }
@@ -87,7 +89,7 @@ class VhtHtMac : public Ieee80211Mac {
     void handleLowerPacket(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto tag = packet->findTag<physicallayer::Ieee80211ModeInd>();
-        if (tag)
+        if (tag && check_and_cast<VhtHtRx *>(getSubmodule("rx"))->hasValidFrameCheckSequence(packet))
             received.push_back({header->getType(), packet->getTreeId(), tag->getMode(), simTime()});
         Ieee80211Mac::handleLowerPacket(packet);
     }
@@ -99,6 +101,7 @@ class VhtHtHcf : public Hcf {
     int grants = 0;
     int failures = 0;
     std::vector<simtime_t> acknowledgments;
+    std::set<long> acknowledgedData;
     std::vector<simtime_t> admissionRemaining;
     std::vector<simtime_t> admissionTimes;
     std::vector<bool> admissionAccepted;
@@ -127,8 +130,10 @@ class VhtHtHcf : public Hcf {
     }
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
         if (packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_ACK &&
-                dynamicPtrCast<const Ieee80211DataHeader>(request->peekAtFront<Ieee80211MacHeader>()))
+                dynamicPtrCast<const Ieee80211DataHeader>(request->peekAtFront<Ieee80211MacHeader>())) {
             acknowledgments.push_back(simTime());
+            ASSERT(acknowledgedData.insert(request->getTreeId()).second);
+        }
         Hcf::originatorProcessReceivedFrame(packet, request);
     }
     void originatorProcessFailedFrame(Packet *packet) override {
@@ -184,7 +189,12 @@ class VhtHtSimplified : public Ieee80211MgmtStaSimplified {
 Define_Module(VhtHtSimplified);
 class VhtHtSink : public UdpSink {
   public:
-    int receivedCount() const { return numReceived; }
+    std::set<int64_t> receivedPayloads;
+  protected:
+    void processPacket(Packet *packet) override {
+        ASSERT(receivedPayloads.insert(packet->peekAtFront<ApplicationPacket>()->getChunkId()).second);
+        UdpSink::processPacket(packet);
+    }
 };
 Define_Module(VhtHtSink);
 struct PhyObservation {
@@ -197,17 +207,25 @@ struct PhyObservation {
     simtime_t airtime;
     b length;
     const IIeee80211Mode *mode;
+    MacAddress receiver;
+    int64_t payloadId;
 };
 class VhtHtTest : public cSimpleModule, public cListener {
   public:
     VhtHtTest() : cSimpleModule(65536) {}
   protected:
     std::vector<PhyObservation> phy;
+    std::set<int64_t> offeredPayloads;
     bool associationRequestHt = false;
     bool associationResponseHt = false;
     cModule *staRadio = nullptr;
     int scenario() const { return par("scenario").intValue(); }
-    void receiveSignal(cComponent *source, simsignal_t, cObject *object, cObject *) override {
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override {
+        if (signal == packetSentSignal) {
+            const auto *offered = check_and_cast<const Packet *>(object);
+            ASSERT(offeredPayloads.insert(offered->peekAtFront<ApplicationPacket>()->getChunkId()).second);
+            return;
+        }
         auto tx = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
         auto packet = tx->getPacket()->dup();
         physicallayer::Ieee80211Radio::popIeee80211PhyHeaderAtFront(packet);
@@ -224,9 +242,14 @@ class VhtHtTest : public cSimpleModule, public cListener {
             ASSERT(body->getHtOperationPresent());
             associationResponseHt = true;
         }
+        int64_t payloadId = -1;
+        if (scenario() < 6 && source == staRadio && dynamicPtrCast<const Ieee80211DataHeader>(header)) {
+            const auto payloadOffset = packet->getDataLength() - B(4) - B(100);
+            payloadId = packet->peekDataAt<ApplicationPacket>(payloadOffset, B(100))->getChunkId();
+        }
         phy.push_back({source == staRadio, header->getType(), header->getRetry(), packet->getTreeId(),
             tx->getStartTime(), header->getDurationField(), tx->getEndTime() - tx->getStartTime(),
-            packet->getDataLength(), tx->getMode()});
+            packet->getDataLength(), tx->getMode(), header->getReceiverAddress(), payloadId});
         delete packet;
     }
     static void checkLocal(Ieee80211Mib *mib, int antennas) {
@@ -238,7 +261,7 @@ class VhtHtTest : public cSimpleModule, public cListener {
         for (int mcs = 0; mcs < 32; mcs++)
             ASSERT(caps.rxMcsSupported[mcs] == (mcs < 8 * antennas));
     }
-    void checkResponse(const PhyObservation& input, int type, VhtHtSelection *selection,
+    const PhyObservation& checkResponse(const PhyObservation& input, int type, VhtHtSelection *selection,
             VhtHtMac *staMac, const std::vector<PhyObservation>& peerFrames) {
         const ResponseObservation *prediction = nullptr;
         for (const auto& observation : selection->responses)
@@ -246,11 +269,10 @@ class VhtHtTest : public cSimpleModule, public cListener {
                     observation.role == ResponseQueryRole::PREDICT && observation.time <= input.start)
                 prediction = &observation;
         ASSERT(prediction != nullptr);
-        const auto earliestResponse = input.start + input.airtime + SimTime(16, SIMTIME_US);
-        const auto latestResponse = earliestResponse + SimTime(1, SIMTIME_US);
+        const auto responseStart = input.start + input.airtime + input.mode->getSifsTime();
         const PhyObservation *actual = nullptr;
         for (const auto& response : peerFrames)
-            if (response.type == type && response.start >= earliestResponse && response.start <= latestResponse) {
+            if (response.type == type && response.receiver == staMac->getAddress() && response.start == responseStart) {
                 ASSERT(actual == nullptr);
                 actual = &response;
             }
@@ -281,11 +303,14 @@ class VhtHtTest : public cSimpleModule, public cListener {
         ASSERT(actual->airtime == SimTime(20 + 4 * dataSymbols, SIMTIME_US));
         std::cout << "Response " << type << " predicted and actual rate="
                   << actual->mode->getDataMode()->getNetBitrate() << " duration=" << actual->airtime << "\n";
+        return *actual;
     }
     void activity() override {
         staRadio = getModuleByPath("^.sta.wlan[0].radio");
         staRadio->subscribe(transmissionStartedSignal, this);
         getModuleByPath("^.ap.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+        if (scenario() < 6)
+            getModuleByPath("^.sta.app[0]")->subscribe(packetSentSignal, this);
         wait(SimTime(40, SIMTIME_MS));
         auto staMib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.sta.wlan[0].mib"));
         auto apMib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.ap.wlan[0].mib"));
@@ -315,8 +340,12 @@ class VhtHtTest : public cSimpleModule, public cListener {
         ASSERT(!data.empty());
         auto apMac = check_and_cast<VhtHtMac *>(getModuleByPath("^.ap.wlan[0].mac"));
         auto staMac = check_and_cast<VhtHtMac *>(getModuleByPath("^.sta.wlan[0].mac"));
+        std::set<int64_t> expectedPayloads;
         for (const auto& frame : data) {
             ASSERT(!frame.retry);
+            ASSERT(hcf->acknowledgedData.count(frame.tree) == 1);
+            if (scenario() < 6)
+                ASSERT(frame.payloadId != -1 && expectedPayloads.insert(frame.payloadId).second);
             bool received = false;
             for (const auto& reception : apMac->received)
                 if (reception.tree == frame.tree && reception.mode == frame.mode) received = true;
@@ -345,7 +374,8 @@ class VhtHtTest : public cSimpleModule, public cListener {
         ASSERT(hcf->acknowledgments.size() == data.size());
         if (scenario() < 6) {
             auto sink = check_and_cast<VhtHtSink *>(getModuleByPath("^.server.app[0]"));
-            ASSERT(sink->receivedCount() > 0);
+            ASSERT(!offeredPayloads.empty() && expectedPayloads == offeredPayloads);
+            ASSERT(sink->receivedPayloads == expectedPayloads);
         }
         if (scenario() >= 4) checkResponse(data.front(), ST_ACK, selection, staMac, peerFrames);
         if (scenario() == 4) {
@@ -358,17 +388,17 @@ class VhtHtTest : public cSimpleModule, public cListener {
         if (scenario() == 5) {
             ASSERT(!rts.empty());
             ASSERT(rts.size() == data.size());
-            for (const auto& frame : rts) ASSERT(!frame.retry);
-            ASSERT(rts.front().mode->getHtMcsIndex() < 0);
-            ASSERT(rts.front().mode->getDataMode()->getBandwidth() == MHz(20));
-            ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(rts.front().mode) == nullptr);
-            checkResponse(rts.front(), ST_CTS, selection, staMac, peerFrames);
-            auto cts = std::find_if(peerFrames.begin(), peerFrames.end(), [&](const auto& f) {
-                return f.type == ST_CTS && f.start > rts.front().start;
-            });
-            ASSERT(cts != peerFrames.end());
-            ASSERT(rts.front().duration == 2 * rts.front().mode->getSifsTime() + cts->airtime +
-                data.front().airtime + data.front().duration);
+            for (size_t i = 0; i < rts.size(); ++i) {
+                const auto& protection = rts[i];
+                ASSERT(!protection.retry && protection.receiver == apMac->getAddress());
+                ASSERT(protection.mode->getHtMcsIndex() < 0);
+                ASSERT(protection.mode->getDataMode()->getBandwidth() == MHz(20));
+                ASSERT(dynamic_cast<const physicallayer::Ieee80211VhtMode *>(protection.mode) == nullptr);
+                const auto& cts = checkResponse(protection, ST_CTS, selection, staMac, peerFrames);
+                ASSERT(data[i].start == cts.start + cts.airtime + cts.mode->getSifsTime());
+                ASSERT(protection.duration == 2 * protection.mode->getSifsTime() + cts.airtime +
+                    data[i].airtime + data[i].duration);
+            }
         }
         if (scenario() == 6) {
             ASSERT(data.size() == 2);

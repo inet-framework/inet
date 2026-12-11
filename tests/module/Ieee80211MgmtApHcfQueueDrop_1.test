@@ -42,6 +42,21 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
     std::vector<FrameTransmissionStatus> statuses;
     std::vector<uint64_t> transactionIds;
     std::vector<short> responseAids;
+    std::vector<uint64_t> submittedIds;
+    std::vector<int> submittedSubtypes;
+    std::vector<MacAddress> submittedRecipients;
+
+    virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body, int subtype,
+            const MacAddress& destAddr, uint64_t transactionId = 0) override
+    {
+        if (subtype == ST_ASSOCIATIONRESPONSE || subtype == ST_REASSOCIATIONRESPONSE) {
+            ASSERT(transactionId != 0 && transactionId == getPendingAssociationTransactionId(destAddr));
+            submittedIds.push_back(transactionId);
+            submittedSubtypes.push_back(subtype);
+            submittedRecipients.push_back(destAddr);
+        }
+        Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
+    }
 
     void markAuthenticated(const MacAddress& address)
     {
@@ -116,13 +131,16 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
   protected:
     virtual void frameTransmissionFinished(const Packet *responseFrame, FrameTransmissionStatus status) override
     {
+        ASSERT(responseFrame != nullptr);
+        auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
+        auto transactionTag = responseFrame->getTag<Ieee80211MgmtTransactionTag>();
+        ASSERT(statuses.size() < submittedIds.size());
+        ASSERT(transactionTag->getTransactionId() == submittedIds.at(statuses.size()));
+        ASSERT(header->getType() == submittedSubtypes.at(statuses.size()));
+        ASSERT(header->getReceiverAddress() == submittedRecipients.at(statuses.size()));
         statuses.push_back(status);
-        auto transactionTag = responseFrame == nullptr ? nullptr : responseFrame->findTag<Ieee80211MgmtTransactionTag>();
-        transactionIds.push_back(transactionTag == nullptr ? 0 : transactionTag->getTransactionId());
-        if (responseFrame != nullptr) {
-            auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
-            responseAids.push_back(responseFrame->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength())->getAid());
-        }
+        transactionIds.push_back(transactionTag->getTransactionId());
+        responseAids.push_back(responseFrame->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength())->getAid());
         Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
     }
 };
@@ -186,6 +204,8 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule
             wait(SimTime(1, SIMTIME_US));
         ASSERT(mgmt->statuses.size() == 3);
         ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION);
+        ASSERT(mgmt->submittedIds.size() == 3 && mgmt->submittedSubtypes.back() == ST_REASSOCIATIONRESPONSE);
+        ASSERT(mgmt->submittedRecipients.back() == station && mgmt->responseAids.back() == committedAid);
         ASSERT(!mgmt->hasPendingAssociation(station));
         ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::ASSOCIATED);
         ASSERT(mgmt->getCommittedAssociationId(station) == committedAid);
