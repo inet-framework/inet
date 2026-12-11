@@ -12,8 +12,10 @@ the open; the AccECN option goes on the SYN-ACK, on the ACK of the handshake and
 data segment of the client, and later after a byte count changed (TcpConnection::writeHeaderOptions()). This test separates "off" from the other value.
 
 Host under test: host1, an AccECN client (tcpEcnMode "accecn"; host2 "accecn-passive":
-preconditions). A header of 32 bytes has the Timestamps option only; the AccECN option adds 12
-bytes. Observation: level 1, the ACK of host1 at the end of the handshake comes without the AccECN option.
+preconditions). The AccECN option has the kind 172 or 174 (RFC 9768 section 3.2.3). Observation:
+level 1, the SYN-ACK of host2 confirms AccECN (the top block of Table 2 of RFC 9768), and the ACK
+of host1 at the end of the handshake carries the handshake encoding of the ACE field (Table 3), so
+host1 is in AccECN mode; that ACK comes without the AccECN option.
 
 %# parameter: Tcp.accEcnOptionEnabled
 %# class: off
@@ -23,20 +25,49 @@ bytes. Observation: level 1, the ACK of host1 at the end of the handshake comes 
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// "When a Data Receiver sends an AccECN Option, it MUST set the Kind field to 172 if using
+// Order 0, or to 174 if using Order 1" (rfc9768.txt:1708-1710).
+static bool hasNoAccEcnOption(const MatchContext& context)
+{
+    return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_ACCECN0) == 0
+        && tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_ACCECN1) == 0;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAccEcnOptionEnabledOff")
+        // The precondition: host2 confirms AccECN with one of the four combinations of the top
+        // block of Table 2, which feeds back the IP-ECN field of the SYN (rfc9768.txt:631-638,
+        // 685-688). The step also takes the IP-ECN field of the SYN-ACK as it reaches host1.
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+             .assertPacket("(tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == false) || "
+                           "(tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == true) || "
+                           "(tcp.aeBit == true && tcp.cwrBit == false && tcp.eceBit == false) || "
+                           "(tcp.aeBit == true && tcp.cwrBit == true && tcp.eceBit == false)")
+             .capture("synAckEcn", "ipv4.ecn")
+             .describe("the SYN-ACK of host2 at host1: AccECN")
+             .within(0.5))
+        // host1 in AccECN mode: its pure ACK of the SYN-ACK "MUST use the binary encoding in
+        // Table 3" (rfc9768.txt:1202-1206), which feeds back the IP-ECN field of the SYN-ACK:
+        // Not-ECT 0b010, ECT(1) 0b011, ECT(0) 0b100, CE 0b110 (rfc9768.txt:1229-1239).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == false && tcp.ackBit == true && pk.dataLength <= tcp.headerLength")
              .first()
-                  .assertPacket("tcp.headerLength == 32B")
-             .describe("the ACK of the handshake of host1")
+             .assertPacket("({synAckEcn} == 0 && tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == false) || "
+                           "({synAckEcn} == 1 && tcp.aeBit == false && tcp.cwrBit == true && tcp.eceBit == true) || "
+                           "({synAckEcn} == 2 && tcp.aeBit == true && tcp.cwrBit == false && tcp.eceBit == false) || "
+                           "({synAckEcn} == 3 && tcp.aeBit == true && tcp.cwrBit == true && tcp.eceBit == false)")
+             .assertEvent(hasNoAccEcnOption)
+             .describe("the ACK of the handshake of host1: the handshake encoding of ACE, without the AccECN option")
              .within(0.5));
 }
 

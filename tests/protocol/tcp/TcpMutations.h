@@ -259,6 +259,20 @@ inline Ptr<const TcpHeader> tcpHeaderOf(const Packet *packet)
     }
 }
 
+// The TCP header that an ICMPv4 error quotes, as the TCP of the host reads it. The error
+// carries "the internet header plus the first 64 bits of the original datagram's data"
+// (RFC 792), so only the ports and the sequence number of the quoted header are known. The
+// packet is a frame or a datagram that carries the ICMP error, at the host that gets it.
+inline Ptr<const TcpHeader> quotedTcpHeaderOf(const Packet *packet)
+{
+    std::unique_ptr<Packet> copy(packet->dup());
+    while (dynamicPtrCast<const IcmpHeader>(copy->peekAtFront<Chunk>()) == nullptr)
+        copy->removeAtFront<Chunk>(copy->peekAtFront<Chunk>()->getChunkLength());
+    copy->popAtFront<IcmpHeader>();
+    copy->popAtFront<Ipv4Header>();
+    return copy->peekAtFront<TcpHeader>(b(-1), Chunk::PF_ALLOW_INCOMPLETE);
+}
+
 // The value of the MSS option of a segment (RFC 9293 section 3.2), or 0 when it has none.
 inline uint32_t tcpMssOptionOf(const Packet *packet)
 {

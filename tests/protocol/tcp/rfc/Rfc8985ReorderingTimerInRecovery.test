@@ -20,14 +20,24 @@ removes the segment at 5000 once, delays its retransmission by 30 ms, and remove
 0.22600472 s and starts the recovery; the next timer marks the segment at 11000 lost at 0.2455844
 s, after the last ACK of the window and before the ACK of the next segments.
 
-Observation: the segment at 11000 leaves again within 25 ms of the retransmission of the segment at
-5000, at the timer that marks it. The last step requires that all 30000 bytes are acknowledged.
+Observation: first the reordering. Host A gets the SACK of the segment at 2000 before the ACK of
+the segment at 1000, which it sent only once, so RACK sees reordering (RFC 8985 section 6.2, step
+3). Then the segment at 5000 leaves again at the timer: no ACK arrives at host A for 5 ms before
+it. In the recovery that it starts (SND.UNA stays at 5000), the segment at 11000 leaves again at
+the next timer: no ACK arrives for 4.2 ms before it. These times are the remaining time of RFC
+8985 section 6.2, step 5, after the last ACK: the reordering window min_RTT/4 (5.006 ms with the
+RTT of the handshake, 5.046 ms with the RTT of the first data segment) for the segment at 5000,
+which left at the same time as the segment of that ACK, and 0.777 ms less for the segment at
+11000. Linux arms the timer 2 ms later, rounded up to whole jiffies, so the steps accept up to 10
+ms; the next ACK comes 19.4 ms after the last one. A retransmission at an ACK, of a sender that
+sees no reordering or that waits for the next ACK, fails. The last step requires that all 30000 bytes are acknowledged.
 
 Expected result: PASS.
 
 %includes:
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -41,6 +51,50 @@ static bool carriesData(const MatchContext& context)
     if (packet == nullptr)
         return false;
     return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// True if the ACK carries a SACK block that starts at the segment at 2000 (RFC 2018 section 3).
+static bool sacksTheSegmentAt2000(const MatchContext& context)
+{
+    uint32_t start = (uint32_t)(context.get("isn").intValue() + 1 + 2000);
+    const auto& header = tcpHeaderOf(context.event.packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto sack = dynamic_cast<const inet::tcp::TcpOptionSack *>(header->getHeaderOption(i)))
+            for (size_t j = 0; j < sack->getSackItemArraySize(); j++)
+                if (sack->getSackItem(j).getStart() == start)
+                    return true;
+    return false;
+}
+
+// The time from the last ACK at host A to this retransmission, in seconds.
+static double sinceTheLastAck(const MatchContext& context)
+{
+    return context.event.time.dbl() - context.get("lastAckAt").doubleValue();
+}
+
+// RFC 8985 marks a segment lost at Segment.xmit_ts + RACK.rtt + RACK.reo_wnd
+// (rfc8985.txt:853-858) and recommends a reordering timer that "expires at the earliest moment"
+// of that (rfc8985.txt:862-867). With reordering seen, RACK.reo_wnd is min_RTT/4
+// (rfc8985.txt:815-820). At the last ACK, the segment of that ACK and the segment at 5000 left
+// at 0.2 s, so the timer comes min_RTT/4 after it: 5.006 ms or 5.046 ms. Linux arms it 2 ms
+// later, rounded up to whole jiffies: usecs_to_jiffies(timeout + TCP_TIMEOUT_MIN_US)
+// (tcp_recovery.c:107; tcp.h:165), about 7 ms to 10 ms here. The step accepts up to 10 ms;
+// the next ACK comes 19.4 ms after the last one.
+static bool atTheTimerFor5000(const MatchContext& context)
+{
+    double t = sinceTheLastAck(context);
+    return t >= 0.0050 && t <= 0.0100;
+}
+
+// The same rule for the segment at 11000, which left 0.777 ms before the segment of the last
+// ACK: min_RTT/4 - 0.777 ms, 4.229 ms or 4.268 ms. The last ACK still acknowledges 5000 only,
+// so the recovery of RFC 6675 section 5 that the segment at 5000 started still runs.
+static bool atTheTimerFor11000InTheRecovery(const MatchContext& context)
+{
+    double t = sinceTheLastAck(context);
+    return t >= 0.0042 && t <= 0.0100 && context.get("lastAckNo").intValue() == context.get("isn").intValue() + 1 + 5000;
 }
 
 Define_ProtocolTestProgram()
@@ -59,18 +113,42 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        // The time and the acknowledgment number of the last ACK at host A.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.srcPort == 1000")
+                                        .capture("lastAckAt", eventTime)
+                                        .capture("lastAckNo", "tcp.ackNo")))
+        // The stimulus: a segment that was sent once is acknowledged below the highest SACKed
+        // sequence number, so "it has been delivered out of order" and RACK.reordering_seen is
+        // TRUE (rfc8985.txt:712-728).
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                             .filterEvent(carriesData)
+                             .nth(2)
+                             .describe("a second send of the segment at 1000")))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .filterEvent(sacksTheSegmentAt2000)
+                  .describe("the reordering: the SACK of the segment at 2000, before the ACK of the segment at 1000")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 2000")
+                  .describe("the ACK of the segment at 1000, which host A sent once")
+                  .within(0.01))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 5000")
                   .filterEvent(carriesData)
-                  .nth(2)
-                  .describe("the retransmission of the segment at 5000: the reordering timer starts the recovery")
+                  .first()
+                  .assertEvent(atTheTimerFor5000)
+                  .describe("the retransmission of the segment at 5000, at the reordering timer: it starts the recovery")
                   .within(1.0))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 11000")
                   .filterEvent(carriesData)
                   .first()
-                  .describe("the retransmission of the segment at 11000, which the next reordering timer marks")
-                  .within(0.025))
+                  .assertEvent(atTheTimerFor11000InTheRecovery)
+                  .describe("the retransmission of the segment at 11000, at the next reordering timer, in the recovery")
+                  .within(0.05))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
                   .first()

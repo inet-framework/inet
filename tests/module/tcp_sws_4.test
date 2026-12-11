@@ -3,11 +3,24 @@ Tests that the override timeout of the sender SWS avoidance (RFC 9293 section
 3.8.6.2.1, rule (4)) expires while the peer sends data. The setup is that of
 tcp_sws_2.test: the server offers 3500 bytes and reads nothing, so after three
 segments its window is 500 bytes, and the client holds the rest of its data.
-Here the server also sends 100 bytes every 0.3 s, shorter than the RTO of 1 s.
-Each of its segments acknowledges SND.UNA with the same window of 500 bytes, so
-it updates no window and must not restart the override timer: the client sends
-the 500 bytes one RTO after the hold, at 2.2 s, as in tcp_sws_2.test, and not
-only after the server stops sending (BD-21 of baseline-catch-up-defects.md).
+Here the server also sends 100 bytes every 0.05 s, from 1.25 s to 2.2 s, while
+the client holds its data. Each of its segments acknowledges SND.UNA with the
+same window of 500 bytes, so it updates no window and must not restart the
+override timer (BD-21 of baseline-catch-up-defects.md). "The override timeout
+should be in the range 0.1 - 1.0 seconds" (rfc9293.txt:2258-2259), so the
+client must send the 500 bytes 0.1 s to 1.0 s after the hold begins, and send
+no data before them. A timer that each segment of the server restarts can not
+expire while they come, because they come more often than every 0.1 s: it
+expires at least 0.1 s after the last one, which is more than 1.0 s after the
+hold begins.
+The client acknowledges data after 20 ms (a delayed ACK, which "MUST be less
+than 0.5 seconds", rfc9293.txt:2326-2328), so each segment of the server is
+acknowledged before the next one, and the Nagle algorithm of the server
+(rfc9293.txt:1860-1863) does not hold it.
+The checks pin the ACK of the server that offers the window of 500 bytes, the
+twenty data segments of the server at their times, and the 500 bytes of the
+client in the range of the override timeout, as the first data of the client
+after the hold.
 
 %inifile: omnetpp.ini
 [General]
@@ -22,10 +35,11 @@ cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 6s
 *.cli_app.sendScript="1.0 5000"
-*.srv_app.sendScript="1.35 100; 1.65 100; 1.95 100; 2.25 100; 2.55 100; 2.85 100; 3.15 100; 3.45 100; 3.75 100; 4.05 100"
+*.srv_app.sendScript="1.25 100; 1.3 100; 1.35 100; 1.4 100; 1.45 100; 1.5 100; 1.55 100; 1.6 100; 1.65 100; 1.7 100; 1.75 100; 1.8 100; 1.85 100; 1.9 100; 1.95 100; 2.0 100; 2.05 100; 2.1 100; 2.15 100; 2.2 100"
 *.*_tcp.mss = 1000
 *.srv_tcp.advertisedWindow = 3500
 *.srv_app.autoRead=false
+*.cli_tcp.delayedAckTimeout = 20ms
 
 include ../../lib/defaults.ini
 
@@ -42,11 +56,51 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The time of the hold. Each link between a TCP and the tester delays a packet by 1 ms (TcpTestNet1), and the dump
+%# shows a packet when it passes the tester. The client sends 1000 bytes at 1.0 s (an initial window of one segment,
+%# tcp-scenario.ini); the server gets them at 1.002 s and acknowledges them 200 ms later (delayedAckTimeout of Tcp,
+%# Tcp.ned:515), at 1.203 s at the tester, with the window 3500 - 1000 = 2500. The client gets the ACK at 1.204 s,
+%# and its congestion window, now two segments (RFC 5681 section 3.1), sends 1001:2001 and 2001:3001. The server
+%# gets them at 1.206 s and acknowledges the second full-sized segment at once (rfc9293.txt:2328-2329), at 1.207 s
+%# at the tester, with ack 0 + 1 + 3000 = 3001 and the window 3500 - 3000 = 500 (srv_app reads nothing). The client
+%# gets it at 1.208 s: the window of 500 bytes is less than one segment, less than the 2000 bytes that wait, and
+%# less than half of 3500, so the hold begins (rfc9293.txt:2236-2257).
+%#
+%# The stimulus: the server writes 100 bytes every 0.05 s from 1.25 s to 2.2 s, so its segments 501:601 to 2401:2501
+%# (ISS 500 + 1, RFC 9293 section 3.4) pass the tester 1 ms after each write and reach the client 2 ms after it, at
+%# 1.252 s to 2.202 s: the first 0.044 s after the hold begins, each next 0.05 s later, and the last 0.994 s after the
+%# hold begins. Each acknowledges 3001 with the window 500 before the 500 bytes of the client reach the server, and
+%# 3501 with the window 0 after that. The client's ACKs and other lines may come between them.
 %contains-regex: postrun-command(1).out
-\[2\.2\d\d A\d+\] A\.1000 > B\.2000: A 3001:3501\(500\)
+\[1\.207 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 500$(?:\n[^\n]*)*?
+\[1\.251 B\d{3}\] A\.1000 < B\.2000: A (?:P )?501:601\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.301 B\d{3}\] A\.1000 < B\.2000: A (?:P )?601:701\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.351 B\d{3}\] A\.1000 < B\.2000: A (?:P )?701:801\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.401 B\d{3}\] A\.1000 < B\.2000: A (?:P )?801:901\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.451 B\d{3}\] A\.1000 < B\.2000: A (?:P )?901:1001\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.501 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1001:1101\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.551 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1101:1201\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.601 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1201:1301\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.651 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1301:1401\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.701 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1401:1501\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.751 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1501:1601\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.801 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1601:1701\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.851 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1701:1801\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.901 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1801:1901\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[1\.951 B\d{3}\] A\.1000 < B\.2000: A (?:P )?1901:2001\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[2\.001 B\d{3}\] A\.1000 < B\.2000: A (?:P )?2001:2101\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[2\.051 B\d{3}\] A\.1000 < B\.2000: A (?:P )?2101:2201\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[2\.101 B\d{3}\] A\.1000 < B\.2000: A (?:P )?2201:2301\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[2\.151 B\d{3}\] A\.1000 < B\.2000: A (?:P )?2301:2401\(100\) ack (?:3001 win 500|3501 win 0)$(?:\n[^\n]*)*?
+\[2\.201 B\d{3}\] A\.1000 < B\.2000: A (?:P )?2401:2501\(100\) ack (?:3001 win 500|3501 win 0)$
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-PERSIST timer expired with an open window: overriding the SWS avoidance
+%# The check: after the hold begins, the client sends only ACKs until its 500 bytes, and they leave when the
+%# override timeout v expires, 0.1 s <= v <= 1.0 s after 1.208 s (rfc9293.txt:2256-2259), so they pass the tester
+%# at 1.209 s + v: from 1.309 s to 2.209 s. A timer that each segment of the server restarts expires at least 0.1 s
+%# after the last one reaches the client, at 2.302 s or later, and fails, as does a send at the hold or at an ACK.
+%contains-regex: postrun-command(1).out
+\[1\.207 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 3001 win 500(?:\n\[\d+\.\d{3} B\d{3}\] A\.1000 < B\.2000: [^\n]*|\n\[\d+\.\d{3} A\d{3}\] A\.1000 > B\.2000: A 3001:3001\(0\) ack \d+ win \d+)*
+\[(?:1\.(?:309|3[1-9]\d|[4-9]\d\d)|2\.(?:[01]\d\d|20\d)) A\d{3}\] A\.1000 > B\.2000: A (?:P )?3001:3501\(500\) ack \d+ win \d+$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

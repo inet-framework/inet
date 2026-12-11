@@ -13,7 +13,9 @@ number outside SND.UNA to SND.MAX, with true. This test separates "off" from "on
 Host under test: host1, behind a router, with softIcmpErrorsAbortSetup (precondition: an ICMP
 error that counts then aborts the setup). The tap sets the TTL of the first SYN of host1 to 1
 and its sequence number 100 higher, so the Time Exceeded of the router quotes a sequence number
-outside SND.UNA to SND.MAX. Observation: level 1, host1 sends no second SYN in 2 s.
+outside SND.UNA to SND.MAX. Observation: level 1, the Time Exceeded reaches host1 and quotes the
+ports of the connection and the sequence number ISN + 100; the connection of host1 enters CLOSED at
+once, and host1 sends no second SYN in 2 s.
 
 %# parameter: Tcp.icmpSequenceCheck
 %# class: off
@@ -23,11 +25,23 @@ outside SND.UNA to SND.MAX. Observation: level 1, host1 sends no second SYN in 2
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// The Time Exceeded quotes "the internet header plus the first 64 bits of the original
+// datagram's data", and the host matches it to its connection by the ports (rfc792.txt:334-340).
+// The quoted sequence number ISN + 100 lies outside SND.UNA (ISN) to SND.MAX (ISN + 1) of the
+// connection in SYN_SENT (rfc5927.txt:539-541).
+static bool quotesTheStaleSyn(const MatchContext& context)
+{
+    const auto& quoted = quotedTcpHeaderOf(context.event.packet);
+    return quoted->getSrcPort() == context.get("port").intValue() && quoted->getDestPort() == 1000
+        && quoted->getSequenceNo() == (uint32_t)(context.get("isn").intValue() + 100);
+}
 
 Define_ProtocolTestProgram()
 {
@@ -37,8 +51,24 @@ Define_ProtocolTestProgram()
                      .describe("the first SYN of host1: a TTL of 1 and a sequence number 100 higher"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .capture("port", "tcp.srcPort")
              .describe("the SYN of host1")
              .within(0.5))
+        // The stimulus. The error reaches the TCP as an indication, which emits no signal, so the
+        // step observes it at the network layer of host1, which hands it to the TCP. Type 11,
+        // code 0: "time to live exceeded in transit" (rfc792.txt:319-323).
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("icmpv4.type == 11 && icmpv4.code == 0")
+             .first()
+             .assertEvent(quotesTheStaleSyn)
+             .describe("the Time Exceeded of the router at host1, which quotes the SYN with the sequence number ISN + 100")
+             .within(0.5))
+        // The error counts (Tcp.ned:606), and a soft error aborts the setup (Tcp.ned:607).
+        .once(on("host1.tcp").signal("state")
+             .filterValue(1)
+             .describe("the abort: the connection of host1 enters CLOSED at the error")
+             .within(0.001))
         .never(on("host1.tcp").signal("packetSentToLower")
               .filterPacket("tcp.synBit == true && tcp.ackBit == false")
               .describe("a second SYN of host1")
