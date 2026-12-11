@@ -13,10 +13,14 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
 {
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
     auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
-    auto grant = [](const PacketEvent&) {
+    auto procedure = [] {
         auto root = cSimulation::getActiveSimulation()->getSystemModule();
-        auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
-        return cValue(txop->getStart().dbl());
+        return check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
+    };
+    auto grant = [=](const PacketEvent&) { return cValue(procedure()->getStart().dbl()); };
+    auto airtime = [](const PacketEvent& e) {
+        auto mode = e.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+        return mode->getDuration(e.packet->getDataLength());
     };
     auto data = [](const MatchContext& c) {
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
@@ -24,19 +28,35 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
     };
     return ProtocolTest("wifi_basic_bar_opening_continuation")
         .once(sent().filterEvent(data).capture("previousGrant", grant)
+            .capture("remainingAtDataEnd", [=](const PacketEvent& e) {
+                return cValue((procedure()->getStart() + procedure()->getLimit() - e.time - airtime(e)).dbl());
+            })
+            .capture("tid", "Ieee80211DataHeader.tid")
+            .capture("originator", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
+            .capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
+            .capture("sequence", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+            })
             .describe("Basic DATA uses the first grant").within(1.05))
         .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
             auto start = grant(c.event).doubleValue();
-            return start > c.get("previousGrant").doubleValue() && SimTime(start) == c.event.time;
-        }).capture("barGrant", grant).capture("tid", [](const PacketEvent& event) {
-            return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getTidInfo());
-        }).capture("peer", [](const PacketEvent& event) {
-            return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getReceiverAddress().getInt()));
+            auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+            return start > c.get("previousGrant").doubleValue() && SimTime(start) == c.event.time &&
+                bar->getTransmitterAddress().getInt() == c.get("originator").intValue() &&
+                bar->getReceiverAddress().getInt() == c.get("peer").intValue() &&
+                bar->getTidInfo() == c.get("tid").intValue() &&
+                bar->getStartingSequenceNumber().get() == c.get("sequence").intValue();
+        }).capture("barGrant", grant).capture("barAirtime", [=](const PacketEvent& e) { return cValue(airtime(e).dbl()); })
+            .capture("barTree", [](const PacketEvent& event) {
+            return cValue(event.treeId);
         }).capture("barDuration", [](const PacketEvent& event) {
             return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().dbl());
         }).describe("the due BAR opens a new grant").within(0.01))
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAckReq) && ieee80211mac.transmitterAddress.getInt() == 0x020000000003")
+            .filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("barTree").intValue() && !c.event.packet->hasBitError();
+            })
             .capture("barReceived", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
             .describe("the AP receives the BAR").within(0.001))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
@@ -50,7 +70,14 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
                 if (rounded < remaining)
                     rounded += SimTime(1, SIMTIME_US);
                 auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return advertised > mode->getSifsTime() + airtime && reply->getDurationField() == rounded;
+                auto requiredInOpeningGrant = 2 * mode->getSifsTime() + SimTime(c.get("barAirtime").doubleValue()) + airtime;
+                return reply->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+                    reply->getReceiverAddress().getInt() == c.get("originator").intValue() &&
+                    reply->getTidInfo() == c.get("tid").intValue() &&
+                    reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    reply->getBlockAckBitmap(0).getBit(0) &&
+                    requiredInOpeningGrant > SimTime(c.get("remainingAtDataEnd").doubleValue()) &&
+                    advertised >= mode->getSifsTime() + airtime && reply->getDurationField() == rounded;
             }).describe("the reply carries the remaining reservation for DATA").within(0.001))
         .once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
             auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();

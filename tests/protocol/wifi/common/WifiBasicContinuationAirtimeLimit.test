@@ -5,12 +5,51 @@ When a queued aggregate exceeds the remaining TXOP airtime, a 1,066-byte single-
 
 %file: BasicContinuationAirtimeLimit.cc
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/contract/IOriginatorQosMacDataService.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::protocoltest {
+class ContinuationAirtimeHcf : public BlockAckLifecycleHcf
+{
+  public:
+    b aggregateLength = b(0);
+    int64_t precedingTreeId = -1;
+    int64_t singleTreeId = -1;
+
+  protected:
+    bool transmitFrame(Packet *packet, simtime_t ifs) override
+    {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (data && data->getAckPolicy() == BLOCK_ACK && simTime() >= SimTime(1020, SIMTIME_MS) && aggregateLength == b(0)) {
+            auto queue = edca->getChannelOwner()->getPendingQueue();
+            if (queue->getNumPackets() > 0) {
+                auto head = queue->getPacket(0);
+                auto service = check_and_cast<IOriginatorQosMacDataService *>(originatorDataService);
+                auto aggregate = service->previewAggregate(queue, head, simTime() + ifs);
+                if (aggregate) {
+                    auto header = aggregate->peekAtFront<Ieee80211DataHeader>();
+                    auto agreement = originatorBlockAckAgreementHandler->getAgreement(header->getReceiverAddress(), header->getTid());
+                    if (agreement && agreement->isAMsduPermitted() && agreement->getIsAddbaResponseReceived() &&
+                            header->getReceiverAddress() == data->getReceiverAddress() && header->getTid() == data->getTid() &&
+                            originatorAckPolicy->isBlockAckPolicyEligibleFrame(aggregate.get(), header)) {
+                        aggregateLength = aggregate->getDataLength();
+                        precedingTreeId = packet->getTreeId();
+                        singleTreeId = head->getTreeId();
+                    }
+                }
+            }
+        }
+        return BlockAckLifecycleHcf::transmitFrame(packet, ifs);
+    }
+};
+Define_Module(ContinuationAirtimeHcf);
+
 static ProtocolTest checkAirtime(const char *name, bool aggregate)
 {
+    auto access = [] {
+        return check_and_cast<Edcaf *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3]"));
+    };
     auto basicData = [](simtime_t earliest = SIMTIME_ZERO) {
         return on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([earliest](const MatchContext& context) {
             auto header = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
@@ -20,26 +59,89 @@ static ProtocolTest checkAirtime(const char *name, bool aggregate)
     return ProtocolTest(name)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211AddbaResponse)").describe("the station obtains a Basic agreement").within(1.019))
-        .once(basicData(SimTime(1020, SIMTIME_MS)).capture("continuationTime", [](const PacketEvent& event) {
+        .once(basicData(SimTime(1020, SIMTIME_MS)).assertEvent([](const MatchContext& context) {
+                auto hcf = check_and_cast<ContinuationAirtimeHcf *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.hcf"));
+                return hcf->precedingTreeId == context.event.treeId && hcf->aggregateLength == B(2132);
+            }).capture("continuationTime", [](const PacketEvent& event) {
                 auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
                 return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
+            }).capture("grant", [=](const PacketEvent&) {
+                return cValue(access()->getTxopProcedure()->getStart().dbl());
             }).describe("the station sends the first Basic DATA").within(0.03))
-        .once(basicData().assertEvent([aggregate](const MatchContext& context) {
+        .once(basicData().assertEvent([=](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
+            auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            auto txop = access()->getTxopProcedure();
+            auto hcf = check_and_cast<ContinuationAirtimeHcf *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.hcf"));
+            auto start = SimTime(context.get("grant").doubleValue());
             auto delta = context.event.time - SimTime(context.get("continuationTime").doubleValue());
+            auto deadline = start + txop->getLimit();
+            auto feedback = 2 * mode->getSifsTime() + mode->getDuration(LENGTH_BLOCKACKREQ) + mode->getDuration(LENGTH_BASIC_BLOCKACK);
+            auto aggregateEnd = context.event.time + mode->getDuration(hcf->aggregateLength) + feedback;
             return header->getAMsduPresent() == aggregate && packet->getByteLength() == (aggregate ? 2132 : 1066) &&
-                delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
-        }).describe("the candidate that fits continues after SIFS").within(0.004));
+                mode->getDataMode()->getNetBitrate() == bps(6000000) &&
+                (aggregate ? aggregateEnd <= deadline : aggregateEnd > deadline && context.event.treeId == hcf->singleTreeId) &&
+                delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) &&
+                txop->getStart() == start &&
+                context.event.time + mode->getDuration(packet->getDataLength()) + feedback <= deadline;
+        }).capture("peer", [](const PacketEvent& event) {
+            return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+        }).capture("tid", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
+        }).capture("sequence", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+        }).capture("feedbackStart", [](const PacketEvent& event) {
+            auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
+        }).describe("the candidate that fits continues after SIFS").within(0.004))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& context) {
+                auto packet = context.event.packet;
+                auto bar = packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                auto delta = context.event.time - SimTime(context.get("feedbackStart").doubleValue());
+                return bar->getReceiverAddress().getInt() == context.get("peer").intValue() &&
+                    bar->getTidInfo() == context.get("tid").intValue() &&
+                    mode->getDataMode()->getNetBitrate() == bps(6000000) &&
+                    delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
+            }).capture("barSequence", [](const PacketEvent& event) {
+                return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getStartingSequenceNumber().get());
+            }).describe("the station asks that peer for Basic Block Ack after SIFS").within(0.004))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertEvent([=](const MatchContext& context) {
+                auto packet = context.event.packet;
+                auto ba = packet->peekAtFront<Ieee80211BasicBlockAck>();
+                auto mode = packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+                auto txop = access()->getTxopProcedure();
+                auto start = SimTime(context.get("grant").doubleValue());
+                auto offset = (context.get("sequence").intValue() - ba->getStartingSequenceNumber().get() + 4096) % 4096;
+                return !packet->hasBitError() && ba->getTransmitterAddress().getInt() == context.get("peer").intValue() &&
+                    ba->getTidInfo() == context.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == context.get("barSequence").intValue() &&
+                    offset < 64 && ba->getBlockAckBitmap(offset).getBit(0) &&
+                    mode->getDataMode()->getNetBitrate() == bps(6000000) &&
+                    txop->getStart() == start && context.event.time <= start + txop->getLimit();
+            }).describe("the matching Basic Block Ack completes before the grant deadline").within(0.002));
 }
 
 Define_ProtocolTest(wifi_basic_continuation_airtime_limit) { return checkAirtime("wifi_basic_continuation_airtime_limit", false); }
 Define_ProtocolTest(wifi_basic_continuation_airtime_control) { return checkAirtime("wifi_basic_continuation_airtime_control", true); }
 }
 
+%file: ContinuationAirtimeHcf.ned
+import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+
+module ContinuationAirtimeHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::ContinuationAirtimeHcf);
+}
+
 %inifile: test.ini
 [General]
 *.tester.testName = ${scenario="wifi_basic_continuation_airtime_limit","wifi_basic_continuation_airtime_control"}
+*.sta1.wlan[*].mac.hcf.typename = "ContinuationAirtimeHcf"
 *.sta1.numApps = 2
 *.sta1.app[0].stopTime = 1.008s
 *.sta1.app[1].typename = "UdpBasicApp"
@@ -50,10 +152,12 @@ Define_ProtocolTest(wifi_basic_continuation_airtime_control) { return checkAirti
 # Queue several successors while the first Basic DATA is on the air.
 *.sta1.app[1].startTime = 1.02s
 *.sta1.app[1].stopTime = 1.0206s
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${5ms,6ms ! scenario}
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${5ms,6.5ms ! scenario}
 **.hcf.originatorAckPolicy.blockAckReqThreshold = 2
 **.hcf.rtsPolicy.rtsThreshold = 100B
+# Fix BAR and its Basic Block Ack response to the mode used in both airtime comparisons.
 **.wlan[*].bitrate = 6Mbps
+**.hcf.rateSelection.controlFrameBitrate = 6Mbps
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.maxAMsduSize = 2500
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = -1

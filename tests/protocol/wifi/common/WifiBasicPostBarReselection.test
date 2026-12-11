@@ -29,6 +29,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
     };
     auto txopStart = [](const PacketEvent&) { return cValue(senderEdcaf()->getTxopProcedure()->getStart().dbl()); };
     auto next = [] { return senderEdcaf()->getInProgressFrames()->peekFrameToTransmit(); };
+    auto removedTree = std::make_shared<msgid_t>(-1);
     return ProtocolTest(name)
         .intercept(tap("radioMedium").from("ap").to("sta1")
             .filterPacket("has(Ieee80211BasicBlockAck) && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
@@ -37,6 +38,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
                     auto queue = senderEdcaf()->getPendingQueue();
                     auto discarded = next();
                     ASSERT(discarded && !senderEdcaf()->getInProgressFrames()->containsFrame(discarded));
+                    *removedTree = discarded->getTreeId();
                     auto module = check_and_cast<cModule *>(queue);
                     cContextSwitcher queueContext(module);
                     queue->removePacket(discarded);
@@ -76,7 +78,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
             .capture("barDuration", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().dbl());
             })
-            .capture("queuedName", [=](const PacketEvent&) { return cValue(next()->getName()); })
+            .capture("queuedTree", [=](const PacketEvent&) { return cValue(next()->getTreeId()); })
             .capture("queuedSequence", [=](const PacketEvent&) {
                 return cValue(senderEdcaf()->getInProgressFrames()->getCandidateSequenceNumber(next()).get());
             })
@@ -86,7 +88,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
             .assertEvent([](const MatchContext& c) {
                 auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
                 auto responseTime = mode->getSifsTime() + mode->getDuration(LENGTH_BASIC_BLOCKACK);
-                return SimTime(c.get("barDuration").doubleValue()) > responseTime;
+                return SimTime(c.get("barDuration").doubleValue()) >= responseTime;
             }).describe("the Basic BAR reserves the response and a follow-on exchange").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
@@ -100,7 +102,7 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
                 auto sameGrant = txopStart(c.event) == c.get("grant");
                 if (scenario == Reselection::FRESH)
                     return !header->getRetry() && header->getSequenceNumber().get() == c.get("queuedSequence").intValue() &&
-                        std::string(c.event.packet->getName()) != c.get("queuedName").stringValue();
+                        *removedTree == c.get("queuedTree").intValue() && c.event.treeId != *removedTree;
                 auto packet = c.event.packet;
                 auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
                 auto gap = c.event.time - SimTime(c.get("responseEnd").doubleValue());

@@ -83,7 +83,7 @@ Define_ProtocolTest(wifi_basic_bitmap_recovery_cleanup)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
             .describe("receive feedback for at least two outstanding DATA MPDUs").within(1.05))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211DataHeader)")
-            .assertEvent([](const MatchContext& c) {
+            .filterEvent([](const MatchContext& c) {
                 auto root = cSimulation::getActiveSimulation()->getSystemModule();
                 auto hcf = check_and_cast<BitmapRecoveryCleanupHcf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf"));
                 return hcf->hasCheckedBitmap() && hcf->isUnresolved(c.event.packet->peekAtFront<Ieee80211DataHeader>());

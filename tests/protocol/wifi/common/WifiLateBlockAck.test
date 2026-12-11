@@ -1,8 +1,13 @@
 %description:
-A BlockAck that no exchange waits for has no effect. sta1 sets up a Block Ack agreement with the AP and sends a burst of 2 ms of DATA frames with the Block Ack policy. The radio medium sends a copy of the first BlockAck of the AP 60 ms after the original. sta1 sends its last DATA frame at about 1.009 s, and it ends the transfer with BAR and DELBA at about 1.010 s. The AP forwards the data to sta2 until about 1.012 s, so the copy arrives at about 1.064 s, when the air is free and no exchange of sta1 waits for a BlockAck. sta1 must ignore the copy: it sends nothing because of it, and the run goes on. The stations are QoS stations, so the Hcf of sta1 receives the copy.
+A Block Ack that no exchange waits for leaves the originator exchange and agreement state unchanged and elicits no response. The medium replays the AP's first Block Ack 60 ms after the original. One run ends the agreement before the replay. The other retains the agreement for 80 ms after completing the burst, so the copy reaches an idle HCF with a live agreement to inspect.
+
+%extraargs: -r 0..1
 
 %file: WifiLateBlockAck.cc
 #include "BlockAckLifecycleTestSupport.h"
+
+#include <array>
+#include <tuple>
 
 namespace inet {
 namespace protocoltest {
@@ -10,6 +15,46 @@ using namespace ieee80211;
 
 class LateBlockAckHcf : public BlockAckLifecycleHcf
 {
+    bool processingLateReply = false;
+
+    auto snapshotOriginator()
+    {
+        auto agreementState = [](const auto& entry) {
+            auto agreement = entry.second;
+            return std::make_tuple(entry.first, agreement, agreement->getReceiverAddr(), agreement->getTid(),
+                agreement->getStartingSequenceNumber(), agreement->getHighestTransmittedDataIndex(),
+                agreement->getBufferSize(), agreement->getNumSentBaPolicyFrames(),
+                agreement->getDialogToken(), agreement->getIsAddbaRequestSent(), agreement->getIsAddbaResponseReceived(),
+                agreement->getIsAMsduSupported(), agreement->isAMsduPermitted(),
+                agreement->getIsDelayedBlockAckPolicySupported(), agreement->getBlockAckTimeoutValue(),
+                agreement->getExpirationTime());
+        };
+        auto& agreements = originatorBlockAckAgreementHandler->getAgreements();
+        std::vector<decltype(agreementState(*agreements.begin()))> agreementStates;
+        for (auto& entry : agreements)
+            agreementStates.push_back(agreementState(entry));
+
+        using Handler = IOriginatorBlockAckAgreementHandler;
+        std::vector<std::tuple<Handler::AgreementId, Handler::ProcedureState, bool, simtime_t>> procedures;
+        for (auto& [key, procedure] : originatorBlockAckAgreementHandler->getProcedures())
+            procedures.emplace_back(key, procedure.state, procedure.requestAttempted, procedure.responseDeadline);
+
+        std::array<std::vector<msgid_t>, AC_NUMCATEGORIES> numberedFrames, pendingFrames;
+        for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
+            auto edcaf = edca->getEdcaf(static_cast<AccessCategory>(ac));
+            auto frames = edcaf->getInProgressFrames();
+            for (int i = 0; i < frames->getLength(); i++)
+                numberedFrames[ac].push_back(frames->getFrames(i)->getId());
+            auto queue = edcaf->getPendingQueue();
+            for (int i = 0; i < queue->getNumPackets(); i++)
+                pendingFrames[ac].push_back(queue->getPacket(i)->getId());
+        }
+        auto idleTimerArrival = basicBlockAckIdleTimer && basicBlockAckIdleTimer->isScheduled()
+            ? basicBlockAckIdleTimer->getArrivalTime() : SIMTIME_MAX;
+        return std::make_tuple(agreementStates, procedures, numberedFrames, pendingFrames,
+            basicBlockAckIdleDeadlines, idleTimerArrival);
+    }
+
   public:
     void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override
     {
@@ -21,23 +66,32 @@ class LateBlockAckHcf : public BlockAckLifecycleHcf
         auto peer = reply->getTransmitterAddress();
         auto tid = reply->getTidInfo();
         auto treeId = packet->getTreeId();
-        auto frames = edca->getEdcaf(AC_VO)->getInProgressFrames();
         auto agreement = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
-        auto windowStart = agreement ? agreement->getStartingSequenceNumber() : SequenceNumberCyclic();
-        auto outstanding = frames->getLength();
+        bool retainAgreement = SimTime(par("basicBlockAckIdleGrace")) > SIMTIME_ZERO;
+        if ((retainAgreement && (!agreement || !agreement->getIsAddbaResponseReceived())) ||
+            (!retainAgreement && agreement))
+            throw cRuntimeError("The live agreement at replay does not match the configured fixture");
         if (frameSequenceHandler->isSequenceRunning() || tx->hasTransmission())
             throw cRuntimeError("The duplicated Block Ack must reach an idle HCF");
+        auto before = snapshotOriginator();
 
+        processingLateReply = true;
         BlockAckLifecycleHcf::processLowerFrame(packet, header);
+        processingLateReply = false;
 
-        auto after = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
-        if (after != agreement || (after && after->getStartingSequenceNumber() != windowStart) ||
-            frames->getLength() != outstanding || frameSequenceHandler->isSequenceRunning() || tx->hasTransmission())
+        if (snapshotOriginator() != before || frameSequenceHandler->isSequenceRunning() || tx->hasTransmission())
             throw cRuntimeError("The late Block Ack changed the originator exchange or agreement state");
         emit(registerSignal("ignoredLateBlockAck"), static_cast<long>(treeId));
     }
 
   protected:
+    bool transmitFrame(Packet *packet, simtime_t ifs) override
+    {
+        if (processingLateReply)
+            throw cRuntimeError("Handling the late Block Ack attempted to transmit a frame");
+        return BlockAckLifecycleHcf::transmitFrame(packet, ifs);
+    }
+
     void transmitControlResponseFrame(Packet *response, const Ptr<const Ieee80211MacHeader>& responseHeader,
             Packet *received, const Ptr<const Ieee80211MacHeader>& receivedHeader) override
     {
@@ -58,27 +112,23 @@ Define_ProtocolTest(wifi_late_block_ack)
                      .mutate([](Packet *packet) { packet->setName("late-block-ack-copy"); }))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket(feedback)
                   .capture("blockAckTree", [](const PacketEvent& e) { return cValue(e.treeId); })
-                  .capture("peer", [](const PacketEvent& e) {
-                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211BasicBlockAck>()->getTransmitterAddress().getInt()));
-                  })
                   .describe("the AP sends its first BlockAck to sta1").within(1.2))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
-                  .assertEvent([](const MatchContext& c) { return c.event.treeId == c.get("blockAckTree").intValue(); })
-                  .capture("originalArrival", [](const PacketEvent& e) { return cValue(e.time.dbl()); })
+                  .assertEvent([](const MatchContext& c) {
+                      return !c.event.packet->hasBitError() && c.event.treeId == c.get("blockAckTree").intValue();
+                  })
+                  .capture("originalArrival", [](const PacketEvent& e) { return cValue(e.time.raw()); })
                   .describe("the BlockAck at sta1").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
                   .filterEvent([](const MatchContext& c) { return c.event.packet->isName("late-block-ack-copy"); })
                   .assertEvent([](const MatchContext& c) {
-                      return c.event.treeId == c.get("blockAckTree").intValue() &&
-                          c.event.time == SimTime(c.get("originalArrival").doubleValue()) + SimTime(60, SIMTIME_MS);
+                      return !c.event.packet->hasBitError() && c.event.treeId == c.get("blockAckTree").intValue() &&
+                          c.event.time == SimTime::fromRaw(c.get("originalArrival").intValue()) + SimTime(60, SIMTIME_MS);
                   })
                   .describe("the copy of the BlockAck at sta1, which no exchange of sta1 waits for").within(0.062))
         .once(on("sta1.wlan[0].mac.hcf").signal("ignoredLateBlockAck").assertEvent([](const MatchContext& c) {
             return c.event.value == c.get("blockAckTree").intValue();
-        }).describe("idle HCF handles that copy without changing the exchange or agreement").within(0.001))
-        .never(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                   .filterPacket("ieee80211mac.receiverAddress.getInt() == {peer}")
-                   .describe("a frame to the source of the late Block Ack").within(0.01));
+        }).describe("idle HCF handles that copy without changing the exchange, agreement or frame set").within(0.001));
 }
 } // namespace protocoltest
 } // namespace inet
@@ -95,8 +145,10 @@ module LateBlockAckHcf extends BlockAckLifecycleHcf
 
 %inifile: test.ini
 [General]
+cmdenv-stop-batch-on-error = false
 *.tester.testName = "wifi_late_block_ack"
 *.sta1.wlan[0].mac.hcf.typename = "LateBlockAckHcf"
+*.sta1.wlan[0].mac.hcf.basicBlockAckIdleGrace = ${retainGrace=0ms,80ms}
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 # After a BlockAck of the AP at about 1.006 s, sta1 and sta2 start to send in the same slot.
 *.radioMedium.sameTransmissionStartTimeCheck = "warning"
@@ -107,3 +159,5 @@ include ../../ini/_blockackLifecycle.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_late_block_ack: PASS
+
+%postrun-command: python3 ../../check_run_verdicts.py wifi_late_block_ack wifi_late_block_ack

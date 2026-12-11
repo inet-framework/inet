@@ -88,11 +88,19 @@ Define_ProtocolTest(wifi_block_ack_known_bar)
     return ProtocolTest("wifi_block_ack_known_bar")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) { return std::string(c.event.packet->getName()) == "test-bar"; })
+            .capture("barTree", [](const PacketEvent& e) { return cValue(e.treeId); })
             .describe("control BAR after real ADDBA setup").within(1.2))
         .meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211Delba>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
+                auto delba = dynamicPtrCast<const Ieee80211Delba>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return delba && delba->getReceiverAddress() == MacAddress("02:00:00:00:00:03") &&
+                    delba->getTid() == 6 && !delba->getInitiator();
             }).describe("no DELBA for the established agreement").within(0.02)))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("barTree").intValue() && !c.event.packet->hasBitError();
+            }).describe("the AP receives that control BAR").within(0.02))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 return dynamicPtrCast<const Ieee80211BasicBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;

@@ -10,6 +10,8 @@ The fixture requests reassociation before the old traffic completes.
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/networklayer/common/L3AddressResolver.h"
+#include "inet/networklayer/common/L3AddressTag_m.h"
 #include "inet/transportlayer/common/L4PortTag_m.h"
 
 namespace inet::protocoltest {
@@ -107,9 +109,14 @@ Define_Module(BlockAckReassociationAgent);
 
 Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
 {
-    auto isNewBurst = [](const MatchContext& c) {
-        auto ports = c.event.packet->findTag<L4PortInd>();
-        return ports != nullptr && ports->getDestPort() == 5002;
+    auto isNewBurst = [](const char *sender) {
+        return [sender](const MatchContext& c) {
+            auto ports = c.event.packet->findTag<L4PortInd>();
+            auto addresses = c.event.packet->findTag<L3AddressInd>();
+            auto network = getSimulation()->getSystemModule();
+            return ports && ports->getDestPort() == 5002 && addresses &&
+                addresses->getSrcAddress() == L3AddressResolver().addressOf(network->getSubmodule(sender));
+        };
     };
     return ProtocolTest("wifi_block_ack_same_ap_reassociation")
         .once(on("sta1.wlan[0].agent").signal("rolesBeforeReplacement").assertValue(4)
@@ -126,19 +133,34 @@ Define_ProtocolTest(wifi_block_ack_same_ap_reassociation)
             .describe("peer rates and HT capabilities remain equal").within(0.02))
         .once(on("sta1.wlan[0].agent").signal("rolesAfterReplacement").assertValue(0)
             .describe("both endpoints cleared both old agreement roles").within(0.001))
-        .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper").filterEvent(isNewBurst)
+        .meanwhile(atLeastTimes(1, on("sta1.udp").signal("packetSentToUpper").filterEvent(isNewBurst("sta2"))
             .describe("new downlink DATA reaches UDP").within(0.4)))
-        .meanwhile(atLeastTimes(1, on("wiredSink.udp").signal("packetSentToUpper").filterEvent(isNewBurst)
+        .meanwhile(atLeastTimes(1, on("wiredSink.udp").signal("packetSentToUpper").filterEvent(isNewBurst("sta1"))
             .describe("new uplink DATA reaches UDP").within(0.4)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
-            }).describe("fresh uplink ADDBA setup").within(0.3))
+                auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return request && request->getTid() == 6 &&
+                    request->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+            }).capture("stationDialog", "Ieee80211AddbaRequest.dialogToken").describe("fresh uplink ADDBA setup").within(0.3))
+        .meanwhile(atLeastTimes(1, on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("has(Ieee80211AddbaResponse) && Ieee80211AddbaResponse.tid == 6 && Ieee80211AddbaResponse.statusCode == 0"
+                          " && Ieee80211AddbaResponse.dialogToken == {stationDialog}"
+                          " && ieee80211mac.transmitterAddress.getInt() == 0x020000000001"
+                          " && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
+            .describe("sta1 receives acceptance of the fresh uplink dialog").within(0.12)))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return request && request->getReceiverAddress() == MacAddress("02:00:00:00:00:03");
-            }).describe("fresh downlink ADDBA setup").within(0.1))
+                return request && request->getTid() == 6 &&
+                    request->getReceiverAddress() == MacAddress("02:00:00:00:00:03");
+            }).capture("apDialog", "Ieee80211AddbaRequest.dialogToken").describe("fresh downlink ADDBA setup").within(0.1))
+        .meanwhile(atLeastTimes(1, on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("has(Ieee80211AddbaResponse) && Ieee80211AddbaResponse.tid == 6 && Ieee80211AddbaResponse.statusCode == 0"
+                          " && Ieee80211AddbaResponse.dialogToken == {apDialog}"
+                          " && ieee80211mac.transmitterAddress.getInt() == 0x020000000003"
+                          " && ieee80211mac.receiverAddress.getInt() == 0x020000000001")
+            .describe("AP receives acceptance of the fresh downlink dialog").within(0.08)))
         .once(on("sta1.wlan[0].agent").signal("rolesAfterFreshSetup").assertValue(4)
             .describe("both endpoints accepted both fresh agreement roles").within(0.15));
 }

@@ -43,6 +43,7 @@ static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSe
             .capture("tid", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
             })
+            .capture("firstDataTree", [](const PacketEvent& event) { return cValue(event.treeId); })
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return data->getFragmentNumber() == 0 && !data->getMoreFragments() && !data->getRetry();
@@ -95,8 +96,9 @@ static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSe
             .filterPacket("ieee80211mac.type == 40")
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                    data->getTid() == c.get("tid").intValue() && data->getRetry() &&
+                return c.event.treeId == c.get("firstDataTree").intValue() &&
+                    data->getSequenceNumber().get() == c.get("sequence").intValue() &&
+                    data->getTid() == c.get("tid").intValue() && data->getFragmentNumber() == 0 &&
                     !data->getReceiverAddress().isMulticast();
             })
             .describe("the STA receives that unicast retry").within(0.01))

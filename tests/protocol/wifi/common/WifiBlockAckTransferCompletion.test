@@ -14,10 +14,105 @@ Basic remains an INET compatibility profile.
 %file: BlockAckTransferCompletion.cc
 // Author: Miguel González-López
 #include "BlockAckLifecycleTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
+#include "inet/transportlayer/udp/UdpHeader_m.h"
+
+#include <optional>
 
 namespace inet::protocoltest {
+class TransferCompletionHcf : public BlockAckLifecycleHcf
+{
+    std::map<std::pair<MacAddress, Tid>, simtime_t> completedTransfers;
+
+    static bool isTransferData(const Packet *packet, const MacAddress& peer, Tid tid)
+    {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        return data && data->getType() == ST_DATA_WITH_QOS && data->getReceiverAddress() == peer && data->getTid() == tid;
+    }
+
+  public:
+    int countPendingData(const MacAddress& peer, Tid tid) const
+    {
+        int count = 0;
+        auto queue = edca->getEdcaf(edca->mapTidToAc(tid))->getPendingQueue();
+        for (int i = 0; i < queue->getNumPackets(); i++)
+            if (isTransferData(queue->getPacket(i), peer, tid))
+                count++;
+        return count;
+    }
+
+    int countNumberedData(const MacAddress& peer, Tid tid) const
+    {
+        int count = 0;
+        auto frames = edca->getEdcaf(edca->mapTidToAc(tid))->getInProgressFrames();
+        for (int i = 0; i < frames->getLength(); i++)
+            if (isTransferData(frames->getFrames(i), peer, tid))
+                count++;
+        return count;
+    }
+
+    std::optional<simtime_t> observedCompletion(const MacAddress& peer, Tid tid) const
+    {
+        auto entry = completedTransfers.find({peer, tid});
+        if (entry == completedTransfers.end())
+            return std::nullopt;
+        return entry->second;
+    }
+
+  protected:
+    void originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
+            Packet *sent, const Ptr<const Ieee80211MacHeader>& sentHeader, AccessCategory ac) override
+    {
+        BlockAckLifecycleHcf::originatorProcessReceivedControlFrame(packet, header, sent, sentHeader, ac);
+        auto reply = dynamicPtrCast<const Ieee80211BasicBlockAck>(header);
+        if (!reply || !dynamicPtrCast<const Ieee80211BasicBlockAckReq>(sentHeader))
+            return;
+        auto peer = reply->getTransmitterAddress();
+        auto tid = reply->getTidInfo();
+        // Inspect frame ownership after the feedback has been applied. Do not read the HCF's deadline.
+        if (countPendingData(peer, tid) == 0 && countNumberedData(peer, tid) == 0)
+            completedTransfers[{peer, tid}] = simTime();
+    }
+};
+Define_Module(TransferCompletionHcf);
+
+static TransferCompletionHcf *transferHcf()
+{
+    return check_and_cast<TransferCompletionHcf *>(lifecycleHcf(getSimulation()->getSystemModule(), "sta1"));
+}
+
+static bool usesSmallWindow()
+{
+    std::string scenario = getEnvir()->getConfigEx()->getVariable("scenario");
+    return scenario == "smallWindow" || scenario == "\"smallWindow\"";
+}
+
+static bool isSecondBurstData(const MatchContext& context, AckPolicy policy)
+{
+    auto packet = context.event.packet;
+    auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+    if (!data || data->getAckPolicy() != policy || data->getTid() != context.get("tid").intValue() ||
+        data->getReceiverAddress() != MacAddress("02:00:00:00:00:01"))
+        return false;
+    const auto payloadLength = B(1000);
+    const auto fcsLength = B(4);
+    auto payloadOffset = packet->getDataLength() - fcsLength - payloadLength;
+    return payloadOffset >= data->getChunkLength() &&
+        packet->peekDataAt<ApplicationPacket>(payloadOffset, payloadLength)->getChunkId() == context.get("secondPayload").intValue();
+}
+
 static ProtocolTest checkTransferCompletion(const char *name, bool reuseAgreement, bool expectNormalAck)
 {
+    auto feedbackFor = [](const char *sequence) {
+        return [sequence](const MatchContext& c) {
+            auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+            return !c.event.packet->hasBitError() && ba->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
+                ba->getReceiverAddress() == MacAddress("02:00:00:00:00:03") &&
+                ba->getTidInfo() == c.get("tid").intValue() &&
+                ba->getStartingSequenceNumber().get() == c.get(sequence).intValue() &&
+                !ba->getFragmentNumber() && ba->getBlockAckBitmap(0).getBit(0);
+        };
+    };
     auto test = ProtocolTest(name)
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211AddbaRequest)")
@@ -26,11 +121,17 @@ static ProtocolTest checkTransferCompletion(const char *name, bool reuseAgreemen
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211AddbaResponse)")
             .assertPacket("Ieee80211AddbaResponse.statusCode == 0 && Ieee80211AddbaResponse.tid == {tid}")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.packet->peekAtFront<Ieee80211AddbaResponse>()->getBufferSize() == (usesSmallWindow() ? 1 : 64);
+            })
             .describe("recipient accepts the agreement").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterEvent([](const MatchContext& c) {
-                auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return data && data->getAckPolicy() == BLOCK_ACK;
+            .filterPacket("has(Ieee80211DataHeader)")
+            .assertEvent([](const MatchContext& c) {
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return data->getType() == ST_DATA_WITH_QOS && data->getAckPolicy() == BLOCK_ACK &&
+                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
+                    data->getTid() == c.get("tid").intValue() && data->getFragmentNumber() == 0;
             })
             .capture("firstSequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
@@ -43,16 +144,32 @@ static ProtocolTest checkTransferCompletion(const char *name, bool reuseAgreemen
             })
             .assertEvent([](const MatchContext& c) {
                 auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return bar && bar->getTidInfo() == c.get("tid").intValue() &&
-                    bar->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
-                    bar->getStartingSequenceNumber().get() == c.get("firstSequence").intValue();
+                MacAddress peer("02:00:00:00:00:01");
+                Tid tid = c.get("tid").intValue();
+                if (!bar || bar->getTidInfo() != tid || bar->getReceiverAddress() != peer ||
+                    bar->getStartingSequenceNumber().get() != c.get("firstSequence").intValue())
+                    return false;
+                auto hcf = transferHcf();
+                return hcf->countNumberedData(peer, tid) == 1 &&
+                    (usesSmallWindow() ? hcf->countPendingData(peer, tid) > 0 : hcf->countPendingData(peer, tid) == 0);
             })
-            .describe("BAR proceeds below threshold five").within(0.01))
+            .describe("BAR proceeds below threshold five when the queue is empty or the one-position window is full").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
-            .capture("feedbackTime", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .assertEvent(feedbackFor("firstSequence"))
+            .capture("latestMatchedFeedback", [](const PacketEvent& event) { return cValue(event.time.raw()); })
             .describe("matching Block Ack resolves the group").within(0.01));
+    if (reuseAgreement || expectNormalAck)
+        test.meanwhile(exactlyTimes(1, on("sta1.udp").signal("packetSentToLower")
+            .filterEvent([](const MatchContext& c) {
+                return c.event.packet->peekAtFront<UdpHeader>()->getSourcePort() == 5001;
+            })
+            .capture("secondPayload", [](const PacketEvent& event) {
+                auto offset = event.packet->peekAtFront<UdpHeader>()->getChunkLength();
+                return cValue(event.packet->peekDataAt<ApplicationPacket>(offset)->getChunkId());
+            })
+            .capture("secondAppSend", [](const PacketEvent& event) { return cValue(event.time.raw()); })
+            .describe("the second application sends its one datagram").within(0.01)));
     if (reuseAgreement) {
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& context) {
@@ -62,38 +179,56 @@ static ProtocolTest checkTransferCompletion(const char *name, bool reuseAgreemen
                     header->getType() == ST_DATA_WITH_QOS;
             })
             .assertEvent([](const MatchContext& context) {
-                auto data = dynamicPtrCast<const Ieee80211DataHeader>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return data && data->getAckPolicy() == BLOCK_ACK && data->getTid() == context.get("tid").intValue() &&
-                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+                auto hcf = transferHcf();
+                auto completion = hcf->observedCompletion(MacAddress("02:00:00:00:00:01"), context.get("tid").intValue());
+                if (!completion || !isSecondBurstData(context, BLOCK_ACK))
+                    return false;
+                auto secondSend = SimTime::fromRaw(context.get("secondAppSend").intValue());
+                return secondSend >= *completion && secondSend < *completion + SimTime(hcf->par("basicBlockAckIdleGrace"));
+            }).capture("secondSequence", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             }).describe("the second burst reuses the existing Basic agreement").within(0.01))
             .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                 .filterPacket("has(Ieee80211BasicBlockAck)")
-                .assertPacket("Ieee80211BasicBlockAck.tidInfo == {tid}")
-                .capture("feedbackTime", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                .assertEvent(feedbackFor("secondSequence"))
+                .capture("latestMatchedFeedback", [](const PacketEvent& event) { return cValue(event.time.raw()); })
                 .describe("the second burst receives Basic feedback").within(0.01));
     }
     test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211Delba)")
             .assertPacket("Ieee80211Delba.initiator == true && Ieee80211Delba.tid == {tid}")
             .assertEvent([=](const MatchContext& context) {
-                auto network = cSimulation::getActiveSimulation()->getSystemModule();
-                auto hcf = network->getModuleByPath("sta1.wlan[0].mac.hcf");
+                auto hcf = transferHcf();
+                MacAddress peer("02:00:00:00:00:01");
+                Tid tid = context.get("tid").intValue();
+                auto completion = hcf->observedCompletion(peer, tid);
                 SimTime grace = hcf->par("basicBlockAckIdleGrace");
                 if (expectNormalAck && context.event.time >= SimTime(1003, SIMTIME_MS))
                     return false;
-                return context.event.time >= SimTime(context.get("feedbackTime").doubleValue()) + grace;
+                return completion && *completion >= SimTime::fromRaw(context.get("latestMatchedFeedback").intValue()) &&
+                    hcf->countPendingData(peer, tid) == 0 && hcf->countNumberedData(peer, tid) == 0 &&
+                    context.event.time >= *completion + grace;
             })
+            .capture("delbaTree", [](const PacketEvent& e) { return cValue(e.treeId); })
             .describe("originator ends the completed transfer after its configured grace").within(0.03))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("has(Ieee80211Delba)")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("delbaTree").intValue() && !c.event.packet->hasBitError();
+            }).describe("the AP receives that DELBA").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 29")
+            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
+            .assertEvent([](const MatchContext& c) {
+                auto network = getSimulation()->getSystemModule();
+                return !c.event.packet->hasBitError() &&
+                    !lifecycleHcf(network, "ap")->hasRecipient(MacAddress("02:00:00:00:00:03"), c.get("tid").intValue());
+            })
             .describe("recipient acknowledges completion DELBA").within(0.01));
     if (expectNormalAck) {
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211DataHeader)")
             .assertEvent([](const MatchContext& context) {
-                auto data = context.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return data->getAckPolicy() == NORMAL_ACK && data->getTid() == context.get("tid").intValue() &&
-                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+                return isSecondBurstData(context, NORMAL_ACK);
             }).describe("the second burst sends DATA with Normal Ack after zero-grace teardown").within(0.01))
             .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                 .filterPacket("ieee80211mac.type == 29")
@@ -118,14 +253,25 @@ Define_ProtocolTest(wifi_basic_idle_grace_immediate_teardown)
 }
 }
 
+%file: TransferCompletionHcf.ned
+import inet.protocoltest.wifi.BlockAckLifecycleHcf;
+
+module TransferCompletionHcf extends BlockAckLifecycleHcf
+{
+    parameters:
+        @class(::inet::protocoltest::TransferCompletionHcf);
+}
+
 %inifile: test.ini
 [General]
 cmdenv-stop-batch-on-error = false
+*.sta1.wlan[0].mac.hcf.typename = "TransferCompletionHcf"
 *.tester.testName = ${scenario="ordinary","smallWindow","twoBursts"} == "twoBursts" ? (${idleGrace=0ms,5ms} > 0s ? "wifi_basic_idle_grace_reuse" : "wifi_basic_idle_grace_immediate_teardown") : "wifi_block_ack_transfer_completion"
 *.sta1.numApps = ${scenario} == "twoBursts" ? 2 : 1
 *.sta1.app[0].sendInterval = 0.1ms
 *.sta1.app[0].stopTime = ${scenario} == "smallWindow" ? 1.00035s : 1.00015s
 *.sta1.app[1].typename = "UdpBasicApp"
+*.sta1.app[1].localPort = 5001
 *.sta1.app[1].destAddresses = "sta2"
 *.sta1.app[1].destPort = 5000
 *.sta1.app[1].messageLength = 1000B
@@ -150,3 +296,5 @@ PROTOCOLTEST wifi_basic_idle_grace_immediate_teardown: PASS
 
 %not-contains-regex: stdout
 PROTOCOLTEST .*: FAIL
+
+%postrun-command: python3 ../../check_run_verdicts.py wifi_block_ack_transfer_completion wifi_block_ack_transfer_completion wifi_block_ack_transfer_completion wifi_block_ack_transfer_completion wifi_basic_idle_grace_immediate_teardown wifi_basic_idle_grace_reuse

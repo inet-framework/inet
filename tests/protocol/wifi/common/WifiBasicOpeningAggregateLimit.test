@@ -2,25 +2,34 @@
 Fresh DATA opens a protected Basic TXOP with the largest A-MSDU that fits the Block Ack size limit and the RTS/CTS/DATA airtime.
 When experimental protection follows the threshold, a below-threshold A-MSDU can open directly with Basic Block Ack.
 If the third MSDU triggers RTS/CTS and the protected opening exceeds the TXOP limit, the fitting two-MSDU prefix opens directly.
+These tests exercise INET's selected opening policy under the configured workload.
 
 %extraargs: -r 0..5
 
 %file: BasicOpeningAggregateLimit.cc
 #include "BlockAckLifecycleTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/aggregation/BasicMsduAggregationPolicy.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::protocoltest {
 class LimitedMsduPolicy : public ieee80211::BasicMsduAggregationPolicy
 {
   public:
+    int largestSelected = -1;
+
     std::vector<Packet *> *computeAggregateFrames(queueing::IPacketQueue *queue) override
     {
         int limit = par("selectionLimit");
-        if (limit == 0)
+        if (limit == 0) {
+            if (simTime() >= SimTime(1020, SIMTIME_MS) && queue->getNumPackets() >= 2)
+                largestSelected = 0;
             return nullptr;
+        }
         auto frames = BasicMsduAggregationPolicy::computeAggregateFrames(queue);
         if (frames && frames->size() > static_cast<size_t>(limit))
             frames->resize(limit);
+        if (frames && simTime() >= SimTime(1020, SIMTIME_MS))
+            largestSelected = std::max(largestSelected, static_cast<int>(frames->size()));
         return frames;
     }
 };
@@ -37,7 +46,7 @@ static ProtocolTest openingAggregateLimit(const char *name, bool aggregate = tru
             auto header = context.event.packet->peekAtFront<Ieee80211MacHeader>();
             auto root = cSimulation::getActiveSimulation()->getSystemModule();
             auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
-            return context.event.time == txop->getStart() &&
+            return context.event.time >= SimTime(1020, SIMTIME_MS) && context.event.time == txop->getStart() &&
                 (dynamicPtrCast<const Ieee80211RtsFrame>(header) || dynamicPtrCast<const Ieee80211DataHeader>(header));
         }).assertPacket("has(Ieee80211RtsFrame)").describe("RTS opens the first protected grant after ADDBA").within(0.03))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
@@ -45,6 +54,11 @@ static ProtocolTest openingAggregateLimit(const char *name, bool aggregate = tru
         .once(outbound().filterPacket("has(Ieee80211DataHeader)").assertEvent([aggregate](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
+            auto root = cSimulation::getActiveSimulation()->getSystemModule();
+            auto module = root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorMacDataService.msduAggregationPolicy");
+            auto selected = dynamic_cast<LimitedMsduPolicy *>(module);
+            if (selected && selected->largestSelected != (aggregate ? 2 : 0))
+                return false;
             return header->getAckPolicy() == BLOCK_ACK && header->getAMsduPresent() == aggregate &&
                 packet->getByteLength() == (aggregate ? 2132 : 1066);
         }).describe("the first protected DATA has the size and A-MSDU flag selected by the policy").within(0.001));
@@ -70,18 +84,26 @@ Define_ProtocolTest(wifi_basic_opening_aggregate_selected_pair)
     return openingAggregateLimit("wifi_basic_opening_aggregate_selected_pair");
 }
 
-static ProtocolTest openingAggregateDirect(const char *name)
+static ProtocolTest openingAggregateDirect(const char *name, bool thresholdBoundary)
 {
     return ProtocolTest(name)
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211AddbaResponse)").describe("negotiate Basic Block Ack").within(1.019))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
             auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
-            return type == ST_RTS || type == ST_DATA_WITH_QOS;
-        }).assertEvent([](const MatchContext& c) {
+            return c.event.time >= SimTime(1020, SIMTIME_MS) && (type == ST_RTS || type == ST_DATA_WITH_QOS);
+        }).assertEvent([=](const MatchContext& c) {
             auto root = cSimulation::getActiveSimulation()->getSystemModule();
             auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+            auto selected = check_and_cast<LimitedMsduPolicy *>(root->getModuleByPath(
+                "sta1.wlan[0].mac.hcf.originatorMacDataService.msduAggregationPolicy"));
+            if (selected->largestSelected != (thresholdBoundary ? 3 : 2))
+                return false;
+            auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+            if (thresholdBoundary && mode->getDuration(B(3198)) + mode->getDuration(LENGTH_RTS) +
+                    mode->getDuration(LENGTH_CTS) + 2 * mode->getSifsTime() <= txop->getLimit())
+                return false;
             return c.event.time == txop->getStart() && data && data->getAckPolicy() == BLOCK_ACK &&
                 data->getAMsduPresent() && c.event.packet->getByteLength() == 2132;
         }).describe("open with an owned two-MSDU aggregate using Basic Block Ack").within(0.03));
@@ -89,12 +111,12 @@ static ProtocolTest openingAggregateDirect(const char *name)
 
 Define_ProtocolTest(wifi_basic_opening_aggregate_direct)
 {
-    return openingAggregateDirect("wifi_basic_opening_aggregate_direct");
+    return openingAggregateDirect("wifi_basic_opening_aggregate_direct", false);
 }
 
 Define_ProtocolTest(wifi_basic_opening_aggregate_rts_threshold_boundary)
 {
-    return openingAggregateDirect("wifi_basic_opening_aggregate_rts_threshold_boundary");
+    return openingAggregateDirect("wifi_basic_opening_aggregate_rts_threshold_boundary", true);
 }
 }
 

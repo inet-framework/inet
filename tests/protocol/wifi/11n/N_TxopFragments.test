@@ -1,6 +1,8 @@
 %description:
 IEEE Std 802.11-2024, 10.23.2.9(a)(1): an AC_BE zero-limit TXOP can carry the successive
-fragments of one MSDU. Check SIFS, Duration/ID, and the grant boundary at the next MSDU.
+fragments of one MSDU. Check the configured INET continuation policy in the
+no-loss workload, including SIFS and Duration/ID. A separate bounded-delay
+run exercises the fresh-grant fallback.
 
 %extraargs: -r 0..6
 
@@ -19,6 +21,7 @@ using namespace physicallayer;
 struct FragmentEvidence
 {
     int sequence = -1;
+    MacAddress receiver;
     bool multiple = false;
     simtime_t grant;
     simtime_t ackEnd;
@@ -61,13 +64,18 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
             .assertEvent([evidence](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->sequence = header->getSequenceNumber().get();
+                evidence->receiver = header->getReceiverAddress();
                 auto procedure = txop(c);
                 evidence->grant = procedure->getStart();
                 evidence->multiple = procedure->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION;
                 evidence->reservedUntil = reservationEnd(c, header);
                 return procedure->getLimit() == 0 && header->getFragmentNumber() == 0 && header->getMoreFragments();
+            })
+            .capture("transmitter", [](const PacketEvent& e) {
+                return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
             }).describe("fragment zero opens a grant").within(2))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+            .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
             .assertEvent([evidence](const MatchContext& c) {
                 evidence->ackEnd = c.event.time;
                 return evidence->reservedUntil > c.event.time;
@@ -76,12 +84,13 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
             .assertEvent([evidence, sifs](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->secondReservedUntil = reservationEnd(c, header);
-                return header->getSequenceNumber().get() == evidence->sequence &&
+                return header->getSequenceNumber().get() == evidence->sequence && header->getReceiverAddress() == evidence->receiver &&
                     header->getFragmentNumber() == 1 && header->getMoreFragments() &&
                     txop(c)->getStart() == evidence->grant && c.event.time == evidence->ackEnd + sifs &&
                     (!evidence->multiple || preservesReservation(c, header, evidence->reservedUntil));
             }).describe("fragment one follows the ACK by SIFS in the same grant").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+            .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
             .assertEvent([evidence](const MatchContext& c) {
                 evidence->ackEnd = c.event.time;
                 return evidence->multiple || c.event.time == evidence->reservedUntil;
@@ -90,7 +99,7 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
             .assertEvent([evidence, sifs, fallback](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->finalReservedUntil = reservationEnd(c, header);
-                if (header->getSequenceNumber().get() != evidence->sequence ||
+                if (header->getSequenceNumber().get() != evidence->sequence || header->getReceiverAddress() != evidence->receiver ||
                     header->getFragmentNumber() != 2 || header->getMoreFragments())
                     return false;
                 if (evidence->multiple && !fallback && !preservesReservation(c, header, evidence->secondReservedUntil))
@@ -102,6 +111,7 @@ Define_ProtocolTest(wifi_qos_txop_fragments)
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().dbl());
             }).describe("fragment two uses the expected grant").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+            .assertPacket("ieee80211mac.receiverAddress.getInt() == {transmitter}")
             .assertEvent([evidence, sifs, fallback](const MatchContext& c) {
                 evidence->ackEnd = c.event.time;
                 auto ackMode = c.event.packet->getTag<Ieee80211ModeInd>()->getMode();
