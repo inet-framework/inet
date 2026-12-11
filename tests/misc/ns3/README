@@ -7,10 +7,12 @@ server. They run on the current INET MAC with seed 0. The two
 `.test.failed` files retain historical exclusions.
 
 The checker pairs each radio transmission's start and end records and
-reads the actual IEEE 802.11 and UDP headers. It checks each configured
-client and flow, including the data subtype and TID. In-range cases
+reads the actual IEEE 802.11 and UDP headers. Standalone runs check each
+configured client and flow, including the data subtype and TID. In-range cases
 require decoded data at the server and its ACK to the sender after SIFS.
-The 44 us airtime check applies to those ACK frames at 6 Mbps. For an
+The standalone fixtures check 28 us ACK airtime at the 24 Mb/s OFDM
+response rate selected for 54 Mb/s DATA. The historical DCF reference
+configuration uses a fixed 6 Mb/s ACK and checks 44 us. For an
 out-of-range server, the checker requires a retransmission of the same
 datagram with the same MAC Sequence Control and the Retry bit set, and
 checks the server's traces for absence of successful PHY data reception
@@ -54,7 +56,11 @@ forward the scenario arguments and return the example's exit status.
 
 This selects the original 100 us send interval for all cases and runs
 the patched example with the same duration, topology and application
-parameters. The INET reference configuration matches the peer's
+parameters. This workload checks that every configured client transmits
+and that each client has at least one decoded server reception or retry,
+as appropriate. It does not require each flow to reach the radio under
+the historical offered load. Run the standalone configuration for the
+per-flow regression. The INET reference configuration matches the peer's
 10,000-packet pending queue limit and its 69 us full ACK timeout on
 both the DCF and HCF paths. The comparison uses the original TX fields
 of node, access category, application sequence, start time and airtime
