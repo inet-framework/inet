@@ -21,14 +21,17 @@ The guard runs beside the ordered steps. Without that it could not be written at
 blocking guard would hold the cursor for its whole window, so the acknowledgment that proves
 the exchange completed could not be observed inside it.
 
-**The model conforms.** The run takes exactly one round-trip sample, from the first
-segment; host B delays its acknowledgment, so the sample is about 200 ms. The Nagle
-algorithm holds the second segment until that acknowledgment arrives, and the relay discards
-it. The second segment holds the last 540 bytes and the FIN, because the application closes at
-once. The tail loss probe sends that segment again at t=1, with its data and the FIN (see
-Rfc8985TailLossProbeFinWithData), and the measurement of the second segment ends there:
+**The model conforms.** The relay holds the SYN-ACK for 200 ms, so the connection opens at
+about 0.3 s, and host A writes at 0.4 s. The model takes one round-trip sample before the
+probe, from the first data segment; host B delays its acknowledgment, so the sample is about
+200 ms. The Nagle algorithm holds the second segment until that acknowledgment arrives, and
+the relay discards it. The second segment holds the last 540 bytes and the FIN, because the
+application closes at once. The tail loss probe sends that segment again at t=1.2, with its
+data and the FIN (see Rfc8985TailLossProbeFinWithData), and the measurement of the second
+segment ends there:
 
     Measured RTT=200.25588ms, updated SRTT=200.25588ms, new RTO=1000ms
+    TLP: probe timeout armed for 0.60051176s
     Cancelling RTT measurement on rtseq=26460: a retransmission sends it again
     TLP: probing by retransmitting the last 540 bytes with the FIN
 
@@ -37,8 +40,38 @@ first copy of the segment. No sample of host A follows the acknowledgment of the
 next sample in the log is the one of host B for its FIN. Rfc6298KarnsRule has the retransmission
 by the timer, with the probe off.
 
+**The probe is observed.** The retransmission timer would send the segment again too, 1 s after
+the sample (RFC 6298 rule (2.4) rounds the RTO of 600 ms up to 1 s), and its acknowledgment is
+just as ambiguous, so a sender without the probe would look the same. So a guard forbids a
+retransmission timeout from the sample to the end, and the step of the retransmission requires
+that it leaves no earlier than 2*SRTT after the first send of the segment, the shortest PTO of
+RFC 8985 section 7.2 (the sender MAY add TLP.max_ack_delay for a flight of one segment; Linux and
+the model add 200 ms, so the probe leaves at t=1.2).
+
 The guard was verified to detect a sample: opened before the permitted one instead of after
-it, it fires with "forbidden event occurred at t=0.40025588".
+it, it fires with "forbidden event occurred at t=0.60025588".
+
+**The segments are selected by their sequence numbers.** RFC 6298 takes the first
+measurement from any "segment sent between the sender and receiver" (rfc6298.txt:122-123),
+and Linux also samples the SYN that the SYN-ACK acknowledges (tcp_input.c:3682-3686,
+3713-3714). So the first publication of srtt can be the sample of the SYN, and the test does
+not count segments or samples: it captures the ISN at the SYN, takes the first data segment
+at ISN+1 and the second where the first ends, and takes the permitted sample at the ACK of the
+first data segment, which covers no retransmitted byte. That sample is required: "A TCP
+implementation MUST take at least one RTT measurement per RTT" (rfc6298.txt:198-200), and that
+ACK is the only ACK of new data in its round trip. Its value is the SRTT after it, which
+includes a sample of the SYN where the TCP took one. The first send of the second segment is
+taken whenever it comes, before or at that ACK.
+
+**The SYN-ACK is held, so a sample of the SYN does not move the probe.** Without the hold, a
+sample of the SYN would be about 30 us, and the PTO of the first data segment, 2*SRTT plus at
+most the 200 ms of TLP.max_ack_delay (rfc8985.txt:947-962), would expire before the delayed
+acknowledgment of host B comes, 200 ms after the segment (Tcp.ned:515). The probe would then
+send the second segment as new data (rfc8985.txt:1005-1007), the relay would discard it, and
+only one probe may be in flight (rfc8985.txt:984-993), so the timer would repair it. With the
+SYN-ACK held for 200 ms, the sample of the SYN is about 200 ms, its PTO is at least 400 ms, and
+the acknowledgment of the first data segment comes first, as with a TCP that samples only the
+data.
 
 **Why the check is not vacuous.** A forbidden publication is only meaningful if a permitted
 one is possible in the same window, so the last step observes the acknowledgment of the
@@ -48,11 +81,38 @@ a legitimate sample inside the guard's window and trip it for the wrong reason.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+static cValue eventValue(const PacketEvent& event) { return cValue(event.value); }
+
+// The sequence number after the data of a segment, SEG.SEQ + its data length: where the next
+// segment starts. At the TCP of host A a segment starts with its TCP header.
+static cValue endOfData(const PacketEvent& event)
+{
+    const Packet *packet = event.packet;
+    long length = packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    uint32_t sequenceNumber = (uint32_t)evalPacketField(packet, "tcp.sequenceNo").intValue();
+    return cValue((intval_t)(uint32_t)(sequenceNumber + length));
+}
+
+
+// RFC 8985 section 7.2: "the default PTO interval is 2*SRTT", and a flight of one segment MAY
+// add TLP.max_ack_delay (rfc8985.txt:947-962); the timer starts when new data leaves
+// (rfc8985.txt:934-938). A retransmission earlier than 2*SRTT after the first send is no probe.
+// The SRTT is about 200 ms, from the samples of the SYN and of the first data segment, or from
+// the second one only. A probe at exactly 2*SRTT is allowed, so the check gives 1 us for the
+// rounding of the simulation time.
+static bool notBeforeTheProbeTimeout(const MatchContext& context)
+{
+    double sinceFirstSend = context.event.time.dbl() - context.get("firstSendAt").doubleValue();
+    return sinceFirstSend >= 2 * context.get("srtt").doubleValue() - 1e-6;
+}
 
 // A pure acknowledgment carries the same port and no SYN, so a step that wants a data
 // segment says so.
@@ -61,27 +121,78 @@ static bool dataSegment(const MatchContext& context)
     return context.event.packet != nullptr && context.event.packet->getByteLength() > 100;
 }
 
+// The second send of the second data segment: the guard that counts its sends sees the event
+// before the ordered step.
+static bool secondSendOfTheSecondSegment(const MatchContext& context)
+{
+    return dataSegment(context) && context.get("sendsOfSecond").intValue() == 2;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc6298_karns_rule_tail_loss_probe")
+        // Hold the SYN-ACK of host B for 200 ms, so that a sample of the SYN is about 200 ms too,
+        // as long as the delayed acknowledgment of the first data segment. Then the first PTO,
+        // at least 2*SRTT (rfc8985.txt:947-948), comes after that acknowledgment whichever
+        // segment gave the first sample.
+        .intercept(tap("relay")
+                       .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                       .nth(1)
+                       .delay(0.2).describe("the SYN-ACK of host B, by 200 ms"))
         // Discard the second data segment once. Its retransmission gets through, and the
         // acknowledgment of that retransmission is the ambiguous one Karn's rule is about.
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
-                       .minBytes(100).nth(2)
+                       .filterPacket("tcp.destPort == 1000 && tcp.sequenceNo == {secondSeq} && ipv4.totalLengthField > 100B")
+                       .nth(1)
                        .drop().describe("the second data segment, dropped once"))
-        // The first segment is acknowledged cleanly, so the estimator takes its one
-        // permitted sample here. This proves the signal is alive, so the guard below
-        // forbids something the model really does publish.
-        .once(on("host1.tcp").signal("srtt").first()
-                  .describe("the one permitted round-trip sample, from the first segment")
-                  .within(5.0))
-        // The tail loss probe sends the second segment again.
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
-                  .filterEvent(dataSegment).nth(2)
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        // The first data octet is ISN+1 (rfc9293.txt:331-333); the second segment starts where
+        // the first ends.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.sequenceNo == {isn} + 1")
+                  .filterEvent(dataSegment).first()
+                  .capture("secondSeq", endOfData)
+                  .describe("the first data segment")
+                  .within(1.0))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetSentToLower")
+                                        .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.sequenceNo == {secondSeq}")
+                                        .filterEvent(dataSegment).first()
+                                        .capture("firstSendAt", eventTime)
+                                        .describe("the first send of the second data segment")))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetSentToLower")
+                                        .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.sequenceNo == {secondSeq}")
+                                        .filterEvent(dataSegment)
+                                        .captureCount("sendsOfSecond")
+                                        .describe("each send of the second data segment")))
+        // The first data segment is acknowledged cleanly, and the estimator takes its permitted
+        // sample at this acknowledgment. This proves the signal is alive, so the guard below
+        // forbids something the model really does publish.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackBit == true && tcp.ackNo == {secondSeq}")
+                  .first()
+                  .describe("the acknowledgment of the first data segment")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("srtt").first()
+                  .capture("srtt", eventValue)
+                  .describe("the permitted round-trip sample, from the first data segment, at its acknowledgment")
+                  .within(0.001))
+        // No retransmission timeout from here on: the retransmission below is the probe, not
+        // the timer. The PTO fires no later than the RTO would (rfc8985.txt:963-966, 979-980).
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .describe("a retransmission timeout of host A")
+                             .within(5.0)))
+        // The tail loss probe sends the second segment again: with no unsent data, the probe is
+        // "the highest-sequence segment sent so far" (rfc8985.txt:1011-1013).
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.sequenceNo == {secondSeq}")
+                  .filterEvent(secondSendOfTheSecondSegment).first()
+                  .assertEvent(notBeforeTheProbeTimeout)
                   .capture("retransmittedSeq", "tcp.sequenceNo")
-                  .describe("the retransmission of the second data segment, by the tail loss probe")
+                  .describe("the retransmission of the second data segment, by the tail loss probe, no earlier than 2*SRTT after its first send")
                   .within(20.0))
         // From here on, no sample may be taken. The acknowledgment of the retransmission
         // arrives inside this window, and it must not reach the estimator.
@@ -138,7 +249,8 @@ seed-set = 0
 *.host1.app[0].connectAddress = "host2"
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
-*.host1.app[0].tSend = 0.2s
+# after the held SYN-ACK, at about 0.3 s, so that the data and the CLOSE find the connection open
+*.host1.app[0].tSend = 0.4s
 # Two segments of the default MSS (1460 bytes) and no more, so no later segment can take a
 # permitted sample inside the guard's window.
 *.host1.app[0].sendBytes = 2000B

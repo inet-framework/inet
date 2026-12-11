@@ -11,22 +11,46 @@ all samples of the connection (BD-88 of the defect list), so after the round tri
 reordering window of RACK (a quarter of the minimum RTT) stayed at the size of the old path.
 
 Host A (TcpNewReno with SACK and RACK, the defaults; mss 1000, no timestamps) writes 2000 bytes at
-0.2 s and every 10 s from 10 s to 310 s, and 3000 bytes at 320 s, over a link with a round trip of
-20 ms; host B acknowledges each segment at once. From the write at 10 s the relay holds each frame
-for 90 ms, so the round trip is 200 ms. The relay holds the first segment of the last write for 120
-ms, 30 ms after the two segments behind it. At 320 s the samples of 20 ms are more than 300 s old,
-so the minimum RTT is about 200 ms, and the reordering window is about 50 ms; with the minimum of all
-samples it is 5 ms.
+0.2 s, every 0.4 s from 0.6 s to 9.8 s, and every 10 s from 10 s to 310 s, and 3000 bytes at
+320 s, over a link with a round trip of 20 ms. Both hosts keep the defaults of Tcp, D-SACK
+included. Host B delays its ACKs, and it acknowledges at least each second full-sized segment
+(SHLD-18, SHLD-19, rfc9293.txt:2326-2332), so each write of two segments gets its ACK at the
+second one; it acknowledges an out-of-order segment and a segment that fills a gap at once
+(rfc5681.txt:421-422, 432-433). The initial window of host A is 4 segments of 1000 bytes, the
+upper bound of RFC 5681 (rfc5681.txt:241-249; Tcp.ned:534), and after each pause of 10 s cwnd
+restarts at min(IW, cwnd) (rfc5681.txt:570-575), so the 3 segments of the last write leave at once.
 
-Observation: host A does not send the first segment of the last write again (RACK takes the
-reordering of 30 ms as reordering, not as a loss). The last step requires that all bytes are
-acknowledged.
+The round trip grows from 20 ms to 200 ms in steps, and no step lets a tail loss probe of host A
+come before its ACK. The PTO is at least 2*SRTT (rfc8985.txt:947-948, 970-976; Linux adds 2 ms,
+tcp_output.c:3125-3131), and the SRTT takes 1/8 of each sample (rfc6298.txt:144, 151). Each write
+of the ramp gives one sample, and the relay holds the data of each group of four writes longer:
+16, 28, 44, 65, 93 and 130 ms, round trips of 36, 48, 64, 85, 113 and 150 ms. Each step is at most
+1.81 times the SRTT before it, so the ACK comes at less than 0.91 of the PTO, also in a sender
+that takes a sample of the SYN too, and so is the step to 200 ms at 10 s: from the write at 10 s
+the relay holds each frame for 90 ms in each direction. So no probe and no retransmission is spurious,
+host B sends no D-SACK, and RACK.reo_wnd_mult stays 1 in each sender (RFC 8985 raises it only at a
+D-SACK, rfc8985.txt:803-808). The test observes this: host A gets no ACK with a SACK block before
+the last write. (Before, the round trip jumped from 20 ms to 200 ms at 10 s, and the probes of 10 s
+to 50 s were spurious. With D-SACK, the reordering window of a sender with the minimum of all
+samples would grow with them; without it, their ACKs came after the ACK of all data, so a sender
+of RFC 8985 had to respond to them as to losses, rfc8985.txt:1105-1121.)
+
+The relay holds the first segment of the last write for 120 ms, 30 ms after the two segments
+behind it. At 320 s the samples of the ramp, up to 150 ms, are more than 300 s old, so the minimum
+RTT is about 200 ms, and the reordering window is about 50 ms; with the minimum of all samples it
+is 5 ms. A delayed ACK can only make a sample larger, so it does not lower the minimum.
+
+Observation: first the reordering. Host A gets the ACK of 112000 with a SACK block of the segments
+behind it, and then, 25 ms to 35 ms later, the ACK of all bytes, when the held segment arrives. In
+that time host A does not send the first segment of the last write again (RACK takes the reordering
+of 30 ms as reordering, not as a loss).
 
 Expected result: PASS.
 
 %includes:
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -42,38 +66,89 @@ static bool carriesData(const MatchContext& context)
     return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
 }
 
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// The ACK carries a SACK block (RFC 2018 section 3): data above the cumulative ACK arrived.
+static bool carriesSack(const MatchContext& context)
+{
+    return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) == 1;
+}
+
+// The relay holds the segment at 112000 for 120 ms and the segments behind it for 90 ms, so
+// it arrives 30 ms after them, less their transmission time. A segment is lost by RACK at
+// Segment.xmit_ts + RACK.rtt + RACK.reo_wnd (rfc8985.txt:853-858), so a reordering of 30 ms
+// separates a reordering window of 5 ms (the minimum of all samples) from one of 50 ms.
+static bool about30msAfterTheSack(const MatchContext& context)
+{
+    double t = context.event.time.dbl() - context.get("sackAt").doubleValue();
+    return t >= 0.025 && t <= 0.035;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc8985RackMinRttWindow")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 64000 && ipv4.totalLengthField > 100B").nth(1).delay(0.12)
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 112000 && ipv4.totalLengthField > 100B").nth(1).delay(0.12)
                        .describe("the first segment of the last write, by 120 ms: 30 ms after the segments behind it"))
+        // The ramp: the data of the writes from 0.6 s to 9.8 s, four writes of 2000 bytes for each
+        // step. A step is at most 1.81 times the SRTT before it, so the ACK comes before the PTO of
+        // 2*SRTT (rfc8985.txt:947-948).
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 2000 && tcp.sequenceNo < {isn} + 1 + 10000").delay(0.016)
+                       .describe("the data of the writes from 0.6 s to 1.8 s, by 16 ms: a round trip of 36 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 10000 && tcp.sequenceNo < {isn} + 1 + 18000").delay(0.028)
+                       .describe("the data of the writes from 2.2 s to 3.4 s, by 28 ms: a round trip of 48 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 18000 && tcp.sequenceNo < {isn} + 1 + 26000").delay(0.044)
+                       .describe("the data of the writes from 3.8 s to 5 s, by 44 ms: a round trip of 64 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 26000 && tcp.sequenceNo < {isn} + 1 + 34000").delay(0.065)
+                       .describe("the data of the writes from 5.4 s to 6.6 s, by 65 ms: a round trip of 85 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 34000 && tcp.sequenceNo < {isn} + 1 + 42000").delay(0.093)
+                       .describe("the data of the writes from 7 s to 8.2 s, by 93 ms: a round trip of 113 ms"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 42000 && tcp.sequenceNo < {isn} + 1 + 50000").delay(0.130)
+                       .describe("the data of the writes from 8.6 s to 9.8 s, by 130 ms: a round trip of 150 ms"))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        // The precondition: no D-SACK reaches host A before the last write, so RACK.reo_wnd_mult
+        // stays 1 (rfc8985.txt:803-808). Host B reports a duplicate segment by a D-SACK
+        // (dsackEnabled, Tcp.ned:517; rfc2883.txt:175-180), and no other ACK before the last write has a
+        // SACK block, because no segment is lost or reordered there.
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(carriesSack)
+                             .describe("an ACK with a SACK block before the last write: the D-SACK of a spurious probe or retransmission")
+                             .within(319.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 2000")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 50000")
                   .filterEvent(carriesData)
                   .first()
-                  .describe("the second write, at 10 s: from here the relay holds each frame for 90 ms, and the round trip grows from 20 ms to 200 ms")
+                  .describe("the write at 10 s: from here the relay holds each frame for 90 ms, and the round trip grows from 150 ms to 200 ms")
                   .within(11.0))
         .meanwhile(tap("tap").delay(0.09).describe("each frame, by 90 ms"))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 64000")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 112000")
                   .filterEvent(carriesData)
                   .first()
                   .describe("the first segment of the last write, at 320 s")
                   .within(320.0))
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
-                             .filterPacket("tcp.sequenceNo == {isn} + 1 + 64000")
+                             .filterPacket("tcp.sequenceNo == {isn} + 1 + 112000")
                              .filterEvent(carriesData)
-                             .describe("the segment at 64000 again: a spurious retransmission, as if the reordering of 30 ms were a loss")
+                             .describe("the segment at 112000 again: a spurious retransmission, as if the reordering of 30 ms were a loss")
                              .within(1.0)))
+        // The stimulus: the segments behind the held one arrive first, so host B acknowledges
+        // 112000 with a SACK block of them (rfc2018.txt:233-239).
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 67000")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 112000")
+                  .filterEvent(carriesSack)
                   .first()
-                  .describe("the ACK of the last byte")
+                  .capture("sackAt", eventTime)
+                  .describe("the reordering: the ACK of 112000 with the SACK of the segments behind it")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 115000")
+                  .first()
+                  .assertEvent(about30msAfterTheSack)
+                  .describe("the ACK of the last byte, when the held segment arrives, 25 ms to 35 ms after the first SACK")
                   .within(1.0));
 }
 
@@ -86,11 +161,11 @@ EV << "Rfc8985RackMinRttWindow compiled\n";
 sim-time-limit = 330s
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
-**.tcp.initialWindow = "rfc6928"
 *.linkDelay = 5ms
-**.host2.tcp.delayedAcksEnabled = false
 *.host1.app[0].sendBytes = 0B
-*.host1.app[0].sendScript = "0.2 2000;10 2000;20 2000;30 2000;40 2000;50 2000;60 2000;70 2000;80 2000;90 2000;100 2000;110 2000;120 2000;130 2000;140 2000;150 2000;160 2000;170 2000;180 2000;190 2000;200 2000;210 2000;220 2000;230 2000;240 2000;250 2000;260 2000;270 2000;280 2000;290 2000;300 2000;310 2000;320 3000"
+# 2000 bytes at 0.2 s, the 24 writes of the ramp from 0.6 s to 9.8 s, every 10 s from 10 s to 310 s,
+# and 3000 bytes at 320 s
+*.host1.app[0].sendScript = "0.2 2000;0.6 2000;1 2000;1.4 2000;1.8 2000;2.2 2000;2.6 2000;3 2000;3.4 2000;3.8 2000;4.2 2000;4.6 2000;5 2000;5.4 2000;5.8 2000;6.2 2000;6.6 2000;7 2000;7.4 2000;7.8 2000;8.2 2000;8.6 2000;9 2000;9.4 2000;9.8 2000;10 2000;20 2000;30 2000;40 2000;50 2000;60 2000;70 2000;80 2000;90 2000;100 2000;110 2000;120 2000;130 2000;140 2000;150 2000;160 2000;170 2000;180 2000;190 2000;200 2000;210 2000;220 2000;230 2000;240 2000;250 2000;260 2000;270 2000;280 2000;290 2000;300 2000;310 2000;320 3000"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

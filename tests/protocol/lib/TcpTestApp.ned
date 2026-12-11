@@ -15,7 +15,8 @@ import inet.applications.contract.IApp;
 // indication of its sockets as a signal, so that the steps of the program can observe the
 // application level. The data that it receives and sends go out as packetReceivedFromLower
 // and packetSentToLower, which the tester observes as packets; the other indications carry
-// the id of the socket, and socketFailure the code of the failure.
+// the id of the socket, and socketFailure the code of the failure. socketIcmpError carries the
+// id of the socket to which TCP passed the report of an ICMP or ICMPv6 error.
 //
 simple TcpTestApp like IApp
 {
@@ -29,6 +30,7 @@ simple TcpTestApp like IApp
         @signal[socketClosed](type=long);
         @signal[socketFailure](type=long);
         @signal[socketSendReady](type=long);
+        @signal[socketIcmpError](type=long);
     gates:
         input socketIn @labels(TcpCommand/up);
         output socketOut @labels(TcpCommand/down);

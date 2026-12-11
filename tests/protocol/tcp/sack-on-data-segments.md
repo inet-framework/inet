@@ -38,7 +38,7 @@ The ordered steps: the SYN of host A (captures the sequence number); the first d
 
 Host A sends 30000 bytes at 0.2 s, and host B sends each byte back at once, over the same link with no loss (SACK and timestamps on, the defaults; mss 1000). A data segment of host B also acknowledges data of host A, so host A sends new segments while its queue holds the data that just arrived and that its application did not take yet.
 
-From the SYN-ACK on, no segment of a host can have other options than two NOP options and the timestamp option.
+The SYN of host A and the SYN-ACK of host B must carry SACK-Permitted, so that each host may send SACK options (RFC 2018 sections 2 and 4). From the SYN-ACK on, no segment of a host can have other options than two NOP options and the timestamp option.
 
 - Before the commit: the test passes, because it is a guard of the new question.
 - With `hasSacksToSend()` on any data in the queue (`getQueueLength() > 0`) in place of data behind a hole: the test fails, "forbidden event occurred at t=0.22034112": a data segment of host A has no NOP options and no SACK option.

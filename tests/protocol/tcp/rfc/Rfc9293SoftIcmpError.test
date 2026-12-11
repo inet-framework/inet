@@ -15,19 +15,50 @@ zero and answers host A with an ICMP Time Exceeded that quotes the datagram. RFC
 Time Exceeded code 0 among the soft errors, and the quoted header carries the addresses and
 the ports of the connection unchanged, so host A's TCP can and must direct the report to it.
 
-The data of that segment is lost with it, so host A retransmits after its timeout. The
-connection that finishes afterwards is the proof that the report did not end it.
+Host A runs TcpTestApp: it opens the connection at 0.1 s and writes 5000 octets at 0.2 s.
+The error reaches host A's TCP as an indication, which no signal of the TCP shows. So the
+test observes it twice: at the network layer of host A, which hands it to the TCP, with the
+ports and the sequence number of the first data segment in its quote; and at the application
+of the connection, to which the TCP passes the report. RFC 9293 asks for that report: "There
+MUST be a mechanism for reporting soft TCP error conditions to the application" (MUST-47), and
+a soft error "SHOULD make the information available to the application" (SHLD-25). The
+application gets the report on the socket of the connection, which shows that the TCP
+directed it to that connection (MUST-54).
+
+The data of that segment is lost with it, so host A sends it again later. The connection
+that finishes afterwards, with no reset and no failure at the application, is the proof that
+the report did not end it.
 
 Expected result: PASS.
 
 %includes:
 #include "ProtocolTest.h"
 #include "TcpMutations.h"
+#include "TcpTestApp.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// The Time Exceeded quotes "the internet header plus the first 64 bits of the original
+// datagram's data", which "is used by the host to match the message to the appropriate
+// process" (rfc792.txt:334-340): the ports of the connection and the sequence number of the
+// first data segment, ISS_A + 1.
+static bool quotesTheFirstDataSegment(const MatchContext& context)
+{
+    const auto& quoted = quotedTcpHeaderOf(context.event.packet);
+    return quoted->getSrcPort() == context.get("port").intValue() && quoted->getDestPort() == 1000
+        && quoted->getSequenceNo() == (uint32_t)(context.get("issA").intValue() + 1);
+}
+
+// The report arrives on the socket of the connection.
+static bool onTheSocketOfTheConnection(const MatchContext& context)
+{
+    return context.event.value == context.get("socketA").doubleValue();
+}
+
+static cValue eventValue(const PacketEvent& event) { return cValue(event.value); }
 
 Define_ProtocolTestProgram()
 {
@@ -36,25 +67,52 @@ Define_ProtocolTestProgram()
         .intercept(tap("tap").filterPacket("tcp.destPort == 1000 && ipv4.totalLengthField > 100B").nth(1)
                      .mutate([](Packet *frame) { rewriteIpv4Header(frame, [](Ipv4Header& h) { h.setTimeToLive(1); }); })
                      .describe("the first data segment (set its time to live to 1)"))
-        // Observation 1: host A sends its SYN. Record ISS_A.
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        // Observation 1: host A sends its SYN. Record ISS_A and the port of host A.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("issA", "tcp.sequenceNo")
+                  .capture("port", "tcp.srcPort")
                   .describe("host A's SYN, carrying ISS_A").within(0.5))
+        .once(on("host1.app[0]").signal("socketEstablished")
+                  .capture("socketA", eventValue)
+                  .describe("the connection is established at the application of host A")
+                  .within(0.1))
+        .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 5000);
+        }))
         // Observation 2: the gateway reports the expiry to host A with an ICMP Time Exceeded,
-        // type 11 code 0, which RFC 9293 counts as a soft error.
-        .once(on("host1.eth[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("icmpv4.type == 11")
-                  .describe("the ICMP Time Exceeded from the gateway at host A")
+        // type 11 code 0, "time to live exceeded in transit" (rfc792.txt:319-323), which RFC 9293
+        // counts as a soft error (rfc9293.txt:2844-2846). The step observes it at the network
+        // layer of host A, which hands it to the TCP.
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+                  .filterPacket("icmpv4.type == 11 && icmpv4.code == 0")
+                  .first()
+                  .assertEvent(quotesTheFirstDataSegment)
+                  .describe("the ICMP Time Exceeded from the gateway at host A, which quotes the first data segment")
                   .within(1.0))
-        // Observation 3: host A does not end the connection. No reset leaves it.
-        // The guard runs beside the next step: the modern loss recovery (SACK, RACK) can
-        // complete the stream inside its window, and a blocking step would miss that.
+        // Observation 3: the TCP directs the report to the connection that created the error
+        // (MUST-54, rfc9293.txt:2828-2831) and passes it to the application (MUST-47,
+        // rfc9293.txt:2716-2729; SHLD-25, rfc9293.txt:2852-2854). The RFC gives no time for
+        // the upcall, so the guard accepts the report up to 1 s after the error, beside the
+        // next steps; the model passes it at once.
+        .meanwhile(atLeastTimes(1, on("host1.app[0]").signal("socketIcmpError")
+                                       .assertEvent(onTheSocketOfTheConnection)
+                                       .describe("the report of the error at the application of host A, on the socket of the connection")
+                                       .within(1.0)))
+        // Observation 4: host A does not end the connection (MUST-56, rfc9293.txt:2852-2854).
+        // No reset leaves it, and the application gets no failure. The guards run beside the
+        // next step: the modern loss recovery (SACK, RACK) can complete the stream inside
+        // their window, and a blocking step would miss that.
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                              .filterPacket("tcp.rstBit == true")
                              .describe("a reset from host A")
                              .within(0.5)))
-        // Observation 4: the connection carries on and the whole stream is acknowledged.
+        .meanwhile(never(on("host1.app[0]").signal("socketFailure")
+                             .describe("a failure of the connection at the application of host A")))
+        // Observation 5: the connection carries on and the whole stream is acknowledged.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackBit == true && tcp.ackNo >= {issA} + 5001")
                   .describe("the cumulative acknowledgment of the whole 5000-octet stream")
@@ -104,17 +162,13 @@ seed-set = 0
 # Every node computes real TCP checksums (checks.md's common mockup constant).
 **.checksumMode = "computed"
 
-# The scenario constants of checks.md#common-mockups. Host B only receives: echoFactor = 0
-# keeps the reverse direction free of data, so that the segments from host B are pure
-# acknowledgments and an observation about them cannot be confused with an echo.
+# The scenario constants of checks.md#common-mockups. Host A's application is TcpTestApp, so
+# that a step can see the report of the error that its socket gets; the program opens the
+# connection and writes the data. Host B only receives: echoFactor = 0 keeps the reverse
+# direction free of data, so that the segments from host B are pure acknowledgments and an
+# observation about them cannot be confused with an echo.
 *.host1.numApps = 1
-*.host1.app[0].typename = "TcpSessionApp"
-*.host1.app[0].connectAddress = "host2"
-*.host1.app[0].connectPort = 1000
-*.host1.app[0].tOpen = 0.1s
-*.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 5000B
-*.host1.app[0].tClose = 0.4s
+*.host1.app[0].typename = "TcpTestApp"
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpEchoApp"
 *.host2.app[0].localPort = 1000

@@ -20,6 +20,7 @@ static simsignal_t socketPeerClosedSignal = cComponent::registerSignal("socketPe
 static simsignal_t socketClosedSignal = cComponent::registerSignal("socketClosed");
 static simsignal_t socketFailureSignal = cComponent::registerSignal("socketFailure");
 static simsignal_t socketSendReadySignal = cComponent::registerSignal("socketSendReady");
+static simsignal_t socketIcmpErrorSignal = cComponent::registerSignal("socketIcmpError");
 
 void TcpTestApp::initialize(int stage)
 {
@@ -94,6 +95,18 @@ void TcpTestApp::socketClosed(TcpSocket *socket)
 void TcpTestApp::socketFailure(TcpSocket *socket, int code)
 {
     emit(socketFailureSignal, (intval_t)code);
+}
+
+// The report of an ICMP error that TCP passes to the application of the connection (RFC 9293
+// MUST-47, SHLD-25). The socket deletes the indication.
+void TcpTestApp::socketIcmpv4Error(TcpSocket *socket, Indication *errorInd)
+{
+    emit(socketIcmpErrorSignal, (intval_t)socket->getSocketId());
+}
+
+void TcpTestApp::socketIcmpv6Error(TcpSocket *socket, Indication *errorInd)
+{
+    emit(socketIcmpErrorSignal, (intval_t)socket->getSocketId());
 }
 
 void TcpTestApp::socketSendMsgArrived(TcpSocket *socket, TcpCommand *tcpCommand)

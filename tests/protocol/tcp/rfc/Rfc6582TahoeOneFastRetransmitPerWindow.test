@@ -19,7 +19,9 @@ already has. An observer marks a fast retransmit: a segment that host A sends ag
 holds three duplicates of one acknowledgment. Host A sends nothing else then, because Tahoe
 sends after a duplicate only by limited transmit, which is new data. The guard forbids a second
 fast retransmit while the cumulative acknowledgment does not cover more than the highest octet
-that host A had sent at the first. The run must end with the acknowledgment of all data.
+that host A had sent at the first. A step observes the case of the rule: the third duplicate
+acknowledgment at host A after the first fast retransmit, while the cumulative acknowledgment does
+not cover more than that octet. The run must end with the acknowledgment of all data.
 
 The scenario runs TcpTahoe without SACK.
 
@@ -110,6 +112,15 @@ static bool atLeastOneFastRetransmit(const MatchContext&)
     return fastRetransmits >= 1;
 }
 
+// The stimulus of the rule: the third duplicate of one acknowledgment (rfc5681.txt:178-186) after
+// the first fast retransmit, while the cumulative acknowledgment does not cover more than recover,
+// the highest octet that host A had sent at that fast retransmit (rfc6582.txt:243-250). The
+// observers have already counted this acknowledgment.
+static bool thirdDuplicateBelowRecover(const MatchContext&)
+{
+    return duplicates == 3 && recoverPoint >= 0 && cumulativeAck <= recoverPoint;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc6582_tahoe_one_fast_retransmit_per_window")
@@ -136,6 +147,11 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000")
+                  .filterEvent(thirdDuplicateBelowRecover)
+                  .describe("the third duplicate acknowledgment while the cumulative acknowledgment does not cover more than recover")
+                  .within(20.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 300000")
                   .first()

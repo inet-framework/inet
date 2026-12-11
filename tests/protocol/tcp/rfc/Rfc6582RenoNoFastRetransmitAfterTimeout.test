@@ -16,8 +16,9 @@ acknowledgment for them and its retransmission timer expires. In the go-back, th
 12th data segment of host A, so the later segments of the go-back bring duplicate acknowledgments. An
 observer marks a fast retransmit: a segment that host A sends again while it holds three duplicates of
 one acknowledgment. The guard forbids it while the cumulative acknowledgment does not cover more than
-the highest octet that host A had sent at the timeout. The run must end with the acknowledgment of all
-data.
+the highest octet that host A had sent at the timeout. A step observes the case of the rule: the third
+duplicate acknowledgment at host A while the cumulative acknowledgment does not cover more than that
+octet. The run must end with the acknowledgment of all data.
 
 The scenario runs TcpReno without SACK, as examples/inet/tcpwindowscale does.
 
@@ -111,6 +112,15 @@ static bool atLeastOneTimeout(const MatchContext&)
     return timeouts >= 1;
 }
 
+// The stimulus of the rule: the third duplicate of one acknowledgment (rfc5681.txt:178-186) after
+// a timeout, while the cumulative acknowledgment does not cover more than recover, the highest
+// octet that host A had sent at the timeout (rfc6582.txt:243-250, 307-310). The observers have
+// already counted this acknowledgment.
+static bool thirdDuplicateBelowRecover(const MatchContext&)
+{
+    return duplicates == 3 && recoverPoint >= 0 && cumulativeAck <= recoverPoint;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc6582_reno_no_fast_retransmit_after_timeout")
@@ -146,6 +156,11 @@ Define_ProtocolTestProgram()
         // In the go-back, remove one segment, so that the later ones bring duplicate acknowledgments.
         .meanwhile(tap("relay").from("host1").filterPacket("tcp.destPort == 1000 && ipv4.totalLengthField > 100B")
                        .nth(12).drop().describe("the 12th data segment of host A after the timeout"))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000")
+                  .filterEvent(thirdDuplicateBelowRecover)
+                  .describe("the third duplicate acknowledgment while the cumulative acknowledgment does not cover more than recover")
+                  .within(5.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 1000000")
                   .first()

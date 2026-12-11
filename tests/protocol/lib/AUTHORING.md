@@ -316,8 +316,9 @@ itself. An action calls its sockets with the whole API of `TcpSocket`; `addressO
 The application emits the data that it receives and sends as `packetReceivedFromLower` and
 `packetSentToLower`, so the steps observe them as packets. The other indications are scalar
 signals with the id of the socket: `socketEstablished`, `socketPeerClosed`, `socketClosed`,
-`socketSendReady` (the notification of `TCP_NOTSENT_LOWAT`), and `socketFailure`, which
-carries the code of the failure. Include `TcpTestApp.h` in `%includes`, and do not name a test
+`socketSendReady` (the notification of `TCP_NOTSENT_LOWAT`), `socketIcmpError` (the report
+of an ICMP or ICMPv6 error that TCP passes up), and `socketFailure`, which carries the code of
+the failure. Include `TcpTestApp.h` in `%includes`, and do not name a test
 file `TcpTestApp.test`: opp_test makes a namespace of the file name, which then collides
 with the class.
 

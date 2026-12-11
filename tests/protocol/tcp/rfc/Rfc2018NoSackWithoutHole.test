@@ -17,8 +17,10 @@ Host A sends 30000 bytes at 0.2 s, and host B sends each byte back at once, over
 (SACK and timestamps on, the defaults; mss 1000). Both directions carry data at the same time, so a
 segment of host B brings data and acknowledges data of host A.
 
-Observation: from the connection establishment to the ACK of the last byte of host B, no segment of
-a host has a SACK option, and each has two NOP options and the timestamp option.
+Observation: the SYN of host A and the SYN-ACK of host B each carry SACK-Permitted, so each host may
+send SACK options (RFC 2018 sections 2 and 4); from the connection establishment to the ACK of the
+last byte of host B, no segment of a host has a SACK option, and each has two NOP options and the
+timestamp option.
 
 Expected result: PASS.
 
@@ -41,18 +43,29 @@ static bool hasOtherOptions(const MatchContext& context)
            || tcpOptionCount(packet, inet::tcp::TCPOPTION_TIMESTAMP) != 1;
 }
 
+// The precondition: SACK is in use in both directions. SACK-Permitted "may be sent in a SYN" by a
+// TCP that can receive SACK options (rfc2018.txt:128-130), and a data receiver may send SACK
+// options only if it "has received a SACK-Permitted option on the SYN for this connection"
+// (rfc2018.txt:233-239). Both hosts receive data here, so each SYN must carry it.
+static bool carriesSackPermitted(const MatchContext& context)
+{
+    return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc2018NoSackWithoutHole")
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isnA", "tcp.sequenceNo")
-                  .describe("the SYN of host A")
+                  .assertEvent(carriesSackPermitted)
+                  .describe("the SYN of host A, with SACK-Permitted")
                   .within(0.5))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
                   .capture("isnB", "tcp.sequenceNo")
-                  .describe("the SYN-ACK of host B")
+                  .assertEvent(carriesSackPermitted)
+                  .describe("the SYN-ACK of host B, with SACK-Permitted")
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == false")
