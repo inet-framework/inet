@@ -1,8 +1,8 @@
 %description:
 Check periodic Beacon submission by the AP in this seed-zero infrastructure
 fixture with no application traffic in the observation window. Check the
-Beacon Interval field on the selected frames. The count and observation
-window apply to this fixture.
+100-TU Beacon Interval field and the gaps between consecutive submissions,
+with tolerance for channel access.
 
 %file: WifiBeaconInterval.cc
 
@@ -20,10 +20,17 @@ Define_ProtocolTest(wifi_beacon_interval)
                 return body && body->getBeaconInterval() == SimTime(102400, SIMTIME_US);
             });
     };
+    auto submissionTime = [](const PacketEvent& e) { return cValue(e.time.raw()); };
+    auto nextBeacon = [&] {
+        return beacon().assertEvent([](const MatchContext& c) {
+            auto gap = c.event.time - SimTime::fromRaw(c.get("previousBeacon").intValue());
+            return gap >= SimTime(90, SIMTIME_MS) && gap <= SimTime(115, SIMTIME_MS);
+        });
+    };
     return ProtocolTest("wifi_beacon_interval")
-        .once(beacon().describe("first Beacon with the configured interval").within(0.15))
-        .once(beacon().describe("second Beacon with the configured interval").within(0.15))
-        .once(beacon().describe("third Beacon with the configured interval").within(0.15));
+        .once(beacon().capture("previousBeacon", submissionTime).describe("first Beacon with the configured interval").within(0.15))
+        .once(nextBeacon().capture("previousBeacon", submissionTime).describe("second Beacon at the configured cadence").within(0.15))
+        .once(nextBeacon().describe("third Beacon at the configured cadence").within(0.15));
 }
 
 } // namespace protocoltest
