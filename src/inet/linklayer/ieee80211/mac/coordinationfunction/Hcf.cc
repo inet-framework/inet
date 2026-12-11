@@ -2986,8 +2986,8 @@ void Hcf::commitPostBarData(const FrameSequenceContext *context, const Ptr<const
         qos->ackPolicy->computeAckPolicy(packet, header, agreement) != BLOCK_ACK)
         return;
     auto mode = rateSelection->computeMode(packet, header, qos->txopProcedure);
-    auto airtime = mode->getDuration(packet->getDataLength());
-    if (ifs + airtime > budget || airtime >= rx->getTxnavRemaining())
+    auto exchangeTime = ifs + mode->getDuration(packet->getDataLength());
+    if (exchangeTime > budget || exchangeTime > rx->getTxnavRemaining())
         return;
     if (preview) {
         auto extracted = preparation->commitBasicFrames(*preview);
@@ -3351,16 +3351,22 @@ bool Hcf::transmitFrame(Packet *packet, simtime_t ifs)
             simtime_t duration = SIMTIME_ZERO;
             if (bar) {
                 auto airtime = mode->getDuration(packet->getDataLength());
-                auto reply = encodeDuration(computeBlockAckExchangeDuration(packet, bar, airtime) - airtime, true);
+                auto replyTime = computeBlockAckExchangeDuration(packet, bar, airtime) - airtime;
+                duration = encodeDuration(replyTime, true);
                 // IEEE Std 802.11e-2005, 7.2.1.7: Basic BAR may protect a follow-on exchange in the same TXOP.
                 if (!zeroLimit) {
-                    auto budget = std::min(SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US) - reply,
-                        txop->getRemaining() - ifs - airtime - reply);
+                    simtime_t roundTrip = par("basicPostBarResponseRoundTripTimeBound");
+                    if (roundTrip < SIMTIME_ZERO)
+                        throw cRuntimeError("basicPostBarResponseRoundTripTimeBound must be nonnegative");
+                    auto replyReservation = encodeDuration(replyTime + roundTrip, false);
+                    auto budget = std::min(SimTime(MAX_DURATION_FIELD_MICROSECONDS, SIMTIME_US) - replyReservation,
+                        txop->getRemaining() - ifs - airtime - replyReservation);
                     qos->plannedPostBarDuration = reserveBasicDataContinuation(context,
                         context->getInProgressFrames()->peekFrameToTransmit(), bar->getReceiverAddress(),
-                        bar->getTidInfo(), budget, dataEnd + reply + modeSet->getSifsTime(), nullptr);
+                        bar->getTidInfo(), budget, dataEnd + replyReservation + modeSet->getSifsTime(), nullptr);
+                    if (qos->plannedPostBarDuration > SIMTIME_ZERO)
+                        duration = replyReservation + qos->plannedPostBarDuration;
                 }
-                duration = reply + qos->plannedPostBarDuration;
             }
             else if (tid != -1) {
                 // IEEE Std 802.11-2024, 9.2.5.2(a)(9): protect the following request and its immediate response.

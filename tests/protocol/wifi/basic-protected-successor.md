@@ -6,6 +6,8 @@ IEEE Std 802.11e-2005 §7.2.1.7 permits a Basic BAR to reserve airtime beyond SI
 
 `WifiBasicPostBarContinuation.test` gives the station a 4 ms grant so the first DATA and the BAR fit after RTS/CTS. It observes the BAR at SIFS and checks that the next DATA follows the Block Ack by one SIFS, fits its carried reservation and uses the original grant. On the reply-only implementation, the successor uses a fresh grant instead.
 
+The propagation cases use a 1 µs delay in each direction and check the actual Block Ack arrival time. With `basicPostBarResponseRoundTripTimeBound = 2us`, the sender includes that allowance in the BAR reservation and the next DATA ends by both the sender's BAR endpoint and its TXOP deadline. With the allowance set to zero, the same DATA needs a fresh grant. The previous timing calculation overruns the BAR endpoint in the delayed cases because it omits the round trip in the forecast and the leading SIFS in the live TXNAV check.
+
 `WifiBasicPostBarReservation.test` uses a short grant where the BAR reserves only the reply. Its control requires the next DATA in a later grant. `WifiBasicBarReservation.test` checks that the earlier DATA's Duration/ID covers the feedback exchange.
 
 `WifiBasicPostBarReselection.test` extends the existing bitmap and shortened-reply cases to fragmented traffic. Its tap reports the first fragment missing. When the retry fits, the same sequence and fragment numbers transmit after SIFS in the current grant. When the tap shortens the carried reservation to 20 µs, the retry uses a later grant. Both fragment cases fail on the reply-only implementation at the assertion that the BAR advertises room for a follow-on exchange. The separate queued-source case checks the replacement's identity and sequence number.
