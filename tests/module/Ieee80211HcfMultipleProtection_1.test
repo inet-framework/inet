@@ -37,6 +37,9 @@ struct Transmission {
     simtime_t duration;
     int type;
     bool retry;
+    int sequence;
+    int fragment;
+    bool moreFragments;
 };
 
 class ProtectionMac : public Ieee80211Mac {
@@ -48,8 +51,10 @@ class ProtectionMac : public Ieee80211Mac {
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
         transmissions.push_back({simTime(), mode->getDuration(packet->getDataLength()), header->getDurationField(),
-            header->getType(), header->getRetry()});
+            header->getType(), header->getRetry(), data && data->getSequenceNumber().isSpecified() ? data->getSequenceNumber().get() : -1,
+            data ? data->getFragmentNumber() : -1, data && data->getMoreFragments()});
         Ieee80211Mac::sendDownFrame(packet);
     }
   protected:
@@ -560,6 +565,14 @@ class ProtectionTest : public cSimpleModule {
             ASSERT(receiver->delivered == 2);
             ASSERT(sender->burstData == std::vector<int>({3, 1}));
             ASSERT(senderMac->transmissions.size() == 4);
+            const auto& frames = senderMac->transmissions;
+            ASSERT(frames[0].sequence == frames[1].sequence && frames[2].sequence == frames[3].sequence);
+            ASSERT(frames[0].sequence != frames[2].sequence);
+            for (size_t i = 0; i < frames.size(); i++) {
+                ASSERT(frames[i].type == ST_DATA_WITH_QOS && frames[i].sequence >= 0);
+                ASSERT(frames[i].fragment == int(i % 2));
+                ASSERT(frames[i].moreFragments == (i % 2 == 0));
+            }
             auto first = senderMac->transmissions[0];
             auto third = senderMac->transmissions[2];
             auto secondAck = receiverMac->transmissions[1];

@@ -45,6 +45,10 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
     int finishes = 0;
     int submissions = 0;
     int timers = 0;
+    int transmittedCallbacks = 0;
+    int receivedCallbacks = 0;
+    Packet *submittedData = nullptr;
+    Packet *injectedAck = nullptr;
     FrameSequenceDurationFilter durationFilter;
     FrameSequenceNumPacketsFilter countFilter;
     ObservationValue *durationValue = new ObservationValue();
@@ -56,9 +60,11 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
         ASSERT(starts == finishes);
         starts++;
     }
-    bool transmitFrame(Packet *, simtime_t) override {
+    bool transmitFrame(Packet *packet, simtime_t) override {
         ASSERT(starts == finishes + 1);
         submissions++;
+        if (kind == 2 && submissions == 1)
+            submittedData = packet;
         return kind == 2 && submissions == 1;
     }
     void frameSequenceFinished() override {
@@ -74,20 +80,26 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
         }
         else
             ASSERT(context->getLastStep() == nullptr);
+        ASSERT(durationValue->calls == finishes && countValue->calls == finishes);
         durationFilter.receiveSignal(nullptr, simTime(), const_cast<FrameSequenceContext *>(context), nullptr);
         countFilter.receiveSignal(nullptr, simTime(), const_cast<FrameSequenceContext *>(context), nullptr);
+        ASSERT(durationValue->calls == finishes + 1 && countValue->calls == finishes + 1);
         ASSERT(SimTime(durationValue->value) == expectedDuration);
         ASSERT(countValue->value == (kind == 2 ? 2 : 0));
         finishes++;
     }
     void originatorProcessRtsProtectionFailed(Packet *) override { ASSERT(false); }
     void originatorProcessFailedFrame(Packet *) override { ASSERT(false); }
-    void originatorProcessTransmittedFrame(Packet *) override {
-        ASSERT(kind == 2);
+    void originatorProcessTransmittedFrame(Packet *packet) override {
+        ASSERT(kind == 2 && packet == submittedData && transmittedCallbacks == 0);
+        transmittedCallbacks++;
         auto step = check_and_cast<TransmitStep *>(handler.getContext()->getLastStep());
         ASSERT(step->getPpduEnd() == simTime());
     }
-    void originatorProcessReceivedFrame(Packet *, Packet *) override { ASSERT(kind == 2); }
+    void originatorProcessReceivedFrame(Packet *response, Packet *packet) override {
+        ASSERT(kind == 2 && response == injectedAck && packet == submittedData && receivedCallbacks == 0);
+        receivedCallbacks++;
+    }
     void scheduleStartRxTimer(simtime_t) override { ASSERT(kind == 2); timers++; }
   protected:
     void activity() override {
@@ -105,8 +117,9 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
                 handler.transmissionComplete();
                 ASSERT(timers == 1);
                 wait(SimTime(16, SIMTIME_US));
-                handler.processResponse(new Packet("ACK", makeShared<Ieee80211AckFrame>()));
-                ASSERT(submissions == 2);
+                injectedAck = new Packet("ACK", makeShared<Ieee80211AckFrame>());
+                handler.processResponse(injectedAck);
+                ASSERT(submissions == 2 && transmittedCallbacks == 1 && receivedCallbacks == 1);
             }
             else
                 ASSERT(submissions == kind);

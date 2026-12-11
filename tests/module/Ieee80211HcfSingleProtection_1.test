@@ -1,6 +1,8 @@
 %description:
 Exercise production single-protection HCF admission with deterministic DATA/ACK and RTS/CTS exchanges.
 Check strict TXNAV boundaries, independent TXOP containment, propagation, mode changes, and finite queue progress.
+The above-boundary case is a positive control for INET's selected continuation policy.
+The equality and below-boundary cases test the strict admission guard.
 The zero-limit fragment burst must send all fragments in one grant with a SIFS after each preceding ACK.
 
 %extraargs: -r 0..25
