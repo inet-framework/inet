@@ -328,7 +328,7 @@ The second session (from 2026-12-09) works on another machine, with other places
       quick-ACK mode when the free space is below half of the buffer, tcp_output.c:3348-3349);
       its description is corrected. Five tests fail: F-s3a-1, no change-triggered ACK of AccECN
       (rfc9768.txt:1553-1555; the four AccECN tests, small), and F-s3a-2, no PSH on a record that
-      TCP_CORK held (Tcp.ned:525; `tcp_eor_1`, small).
+      TCP_CORK held (Tcp.ned:529; `tcp_eor_1`, small).
     - C: F-s3c-1, no receiver SWS avoidance in the window paths that count truesize (MUST-39;
       three tests, small); F-s3c-2, `windowShrinkAllowed` shrinks without a window scale (the new
       `tcp_rcvbuf_shrink_4`, small); F-s3c-3, snd_max falls at a zero-window probe
@@ -402,6 +402,56 @@ The second session (from 2026-12-09) works on another machine, with other places
     for each model finding of S9, and land with their repairs.
 - [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
   log line. With the dump values of S1, some lines need no other change.
+  - Started on 2026-12-10. Four clusters: A, the ECN, AccECN and DCTCP results of `other-1` (11
+    tests); B, the other results of `other-1` (14 tests, and the SELF-REPORT point of `tcp_frto_1`,
+    which S2d left for S4); C, `other-2` (13 tests); D, `other-3` (9 tests). The SELF-REPORT point of
+    `tcp_dctcp_recovery_count_1` waits for the repair of item 17 of S9, because its cut depends on
+    the start value of alpha. The pilot is C, with the brief `s4-agent-brief.md` of the evidence
+    folder (the brief of S3, with the ways to observe an effect, the STATUS lines of the test
+    client, and the lessons of S3 on own values and on names of failing tests).
+  - Results (reports `runs/s4-a`, `s4-b`, `s4-c`, `s4-d`, `s4-lib`, `s4-x`, `s4-y`): all 48 tests
+    observe their effect now (a dump line, a later segment or burst, the STATUS reply, an application
+    indication, the ssthresh signal); no log line is pinned any more. 46 pass; `tcp_ecn_reno_1` and
+    `tcp_ecn_newreno_1` fail as F-s4a-1 (item 27). The test library got the data of a forked
+    connection, the AccECN counters and the reordering degree in STATUS, and the EOL bytes in the
+    dump (5 tests re-pinned by the EOL marks only). Own values that broke an RFC rule are gone (the
+    delayed ACK off in 9 tests, a PMTU timeout of 2 s). The new `tcp_options_align_3` (item 26, the
+    user's decision) fails. `tcp_status_2` also pins the reordering degree 3 of a fresh socket (item
+    22). Several scenarios changed, because the old value with the effect equalled the value without
+    it (`tcp_tlp_4`, `tcp_undo_3`, `tcp_frto_4`, the DCTCP tests).
+  - Re-review round 1 (50 tests, about 852 k tokens, `runs/s4-rereview-1.md`): 37 OK; 10 points
+    held and were repaired by two fresh agents (X, Y); two did not hold (a log prefix that this
+    setup does not print). The reason of three kept log lines ("alpha shows nowhere") did not hold:
+    alpha shows in the next cut, so these tests now observe it too.
+  - Re-review round 2 (12 tests, about 321 k tokens): 6 OK; six points held, and a fresh agent (Z,
+    about 286 k tokens) repaired them. The three DCTCP tests accept the two ACKs that a DCTCP
+    receiver MAY send (rfc8257.txt:308-310). `tcp_cubic_ecn_1` accepts a rate reduction of RFC 9937
+    in bytes. `tcp_mtu_probe_2` pins its third probe, which shows search_high minus one. The early
+    probe after a lost probe breaks a MUST NOT of RFC 4821, and mtuProbing is an opt-in, so the
+    overview comment of Tcp.ned now names it (rule D2-A).
+  - Re-review round 3 (6 tests, about 273 k tokens): 2 OK; four points held. `tcp_mtu_probe_2`
+    also accepts new data between the two parts of the first lost probe, as a NewReno recovery
+    sends them (rfc6582.txt:289-290). A fresh agent (W, about 260 k tokens) repaired the three DCTCP
+    tests: the tester deletes one ACK, so that the first ACK with the CE feedback covers unmarked
+    bytes in both ACK forms; `tcp_dctcp_gain_1` uses g = 0.3 after 27 windows without a mark, so the
+    start value of alpha (item 17) does not change the result.
+  - Re-review round 4 (4 tests, about 131 k tokens): 3 OK; one point held. With the start value 0 of
+    the model, a sender that skips the update of alpha in a window without a mark passed
+    `tcp_dctcp_gain_1` (rfc8257.txt:403-414). A fresh agent (V, about 252 k tokens) added two windows
+    without a mark between the marked windows (alpha 0.0806 against 0.102 for the skipped update).
+  - Re-review round 5 (1 test, about 106 k tokens): OK. All 47 tests of S4 have the verdict OK.
+  - Stale line citations (found from a note of round 3): a comment change that adds lines to a file
+    moves the lines that tests cite. The new deviation item moved 73 citations of Tcp.ned, and the
+    S3 commit of `tcp_zerocopy_1` moved 10 of TcpCommand.msg; two tests cited lines 2 too early in
+    every version. Rule: a commit that adds or removes lines of a commented src file moves the
+    citations of the later lines in the same commit. The repair reordered the branch (the passing
+    commits first) and moved the citations in each commit from the change on
+    (`scripts/shift_citations.py` of the evidence folder, as a filter of git filter-branch); a check
+    at each commit compares every citation with the line text of master.
+  - Cost: the repairs about 4.1 M tokens (five cluster and library agents with follow-ups, and X, Y,
+    Z, W and V); the five rounds of the re-review about 1.7 M tokens.
+  - Landing: the passing commits and this record first, then the failing commits, one for each
+    finding of S9; only the passing part is pushed.
 - [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
   parts). Observe the precondition, narrow the bounds, check each named effect.
 - [ ] **S6 CONFLICT.** 90 tests:
@@ -470,12 +520,12 @@ The second session (from 2026-12-09) works on another machine, with other places
     branch, which lands with its repair):
     11. F-s3a-1: no change-triggered ACK of AccECN, CE data after a packet that was not CE
         (rfc9768.txt:1553-1555; `tcp_accecn_1`, `_8`, `tcp_accecn_option_1`, `_2`); small.
-    12. F-s3a-2: no PSH on a record that TCP_CORK held (Tcp.ned:525; Linux tcp.c:750-751;
+    12. F-s3a-2: no PSH on a record that TCP_CORK held (Tcp.ned:529; Linux tcp.c:750-751;
         `tcp_eor_1`); small.
     13. F-s3c-1: no receiver SWS avoidance in the window paths that count truesize (MUST-39,
         rfc9293.txt:2274-2276; Linux tcp_output.c:3394-3395; `tcp_socket_rcvbuf_1`,
         `tcp_rcvbuf_truesize_1`, `tcp_rcvbuf_autotune_2`); small.
-    14. F-s3c-2: `windowShrinkAllowed` shrinks without a window scale (Tcp.ned:499;
+    14. F-s3c-2: `windowShrinkAllowed` shrinks without a window scale (Tcp.ned:503;
         ip-sysctl.rst:1213-1216; new `tcp_rcvbuf_shrink_4`); small.
     15. F-s3c-3: snd_max falls at each zero-window probe (TcpConnectionState.msg:144;
         `tcp_snd_max_2`); large, or a `.msg` comment that defines the fall.
@@ -506,16 +556,33 @@ The second session (from 2026-12-09) works on another machine, with other places
         tcp.c:3833; `tcp_maxseg_1`); small.
     21. F-s3d-2: the sndbuf-limited time starts at the block and misses a transmission after it
         (Linux tcp_output.c:2176-2200; new `tcp_sndbuf_limited_2`, `_3`); small.
-    22. F-s3d-3: STATUS gives backoff and probes 4294967295 on a fresh socket (Linux
-        tcp.c:4225, 4257-4258; `tcp_status_2`); small.
+    22. F-s3d-3: STATUS gives backoff and probes 4294967295 and reordering 0 on a fresh socket,
+        where Linux gives 0, 0 and 3 (tcp.c:462, 4225, 4240, 4257-4258; tcp_ipv4.c:3446;
+        `tcp_status_2`); small.
     23. F-s3d-4: the zerocopy completion comes at the transmission, not at the end of the SEND on
         a copying device (Linux tcp.c:1154-1157, 1418-1420; `tcp_zerocopy_1`); small.
     24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
         tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
     25. Item 2 gets the new test `tcp_tlp_7` (no probe before an RTT sample).
+    26. F-s4c-1 (found in S4, added by the user's decision): with alignOptions on, a SYN-ACK with
+        SACK-Permitted and no timestamp gets no NOPs before SACK-Permitted (Tcp.ned:487; Linux
+        tcp_output.c:663-664, 750-756; new `tcp_options_align_3`, the SYN of the client is right);
+        the alignment tests ts_support of the host, not the timestamp of the segment; small.
+    27. F-s4a-1 (found in S4): cwnd grows on the ECE ACKs after an ECN reduction ("SHOULD NOT
+        increase the congestion window in response to the receipt of an ECN-Echo ACK packet",
+        rfc3168.txt:970-972; Linux tcp_input.c:3868-3874; `tcp_ecn_reno_1`, `tcp_ecn_newreno_1`; also
+        TcpCubic); processEce() returns false for an ECE ACK inside the reaction window, and the
+        growth runs; small.
     - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
       rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
       over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
+      From S4: DCTCP ignores CE feedback on the ACK that ends its observation window (DcTcp.cc:151,
+      73; rfc8257.txt:399-433); the idle restart before the restore of the PMTUD MSS computes the
+      restart window from the old MSS, so the data wait for the persist timer (the time is free by
+      the RFCs); STATUS gives ssthresh 4294967295 for TcpWestwood and TcpVegas
+      (TcpConnectionEventProc.cc:610-613); the undo restores the ssthresh of the reduction, where
+      RFC 4015 and Linux give other values (a decision of the source); the DcTcp ssthresh after a cut
+      is max(3/4 cwnd, 2 SMSS), where Linux sets the new cwnd.
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
