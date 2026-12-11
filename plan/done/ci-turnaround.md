@@ -1133,7 +1133,7 @@ line in `inet.opp`):
 
 Facts (2026-12-04, from the full groups of the day and the group of #1589):
 
-- Steps 2a and 6a of `plan/pending/test-run-outliers.md` shortened the fingerprint and chart jobs of a group
+- Steps 2a and 6a of `plan/done/test-run-outliers.md` shortened the fingerprint and chart jobs of a group
   (#1580 and #1589). In the group of #1589, the longest job of each kind took: protocol 13 min (4 splits, 45
   runner minutes), fingerprint 11 min (10 jobs), module 11 min (2 jobs), chart, statistical and unit 8 min. In the
   8 full groups of the day, the 4 protocol splits took 7 to 13 min, and the longest one about 13 min each time.
@@ -1152,7 +1152,7 @@ Design:
   checks, so the 3 more jobs do not wait for them. The fingerprint jobs (up to 11 min) and the 20 runners then set
   the length of a group, about 10 to 11 min instead of 13.
 - Not in this step: the unit job (8 min), which one test sets (`tests/unit/ConvolutionalCoder_1.test`, step 3 of
-  `plan/pending/test-run-outliers.md`); more splits wait for the runners of fw (step 19).
+  `plan/done/test-run-outliers.md`); more splits wait for the runners of fw (step 19).
 
 ### 3.25 The map runs of a group on the runners of GitHub (step 25)
 
