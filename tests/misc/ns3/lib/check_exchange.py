@@ -16,7 +16,8 @@ from pathlib import Path
 
 TRACE_END = 10**12
 SIFS = 16_000_000
-ACK_AIRTIME = 44_000_000
+ACK_AIRTIME_6_MBPS = 44_000_000
+ACK_AIRTIME_24_MBPS = 28_000_000
 PORTS = (5000, 4000, 80, 21)
 TIDS = (6, 5, 0, 1)
 CATEGORIES = ("AC_VO", "AC_VI", "AC_BE", "AC_BK")
@@ -109,6 +110,7 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
     ports = PORTS[:applications]
     flow_tids = dict(zip(ports, TIDS))
     flow_categories = dict(zip(ports, CATEGORIES))
+    ack_airtime = ACK_AIRTIME_6_MBPS if reference_mode and not qos else ACK_AIRTIME_24_MBPS
     data_seen = set()
     retries = set()
     sent = set()
@@ -144,7 +146,8 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
             sent.add(frame)
         else:
             require(address == server and frame in client_addresses, f"node {node}: ACK in the wrong direction")
-            require(end - start == ACK_AIRTIME, f"ACK for {frame.hex()}: wrong airtime ({end - start} ps)")
+            require(end - start == ack_airtime,
+                    f"ACK for {frame.hex()}: wrong airtime ({end - start} ps, expected {ack_airtime} ps)")
             acks[frame, start] += 1
         trace.append(f"TX: node = {node}, ac = {category}, seq = {datagram}, start = {start}, duration = {end - start}")
     require(all(end >= TRACE_END for entries in ends.values() for end, _ in entries),
@@ -167,7 +170,8 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
             expected_acks[frame.transmitter, end + SIFS] += 1
 
     if expect_ack:
-        require(received_flows, "server did not successfully receive a datagram")
+        require({address for address, _ in received_flows} == client_addresses,
+                "server did not successfully receive a datagram from every configured client")
         if not reference_mode:
             require(received_flows == required_flows, f"missing successful receive flows: {sorted(required_flows - received_flows)}")
         require(acks == expected_acks, f"server ACKs differ from received data plus SIFS: "
@@ -211,7 +215,10 @@ def main():
     executable = os.environ.get("INET_NS3_REFERENCE")
     trace = check_exchange(*scenario, bool(executable))
     Path("inet-tx.out").write_text("".join(line + "\n" for line in trace))
-    print("INET exchange checks passed")
+    if executable:
+        print("INET reference-workload exchange checks passed (per-client coverage)")
+    else:
+        print("INET exchange checks passed (per-flow coverage)")
     if executable:
         compare_reference(trace, executable, *scenario)
     else:
