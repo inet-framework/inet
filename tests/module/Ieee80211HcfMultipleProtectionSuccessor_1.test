@@ -3,13 +3,14 @@ Check positive multiple-protection TXOP reservations for independently timed
 Basic Block Ack replies after an RTS/CTS opening, mixed ACK policies, and queued A-MSDUs.
 Recheck the BAR's encoded endpoint after a Normal ACK.
 Check opening DATA's encoded endpoint and RTS/CTS coverage of a fallback ACK.
+Check the solicited Basic Block Ack bitmap and the MSDU payload identities delivered to each peer.
 
 %extraargs: -r 0..11
 
 %file: MultipleProtectionSuccessor.cc
 #include <algorithm>
 
-#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
@@ -30,6 +31,7 @@ struct SuccessorTransmission {
     int ackPolicy;
     bool aggregate;
     bool retry;
+    Ptr<const Ieee80211DataHeader> dataHeader;
 };
 
 class SuccessorMac : public Ieee80211Mac {
@@ -43,7 +45,7 @@ class SuccessorMac : public Ieee80211Mac {
         auto end = simTime() + mode->getDuration(packet->getDataLength());
         transmissions.push_back({simTime(), end, end + header->getDurationField(), header->getType(),
             mode->getDataMode()->getNetBitrate(), header->getReceiverAddress(), data ? int(data->getAckPolicy()) : -1,
-            bool(data && data->getAMsduPresent()), header->getRetry()});
+            bool(data && data->getAMsduPresent()), header->getRetry(), data});
         Ieee80211Mac::sendDownFrame(packet);
     }
 };
@@ -76,8 +78,8 @@ class SuccessorRecipient : public RecipientBlockAckAgreementHandler {
 
 class SuccessorHcf : public Hcf {
   public:
-    int delivered = 0;
-    int receivedBitmaps = 0;
+    std::vector<uint8_t> delivered;
+    std::vector<std::pair<Ptr<const Ieee80211BasicBlockAckReq>, Ptr<const Ieee80211BasicBlockAck>>> feedback;
     std::vector<simtime_t> barGrantStarts;
 
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
@@ -114,7 +116,7 @@ class SuccessorHcf : public Hcf {
         mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, mib->getHtOperation());
     }
 
-    void enqueueData(const MacAddress& receiver, int payloadBytes) {
+    void enqueueData(const MacAddress& receiver, int payloadBytes, uint8_t payloadId) {
         Enter_Method("enqueueData");
         auto header = makeShared<Ieee80211DataHeader>();
         header->setType(ST_DATA_WITH_QOS);
@@ -124,27 +126,52 @@ class SuccessorHcf : public Hcf {
         header->setTransmitterAddress(mac->getAddress());
         header->setAddress3(mac->getAddress());
         auto packet = new Packet("queued-data", header);
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(payloadBytes)));
+        packet->insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(payloadBytes, payloadId)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         processUpperFrame(packet, header);
     }
 
   protected:
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
-        if (packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_BLOCKACK)
-            receivedBitmaps++;
+        if (auto reply = dynamicPtrCast<const Ieee80211BasicBlockAck>(packet->peekAtFront<Ieee80211MacHeader>()))
+            feedback.emplace_back(request->peekAtFront<Ieee80211BasicBlockAckReq>(), reply);
         Hcf::originatorProcessReceivedFrame(packet, request);
     }
 
     void sendUp(const std::vector<Packet *>& frames) override {
-        delivered += frames.size();
         for (auto frame : frames) {
             take(frame);
+            auto header = frame->peekAtFront<Ieee80211DataHeader>();
+            delivered.push_back(frame->peekDataAt<BytesChunk>(header->getChunkLength(), B(1))->getBytes().front());
             delete frame;
         }
     }
 };
 Define_Module(SuccessorHcf);
+
+static void checkBasicFeedback(const SuccessorHcf *sender, const std::vector<SuccessorTransmission>& sent,
+        const MacAddress& senderAddress, const MacAddress& peer)
+{
+    ASSERT(sender->feedback.size() == 1);
+    const auto& [request, reply] = sender->feedback.front();
+    ASSERT(request->getTransmitterAddress() == senderAddress && request->getReceiverAddress() == peer);
+    ASSERT(reply->getTransmitterAddress() == peer && reply->getReceiverAddress() == senderAddress);
+    ASSERT(reply->getTidInfo() == request->getTidInfo());
+    ASSERT(reply->getStartingSequenceNumber() == request->getStartingSequenceNumber());
+    ASSERT(reply->getFragmentNumber() == request->getFragmentNumber());
+
+    int acknowledged = 0;
+    for (const auto& frame : sent) {
+        const auto& data = frame.dataHeader;
+        if (data && !frame.retry && data->getAckPolicy() == BLOCK_ACK) {
+            ASSERT(data->getReceiverAddress() == peer && data->getTid() == reply->getTidInfo());
+            auto index = data->getSequenceNumber().forwardDistanceFrom(reply->getStartingSequenceNumber());
+            ASSERT(index < 64 && reply->getBlockAckBitmap(index).getBit(data->getFragmentNumber()));
+            acknowledged++;
+        }
+    }
+    ASSERT(acknowledged > 0);
+}
 
 class MultipleProtectionSuccessorTest : public cSimpleModule {
   public:
@@ -172,14 +199,23 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             sender->advertiseHtPeer(secondPeer);
             other->advertiseHtPeer(senderAddress);
         }
-        sender->enqueueData(firstPeer, 66);
-        if (scenario == 2 || (scenario >= 5 && scenario <= 7) || scenario == 11)
-            sender->enqueueData(firstPeer, 200);
+        bool twoAtFirstPeer = scenario == 2 || (scenario >= 5 && scenario <= 7) || scenario == 11;
+        sender->enqueueData(firstPeer, 66, 1);
+        if (twoAtFirstPeer)
+            sender->enqueueData(firstPeer, 200, 2);
         if (aggregationScenario) {
-            sender->enqueueData(secondPeer, 66);
-            sender->enqueueData(secondPeer, 66);
+            sender->enqueueData(secondPeer, 66, 3);
+            sender->enqueueData(secondPeer, 66, 4);
         }
         wait(SimTime(5, SIMTIME_MS));
+        auto firstDelivery = receiver->delivered;
+        auto secondDelivery = other->delivered;
+        std::sort(firstDelivery.begin(), firstDelivery.end());
+        std::sort(secondDelivery.begin(), secondDelivery.end());
+        ASSERT(firstDelivery == (twoAtFirstPeer ? std::vector<uint8_t>{1, 2} : std::vector<uint8_t>{1}));
+        ASSERT(secondDelivery == (aggregationScenario ? std::vector<uint8_t>{3, 4} : std::vector<uint8_t>{}));
+        if (scenario <= 2 || (scenario >= 5 && scenario <= 7) || scenario == 9 || scenario == 11)
+            checkBasicFeedback(sender, sent, senderAddress, firstPeer);
         auto sifs = SimTime(16, SIMTIME_US);
         auto propagation = SimTime(scenario == 6 ? 2000 : scenario >= 5 && scenario != 10 ? 1875 : 0, SIMTIME_NS);
         if (scenario >= 8) {
@@ -202,7 +238,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
                     ASSERT(firstData->ackPolicy == BLOCK_ACK);
                     ASSERT(sent[0].reservationEnd < deadline);
                     ASSERT(firstData->reservationEnd >= sent[0].reservationEnd);
-                    ASSERT(sender->receivedBitmaps == 1);
                 }
                 else {
                     ASSERT(firstData->ackPolicy == NORMAL_ACK && replies.size() >= 2 && replies[1].type == ST_ACK);
@@ -210,7 +245,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
                     ASSERT(sent[0].reservationEnd >= replies[1].end && replies[0].reservationEnd >= replies[1].end);
                 }
             }
-            ASSERT(receiver->delivered == (scenario == 11 ? 2 : 1));
             std::cout << "Multiple protection successor scenario " << scenario << " passed." << std::endl;
             return;
         }
@@ -231,7 +265,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(blockAck.type == ST_BLOCKACK && blockAck.bitrate == bar.bitrate);
             ASSERT(bar.start == openingData.end + sifs && blockAck.start == bar.end + sifs);
             ASSERT(openingData.reservationEnd >= blockAck.end && bar.reservationEnd >= blockAck.end);
-            ASSERT(receiver->delivered == 1);
         }
         else if (scenario == 2) {
             ASSERT(sent.size() >= 4 && replies.size() >= 3);
@@ -243,7 +276,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(normalAckData.start == openingData.end + sifs && ack.type == ST_ACK);
             ASSERT(bar.type == ST_BLOCKACK_REQ && bar.start == ack.end + sifs);
             ASSERT(blockAck.type == ST_BLOCKACK && normalAckData.reservationEnd >= blockAck.end);
-            ASSERT(receiver->delivered == 2);
         }
         else if (aggregationScenario) {
             ASSERT(replies.size() == 1 && replies[0].type == ST_ACK);
@@ -253,7 +285,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(sent[0].reservationEnd >= otherReplies[0].end);
             if (scenario == 4)
                 ASSERT(!sent[2].aggregate && sent[2].start == otherReplies[0].end + sifs);
-            ASSERT(receiver->delivered == 1 && other->delivered == 2);
         }
         else {
             ASSERT(sent.size() >= 4 && replies.size() >= 3 && sender->barGrantStarts.size() == 1);
@@ -275,7 +306,6 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             }
             else
                 ASSERT(barGrantStart >= ack.end + propagation && bar.start == barGrantStart);
-            ASSERT(receiver->delivered == 2 && sender->receivedBitmaps == 1);
         }
         std::cout << "Multiple protection successor scenario " << scenario << " passed." << std::endl;
     }
