@@ -63,8 +63,8 @@ ned-path = .;../../../../src
 %contains: stdout
 sent: 1   received: 1   loss rate (%): 0
 %#--------------------------------------------------------------------------------------------------------------
-%contains: results/General-#0.sca
-scalar Test.radioMedium "transmission count" 4
+%contains-regex: results/General-#0.sca
+^scalar\s+Test\.radioMedium\s+"transmission count"\s+4[ \t]*$
 %#--------------------------------------------------------------------------------------------------------------
 %not-contains: stdout
 undisposed object:

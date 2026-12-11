@@ -1,6 +1,7 @@
 %description:
-Run the two-host LAN 802.11 FTP example twice at seed 0. TCP window scaling
-changes the traffic while both hosts must follow the same mobility trajectory.
+Run the two-host LAN 802.11 FTP example twice at seed 0. Check that the enabled
+run processes a window-scale option and the disabled run does not. Compare
+both hosts' timed mobility waypoints while FTP data is delivered in each run.
 
 %testprog: python3 check-mobility.py
 
@@ -13,11 +14,16 @@ import subprocess
 root = Path.cwd().parents[3]
 example = root / "examples/wireless/lan80211"
 waypoint = re.compile(
-    r"^Lan80211\.host\[([01])\]\.mobility: "
+    r"^([0-9.]+) Lan80211\.host\[([01])\]\.mobility: "
     r"(?:current target position|new target position|reached current target position) = .*",
     re.MULTILINE,
 )
 sink_bytes = re.compile(r'^scalar\s+Lan80211\.host\[0\]\.app\[0\]\s+bytesRcvd\s+(\d+)$', re.MULTILINE)
+window_scale_received = re.compile(
+    r"^([0-9.]+) Lan80211\.host\[([01])\]\.tcp(?:\.[^ :]+)?: "
+    r"Tcp Header Option WS\(=\d+\) received, WS \(ws_enabled\) is set to ([01])$",
+    re.MULTILINE,
+)
 
 
 def run(scaling):
@@ -26,8 +32,9 @@ def run(scaling):
         [
             str(root / "bin/inet"), "-u", "Cmdenv",
             "-f", "omnetpp-ftp.ini", "-c", "TwoHosts", "-r", "0",
-            "--seed-set=0", "--cmdenv-express-mode=false", "--cmdenv-log-prefix=%m: ",
+            "--seed-set=0", "--cmdenv-express-mode=false", "--cmdenv-log-prefix=%t %M: ",
             "--cmdenv-log-level=off", "--**.mobility.cmdenv-log-level=info",
+            "--**.tcp.cmdenv-log-level=info", "--**.tcp.**.cmdenv-log-level=info",
             f"--**.tcp.windowScalingSupport={scaling}",
             f"--output-scalar-file={scalar_file}", "--record-vector-results=false",
         ],
@@ -39,19 +46,22 @@ def run(scaling):
         raise RuntimeError(f"FTP run with window scaling {scaling} exited {result.returncode}. See {log}")
     trajectories = {host: [] for host in ("0", "1")}
     for match in waypoint.finditer(result.stdout):
-        trajectories[match[1]].append(match[0])
+        trajectories[match[2]].append(match[0])
     if any(len(points) < 2 for points in trajectories.values()):
         raise RuntimeError(f"Missing mobility trajectory with window scaling {scaling}. See {log}")
     received = sink_bytes.findall(scalar_file.read_text())
     if len(received) != 1 or int(received[0]) == 0:
         raise RuntimeError(f"Expected one positive FTP sink byte count with window scaling {scaling}, found {received}")
-    return trajectories, int(received[0])
+    negotiations = window_scale_received.findall(result.stdout)
+    if scaling == "true" and not any(outcome == "1" for _, _, outcome in negotiations):
+        raise RuntimeError("The enabled FTP connection did not reach a successful window-scale negotiation")
+    if scaling == "false" and negotiations:
+        raise RuntimeError("The disabled FTP connection processed a window-scale option")
+    return trajectories
 
 
-enabled, enabled_bytes = run("true")
-disabled, disabled_bytes = run("false")
-if enabled_bytes == disabled_bytes:
-    raise RuntimeError("Window scaling must exercise two different FTP traffic outcomes")
+enabled = run("true")
+disabled = run("false")
 for host in enabled:
     for first, second in zip_longest(enabled[host], disabled[host]):
         if first != second:

@@ -32,8 +32,12 @@ using namespace inet::physicallayer;
 
 class CheckedAarfRateControl : public AarfRateControl
 {
+    int observedRateEvents = 0;
+
   public:
     using Snapshot = std::tuple<const IIeee80211Mode *, simtime_t, bool, int, int>;
+
+    int getObservedRateEvents() const { return observedRateEvents; }
 
     std::optional<Snapshot> snapshot(const MacAddress& peer) const
     {
@@ -51,9 +55,19 @@ class CheckedAarfRateControl : public AarfRateControl
     }
 
   protected:
+    void emitDatarateChangedSignal(const MacAddress& receiver, const IIeee80211Mode *mode) override
+    {
+        auto sink = check_and_cast<Ieee80211Mac *>(getSimulation()->getSystemModule()->getModuleByPath("sink.wlan[0].mac"));
+        ASSERT(receiver == sink->getAddress());
+        checkStations();
+        observedRateEvents++;
+        AarfRateControl::emitDatarateChangedSignal(receiver, mode);
+    }
+
     void finish() override
     {
-        ASSERT(!stations.empty());
+        auto sink = check_and_cast<Ieee80211Mac *>(getSimulation()->getSystemModule()->getModuleByPath("sink.wlan[0].mac"));
+        ASSERT(observedRateEvents > 0 && snapshot(sink->getAddress()).has_value());
         checkStations();
     }
 };
@@ -66,7 +80,7 @@ class GroupFrameObserver : public cSimpleModule, public cListener
     CheckedAarfRateControl *rateControl = nullptr;
     Ieee80211Mac *sinkMac = nullptr;
     simsignal_t arpRequestSignal = registerSignal("arpRequestSent");
-    std::map<int64_t, std::optional<CheckedAarfRateControl::Snapshot>> pendingRequests;
+    std::map<int64_t, std::pair<std::optional<CheckedAarfRateControl::Snapshot>, int>> pendingRequests;
     int observedRequests = 0;
     int preservedPeerSnapshots = 0;
 
@@ -82,7 +96,9 @@ class GroupFrameObserver : public cSimpleModule, public cListener
     {
         if (signal == arpRequestSignal) {
             const auto packet = check_and_cast<Packet *>(object);
-            auto inserted = pendingRequests.emplace(packet->getTreeId(), rateControl->snapshot(sinkMac->getAddress()));
+            auto snapshot = rateControl->snapshot(sinkMac->getAddress());
+            auto inserted = pendingRequests.emplace(packet->getTreeId(),
+                std::make_pair(snapshot, rateControl->getObservedRateEvents()));
             ASSERT(inserted.second);
             return;
         }
@@ -98,8 +114,9 @@ class GroupFrameObserver : public cSimpleModule, public cListener
                 ASSERT(arp->getOpcode() == ARP_REQUEST && header->getReceiverAddress().isBroadcast());
                 auto request = pendingRequests.find(packet->getTreeId());
                 ASSERT(request != pendingRequests.end());
-                if (request->second) {
-                    ASSERT(rateControl->snapshot(sinkMac->getAddress()) == request->second);
+                ASSERT(rateControl->getObservedRateEvents() == request->second.second);
+                if (request->second.first) {
+                    ASSERT(rateControl->snapshot(sinkMac->getAddress()) == request->second.first);
                     preservedPeerSnapshots++;
                 }
                 pendingRequests.erase(request);

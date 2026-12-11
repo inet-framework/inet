@@ -41,6 +41,8 @@ class CarrierSenseTestMedium : public RadioMedium
                 ASSERT(analog != nullptr);
                 ASSERT(analog->getPower() < mW(math::dBmW2mW(-60)));
                 ASSERT(analog->getPower() > mW(math::dBmW2mW(-100)));
+                ASSERT(!receiver->getReceiver()->computeIsReceptionPossible(getListening(receiver, transmission),
+                        getReception(receiver, transmission), part));
                 ASSERT(!attempted);
                 host1DataDecisions++;
             }
