@@ -16,7 +16,9 @@ Host under test: host1, a Fast Open client; host2 is a Fast Open server (precond
 opens connection 1 at 0.1 s with Fast Open; the tap drops the SYNs of host1 in the first 2.5 s,
 so the SYN goes at 0.1 s, 1.1 s and the third time at 3.1 s. host1 opens connection 2 at 8.1 s
 and connection 3 at 18.1 s with Fast Open and 500 bytes, 5 s and 15 s after the black hole. A Fast
-Open option is a cookie request or, after a cookie, the cookie. Observation: level 1, the SYN of connection 2 has a Fast Open option, and the SYN of connection 3 has a Fast Open option.
+Open option is a cookie request or, after a cookie, the cookie. Observation: level 1, the first
+SYN of connection 1 is a cookie request, and it goes three times; the SYN of connection 2 has a
+Fast Open option, and the SYN of connection 3 has a Fast Open option.
 
 %# parameter: Tcp.fastopenBlackholeTimeout
 %# class: off
@@ -41,9 +43,18 @@ Define_ProtocolTestProgram()
                      .describe("each SYN of host1 in the first 2.5 s"))
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); })
                  .describe("host1 opens connection 1 with Fast Open"))
+        // The stimulus of the claim is "a SYN with a Fast Open option or data" (Tcp.ned:599).
+        // Connection 1 sends no data, and host1 has no cookie yet, so its first SYN must be a
+        // cookie request: "a SYN packet with a Fast Open option with a Length field of 0"
+        // (rfc7413.txt:592-596). The second and the third SYN show that the first two time out.
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .describe("the first SYN of connection 1")
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 std::string cookie = tcpFastOpenCookieOf(context.event.packet);
+                 return cookie == "";
+             })
+             .describe("the first SYN of connection 1: a cookie request")
              .within(0.5))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")

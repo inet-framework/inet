@@ -11,8 +11,12 @@ Tcp::setFastOpenCookie() removes an arbitrary entry when the cache is full; Tcp:
 checks the value. This test separates "evicts" from "ample".
 
 Host under test: host1, a Fast Open client (precondition), on TapSwitchNetwork with two Fast Open
-servers, peer[0] and peer[1]. host1 gets a cookie of peer[0] at 0.1 s and one of peer[1] at
-0.3 s, and at 0.5 s opens a connection to peer[0] with Fast Open and sends 500 bytes. Observation: level 1, the SYN of connection 3 requests a cookie again and carries no data.
+servers, peer[0] and peer[1]. host1 requests a cookie of peer[0] at 0.1 s and one of peer[1] at
+0.3 s, and each server gives one: a cookie of 8 bytes on the SYN-ACK. With a cache of one entry,
+the cookie of peer[1] replaces that of peer[0]. At 0.5 s host1 opens a connection to peer[0] and
+one to peer[1], each with Fast Open and 500 bytes. Observation: level 1, the SYN of connection 3
+requests a cookie again and carries no data, and the SYN of connection 4 carries the cookie of
+peer[1] and the 500 bytes: the cache holds the newer server.
 
 %# parameter: Tcp.fastopenCookieCacheSize
 %# class: evicts
@@ -30,23 +34,56 @@ servers, peer[0] and peer[1]. host1 gets a cookie of peer[0] at 0.1 s and one of
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The cookie of the Fast Open option of the segment of an event, in hexadecimal.
+static cValue cookieOf(const PacketEvent& event)
+{
+    return cValue(tcpFastOpenCookieOf(event.packet));
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpFastopenCookieCacheSizeEvicts")
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("peer[0]"), 1000, true); })
                  .describe("host1 opens connection 1 with Fast Open"))
+        // Without a cookie, the client "sends a SYN packet with a Fast Open option with a Length
+        // field of 0" (rfc7413.txt:592-596).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .describe("the SYN to peer[0]")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet) == ""; })
+             .capture("port1", "tcp.srcPort")
+             .describe("the SYN to peer[0]: a cookie request")
+             .within(0.5))
+        // The precondition: peer[0] gives a cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:594),
+        // which the client "MUST cache" (rfc7413.txt:491-492).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {port1}")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet).size() == 16; })
+             .describe("the SYN-ACK of peer[0], with a cookie of 8 bytes")
              .within(0.5))
         .act(action().at(0.3).run<TcpTestApp>("host1.app[1]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("peer[1]"), 1000, true); })
                  .describe("host1 opens connection 2 with Fast Open"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .describe("the SYN to peer[1]")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet) == ""; })
+             .capture("port2", "tcp.srcPort")
+             .describe("the SYN to peer[1]: a cookie request")
+             .within(0.5))
+        // The cookie of peer[1], a new server, replaces the only entry of the cache (Tcp.ned:595).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {port2}")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet).size() == 16; })
+             .capture("cookie1", cookieOf)
+             .describe("the SYN-ACK of peer[1], with a cookie of 8 bytes")
              .within(0.5))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[2]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("peer[0]"), 1000, true); app.sendData(app.socket(), 500); })
                  .describe("host1 opens connection 3, to peer[0], with Fast Open, and sends 500 bytes"))
+        // Without the cookie of peer[0], "Any client attempting TFO MUST first request a cookie"
+        // (rfc7413.txt:592-596), and "To open a TFO connection, the client MUST have obtained a
+        // cookie" (rfc7413.txt:643-644): no data on the SYN.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .first()
@@ -55,6 +92,21 @@ Define_ProtocolTestProgram()
                       return cookie == "" && !matchesExpression(context.event.packet, "pk.dataLength > tcp.headerLength");
                   })
                   .describe("the SYN of connection 3: a cookie request, without data")
+                  .within(0.5))
+        // Connection 4 opens at the same time, before the SYN-ACK of connection 3 can bring a
+        // cookie of peer[0] into the cache. The cache holds the cookie of peer[1]: "include the
+        // Fast Open option with the cookie of the server. Include any data up to the cached server
+        // MSS or default 536 bytes" (rfc7413.txt:651-653).
+        .act(action().at(0.5).run<TcpTestApp>("host1.app[3]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("peer[1]"), 1000, true); app.sendData(app.socket(), 500); })
+                 .describe("host1 opens connection 4, to peer[1], with Fast Open, and sends 500 bytes"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      return tcpFastOpenCookieOf(context.event.packet) == context.get("cookie1").stdstringValue()
+                          && matchesExpression(context.event.packet, "pk.dataLength - tcp.headerLength == 500B");
+                  })
+                  .describe("the SYN of connection 4, with the cookie of peer[1] and the 500 bytes")
                   .within(0.5));
 }
 
@@ -73,7 +125,7 @@ network = inet.protocoltest.TapSwitchNetwork
 *.peer[*].app[0].echoFactor = 0
 *.peer[*].tcp.fastopenServerEnabled = true
 *.host1.tcp.fastopenClientEnabled = true
-*.host1.numApps = 3
+*.host1.numApps = 4
 *.host1.app[*].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

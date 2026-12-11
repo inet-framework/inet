@@ -15,7 +15,9 @@ not acknowledged (RFC 7413 section 4.2). This test separates "ample" from the ot
 Host under test: host2, a Fast Open server; host1 is a Fast Open client (preconditions). host1
 gets a cookie at 0.1 s; at 0.5 s it opens connection A with 500 bytes on the SYN, and the tap
 drops each later segment of connection A, so that it stays in SYN_RCVD at host2; at 0.6 s host1
-opens connection B with 500 bytes on the SYN. Observation: level 1, connections A and B both get Fast Open: the SYN-ACKs acknowledge the 500 bytes.
+opens connection B with 500 bytes on the SYN. Observation: level 1, host2 gets no segment of
+connection A after its SYN until the SYN-ACK of B, so A is a pending Fast Open request when B
+arrives; connections A and B both get Fast Open: the SYN-ACKs acknowledge the 500 bytes.
 
 %# parameter: Tcp.fastopenMaxPendingRequests
 %# class: ample
@@ -65,8 +67,16 @@ Define_ProtocolTestProgram()
              .within(0.5))
         .meanwhile(tap("tap").from("host1").filterPacket("tcp.srcPort == {portA} && tcp.synBit == false").drop()
                        .describe("each later segment of connection A: it stays in SYN_RCVD at host2"))
+        // The precondition: A stays a pending Fast Open request at host2. The server increments
+        // PendingFastOpenRequests when it accepts the data of a SYN, and decrements it only "Upon
+        // receiving an ACK acknowledging the SYN sequence" (rfc7413.txt:680-682, 744-746), so no
+        // segment of A after its SYN may reach host2. The run ends at the SYN-ACK of B, so the
+        // guard covers the arrival of B.
+        .meanwhile(never(on("host2.tcp").signal("packetReceivedFromLower")
+                        .filterPacket("tcp.srcPort == {portA} && tcp.synBit == false")
+                        .describe("a segment of connection A after its SYN at host2")))
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portA}")
              .first()
                   .assertPacket("tcp.ackNo == {isnA} + 501")
              .describe("the SYN-ACK of connection A")
@@ -75,11 +85,11 @@ Define_ProtocolTestProgram()
                  .describe("host1 opens connection 3 with Fast Open, and sends 500 bytes"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .capture("isnB", "tcp.sequenceNo")
+             .capture("isnB", "tcp.sequenceNo").capture("portB", "tcp.srcPort")
              .describe("the SYN of connection B")
              .within(0.5))
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portB}")
              .first()
                   .assertPacket("tcp.ackNo == {isnB} + 501")
              .describe("the SYN-ACK of connection B")

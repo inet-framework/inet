@@ -26,6 +26,10 @@
 #include "inet/networklayer/common/IpProtocolId_m.h"
 #include "inet/networklayer/ipv4/IcmpHeader_m.h"
 #include "inet/networklayer/ipv4/Ipv4Header_m.h"
+#ifdef INET_WITH_IPv6
+#include "inet/networklayer/icmpv6/Icmpv6Header_m.h"
+#include "inet/networklayer/ipv6/Ipv6Header.h"
+#endif
 #include "inet/transportlayer/common/TransportPseudoHeader_m.h"
 #include "inet/transportlayer/tcp_common/TcpHeader.h"
 #include "inet/transportlayer/tcp_common/TcpHeader_m.h"
@@ -272,6 +276,22 @@ inline Ptr<const TcpHeader> quotedTcpHeaderOf(const Packet *packet)
     copy->popAtFront<Ipv4Header>();
     return copy->peekAtFront<TcpHeader>(b(-1), Chunk::PF_ALLOW_INCOMPLETE);
 }
+
+#ifdef INET_WITH_IPv6
+// The TCP header that an ICMPv6 error quotes, as the TCP of the host reads it. The error
+// carries "as much of invoking packet as possible without the ICMPv6 packet exceeding the
+// minimum IPv6 MTU" (RFC 4443 section 3), so the quoted header of a SYN is whole. The packet is
+// a frame or a datagram that carries the ICMPv6 error, at the host that gets it.
+inline Ptr<const TcpHeader> quotedTcpHeaderOfIcmpv6(const Packet *packet)
+{
+    std::unique_ptr<Packet> copy(packet->dup());
+    while (dynamicPtrCast<const Icmpv6Header>(copy->peekAtFront<Chunk>()) == nullptr)
+        copy->removeAtFront<Chunk>(copy->peekAtFront<Chunk>()->getChunkLength());
+    copy->popAtFront<Icmpv6Header>();
+    copy->popAtFront<Ipv6Header>();
+    return copy->peekAtFront<TcpHeader>(b(-1), Chunk::PF_ALLOW_INCOMPLETE);
+}
+#endif
 
 // The value of the MSS option of a segment (RFC 9293 section 3.2), or 0 when it has none.
 inline uint32_t tcpMssOptionOf(const Packet *packet)

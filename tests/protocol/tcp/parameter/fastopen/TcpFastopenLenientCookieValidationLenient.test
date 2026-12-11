@@ -14,7 +14,10 @@ for another cookie it gives a new one (RFC 7413 section 4.1.2). This test separa
 Host under test: host2, a Fast Open server; host1 is a Fast Open client (preconditions). host1 opens connection 1 at 0.1 s with Fast Open, which requests a cookie; at 0.5 s it opens
 connection 2 with Fast Open and sends 500 bytes, which go on the SYN when host1 has a cookie
 of host2. The tap
-changes the first byte of the cookie on the SYN of connection 2: a forged cookie. Observation: level 1, host2 accepts the forged cookie: the SYN-ACK acknowledges the 500 bytes.
+changes the first byte of the cookie on the SYN of connection 2: a forged cookie. Observation:
+level 1, host2 gets the SYN of connection 2 with the 500 bytes and a cookie of 8 bytes that is not
+the cookie it gave on connection 1, and accepts the forged cookie: the SYN-ACK acknowledges the 500
+bytes.
 
 %# parameter: Tcp.fastopenLenientCookieValidation
 %# class: lenient
@@ -56,6 +59,7 @@ Define_ProtocolTestProgram()
                       std::string cookie = tcpFastOpenCookieOf(context.event.packet);
                       return cookie.size() == 16;
                   })
+                  .capture("cookie", [](const PacketEvent& event) { return cValue(tcpFastOpenCookieOf(event.packet)); })
                   .describe("the SYN-ACK of connection 1: a cookie of 8 bytes")
                   .within(0.5))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[1]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
@@ -69,6 +73,20 @@ Define_ProtocolTestProgram()
                       return cookie.size() == 16;
                   })
                   .describe("the SYN of connection 2, with 500 bytes and the cookie")
+                  .within(0.5))
+        // The stimulus: the SYN of connection 2 reaches host2 with its data and a forged cookie,
+        // of a valid length but not the cookie that host2 gave the address of host1. A strict
+        // server accepts only the cookie that it gives (Tcp.ned:593; IsCookieValid(),
+        // rfc7413.txt:679-687), so only the lenient one acknowledges the data.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.sequenceNo == {isn2}")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      std::string cookie = tcpFastOpenCookieOf(context.event.packet);
+                      return cookie.size() == 16 && cookie != context.get("cookie").stdstringValue()
+                          && matchesExpression(context.event.packet, "pk.dataLength - tcp.headerLength == 500B");
+                  })
+                  .describe("the SYN of connection 2 at host2, with the 500 bytes and a forged cookie of 8 bytes")
                   .within(0.5))
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == true")

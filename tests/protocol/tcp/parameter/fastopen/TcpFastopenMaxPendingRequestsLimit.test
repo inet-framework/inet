@@ -1,6 +1,6 @@
 %description:
 
-Tcp.fastopenMaxPendingRequests:limit -- connection A gets Fast Open, and connection B, with A pending, does not.
+Tcp.fastopenMaxPendingRequests:limit -- connection A gets Fast Open, connection B, with A pending, does not, and connection C, after the ACK of A and while B is in SYN_RCVD, does.
 
 The claim (Tcp.ned): "TCP Fast Open, server: the largest number of Fast Open connections of a
 listener in SYN_RCVD (PendingFastOpenRequests, RFC 7413 section 4.2 ...); above it, a SYN gets no
@@ -12,10 +12,26 @@ TcpConnection::processSynInListen() gives a SYN no Fast Open when the Fast Open
 connections of the listener in SYN_RCVD reach the value: no cookie, and the data of the SYN is
 not acknowledged (RFC 7413 section 4.2). This test separates "limit" from the other values.
 
-Host under test: host2, a Fast Open server; host1 is a Fast Open client (preconditions). host1
-gets a cookie at 0.1 s; at 0.5 s it opens connection A with 500 bytes on the SYN, and the tap
-drops each later segment of connection A, so that it stays in SYN_RCVD at host2; at 0.6 s host1
-opens connection B with 500 bytes on the SYN. Observation: level 1, connection A gets Fast Open, and connection B, with A pending, does not.
+Host under test: host2, a Fast Open server; host1 and host3 are Fast Open clients
+(preconditions). The network: host1 -- tap -- switch, with host2 and host3 on the switch, so the
+tap sees the frames of host1 only. host1 gets a cookie at 0.1 s and host3 at 0.2 s; at 0.5 s
+host1 opens connection A with 500 bytes on the SYN, and the tap holds each later segment of A for
+0.5 s, so that A stays in SYN_RCVD at host2 until after the SYN-ACK of B; at 0.6 s host1 opens
+connection B with 500 bytes on the SYN, and the tap holds each later segment of B for 1 s, so
+that B, which gets no Fast Open, stays in SYN_RCVD at host2 until after the SYN-ACK of C; at
+1.2 s, after the ACK of A has reached host2, host3 opens connection C with 500 bytes on the SYN.
+C comes from host3, because host1 got a negative response at B, and a client "SHOULD disable
+Fast Open on the specific path" after one (rfc7413.txt:533-546); host3 got none. Observation:
+level 1, connection A gets Fast Open; host2 gets no segment of A after its SYN up to 0.9 s,
+after the SYN-ACK of B, so A is a pending Fast Open request when B arrives; the SYN of B carries
+the 500 bytes and the cookie, and B, with A pending, gets no Fast Open: its SYN-ACK acknowledges
+only the SYN and carries no cookie. Host2 gets no segment of B after its SYN up to 1.5 s, after
+the SYN-ACK of C, so B is in SYN_RCVD when C arrives. Then the ACK of the SYN-ACK of A reaches
+host2, which ends the pending request of A, and C, a SYN with the cookie of host3 and 500
+bytes, gets Fast Open: its SYN-ACK acknowledges the SYN and the 500 bytes. So the count of
+pending requests falls when a request leaves SYN_RCVD, and it counts only the Fast Open
+connections in SYN_RCVD ("the number of TFO connections in SYN-RCVD state",
+rfc7413.txt:580-581), not B.
 
 %# parameter: Tcp.fastopenMaxPendingRequests
 %# class: limit
@@ -56,6 +72,28 @@ Define_ProtocolTestProgram()
                   })
                   .describe("the SYN-ACK of the first connection: a cookie")
                   .within(0.5))
+        // host3 gets a cookie of its own (rfc7413.txt:592-596), on a port of its own, so that no
+        // port of host3 is a port of host1.
+        .act(action().at(0.2).run<TcpTestApp>("host3.app[0]", [](TcpTestApp& app) { app.socket().bind(3000); app.socket().connect(app.addressOf("host2"), 1000, true); })
+                 .describe("host3 opens a connection with Fast Open"))
+        .once(on("host3.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      std::string cookie = tcpFastOpenCookieOf(context.event.packet);
+                      return cookie == "";
+                  })
+                  .describe("the SYN of host3: a cookie request")
+                  .within(0.5))
+        .once(on("host3.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      std::string cookie = tcpFastOpenCookieOf(context.event.packet);
+                      return cookie.size() == 16;
+                  })
+                  .describe("the SYN-ACK of host3: a cookie")
+                  .within(0.5))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[1]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
                  .describe("host1 opens connection 2 with Fast Open, and sends 500 bytes"))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -63,40 +101,142 @@ Define_ProtocolTestProgram()
              .capture("isnA", "tcp.sequenceNo").capture("portA", "tcp.srcPort")
              .describe("the SYN of connection A")
              .within(0.5))
-        .meanwhile(tap("tap").from("host1").filterPacket("tcp.srcPort == {portA} && tcp.synBit == false").drop()
-                       .describe("each later segment of connection A: it stays in SYN_RCVD at host2"))
+        .meanwhile(tap("tap").from("host1").filterPacket("tcp.srcPort == {portA} && tcp.synBit == false").delay(0.5)
+                       .describe("each later segment of connection A, by 0.5 s: it stays in SYN_RCVD at host2 until after the SYN-ACK of B"))
+        // The precondition: A stays a pending Fast Open request at host2. The server increments
+        // PendingFastOpenRequests when it accepts the data of a SYN, and decrements it only "Upon
+        // receiving an ACK acknowledging the SYN sequence" (rfc7413.txt:680-682, 744-746), so no
+        // segment of A after its SYN may reach host2 before the SYN-ACK of B. The guard runs from
+        // the SYN of A at 0.5 s to 0.9 s, and the SYN-ACK of B must leave by 0.8 s, so the guard
+        // covers the arrival of B.
+        .meanwhile(never(on("host2.tcp").signal("packetReceivedFromLower")
+                        .filterPacket("tcp.srcPort == {portA} && tcp.synBit == false")
+                        .describe("a segment of connection A after its SYN at host2, up to 0.9 s")
+                        .within(0.4)))
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portA}")
              .first()
                   .assertPacket("tcp.ackNo == {isnA} + 501")
+             .capture("serverIsnA", "tcp.sequenceNo")
              .describe("the SYN-ACK of connection A")
              .within(0.5))
         .act(action().at(0.6).run<TcpTestApp>("host1.app[2]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
                  .describe("host1 opens connection 3 with Fast Open, and sends 500 bytes"))
+        // The stimulus: B is a Fast Open SYN, with the cached cookie and the data (rfc7413.txt:
+        // 651-653), so that only the limit can deny it Fast Open.
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .capture("isnB", "tcp.sequenceNo")
-             .describe("the SYN of connection B")
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 return tcpFastOpenCookieOf(context.event.packet).size() == 16
+                     && matchesExpression(context.event.packet, "pk.dataLength - tcp.headerLength == 500B");
+             })
+             .capture("isnB", "tcp.sequenceNo").capture("portB", "tcp.srcPort")
+             .describe("the SYN of connection B, with the cookie and the 500 bytes")
              .within(0.5))
+        .meanwhile(tap("tap").from("host1").filterPacket("tcp.srcPort == {portB} && tcp.synBit == false").delay(1.0)
+                       .describe("each later segment of connection B, by 1 s: it stays in SYN_RCVD at host2 until after the SYN-ACK of C"))
+        // The precondition of C: B, a connection without Fast Open, is in SYN_RCVD at host2 when
+        // C arrives. PendingFastOpenRequests "tracks the number of TFO connections in SYN-RCVD
+        // state" (rfc7413.txt:580-581), and Linux counts only the Fast Open children of the
+        // listener (tcp_fastopen.c:341, 61), so B does not count. The guard runs from the SYN of B
+        // at 0.6 s to 1.5 s, and the SYN of C must leave by 1.3 s and its SYN-ACK by 1.4 s, so the
+        // guard covers C; the hold puts the first later segment of B at host2 after 1.6 s.
+        .meanwhile(never(on("host2.tcp").signal("packetReceivedFromLower")
+                        .filterPacket("tcp.srcPort == {portB} && tcp.synBit == false")
+                        .describe("a segment of connection B after its SYN at host2, up to 1.5 s")
+                        .within(0.9)))
+        // "If PendingFastOpenRequests is over the system limit, go to step 5", where the SYN-ACK
+        // "acknowledges only the SYN sequence" (rfc7413.txt:669, 685-687). The SYN-ACK carries no
+        // cookie (Tcp.ned:597), as Linux, which sets foc->len = -1 when the queue check fails
+        // (tcp_fastopen.c:407-415, 452-456).
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portB}")
              .first()
                   .assertPacket("tcp.ackNo == {isnB} + 1")
-             .describe("the SYN-ACK of connection B")
-             .within(0.5));
+                  .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet) == "-"; })
+             .describe("the SYN-ACK of connection B: it acknowledges only the SYN, and it carries no cookie")
+             .within(0.2))
+        // The ACK of the SYN-ACK of A reaches host2 after the hold. "Upon receiving an ACK
+        // acknowledging the SYN sequence, the server decrements PendingFastOpenRequests and
+        // advances to the ESTABLISHED state" (rfc7413.txt:744-746); Linux does it in
+        // tcp_rcv_synrecv_state_fastopen() (tcp_input.c:7221-7227, 7098; tcp_fastopen.c:61).
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == {portA} && tcp.synBit == false")
+             .first()
+                  .assertPacket("tcp.ackBit == true && tcp.ackNo == {serverIsnA} + 1")
+             .describe("the ACK of the SYN-ACK of connection A at host2")
+             .within(0.6))
+        .act(action().at(1.2).run<TcpTestApp>("host3.app[1]", [](TcpTestApp& app) { app.socket().bind(3001); app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
+                 .describe("host3 opens connection C with Fast Open, and sends 500 bytes"))
+        // The stimulus of the fall: C is a Fast Open SYN, with the cached cookie of host3 and the
+        // data (rfc7413.txt:651-653).
+        .once(on("host3.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 return tcpFastOpenCookieOf(context.event.packet).size() == 16
+                     && matchesExpression(context.event.packet, "pk.dataLength - tcp.headerLength == 500B");
+             })
+             .capture("isnC", "tcp.sequenceNo")
+             .describe("the SYN of connection C, with the cookie and the 500 bytes")
+             .within(0.1))
+        // A is no longer pending, and B, in SYN_RCVD, is no Fast Open connection, so
+        // PendingFastOpenRequests is 0, below the limit of 1, and the valid cookie gets Fast Open:
+        // the SYN-ACK "acknowledges the SYN and data sequence" (rfc7413.txt:669, 679-687). A
+        // server whose count does not fall at the ACK of A, or one that counts every connection of
+        // the listener in SYN_RCVD (B too), still counts 1 and acknowledges only the SYN.
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == 3001")
+             .first()
+                  .assertPacket("tcp.ackNo == {isnC} + 501")
+             .describe("the SYN-ACK of connection C: it acknowledges the SYN and the 500 bytes")
+             .within(0.1));
 }
 
 %activity:
 EV << "TcpFastopenMaxPendingRequestsLimit compiled\n";
 
+%file: test.ned
+
+import inet.networks.base.WiredNetworkBase;
+import inet.node.ethernet.EthernetLink;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.inet.StandardHost;
+import inet.protocoltest.PacketTap;
+
+// host1 -- tap -- switch, with host2 and host3 on the switch, as TapSwitchNetwork: the tap sees
+// the frames of host1 only.
+network FastopenTwoClientNetwork extends WiredNetworkBase
+{
+    parameters:
+        visualizer.typename = default("");
+        macForwardingTableConfigurator.typename = default("");
+    submodules:
+        host1: StandardHost;
+        tap: PacketTap;
+        switch: EthernetSwitch;
+        host2: StandardHost;
+        host3: StandardHost;
+    connections:
+        host1.ethg++ <--> EthernetLink { datarate = 100Mbps; } <--> tap.a;
+        tap.b <--> EthernetLink { datarate = 100Mbps; } <--> switch.ethg++;
+        host2.ethg++ <--> EthernetLink { datarate = 100Mbps; } <--> switch.ethg++;
+        host3.ethg++ <--> EthernetLink { datarate = 100Mbps; } <--> switch.ethg++;
+}
+
 %inifile: omnetpp.ini
 
 [General]
 *.host2.tcp.fastopenMaxPendingRequests = 1    # the parameter under test
+network = FastopenTwoClientNetwork
 *.host2.tcp.fastopenServerEnabled = true
 *.host1.tcp.fastopenClientEnabled = true
+*.host3.tcp.fastopenClientEnabled = true
 *.host1.numApps = 3
 *.host1.app[*].typename = "TcpTestApp"
+*.host3.numApps = 2
+*.host3.app[*].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

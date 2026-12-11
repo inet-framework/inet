@@ -21,8 +21,9 @@ Host under test: host1; host1 has no application. host2 sends a ping to host1 ev
 ping n leaves at 0.525 s + n * 50 ms. The tester stops host1 at 1.0 s with the lifecycle
 operation of INET (stopNode). The stages of the stop go from the applications down: the
 network layer of host1 goes down, and stops to answer pings, when the stage of TCP ends. In addition, host2 opens a TCP connection to host1 at 1.5 s.
-Observation: level 1, the SYN of host2 leaves at 1.5 s, the last reply that host2 gets is the
-reply to the ping 29 (1.975 s), and the run goes on to its end.
+Observation: level 1, the SYN of host2 leaves at 1.5 s and reaches the TCP of host1, which drops
+it; the TCP of host1 sends no segment after the stop; the last reply that host2 gets is the reply
+to the ping 29 (1.975 s), and the run goes on to its end.
 
 %# parameter: Tcp.stopOperationExtraTime
 %# class: other-segment
@@ -46,10 +47,21 @@ Define_ProtocolTestProgram()
                   .describe("the reply to the first ping")
                   .within(0.6))
         .act(action().at(1.0).stopNode("host1").describe("stop host1"))
+        // "TCP is down already" (Tcp.ned:481): from the stop on, the TCP of host1 takes no part,
+        // so it answers no segment, neither with a SYN-ACK nor with a reset. The guard covers the
+        // rest of the run.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                        .describe("a segment of the TCP of host1 after the stop")))
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.destPort == 1000")
              .describe("the SYN of host2, in the extra time of host1")
              .within(0.6))
+        // The stimulus: "the layers below TCP stay up" (Tcp.ned:481), so the network layer of
+        // host1 gives the SYN to its TCP, which drops it.
+        .once(on("host1.tcp").signal("packetDropped")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.destPort == 1000")
+             .describe("the SYN of host2 at the TCP of host1, which drops it")
+             .within(0.01))
         .once(on("host2.app[0]").signal("pingRxSeq")
                   .filterValue(29)
                   .describe("the reply to the ping 29, sent at 1.975 s")
