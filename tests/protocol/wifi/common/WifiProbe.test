@@ -1,9 +1,11 @@
 %description:
-STA sends ProbeReq (type 4) during active scanning, then receives ProbeResp (type 5). [Required]
+Observe active scanning by sta1 and its addressed Probe Response in this
+infrastructure fixture. The time windows bound the fixture's observations.
 
 %file: WifiProbe.cc
 
 #include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 
 namespace inet {
 namespace protocoltest {
@@ -13,9 +15,11 @@ Define_ProtocolTest(wifi_probe)
     return ProtocolTest("wifi_probe")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 4")
+                  .capture("station", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
                   .describe("a ProbeReq from STA").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 5")
+                  .filterPacket("ieee80211mac.type == 5 && ieee80211mac.receiverAddress.getInt() == {station}")
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
                   .describe("a ProbeResp to STA").within(0.5));
 }
 

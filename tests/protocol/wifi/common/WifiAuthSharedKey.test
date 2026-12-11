@@ -1,7 +1,7 @@
 %description:
 The modeled four-message authentication exchange: STA sends transactions 1 and 3,
-AP sends transactions 2 and 4 with successful status. This observes the dummy
-management exchange supported by numAuthSteps=4; it does not validate WEP cryptography.
+AP replies to that STA with transactions 2 and 4 and successful status.
+This tests the model's numAuthSteps=4 management exchange.
 
 %file: WifiAuthSharedKey.cc
 // Contributor: Miguel González-López (four-message shared-key authentication assertions)
@@ -20,9 +20,11 @@ Define_ProtocolTest(wifi_auth_sharedkey)
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return body != nullptr && body->getSequenceNumber() == 1;
                   })
+                  .capture("station", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
+                  .capture("ap", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
                   .describe("authentication transaction 1 from sta1").within(2.5))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 11")
+                  .filterPacket("ieee80211mac.type == 11 && ieee80211mac.transmitterAddress.getInt() == {ap} && ieee80211mac.receiverAddress.getInt() == {station}")
                   .assertEvent([](const MatchContext& c) {
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return body != nullptr && body->getSequenceNumber() == 2 &&
@@ -30,7 +32,7 @@ Define_ProtocolTest(wifi_auth_sharedkey)
                   })
                   .describe("authentication transaction 2 from ap").within(0.5))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 11")
+                  .filterPacket("ieee80211mac.type == 11 && ieee80211mac.transmitterAddress.getInt() == {station} && ieee80211mac.receiverAddress.getInt() == {ap}")
                   .assertEvent([](const MatchContext& c) {
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return body != nullptr && body->getSequenceNumber() == 3 &&
@@ -38,7 +40,7 @@ Define_ProtocolTest(wifi_auth_sharedkey)
                   })
                   .describe("authentication transaction 3 from sta1").within(0.5))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 11")
+                  .filterPacket("ieee80211mac.type == 11 && ieee80211mac.transmitterAddress.getInt() == {ap} && ieee80211mac.receiverAddress.getInt() == {station}")
                   .assertEvent([](const MatchContext& c) {
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return body != nullptr && body->getSequenceNumber() == 4 &&

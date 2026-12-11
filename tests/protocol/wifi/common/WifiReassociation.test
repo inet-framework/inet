@@ -21,6 +21,7 @@ class WifiReassociationAgent : public Ieee80211AgentSta
     {
         Ieee80211AgentSta::processAssociateConfirm(response);
         if (response->getResultCode() == PRC_SUCCESS && !triggered) {
+            ASSERT(response->getAddress() == MacAddress("02:00:00:00:00:01"));
             triggered = true;
             sendAuthenticateRequest(MacAddress("02:00:00:00:00:02"));
         }
