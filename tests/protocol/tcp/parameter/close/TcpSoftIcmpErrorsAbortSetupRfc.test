@@ -12,7 +12,9 @@ error; with true, also at a soft error: a Destination Unreachable with the codes
 a Time Exceeded and a Parameter Problem. This test separates "rfc" from "linux".
 
 Host under test: host1, behind a router; the tap sets the TTL of the first SYN of host1 to 1,
-so the router answers with an ICMP Time Exceeded, a soft error. Observation: level 1, host1 sends the SYN again after the timer of the SYN.
+so the router answers with an ICMP Time Exceeded, a soft error. Observation: level 1, the Time
+Exceeded reaches host1 and quotes the ports and the sequence number of the SYN; the connection of
+host1 stays in SYN_SENT, and host1 sends the SYN again after the timer of the SYN.
 
 %# parameter: Tcp.softIcmpErrorsAbortSetup
 %# class: rfc
@@ -22,11 +24,22 @@ so the router answers with an ICMP Time Exceeded, a soft error. Observation: lev
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// The Time Exceeded quotes "the internet header plus the first 64 bits of the original
+// datagram's data", and the host matches it to its connection by the ports (rfc792.txt:334-340).
+// The quoted sequence number is the ISN of the SYN.
+static bool quotesTheSyn(const MatchContext& context)
+{
+    const auto& quoted = quotedTcpHeaderOf(context.event.packet);
+    return quoted->getSrcPort() == context.get("port").intValue() && quoted->getDestPort() == 1000
+        && quoted->getSequenceNo() == (uint32_t)context.get("isn").intValue();
+}
 
 Define_ProtocolTestProgram()
 {
@@ -35,8 +48,28 @@ Define_ProtocolTestProgram()
                      .describe("the first SYN of host1: a TTL of 1, so that the router sends a Time Exceeded"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .capture("port", "tcp.srcPort")
              .describe("the SYN of host1")
              .within(0.5))
+        // "a TCP implementation MUST NOT abort the connection (MUST-56)" (rfc9293.txt:2852-2853):
+        // the connection does not enter CLOSED. The application closes it only at 1000 s
+        // (_bulk.ini), so only an abort enters CLOSED.
+        .meanwhile(never(on("host1.tcp").signal("state")
+                        .filterValue(1)
+                        .describe("the abort: the connection of host1 enters CLOSED")))
+        // The stimulus. The error reaches the TCP as an indication, which emits no signal, so the
+        // step observes it at the network layer of host1, which hands it to the TCP. Type 11,
+        // code 0: "time to live exceeded in transit" (rfc792.txt:319-323), a soft error
+        // (rfc9293.txt:2844-2846).
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("icmpv4.type == 11 && icmpv4.code == 0")
+             .first()
+             .assertEvent(quotesTheSyn)
+             .describe("the Time Exceeded of the router at host1, which quotes the SYN")
+             .within(0.5))
+        // The SYN goes again at the timer of the SYN, after the initial RTO of 1 s (Tcp.ned:558;
+        // rfc6298.txt:122-125), counted from the first SYN, which the error follows within 1 ms.
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .describe("the second SYN of host1, after the timer of the SYN")

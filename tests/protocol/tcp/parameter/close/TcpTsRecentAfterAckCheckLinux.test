@@ -15,8 +15,10 @@ Host under test: host1, which sends 100000 bytes. The tap changes the first ACK 
 acknowledges more than 20000 bytes: its ACK number goes 1000000 beyond the data that host1
 sent, and its TSval 100000 ahead, as a forged segment would carry them. When TS.Recent takes
 that TSval, PAWS (RFC 7323 section 5.3, R1) drops each later segment of host2, whose TSval is
-older. Observation: level 1 and 2, host2 acknowledges all 100000 bytes, and the retransmission timer
-of host1 does not expire.
+older. Observation: level 1 and 2, the forged segment reaches host1 with an ACK number beyond all
+the data of host1 and a Timestamps option whose TSval is at least 100000 ahead of the TSval of the
+segment of host2 before it; host2 acknowledges all 100000 bytes, and the retransmission timer of
+host1 does not expire.
 
 %# parameter: Tcp.tsRecentAfterAckCheck
 %# class: linux
@@ -33,6 +35,17 @@ of host1 does not expire.
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The TSval of the Timestamps option of a segment (RFC 7323 section 3.2), or -1 when the segment
+// has no such option.
+static int64_t tsvalOf(const Packet *packet)
+{
+    const auto& header = tcpHeaderOf(packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto option = dynamic_cast<const inet::tcp::TcpOptionTimestamp *>(header->getHeaderOption(i)))
+            return option->getSenderTimestamp();
+    return -1;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpTsRecentAfterAckCheckLinux")
@@ -46,6 +59,25 @@ Define_ProtocolTestProgram()
              .describe("the SYN of host1")
              .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("numRtos").describe("a timeout of host1").within(3.0)))
+        // The TSval of the last segment of host2 that host1 gets before the forged one.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                       .filterPacket("tcp.ackBit == true && tcp.ackNo <= {isn} + 1 + 100000")
+                                       .capture("tsval", [](const PacketEvent& event) { return cValue((intval_t)tsvalOf(event.packet)); })
+                                       .describe("each segment of host2 at host1")))
+        // The stimulus, at the TCP that gets it: an ACK of data that host1 never sent (it sends
+        // 100000 bytes), with a Timestamps option, so that R3 could save its TSval: "If SEG.TSval
+        // >= TS.Recent and SEG.SEQ <= Last.ACK.sent, then save SEG.TSval in variable TS.Recent"
+        // (rfc7323.txt:2326-2327). Its TSval is 100000 ahead, so each later segment of host2 has
+        // SEG.TSval < TS.Recent if TS.Recent takes it, and PAWS drops it (rfc7323.txt:2318-2323).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo > {isn} + 1 + 100000")
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 int64_t tsval = tsvalOf(context.event.packet);
+                 return tsval >= 0 && tsval >= context.get("tsval").intValue() + 100000;
+             })
+             .describe("the forged segment at host1: an ACK of unsent data, with a TSval 100000 ahead")
+             .within(3.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.ackNo == {isn} + 1 + 100000")
              .describe("the ACK of all data")

@@ -14,8 +14,10 @@ only the queue of host2 can hold it. This test separates "keep" from "drop", wit
 host2 has nothing to acknowledge.
 
 Host under test: host2, the server, without Fast Open. Peer: host1 sends 500 bytes on its SYN,
-without a cookie (fastopenClientNoCookieRequired). Observation: level 1, the first ACK of
-host2 after the handshake acknowledges the 500 bytes, within 0.5 s.
+without a cookie (fastopenClientNoCookieRequired). Observation: level 1, the SYN-ACK of host2
+acknowledges only the SYN; the ACK that ends the handshake reaches host2 without data, and no
+segment of host1 with data reaches host2 after the SYN; the first ACK of host2 after the
+handshake acknowledges the 500 bytes, within 0.5 s.
 
 %# parameter: Tcp.dropSynData
 %# class: keep
@@ -47,6 +49,28 @@ Define_ProtocolTestProgram()
                   .filterPacket("tcp.synBit == true && pk.dataLength > tcp.headerLength")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host1, with 500 bytes and without a cookie")
+                  .within(0.5))
+        // Only the queue of host2 can hold the 500 bytes: after the SYN, no data of host1 may
+        // reach host2. The run ends at the ACK of host2, so the guard covers the whole handshake.
+        .meanwhile(never(on("host2.tcp").signal("packetReceivedFromLower")
+                        .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
+                        .describe("a segment of host1 with data at host2 after the SYN")))
+        // In LISTEN, host2 sets "RCV.NXT to SEG.SEQ+1 ... and any other control or text should
+        // be queued for processing later", and answers <SEQ=ISS><ACK=RCV.NXT><CTL=SYN,ACK>
+        // (rfc9293.txt:3326-3330), so host1 sends the 500 bytes again.
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertPacket("tcp.ackNo == {isn} + 1")
+                  .describe("the SYN-ACK of host2, which acknowledges only the SYN")
+                  .within(0.5))
+        // The stimulus: the tap removed the data that host1 sent again, so the ACK that ends the
+        // handshake reaches host2 without data.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackBit == true")
+                  .first()
+                  .assertPacket("pk.dataLength == tcp.headerLength")
+                  .describe("the ACK of host1 that ends the handshake, at host2, without data")
                   .within(0.5))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.ackBit == true && tcp.synBit == false")

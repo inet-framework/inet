@@ -12,10 +12,23 @@ TcpConnection::processSynInListen() gives a SYN no Fast Open when the Fast Open
 connections of the listener in SYN_RCVD reach the value: no cookie, and the data of the SYN is
 not acknowledged (RFC 7413 section 4.2). This test separates "zero" from the other values.
 
-Host under test: host2, a Fast Open server; host1 is a Fast Open client (preconditions). host1
-gets a cookie at 0.1 s; at 0.5 s it opens connection A with 500 bytes on the SYN, and the tap
-drops each later segment of connection A, so that it stays in SYN_RCVD at host2; at 0.6 s host1
-opens connection B with 500 bytes on the SYN. Observation: level 1, no SYN gets Fast Open: no cookie, and no SYN-ACK acknowledges data.
+Host under test: host2, a Fast Open server with the key a0bf63f7-ed803d81-cd641d30-cebc4a90;
+host1 is a Fast Open client (preconditions). host1 has the address 10.248.0.2 and host2
+192.168.0.2, with the router between them, as in the Linux run of TcpFastopenKeyFixed: with
+this key, Linux gives the client 10.248.0.2 at the server 192.168.0.2 the cookie
+00abaaabe8e954c2, and it accepts the data of a SYN with this cookie (the packetdrill script
+fastopen/server/opt34/simple1.pkt of inet-gpl, lines 25 and 41-42). With fastopenKey set, the
+cookie of host2 is that of Linux (Tcp.ned:596), and host2 accepts the cookie that it gives the
+address of the client (Tcp.ned:593), so this cookie is valid at host2. At 0.1 s host1 opens
+connection 1 with Fast Open, which requests a cookie, and host2 gives none. With 0, host2 never
+gives a cookie, and a client "MUST have obtained a cookie" before it sends data on a SYN (RFC
+7413 section 4.2.2), so no SYN could carry data. The test therefore uses the white box once: at
+0.4 s it puts the cookie 00abaaabe8e954c2 into the cache of host1, as an earlier connection to
+host2 would have. At 0.5 s host1 opens connection A with Fast Open and 500 bytes. Observation:
+level 1, the SYN of connection 1 is a cookie request, and its SYN-ACK carries no cookie; the SYN
+of A carries the cookie 00abaaabe8e954c2 and the 500 bytes, and its SYN-ACK acknowledges only the
+SYN and carries no cookie. So a server whose limit stops only the issue of cookies, and not the
+Fast Open of a SYN with a valid cookie, fails.
 
 %# parameter: Tcp.fastopenMaxPendingRequests
 %# class: zero
@@ -27,11 +40,24 @@ opens connection B with 500 bytes on the SYN. Observation: level 1, no SYN gets 
 #include "ProtocolTest.h"
 #include "TcpMutations.h"
 #include "TcpTestApp.h"
+#include "inet/networklayer/common/L3AddressResolver.h"
+#include "inet/transportlayer/tcp/Tcp.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// Puts the cookie that Linux gives the client 10.248.0.2 at the server 192.168.0.2 with the key
+// of host2 (fastopen/server/opt34/simple1.pkt:25 of inet-gpl) into the cache of host1, with the
+// MSS 1460 of host2, as the SYN-ACK of an earlier connection to host2 would have.
+static void cacheTheCookieOfHost2(cModule *)
+{
+    cModule *network = getSimulation()->getSystemModule();
+    auto client = check_and_cast<tcp::Tcp *>(network->getModuleByPath("host1.tcp"));
+    L3Address serverAddress = L3AddressResolver().resolve("host2");
+    client->setFastOpenCookie(serverAddress, {0x00, 0xab, 0xaa, 0xab, 0xe8, 0xe9, 0x54, 0xc2}, 1460);
+}
 
 Define_ProtocolTestProgram()
 {
@@ -47,6 +73,8 @@ Define_ProtocolTestProgram()
                   })
                   .describe("the SYN of connection 1: a cookie request")
                   .within(0.5))
+        // Linux checks the limit before it makes a cookie, and gives no cookie above it
+        // (tcp_fastopen.c:392-405, 452-456).
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
                   .first()
@@ -56,33 +84,36 @@ Define_ProtocolTestProgram()
                   })
                   .describe("the SYN-ACK of the first connection: no cookie")
                   .within(0.5))
+        .act(action().at(0.4).run("host1.tcp", cacheTheCookieOfHost2)
+                 .describe("host1 gets the cookie of host2 for it into its cache (white box)"))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[1]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
-                 .describe("host1 opens connection 2 with Fast Open, and sends 500 bytes"))
+                 .describe("host1 opens connection A with Fast Open, and sends 500 bytes"))
+        // The stimulus: A is a Fast Open SYN, with the cached cookie and the data: "include the
+        // Fast Open option with the cookie of the server. Include any data up to the cached server
+        // MSS or default 536 bytes" (rfc7413.txt:651-653). The cookie is the one that Linux
+        // accepts with this key from this client (opt34/simple1.pkt:41-42), so it is valid at
+        // host2 (Tcp.ned:593, 596): IsCookieValid() holds (rfc7413.txt:679).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 return tcpFastOpenCookieOf(context.event.packet) == "00abaaabe8e954c2"
+                     && matchesExpression(context.event.packet, "pk.dataLength - tcp.headerLength == 500B");
+             })
              .capture("isnA", "tcp.sequenceNo").capture("portA", "tcp.srcPort")
-             .describe("the SYN of connection A")
+             .describe("the SYN of connection A, with the cookie and the 500 bytes")
              .within(0.5))
-        .meanwhile(tap("tap").from("host1").filterPacket("tcp.srcPort == {portA} && tcp.synBit == false").drop()
-                       .describe("each later segment of connection A: it stays in SYN_RCVD at host2"))
+        // With 0, every SYN is above the limit: "If PendingFastOpenRequests is over the system
+        // limit, go to step 5", where the SYN-ACK "acknowledges only the SYN sequence"
+        // (rfc7413.txt:669, 685-687); Linux gives no Fast Open when the limit is 0
+        // (tcp_fastopen.c:403-405, 452-456). The SYN-ACK carries no cookie (Tcp.ned:597). A
+        // server that let the valid cookie pass would acknowledge the SYN and the 500 bytes.
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portA}")
              .first()
                   .assertPacket("tcp.ackNo == {isnA} + 1")
-             .describe("the SYN-ACK of connection A")
-             .within(0.5))
-        .act(action().at(0.6).run<TcpTestApp>("host1.app[2]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
-                 .describe("host1 opens connection 3 with Fast Open, and sends 500 bytes"))
-        .once(on("host1.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
-             .capture("isnB", "tcp.sequenceNo")
-             .describe("the SYN of connection B")
-             .within(0.5))
-        .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
-             .first()
-                  .assertPacket("tcp.ackNo == {isnB} + 1")
-             .describe("the SYN-ACK of connection B")
+                  .assertEvent([](const MatchContext& context) { return tcpFastOpenCookieOf(context.event.packet) == "-"; })
+             .describe("the SYN-ACK of connection A: it acknowledges only the SYN, and it carries no cookie")
              .within(0.5));
 }
 
@@ -93,9 +124,13 @@ EV << "TcpFastopenMaxPendingRequestsZero compiled\n";
 
 [General]
 *.host2.tcp.fastopenMaxPendingRequests = 0    # the parameter under test
+# The key and the addresses of the Linux run of the cookie (TcpFastopenKeyFixed).
+*.host2.tcp.fastopenKey = "a0bf63f7-ed803d81-cd641d30-cebc4a90"
+network = inet.protocoltest.TapRouterNetwork
+*.configurator.config = xml("<config><interface hosts='host1' names='eth0' address='10.248.0.2' netmask='255.255.255.0'/><interface hosts='router' names='eth0' address='10.248.0.1' netmask='255.255.255.0'/><interface hosts='router' names='eth1' address='192.168.0.1' netmask='255.255.255.0'/><interface hosts='host2' names='eth0' address='192.168.0.2' netmask='255.255.255.0'/></config>")
 *.host2.tcp.fastopenServerEnabled = true
 *.host1.tcp.fastopenClientEnabled = true
-*.host1.numApps = 3
+*.host1.numApps = 2
 *.host1.app[*].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

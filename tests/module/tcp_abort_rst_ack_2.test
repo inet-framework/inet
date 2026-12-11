@@ -3,6 +3,12 @@ Tests the ECT of the RST of an abort with abortRstWithAck on a DCTCP
 connection: the RST carries the ACK bit, and it is ECT(0), as the RST without
 the ACK bit (RFC 8257 section 3.6, as Linux for DCTCP).
 
+The connection is a DCTCP connection only if both ends negotiate ECN: Linux
+falls back to Reno and clears ECT when ECN is not negotiated
+(tcp_dctcp.c:93-96, 111-115). So the test first requires the negotiation: an
+ECN-setup SYN of the client (ECE and CWR) and an ECN-setup SYN-ACK of the
+server (ECE without CWR), RFC 3168 section 6.1.1.
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -35,6 +41,16 @@ while($sor = <FILE>)
 }
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The negotiation of ECN: "We call a SYN packet with the ECE and CWR flags set an "ECN-setup SYN packet" ... a
+%# SYN-ACK packet with only the ECE flag set but the CWR flag not set an "ECN-setup SYN-ACK packet"", and "Before
+%# a TCP connection can use ECN, Host A sends an ECN-setup SYN packet, and Host B sends an ECN-setup SYN-ACK
+%# packet" (rfc3168.txt:798-807). The ECT of the SYN and of the SYN-ACK is free here: RFC 8257 says SHOULD
+%# (rfc8257.txt:470-471), RFC 3168 says not to set it (rfc8257.txt:679-681).
+%contains-regex: postrun-command(1).out
+\[0\.001 A001\] A\.1000 > B\.2000: S E W 0:0\(0\) win 16384[^\n]*
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S E 500:500\(0\) ack 1 win 16384[^\n]*
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 [2.001 A004] A.1000 > B.2000: A R 101:101(0) ack 501 win 0 ECT(0)   Option(s): NOP NOP TS(2000,1202)

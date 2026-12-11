@@ -11,7 +11,12 @@ data is in flight or waits. This facet comes from the coverage gap loop: no test
 
 Host under test: host1, with an idle time of 1 s (precondition); the network is
 TapRouterNetwork with a bottleneck of 10 Mbps, and host1 sends 5000000 bytes at 0.2 s, which
-take about 4 s. Observation: level 1, the first probe comes 1 s after the ACK of all data.
+take about 4 s without a loss. When host1 sends its last byte, the tap drops every segment of
+host2 to host1 for 2.5 s. So host1 receives no segment for longer than the idle time while it
+has no unsent data and its sent data is outstanding: only the data in flight holds the probe
+back, not unsent data. Observation: level 1, host1 sends the segment that ends with its last
+byte; from there host1 receives nothing for 2.4 s and sends no segment without data in the
+2.5 s; the first probe comes 1 s after the ACK of all data.
 
 %# parameter: Tcp.keepAliveEnabled
 %# class: on-busy
@@ -21,11 +26,26 @@ take about 4 s. Observation: level 1, the first probe comes 1 s after the ACK of
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// The data segment of host1 that ends with its last byte: SEG.SEQ + SEG.LEN = ISS + 1 + 5000000
+// (the first data octet is ISN+1, rfc9293.txt:331-333). At the TCP of host1 a segment
+// starts with its TCP header, so the data is what follows it.
+static bool endsWithTheLastByte(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    long length = packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    uint32_t sequenceNumber = (uint32_t)evalPacketField(packet, "tcp.sequenceNo").intValue();
+    uint32_t end = (uint32_t)context.get("isn").intValue() + 1 + 5000000;
+    return length > 0 && (uint32_t)(sequenceNumber + length) == end;
+}
 
 Define_ProtocolTestProgram()
 {
@@ -35,10 +55,43 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The precondition: host1 has no unsent data, and its sent data is in flight. The segment
+        // that ends with the last byte leaves now, so nothing is left to send, and this segment
+        // and the segments before it that no ACK has covered are outstanding; no later ACK
+        // reaches host1 while the tap drops the segments of host2. Linux holds the probe back
+        // for each of the two conditions, data in flight or unsent data (tcp_timer.c:821).
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == false")
+             .filterEvent(endsWithTheLastByte)
+             .first()
+             .describe("the first send of the segment that ends with the last byte of host1")
+             .within(10.0))
+        .meanwhile(tap("tap").to("host1").filterPacket("tcp.ackBit == true").drop().within(2.5)
+                       .describe("every segment of host2 to host1 for 2.5 s"))
+        // The stimulus: no data or acknowledgment reaches host1 for longer than the idle time of
+        // 1 s, so the received-segment condition of MUST-26 alone does not hold the probe back.
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                        .describe("a segment at host1")
+                        .within(2.4)))
+        // "Keep-alive packets MUST only be sent when no sent data is outstanding" (MUST-26,
+        // rfc9293.txt:2046-2048); the probe has no data (Tcp.ned:583; SHLD-12,
+        // rfc9293.txt:2057-2058). Host2 sends no data, so host1 has nothing else to send without
+        // data in this time; a retransmission by the timer carries data. A probe that ignored the
+        // data in flight would go at the first check of the timer at least 1 s after the last
+        // received segment, which came at the start of the drop or before it: Linux measures
+        // the time since the last received segment (tcp.h:1870-1876) each time the timer fires,
+        // and the timer fires every keepalive time while data is outstanding
+        // (tcp_timer.c:818-822), so at most 2 s after the start of the drop.
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                        .filterPacket("tcp.synBit == false && pk.dataLength <= tcp.headerLength")
+                        .describe("a segment of host1 without data, while data is outstanding")
+                        .within(2.5)))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.ackNo == {isn} + 1 + 5000000")
              .describe("the ACK of all data of host1")
-             .within(10.0))
+             .within(15.0))
+        // After the ACK of all data no data is outstanding, and the probe goes after the idle
+        // time of 1 s without a received segment: SEG.SEQ = SND.UNA - 1 (Tcp.ned:583).
         .never(on("host1.tcp").signal("packetSentToLower")
               .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 5000000 && pk.dataLength <= tcp.headerLength")
               .describe("an early keepalive probe")
