@@ -103,11 +103,19 @@ ASSERT(field(1024, 1024, 0, 1100, 0, false) == 0);
 ASSERT(field(32767, 32767, 0, 0, 32767, false) == us(32767));
 bool threw = false;
 try { field(32767.1, 32767.1, 0, 0, 32767.1, false); }
-catch (const cRuntimeError&) { threw = true; }
+catch (const cRuntimeError& error) {
+    if (std::string(error.what()).find("Protection duration exceeds 32767 microseconds") == std::string::npos)
+        throw;
+    threw = true;
+}
 ASSERT(threw);
 threw = false;
 try { field(1024, 671.2, 671.6, 100, 0, true); }
-catch (const cRuntimeError&) { threw = true; }
+catch (const cRuntimeError& error) {
+    if (std::string(error.what()).find("Multiple protection duration has an empty raw interval") == std::string::npos)
+        throw;
+    threw = true;
+}
 ASSERT(threw);
 for (int encoded : {0, 1, 748, 32767}) {
     auto header = makeShared<Ieee80211DataHeader>();

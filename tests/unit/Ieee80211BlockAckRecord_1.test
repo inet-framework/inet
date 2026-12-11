@@ -34,7 +34,10 @@ ASSERT(record->getAckState(start + 2, 0)); // 4095 is now before the retained ra
 ASSERT(!record->getAckState(start + 3, 0)); // Sequence 0 is still tracked by fragment.
 ASSERT(record->getAckState(start + 3, 1));
 record->removeAckStates(start + 2);
-ASSERT(record->getAckState(start + 2, 0)); // A stale boundary cannot move it backward.
+// The first retired sequence and the first retained sequence still straddle the boundary.
+ASSERT(record->getAckState(start + 2, 0));
+ASSERT(!record->getAckState(start + 3, 0));
+ASSERT(record->hasBasicReceipt(start + 3, 1));
 ASSERT(!record->getAckState(start + 4, 0));
 
 EV << "Basic Block Ack receipt boundaries passed.\n";

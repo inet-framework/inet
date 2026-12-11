@@ -64,9 +64,11 @@ class CompletionCallback : public ITx::ICallback {
     CompletionTx *tx;
     bool replacementChoice;
     int calls = 0;
+    int updatesBeforeCallback = -1;
     CompletionCallback(CompletionTx *tx, bool choice) : tx(tx), replacementChoice(choice) {}
     void transmissionComplete(Packet *, const Ptr<const Ieee80211MacHeader>&) override {
         ASSERT(!tx->hasTransmission());
+        updatesBeforeCallback = tx->receiver.updates;
         calls++;
         tx->replaceChoice(replacementChoice);
     }
@@ -121,11 +123,13 @@ CompletionCallback callback(tx, true);
 tx->prepare(false, &callback);
 tx->radioTransmissionFinished();
 ASSERT(callback.calls == 1);
+ASSERT(callback.updatesBeforeCallback == 0);
 ASSERT(tx->receiver.updates == 0);
 callback.replacementChoice = false;
 tx->prepare(true, &callback);
 tx->radioTransmissionFinished();
 ASSERT(callback.calls == 2);
+ASSERT(callback.updatesBeforeCallback == 0);
 ASSERT(tx->receiver.updates == 1);
 ASSERT(tx->receiver.lastDuration == us(100));
 EV << "Explicit Tx overloads and completed NAV choice passed.\n";

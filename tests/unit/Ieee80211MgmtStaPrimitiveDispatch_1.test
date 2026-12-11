@@ -1,8 +1,9 @@
 %description:
 Verify that association and reassociation management primitives are dispatched
 to their most-derived handlers, including the distinct reassociation confirm
-primitive emitted by the station agent. Verify association timeout ownership,
-confirm typing, AP-list cleanup, restart eligibility, and late-response rejection.
+constructed by station management. Verify association timeout ownership,
+AP-list cleanup, restart, late-response rejection, and the agent's decision
+to scan after a refusal only when it is unassociated.
 
 %includes:
 // Author: Miguel González-López
@@ -25,6 +26,12 @@ class TestIeee80211AgentSta : public Ieee80211AgentSta
     Ieee80211PrimResultCode lastReassociateResult = PRC_SUCCESS;
 
   protected:
+    virtual void initialize(int stage) override
+    {
+        if (stage == INITSTAGE_LOCAL)
+            mib.reference(this, "mibModule", true);
+    }
+
     virtual void processAssociateConfirm(Ieee80211Prim_AssociateConfirm *resp) override
     {
         associateConfirms++;
@@ -34,6 +41,8 @@ class TestIeee80211AgentSta : public Ieee80211AgentSta
     {
         reassociateConfirms++;
         lastReassociateResult = resp->getResultCode();
+        if (lastReassociateResult == PRC_REFUSED)
+            Ieee80211AgentSta::processReassociateConfirm(resp);
     }
 
     virtual void sendScanRequest() override
@@ -41,6 +50,7 @@ class TestIeee80211AgentSta : public Ieee80211AgentSta
         scanRequests++;
     }
 };
+Define_Module(TestIeee80211AgentSta);
 
 class TestIeee80211MgmtSta : public Ieee80211MgmtSta
 {
@@ -53,6 +63,8 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     int associateConfirms = 0;
     int reassociateConfirms = 0;
     int reassociationFailures = 0;
+    int associationFrames = 0;
+    MacAddress lastAssociationTarget;
     Ieee80211PrimResultCode lastAssociationResult = PRC_SUCCESS;
     Ieee80211PrimResultCode lastReassociationResult = PRC_SUCCESS;
 
@@ -84,6 +96,21 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     bool canStartAnotherAssociation() const { return assocTimeoutMsg == nullptr; }
     bool isReassociationInProgress() const { return reassociationInProgress; }
 
+    void startAssociationAfterCleanup(const MacAddress& address)
+    {
+        Enter_Method("startAssociationAfterCleanup");
+        apList.emplace_back();
+        auto& ap = apList.back();
+        ap.address = address;
+        ap.ssid = "test";
+        ap.channel = 1;
+        ap.isAuthenticated = true;
+        Ieee80211Prim_AssociateRequest request;
+        request.setAddress(address);
+        request.setTimeout(SimTime(10, SIMTIME_MS));
+        Ieee80211MgmtSta::processAssociateCommand(&request);
+    }
+
     void deliverLateAssociationResponse(bool reassociation)
     {
         auto packet = new Packet("LateAssocResp");
@@ -109,6 +136,15 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     }
 
   protected:
+    virtual void initialize(int stage) override
+    {
+        if (stage == INITSTAGE_LOCAL) {
+            mib.reference(this, "mibModule", true);
+            supportedRates.numRates = 1;
+            supportedRates.rate[0] = 6;
+        }
+    }
+
     virtual void processAssociateCommand(Ieee80211Prim_AssociateRequest *ctrl) override
     {
         associateRequests++;
@@ -119,16 +155,27 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
         reassociateRequests++;
     }
 
-    virtual void sendAssociationConfirm(ApInfo *ap, Ieee80211PrimResultCode resultCode) override
+    virtual void sendConfirm(Ieee80211PrimConfirm *confirm, Ieee80211PrimResultCode resultCode) override
     {
-        associateConfirms++;
-        lastAssociationResult = resultCode;
+        if (dynamic_cast<Ieee80211Prim_ReassociateConfirm *>(confirm) != nullptr) {
+            reassociateConfirms++;
+            lastReassociationResult = resultCode;
+        }
+        else {
+            ASSERT(dynamic_cast<Ieee80211Prim_AssociateConfirm *>(confirm) != nullptr);
+            associateConfirms++;
+            lastAssociationResult = resultCode;
+        }
+        delete confirm;
     }
 
-    virtual void sendReassociationConfirm(ApInfo *ap, Ieee80211PrimResultCode resultCode) override
+    virtual void changeChannel(int channel) override { ASSERT(channel == 1); }
+
+    virtual void sendManagementFrame(const char *, const Ptr<Ieee80211MgmtFrame>& body, int subtype, const MacAddress& destination) override
     {
-        reassociateConfirms++;
-        lastReassociationResult = resultCode;
+        ASSERT(subtype == ST_ASSOCIATIONREQUEST && dynamicPtrCast<Ieee80211AssociationRequestFrame>(body) != nullptr);
+        associationFrames++;
+        lastAssociationTarget = destination;
     }
 
     virtual void handleReassociationFailure(ApInfo *ap) override
@@ -136,6 +183,7 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
         reassociationFailures++;
     }
 };
+Define_Module(TestIeee80211MgmtSta);
 
 static void deliverConfirm(TestIeee80211AgentSta& agent, Ieee80211PrimConfirm *confirm)
 {
@@ -144,9 +192,35 @@ static void deliverConfirm(TestIeee80211AgentSta& agent, Ieee80211PrimConfirm *c
     agent.handleResponse(message);
 }
 
+%file: TestNetwork.ned
+import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mib.Ieee80211Mib;
+simple TestIeee80211AgentSta extends SimpleModule {
+    parameters:
+        @class(TestIeee80211AgentSta);
+        string mibModule;
+}
+simple TestIeee80211MgmtSta extends SimpleModule {
+    parameters:
+        @class(TestIeee80211MgmtSta);
+        string mibModule;
+}
+network TestNetwork {
+    submodules:
+        test: Test;
+        mib: Ieee80211Mib;
+        agent: TestIeee80211AgentSta { parameters: mibModule = "^.mib"; }
+        mgmt: TestIeee80211MgmtSta { parameters: mibModule = "^.mib"; }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = TestNetwork
+ned-path = .;../../../../src;../../lib
+
 %activity:
 
-TestIeee80211AgentSta agent;
+auto& agent = *check_and_cast<TestIeee80211AgentSta *>(getModuleByPath("agent"));
 deliverConfirm(agent, new Ieee80211Prim_AssociateConfirm());
 ASSERT(agent.associateConfirms == 1);
 ASSERT(agent.reassociateConfirms == 0);
@@ -158,6 +232,8 @@ ASSERT(agent.associateConfirms == 1);
 ASSERT(agent.reassociateConfirms == 1);
 ASSERT(agent.lastReassociateResult == PRC_SUCCESS);
 
+auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath("mib"));
+mib->bssStationData.isAssociated = true;
 auto refusedReassociateConfirm = new Ieee80211Prim_ReassociateConfirm();
 refusedReassociateConfirm->setResultCode(PRC_REFUSED);
 deliverConfirm(agent, refusedReassociateConfirm);
@@ -165,8 +241,14 @@ ASSERT(agent.associateConfirms == 1);
 ASSERT(agent.reassociateConfirms == 2);
 ASSERT(agent.lastReassociateResult == PRC_REFUSED);
 ASSERT(agent.scanRequests == 0);
+mib->bssStationData.isAssociated = false;
+refusedReassociateConfirm = new Ieee80211Prim_ReassociateConfirm();
+refusedReassociateConfirm->setResultCode(PRC_REFUSED);
+deliverConfirm(agent, refusedReassociateConfirm);
+ASSERT(agent.associateConfirms == 1 && agent.reassociateConfirms == 3);
+ASSERT(agent.scanRequests == 1);
 
-TestIeee80211MgmtSta mgmt;
+auto& mgmt = *check_and_cast<TestIeee80211MgmtSta *>(getModuleByPath("mgmt"));
 mgmt.handleCommand(PR_ASSOCIATE_REQUEST, new Ieee80211Prim_AssociateRequest());
 ASSERT(mgmt.associateRequests == 1);
 ASSERT(mgmt.reassociateRequests == 0);
@@ -243,6 +325,13 @@ ASSERT(!mgmt.canStartAnotherAssociation());
 mgmt.abandonPendingAssociation();
 ASSERT(mgmt.canStartAnotherAssociation());
 ASSERT(!mgmt.isReassociationInProgress());
+mgmt.clearKnownAccessPoints();
+
+ASSERT(mgmt.associationFrames == 0);
+mgmt.startAssociationAfterCleanup(otherApAddress);
+ASSERT(mgmt.associationFrames == 1 && mgmt.lastAssociationTarget == otherApAddress);
+ASSERT(!mgmt.canStartAnotherAssociation() && !mgmt.isReassociationInProgress());
+mgmt.abandonPendingAssociation();
 mgmt.clearKnownAccessPoints();
 
 EV << "Association and reassociation primitive dispatch and timeout ownership verified.\n";

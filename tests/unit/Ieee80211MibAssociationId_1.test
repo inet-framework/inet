@@ -33,6 +33,7 @@ ASSERT(mib.commitAssociationId(third) == 1);
 mib.releaseAssociationId(second);
 ASSERT(mib.bssAccessPointData.associationIds.count(second) == 0);
 ASSERT(mib.allocateAssociationId(fourth) == 2);
+ASSERT(mib.bssAccessPointData.associationIds.at(fourth) == 2);
 
 ASSERT(mib.reserveAssociationId(first) == 3);
 mib.bssAccessPointData.stations[first] = Ieee80211Mib::ASSOCIATED;
