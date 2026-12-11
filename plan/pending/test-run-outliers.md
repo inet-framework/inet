@@ -143,7 +143,7 @@ the largest gain, but it changes figures of the documentation.
   min (the scripts gave 642 with rounding), the first 10 with 302 min, and 13 entries with unique functions;
   records made from the 16 map runs of `examples/mrp/omnetpp.ini` [LargeNetworkWithTraffic] lose no function,
   and without its one unique function the command names it and exits with 1.
-- [ ] 2. The fingerprint entries (3.1, 3.3): first `examples/mrp/omnetpp.ini` (6 configs, 70.5 min), then the
+- [x] 2. The fingerprint entries (3.1, 3.3): first `examples/mrp/omnetpp.ini` (6 configs, 70.5 min), then the
   fingerprint runs of the other entries of the ledger. For each config: the scenario events and the new limit, the
   comparison of the functions, the old and the new time, the new fingerprints.
   First fact (2026-12-03, from the fingerprint map of 4264b27f66): run 0 of `examples/mrp/omnetpp.ini`
@@ -223,7 +223,7 @@ the largest gain, but it changes figures of the documentation.
     basicHTTP (4 h would lose the rows of 71 % of its connections), `vectorrecovery` Wraparound (it needs the wrap of
     the sequence number), `mrp` (a scenario until 2.5 s), and `hierarchical` Hosts1280 and Hosts256 (the setup takes the
     time).
-- [ ] 5. Profiles of the entries of the ledger with step 5, which have a high cost for each event: a profile in
+- [x] 5. Profiles of the entries of the ledger with step 5, which have a high cost for each event: a profile in
   release mode, and its top functions in this plan. A repair of the model goes on its own branch, and it must keep
   all fingerprints. If the profile shows that the network or the setup is the cost, the entry goes to step 2, 4 or 6.
   The entries from step 3 (2026-12-04):
@@ -268,7 +268,7 @@ the largest gain, but it changes figures of the documentation.
     have no units. Without the conversion (opp_repl 4c698ad, on `main` and `github_ci`), all 942 tests as one job on a
     machine with 32 threads take 176 instead of 411 s. The gain in a group is not measured yet. The next limits are in
     step 4.
-- [ ] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
+- [x] 6. The chart configs: first `fragmentation/parameterstudy.ini` and `tenbaset1s/omnetpp.ini`, then the other
   chart entries of the ledger. For each config: the new limit or iteration values, the new figures, the text of the
   showcase, and the approval of the maintainer; new chart baselines with their pins.
   - [x] 6a. The charts of `fragmentation` in more than one split, with no change of a figure (chosen by the user on
@@ -338,6 +338,18 @@ the largest gain, but it changes figures of the documentation.
     and queueing tests make them too.
   - Two map jobs of the groups (unit of #1639, fingerprint of #1640) failed, because apt on their runner of GitHub had
     no source of the Ubuntu archive. 150 other map jobs on the runners of GitHub passed. Both groups landed.
+
+The plan closed on 2026-12-11, after step 7. Steps 2, 5 and 6 closed with the changes that landed: the fingerprint and
+chart jobs no longer set the length of a group, so their other entries stay as they are. The open points:
+
+- The 19 entries of the outlier list of step 7 (22 of the 205 min of the maps). A change of one of them needs the check
+  of its kind (3.1) and, for a chart, the approval of the figures.
+- The chart tests in batches of runs (opp_repl f785f91, `batch_size` 50 in `inet.opp`): prepared on the branch
+  `topic/chart-test-batches`, not pushed; it waits for omnetpp #1551, which resets the simulation time in the setup of
+  a run.
+- The result listener of OMNeT++ (step 5): omnetpp #1549 waits for a review.
+- The build tables of the test maps in the required test jobs (step 7) are not an outlier run, so a plan of their own
+  takes them.
 
 Each step is one pull request, and each changed config or test file is one commit. Nothing goes to GitHub without the
 OK of the user.
@@ -473,3 +485,16 @@ test commits is `Change: tests | behavior.change | - | test-run-outliers`.
   Files: `tests/protocol/tcp/parameter/ini/_base.ini`.
 - **TRO-3-3** `tests: change: the regex check of DHCP_2 does not backtrack`. Files: `tests/module/DHCP_2.test`.
 - Check of each commit: the check of an opp test in 3.1, with the evidence of step 3 in the body.
+
+### Step 7 and the end of the plan
+
+None of these commits changes a test, a model or a baseline.
+
+- **TRO-7-1** `plan: change: the measurement of step 7 of the shorter outlier runs`. Files:
+  `plan/pending/test-run-outliers.md`.
+- **TRO-END-1** `plan: change: steps 2, 5 and 6 close, and the open points of the plan`. Files:
+  `plan/pending/test-run-outliers.md`.
+- **TRO-END-2** `plan: location: move the plan of the shorter outlier runs to done`. Files:
+  `plan/pending/test-run-outliers.md` to `plan/done/test-run-outliers.md`.
+- **TRO-END-3** `plan: change: the links name the plan of the shorter outlier runs in plan/done`. Files:
+  `plan/done/ci-turnaround.md`.
