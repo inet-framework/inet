@@ -1,9 +1,9 @@
 %description:
 
-Tcp.fastopenServerEnabled:on-ipv6 -- over IPv6, the server gives a cookie and takes the data of the next SYN with it.
+Tcp.fastopenServerEnabled:on-ipv6 -- over IPv6, the server gives a cookie, and gives the data of the next SYN with it to its application before the handshake completes.
 
-The claim (Tcp.ned): "TCP Fast Open, server: give cookies and accept data on a SYN with
-a valid cookie (RFC 7413)".
+The claim (Tcp.ned): "TCP Fast Open (RFC 7413), server: give cookies, and deliver the data of a
+SYN with a valid cookie to the application before the handshake completes".
 
 The class on-ipv6: the cookie of the server is a MAC over the address of the client
 (Tcp.cc, appendAddressBytes()), which takes the 16 bytes of an IPv6 address. This facet comes from the coverage gap loop: no test reached the code of this part. This test
@@ -11,8 +11,17 @@ separates "on" from "off" over IPv6, where the server gives no cookie.
 
 Host under test: host2, on IPv6 nodes (precondition). host1 opens connection 1 with Fast Open
 at 3.1 s, and connection 2 at 3.5 s with 500 bytes. Observation: level 1, the SYN-ACK of
-connection 1 carries a cookie of 8 bytes, and the SYN-ACK of connection 2 acknowledges the 500
-bytes of its SYN.
+connection 1 carries a cookie of 8 bytes, the SYN-ACK of connection 2 acknowledges the 500
+bytes of its SYN, and the application of host2 has the 500 bytes before the handshake of
+connection 2 completes.
+
+The application of host2 is a TcpTestApp that listens on port 1000 and reads each byte that
+arrives; it publishes each piece of data that it receives (TcpTestApp.ned). RFC 7413 section
+4.2.2, step 4: "Buffer the data and notify the application", before step 5, "Send the SYN-ACK
+packet" (rfc7413.txt:681, 684), and accept() returns upon receiving a SYN with a valid Fast Open
+cookie and data (rfc7413.txt:1393-1395). So the application of host2 has the 500 bytes when the
+ACK of host1 that completes the handshake arrives at host2, before host2 processes it. A server
+that acknowledges the data but holds it until ESTABLISHED fails.
 
 %# parameter: Tcp.fastopenServerEnabled
 %# class: on-ipv6
@@ -30,9 +39,24 @@ bytes of its SYN.
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The bytes that the application of host2 has received.
+static long deliveredBytes = 0;
+
+// Observer: each piece of data that reaches the application of host2. Never a match.
+static bool recordDelivery(const MatchContext& context)
+{
+    deliveredBytes += context.event.packet->getByteLength();
+    return false;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpFastopenServerEnabledOnIpv6")
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.socket().bind(1000); app.socket().listen(); })
+                 .describe("the application of host2 listens on port 1000"))
+        .meanwhile(never(on("host2.app[0]").signal("packetReceivedFromLower")
+                             .filterEvent(recordDelivery)
+                             .describe("each piece of data that reaches the application of host2")))
         .act(action().at(3.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); })
                  .describe("host1 opens connection 1 with Fast Open"))
         .once(on("host2.tcp").signal("packetSentToLower")
@@ -49,6 +73,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false && pk.dataLength > tcp.headerLength")
                   .capture("isn2", "tcp.sequenceNo")
+                  .capture("port2", "tcp.srcPort")
                   .describe("the SYN of connection 2, with 500 bytes")
                   .within(0.5))
         .once(on("host2.tcp").signal("packetSentToLower")
@@ -56,7 +81,16 @@ Define_ProtocolTestProgram()
              .first()
                   .assertPacket("tcp.ackNo == {isn2} + 501")
              .describe("the SYN-ACK of connection 2 acknowledges the SYN and the 500 bytes")
-             .within(0.5));
+             .within(0.5))
+        // RFC 7413 section 4.2.2, step 4 "Buffer the data and notify the application", before
+        // step 5, the SYN-ACK (rfc7413.txt:681, 684); Tcp.ned: before the handshake completes.
+        // The ACK of host1 is seen at host2 before host2 processes it.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == {port2} && tcp.synBit == false && tcp.ackBit == true")
+                  .first()
+                  .assertEvent([](const MatchContext&) { return deliveredBytes == 500; })
+                  .describe("the ACK of host1 that completes the handshake of connection 2 arrives at host2, whose application already has the 500 bytes")
+                  .within(0.5));
 }
 
 %activity:
@@ -71,6 +105,7 @@ EV << "TcpFastopenServerEnabledOnIpv6 compiled\n";
 *.host1.tcp.fastopenClientEnabled = true
 *.host1.numApps = 2
 *.host1.app[*].typename = "TcpTestApp"
+*.host2.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

@@ -6,11 +6,14 @@ Checks RFC9293-SEGA-1 and RFC9293-SEGA-2 (description, as rules of the state mac
 
 Host A sends 1000 octets, one segment, so the next sequence number that host B expects after it is known: ISS_A + 1001. The relay delivers that segment two times: the segment itself, and a copy 2 ms after it, so the copy lies wholly before the next sequence number expected. Host B has nothing else to acknowledge at that time, so a window of 1 ms after the copy separates the reply to the copy from any later acknowledgment.
 
+Host B's user is a TcpTestApp that listens on port 1000 and reads each octet that arrives; it publishes each piece of data that its TCP gives it with the signal packetReceivedFromLower (TcpTestApp.ned). Tcp itself declares no signal for the data that it gives up (Tcp.ned:613-618), so the user is the place to watch. A guard counts the octets that reach host B's user during the whole run and fails when they are more than the 1000 octets of the stream, so a second delivery of the copy's octets fails, at once or later. The last step requires that the user has the 1000 octets by then, so the guard watches a signal that fires.
+
 Expected result: PASS.
 
 %includes:
 #include "ProtocolTest.h"
 #include "TcpMutations.h"
+#include "TcpTestApp.h"
 
 %global:
 
@@ -20,11 +23,27 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     auto hasData = [](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) > 0; };
+    // The octets that host B's user has received; the stream has 1000.
+    static long deliveredOctets = 0;
     return ProtocolTest("rfc9293_duplicate_segment")
         // The relay delivers the first data segment, and one copy of it 2 ms later.
         .intercept(tap("tap").from("host1").filterPacket("tcp.destPort == 1000 && ipv4.totalLengthField > 100B").nth(1)
                      .duplicate(0.002)
                      .describe("the first data segment, and one copy of it 2 ms later"))
+        // Host B's user listens on port 1000.
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+            app.socket().bind(1000);
+            app.socket().listen();
+        }))
+        // Observation 3: host B passes no data of the copy to its user: it drops the unacceptable
+        // segment after its acknowledgment (rfc9293.txt:3523-3530). Each delivery to host B's
+        // user adds its octets; more than the 1000 octets of the stream fail, for the whole run.
+        .meanwhile(never(on("host2.app[0]").signal("packetReceivedFromLower")
+                             .filterEvent([](const MatchContext& c) {
+                                 deliveredOctets += c.event.packet->getByteLength();
+                                 return deliveredOctets > 1000;
+                             })
+                             .describe("more than the 1000 octets of the stream at host B's user")))
         // Host A sends its SYN. Record ISS_A.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
@@ -42,10 +61,6 @@ Define_ProtocolTestProgram()
                   .notBefore(0.002)
                   .describe("its copy at host B's interface, 2 ms later")
                   .within(0.0021))
-        // Observation 3: host B passes no data of the copy to its user.
-        .meanwhile(never(on("host2.tcp").signal("packetSentToUpper")
-                             .describe("data from host B's TCP to its user")
-                             .within(0.001)))
         // Observation 4: host B never answers with a reset (RFC9293-RST-2).
         .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
                              .filterPacket("tcp.rstBit == true")
@@ -61,10 +76,12 @@ Define_ProtocolTestProgram()
                   .describe("host B's empty acknowledgment, which names ISS_A + 1001")
                   .within(0.001))
         // Observation 5: the connection stays in the same state. Host B acknowledges the FIN
-        // that host A sends when it closes.
+        // that host A sends when it closes. By then host B's user has the 1000 octets of the
+        // stream, once (the guard of observation 3 watches a signal that fires).
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackBit == true && tcp.ackNo == {issA} + 1002")
-                  .describe("host B's acknowledgment of host A's FIN")
+                  .assertEvent([](const MatchContext&) { return deliveredOctets == 1000; })
+                  .describe("host B's acknowledgment of host A's FIN, when host B's user has the 1000 octets")
                   .within(1.0));
 }
 
@@ -108,9 +125,9 @@ seed-set = 0
 **.checksumMode = "computed"
 
 # The scenario constants of checks.md#common-mockups, with a transfer of 1000 octets in one
-# segment (checks/segment-acceptance.md#duplicate-segment). Host B only receives: echoFactor = 0
-# keeps the reverse direction free of data, so that the segments from host B are pure
-# acknowledgments and an observation about them cannot be confused with an echo.
+# segment (checks/segment-acceptance.md#duplicate-segment). Host B only receives: its TcpTestApp
+# sends nothing, so that the segments from host B are pure acknowledgments and an observation
+# about them cannot be confused with data.
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
 *.host1.app[0].connectAddress = "host2"
@@ -120,9 +137,7 @@ seed-set = 0
 *.host1.app[0].sendBytes = 1000B
 *.host1.app[0].tClose = 0.4s
 *.host2.numApps = 1
-*.host2.app[0].typename = "TcpEchoApp"
-*.host2.app[0].localPort = 1000
-*.host2.app[0].echoFactor = 0
+*.host2.app[0].typename = "TcpTestApp"
 
 %contains: stdout
 PROTOCOLTEST rfc9293_duplicate_segment: PASS

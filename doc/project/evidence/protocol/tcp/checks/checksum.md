@@ -57,7 +57,7 @@ RFC 9293 §3.1: "The TCP checksum is never optional. The sender MUST generate it
 ### Expected observations
 
 1. A segment from host B carries the value the document defines. This step establishes that the arithmetic of the check is right.
-2. A segment from host A carries that same value, with nothing configured.
+2. Every segment from host A carries that same value, with nothing configured: the SYN, the segments without data, and the segments with data, up to its acknowledgment of host B's FIN. *(The rule covers each segment, and the sum covers the data.)*
 
 ### Notes
 

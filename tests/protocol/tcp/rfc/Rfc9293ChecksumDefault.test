@@ -16,10 +16,28 @@ the value the document defines. The two let the program tell two failures apart.
 fails, the arithmetic in this test is wrong. If step 1 passes and step 2 fails, the
 arithmetic is right and the default state of a host is the finding.
 
-The value each step compares against is computed from the segment on the wire, over a pseudo
-header of the two addresses, the TCP header with a zero checksum field, and the data; see
-TcpMutations.h, expectedTcpChecksum. It is the same computation the model itself performs in
-TcpChecksumInsertionHook::computeChecksum.
+The rule covers each segment (rfc9293.txt:458-459), and the sum covers the header and the
+text (rfc9293.txt:407-408), so the program checks every segment of host A, from its SYN to its
+acknowledgment of host B's FIN, and requires a segment with data among them. An observer
+judges each segment of host A from the start of the run. Step 2 is host A's first segment with
+data: by then, it and each segment of host A before it, the SYN and the ACK of the handshake
+among them, must carry the value. From step 2 on, a guard fails at once on a segment of host A
+with another value, until host A acknowledges host B's FIN, its last segment. A checksum that
+leaves the data out, or that is right only on the segments without data, fails. The control
+on host B sees segments without data only; the run with host A's checksumMode "computed"
+passes this test, which shows that the arithmetic of the segments with data is right too.
+
+The value each step compares against is computed from the segment on the wire: the ones'
+complement of the ones' complement sum of the 16-bit words of a pseudo header of the two
+addresses, the protocol and the TCP Length, the TCP header with a zero checksum field, and the
+data, with an odd last octet padded with zeros on its right (rfc9293.txt:407-415, 417-448); see
+TcpMutations.h, expectedTcpChecksumIpv4. The test builds the pseudo header and the sum byte by
+byte, and does not use the pseudo-header serializer and the checksum code of the model
+(TcpChecksumInsertionHook::computeChecksum), so a fault in that code gives another value and
+fails. Host A sends 5001 bytes of real data (dataTransferMode "bytestream", whose bytes count up,
+TcpSessionApp.ned:92-93), so a checksum that leaves the data words out differs. 5001 is odd, so
+at least one segment of host A has an odd number of data octets, and the pad on the right is
+reached; the last step requires such a segment among the segments that the observer judged.
 
 This test fails, and the failure is a **defect**. A known limitation blocks its repair, so the
 failure is declared expected; the last paragraph names the limitation.
@@ -60,15 +78,39 @@ computed, this test reports PASS (unexpected), and the declaration below is remo
 using namespace inet;
 using namespace inet::protocoltest;
 
-// True when the checksum field of the segment holds the value RFC 9293 defines for it.
+// True when the checksum field of the segment holds the value RFC 9293 defines for it, built
+// byte by byte by the test (TcpMutations.h, expectedTcpChecksumIpv4).
 static bool carriesTheRfc9293Checksum(const Packet *frame)
 {
-    return tcpChecksumField(frame) == expectedTcpChecksum(frame);
+    return tcpChecksumField(frame) == expectedTcpChecksumIpv4(frame);
+}
+
+// What the observer has seen of host A's segments: their number, the number whose checksum
+// is not the value RFC 9293 defines, and the number with an odd number of data octets.
+static int segmentsOfHostA = 0;
+static int wrongSegmentsOfHostA = 0;
+static int oddSegmentsOfHostA = 0;
+
+// Observer: each segment of host A, from the start of the run. Never a match.
+static bool recordSegmentOfHostA(const MatchContext& c)
+{
+    segmentsOfHostA++;
+    if (!carriesTheRfc9293Checksum(c.event.packet))
+        wrongSegmentsOfHostA++;
+    if ((long)tcpSegmentDataLength(c.event.packet) % 2 == 1)
+        oddSegmentsOfHostA++;
+    return false;
 }
 
 Define_ProtocolTestProgram()
 {
+    auto hasData = [](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) > 0; };
     return ProtocolTest("rfc9293_checksum_default")
+        // The observer of host A's segments, from the start: the SYN leaves before the control.
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("tcp.destPort == 1000")
+                             .filterEvent(recordSegmentOfHostA)
+                             .describe("each segment of host A")))
         // Step 1, the control: host B was told to compute the checksum, and the value on the
         // wire is the one the document defines. This step establishes that the arithmetic
         // below is right, so that step 2 speaks about the model and not about the test.
@@ -77,12 +119,35 @@ Define_ProtocolTestProgram()
                   .filterEvent([](const MatchContext& c) { return carriesTheRfc9293Checksum(c.event.packet); })
                   .describe("host B's segment, whose checksum is the value RFC 9293 defines")
                   .within(1.0))
-        // Observation 1: host A's segment carries that same value, with nothing configured.
+        // Observation 2, step 2: host A's first segment with data. It and each segment of host A
+        // before it, the SYN and the ACK of the handshake among them, carry that same value, with
+        // nothing configured (rfc9293.txt:458-459; the sum covers the data, rfc9293.txt:407-408).
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 1000")
-                  .filterEvent([](const MatchContext& c) { return carriesTheRfc9293Checksum(c.event.packet); })
-                  .describe("host A's checksum is the value RFC 9293 defines, with nothing configured")
-                  .within(1.0));
+                  .filterEvent(hasData)
+                  .first()
+                  .assertEvent([](const MatchContext&) { return segmentsOfHostA >= 3 && wrongSegmentsOfHostA == 0; })
+                  .describe("host A's first segment with data, when each segment of host A so far carries the value RFC 9293 defines, with nothing configured")
+                  .within(1.0))
+        // Observation 2, from step 2 on: no later segment of host A carries another value.
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("tcp.destPort == 1000")
+                             .filterEvent([](const MatchContext& c) { return !carriesTheRfc9293Checksum(c.event.packet); })
+                             .describe("a segment of host A whose checksum is not the value RFC 9293 defines")))
+        // The run goes on to host A's last segment: the acknowledgment of host B's FIN.
+        .once(on("host2.eth[0].mac").signal("packetSentToLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.finBit == true")
+                  .capture("finB", "tcp.sequenceNo")
+                  .describe("host B's FIN")
+                  .within(1.0))
+        // Among the segments of host A judged so far, one has an odd number of data octets: the
+        // 5001 bytes can not all go in segments of an even length, so the pad on the right of
+        // the last octet was reached (rfc9293.txt:410-413).
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.finBit == false && tcp.ackNo == {finB} + 1")
+                  .assertEvent([](const MatchContext&) { return oddSegmentsOfHostA >= 1; })
+                  .describe("host A's acknowledgment of host B's FIN, its last segment, after a segment of host A with an odd number of data octets")
+                  .within(0.5));
 }
 
 %activity:
@@ -122,14 +187,17 @@ seed-set = 0
 
 # The scenario constants of checks.md#common-mockups. Host B only receives: echoFactor = 0
 # keeps the reverse direction free of data, so that the segments from host B are pure
-# acknowledgments and an observation about them cannot be confused with an echo.
+# acknowledgments and an observation about them cannot be confused with an echo. Host A sends
+# real bytes that count up (TcpSessionApp.ned:92-93), and an odd number of them, so that the
+# sum covers data words that are not zero and a last octet that needs the pad.
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"
 *.host1.app[0].connectAddress = "host2"
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
 *.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 5000B
+*.host1.app[0].dataTransferMode = "bytestream"
+*.host1.app[0].sendBytes = 5001B
 *.host1.app[0].tClose = 0.4s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpEchoApp"

@@ -7,13 +7,23 @@ The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno, DcTcp, Tc
 The classes: on (true, the default; LinuxTcp) and off (false; LegacyTcp), each with the facet of its phase and its
 algorithm. The code: TcpTahoe::receivedAckForUnackedData(). This test separates "on" from "off".
 
-Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK, 40 ms
-after the segment leaves at the latest, and long before the next segment. The sender is limited by the
+Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
+delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches
+host A about 0.23 s after the segment leaves, long before the next segment. The sender is limited by the
 application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
-(`initialCwnd = 2`, no TCP options). The connection is in congestion avoidance (`initialSsthresh = 2000`, equal to the initial window). The link has a one-way delay of 10 ms.
+(`initialCwnd = 2`, no TCP options). The threshold is below the initial window (`initialSsthresh = 1000`), so
+the connection is in congestion avoidance from the first ACK under each source: RFC 5681 uses congestion
+avoidance when cwnd > ssthresh and lets a sender choose either phase when the two are equal
+(rfc5681.txt:287-290), and Linux uses slow start while cwnd < ssthresh (include/net/tcp.h:1520-1522). With a
+threshold equal to the window, a sender in slow start would hold cwnd by the check of slow start and pass
+without the check under test. RFC 5681 lets a sender that knows its path set the initial
+threshold with care (rfc5681.txt:271-274). The link has a one-way delay of 10 ms.
 
-Observation: cwnd stays at 2000 bytes until the ACK of the fourth segment arrives. The peak of the segments in flight (1) is
-below cwnd (2 segments), so the sender does not use its window and the limit holds the growth back.
+Observation: at its first segment, host A has cwnd 2000 and ssthresh 1000 (read from the state of the
+connection), so it is in congestion avoidance. cwnd then stays at 2000 bytes until the ACK of the fourth segment
+arrives. The peak of the segments in flight (1) is below cwnd (2 segments), so the sender does not use its
+window and the limit holds the growth back. Without the limit, cwnd is 2500 bytes after the first ACK
+(cwnd += SMSS*SMSS/cwnd, equation (3) of RFC 5681, rfc5681.txt:350).
 
 Host under test: host1.
 
@@ -56,7 +66,8 @@ Define_ProtocolTestProgram()
         }))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
-                  .describe("the first single segment of host A")
+                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd == 2000 && state.ssthresh == 1000")
+                  .describe("the first single segment of host A, with cwnd 2000 above ssthresh 1000: congestion avoidance")
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("cwnd")
                              .filterEvent(notInitialWindow)
@@ -87,7 +98,7 @@ EV << "TcpCwndLimitedCongestionAvoidanceOnTahoe compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 **.tcp.initialCwnd = 2
-**.tcp.initialSsthresh = 2000    # cwnd equals ssthresh: congestion avoidance from the first ACK
+**.tcp.initialSsthresh = 1000    # below the initial window: congestion avoidance from the first ACK under each source
 **.tcp.tcpAlgorithmClass = "TcpTahoe"
 *.linkDelay = 10ms
 *.host1.app[0].typename = "TcpTestApp"

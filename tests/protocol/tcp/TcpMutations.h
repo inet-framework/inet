@@ -121,6 +121,50 @@ inline uint16_t expectedTcpChecksum(const Packet *frame)
     return internetChecksum(stream.getData());
 }
 
+// The checksum that RFC 9293 defines for the segment in this IPv4 frame, built here byte by byte,
+// not by the pseudo-header serializer and the checksum code of the model, so that a fault in
+// either gives a different value. The value is the 16-bit ones' complement of the ones'
+// complement sum of the 16-bit words of the pseudo header, the TCP header with a zero checksum
+// field and the data; an odd last octet is padded with zeros on its right (rfc9293.txt:407-415).
+// The pseudo header is 12 octets: the source and the destination address in network byte
+// order, a zero octet, the protocol number from the IP header, and the TCP Length, the TCP
+// header length plus the data length in octets (rfc9293.txt:417-448).
+inline uint16_t expectedTcpChecksumIpv4(const Packet *frame)
+{
+    std::unique_ptr<Packet> copy(frame->dup());
+    while (dynamicPtrCast<const Ipv4Header>(copy->peekAtFront<Chunk>()) == nullptr)
+        copy->removeAtFront<Chunk>(copy->peekAtFront<Chunk>()->getChunkLength());
+    auto ipv4 = copy->removeAtFront<Ipv4Header>();
+    B segmentLength = ipv4->getTotalLengthField() - ipv4->getHeaderLength();
+    auto tcp = copy->removeAtFront<TcpHeader>();
+    const auto& data = copy->peekDataAt(B(0), segmentLength - tcp->getChunkLength(), Chunk::PF_ALLOW_EMPTY | Chunk::PF_ALLOW_INCORRECT);
+
+    std::vector<uint8_t> bytes;
+    for (const Ipv4Address& address : {ipv4->getSrcAddress(), ipv4->getDestAddress()})
+        for (int shift = 24; shift >= 0; shift -= 8)
+            bytes.push_back((address.getInt() >> shift) & 0xFF);
+    uint32_t length = (uint32_t)segmentLength.get();
+    bytes.insert(bytes.end(), {0, (uint8_t)ipv4->getProtocolId(), (uint8_t)((length >> 8) & 0xFF), (uint8_t)(length & 0xFF)});
+
+    // The header of the copy carries a zero checksum, and it is marked as computed so that it
+    // can be serialized at all. Neither change touches the frame on the wire.
+    tcp->setChecksum(0);
+    tcp->setChecksumMode(CHECKSUM_COMPUTED);
+    MemoryOutputStream stream;
+    Chunk::serialize(stream, tcp);
+    if (data->getChunkLength() > b(0))
+        Chunk::serialize(stream, data);
+    const auto& segment = stream.getData();
+    bytes.insert(bytes.end(), segment.begin(), segment.end());
+
+    uint32_t sum = 0;
+    for (size_t i = 0; i < bytes.size(); i += 2)
+        sum += (bytes[i] << 8) | (i + 1 < bytes.size() ? bytes[i + 1] : 0);
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    return (uint16_t)~sum;
+}
+
 #ifdef INET_WITH_IPv6
 // The checksum that RFC 9293 defines for the segment in this IPv6 frame: the one's complement of
 // the one's complement sum (RFC 1071) over the pseudo header of RFC 8200 section 8.1, then the
