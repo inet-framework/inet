@@ -32,8 +32,13 @@ def parse_actuals(text):
     opp_test prints one line per test as ``*** <path>: <RESULT> (<reason>)``."""
     text = _ANSI.sub("", text)
     actuals = {}
-    for m in re.finditer(r"^\*\*\*\s+(.+?):\s+(PASS|FAIL|ERROR|EXPECTEDFAIL|SKIPPED)\b", text, re.M):
-        actuals[os.path.normpath(m.group(1).strip())] = _ACTUAL_MAP.get(m.group(2), m.group(2))
+    for m in re.finditer(r"^\*\*\*[^\S\n]+(.+?):[^\S\n]+(PASS|FAIL|ERROR|EXPECTEDFAIL|SKIPPED)\b([^\n]*)",
+                         text, re.M):
+        test, result, detail = m.groups()
+        actual = _ACTUAL_MAP.get(result, result)
+        if actual == "FAIL" and detail.lstrip().startswith("(test program returned exit code "):
+            actual = "ERROR"
+        actuals[os.path.normpath(test.strip())] = actual
     return actuals
 
 

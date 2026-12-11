@@ -1,8 +1,7 @@
 %# expected-result: FAIL
 %description:
-Observe the specific management action for WifiRrmMeasurement. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Deferred Radio Measurement Request presence probe. The fixture has no
+measurement requester or measurement stimulus.
 
 %file: WifiRrmMeasurement.cc
 
@@ -29,6 +28,7 @@ Define_ProtocolTest(wifi_rrm_measurement)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_rrm_measurement "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_rrm_measurement: PASS

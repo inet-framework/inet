@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires HT Control RDG representation, a production grant trigger, and TXOP handling; the current explicit testability assertion must also be replaced.
@@ -19,7 +20,7 @@ Define_ProtocolTest(wifi_11n_reverse_direction)
 {
     return ProtocolTest("wifi_11n_reverse_direction")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext&) -> bool {
                       throw cRuntimeError("TESTABILITY GAP: The MAC header exposes no HT Control RDG field; a reverse-direction grant cannot be observed");
                   })
@@ -37,5 +38,6 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_reverse_direction "assertion failed for step 0" "TESTABILITY GAP: The MAC header exposes no HT Control RDG field"
 %contains: stdout
 PROTOCOLTEST wifi_11n_reverse_direction: PASS

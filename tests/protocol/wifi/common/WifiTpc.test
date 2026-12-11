@@ -1,8 +1,7 @@
 %# expected-result: FAIL
 %description:
-Observe the specific management action for WifiTpc. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Deferred TPC Report presence probe. The fixture has no TPC Request
+stimulus or production TPC Report response.
 
 %file: WifiTpc.cc
 
@@ -29,5 +28,7 @@ Define_ProtocolTest(wifi_tpc)
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
+%postrun-command: python3 ../../check_feature_probe.py wifi_tpc "deadline missed for step 0"
 %contains: stdout
 PROTOCOLTEST wifi_tpc: PASS

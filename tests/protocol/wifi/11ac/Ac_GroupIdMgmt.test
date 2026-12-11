@@ -1,8 +1,9 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
-Observe the specific management action for Ac_GroupIdMgmt. Match the generic action
-wire representation, not a nonexistent specialized C++ chunk. See the Wi-Fi audit
-evidence for the missing feature and stimulus limitations.
+Track the absent group-assignment stimulus after the baseline VHT uplink is
+active. A Group ID Management frame requires an assignment or position change
+for an eligible MU beamformee (IEEE 802.11-2024, 11.39).
 
 %file: Ac_GroupIdMgmt.cc
 
@@ -14,9 +15,11 @@ namespace protocoltest {
 Define_ProtocolTest(wifi_11ac_group_id_mgmt)
 {
     return ProtocolTest("wifi_11ac_group_id_mgmt")
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterEvent([](const MatchContext& c) { return isManagementAction(c.event, 21, 1); })
-                  .describe("a VHT Group ID Management action frame from AP").within(2.0));
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent([](const MatchContext&) -> bool {
+                      throw cRuntimeError("TESTABILITY GAP: No group assignment to an eligible VHT MU beamformee");
+                  }).describe("the associated station sends uplink traffic before the group-assignment probe").within(2.5));
 }
 
 } // namespace protocoltest
@@ -29,5 +32,6 @@ Define_ProtocolTest(wifi_11ac_group_id_mgmt)
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11ac_group_id_mgmt "assertion failed for step 0" "TESTABILITY GAP: No group assignment to an eligible VHT MU beamformee"
 %contains: stdout
 PROTOCOLTEST wifi_11ac_group_id_mgmt: PASS

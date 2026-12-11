@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires observable production coding selection and separation of capability negotiation from coding support; the current explicit testability assertion must also be replaced.
@@ -23,7 +24,7 @@ Define_ProtocolTest(wifi_11n_ldpc_cap)
 {
     return ProtocolTest("wifi_11n_ldpc_cap")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext&) -> bool {
                       throw cRuntimeError("TESTABILITY GAP: No LDPC transmit-code discriminator is exposed by the HT mode API; this test cannot establish the coding obligation");
                   })
@@ -41,5 +42,6 @@ include ../../ini/_n.ini
 **.wlan[*].radio.receiver.energyDetection = -105dBm
 include ../../ini/_base.ini
 
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_ldpc_cap "assertion failed for step 0" "TESTABILITY GAP: No LDPC transmit-code discriminator"
 %contains: stdout
 PROTOCOLTEST wifi_11n_ldpc_cap: PASS

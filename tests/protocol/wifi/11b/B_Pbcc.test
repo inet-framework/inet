@@ -1,4 +1,5 @@
 %# expected-result: FAIL
+%ignore-exitcode: true
 %description:
 Expected failure by explicit maintainer decision: defer this nontrivial repair to future work.
 Repair requires a supported PBCC selection path and verification of its transmitter and receiver support.
@@ -23,15 +24,18 @@ Define_ProtocolTest(wifi_11b_pbcc)
 {
     return ProtocolTest("wifi_11b_pbcc")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211HrDsssMode *>(txMode(c.event));
-                      if (!m) return false;
-                      return m == &Ieee80211HrDsssCompliantModes::hrDsssMode5_5MbpsPbccLongPreamble ||
-                             m == &Ieee80211HrDsssCompliantModes::hrDsssMode11MbpsPbccLongPreamble ||
-                             m == &Ieee80211HrDsssCompliantModes::hrDsssMode11MbpsPbccShortPreamble;
-                  })
-                  .describe("a data frame transmitted with PBCC coding").within(2.5));
+                  .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 sends the uplink UDP DATA").within(2.5))
+        .once(on("ap.wlan[0].radio").signal("packetSentToUpper")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto indication = c.event.packet->findTag<Ieee80211ModeInd>();
+                      auto mode = indication ? dynamic_cast<const Ieee80211HrDsssMode *>(indication->getMode()) : nullptr;
+                      if (c.event.packet->hasBitError() || !mode || mode->getDataMode()->getNetBitrate() != bps(5500000))
+                          throw cRuntimeError("Expected successful 5.5 Mb/s HR/DSSS reception before probing PBCC");
+                      return mode == &Ieee80211HrDsssCompliantModes::hrDsssMode5_5MbpsPbccLongPreamble;
+                  }).describe("the AP receives that DATA in a 5.5 Mb/s PBCC mode").within(0.01));
 }
 
 } // namespace protocoltest
@@ -46,6 +50,6 @@ Define_ProtocolTest(wifi_11b_pbcc)
 include ../../ini/_b.ini
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_11b_pbcc "deadline missed for step 0"
+%postrun-command: python3 ../../check_feature_probe.py wifi_11b_pbcc "assertion failed for step 1" "the predicate does not hold"
 %contains: stdout
 PROTOCOLTEST wifi_11b_pbcc: PASS

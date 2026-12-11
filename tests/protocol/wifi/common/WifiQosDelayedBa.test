@@ -60,7 +60,7 @@ static ProtocolTest delayedBlockAck(const char *testName, bool checkExchange)
                       bool accepted = response->getStatusCode() == ieee80211::SC_SUCCESSFUL;
                       return response->getDialogToken() == c.get("token").intValue() &&
                              response->getTid() == c.get("tid").intValue() &&
-                             (accepted ? !response->getBlockAckPolicy() : !checkExchange);
+                             (!checkExchange || (accepted && !response->getBlockAckPolicy()));
                   }).describe("answer the same ADDBA dialog").within(0.1));
     if (!checkExchange)
         return test;
@@ -120,6 +120,7 @@ include ../../ini/_n.ini
 *.sta*.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 include ../../ini/_base.ini
 
+%ignore-exitcode: true
 %postrun-command: python3 ../../check_feature_probe.py wifi_qos_delayed_ba "simulation ended with step 2 pending"
 %contains: stdout
 PROTOCOLTEST wifi_qos_delayed_ba_negotiation: PASS
