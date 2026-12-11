@@ -1,6 +1,8 @@
 %description:
 Send two classified flows (TIDs 0 and 5) in an ordinary VHT BSS. Verify that
 the AP does not send an unsolicited Multi-TID Block Ack to the originator.
+Correlate an ordinary Compressed Block Ack with an actual BAR for one
+of those TIDs.
 Traffic in multiple TIDs does not create the PSMP schedule and acknowledgment
 conditions of IEEE 802.11-2016 10.29.2.7. The deferred Multi-TID exchange remains
 documented in doc/project/evidence/model/wifi/results.md#deferred-repair-expectations.
@@ -8,8 +10,7 @@ documented in doc/project/evidence/model/wifi/results.md#deferred-repair-expecta
 %file: Ac_MultiTidBa.cc
 // Contributor: Miguel González-López (two-TID traffic stimulus and Block Ack assertions)
 
-#include "ProtocolTest.h"
-#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "WifiCompressedBlockAckTest.h"
 
 namespace inet {
 namespace protocoltest {
@@ -40,9 +41,30 @@ Define_ProtocolTest(wifi_11ac_multi_tid_ba)
                              ba->getTransmitterAddress().getInt() == (uint64_t)c.get("recipient").intValue();
                   })
                   .describe("an unsolicited Multi-TID Block Ack from the AP to sta1").within(1.0)))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("has(Ieee80211CompressedBlockAckReq)")
+                  .assertEvent([](const MatchContext& c) {
+                      auto bar = c.event.packet->peekAtFront<Ieee80211CompressedBlockAckReq>();
+                      return isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *bar, false) &&
+                          (bar->getTidInfo() == 0 || bar->getTidInfo() == 5);
+                  })
+                  .capture("tid", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<Ieee80211CompressedBlockAckReq>()->getTidInfo());
+                  })
+                  .capture("sequence", [](const PacketEvent& e) {
+                      return cValue(e.packet->peekAtFront<Ieee80211CompressedBlockAckReq>()->getStartingSequenceNumber().get());
+                  }).describe("the AP receives an ordinary Compressed BAR for one active TID").within(1.0))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 25")
+                  .capture("baTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the AP sends a Block Ack after the selected BAR").within(0.02))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("has(Ieee80211CompressedBlockAck) && ieee80211mac.receiverAddress.getInt() == {originator} && ieee80211mac.transmitterAddress.getInt() == {recipient}")
-                  .describe("a Compressed Block Ack from the AP to sta1").within(1.0));
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("baTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                      return ba && isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *ba, true) &&
+                          ba->getTidInfo() == c.get("tid").intValue() &&
+                          ba->getStartingSequenceNumber().get() == c.get("sequence").intValue();
+                  }).describe("sta1 receives the same Compressed Block Ack for the soliciting BAR").within(0.02));
 }
 
 } // namespace protocoltest
