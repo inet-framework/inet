@@ -16,9 +16,12 @@
 #ifndef __INET_PROTOCOLTEST_WIFI_WIFITESTSUPPORT_H
 #define __INET_PROTOCOLTEST_WIFI_WIFITESTSUPPORT_H
 
+#include <map>
+
 #include "ProtocolTest.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211DsssMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HrDsssMode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211OfdmMode.h"
@@ -32,6 +35,18 @@ namespace protocoltest {
 
 using namespace inet::physicallayer;
 using namespace inet::units::values;
+
+class RadioTransmissionStarts : public cListener
+{
+  public:
+    std::map<intval_t, simtime_t> starts;
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
+    {
+        auto transmission = check_and_cast<const ITransmission *>(object);
+        starts.emplace(transmission->getPacket()->getTreeId(), transmission->getStartTime());
+    }
+};
 
 // The PHY transmission mode of a frame, read off its Ieee80211ModeReq tag (or nullptr).
 inline const IIeee80211Mode *txMode(const PacketEvent& e)

@@ -3,13 +3,10 @@
 #ifndef __INET_PROTOCOLTEST_WIFI_WIFIIMMEDIATEACKTEST_H
 #define __INET_PROTOCOLTEST_WIFI_WIFIIMMEDIATEACKTEST_H
 
-#include <map>
-
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
-#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
@@ -18,21 +15,9 @@ namespace protocoltest {
 using namespace ieee80211;
 using namespace physicallayer;
 
-class ApTransmissionProbe : public cListener
-{
-  public:
-    std::map<long, simtime_t> starts;
-
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
-    {
-        auto transmission = check_and_cast<const ITransmission *>(object);
-        starts.emplace(transmission->getPacket()->getTreeId(), transmission->getStartTime());
-    }
-};
-
 inline ProtocolTest testImmediateAck(const char *testName, simtime_t sifs)
 {
-    auto apTransmissions = std::make_shared<ApTransmissionProbe>();
+    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
     return ProtocolTest(testName)
         .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
             radio->subscribe(transmissionStartedSignal, apTransmissions.get());
