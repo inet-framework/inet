@@ -3,6 +3,8 @@ Check Action handling during the final ADDBA Request ACK wait through initialize
 The fixture injects the receive-start at SIFS and the completed Action after its PPDU airtime,
 using the ordinary ACK start timeout. Matching success and rejection must suppress obsolete
 request failure. Wrong-token and unrelated-Action controls must retain ordinary request failure.
+After a matching Action, the queued DATA must transmit outside Action dispatch.
+The single-radio fixture disables compulsory Basic opening RTS/CTS because it has no CTS peer.
 This models the originator's handling of an unexpected Action in place of its ACK.
 
 %extraargs: -r 0..3
@@ -30,6 +32,8 @@ class ResponseWaitHcf : public Hcf {
     int delbas = 0;
     int linkBreaks = 0;
     int requestOutcomes = 0;
+    int64_t deferredDataTreeId = -1;
+    bool deferredDataTransmitted = false;
     bool injected = false;
     bool dispatchingAction = false;
     void begin() {
@@ -46,7 +50,8 @@ class ResponseWaitHcf : public Hcf {
         request->setDialogToken(37);
         request->setBlockAckPolicy(true);
         request->setBufferSize(64);
-        request->setStartingSequenceNumber(SequenceNumberCyclic(100));
+        // The fresh originator assigns sequence number zero to the first queued DATA.
+        request->setStartingSequenceNumber(SequenceNumberCyclic(0));
         handler->prepare(request);
         auto data = makeShared<Ieee80211DataHeader>();
         data->setType(ST_DATA_WITH_QOS);
@@ -56,6 +61,7 @@ class ResponseWaitHcf : public Hcf {
         data->setAddress3(peer);
         data->setTid(5);
         auto packet = new Packet("deferred-data", data);
+        deferredDataTreeId = packet->getTreeId();
         packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         processUpperFrame(packet, data);
@@ -82,17 +88,21 @@ class ResponseWaitHcf : public Hcf {
             }
             else
                 ASSERT(agreement == nullptr || !agreement->getIsAddbaResponseReceived());
+            scheduleAfter(SimTime(500, SIMTIME_US), new cMessage("verifyDeferredData"));
         }
         else {
             ASSERT(failures == 1);
             ASSERT(linkBreaks == 1);
             ASSERT(requestOutcomes == 1);
             ASSERT(agreement == nullptr || !agreement->getIsAddbaResponseReceived());
+            finishTest();
         }
+    }
+  protected:
+    void finishTest() {
         std::cout << "Block Ack response-wait assertions passed.\n";
         endSimulation();
     }
-  protected:
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override {
         if (signal == linkBrokenSignal)
             linkBreaks++;
@@ -156,11 +166,21 @@ class ResponseWaitHcf : public Hcf {
             delete message;
             verify();
         }
+        else if (message->isName("verifyDeferredData")) {
+            delete message;
+            ASSERT(deferredDataTransmitted);
+            finishTest();
+        }
         else
             Hcf::handleMessage(message);
     }
     void originatorProcessTransmittedFrame(Packet *packet) override {
         auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (packet->getTreeId() == deferredDataTreeId) {
+            auto data = packet->peekAtFront<Ieee80211DataHeader>();
+            ASSERT(injected && !dispatchingAction && data->getReceiverAddress() == peer && data->getTid() == 5);
+            deferredDataTransmitted = true;
+        }
         Hcf::originatorProcessTransmittedFrame(packet);
         if (request) {
             attempts++;
@@ -240,6 +260,7 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.scenario = ${0..3}
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
+**.wlan[*].mac.hcf.rtsPolicy.requireRtsCtsForBasicBlockAckOpening = false
 **.mgmtAndNonQoSRecoveryProcedure.shortRetryLimit = 1
 **.mgmtAndNonQoSRecoveryProcedure.longRetryLimit = 1
 **.mobility.initFromDisplayString = false
