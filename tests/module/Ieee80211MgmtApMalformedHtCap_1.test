@@ -30,6 +30,7 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         uint64_t transactionId = 0;
         Ieee80211StatusCode statusCode = SC_SUCCESSFUL;
         short aid = 0;
+        Ptr<const Ieee80211AssociationResponseFrame> successfulAssociationResponse;
     };
 
     std::vector<SentFrame> sentFrames;
@@ -52,6 +53,8 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         if (auto resp = dynamicPtrCast<const Ieee80211AssociationResponseFrame>(body)) {
             f.statusCode = static_cast<Ieee80211StatusCode>(resp->getStatusCode());
             f.aid = resp->getAid();
+            if (f.statusCode == SC_SUCCESSFUL)
+                f.successfulAssociationResponse = resp;
         }
         else if (auto reassResp = dynamicPtrCast<const Ieee80211ReassociationResponseFrame>(body)) {
             f.statusCode = static_cast<Ieee80211StatusCode>(reassResp->getStatusCode());
@@ -216,7 +219,14 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
         mgmt->submitAssociationRequest(sta1, false);
         ASSERT(mgmt->getSubmittedResponse().name == "AssocResp-OK");
         ASSERT(mgmt->getSubmittedResponse().statusCode == SC_SUCCESSFUL);
-        ASSERT(mgmt->getSubmittedResponse().aid > 0);
+        const auto& accepted = mgmt->getSubmittedResponse();
+        ASSERT(accepted.aid >= 1 && accepted.aid <= 2007);
+        ASSERT(accepted.successfulAssociationResponse);
+        Packet serializedResponse("association-response", accepted.successfulAssociationResponse);
+        const auto bytes = serializedResponse.peekAllAsBytes()->getBytes();
+        ASSERT(bytes.size() >= 6);
+        const auto encodedAid = bytes[4] | (bytes[5] << 8);
+        ASSERT(encodedAid == (0xc000 | accepted.aid));
         mgmt->finishResponse(sta1, ST_ASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));
         ASSERT(mib->bssAccessPointData.stations.at(sta1) == Ieee80211Mib::ASSOCIATED);
