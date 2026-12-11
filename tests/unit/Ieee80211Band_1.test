@@ -13,15 +13,12 @@ using namespace inet::units::values;
 %activity:
 
 const auto *band = &Ieee80211CompliantBands::band2_4GHz;
-ASSERT(band->getStandardChannelNumber(0) == 1);
-ASSERT(band->getStandardChannelNumber(6) == 7);
-ASSERT(band->getStandardChannelNumber(13) == 14);
-ASSERT(band->getChannelIndex(1) == 0);
-ASSERT(band->getChannelIndex(7) == 6);
-ASSERT(band->getChannelIndex(14) == 13);
-
-for (int channelIndex = 0; channelIndex < band->getNumChannels(); channelIndex++)
-    ASSERT(band->getChannelIndex(band->getStandardChannelNumber(channelIndex)) == channelIndex);
+ASSERT(band->getNumChannels() == 14);
+for (int channelNumber = 1; channelNumber <= 14; channelNumber++) {
+    const int channelIndex = channelNumber - 1;
+    ASSERT(band->getStandardChannelNumber(channelIndex) == channelNumber);
+    ASSERT(band->getChannelIndex(channelNumber) == channelIndex);
+}
 
 // IEEE Std 802.11-2024, Annex E, Table E-4: valid 2.4 GHz HT40
 // primary/secondary tuples. Offset 1 is secondary above; 3 is below.

@@ -1,17 +1,16 @@
 %description:
-Testing TCP communication speed
-    TCP
-    TcpNsc
+Measure delivered payload throughput for ten client-server pairs through an access point.
 %#--------------------------------------------------------------------------------------------------------------
-%testprog: opp_run
+%testprog: inet -u Cmdenv -n . -f omnetpp.ini
 %#--------------------------------------------------------------------------------------------------------------
 %file: test.ned
 
 import inet.applications.ethernet.EtherAppClient;
-import inet.queueing.Sink;
+import inet.applications.ethernet.EtherAppServer;
 import inet.linklayer.ieee80211.Ieee80211Interface;
 import inet.mobility.single.CircleMobility;
 import inet.mobility.static.StationaryMobility;
+import inet.networklayer.common.InterfaceTable;
 import inet.node.wireless.AccessPoint;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 
@@ -30,6 +29,13 @@ module WirelessAPSimplified extends AccessPoint
         wlan[*].agent.typename = "";
 }
 
+simple ThroughputSink extends EtherAppServer
+{
+    parameters:
+        // The historical throughput denominator was the final reception time.
+        @statistic[lastPacketReceived](source=time(packetReceived); record=last; unit=s);
+}
+
 module ThroughputClient
 {
     parameters:
@@ -38,14 +44,17 @@ module ThroughputClient
         int maxSrv;
         @networkNode();
         @display("i=device/wifilaptop");
-        **.interfaceTableModule = "";
+        *.interfaceTableModule = "^.interfaceTable";
+        wlan.radio.antenna.mobilityModule = "^.^.^.mobility";
     gates:
         input radioIn @directIn;
 
     submodules:
+        interfaceTable: InterfaceTable;
         cli: EtherAppClient {
             parameters:
-                destAddress = "20:00:00:00:00:0"+string(idx % maxSrv);
+                interface = "wlan";
+                destAddress = "20:00:00:00:00:0"+string(parent.idx % parent.maxSrv);
                 @display("b=40,24;p=180,60,col");
         }
         wlan: Ieee80211NicSTASimplified {
@@ -54,12 +63,13 @@ module ThroughputClient
         }
         mobility: CircleMobility {
             parameters:
-                startAngle = 360deg * idx / maxCli;
+                startAngle = 360deg * parent.idx / parent.maxCli;
                 @display("p=50,141");
         }
     connections allowunconnected:
         wlan.radioIn <-- radioIn;
         cli.out --> wlan.upperLayerIn;
+        cli.in <-- wlan.upperLayerOut;
 }
 
 module ThroughputServer
@@ -69,12 +79,14 @@ module ThroughputServer
         int maxSrv;
         @networkNode();
         @display("i=device/wifilaptop");
-        **.interfaceTableModule = "";
+        *.interfaceTableModule = "^.interfaceTable";
+        wlan.radio.antenna.mobilityModule = "^.^.^.mobility";
     gates:
         input radioIn @directIn;
 
     submodules:
-        sink: Sink {
+        interfaceTable: InterfaceTable;
+        sink: ThroughputSink {
             parameters:
                 @display("p=210,68,col");
         }
@@ -84,12 +96,13 @@ module ThroughputServer
         }
         mobility: StationaryMobility {
             parameters:
-                initialX = 350m * (idx+1) / maxSrv;
+                initialX = 350m * (parent.idx+1) / parent.maxSrv;
                 @display("p=50,141");
         }
     connections allowunconnected:
         wlan.radioIn <-- radioIn;
-        sink.in++ <-- wlan.upperLayerOut;
+        sink.in <-- wlan.upperLayerOut;
+        sink.out --> wlan.upperLayerIn;
 }
 
 network Throughput
@@ -102,16 +115,16 @@ network Throughput
         cliHost[numCli]: ThroughputClient {
             parameters:
                 idx = index;
-                maxCli = numCli;
-                maxSrv = numSrv;
-                wlan.mac.address = "auto";
+                maxCli = parent.numCli;
+                maxSrv = parent.numSrv;
+                wlan.address = "auto";
                 @display("r=,,#707070");
         }
         srvHost[numSrv]: ThroughputServer {
             parameters:
                 idx = index;
-                maxSrv = numSrv;
-                wlan.mac.address = "20:00:00:00:00:0"+string(index);
+                maxSrv = parent.numSrv;
+                wlan.address = "20:00:00:00:00:0"+string(index);
                 @display("p=350,350;r=,,#707070");
         }
         ap: WirelessAPSimplified {
@@ -129,9 +142,9 @@ network Throughput
 
 [General]
 network = Throughput
-#cmdenv-output-file = omnetpp.log
-#debug-on-errors = true
 sim-time-limit = 50s
+seed-set = 0
+cmdenv-express-mode = true
 **.vector-recording = false
 
 **.constraintAreaMinX = 0m
@@ -141,121 +154,47 @@ sim-time-limit = 50s
 **.constraintAreaMaxY = 400m
 **.constraintAreaMaxZ = 0m
 
-**.debug = true
-**.coreDebug = false
 **.channelNumber = 0
-**.mgmt.numChannels = 1
 
 # positions
 **.mobility.cx = 200m
 **.mobility.cy = 200m
 **.mobility.r = 100m
-**.mobility.speed = 1 mps
+**.mobility.speed = 1mps
 **.mobility.updateInterval = 100ms
 
+# The historical workload starts all ten periodic sources together.
+*.radioMedium.sameTransmissionStartTimeCheck = "ignore"
+
 # access point
-**.ap.wlan*.mac.address = "10:00:00:00:00:00"
+**.ap.wlan*.address = "10:00:00:00:00:00"
 **.mgmt.accessPointAddress = "10:00:00:00:00:00"
 
 # nic settings
-**.wlan*.*.dataBitrate = 11Mbps
-**.wlan*.*.mgmtBitrate = 11Mbps
-**.wlan*.*.multicastBitrate = 11Mbps
-**.wlan*.*.controlBitrate = 11Mbps
-**.mac.address = "auto"
-**.mac.queue.packetCapacity = 14
-**.mac.rtsThresholdBytes = 3000B
+**.wlan*.bitrate = 11Mbps
+**.wlan*.mac.dcf.rateSelection.mgmtFrameBitrate = 11Mbps
+**.wlan*.mac.dcf.rateSelection.multicastFrameBitrate = 11Mbps
+**.wlan*.mac.dcf.rateSelection.controlFrameBitrate = 11Mbps
+**.wlan*.mac.dcf.rateSelection.responseAckFrameBitrate = 11Mbps
+**.mac.dcf.channelAccess.pendingQueue.packetCapacity = 14
+**.mac.dcf.rtsPolicy.rtsThreshold = 3000B
+
 
 # cli
 **.cli.reqLength = 1250B
-**.cli.respLength = 0
-**.cli.destStation = ""
+**.cli.respLength = 0B
 
-description = "10 host to 10 host over AP"
+description = "10 hosts to 10 hosts over AP"
 Throughput.numCli = 10
 Throughput.numSrv = 10
 **.cli.sendInterval = 30ms
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: Rscript check.r
-%#--------------------------------------------------------------------------------------------------------------
-%file: check.r
-#!/usr/bin/env Rscript
-
-options(echo=FALSE)
-options(width=160)
-library("omnetpp", warn.conflicts=FALSE)
-
-#TEST parameters
-scafile <- 'results/General-#0.sca'
-linecount <- 10 # count of client-server pairs
-rcvdBytes <-  11000000/8 # bytes
-expectedRate <- 24.35 # %
-maxDeviation <- 2.0 # %   (checking expectedRate +/- maxDeviation)
-unbalancedRate <- 25.0 # %
-
-# begin TEST:
-expectedRateMin <- expectedRate - maxDeviation
-expectedRateMax <- expectedRate + maxDeviation
-
-dataset <- loadDataset(scafile)
-
-cat("\nOMNETPP TEST RESULT:\n")
-
-sink <- dataset$scalars[grep("\\.srvHost\\[\\d\\]\\.sink", dataset$scalars$module),]
-#print(sink) ### debug
-secs <- (sink$value[sink$name == "packetReceived:count"] / sink$value[sink$name == "packetPerSec"])
-sinkRcvd <- sink[sink$name == "packetReceived:sum(packetBytes)",]
-
-#print(sinkRcvd) ### debug
-cnt <- length(sinkRcvd$value)
-#print(cnt) ### debug
-
-cat("  IEEE80211 TEST RESULT:\n")
-
-sinkRcvd$rate <- sinkRcvd$value * 100 / (rcvdBytes * secs)
-
-avgValue <- sum(sinkRcvd$value) / length(sinkRcvd$value)
-sinkRcvd$urate <- (sinkRcvd$value - avgValue) * 100 / avgValue
-
-cat("    SPEED ")
-
-rate <- sum(sinkRcvd$value) * 100 / (rcvdBytes * max(secs))
-isGood <- (rate >= expectedRateMin) & (rate <= expectedRateMax)
-if(length(sinkRcvd$value) == linecount & isGood)
-{
-    cat("OK\n")
-} else {
-    cat("BAD: rate is", rate, "%, expected rate is", expectedRate, "%\n")
-    print(sinkRcvd)
-    cat("\n")
-}
-
-sinkRcvd$isGood <- (sinkRcvd$urate >= -unbalancedRate) & (sinkRcvd$urate <= unbalancedRate)
-
-#print(sinkRcvd)
-
-cat("    BALANCE ")
-
-if(length(sinkRcvd$value) == linecount & min(sinkRcvd$isGood))
-{
-    cat("OK\n")
-} else {
-    cat("BAD:\n")
-#    print(sinkRcvd[!sinkRcvd$isGood,])
-    print(sinkRcvd)
-    cat("\n")
-}
-
-cat("END\n")
-
+%postrun-command: python3 "$INET_ROOT/tests/statistical/files/check_ieee80211_throughput.py" 'results/General-#0.sca' 10 24.35 2.0 --balance-deviation 25.0
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 
-OMNETPP TEST RESULT:
-  IEEE80211 TEST RESULT:
-    SPEED OK
-    BALANCE OK
-END
+SPEED OK
+BALANCE OK
 
 %#--------------------------------------------------------------------------------------------------------------

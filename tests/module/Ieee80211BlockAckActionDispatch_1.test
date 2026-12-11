@@ -3,7 +3,8 @@ Check duplicate Block Ack Actions through initialized production HCF.
 The test observes response submission without a wireless transmission.
 HCF must acknowledge a MAC retry without a second agreement dispatch.
 
-The deadline check derives 5 ms from an agreement created at 1 ms with a 4 ms timeout.
+The recipient agreement created at 1 ms with a 4 ms timeout expires at 5 ms.
+Observe automatic scheduling, retirement, and DELBA submission for that peer and TID.
 
 %extraargs: -r 0..2
 
@@ -17,6 +18,11 @@ The deadline check derives 5 ms from an agreement created at 1 ms with a 4 ms ti
 
 namespace inet::ieee80211 {
 class ActionDispatchHcf : public Hcf {
+  private:
+    const MacAddress peer{"02:00:00:00:00:02"};
+    simtime_t teardownTime = SIMTIME_ZERO;
+    Ptr<const Ieee80211Delba> teardown;
+
   public:
     int dispatches = 0;
     int acknowledgments = 0;
@@ -24,19 +30,24 @@ class ActionDispatchHcf : public Hcf {
     int delivered = 0;
     Ptr<const Ieee80211AddbaResponse> response;
     Ptr<const Ieee80211BasicBlockAck> feedback;
-    void checkAgreementDeadline() {
-        Enter_Method("checkAgreementDeadline");
+    void startAgreementDeadlineCheck() {
+        Enter_Method("startAgreementDeadlineCheck");
         receiveRequest(false);
         auto expectedDeadline = SimTime(5, SIMTIME_MS);
-        ASSERT(recipientBlockAckAgreementHandler->computeEarliestExpirationTime() == expectedDeadline);
-        scheduleInactivityTimer();
-        ASSERT(inactivityTimer->getArrivalTime() == expectedDeadline);
-        cancelEvent(inactivityTimer);
+        auto agreement = recipientBlockAckAgreementHandler->getAgreement(5, peer);
+        ASSERT(agreement && agreement->getExpirationTime() == expectedDeadline);
+        ASSERT(inactivityTimer->isScheduled() && inactivityTimer->getArrivalTime() == expectedDeadline);
+    }
+    void checkAgreementExpired() {
+        Enter_Method("checkAgreementExpired");
+        ASSERT(recipientBlockAckAgreementHandler->getAgreement(5, peer) == nullptr);
+        ASSERT(teardown && teardownTime == SimTime(5, SIMTIME_MS));
+        ASSERT(teardown->getReceiverAddress() == peer && teardown->getTid() == 5 && !teardown->getInitiator());
     }
     void receiveRequest(bool retry) {
         Enter_Method("receiveRequest");
         auto header = makeShared<Ieee80211AddbaRequest>();
-        header->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
+        header->setTransmitterAddress(peer);
         header->setReceiverAddress(mac->getAddress());
         header->setSequenceNumber(SequenceNumberCyclic(10));
         header->setRetry(retry);
@@ -55,12 +66,12 @@ class ActionDispatchHcf : public Hcf {
         Enter_Method("checkNegotiatedWindow");
         receiveRequest(false);
         ASSERT(response != nullptr && response->getBufferSize() == 8);
-        auto agreement = recipientBlockAckAgreementHandler->getAgreement(5, MacAddress("02:00:00:00:00:02"));
+        auto agreement = recipientBlockAckAgreementHandler->getAgreement(5, peer);
         ASSERT(agreement != nullptr && agreement->getBufferSize() == 8);
         auto data = makeShared<Ieee80211DataHeader>();
         data->setType(ST_DATA_WITH_QOS);
         data->addChunkLength(QOSCONTROL_PART_LENGTH);
-        data->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
+        data->setTransmitterAddress(peer);
         data->setReceiverAddress(mac->getAddress());
         data->setAddress3(data->getTransmitterAddress());
         data->setTid(5);
@@ -106,8 +117,15 @@ class ActionDispatchHcf : public Hcf {
         delete packet;
     }
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
-        responses++;
-        response = dynamicPtrCast<const Ieee80211AddbaResponse>(header);
+        if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header)) {
+            ASSERT(teardown == nullptr);
+            teardown = delba;
+            teardownTime = simTime();
+        }
+        else if (auto addbaResponse = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
+            responses++;
+            response = addbaResponse;
+        }
         delete packet;
     }
 };
@@ -116,10 +134,15 @@ class ActionDispatchTest : public cSimpleModule {
   protected:
     void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("test")); }
     void handleMessage(cMessage *message) override {
-        delete message;
         auto hcf = check_and_cast<ActionDispatchHcf *>(getModuleByPath("^.host.wlan[0].mac.hcf"));
-        if (par("scenario").intValue() == 1)
-            hcf->checkAgreementDeadline();
+        if (par("scenario").intValue() == 1) {
+            if (simTime() == SimTime(1, SIMTIME_MS)) {
+                hcf->startAgreementDeadlineCheck();
+                scheduleAt(SimTime(5001, SIMTIME_US), message);
+                return;
+            }
+            hcf->checkAgreementExpired();
+        }
         else if (par("scenario").intValue() == 2)
             hcf->checkNegotiatedWindow();
         else {
@@ -133,6 +156,7 @@ class ActionDispatchTest : public cSimpleModule {
             ASSERT(hcf->response->getBufferSize() == 64);
             ASSERT(hcf->response->getBlockAckTimeoutValue() == SimTime(4, SIMTIME_MS));
         }
+        delete message;
         std::cout << "Block Ack Action dispatch assertions passed.\n";
     }
 };
@@ -156,7 +180,7 @@ network ActionDispatchNetwork {
 [General]
 network = ActionDispatchNetwork
 ned-path = .;../../../../src
-sim-time-limit = 2ms
+sim-time-limit = 6ms
 seed-set = 0
 *.test.scenario = ${scenario=0,1,2}
 cmdenv-express-mode = true
