@@ -12,8 +12,17 @@ pipe + sndcnt at each ACK, so the window comes down over the recovery; without P
 stays at ssthresh. PRR needs SACK; without SACK, the class is the same as off. This test separates "on" from "off".
 
 Host under test: host1, which sends 200000 bytes; the round trip is 40 ms, and the tap drops the 30th data segment
-once. Observation: level 2, in the instant of the threshold of the recovery, the window becomes
-pipe + sndcnt, above the threshold.
+once. PRR (RFC 9937, which replaces RFC 6937) sets "cwnd = inflight + SndCnt" "On every ACK starting or during
+fast recovery" (rfc9937.txt:452, 534); while inflight is above ssthresh, SndCnt is the proportional share of the
+delivered data, so cwnd comes down with inflight over the ACKs, and "On the completion of a PRR episode ...
+cwnd = ssthresh" (rfc9937.txt:554-556). Observation: level 2, in the instant of the threshold of the recovery,
+the window becomes pipe + sndcnt, above the threshold; then each later value of the window in the recovery is at
+most the value before it or the threshold (the slow-start reduction bound of PRR may raise cwnd only up to
+ssthresh, rfc9937.txt:518-527); and in the instant of the ACK that ends the recovery, the ACK of the data sent
+before it started (the RecoveryPoint, rfc6675.txt:417), the window is the threshold. The classic inflation of RFC
+5681, ssthresh + 3*SMSS and one SMSS more for each further duplicate ACK (rfc5681.txt:488-496), rises in the
+recovery and fails; a window that stays at its value from before the loss does not end at the threshold and
+fails. The test accepts PRR in bytes (RFC 9937) and in segments (Linux tcp_cwnd_reduction()).
 
 %# parameter: Tcp.prrEnabled
 %# class: on
@@ -22,16 +31,123 @@ pipe + sndcnt, above the threshold.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
+#include <vector>
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The wire and the window of host1, kept by observers that run beside the ordered steps.
+struct Value { double time; double cwnd; };
+static long highestSent = -1;       // one past the highest octet host1 has sent
+static long cumulativeAck = -1;     // the highest acknowledgment host1 has received
+static double thresholdAt = -1;     // the start of the recovery
+static long recoveryPoint = -1;     // highestSent at the start
+static double completionAt = -1;    // the ACK that reaches recoveryPoint
+static std::vector<Value> windows;  // the values of cwnd from the start of the recovery
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// Observer: every data segment of host1. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length > 0)
+        highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    return false;
+}
+
+// Observer: every ACK of host2. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    if (recoveryPoint >= 0 && completionAt < 0 && cumulativeAck >= recoveryPoint)
+        completionAt = context.event.time.dbl();
+    return false;
+}
+
+// Observers: the first finite threshold starts the recovery; the values of cwnd from then on. Never a match.
+static bool recordThreshold(const MatchContext& context)
+{
+    if (thresholdAt < 0 && context.event.value <= 1e8) {
+        thresholdAt = context.event.time.dbl();
+        recoveryPoint = highestSent;
+    }
+    return false;
+}
+
+static bool recordWindow(const MatchContext& context)
+{
+    if (thresholdAt >= 0)
+        windows.push_back({context.event.time.dbl(), context.event.value});
+    return false;
+}
+
+// In the recovery, each value of cwnd is at most the one before it or the threshold; in the instant of the ACK that
+// ends the recovery, cwnd is the threshold.
+static bool windowComesDown(const MatchContext& context)
+{
+    double threshold = context.get("threshold").doubleValue();
+    double previous = -1;
+    bool endsAtThreshold = false;
+    int values = 0;
+    for (auto& value : windows) {
+        if (value.time > completionAt)
+            break;
+        if (value.time == completionAt && value.cwnd == threshold)
+            endsAtThreshold = true;
+        if (value.time < completionAt) {
+            values++;
+            if (previous >= 0 && value.cwnd > std::max(previous, threshold)) {
+                EV_INFO << "cwnd rises from " << previous << " to " << value.cwnd << " at " << value.time << "\n";
+                return false;
+            }
+            previous = value.cwnd;
+        }
+    }
+    EV_INFO << values << " values of cwnd in the recovery, from " << (windows.empty() ? -1 : windows.front().cwnd)
+            << " to " << previous << "; the recovery ends at " << completionAt
+            << (endsAtThreshold ? " with cwnd = ssthresh" : " without cwnd = ssthresh") << "\n";
+    return completionAt > thresholdAt && values > 1 && endsAtThreshold;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpPrrEnabledOn")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every data segment of host1")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host2")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent(recordThreshold)
+                             .describe("each threshold of host1")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(recordWindow)
+                             .describe("each value of cwnd of host1")
+                             .within(5.0)))
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).drop()
                      .describe("the 30th data segment of host1, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -50,7 +166,12 @@ Define_ProtocolTestProgram()
                       return context.event.value > context.get("threshold").doubleValue();
                   })
                   .describe("the window at the start of the recovery: pipe + sndcnt, above the threshold")
-                  .within(0.001));
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& context) { return completionAt >= 0 && context.event.time.dbl() > completionAt; })
+                  .assertEvent(windowComesDown)
+                  .describe("the first ACK after the end of the recovery: the window came down over the ACKs to the threshold")
+                  .within(1.0));
 }
 
 %activity:

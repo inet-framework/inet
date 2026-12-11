@@ -9,9 +9,12 @@ each of the first dupthresh - 1 duplicate ACKs (TcpAlgorithmBase::receivedDuplic
 Rfc6675Recovery). This test separates "on" from "off".
 
 Host under test: host1, which sends 30000 bytes with an initial window of three segments; the
-tap drops the first one, so host2 answers the two others with duplicate ACKs. Observation:
-level 1, the first segment that host1 sends after the first duplicate ACK is new data: the
-fourth segment.
+tap drops the first one, so host2 answers the two others with duplicate ACKs. "On the first and
+second duplicate ACKs received at a sender, a TCP SHOULD send a segment of previously unsent
+data" (rfc5681.txt:473-477). The two duplicate ACKs arrive one frame time (about 120 us) apart.
+Observation: level 1, in the instant of the first duplicate ACK (within 1 us), host1 sends new
+data: the fourth segment; in the instant of the second duplicate ACK, the fifth. A sender that
+sends its first new segment only at the second duplicate ACK, or two at the first, fails.
 
 %# parameter: Tcp.limitedTransmitEnabled
 %# class: on
@@ -45,8 +48,18 @@ Define_ProtocolTestProgram()
              .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
              .first()
                   .assertPacket("tcp.sequenceNo == {isn} + 1 + 3 * 1448")
-             .describe("the next segment of host1, the fourth one")
-             .within(2.0));
+             .describe("the next segment of host1, the fourth one, in the instant of the first duplicate ACK")
+             .within(0.000001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 && pk.dataLength == tcp.headerLength")
+             .describe("the second duplicate ACK at host1")
+             .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
+             .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 4 * 1448")
+             .describe("the next segment of host1, the fifth one, in the instant of the second duplicate ACK")
+             .within(0.000001));
 }
 
 %activity:

@@ -24,7 +24,7 @@ Both tests: host A uses ECN (`tcpEcnMode = "rfc3168"`) and sends 100000 bytes to
 
 **Rfc3168EceAtOneSegmentWaitsForTimer.** Host A starts with a window of one segment (`initialWindow = "rfc2001"`). Assertions: after the ACK with ECE, host A sends no data segment for 0.9 s, less than the lower limit of the RTO; then it sends the next data segment within 3 s; the run ends with the acknowledgment of all data. Before the commit, host A sends the next data segment at the ACK with ECE, at 0.40025684 s; after it, the test passes.
 
-**Rfc3168EceAtTwoSegmentsSendsAtOnce.** Host A starts with a window of two segments (`initialCwnd = 2`), and host B acknowledges both with one ACK with ECE. The halving to one segment is a decrease, so no wait: the next data segment leaves in the same event. It passes before and after the commit, and it fails for a wait that starts also after a halving.
+**Rfc3168EceAtTwoSegmentsSendsAtOnce.** Host A starts with a window of two segments (`initialCwnd = 2`), and host B acknowledges both with one ACK with ECE. The halving to one segment is a decrease, so no wait: the next data segment leaves in the same event. It passes before and after the commit, and it fails for a wait that starts also after a halving. Since step S5 of the TCP test repairs, that segment must carry CWR (RFC 3168 section 6.1.2: "the first new data packet sent after the window reduction"), and no second data segment may leave in the same instant, because the halved window is one segment: a sender that ignores the ECE fails.
 
 ## Protocol diagrams
 

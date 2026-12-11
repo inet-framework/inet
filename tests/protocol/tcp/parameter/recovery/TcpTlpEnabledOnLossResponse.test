@@ -12,8 +12,16 @@ sets the threshold for a fast recovery and the window to it. This facet comes fr
 
 Host under test: host1, with a link delay of 10 ms; host1 sends 4344 bytes (3 segments) at
 0.2 s and 1448 bytes at 1.5 s, and the tap drops the third segment the first time.
-Observation: level 1 and 2, the probe sends the third segment again, and at the ACK of the
-data of 1.5 s a threshold comes.
+Observation: level 1 and 2, the probe sends the third segment again, and in the instant of the
+ACK of the data of 1.5 s, the first ACK above TLP.end_seq (rfc8985.txt:1114-1121, 1131-1134),
+a threshold comes. The response is "equivalent to a fast recovery": ssthresh is "no more than"
+max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379, 483-484), with FlightSize the 1448 bytes of the
+data of 1.5 s, so at most 2896 here, and cwnd is the threshold ("(4.2) ssthresh = cwnd",
+rfc6675.txt:422; "cwnd = ssthresh" at the end of a PRR episode, rfc9937.txt:554-556), as the
+title says. Observers keep FlightSize and SMSS from the segments and the ACKs; 1 ms after the
+threshold, nothing is in flight and the window that the connection holds must be the threshold.
+A response that publishes a threshold but keeps the window, or a threshold from cwnd (3638 =
+7276 / 2 here), fails.
 
 %# parameter: Tcp.tlpEnabled
 %# class: on-loss-response
@@ -22,16 +30,76 @@ data of 1.5 s a threshold comes.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// What host1 has sent and what host2 has acknowledged, kept by observers that run beside the ordered steps.
+static long smss = 0;               // the largest data length of host1: SMSS
+static long highestSent = -1;       // one past the highest octet host1 has sent
+static long cumulativeAck = -1;     // the highest acknowledgment host1 has received
+static long flightBeforeAck = -1;   // FlightSize just before the last ACK
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// Observer: every data segment of host1. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length > 0) {
+        smss = std::max(smss, length);
+        highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    }
+    return false;
+}
+
+// Observer: every ACK of host2. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    flightBeforeAck = highestSent - cumulativeAck;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    return false;
+}
+
+// RFC 5681 equation (4) with FlightSize before the ACK that ends the TLP episode.
+static bool equationFour(const MatchContext& context)
+{
+    double bound = std::max(flightBeforeAck / 2.0, 2.0 * smss);
+    EV_INFO << "ssthresh " << context.event.value << ", at most max(" << flightBeforeAck << " / 2, 2 * " << smss << ") = "
+            << bound << "\n";
+    return flightBeforeAck > 0 && context.event.value <= bound;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpTlpEnabledOnLossResponse")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every data segment of host1")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host2")
+                             .within(3.0)))
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 2 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
                      .describe("the third data segment of host1, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -53,8 +121,14 @@ Define_ProtocolTestProgram()
              .within(1.5))
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
-                  .describe("the threshold of the loss response")
-                  .within(0.01));
+                  .first()
+                  .assertEvent(equationFour)
+                  .capture("threshold", [](const PacketEvent& event) { return cValue((intval_t)event.value); })
+                  .describe("the threshold of the loss response, in the instant of that ACK: at most max(FlightSize / 2, 2*SMSS)")
+                  .within(0.000001))
+        .act(action().after(0.001)
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd == {threshold}")
+                 .describe("1 ms later, with nothing in flight, the window that the connection holds is the threshold"));
 }
 
 %activity:

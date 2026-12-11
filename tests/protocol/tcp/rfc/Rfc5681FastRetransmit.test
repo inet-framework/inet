@@ -26,19 +26,45 @@ each duplicate acknowledgment takes one segment out of the data the model counts
 (an inferred SACK), and the published `cwnd` stays at the threshold. The two forms give the
 same sending room, but the published value is not the RFC's variable. So the check reads the
 rule where it acts: a guard forbids any segment of new data that host A sends in recovery and
-that takes FlightSize past the threshold plus 3 + k segments, with k the further duplicates.
-Two observers keep FlightSize and k from the segments and the acknowledgments.
+that takes FlightSize past the threshold plus 3 + k segments, with k the further duplicates
+(rfc5681.txt:488-496). The window also has a lower bound: "When previously unsent data is
+available and the new value of cwnd and the receiver's advertised window allow, a TCP SHOULD
+send 1*SMSS bytes of previously unsent data" (rfc5681.txt:521-523). This is a SHOULD, so the
+test takes the lower bound from Linux, under decision D4 of the TCP test repairs: after each
+ACK, tcp_ack() is followed by tcp_data_snd_check() (tcp_input.c:6556-6558 on the fast path,
+6645-6658 on the slow path), which calls tcp_push_pending_frames() (tcp_input.c:6073-6075), and
+tcp_write_xmit() sends the queued segments until tcp_cwnd_test() gives no more room or
+tcp_snd_wnd_test() fails, the test of the window of the receiver (tcp_output.c:3008-3026). Linux
+counts its window in recovery by PRR, not by the inflation of RFC 5681, but it too sends at each
+ACK all that its window and the window of the receiver allow. So after each duplicate in
+recovery, when host A has sent what that instant lets it send, the room that the inflated window
+and the window of host B leave must be less than one segment; a sender that does not inflate
+the window, and so sends no new data in recovery, fails. RFC 5681 lets a TCP "limit the number
+of times cwnd is artificially inflated during loss recovery to the number of outstanding
+segments" (rfc5681.txt:511-513), so the lower bound holds only while 3 + k is at most the
+number of segments outstanding at the third duplicate. Observers keep FlightSize and k from the
+segments and the acknowledgments, and the last threshold from its signal.
+
+**The threshold follows equation (4).** "When the third duplicate ACK is received, a TCP MUST
+set ssthresh to no more than the value given in equation (4)" (rfc5681.txt:483-484), max
+(FlightSize / 2, 2*SMSS) (rfc5681.txt:379), and "additional data sent in limited transmit MUST
+NOT be included in this calculation" (rfc5681.txt:484-486). Limited Transmit, on by default,
+sends one new segment at each of the first two duplicates, so the observers keep FlightSize at
+the third duplicate without them. The threshold must come in the instant of the third
+duplicate and be at most that value: ssthresh = cwnd or = FlightSize, which are larger here,
+fails.
 
 **The scenario runs the RFC 5681 algorithm.** The defaults replace it: SACK brings RFC 6675,
-RACK-TLP and PRR replace the threshold of duplicates and the window of steps 3 to 5, and
-CUBIC has its own threshold. The ini selects Reno without SACK, with the threshold of three
-duplicates and without PRR, and says why.
+RACK-TLP and PRR replace the threshold of duplicates and the window of steps 3 to 5, and the
+default algorithm, TcpNewReno (Tcp.ned:533), changes the recovery by RFC 6582. The ini selects
+Reno without SACK, with the threshold of three duplicates and without PRR, and says why.
 
 **The model conforms.** The relay removes exactly one frame, host B repeats its
-acknowledgment, and host A repairs the loss on the third duplicate. The threshold falls, the
-new data that host A sends in recovery stays within the inflated window, and the repair
-leaves well inside one second. The guard was verified to judge real sends: with a bound one
-segment lower it fires at t=0.2017, where host A sends new data at the bound.
+acknowledgment, and host A repairs the loss on the third duplicate. FlightSize at the third
+duplicate is 13 segments without the two of Limited Transmit, so the threshold is 9412 bytes.
+Host A has 15 segments outstanding, so the window allows new data from the seventh further
+duplicate on, and host A sends one new segment at each of the seventh to the tenth; each
+leaves a room of 724 bytes, less than one segment.
 
 Observation 4 of the check, that the window returns to the threshold when the repair is
 acknowledged, is not asserted here. The model publishes the window again at that point, but
@@ -46,12 +72,16 @@ telling that publication apart from the growth that follows it needs the acknowl
 new data as an anchor, and that anchor is the next check's subject. It is recorded as a
 sharpening candidate rather than claimed.
 
-**The retransmission carries a second bound.** It must arrive well before the retransmission
-timer would have fired, or a slow timer and fast retransmit look the same. The timer is at
-least one second here, and the step allows one.
+**The retransmission comes at the third duplicate.** "After receiving 3 duplicate ACKs, TCP
+performs a retransmission of what appears to be the missing segment, without waiting for the
+retransmission timer to expire" (rfc5681.txt:439-444), and "The lost segment starting at
+SND.UNA MUST be retransmitted" (rfc5681.txt:488). So the retransmission must leave in the
+instant of the third duplicate: a threshold of two duplicates sends it one ACK earlier, and a
+threshold of four one ACK later, so both fail, and so does a slow timer.
 
 %includes:
 #include <algorithm>
+#include <string>
 #include "ProtocolTest.h"
 #include "PacketField.h"
 
@@ -70,6 +100,18 @@ static long cumulativeAck = -1;   // the highest acknowledgment host A has recei
 static int duplicates = 0;        // consecutive duplicates of cumulativeAck
 static bool inRecovery = false;   // from the third duplicate to the next acknowledgment of new data
 static int furtherDuplicates = 0; // duplicates after the third, in recovery
+static long limitedTransmit = 0;  // the new data host A sent at the first two duplicates
+static double triggerAt = -1;     // when the third duplicate arrived
+static long flightAtTrigger = -1; // FlightSize at the third duplicate, without the data of Limited Transmit
+static long outstandingAtTrigger = -1; // all data outstanding at the third duplicate
+static double threshold = -1;     // the last value of the ssthresh signal of host A
+static long window = -1;          // the window of the last acknowledgment (the window scale is 0 here)
+static bool pending = false;      // a duplicate in recovery whose lower bound is checked at the next acknowledgment
+static int pendingFurther = 0;    // k of that duplicate
+static long pendingFlight = 0;    // FlightSize when that duplicate arrived, before the sends of its instant
+static int lowerBoundChecks = 0;  // the duplicates at which the lower bound was checked
+static int boundingChecks = 0;    // ... and at which the window let host A send new data
+static std::string lowerBoundViolation; // the first duplicate after which host A left a segment of room
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -104,8 +146,36 @@ static bool recordSent(const MatchContext& context)
     smss = std::max(smss, length);
     long end = fieldOf(packet, "tcp.sequenceNo") + length;
     lastSendWasNew = end > highestSent;
+    if (lastSendWasNew && !inRecovery && (duplicates == 1 || duplicates == 2))
+        limitedTransmit += end - std::max(highestSent, fieldOf(packet, "tcp.sequenceNo"));
     highestSent = std::max(highestSent, end);
     return false;
+}
+
+// Observer: the ssthresh signal of host A. Never a match.
+static bool recordThreshold(const MatchContext& context)
+{
+    threshold = context.event.value;
+    return false;
+}
+
+// The room that host A leaves after the sends of the instant of a duplicate in recovery: the window of RFC 5681
+// (the threshold plus 3 + k segments), and the window of host B, less what is in flight. Less than one segment
+// means that host A sent all that the window allowed (rfc5681.txt:521-523, a SHOULD; Linux sends at each ACK all
+// that its window allows, tcp_input.c:6073-6075 and tcp_output.c:3008-3026, which decision D4 follows).
+static void checkPendingLowerBound()
+{
+    if (!pending)
+        return;
+    pending = false;
+    double inflated = threshold + (3 + pendingFurther) * (double)smss;
+    double room = std::min(inflated - (double)(highestSent - cumulativeAck), (double)(cumulativeAck + window - highestSent));
+    lowerBoundChecks++;
+    if (inflated - (double)pendingFlight >= smss)
+        boundingChecks++;
+    if (room >= smss && lowerBoundViolation.empty())
+        lowerBoundViolation = "after the further duplicate " + std::to_string(pendingFurther) + ", a room of "
+                              + std::to_string((long)room) + " bytes";
 }
 
 // Observer: every acknowledgment host A receives. RFC 5681 section 2 counts an
@@ -120,20 +190,33 @@ static bool recordAck(const MatchContext& context)
     long ack = fieldOf(packet, "tcp.ackNo");
     if (ack < 0)
         return false;
+    // the sends of the instant of the previous duplicate are done
+    checkPendingLowerBound();
     if (ack > cumulativeAck) {
         cumulativeAck = ack;
         duplicates = 0;
         inRecovery = false;
+        limitedTransmit = 0;
     }
     else if (ack == cumulativeAck && dataLengthOf(packet) == 0) {
         duplicates++;
         if (duplicates == 3) {
             inRecovery = true;
             furtherDuplicates = 0;
+            triggerAt = context.event.time.dbl();
+            flightAtTrigger = highestSent - cumulativeAck - limitedTransmit;
+            outstandingAtTrigger = highestSent - cumulativeAck;
         }
         else if (inRecovery)
             furtherDuplicates++;
+        // the lower bound holds while the window was inflated at most once per outstanding segment
+        if (inRecovery && (3 + furtherDuplicates) * smss <= outstandingAtTrigger) {
+            pending = true;
+            pendingFurther = furtherDuplicates;
+            pendingFlight = highestSent - cumulativeAck;
+        }
     }
+    window = fieldOf(packet, "tcp.window");
     return false;
 }
 
@@ -141,6 +224,16 @@ static bool recordAck(const MatchContext& context)
 static bool thirdDuplicateAcknowledgment(const MatchContext&)
 {
     return inRecovery && duplicates == 3;
+}
+
+// RFC 5681 section 3.2, step 2: in the instant of the third duplicate, ssthresh is at most
+// max(FlightSize / 2, 2*SMSS), with FlightSize without the data of Limited Transmit.
+static bool equationFour(const MatchContext& context)
+{
+    double expected = std::max(flightAtTrigger / 2.0, 2.0 * smss);
+    EV_INFO << "ssthresh " << context.event.value << " at " << context.event.time << ", at most max(" << flightAtTrigger
+            << " / 2, 2 * " << smss << ") = " << expected << ", the third duplicate at " << triggerAt << "\n";
+    return context.event.value <= expected && context.event.time.dbl() == triggerAt;
 }
 
 // RFC 5681 section 3.2, steps 3 to 5: in recovery the window is the threshold plus three
@@ -157,14 +250,26 @@ static bool beyondTheInflatedWindow(const MatchContext& context)
     return flightSize > threshold + (3 + furtherDuplicates) * (double)smss;
 }
 
-// The repair must come well before the retransmission timer.
-static bool wellBeforeTheTimer(const MatchContext& context)
+// The repair leaves in the instant of the third duplicate (rfc5681.txt:439-444, 488).
+static bool atTheThirdDuplicate(const MatchContext& context)
 {
-    double lostAt = context.get("lostAt").doubleValue();
-    return context.event.time.dbl() - lostAt < 1.0;
+    return context.event.time.dbl() == triggerAt;
 }
 
-static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+// The first acknowledgment of new data after the third duplicate ends the recovery.
+static bool endOfTheRecovery(const MatchContext&)
+{
+    return triggerAt >= 0 && !inRecovery;
+}
+
+// Host A sent all that the inflated window allowed after each duplicate, and the window allowed new data at one of them.
+static bool lowerBoundHeld(const MatchContext&)
+{
+    EV_INFO << "lower bound checked at " << lowerBoundChecks << " duplicates, " << boundingChecks
+            << " of them let new data go" << (lowerBoundViolation.empty() ? "" : "; violated " + lowerBoundViolation) << "\n";
+    return lowerBoundViolation.empty() && boundingChecks > 0;
+}
+
 static cValue eventValue(const PacketEvent& event) { return cValue(event.value); }
 
 Define_ProtocolTestProgram()
@@ -184,12 +289,15 @@ Define_ProtocolTestProgram()
                              .filterEvent(recordAck)
                              .describe("every acknowledgment host A receives")
                              .within(20.0)))
-        // The segment that is removed. Remember where it starts and when it left.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent(recordThreshold)
+                             .describe("every value of ssthresh of host A")
+                             .within(20.0)))
+        // The segment that is removed. Remember where it starts.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
                   .filterEvent(dataSegment).nth(20)
                   .capture("lostSeq", "tcp.sequenceNo")
-                  .capture("lostAt", eventTime)
                   .describe("the segment the relay removes")
                   .within(20.0))
         // Host B answers each later segment with the same acknowledgment. The third of them
@@ -198,10 +306,12 @@ Define_ProtocolTestProgram()
                   .filterEvent(thirdDuplicateAcknowledgment)
                   .describe("the third duplicate acknowledgment")
                   .within(5.0))
-        // The threshold falls. Remember it, so the window can be judged against it.
+        // The threshold falls, in the same instant, to at most equation (4). Remember it, so the
+        // window can be judged against it.
         .once(on("host1.tcp").signal("ssthresh").first()
                   .capture("threshold", eventValue)
-                  .describe("the threshold after the third duplicate")
+                  .assertEvent(equationFour)
+                  .describe("the threshold in the instant of the third duplicate: at most max(FlightSize / 2, 2*SMSS)")
                   .within(1.0))
         // And the window becomes the threshold plus three segments, and grows by one segment
         // for each further duplicate. The window is what host A may have in flight, so the
@@ -210,13 +320,20 @@ Define_ProtocolTestProgram()
                              .filterEvent(beyondTheInflatedWindow)
                              .describe("a segment in recovery that takes FlightSize past the threshold plus 3 + k segments")
                              .within(1.0)))
-        // The missing segment is sent again at once, well before the timer would fire.
+        // The missing segment is sent again in the instant of the third duplicate.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {lostSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
-                  .assertEvent(wellBeforeTheTimer)
-                  .describe("the repair, well before the retransmission timer")
-                  .within(5.0));
+                  .assertEvent(atTheThirdDuplicate)
+                  .describe("the repair, in the instant of the third duplicate")
+                  .within(5.0))
+        // The recovery ends with the acknowledgment of new data; by then host A has sent all that
+        // the inflated window allowed after each duplicate.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterEvent(endOfTheRecovery)
+                  .assertEvent(lowerBoundHeld)
+                  .describe("the end of the recovery: host A filled the inflated window after each duplicate")
+                  .within(1.0));
 }
 
 %activity:
@@ -254,9 +371,9 @@ seed-set = 0
 # RFC 5681's fast retransmit and fast recovery are the algorithm of a TCP without SACK. The
 # defaults replace every part of it: SACK brings the recovery of RFC 6675, RACK-TLP
 # (RFC 8985) replaces the duplicate-acknowledgment threshold, Proportional Rate Reduction
-# (RFC 6937) replaces the window of steps 3 to 5, and CUBIC sets its own threshold
-# (RFC 9438 section 4.6). The check reads RFC 5681, so it runs Reno without SACK, with the
-# threshold of three duplicates and without PRR.
+# (RFC 6937) replaces the window of steps 3 to 5, and the default algorithm, TcpNewReno
+# (Tcp.ned:533), changes the recovery by RFC 6582. The check reads RFC 5681, so it runs Reno
+# without SACK, with the threshold of three duplicates and without PRR.
 **.tcp.tcpAlgorithmClass = "TcpReno"
 **.tcp.sackSupport = false
 **.tcp.lossDetectionMode = "dupthresh"

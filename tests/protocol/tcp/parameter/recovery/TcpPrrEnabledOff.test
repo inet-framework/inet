@@ -12,8 +12,25 @@ pipe + sndcnt at each ACK, so the window comes down over the recovery; without P
 stays at ssthresh. PRR needs SACK; without SACK, the class is the same as off. This test separates "off" from "on".
 
 Host under test: host1, which sends 200000 bytes; the round trip is 40 ms, and the tap drops the 30th data segment
-once. Observation: level 2, the window does not change in 30 ms after the threshold of the
-recovery, which lasts about two round trips.
+once. PRR needs SACK ("Requires sackSupport", Tcp.ned:547), and without SACK the recorded cwnd of a fast recovery
+stays at ssthresh also with PRR (Tcp.ned:278-282), so the test first observes that SACK is in use: the SYN of host1
+and the SYN-ACK of host2 carry SACK-Permitted (rfc2018.txt:105-110, 233-239; sackSupport, Tcp.ned:491), and before
+the threshold a duplicate ACK of host2 at the hole, the start of the 30th segment, carries a SACK block of the 31st
+segment, the 1448 bytes from ISN + 1 + 43440 ("SACK options SHOULD be included in all ACKs which do not ACK the
+highest sequence number in the data receiver's queue", rfc2018.txt:241-242). A host that does not negotiate SACK, or
+a host2 that sends no SACK block, fails. Without PRR, the recovery of RFC 6675 sets "(4.2) ssthresh = cwnd =
+(FlightSize / 2)" at its start
+(rfc6675.txt:422), and the threshold is "no more than" max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379, 483-484); cwnd
+does not change while the recovery lasts. Observers keep FlightSize and SMSS from the segments and the ACKs of host1,
+as in TcpTlpEnabledOnLossResponse; FlightSize is the data outstanding just before the ACK that starts the recovery.
+It includes the data of Limited Transmit, which the source leaves out (rfc6675.txt:426-429), so the bound is a little
+higher than the source allows, never lower. Observation:
+level 2, the first finite threshold is at most max(FlightSize / 2, 2*SMSS); the window does not change in 30 ms after
+it, which is less than the recovery of about two round trips, except that a sender may publish cwnd = threshold in
+the instant of the threshold, after the signal, because TcpConnection.ned:51-52 sets no order for the two signals;
+and then the window that the connection holds equals the threshold. A sender that keeps its window from before the
+loss, or sets the threshold to its window or to FlightSize, or sets the window to another value in the instant of the
+threshold, before or after the signal, fails.
 
 %# parameter: Tcp.prrEnabled
 %# class: off
@@ -22,31 +39,130 @@ recovery, which lasts about two round trips.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// What host1 has sent and what host2 has acknowledged, kept by observers that run beside the ordered steps, as in
+// TcpTlpEnabledOnLossResponse.
+static long smss = 0;               // the largest data length of host1: SMSS
+static long highestSent = -1;       // one past the highest octet host1 has sent
+static long cumulativeAck = -1;     // the highest acknowledgment host1 has received
+static long flightBeforeAck = -1;   // FlightSize just before the last ACK
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// Observer: every data segment of host1. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length > 0) {
+        smss = std::max(smss, length);
+        highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    }
+    return false;
+}
+
+// Observer: every ACK of host2. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    flightBeforeAck = highestSent - cumulativeAck;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    return false;
+}
+
+// RFC 5681 equation (4) with FlightSize before the ACK that starts the recovery (rfc5681.txt:379, 483-484;
+// rfc6675.txt:422).
+static bool equationFour(const MatchContext& context)
+{
+    double bound = std::max(flightBeforeAck / 2.0, 2.0 * smss);
+    EV_INFO << "ssthresh " << context.event.value << ", at most max(" << flightBeforeAck << " / 2, 2 * " << smss << ") = "
+            << bound << "\n";
+    return flightBeforeAck > 0 && context.event.value <= bound;
+}
+
+// A change of the window in the recovery: any cwnd, except cwnd = threshold in the instant of the threshold, which a
+// sender may publish after the ssthresh signal (TcpConnection.ned:51-52 sets no order).
+static bool windowChange(const MatchContext& context)
+{
+    return !(context.event.time.dbl() == context.get("thresholdTime").doubleValue()
+             && context.event.value == context.get("threshold").doubleValue());
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpPrrEnabledOff")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every data segment of host1")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host2")
+                             .within(3.0)))
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).drop()
                      .describe("the 30th data segment of host1, the first time"))
+        // SACK is in use: both SYNs carry SACK-Permitted (rfc2018.txt:105-110, 233-239; Tcp.ned:491).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
              .capture("isn", "tcp.sequenceNo")
-             .describe("the SYN of host1")
+             .describe("the SYN of host1, with SACK-Permitted")
              .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.synBit == true && tcp.ackBit == true")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK_PERMITTED) == 1; })
+             .describe("the SYN-ACK of host2, with SACK-Permitted")
+             .within(0.5))
+        // Before the threshold, a duplicate ACK of host2 at the hole, the start of the 30th segment,
+        // carries SACK: its first ACK with a SACK option there has a block of the 31st segment,
+        // the one behind the hole (rfc2018.txt:241-242).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 41992")
+             .filterEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) >= 1; })
+             .first()
+             .assertEvent([](const MatchContext& context) {
+                 uint32_t start = (uint32_t)(context.get("isn").intValue() + 1 + 43440);
+                 return hasSackBlockCovering(context.event.packet, start, start + 1448);
+             })
+             .describe("a duplicate ACK of host2 at the hole, with a SACK block of the 31st segment")
+             .within(1.0))
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
+                  .first()
+                  .assertEvent(equationFour)
                   .captureMax("threshold", "value")
-                  .describe("the threshold at the start of the recovery")
+                  .capture("thresholdTime", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                  .describe("the threshold at the start of the recovery: at most max(FlightSize / 2, 2*SMSS)")
                   .within(2.0))
         .never(on("host1.tcp").signal("cwnd")
-                   .describe("a change of the window in the recovery")
-                   .within(0.03));
+                   .filterEvent(windowChange)
+                   .describe("a change of the window in the recovery, other than cwnd = threshold in the instant of the threshold")
+                   .within(0.03))
+        .act(action()
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd == {threshold}")
+                 .describe("30 ms into the recovery, the window that the connection holds is the threshold"));
 }
 
 %activity:

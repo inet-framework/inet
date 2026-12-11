@@ -19,8 +19,13 @@ Host under test: host1, without SACK and with tcpEcnMode "rfc3168" (precondition
 DcTcp, which is TcpReno without ECN), which sends 100000 bytes; the round trip is 40 ms, and
 the tap drops the 15th and the 17th data segment once. Observation: level 1, the SYN of
 host1 is Not-ECT; level 2, the first slow-start threshold is about half the window; level 1,
-host1 retransmits the second hole only after three ACKs of it: the partial ACK and two
-duplicate ACKs, a second fast retransmit.
+host1 retransmits the second hole at the fourth ACK of it, a second fast retransmit. The first
+ACK of the second hole is the partial ACK: it moves SND.UNA, so it is no duplicate
+(rfc5681.txt:178-185), and the next three are the duplicates; "When the third duplicate ACK is
+received", the sender retransmits (rfc5681.txt:483-489). A guard counts the ACKs of the second
+hole and keeps the time of the last one, so the retransmission must come in the instant of the
+fourth exactly: a threshold of two duplicates, or a partial ACK that counts as a duplicate,
+gives another count, and a threshold of four waits for the retransmission timer.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: reno
@@ -60,6 +65,7 @@ Define_ProtocolTestProgram()
         .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
                                         .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 16 * 1448")
                                         .captureCount("acksOfSecondHole")
+                                        .capture("lastAckOfSecondHole", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
                                         .describe("each ACK of the second hole")
                                         .within(4.0)))
         .once(on("host1.tcp").signal("ssthresh")
@@ -74,8 +80,11 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.sequenceNo == {isn} + 1 + 16 * 1448 && pk.dataLength > tcp.headerLength")
              .first()
-                  .assertPacket("{acksOfSecondHole} >= 3")
-             .describe("the retransmission of the second hole, after three ACKs of it")
+                  .assertPacket("{acksOfSecondHole} == 4")
+                  .assertEvent([](const MatchContext& context) {
+                      return context.event.time.dbl() == context.get("lastAckOfSecondHole").doubleValue();
+                  })
+             .describe("the retransmission of the second hole, in the instant of the fourth ACK of it: the partial ACK and three duplicates")
              .within(1.5));
 }
 

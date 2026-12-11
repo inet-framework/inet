@@ -20,11 +20,15 @@ There is no parameter.
 
 ## Test scenarios and assertions
 
-Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B acknowledges each segment at once. The relay removes the second segment once; from the retransmission that starts the fast recovery (0.220528 s) it removes each data segment of host A for 0.5 s, so the timeout comes at 1.22018208 s, during the fast recovery (ssthresh 7500). The go-back sends the segment at 10000 again at 1.24036416 s, and the relay removes it; the reordering timer of RACK marks that retransmission lost at 1.26567896 s.
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B acknowledges each segment at once. The relay removes the second segment once; from the retransmission that starts the fast recovery (0.220528 s) it removes each data segment of host A for 0.5 s, so the timeout comes at 1.22018208 s, during the fast recovery (ssthresh 7500). The go-back sends the segment at 10000 again at 1.24036416 s, and the relay removes it; the reordering timer of RACK marks that retransmission lost at 1.26567896 s. (Since step S2 of the TCP test repairs these times are 1.220528 s, 1.24071008 s and 1.26602488 s.)
 
-The ordered steps: the SYN of host A (captures the sequence number); the retransmission of the second segment; from there a rule removes the data segments for 0.5 s; the timeout; the retransmission of the segment at 10000 in the go-back; from there a guard forbids a second timeout for 0.5 s; the segment at 10000 again within 50 ms (the assertion of the fault); the ACK of the last byte.
+Since round 1 of the re-review of step S5 of the TCP test repairs, host A has the default initial window, four segments of 1000 bytes: the initial window of ten segments (`initialWindow = "rfc6928"`) broke the MUST of RFC 5681 section 3.1, "IW = 4 * SMSS bytes and MUST NOT be more than 4 segments" for an SMSS of at most 1095 bytes (rfc5681.txt:248-249); RFC 6928 is Experimental (Tcp.ned:296-297). The fast recovery now starts at 0.22548728 s, when the reordering timer of RACK marks the second segment lost, and the timeout comes at 1.22548728 s (ssthresh 4000). The segment at 10000 is no longer outstanding at the timeout, so the relay removes the segment at 8000 the second time: host A sent it first in the fast recovery, at 0.24045136 s (the relay removed it with the others), and the go-back sends it again at 1.24566936 s. The segment at 9000, which the go-back sends one round trip later, reaches host B, and the ACK of 1.28603448 s with its SACK block lets RACK mark that retransmission lost (RFC 8985 section 6.2: a segment sent after it was delivered, and RACK.rtt + RACK.reo_wnd has passed since its send).
 
-- Before the commit (debug build of the commit before, "tcp: fix: the ACK that ends a loss recovery starts a new one for a loss of the next window"): the test fails, "deadline missed for step 6": the log shows `RACK: retransmission of [35000, 36000) presumed lost, will re-send` at 1.26567896 s, and nothing leaves.
+The ordered steps: the SYN of host A (captures the sequence number); the retransmission of the second segment; from there a rule removes the data segments for 0.5 s; the timeout; the retransmission of the segment at 8000 in the go-back (its second send); from there a guard forbids a second timeout for 0.5 s; the segment at 8000 again within 50 ms (the assertion of the fault); the ACK of the last byte.
+
+Since step S5 of the TCP test repairs, observers keep FlightSize, the thresholds and the values of cwnd, and the ACK of the last byte also requires the second reduction of RFC 5681 section 4.3 ("cwnd (and ssthresh) MUST be lowered twice"): a threshold in the instant of the mark that is lower than the threshold in force after the timeout and at most max(FlightSize / 2, 2*SMSS), and cwnd at most that threshold from the mark until the ACK of the data sent before the mark. With the initial window of ten segments the run gave 7500 after the timeout, 3000 at the mark (FlightSize 6000), and at most 3000 for cwnd; with the default initial window it gives 4000 after the timeout, 2000 at the mark (FlightSize 3000, so the floor 2*SMSS), and 2000 for cwnd. The check of cwnd also takes the value in force before the mark when the cwnd signal gives no value in the instant of the mark, so a sender that lowers only ssthresh and keeps the 3000 bytes of the slow start of the timeout fails. Host B acknowledges each segment by `delayedAckFrameCount = 1` in place of `delayedAcksEnabled = false`.
+
+- Before the commit (debug build of the commit before, "tcp: fix: the ACK that ends a loss recovery starts a new one for a loss of the next window"; the scenario of the commit, with the initial window of ten segments and the segment at 10000): the test fails, "deadline missed for step 6": the log shows `RACK: retransmission of [35000, 36000) presumed lost, will re-send` at 1.26567896 s, and nothing leaves.
 - After the commit: the test passes; the log shows `RACK: a loss in the recovery of the timeout ends the block of a new recovery` and `PRR fast recovery: entering, priorCwnd=2000 ssthresh=3000`, and the segment at 10000 leaves again at 1.26567896 s.
 
 ## Protocol diagrams
@@ -33,14 +37,14 @@ The ordered steps: the SYN of host A (captures the sequence number); the retrans
 sequenceDiagram
     participant A as host A (TcpNewReno, SACK, RACK)
     participant B as host B
-    Note over A: 0.2205 s: fast recovery; the relay removes all data for 0.5 s
-    Note over A: 1.2202 s: timeout during the fast recovery, go-back
-    A-xB: segment at 10000 again (1.2404 s), removed
+    Note over A: 0.2255 s: fast recovery; the relay removes all data for 0.5 s
+    Note over A: 1.2255 s: timeout during the fast recovery, go-back
+    A-xB: segment at 8000 again (1.2457 s), removed
     A->>B: the next segments of the go-back
-    B->>A: SACKs of the segments after 10000
-    Note over A: 1.2657 s: the reordering timer marks the retransmission lost
+    B->>A: SACK of the segment at 9000 (1.2860 s)
+    Note over A: 1.2860 s: RACK marks the retransmission lost
     Note over A: before: blocked, it waits for the next timeout
-    A->>B: after: a fast recovery, segment at 10000 again (1.2657 s)
+    A->>B: after: a fast recovery, segment at 8000 again (1.2860 s)
 ```
 
 ## Execution and evidence
@@ -49,6 +53,6 @@ sequenceDiagram
 
 ## Coverage limits
 
-- The test covers a mark of the reordering timer with RACK. A lost retransmission that an ACK shows takes the same path; it has no test of its own.
+- The test covers a lost retransmission that an ACK shows to RACK (since round 1 of the re-review of S5, with the default initial window; before, the reordering timer marked it). A mark of the reordering timer takes the same path; it has no test of its own.
 - `retransmitLostInRtoRecovery()` acts only when a segment below snd_nxt is marked lost again and no fast recovery starts: with RACK the mark starts a fast recovery at the same ACK or timer, and DupThresh does not detect a lost retransmission (RFC 8985 section 9.2). It has no test of its own.
 - The threshold of the new fast recovery is the one of the flavour, max(FlightSize / 2, 2*SMSS) for TcpNewReno, by the FlightSize at the mark; Linux takes it from cwnd (`tcp_init_cwnd_reduction()`).

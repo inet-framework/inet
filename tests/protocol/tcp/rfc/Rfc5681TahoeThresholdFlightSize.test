@@ -11,13 +11,18 @@ TcpTahoe grows cwnd by one segment for each acknowledgment of new data, also whe
 window and not cwnd limits what it sends. Here host B offers a window of 8 segments (11584
 bytes), so FlightSize stays at most 11584 bytes while cwnd grows far beyond it. The relay
 removes the 40th data segment once; the later segments make host B repeat its
-acknowledgment. At the third duplicate, the threshold must be max(FlightSize / 2, 2*SMSS),
-with FlightSize the data that host A has sent and host B has not acknowledged, as two observers
-keep it from the segments. A guard checks that cwnd is larger than FlightSize there, so the
-check tells equation (4) from max(cwnd / 2, 2*SMSS) (BD-8 of the defect list).
+acknowledgment. In the instant of the third duplicate, the threshold must be at most
+max(FlightSize / 2, 2*SMSS): "When the third duplicate ACK is received, a TCP MUST set ssthresh
+to no more than the value given in equation (4)" (rfc5681.txt:483-484). FlightSize is the data
+that host A has sent and host B has not acknowledged, as two observers keep it from the
+segments. A step checks that cwnd is larger than FlightSize there, so the check tells equation
+(4) from max(cwnd / 2, 2*SMSS), which is larger (BD-8 of the defect list). The duplicates do not
+move the window of host B, so FlightSize does not change while they arrive: a threshold of four
+duplicates gives the same value one ACK later, and the time tells it apart (rfc5681.txt:439-442).
 
-The scenario runs TcpTahoe without SACK. Limited transmit (RFC 3042) is off, because the data
-that it sends does not count in FlightSize, and the check reads equation (4) alone.
+The scenario runs TcpTahoe without SACK. Limited Transmit keeps its default, on (a SHOULD,
+rfc5681.txt:473-477); it sends nothing here, because it sends only when "the receiver's
+advertised window allows", and the data in flight fills the window of host B.
 
 %includes:
 #include <algorithm>
@@ -39,6 +44,7 @@ static int duplicates = 0;        // consecutive duplicates of cumulativeAck
 static long lastCwnd = -1;        // the last value of the cwnd signal of host A
 static long flightAtTrigger = -1; // FlightSize at the third duplicate
 static long cwndAtTrigger = -1;   // cwnd at the third duplicate
+static double triggerAt = -1;     // when the third duplicate arrived
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -95,6 +101,7 @@ static bool recordAck(const MatchContext& context)
         if (duplicates == 3 && flightAtTrigger < 0) {
             flightAtTrigger = highestSent - cumulativeAck;
             cwndAtTrigger = lastCwnd;
+            triggerAt = context.event.time.dbl();
         }
     }
     return false;
@@ -120,15 +127,16 @@ static bool cwndBeyondFlightSize(const MatchContext&)
     return cwndAtTrigger > flightAtTrigger;
 }
 
-// Equation (4) of RFC 5681, with integer octets as the model counts them.
+// "When the third duplicate ACK is received, a TCP MUST set ssthresh to no more than the value given in equation
+// (4)" (rfc5681.txt:483-484), with integer octets as the model counts them. The threshold comes in the instant of the
+// third duplicate: a threshold of four duplicates comes at the fourth, with the same FlightSize.
 static bool equationFour(const MatchContext& context)
 {
     long threshold = (long)context.event.value;
     long expected = std::max(flightAtTrigger / 2, 2 * smss);
-    if (threshold != expected)
-        EV_INFO << "ssthresh " << threshold << ", expected max(" << flightAtTrigger << " / 2, 2 * " << smss << ") = "
-                << expected << ", cwnd " << cwndAtTrigger << "\n";
-    return threshold == expected;
+    EV_INFO << "ssthresh " << threshold << " at " << context.event.time << ", at most max(" << flightAtTrigger << " / 2, 2 * "
+            << smss << ") = " << expected << ", cwnd " << cwndAtTrigger << ", the third duplicate at " << triggerAt << "\n";
+    return threshold <= expected && context.event.time.dbl() == triggerAt;
 }
 
 Define_ProtocolTestProgram()
@@ -159,7 +167,7 @@ Define_ProtocolTestProgram()
                   .within(5.0))
         .once(on("host1.tcp").signal("ssthresh").first()
                   .assertEvent(equationFour)
-                  .describe("the threshold: max(FlightSize / 2, 2*SMSS)")
+                  .describe("the threshold, in the instant of the third duplicate: at most max(FlightSize / 2, 2*SMSS)")
                   .within(1.0));
 }
 
@@ -195,11 +203,9 @@ sim-time-limit = 30s
 seed-set = 0
 
 **.ipv4.arp.typename = "GlobalArp"
-# TcpTahoe without SACK, the algorithm of BD-8. Limited transmit is off, because the data that
-# it sends does not count in FlightSize (RFC 3042), and the check reads equation (4) alone.
+# TcpTahoe without SACK, the algorithm of BD-8.
 **.tcp.tcpAlgorithmClass = "TcpTahoe"
 **.tcp.sackSupport = false
-**.tcp.limitedTransmitEnabled = false
 # host B offers 8 segments of 1448 bytes, so the window and not cwnd limits host A.
 *.host2.tcp.advertisedWindow = 11584
 

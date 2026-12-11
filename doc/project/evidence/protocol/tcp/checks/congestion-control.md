@@ -79,6 +79,7 @@ RFC 5681 §3.1: a loss the retransmission timer detects sets the threshold to no
 
 - The plain mockup with a relay. The relay discards one data segment and everything after it in that window, so no duplicate acknowledgment reaches the sender and only the timer can detect the loss.
 - The window has grown well beyond one segment before the loss, so the drop is visible.
+- The data in flight at the loss is smaller than the window, so the threshold of the flight differs from the threshold of the window: a first write grows the window, and a short second write, soon after it, is the one that the relay discards.
 - The sender runs the congestion control of RFC 5681 (Reno). CUBIC (RFC 9438) departs from RFC 5681 on purpose: its slow start follows HyStart++ (RFC 9406), which lets one acknowledgment raise the window by more than one segment, and it sets the threshold with its own factor.
 
 ### Procedure
@@ -90,8 +91,8 @@ RFC 5681 §3.1: a loss the retransmission timer detects sets the threshold to no
 
 ### Expected observations
 
-1. The threshold is at most half the data in flight at step 2, and at least two segments.
-2. The window is one segment.
+1. In the instant of the retransmission by the timer, the threshold is at most max(FlightSize / 2, 2*SMSS), with FlightSize the data in flight at step 2, without slack.
+2. In the same instant, the window is at most one full-sized segment.
 
 ### Notes
 
@@ -123,14 +124,14 @@ RFC 5681 §3.2: three duplicate acknowledgments indicate a loss. The sender retr
 ### Expected observations
 
 1. Host B answers each segment after the gap with a duplicate acknowledgment, at once.
-2. Host A retransmits the missing segment after the third duplicate, and well before the retransmission timer would expire.
-3. After the third duplicate the threshold falls, and the window equals the threshold plus three segments, plus one segment for each further duplicate. The window is observed by what it limits: no segment of new data that host A sends before the acknowledgment of new data takes FlightSize past that window.
+2. Host A retransmits the missing segment in the instant of the third duplicate.
+3. In the instant of the third duplicate the threshold falls to at most max(FlightSize / 2, 2*SMSS), with FlightSize without the data of Limited Transmit, and the window equals the threshold plus three segments, plus one segment for each further duplicate. The window is observed by what it limits: no segment of new data that host A sends before the acknowledgment of new data takes FlightSize past that window, and after each further duplicate host A leaves less than one segment of room in it, as long as the window was inflated at most once per segment outstanding at the third duplicate (RFC 5681 lets a sender limit the inflation to that).
 4. After the acknowledgment of new data the window equals the threshold.
 
 ### Notes
 
 - The five statements are one episode, in order. A check that stops at observation 2 shows the retransmission and says nothing about the window, which is the half that RFC 5681 adds over a plain retransmission.
-- Observation 2 needs a second bound: the retransmission must arrive before the timer would have fired, or a slow timer and fast retransmit look the same.
+- Observation 2 ties the retransmission to the third duplicate: a threshold of two or four duplicates, or a slow timer, sends it at another time.
 - Observation 3 reads the window through FlightSize, because an implementation may keep the window in another form. Linux, for example, does not inflate the window; it takes each duplicate out of the data it counts in flight instead. Both forms allow the same segments, and only the segments are on the link.
 
 ## Window after a lost SYN

@@ -1,12 +1,23 @@
 %description:
-TcpTahoe fast retransmit: the tester drops segments a12 and a14. Limited
-Transmit sends new data with the first two duplicate ACKs (a18 and a19,
-RFC 5681 section 3.2 step 1). At the third duplicate ACK, Tahoe
-retransmits the lost segment (a20), and it has no fast recovery. It sets
-ssthresh to max(cwnd/2, 2*SMSS) and cwnd to one segment, and it restarts
-slow start from the first unacknowledged segment, as a timeout does:
-after the retransmission of the lost segment, it sends the segments that
-follow it again, in slow start.
+TcpTahoe fast retransmit: the application writes 15 segments at 1 s,
+which all arrive, and 6 segments at 1.25 s, and the tester drops the
+first and the third segment of the second write (a18 and a20). At the
+third duplicate ACK, Tahoe retransmits the lost segment (a24), and it has
+no fast recovery. It sets ssthresh to at most max(FlightSize/2, 2*SMSS)
+and cwnd to one segment, and it restarts slow start from the first
+unacknowledged segment, as a timeout does: after the retransmission of
+the lost segment, it sends the segments that follow it again, in slow
+start. The tester holds the duplicate ACKs B011 to B013 for 1, 2 and
+3 ms, so the four duplicate ACKs reach A one millisecond apart, and the
+dump shows that the third one brings the retransmission.
+
+At the loss, FlightSize is the 6144 bytes of the second write, and cwnd
+is larger: it grew in slow start with the first write, which the
+receiver acknowledged in full before the second write (9216 bytes in
+the model). A STATUS request at 2 s, after the last segment, reads
+ssthresh, which must be at most 3072 bytes: half of cwnd and FlightSize
+itself are larger, and so is the initial threshold of a sender that sets
+no new one.
 
 %inifile: omnetpp.ini
 [General]
@@ -19,41 +30,75 @@ cmdenv-express-mode=false
 *.testing=true
 
 *.tcptester.cmdenv-log-level=DEBUG
+*.cli_app.cmdenv-log-level=INFO
 **.cmdenv-log-level=OFF
 
-*.cli_app.tSend=1s
-*.cli_app.sendBytes=32768B # 32 1024-byte segments
+# 15 segments of 1024 bytes at 1 s, and 6 at 1.25 s, which A sends at once; the STATUS reply at 2 s gives ssthresh
+*.cli_app.sendScript="1 15360;1.25 6144"
+*.cli_app.statusRequestScript="2"
 
-*.tcptester.script="a12 delete; a14 delete"  # drop two segments: Tahoe must go back to the second one
+# drop two segments of the second write: Tahoe must go back to the second one; space the duplicate ACKs B011 to B013
+# 1 ms apart
+*.tcptester.script="a18 delete; a20 delete; b11 delay 0.001; b12 delay 0.002; b13 delay 0.003"
 
 *.*_tcp.tcpAlgorithmClass = "TcpTahoe"
 
 include ../../lib/defaults.ini
 
-%# A018 and A019 are the Limited Transmit segments of the first two duplicate ACKs (rfc5681.txt:473-477; in every
-%# class but DumbTcp, Tcp.ned:323-325), and A020 is the fast retransmission of the third (rfc5681.txt:483-489);
-%# TcpTahoe has no fast recovery (TcpTahoe.ned:10-11). B011 and B012 are the immediate duplicate ACKs of the
-%# out-of-order A018 and A019 (rfc5681.txt:421-422). A020 fills a part of the gap, so B013 acknowledges 11265 at once
-%# (rfc5681.txt:431-433); its window 14336 keeps the right edge 25601 ("A TCP receiver SHOULD NOT shrink the window",
-%# rfc9293.txt:2150-2151). Tahoe restarts from one segment, as after a timeout (rfc5681.txt:403-405), and B013 adds
-%# one SMSS in slow start (rfc5681.txt:292-293): A021 sends the lost 11265:12289, and A022 sends 12289:13313 again,
-%# which B already has. B014 acknowledges all data up to 17409, the end of A019, and B015 answers the copy A022 with a
-%# duplicate ACK (rfc9293.txt:3523-3526).
-%contains: stdout
-[1.219 B007] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.219 B008] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.219 B009] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.219 B010] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.221 A018] A.1000 > B.2000: A 15361:16385(1024) ack 501 win 16384
-[1.221 A019] A.1000 > B.2000: A 16385:17409(1024) ack 501 win 16384
-[1.221 A020] A.1000 > B.2000: A 9217:10241(1024) ack 501 win 16384
-[1.223 B011] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.223 B012] A.1000 < B.2000: A 501:501(0) ack 9217 win 16384
-[1.223 B013] A.1000 < B.2000: A 501:501(0) ack 11265 win 14336
-[1.225 A021] A.1000 > B.2000: A 11265:12289(1024) ack 501 win 16384
-[1.225 A022] A.1000 > B.2000: A 12289:13313(1024) ack 501 win 16384
-[1.227 B014] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
-[1.227 B015] A.1000 < B.2000: A 501:501(0) ack 17409 win 16384
+%# The first write: slow start from one segment (the scenario value "rfc2001", tcp-scenario.ini), with an ACK for
+%# each second segment (rfc9293.txt:2328-2331); B009, the line before A018, acknowledges all of it, 15361, so nothing
+%# of the first write is outstanding at the loss. The pause of 30 ms is far shorter than the retransmission timer, so
+%# cwnd does not restart (rfc5681.txt:585-587), and A sends the six segments of the second write at once, the last
+%# one with P (rfc9293.txt:2488-2490). FlightSize (rfc5681.txt:175-176) at the loss is these six segments, 6144 bytes.
+%# B010 to B013 are the duplicate ACKs of the lost A018 (rfc5681.txt:421-422): the tester holds B011 to B013 for 1 to
+%# 3 ms and releases each as a copy, which the dump shows with the count of B at that time, B013 (# introducing copy,
+%# at 1.254 to 1.256). So the duplicate ACKs reach A at 1.254 (B010), 1.255, 1.256 and 1.257. No data waits, so
+%# Limited Transmit sends nothing (rfc5681.txt:473-477). A024 is the fast retransmission of the third duplicate ACK
+%# (rfc5681.txt:483-489), in the instant of the ACK and 1 ms later at the tester; a threshold of two duplicate ACKs
+%# puts it at 1.256, and one of four at 1.258. TcpTahoe has no fast recovery (TcpTahoe.ned:10-11): cwnd is one
+%# segment, and the fourth duplicate ACK sends nothing. A024 fills a part of the gap, so B014 acknowledges 17409 at
+%# once (rfc5681.txt:431-433); its window is free, as long as it keeps the right edge ("A TCP receiver SHOULD NOT
+%# shrink the window", rfc9293.txt:2150-2151). Tahoe restarts from one segment, as after a timeout
+%# (rfc5681.txt:403-405), and B014 adds one SMSS in slow start (rfc5681.txt:292-293): A025 sends the lost
+%# 17409:18433, and A026 sends 18433:19457 again, which B already has. B015 acknowledges all data up to 21505, the end
+%# of the second write, and B016 answers the copy A026 ("If an incoming segment is not acceptable, an acknowledgment
+%# should be sent in reply", rfc9293.txt:3523-3526). The dump ends there; a threshold below 3072 or slow start at
+%# cwnd = ssthresh (rfc5681.txt:289-290) would give the same lines, because no data waits. NewReno would retransmit
+%# only 17409:18433 at B014 (no A026), and a Tahoe that does not go back waits for the timer.
+%contains-regex: stdout
+B\.2000: A 501:501\(0\) ack 15361 win 16384
+\[1\.251 A018\] A\.1000 > B\.2000: A 15361:16385\(1024\) ack 501 win 16384 # deleting
+\[1\.251 A019\] A\.1000 > B\.2000: A 16385:17409\(1024\) ack 501 win 16384
+\[1\.251 A020\] A\.1000 > B\.2000: A 17409:18433\(1024\) ack 501 win 16384 # deleting
+\[1\.251 A021\] A\.1000 > B\.2000: A 18433:19457\(1024\) ack 501 win 16384
+\[1\.251 A022\] A\.1000 > B\.2000: A 19457:20481\(1024\) ack 501 win 16384
+\[1\.251 A023\] A\.1000 > B\.2000: A P 20481:21505\(1024\) ack 501 win 16384
+\[1\.253 B010\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384
+\[1\.253 B011\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # removing original
+\[1\.253 B012\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # removing original
+\[1\.253 B013\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # removing original
+\[1\.254 B013\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # introducing copy
+\[1\.255 B013\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # introducing copy
+\[1\.256 B013\] A\.1000 < B\.2000: A 501:501\(0\) ack 15361 win 16384 # introducing copy
+\[1\.257 A024\] A\.1000 > B\.2000: A 15361:16385\(1024\) ack 501 win 16384
+\[1\.259 B014\] A\.1000 < B\.2000: A 501:501\(0\) ack 17409 win \d+
+\[1\.261 A025\] A\.1000 > B\.2000: A 17409:18433\(1024\) ack 501 win 16384
+\[1\.261 A026\] A\.1000 > B\.2000: A 18433:19457\(1024\) ack 501 win 16384
+\[1\.263 B015\] A\.1000 < B\.2000: A 501:501\(0\) ack 21505 win \d+
+\[1\.263 B016\] A\.1000 < B\.2000: A 501:501\(0\) ack 21505 win \d+$
+
+%# ssthresh is at most max(FlightSize / 2, 2*SMSS) = max(3072, 2048) = 3072 (rfc5681.txt:379, 483-484; FlightSize
+%# without the data of Limited Transmit, which sends none here, rfc5681.txt:484-486). cwnd / 2 (4608 with the 9216 of
+%# the model), FlightSize (6144), and the initial threshold fail. No later event changes ssthresh: after B015 no data
+%# is outstanding.
+%contains-regex: stdout
+^STATUS: cwnd=\d+ ssthresh=(\d{1,3}|[12]\d{3}|30[0-6]\d|307[0-2])$
+
+%# A sends the SYN (A001), the ACK of the handshake (A002), 21 data segments and 3 retransmissions; the time of the
+%# end is the time of the STATUS request or later.
+%contains-regex: stdout
+^\[\d+\.\d{3}\] tcpdump finished, A:26 B:16 segments$
+
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
