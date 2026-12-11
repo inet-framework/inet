@@ -1,7 +1,11 @@
 %description:
 TcpTahoe with sackSupport = true: Tahoe has no SACK-based loss recovery, so the
-connection runs without SACK. No SYN carries the SACK-permitted option, and no
-ACK carries a SACK block. Before, the simulation stopped with an assertion.
+connection runs without SACK (Tcp.ned:491: such a host "offers no
+SACK-Permitted and sends no SACK blocks"). No SYN carries the SACK-permitted
+option, and no ACK carries a SACK block: no dump line shows SackPermitted or
+SACK. Before, the simulation stopped with an assertion. The tester drops the
+segments of case 3 below; without SACK, the receiver answers them with plain
+duplicate ACKs.
 
 TCP SACK test
  Examples from [RFC2018]:
@@ -96,7 +100,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# the first 8 lines is the precondition - if false, then check is invalid
+%# the handshake: the SYN and the SYN-ACK offer only the MSS
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 5000   Option(s): MaxSegSize(500)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
@@ -120,6 +124,12 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.031 B016] A.1000 < B.2000: A 501:501(0) ack 7001 win 5000 
 [0.031 B017] A.1000 < B.2000: A 501:501(0) ack 7001 win 5000 
 [0.031 B018] A.1000 < B.2000: A 501:501(0) ack 7501 win 5000 
+%#--------------------------------------------------------------------------------------------------------------
+%# no segment offers SACK-Permitted or carries a SACK block (Tcp.ned:491); the blocks above show that the dump is there
+%not-contains: postrun-command(1).out
+SackPermitted
+%not-contains: postrun-command(1).out
+SACK[
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 [0.032] tcpdump finished, A:22 B:18 segments

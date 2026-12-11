@@ -1,7 +1,9 @@
 %description:
 Tests that the control segments of an ECN connection are Not-ECT: the SYN-ACK
 (RFC 3168 section 6.1.1: "A host MUST NOT set ECT on SYN or SYN-ACK packets")
-and the FIN without data (a segment without data, RFC 3168 section 6.1.4).
+and the FIN without data (RFC 3168 section 6.1.4: "packets that do not contain
+any accompanying data) MUST be sent with the not-ECT codepoint",
+rfc3168.txt:1089-1091), so the dump line of the FIN ends after the window.
 Before, both were ECT. The data segment is ECT(0).
 
 %inifile: omnetpp.ini
@@ -42,6 +44,9 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 [2.001 A004] A.1000 > B.2000: A F 1001:1001(0) ack 501 win 16384 
+%# A004 ends after the window, without an ECN codepoint; the last line of a %contains block matches as a prefix
+%contains-regex: postrun-command(1).out
+\[2\.001 A004\] A\.1000 > B\.2000: A F 1001:1001\(0\) ack 501 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

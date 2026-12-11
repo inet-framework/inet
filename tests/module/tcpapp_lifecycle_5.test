@@ -9,6 +9,20 @@ Sequence of operations:
  - at 2 server executes startup operation
  - simulation stops at 3
 
+Each operation changes the connections that the TCP of its node holds at the
+end (Tcp.cc:99 prints their number, a listening one included). The client
+connects at 0 s, and its SYN meets the down server and is lost (ARP fails, as
+arp.retryCount is 0). The shutdown of the client at 1 s closes the connection,
+and TCP deletes its connections when it stops (Tcp.ned:480), so the client
+ends with 0 connections. Without the shutdown, the SYN would go again at 1 s
+and at 3 s (the initial RTO of 1 s and its back-off, RFC 6298 (2.1) and (5.5),
+rfc6298.txt:122-125, 261), and the connection would stay open, as R2 of a SYN
+covers at least 3 minutes (MUST-23, rfc9293.txt:2024-2026). The startup of the
+server at 2 s starts its application, which listens on port 1000
+(TcpEchoApp.ned:13), so the server ends with 1 connection, the listening one;
+a server that ignores its startup ends with 0. No connection opens, so the
+client receives 0 bytes.
+
 %inifile: omnetpp.ini
 
 [General]
@@ -84,7 +98,11 @@ Test.server starting up
 Test.server started
 .*
 Test.client.app\[0\]: received 0 bytes in 0 packets
-
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Test.client.tcp: finishing with 0 connections open.
+%contains: stdout
+Test.server.tcp: finishing with 1 connections open.
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
