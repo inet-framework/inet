@@ -242,20 +242,24 @@ ASSERT(sparseFallback->getHtMcsIndex() >= 0 && sparseFallback->getHtMcsIndex() <
 // itself permits 40 MHz operation.
 auto twentyOnlyPeer = makePeerState({0}, {MHz(20)}, MHz(40));
 const auto *twentyFallback = selectPeerCompatibleMode(modeSet, &twentyOnlyPeer, mcs0_40Short, peer);
-ASSERT(twentyFallback == mcs0Long);
 ASSERT(twentyFallback->getDataMode()->getBandwidth() == MHz(20));
+// The precise fallback is an INET selection policy. The peer width limit is
+// the separate IEEE compatibility constraint.
+ASSERT(twentyFallback == mcs0Long);
 
 // The negotiated HT Operation width is an additional BSS-level limit over
 // the common capability widths.
 auto twentyOperationPeer = makePeerState({0}, {MHz(20), MHz(40)}, MHz(20));
-ASSERT(selectPeerCompatibleMode(modeSet, &twentyOperationPeer, mcs0_40Short, peer) == mcs0Long);
+const auto *twentyOperationFallback = selectPeerCompatibleMode(modeSet, &twentyOperationPeer, mcs0_40Short, peer);
+ASSERT(twentyOperationFallback->getDataMode()->getBandwidth() == MHz(20));
+ASSERT(twentyOperationFallback == mcs0Long);
 
-// A short-GI candidate falls back to the same-MCS long-GI variant when the
-// peer did not advertise the matching receiver capability bit.
+// The peer's advertised capability rules out short GI. INET's fallback
+// additionally preserves the MCS when a compatible long-GI variant exists.
 auto shortGiDisabledPeer = makePeerState({0, 8}, {MHz(20)}, MHz(20));
 const auto *shortGiFallback = selectPeerCompatibleMode(modeSet, &shortGiDisabledPeer, mcs8Short, peer);
-ASSERT(shortGiFallback == mcs8Long);
 ASSERT(!shortGiFallback->isHtShortGuardInterval());
+ASSERT(shortGiFallback == mcs8Long);
 
 auto compatiblePeer = makePeerState({2}, {MHz(20)}, MHz(40));
 ASSERT(selectPeerCompatibleMode(modeSet, &compatiblePeer, mcs2Long, peer) == mcs2Long);

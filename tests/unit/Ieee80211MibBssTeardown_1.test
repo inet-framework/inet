@@ -81,6 +81,28 @@ auto checkLocal = [&]() {
     ASSERT(mib->localHtCapabilities == capabilities);
     ASSERT(mib->getHtOperation() == operation);
 };
+auto checkDirection = [](const Ieee80211HtDirectionalCapabilities& actual, const Ieee80211HtDirectionalCapabilities& expected) {
+    ASSERT(actual.valid == expected.valid);
+    ASSERT(actual.supportedChannelWidths == expected.supportedChannelWidths);
+    ASSERT(actual.mcsNss.maxMcsPerNss == expected.mcsNss.maxMcsPerNss);
+    ASSERT(actual.supportedMcs == expected.supportedMcs);
+    ASSERT(actual.receiverLdpc == expected.receiverLdpc);
+    ASSERT(actual.receiverShortGi20 == expected.receiverShortGi20);
+    ASSERT(actual.receiverShortGi40 == expected.receiverShortGi40);
+    ASSERT(actual.receiverMaxAmpduLengthExponent == expected.receiverMaxAmpduLengthExponent);
+};
+auto checkPeerHt = [&](const MacAddress& address, const Ieee80211Mib::PeerHtState& expected) {
+    const auto *actual = mib->findPeerHtState(address);
+    ASSERT(actual != nullptr);
+    ASSERT(actual->valid == expected.valid);
+    ASSERT(actual->advertisedCapabilities == expected.advertisedCapabilities);
+    ASSERT(actual->negotiatedCapabilities.localAdvertisement == expected.negotiatedCapabilities.localAdvertisement);
+    ASSERT(actual->negotiatedCapabilities.peerAdvertisement == expected.negotiatedCapabilities.peerAdvertisement);
+    ASSERT(actual->negotiatedCapabilities.operation == expected.negotiatedCapabilities.operation);
+    checkDirection(actual->negotiatedCapabilities.localTxPeerRx, expected.negotiatedCapabilities.localTxPeerRx);
+    checkDirection(actual->negotiatedCapabilities.localRxPeerTx, expected.negotiatedCapabilities.localRxPeerTx);
+    ASSERT(actual->generation == expected.generation);
+};
 
 for (bool bulk : {false, true}) {
     for (bool hasBss : {false, true}) {
@@ -94,6 +116,7 @@ for (bool bulk : {false, true}) {
                 if (hasRates)
                     mib->installBssAndPeerRateSets(mib->getBssRateSet(), first, rates);
                 mib->setPeerHtCapabilities(other, capabilities, operation);
+                const auto expectedOtherHt = *mib->findPeerHtState(other);
                 mib->installBssAndPeerRateSets(mib->getBssRateSet(), other, rates);
                 auto checkClearedState = [&]() {
                     ASSERT(mib->findPeerHtState(first) == nullptr);
@@ -104,7 +127,7 @@ for (bool bulk : {false, true}) {
                         ASSERT(mib->findPeerRateSet(other) == nullptr);
                     }
                     else {
-                        ASSERT(mib->findPeerHtState(other) != nullptr);
+                        checkPeerHt(other, expectedOtherHt);
                         ASSERT(mib->findPeerRateSet(other) != nullptr);
                         ASSERT(*mib->findPeerRateSet(other) == rates);
                     }
@@ -130,6 +153,7 @@ for (bool bulk : {false, true}) {
     mib->setPeerHtCapabilities(first, capabilities, operation);
     mib->installBssAndPeerRateSets(rates, first, rates);
     bool replaced = false;
+    Ieee80211Mib::PeerHtState expectedReplacementHt;
     observer.check = [&]() {
         if (replaced)
             return;
@@ -138,12 +162,16 @@ for (bool bulk : {false, true}) {
         ASSERT(mib->getBssRateSet() == Ieee80211RateSetState());
         checkLocal();
         replaced = true;
-        mib->setPeerHtCapabilities(first, capabilities, operation);
+        auto replacementCapabilities = capabilities;
+        replacementCapabilities.shortGi20 = !replacementCapabilities.shortGi20;
+        mib->setPeerHtCapabilities(first, replacementCapabilities, operation);
+        expectedReplacementHt = *mib->findPeerHtState(first);
+        ASSERT(expectedReplacementHt.advertisedCapabilities == replacementCapabilities);
         mib->installBssAndPeerRateSets(rates, first, rates);
     };
     clear(bulk);
     ASSERT(replaced);
-    ASSERT(mib->findPeerHtState(first) != nullptr);
+    checkPeerHt(first, expectedReplacementHt);
     ASSERT(*mib->findPeerRateSet(first) == rates);
     ASSERT(mib->getBssRateSet() == rates);
     observer.check = nullptr;

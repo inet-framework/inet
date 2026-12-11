@@ -2,7 +2,8 @@
 Verify deterministic AP association- and reassociation-response result
 classification.  Matching transaction tags complete only on a final ACK,
 retain ACKed non-final fragments, and clear on a terminal retry-limit result;
-stale, missing, and malformed responses are ignored.
+stale, missing, and malformed responses are ignored. Exercise the production
+completion handler for retention and reservation release.
 
 %includes:
 // Author: Miguel González-López
@@ -19,10 +20,33 @@ using namespace inet::ieee80211;
 
 class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 {
+  protected:
+    virtual void initialize(int stage) override
+    {
+        if (stage == INITSTAGE_LOCAL)
+            mib.reference(this, "mibModule", true);
+    }
+
   public:
     using Ieee80211MgmtAp::AssociationResponseDisposition;
+    using Ieee80211MgmtAp::frameTransmissionFinished;
     using Ieee80211MgmtAp::getAssociationResponseDisposition;
+
+    void setPending(const MacAddress& address, uint64_t transactionId)
+    {
+        StaInfo info = {};
+        info.address = address;
+        info.pendingAssociationSuccessful = true;
+        info.pendingAssociationTransactionId = transactionId;
+        staList.emplace(address, info);
+    }
+
+    uint64_t getPending(const MacAddress& address) const
+    {
+        return staList.at(address).pendingAssociationTransactionId;
+    }
 };
+Define_Module(TestIeee80211MgmtAp);
 
 static Packet *makeAssociationResponse(uint64_t transactionId, bool moreFragments = false,
         bool includeTag = true, Ieee80211FrameType subtype = ST_ASSOCIATIONRESPONSE)
@@ -37,6 +61,29 @@ static Packet *makeAssociationResponse(uint64_t transactionId, bool moreFragment
         packet->addTag<Ieee80211MgmtTransactionTag>()->setTransactionId(transactionId);
     return packet;
 }
+
+%file: TestNetwork.ned
+import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mib.Ieee80211Mib;
+simple TestIeee80211MgmtAp extends SimpleModule {
+    parameters:
+        @class(TestIeee80211MgmtAp);
+        string mibModule;
+}
+network TestNetwork {
+    submodules:
+        test: Test;
+        mib: Ieee80211Mib;
+        ap: TestIeee80211MgmtAp {
+            parameters:
+                mibModule = "^.mib";
+        }
+}
+
+%inifile: omnetpp.ini
+[General]
+network = TestNetwork
+ned-path = .;../../../../src;../../lib
 
 %activity:
 
@@ -66,6 +113,23 @@ auto aggregate = new Packet("A-MPDU-like");
 aggregate->insertAtBack(makeShared<Ieee80211MpduSubframeHeader>());
 aggregate->addTag<Ieee80211MgmtTransactionTag>()->setTransactionId(42);
 ASSERT(TestIeee80211MgmtAp::getAssociationResponseDisposition(aggregate, 42, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED) == Disposition::IGNORE);
+
+auto ap = check_and_cast<TestIeee80211MgmtAp *>(getModuleByPath("ap"));
+auto mib = check_and_cast<Ieee80211Mib *>(getModuleByPath("mib"));
+const MacAddress peer("02:00:00:00:00:01"), other("02:00:00:00:00:02");
+mib->bssAccessPointData.stations[peer] = Ieee80211Mib::AUTHENTICATED;
+ASSERT(mib->reserveAssociationId(peer) == 1);
+ap->setPending(peer, 42);
+ap->frameTransmissionFinished(nonFinalResponse, FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
+ASSERT(ap->getPending(peer) == 42);
+ASSERT(mib->bssAccessPointData.associationIds.count(peer) == 0);
+ASSERT(mib->reserveAssociationId(other) == 2);
+ap->frameTransmissionFinished(nonFinalResponse, FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED);
+ASSERT(ap->getPending(peer) == 0);
+ASSERT(mib->bssAccessPointData.stations.at(peer) == Ieee80211Mib::AUTHENTICATED);
+ASSERT(mib->bssAccessPointData.associationIds.count(peer) == 0);
+mib->cancelAssociationIdReservation(other);
+ASSERT(mib->reserveAssociationId(other) == 1);
 
 delete aggregate;
 delete untaggedResponse;

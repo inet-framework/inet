@@ -1,6 +1,7 @@
 %description:
 Check Compressed response rates through the production QoS rate selector.
-Use independent MIB rate sets for two peers and both response directions.
+Check both response queries against the BSS basic rates and originated BARs
+against separate peer operational rate sets.
 Retain the Basic response contract and reject an invalid Compressed override.
 Check the HT and VHT non-HT reference-rate mapping directly by MCS.
 
@@ -116,7 +117,11 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     selector->configure(catalog, mode(6));
     bool refused = false;
     try { check(fastInput, 6); }
-    catch (const cRuntimeError&) { refused = true; }
+    catch (const cRuntimeError& error) {
+        if (std::string(error.what()).find("responseBlockAckFrameBitrate is not a legal alternate Compressed Block Ack response rate") == std::string::npos)
+            throw;
+        refused = true;
+    }
     ASSERT(refused);
     selector->configure(catalog, nullptr);
     auto basic = makeShared<Ieee80211BasicBlockAckReq>();
@@ -129,15 +134,31 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     peer.operational = peer.supported;
     peer.basic.known = false; // The AP obtains peer operational rates from the request.
     mib->installBssAndPeerRateSets(bss, b, peer);
+    auto otherPeer = peer;
+    otherPeer.supported.legacyRates.erase(Mbps(24));
+    otherPeer.operational = otherPeer.supported;
+    mib->installBssAndPeerRateSets(bss, a, otherPeer);
+    auto reverseBar = makeShared<Ieee80211CompressedBlockAckReq>();
+    reverseBar->setReceiverAddress(a);
+    reverseBar->setTransmitterAddress(b);
     Packet originated("originated");
     auto checkMandatoryRate = [&](const IIeee80211Mode *selected) {
         ASSERT(selected->getHtMcsIndex() < 0);
         ASSERT(catalog->getIsMandatory(selected));
     };
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(12));
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(24));
+    // The highest eligible rate is INET's selector policy. IEEE 802.11-2024
+    // 10.6.6.2 and 10.6.6.4 constrain the eligible set for each TXOP position.
+    auto initial = selector->computeCompressedBlockAckReqMode(&originated, bar, true);
+    ASSERT(initial->getHtMcsIndex() < 0 && bss.basic.legacyRates.count(initial->getDataMode()->getNetBitrate()) == 1);
+    ASSERT(initial == mode(12));
+    auto later = selector->computeCompressedBlockAckReqMode(&originated, bar, false);
+    ASSERT(later->getHtMcsIndex() < 0 && peer.operational.legacyRates.count(later->getDataMode()->getNetBitrate()) == 1);
+    ASSERT(later == mode(24));
+    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, reverseBar, false) == mode(12));
     mib->removePeerRateSet(b);
-    ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, false) == mode(12));
+    auto afterRemoval = selector->computeCompressedBlockAckReqMode(&originated, bar, false);
+    ASSERT(afterRemoval->getHtMcsIndex() < 0 && bss.basic.legacyRates.count(afterRemoval->getDataMode()->getNetBitrate()) == 1);
+    ASSERT(afterRemoval == mode(12));
     mib->setBssRateSet(rates({}));
     checkMandatoryRate(selector->computeCompressedBlockAckReqMode(&originated, bar, true));
     mib->clearBssRateSet();
@@ -146,21 +167,30 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     ASSERT(selector->computeCompressedBlockAckReqMode(&originated, bar, true) == mode(6));
     mib->setBssRateSet(rates({6}));
     selector->controlOverride(mode(24));
-    refused = false;
-    try { selector->computeCompressedBlockAckReqMode(&originated, bar, true); }
-    catch (const cRuntimeError&) { refused = true; }
-    ASSERT(refused);
+    auto checkIllegalControlOverride = [&]() {
+        bool rejected = false;
+        try {
+            selector->computeCompressedBlockAckReqMode(&originated, bar, true);
+        }
+        catch (const cRuntimeError& error) {
+            if (std::string(error.what()).find("controlFrameBitrate is not a legal non-HT Compressed BAR rate for this TXOP position") == std::string::npos)
+                throw;
+            rejected = true;
+        }
+        ASSERT(rejected);
+    };
+    checkIllegalControlOverride();
+    const IIeee80211Mode *htOverride = nullptr;
     for (int i = 0; i < catalog->getNumModes(); i++) {
         auto ht = catalog->getMode(i);
-        if (ht->getModulationClass() != IIeee80211Mode::ModulationClass::HT)
-            continue;
-        selector->controlOverride(ht);
-        refused = false;
-        try { selector->computeCompressedBlockAckReqMode(&originated, bar, true); }
-        catch (const cRuntimeError&) { refused = true; }
-        ASSERT(refused);
-        break;
+        if (ht->getModulationClass() == IIeee80211Mode::ModulationClass::HT) {
+            htOverride = ht;
+            break;
+        }
     }
+    ASSERT(htOverride != nullptr);
+    selector->controlOverride(htOverride);
+    checkIllegalControlOverride();
     selector->controlOverride(nullptr);
 }
 // The full OFDM catalog supplies optional rates for the alternate-rate contract.

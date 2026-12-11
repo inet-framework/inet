@@ -1,8 +1,9 @@
 %description:
-Verify directional HT response selection through both production selectors.
-Check ACK and CTS formats and rates for long-GI HT and VHT inputs, alongside
-directional Basic Block Ack prediction and peer-state preservation. These
-queries do not establish complete exchanges.
+Verify both production selectors with legacy control inputs and HT/VHT data
+inputs. Separately exercise conditional selector branches with synthetic
+HT/VHT RTS and HT BAR modes. These probes do not establish an eligible
+HT/VHT control transmission. Check peer-state preservation and directional
+selection when only one peer supports a short guard interval.
 
 %includes:
 // Author: Miguel González-López
@@ -181,7 +182,9 @@ auto configure = [&](const IIeee80211Mode *responseOverride) {
     bQos->configure(catalog, responseOverride);
 };
 
-// Each packet pair represents one frame at its originator and recipient.
+// Each packet pair supplies mode metadata at the two selector boundaries.
+// A high-throughput control input here tests only the applicable response
+// branch. Ordinary originated RTS and legacy control inputs are checked below.
 auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
         const IIeee80211Mode *ackMode, const IIeee80211Mode *ctsMode, bool checkBlockAck = true) {
     auto senderMib = reverse ? bMib : aMib;
@@ -221,7 +224,7 @@ auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
         ASSERT(forecast == expectedMode && response == expectedMode);
         const int signalExtensionUs = catalogName[0] == 'a' ? 0 : 6;
         int durationUs;
-        if (expectedMode == mcs0Long || expectedMode == mcs1Long) {
+        if (expectedMode == mcs0Long || expectedMode == mcs0Short || expectedMode == mcs1Long) {
             // These 20 MHz mixed HT CTS frames have a 36 us preamble/header.
             ASSERT(length == B(14));
             durationUs = expectedMode == mcs1Long ? 48 : 60;
@@ -244,8 +247,8 @@ auto checkExchange = [&](bool reverse, const IIeee80211Mode *input,
             recipientQos->computeResponseAckFrameMode(&received, data, ResponseQueryRole::RESPOND), ackMode, B(14));
     checkPair(senderQos->computeResponseCtsFrameMode(&outgoing, rts, ResponseQueryRole::PREDICT),
             recipientQos->computeResponseCtsFrameMode(&received, receivedRts, ResponseQueryRole::RESPOND), ctsMode, B(14));
-    // IEEE 802.11-2024 10.6.6.1 and 10.6.6.5.2: an ordinary Basic BA
-    // to this HT BAR uses a non-HT response at the primary reference rate.
+    // The Basic BA selector uses a non-HT response at the primary reference
+    // rate even when synthetic metadata describes an HT BAR.
     if (checkBlockAck)
         checkPair(senderQos->computeResponseBlockAckFrameMode(&outgoing, bar, ResponseQueryRole::PREDICT),
                 recipientQos->computeResponseBlockAckFrameMode(&received, receivedBar, ResponseQueryRole::RESPOND), ackMode, B(152));
@@ -314,6 +317,11 @@ install();
 configure(mcs0Short);
 checkExchange(false, mcs0Long, legacy6, mcs0Long);
 checkExchange(true, mcs0Long, legacy6, mcs0Long);
+// The HT CTS alternate has equal symbol-rounded airtime here. It is
+// eligible for A's reception but not B's, so the two directions differ.
+ASSERT(mcs0Short->getDuration(B(14)) == mcs0Long->getDuration(B(14)));
+checkExchange(false, mcs0Short, legacy6, mcs0Short);
+checkExchange(true, mcs0Short, legacy6, mcs0Long);
 
 // Both unknown advertisements preserve association and the responder's private Tx map.
 for (bool undefined : {true, false}) {
@@ -340,7 +348,7 @@ checkExchange(false, legacy6, legacy6, legacy6);
 install();
 checkExchange(false, legacy6, legacy6, legacy6);
 
-// The Basic BA remains non-HT even when the HT BAR uses short GI.
+// A synthetic short-GI HT BAR input also selects a non-HT Basic BA.
 aCapabilities.shortGi20 = bCapabilities.shortGi20 = true;
 install();
 configure(nullptr);
