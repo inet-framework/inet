@@ -15,6 +15,7 @@ The fixture supplies agreement records and does not transmit frames through a pe
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/queueing/queue/PacketQueue.h"
 
@@ -114,8 +115,7 @@ class ActionDisposalHcf : public Hcf {
             ASSERT(recovery->getRetryCount(otherPacket, other) == 1);
             ASSERT(ownedActions.empty());
             delete otherPacket;
-            std::cout << "Block Ack Action disposal assertions passed.\n";
-            endSimulation();
+            finishScenario();
         }
         queue->setCapacity(scenario == 4 ? 1 : scenario == 5 ? 100 : 0);
         handlingAgreementAction = true;
@@ -204,10 +204,14 @@ class ActionDisposalHcf : public Hcf {
         if (scenario != 2)
             ASSERT(ownedActions.empty());
         handlingAgreementAction = false;
-        std::cout << "Block Ack Action disposal assertions passed.\n";
-        endSimulation();
+        finishScenario();
     }
   protected:
+    void finishScenario() {
+        std::cout << "Block Ack Action disposal scenario " << selectedScenario << " passed.\n";
+        endSimulation();
+    }
+
     void handleMessage(cMessage *message) override {
         if (message->isName("verifyRtsTerminal")) {
             delete message;
@@ -219,8 +223,7 @@ class ActionDisposalHcf : public Hcf {
             ASSERT(ownedActions.empty());
             ASSERT(originatorBlockAckAgreementHandler->getAgreement(peer, 0) == nullptr);
             ASSERT(originatorBlockAckAgreementHandler->getProcedures().count({peer, 0}) == 0);
-            std::cout << "Block Ack Action disposal assertions passed.\n";
-            endSimulation();
+            finishScenario();
         }
         if (message->isName("resetAfterRtsFailure")) {
             delete message;
@@ -231,8 +234,7 @@ class ActionDisposalHcf : public Hcf {
             resetPeer(peer);
             ASSERT(recovery->getShortRetryCount(nullptr, rtsChargedHeader) == 0);
             ASSERT(ownedActions.empty());
-            std::cout << "Block Ack Action disposal assertions passed.\n";
-            endSimulation();
+            finishScenario();
         }
         if (message->isName("delbaAck")) {
             delete message;
@@ -280,8 +282,7 @@ class ActionDisposalHcf : public Hcf {
             ASSERT(firstBeAttempt < beDeadline);
             ASSERT(simTime() < beDeadline);
             ASSERT(requestAttempts == 0);
-            std::cout << "Block Ack Action disposal assertions passed.\n";
-            endSimulation();
+            finishScenario();
         }
         if (!message->isName("delbaFailure")) {
             Hcf::handleMessage(message);
@@ -303,8 +304,7 @@ class ActionDisposalHcf : public Hcf {
         ASSERT(originatorBlockAckAgreementHandler->getProcedures().at({peer, 5}).state == IOriginatorBlockAckAgreementHandler::ProcedureState::TEARDOWN_PENDING);
         ASSERT(edca->getLifetimeHandler()->getNumFrames() == 1);
         handlingAgreementAction = false;
-        std::cout << "Block Ack Action disposal assertions passed.\n";
-        endSimulation();
+        finishScenario();
     }
     void queueVoice(const char *name, B payload) {
         auto header = makeShared<Ieee80211MgmtHeader>();
@@ -351,7 +351,11 @@ class ActionDisposalHcf : public Hcf {
             auto packet = check_and_cast<Packet *>(object);
             auto header = packet->peekAtFront<Ieee80211MacHeader>();
             requestDrops += dynamicPtrCast<const Ieee80211AddbaRequest>(header) != nullptr;
-            responseDrops += dynamicPtrCast<const Ieee80211AddbaResponse>(header) != nullptr;
+            if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
+                ASSERT(selectedScenario == 1 && response->getStatusCode() == SC_SUCCESSFUL);
+                ASSERT(response->getReceiverAddress() == peer && response->getTid() == 5 && response->getDialogToken() == 37);
+                responseDrops++;
+            }
             delbaDrops += dynamicPtrCast<const Ieee80211Delba>(header) != nullptr;
         }
         Hcf::receiveSignal(source, signal, object, details);
@@ -475,5 +479,14 @@ record-scalar-results = false
 **.mobility.initialX = 0m
 **.mobility.initialY = 0m
 
-%contains: stdout
-Block Ack Action disposal assertions passed.
+%file: check-scenarios.py
+import re
+from pathlib import Path
+
+scenarios = re.findall(r"^Block Ack Action disposal scenario (\d+) passed\.$",
+                       Path("test.out").read_text(), re.MULTILINE)
+assert [int(scenario) for scenario in scenarios] == list(range(11)), scenarios
+
+%postrun-command: python3 check-scenarios.py && echo "All disposal scenarios verified" > verdict.out
+%contains: verdict.out
+All disposal scenarios verified

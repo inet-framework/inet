@@ -11,10 +11,13 @@ Reject delayed policy for Compressed before any ADDBA transmission.
 network = inet.showcases.wireless.blockack.BlockAckShowcase
 **.wlan[*].mac.qosStation = true
 **.wlan[*].mac.hcf.isBlockAckSupported = true
+cmdenv-express-mode = false
+**.mac.hcf.cmdenv-log-level = info
 
 %file: check-profile.py
 # Author: Miguel González-López
 from pathlib import Path
+import os
 import subprocess
 
 root = Path.cwd().parents[3]
@@ -31,7 +34,10 @@ for policies in [("originator",), ("recipient",), ("originator", "recipient")]:
                   "Compressed Block Ack does not support delayedAckPolicySupported"))
     cases.append(("basic", True, policies, None))
 for variant, supported, policies, diagnostic in cases:
-    command = [str(root / "bin/inet"), "-u", "Cmdenv", "-f", str(Path.cwd() / "profile.ini"), "-c", "General", "-r", "0",
+    launcher = [str(root / "bin/inet")]
+    if os.environ.get("INET_TEST_OPP_RUN", "").endswith("_dbg"):
+        launcher.append("--debug")
+    command = [*launcher, "-u", "Cmdenv", "-f", str(Path.cwd() / "profile.ini"), "-c", "General", "-r", "0",
                "--sim-time-limit=0s", "--record-vector-results=false", "--record-scalar-results=false",
                f"--result-dir={Path.cwd() / 'results'}",
                f"--**.wlan[*].mac.hcf.isBlockAckSupported={'true' if supported else 'false'}"]
@@ -44,6 +50,9 @@ for variant, supported, policies, diagnostic in cases:
     print(result.stdout)
     if diagnostic is None:
         assert result.returncode == 0, (variant, supported, result.stdout)
+        if supported:
+            profile = variant or "compressed"
+            assert f"Block Ack profile: {profile}" in result.stdout, (variant, result.stdout)
     else:
         assert result.returncode != 0 and diagnostic in result.stdout, (variant, supported, result.stdout)
 print("Block Ack profile initialization checks passed.")

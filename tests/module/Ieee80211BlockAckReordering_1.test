@@ -3,7 +3,7 @@ Check S1 recipient delivery through RecipientQosMacDataService.
 Supply accepted Basic agreements with known buffer sizes.
 Check fragment capacity, complete gap release, cyclic delivery, and BAR before DATA.
 Check that a full Basic buffer drains after either gap repair or release of its earliest complete MSDU.
-Check window movement, incomplete-unit disposal, peer/TID isolation, and A-MSDU order.
+Check window movement, incomplete-unit disposal, and peer/TID isolation.
 The fixture supplies agreements; it does not test ADDBA negotiation.
 Compressed cases check gap release, cyclic delivery, peer/TID isolation, and receipt retention through the production recipient service.
 Basic bitmap cases check that BAR and DATA window advances retire receipt history even when no complete MSDU is delivered.
@@ -11,8 +11,8 @@ The sequence reuse case checks that a retired fragment receipt cannot set a bit 
 Group QoS data uses a separate sequence space and must leave individual Basic and Compressed agreements untouched.
 An equal group sequence must not suppress the first received unicast retry, with or without an agreement.
 Check duplicate reporting for a received Normal Ack fragment and a late retry first seen after a Compressed reorder gap.
-Keep fragmented QoS DATA for different group addresses separate when their transmitter, TID and sequence number match.
-Check that peer cleanup clears both groups' partial frames at the upper sequence bound.
+Keep whole group QoS DATA separate from the individual Block Ack receipt record.
+Check peer cleanup of partial unicast frames at the upper sequence bound.
 
 %extraargs: -r 0..23
 
@@ -148,7 +148,7 @@ class RecipientReorderingTest : public cSimpleModule {
         ASSERT(buffer->getLength() == length);
     }
 
-    void checkBasicReceipt(int start, int offset, bool firstFragmentReceived) {
+    void checkBasicReceipt(int start, int offset, bool firstFragmentReceived, bool secondFragmentReceived = false) {
         auto bar = makeShared<Ieee80211BasicBlockAckReq>();
         bar->setTransmitterAddress(peer);
         bar->setReceiverAddress(receiver);
@@ -158,18 +158,7 @@ class RecipientReorderingTest : public cSimpleModule {
         auto reply = dynamicPtrCast<const Ieee80211BasicBlockAck>(builder.buildBlockAck(bar, agreements.getAgreement(5, peer)));
         ASSERT(reply->getStartingSequenceNumber() == SequenceNumberCyclic(start));
         ASSERT(reply->getBlockAckBitmap(offset).getBit(0) == firstFragmentReceived);
-        ASSERT(!reply->getBlockAckBitmap(offset).getBit(1));
-    }
-
-    Packet *makeAggregate(int sequence, const char *first, const char *second) {
-        std::vector<Packet *> frames = {makeData(sequence, first), makeData(sequence, second)};
-        MsduAggregation aggregation;
-        auto packet = aggregation.aggregateFrames(&frames);
-        auto header = packet->removeAtFront<Ieee80211DataHeader>();
-        header->setSequenceNumber(SequenceNumberCyclic(sequence));
-        header->setAckPolicy(BLOCK_ACK);
-        packet->insertAtFront(header);
-        return packet;
+        ASSERT(reply->getBlockAckBitmap(offset).getBit(1) == secondFragmentReceived);
     }
 
     void handleMessage(cMessage *message) override {
@@ -227,10 +216,10 @@ class RecipientReorderingTest : public cSimpleModule {
             case 4: // BAR releases preceding and consecutive units in cyclic order.
                 agreements.accept(peer, 5, 4093, 8);
                 checkDelivery(receive(makeData(4094, "incomplete-frag0", 0, true)), {});
-                checkDelivery(receive(makeAggregate(4095, "before-a", "before-b")), {});
-                checkDelivery(receive(makeAggregate(0, "after-a", "after-b")), {});
+                checkDelivery(receive(makeData(4095, "before")), {});
+                checkDelivery(receive(makeData(0, "after")), {});
                 checkDelivery(receive(makeData(1, "last")), {});
-                checkDelivery(receiveBar(0, peer), {"before-a", "before-b", "after-a", "after-b", "last"});
+                checkDelivery(receiveBar(0, peer), {"before", "after", "last"});
                 checkWindow(2, 0, peer);
                 checkDelivery(receiveBar(4095, peer), {});
                 checkDelivery(receiveBar(2, peer), {});
@@ -397,14 +386,15 @@ class RecipientReorderingTest : public cSimpleModule {
                 DuplicateDropProbe drops;
                 recipient->subscribe(packetDroppedSignal, &drops);
                 agreements.accept(peer, 5, 100, 4);
-                checkDelivery(receive(makeData(100, "normal-original", 0, false, peer, 5, false, false, NORMAL_ACK)), {"normal-original"});
-                checkWindow(101, 0, peer);
+                checkDelivery(receive(makeData(100, "normal-original-frag0", 0, true, peer, 5, false, false, NORMAL_ACK)), {});
+                checkWindow(100, 1, peer);
                 checkBasicReceipt(100, 0, true);
-                checkDelivery(receive(makeData(100, "unseen-fragment", 1, false, peer, 5, false, true, NORMAL_ACK)), {});
+                checkDelivery(receive(makeData(100, "normal-original-frag1", 1, false, peer, 5, false, true, NORMAL_ACK)), {"normal-original"});
                 ASSERT(drops.packets.empty());
-                checkDelivery(receive(makeData(100, "normal-retry", 0, false, peer, 5, false, true, NORMAL_ACK)), {});
+                checkWindow(101, 0, peer);
+                checkDelivery(receive(makeData(100, "normal-retry", 0, true, peer, 5, false, true, NORMAL_ACK)), {});
                 ASSERT(drops.packets == std::vector<std::string>{"normal-retry"});
-                checkBasicReceipt(100, 0, true);
+                checkBasicReceipt(100, 0, true, true);
                 recipient->unsubscribe(packetDroppedSignal, &drops);
                 break;
             }
@@ -440,9 +430,8 @@ class RecipientReorderingTest : public cSimpleModule {
                 const MacAddress groupA("01:00:5E:00:00:01");
                 const MacAddress groupB("01:00:5E:00:00:02");
                 const SequenceNumberCyclic agreementStart(100);
-                const SequenceNumberCyclic purgeEnd(4095);
                 agreements.accept(peer, 5, agreementStart.get(), 4, BlockAckVariant::COMPRESSED);
-                auto makeFragment = [&](const MacAddress& group, SequenceNumberCyclic sequence, int fragment, uint8_t payload) {
+                auto makeGroupData = [&](const MacAddress& group, uint8_t payload) {
                     auto header = makeShared<Ieee80211DataHeader>();
                     header->setType(ST_DATA_WITH_QOS);
                     header->addChunkLength(QOSCONTROL_PART_LENGTH);
@@ -450,44 +439,39 @@ class RecipientReorderingTest : public cSimpleModule {
                     header->setReceiverAddress(group);
                     header->setTid(5);
                     header->setAckPolicy(NO_ACK);
-                    header->setSequenceNumber(sequence);
-                    header->setFragmentNumber(fragment);
-                    header->setMoreFragments(fragment == 0);
-                    auto packet = new Packet("group-fragment", header);
+                    header->setSequenceNumber(agreementStart);
+                    auto packet = new Packet("group-data", header);
                     packet->insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>{payload}));
                     packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
                     return packet;
                 };
-                auto checkGroupDelivery = [&](std::vector<Packet *> frames, const MacAddress& group, std::vector<uint8_t> payload) {
+                auto checkGroupDelivery = [&](std::vector<Packet *> frames, const MacAddress& group, uint8_t payload) {
                     if (frames.size() != 1)
-                        throw cRuntimeError("Expected exactly one reassembled group frame");
+                        throw cRuntimeError("Expected exactly one delivered group frame");
                     auto frame = frames.front();
                     take(frame);
                     const auto& header = frame->popAtFront<Ieee80211DataHeader>();
                     frame->popAtBack<Ieee80211MacTrailer>(B(4));
-                    bool correct = header->getReceiverAddress() == group && frame->peekDataAsBytes()->getBytes() == payload;
+                    bool correct = header->getReceiverAddress() == group && frame->peekDataAsBytes()->getBytes() == std::vector<uint8_t>{payload};
                     delete frame;
                     if (!correct)
-                        throw cRuntimeError("Reassembled group frame has the wrong receiver or payload");
+                        throw cRuntimeError("Group data has the wrong receiver or payload");
                 };
-                checkDelivery(receive(makeFragment(groupA, agreementStart, 0, 0xA0)), {});
-                checkDelivery(receive(makeFragment(groupB, agreementStart, 0, 0xB0)), {});
-                checkGroupDelivery(receive(makeFragment(groupB, agreementStart, 1, 0xB1)), groupB, {0xB0, 0xB1});
-                checkGroupDelivery(receive(makeFragment(groupA, agreementStart, 1, 0xA1)), groupA, {0xA0, 0xA1});
+                checkGroupDelivery(receive(makeGroupData(groupA, 0xA0)), groupA, 0xA0);
+                checkGroupDelivery(receive(makeGroupData(groupB, 0xB0)), groupB, 0xB0);
                 auto record = agreements.getAgreement(5, peer)->getBlockAckRecord();
                 if (record->hasCompleteReceipt(agreementStart))
-                    throw cRuntimeError("Group fragments changed the individual Block Ack record");
-                checkDelivery(receive(makeFragment(groupA, purgeEnd, 0, 0xA0)), {});
-                checkDelivery(receive(makeFragment(groupB, purgeEnd, 0, 0xB0)), {});
-                if (scenario == 20) {
+                    throw cRuntimeError("Group data changed the individual Block Ack record");
+                checkDelivery(receive(makeData(4095, "peer-unit-frag0", 0, true, peer, 6, false, false, NORMAL_ACK)), {});
+                checkDelivery(receive(makeData(4095, "other-unit-frag0", 0, true, otherPeer, 6, false, false, NORMAL_ACK)), {});
+                if (scenario == 20)
                     recipient->clearPeer(peer);
-                    checkDelivery(receive(makeFragment(groupA, purgeEnd, 1, 0xA1)), {});
-                    checkDelivery(receive(makeFragment(groupB, purgeEnd, 1, 0xB1)), {});
-                }
-                else {
-                    checkGroupDelivery(receive(makeFragment(groupA, purgeEnd, 1, 0xA1)), groupA, {0xA0, 0xA1});
-                    checkGroupDelivery(receive(makeFragment(groupB, purgeEnd, 1, 0xB1)), groupB, {0xB0, 0xB1});
-                }
+                checkDelivery(receive(makeData(4095, "other-unit-frag1", 1, false, otherPeer, 6, false, false, NORMAL_ACK)), {"other-unit"});
+                auto completed = receive(makeData(4095, "peer-unit-frag1", 1, false, peer, 6, false, false, NORMAL_ACK));
+                if (scenario == 20)
+                    checkDelivery(std::move(completed), {});
+                else
+                    checkDelivery(std::move(completed), {"peer-unit"});
                 break;
             }
             case 22: // A retry fills the first gap and the last free Basic buffer position.

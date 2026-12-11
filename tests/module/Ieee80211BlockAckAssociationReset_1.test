@@ -50,6 +50,7 @@ class ResetRecipient : public RecipientBlockAckAgreementHandler {
 class AssociationResetHcf : public Hcf {
     bool originatorDeleted = false;
     bool recipientDeleted = false;
+    bool hasUnrelatedFixture = false;
     SequenceNumberCyclic otherOriginatorStart;
   public:
     MacAddress selected;
@@ -62,9 +63,10 @@ class AssociationResetHcf : public Hcf {
     int addbaRequests = 0;
     int dataAttempts = 0;
     int dataCompletions = 0;
-    void prepare(MacAddress peer) {
+    void prepare(MacAddress peer, bool seedUnrelated) {
         Enter_Method("prepare");
         selected = peer;
+        hasUnrelatedFixture = seedUnrelated;
         observeData = true;
         delete originatorBlockAckAgreementHandler;
         delete recipientBlockAckAgreementHandler;
@@ -73,17 +75,20 @@ class AssociationResetHcf : public Hcf {
         originatorBlockAckAgreementHandler = originator;
         recipientBlockAckAgreementHandler = recipient;
         auto variant = mib->isHtOperationSupported() ? BlockAckVariant::COMPRESSED : BlockAckVariant::BASIC;
-        if (variant == BlockAckVariant::COMPRESSED) {
+        if (hasUnrelatedFixture && variant == BlockAckVariant::COMPRESSED) {
             auto associated = mib->findPeerHtState(selected);
             ASSERT(associated && associated->valid);
             mib->setPeerHtCapabilities(other, mib->localHtCapabilities, associated->negotiatedCapabilities.operation);
         }
         for (auto address : {selected, other}) {
+            if (address == other && !hasUnrelatedFixture)
+                continue;
             originator->accept(address);
             recipient->accept(address, variant);
             originator->beginSetupIntent(address, 6);
         }
-        snapshotOtherOriginatorWindow();
+        if (hasUnrelatedFixture)
+            snapshotOtherOriginatorWindow();
         subscribe(blockAckAgreementDeletedSignal, this);
     }
     void receiveNormalAckFragment(int fragment, bool more) {
@@ -121,6 +126,10 @@ class AssociationResetHcf : public Hcf {
     void checkOtherAgreements() const {
         auto originator = originatorBlockAckAgreementHandler->getAgreement(other, 5);
         auto recipient = recipientBlockAckAgreementHandler->getAgreement(5, other);
+        if (!hasUnrelatedFixture) {
+            ASSERT(originator == nullptr && recipient == nullptr);
+            return;
+        }
         ASSERT(originator != nullptr && recipient != nullptr);
         ASSERT(originator->getBufferSize() == 64 && recipient->getBufferSize() == 64);
         ASSERT(originator->getStartingSequenceNumber() == otherOriginatorStart);
@@ -204,7 +213,7 @@ class AssociationResetHcf : public Hcf {
         checkOtherAgreements();
         for (const auto& item : originatorBlockAckAgreementHandler->getProcedures())
             ASSERT(item.first.first != selected);
-        if (checkOtherProcedure) {
+        if (hasUnrelatedFixture && checkOtherProcedure) {
             const auto& procedure = originatorBlockAckAgreementHandler->getProcedures().at({other, 6});
             ASSERT(procedure.state == IOriginatorBlockAckAgreementHandler::ProcedureState::SETUP_INTENT);
             ASSERT(!procedure.requestAttempted && procedure.responseDeadline == SIMTIME_MAX);
@@ -329,6 +338,8 @@ class AssociationResetTest : public cSimpleModule, public cListener {
     void receiveSignal(cComponent *, simsignal_t, bool, cObject *) override {
         const auto *rates = observed->findPeerRateSet(observedPeer);
         const auto *ht = observed->findPeerHtState(observedPeer);
+        if (!expectPresent)
+            ASSERT(rates == nullptr && ht == nullptr);
         if (rates != nullptr) {
             ASSERT(rates != nullptr && rates->operational.known);
             ASSERT((ht != nullptr) == observed->isHtOperationSupported());
@@ -382,7 +393,9 @@ class AssociationResetTest : public cSimpleModule, public cListener {
         auto hcf = check_and_cast<AssociationResetHcf *>(getModuleByPath(useAp ? "^.ap.wlan[0].mac.hcf" : "^.sta.wlan[0].mac.hcf"));
         observed = useAp ? apMib : staMib;
         observedPeer = useAp ? staMib->address : apMib->address;
-        hcf->prepare(observedPeer);
+        // A non-AP STA completing reassociation has only its infrastructure peer
+        // in this fixture. Synthetic unrelated agreements exercise AP isolation.
+        hcf->prepare(observedPeer, scenario != 2);
         observed->subscribe(Ieee80211Mib::rateStateChangedSignal, this);
         if (scenario == 7) {
             auto peerHcf = check_and_cast<AssociationResetHcf *>(getModuleByPath("^.sta.wlan[0].mac.hcf"));
@@ -429,6 +442,8 @@ class AssociationResetTest : public cSimpleModule, public cListener {
                 (expectPresent && observed->isHtOperationSupported()));
         if (scenario == 0 || scenario == 4 || scenario == 6 || scenario == 8)
             ASSERT(notifications == 0);
+        if (!expectPresent)
+            ASSERT(notifications > 0);
         std::cout << "Block Ack association-reset assertions passed.\n";
         endSimulation();
     }

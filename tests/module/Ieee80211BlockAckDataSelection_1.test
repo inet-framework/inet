@@ -25,6 +25,7 @@ using namespace inet::ieee80211;
 class LegacySelectionQueue : public queueing::PacketQueueBase {
     cPacketQueue frames;
   public:
+    int filteredPulls = 0;
     int getMaxNumPackets() const override { return -1; }
     int getNumPackets() const override { return frames.getLength(); }
     b getMaxTotalLength() const override { return b(-1); }
@@ -47,6 +48,10 @@ class LegacySelectionQueue : public queueing::PacketQueueBase {
         return nullptr;
     }
     Packet *pullPacket(const cGate *) override { return check_and_cast<Packet *>(frames.pop()); }
+    Packet *pullPacket(const cGate *gate, const queueing::IPacketFilterFunction *filter) override {
+        filteredPulls++;
+        return PacketQueueBase::pullPacket(gate, filter);
+    }
     void enqueuePacket(Packet *frame) override { frames.insert(frame); }
     Packet *dequeuePacket() override { return check_and_cast<Packet *>(frames.pop()); }
 };
@@ -70,12 +75,13 @@ class DataSelectionHcf : public Hcf {
 Define_Module(DataSelectionHcf);
 
 class DataSelectionTest : public cSimpleModule, public cListener {
-    int pulls = 0;
+    std::vector<int64_t> pulledTrees;
     int removals = 0;
     int aggregates = 0;
   protected:
-    void receiveSignal(cComponent *, simsignal_t signal, cObject *, cObject *) override {
-        if (signal == packetPulledSignal) pulls++;
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override {
+        if (signal == packetPulledSignal)
+            pulledTrees.push_back(check_and_cast<Packet *>(object)->getTreeId());
         if (signal == packetRemovedSignal) removals++;
         if (signal == IOriginatorMacDataService::packetAggregatedSignal) aggregates++;
     }
@@ -222,7 +228,7 @@ class DataSelectionTest : public cSimpleModule, public cListener {
         ASSERT(events->getPacketEvents(0)->getPacketDuration() == SimTime(100, SIMTIME_MS));
         ASSERT(lifetime->getDeadline(selected) == deadline);
         ASSERT(lifetime->getNumFrames() == 3);
-        ASSERT(pulls == 3);
+        ASSERT(pulledTrees == std::vector<int64_t>(3, selected->getTreeId()));
         ASSERT(removals == 0 && aggregates == 0);
         lifetime->forgetFrame(selected->getId());
         take(selected);
@@ -238,6 +244,7 @@ class DataSelectionTest : public cSimpleModule, public cListener {
         legacy->enqueuePacket(tail);
         service->setEligibility([](const Packet *) { return false; }, [](Packet *) { return false; });
         ASSERT(service->extractFramesToTransmit(legacy) == nullptr);
+        ASSERT(legacy->filteredPulls == 0);
         ASSERT(legacy->getNumPackets() == 2 && legacy->getPacket(0) == head);
         service->setEligibility([tail](const Packet *frame) { return frame == tail; }, [](Packet *) { return false; });
         bool refused = false;
@@ -245,11 +252,12 @@ class DataSelectionTest : public cSimpleModule, public cListener {
         catch (const cRuntimeError& error) {
             refused = std::string(error.what()).find("Invalid operation") != std::string::npos;
         }
-        ASSERT(refused);
+        ASSERT(refused && legacy->filteredPulls == 1);
         ASSERT(legacy->getNumPackets() == 2 && legacy->getPacket(0) == head && legacy->getPacket(1) == tail);
         service->setEligibility([](const Packet *) { return true; }, [](Packet *) { return false; });
         auto ordinary = service->extractFramesToTransmit(legacy);
         ASSERT(ordinary != nullptr && ordinary->size() == 1 && ordinary->front() == head);
+        ASSERT(legacy->filteredPulls == 1);
         ASSERT(legacy->getNumPackets() == 1 && legacy->getPacket(0) == tail);
         take(ordinary->front());
         delete ordinary->front();

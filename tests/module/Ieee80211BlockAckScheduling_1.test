@@ -20,6 +20,7 @@ fit, under either protection mechanism.
 %file: Scheduling.cc
 // Author: Miguel González-López
 #include <iostream>
+#include <set>
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
@@ -190,7 +191,8 @@ class SchedulingHcf : public Hcf {
     const MacAddress other{"02:00:00:00:00:03"};
     int dataCount = 0;
     int bars = 0;
-    int delbas = 0;
+    std::set<std::pair<MacAddress, Tid>> scheduledTeardowns;
+    std::set<std::pair<MacAddress, Tid>> answeredBars;
     int refusedBars = 0;
     int retries = 0;
     int dataInTxop = 0;
@@ -269,6 +271,16 @@ class SchedulingHcf : public Hcf {
         rx->setContentionBlocked(true);
         for (int i = 0; i < burst(); i++)
             queueData(peer, scenario() == 9 ? (i == 0 ? 200 : 10) : scenario() == 7 && i == 0 ? 1100 : 100);
+        if (scenario() == 0) {
+            auto frames = edca->getEdcaf(AC_VI)->getInProgressFrames();
+            auto queue = edca->getEdcaf(AC_VI)->getPendingQueue();
+            ASSERT(queue->getNumPackets() == 1 && frames->getLength() == 0);
+            auto candidate = queue->getPacket(0);
+            auto sequence = candidate->peekAtFront<Ieee80211DataOrMgmtHeader>()->getSequenceNumber();
+            ASSERT(frames->peekFrameToTransmit() == candidate && frames->peekFrameToTransmit() == candidate);
+            ASSERT(queue->getNumPackets() == 1 && queue->getPacket(0) == candidate && frames->getLength() == 0);
+            ASSERT(candidate->peekAtFront<Ieee80211DataOrMgmtHeader>()->getSequenceNumber() == sequence);
+        }
         if (scenario() == 12 || scenario() == 14) {
             auto frames = edca->getEdcaf(AC_VI)->getInProgressFrames();
             auto frame = frames->getFrameToTransmit();
@@ -372,16 +384,16 @@ class SchedulingHcf : public Hcf {
                 ASSERT(data->getDurationField() == SIMTIME_ZERO);
             }
             if (scenario() == 4 && data->getReceiverAddress() == other)
-                ASSERT(bars >= 1);
+                ASSERT(answeredBars.count({peer, 5}) > 0);
             if (scenario() == 18 && data->getTid() == 4)
-                ASSERT(bars >= 1);
+                ASSERT(answeredBars.count({peer, 5}) > 0);
             auto agreement = originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid());
             if ((scenario() == 12 || scenario() == 14) && data->getTid() == 6)
                 ASSERT(!data->getRetry());
             else
                 ASSERT(agreement != nullptr && agreement->containsSequence(data->getSequenceNumber()));
             if (scenario() != 7 && data->getSequenceNumber().get() >= window() && data->getReceiverAddress() == peer)
-                ASSERT(bars >= 1);
+                ASSERT(answeredBars.count({data->getReceiverAddress(), data->getTid()}) > 0);
             if (scenario() == 13 && !compressed())
                 ASSERT(data->getAckPolicy() == NORMAL_ACK);
             if (data->getRetry())
@@ -428,9 +440,18 @@ class SchedulingHcf : public Hcf {
             ASSERT(delba->getInitiator());
             ASSERT(!hasQueuedData(delba->getReceiverAddress(), delba->getTid()));
             ASSERT(!hasNumberedData(delba->getReceiverAddress(), delba->getTid()));
-            delbas++;
+            ASSERT(scheduledTeardowns.emplace(delba->getReceiverAddress(), delba->getTid()).second);
         }
         return true;
+    }
+    void originatorProcessReceivedFrame(Packet *response, Packet *transmitted) override {
+        auto bar = dynamicPtrCast<const Ieee80211BlockAckReq>(transmitted->peekAtFront<Ieee80211MacHeader>());
+        if (bar) {
+            auto feedback = response->peekAtFront<Ieee80211BlockAck>();
+            ASSERT(feedback->getTransmitterAddress() == bar->getReceiverAddress());
+            answeredBars.emplace(bar->getReceiverAddress(), barTid(bar));
+        }
+        Hcf::originatorProcessReceivedFrame(response, transmitted);
     }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         Enter_Method("transmissionComplete");
@@ -530,10 +551,16 @@ class SchedulingHcf : public Hcf {
         }
         else if (message->isName("verify")) {
             delete message;
-            std::cout << "Scheduling totals: data=" << dataCount << " bars=" << bars << " delbas=" << delbas << " refused=" << refusedBars << "\n";
+            std::cout << "Scheduling totals: data=" << dataCount << " bars=" << bars << " delbas=" << scheduledTeardowns.size()
+                      << " refused=" << refusedBars << "\n";
             bool normalFallback = scenario() == 13 && !compressed();
             ASSERT(normalFallback ? bars == 0 : bars > 0);
-            ASSERT(delbas == (scenario() == 4 || scenario() == 18 ? 2 : 1));
+            std::set<std::pair<MacAddress, Tid>> expectedTeardowns{{peer, 5}};
+            if (scenario() == 4)
+                expectedTeardowns.emplace(other, 5);
+            else if (scenario() == 18)
+                expectedTeardowns.emplace(peer, 4);
+            ASSERT(scheduledTeardowns == expectedTeardowns);
             if (scenario() != 9)
                 ASSERT(dataCount == burst() + (scenario() == 4 || scenario() == 18 ? 8 : scenario() == 5 || scenario() == 6 || scenario() == 12 || scenario() == 14 ? 1 : 0));
             else {

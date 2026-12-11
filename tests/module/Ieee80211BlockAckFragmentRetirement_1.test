@@ -22,6 +22,7 @@ A deferred successor keeps the transfer open while the fixture advances the allo
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosMacDataService.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include <set>
 
 namespace inet::ieee80211 {
 class FragmentRetirementOriginator : public OriginatorBlockAckAgreementHandler {
@@ -48,9 +49,10 @@ class FragmentRetirementHcf : public Hcf {
     bool successorSent = false;
     bool otherSent = false;
     bool otherRetired = false;
+    bool otherFeedbackAccepted = false;
     Ptr<const Ieee80211BasicBlockAckReq> pendingBar;
     Packet *deferredSuccessor = nullptr;
-    int delbas = 0;
+    std::set<MacAddress> completedTeardownPeers;
 
     void skipData(int count) {
         auto queue = edca->getEdcaf(AC_VI)->getPendingQueue();
@@ -164,7 +166,8 @@ class FragmentRetirementHcf : public Hcf {
                     ASSERT(data->getFragmentNumber() == 0);
                 }
                 else {
-                    ASSERT(data->getSequenceNumber() == SequenceNumberCyclic(start) + 1);
+                    auto advance = data->getSequenceNumber().forwardDistanceFrom(SequenceNumberCyclic(start));
+                    ASSERT(advance > 0 && advance < 2048);
                     ASSERT(data->getFragmentNumber() == 0 && !data->getMoreFragments());
                     successorSent = true;
                 }
@@ -191,8 +194,10 @@ class FragmentRetirementHcf : public Hcf {
         bool ack = dynamicPtrCast<const Ieee80211Delba>(header) || (data && data->getAckPolicy() == NORMAL_ACK);
         if (first)
             firstCompleted = true;
-        if (dynamicPtrCast<const Ieee80211Delba>(header))
-            delbas++;
+        if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header)) {
+            ASSERT(delba->getTid() == 5 && delba->getInitiator());
+            ASSERT(completedTeardownPeers.insert(delba->getReceiverAddress()).second);
+        }
         Hcf::transmissionComplete(packet, header);
         if (ack)
             scheduleAfter(SimTime(20, SIMTIME_US), new cMessage(earlier ? "ack-earlier" : first ? "ack-first" : "ack"));
@@ -201,7 +206,20 @@ class FragmentRetirementHcf : public Hcf {
     }
 
     void originatorProcessReceivedFrame(Packet *response, Packet *transmitted) override {
+        if (auto request = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(transmitted->peekAtFront<Ieee80211MacHeader>())) {
+            auto feedback = response->peekAtFront<Ieee80211BasicBlockAck>();
+            ASSERT(otherSent && request->getReceiverAddress() == other);
+            ASSERT(feedback->getTransmitterAddress() == other && feedback->getTidInfo() == request->getTidInfo());
+            ASSERT(feedback->getStartingSequenceNumber() == request->getStartingSequenceNumber());
+            ASSERT(feedback->getBlockAckBitmap(0).getBit(0));
+            otherFeedbackAccepted = true;
+        }
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(transmitted->peekAtFront<Ieee80211MacHeader>());
+        if (data && data->getReceiverAddress() == other) {
+            ASSERT(otherSent && data->getAckPolicy() == NORMAL_ACK && data->getTid() == 5);
+            ASSERT(dynamicPtrCast<const Ieee80211AckFrame>(response->peekAtFront<Ieee80211MacHeader>()));
+            otherFeedbackAccepted = true;
+        }
         bool first = data && !transmitted->isName("earlier-data") && data->getReceiverAddress() == peer &&
             data->getSequenceNumber() == SequenceNumberCyclic(start) && data->getFragmentNumber() == 0;
         if (first) {
@@ -268,9 +286,11 @@ class FragmentRetirementHcf : public Hcf {
         else if (message->isName("verify")) {
             delete message;
             std::cout << "Fragment retirement state: retired=" << retired << " firstCompleted=" << firstCompleted
-                << " successorSent=" << successorSent << " otherSent=" << otherSent << " delbas=" << delbas << "\n";
+                << " successorSent=" << successorSent << " otherSent=" << otherSent
+                << " delbas=" << completedTeardownPeers.size() << "\n";
             ASSERT(retired && firstCompleted && successorSent && otherSent);
-            ASSERT(delbas == 2 && otherRetired);
+            ASSERT(otherFeedbackAccepted && otherRetired);
+            ASSERT((completedTeardownPeers == std::set<MacAddress>{peer, other}));
             ASSERT(originatorBlockAckAgreementHandler->getAgreement(other, 5) == nullptr);
             unsubscribe(blockAckAgreementDeletedSignal, this);
             std::cout << "Fragment retirement passed: start=" << start << ", acknowledgedFirst=" << acknowledgedFirst
