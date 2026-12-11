@@ -1,63 +1,151 @@
 %description:
-802.11 infrastructure association FSM. [Required -- all generations]
-
-Connection setup observed at the STA MAC: the STA receives a Beacon from the AP, then
-completes open-system Authentication and Association. The frames are identical across
-b/a/g/n/ac, so this is a cross-generation test (run here on the 11ac config).
+In the 11ac infrastructure fixture, sta1 discovers the AP, completes open-system
+authentication, and associates. The AP accepts the selected Association Request
+and assigns a valid AID. The STA accepts that response, the AP commits the same
+AID, and the first test datagram reaches sta2.
+IEEE 802.11-2024, 9.4.1.8 and 11.3.5.2–11.3.5.3.
 
 %file: WifiAssociation.cc
 
 #include "WifiTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211Primitives_m.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/transportlayer/udp/UdpHeader_m.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// Frame type (combined type+subtype byte): 0=Assoc Request, 1=Assoc Response,
-// 8=Beacon, 11=Authentication.
+using namespace ieee80211;
+
+static const MacAddress stationAddress("02:00:00:00:00:11");
+static const MacAddress accessPointAddress("02:00:00:00:00:01");
+
+static bool matchingManagementFrame(const Packet *packet, const MacAddress& transmitter, const MacAddress& receiver)
+{
+    auto header = packet->peekAtFront<Ieee80211MgmtHeader>();
+    return !packet->hasBitError() && header->getTransmitterAddress() == transmitter &&
+        header->getReceiverAddress() == receiver;
+}
+
+static cValue packetTree(const PacketEvent& e)
+{
+    return cValue(e.treeId);
+}
+
+static Ptr<const Ieee80211AssociationResponseFrame> associationResponse(const Packet *packet)
+{
+    auto header = packet->peekAtFront<Ieee80211MgmtHeader>();
+    return packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
+}
+
+static bool acceptsAssociation(const Packet *packet)
+{
+    auto body = associationResponse(packet);
+    return matchingManagementFrame(packet, accessPointAddress, stationAddress) &&
+        body->getStatusCode() == SC_SUCCESSFUL && body->getAid() >= 1 && body->getAid() <= 2007;
+}
+
 Define_ProtocolTest(wifi_association)
 {
     return ProtocolTest("wifi_association")
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 8")
-                  .capture("beaconTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+                  .capture("beaconTree", packetTree)
                   .describe("the configured AP sends a Beacon").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 8")
                   .assertEvent([](const MatchContext& c) {
                       auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
                       return c.event.treeId == c.get("beaconTree").intValue() && !c.event.packet->hasBitError() &&
-                          header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01");
+                          header->getTransmitterAddress() == accessPointAddress;
                   })
                   .describe("sta1 receives the configured AP's Beacon").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 11")
                   .assertEvent([](const MatchContext& c) {
-                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
-                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
-                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:11") &&
-                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
-                             body && body->getSequenceNumber() == 1 && !body->isLast();
+                      auto body = managementBody<Ieee80211AuthenticationFrame>(c.event);
+                      return matchingManagementFrame(c.event.packet, stationAddress, accessPointAddress) &&
+                          body && body->getSequenceNumber() == 1 && !body->isLast();
                   })
-                  .describe("an Authentication request").within(2.0))
+                  .capture("authenticationRequest", packetTree)
+                  .describe("sta1 sends the Authentication Request").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("authenticationRequest").intValue() &&
+                          matchingManagementFrame(c.event.packet, stationAddress, accessPointAddress);
+                  })
+                  .describe("the AP receives that Authentication Request").within(0.01))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 11")
                   .assertEvent([](const MatchContext& c) {
-                      auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
-                      auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
-                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
-                             header->getReceiverAddress() == MacAddress("02:00:00:00:00:11") &&
-                             body && body->getSequenceNumber() == 2 && body->isLast() &&
-                             body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                      auto body = managementBody<Ieee80211AuthenticationFrame>(c.event);
+                      return matchingManagementFrame(c.event.packet, accessPointAddress, stationAddress) &&
+                          body && body->getSequenceNumber() == 2 && body->isLast() && body->getStatusCode() == SC_SUCCESSFUL;
                   })
-                  .describe("the Authentication response").within(2.0))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 0").describe("an Association Request").within(2.0))
+                  .capture("authenticationResponse", packetTree)
+                  .describe("the AP sends a successful Authentication Response").within(0.1))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 1").describe("the Association Response").within(2.0));
+                  .filterPacket("ieee80211mac.type == 11")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("authenticationResponse").intValue() &&
+                          matchingManagementFrame(c.event.packet, accessPointAddress, stationAddress);
+                  })
+                  .describe("sta1 receives that Authentication Response").within(0.01))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 0")
+                  .assertEvent([](const MatchContext& c) {
+                      return matchingManagementFrame(c.event.packet, stationAddress, accessPointAddress);
+                  })
+                  .capture("associationRequest", packetTree)
+                  .describe("sta1 sends an Association Request to the AP").within(0.1))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 0")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("associationRequest").intValue() &&
+                          matchingManagementFrame(c.event.packet, stationAddress, accessPointAddress);
+                  })
+                  .describe("the AP receives that Association Request").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 1")
+                  .assertEvent([](const MatchContext& c) { return acceptsAssociation(c.event.packet); })
+                  .capture("associationResponse", packetTree)
+                  .capture("aid", [](const PacketEvent& e) { return cValue(associationResponse(e.packet)->getAid()); })
+                  .describe("the AP accepts the request and assigns a valid AID").within(0.1))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterPacket("ieee80211mac.type == 1")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("associationResponse").intValue() && acceptsAssociation(c.event.packet) &&
+                          associationResponse(c.event.packet)->getAid() == c.get("aid").intValue();
+                  })
+                  .describe("sta1 receives the same successful response and AID").within(0.01))
+        .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_ASSOCIATE_CONFIRM)
+                  .assertEvent([](const MatchContext& c) {
+                      auto mib = check_and_cast<const Ieee80211Mib *>(c.event.node->getModuleByPath(".wlan[0].mib"));
+                      return mib->bssStationData.isAssociated && mib->bssData.bssid == accessPointAddress;
+                  })
+                  .describe("sta1 confirms association with the selected AP").within(0.01))
+        .once(on("sta1.udp").signal("packetSentToLower").filterPacket("udp.destPort == 5000")
+                  .assertEvent([](const MatchContext& c) {
+                      auto apMib = check_and_cast<const Ieee80211Mib *>(
+                          c.event.node->getParentModule()->getModuleByPath("ap.wlan[0].mib"));
+                      auto member = apMib->bssAccessPointData.stations.find(stationAddress);
+                      auto aid = apMib->bssAccessPointData.associationIds.find(stationAddress);
+                      return member != apMib->bssAccessPointData.stations.end() && member->second == Ieee80211Mib::ASSOCIATED &&
+                          aid != apMib->bssAccessPointData.associationIds.end() && aid->second == c.get("aid").intValue();
+                  })
+                  .capture("payloadId", [](const PacketEvent& e) {
+                      auto offset = e.packet->peekAtFront<UdpHeader>()->getChunkLength();
+                      return cValue(e.packet->peekDataAt<ApplicationPacket>(offset)->getChunkId());
+                  })
+                  .describe("the AP has committed the same AID when sta1 offers the test datagram").within(1.1))
+        .once(on("sta2.udp").signal("packetSentToUpper").assertEvent([](const MatchContext& c) {
+                      return c.event.packet->peekData<ApplicationPacket>()->getChunkId() == c.get("payloadId").intValue();
+                  })
+                  .describe("sta2 receives the test datagram").within(0.01));
 }
 
 } // namespace protocoltest
-} // namespace inet
 
 %inifile: test.ini
 
