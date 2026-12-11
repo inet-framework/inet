@@ -68,6 +68,21 @@ for (int length : {0, 1, 2, 3, 4, 4095}) {
         ASSERT(!inspect(&truncated, B(0), B(bytes.size())).first);
     }
 }
+Packet embedded("embedded");
+appendMember(embedded, 0); // A valid delimiter before the selected range.
+appendMember(embedded, 20);
+appendMember(embedded, 0); // A valid delimiter beyond the selected range.
+const std::vector<std::tuple<bool, B, B, bool>> expectedSubrange = {
+    {true, B(0), B(4), true},
+    {false, B(4), B(20), true}
+};
+auto subrange = inspect(&embedded, B(4), B(24));
+ASSERT(subrange.first && subrange.second == expectedSubrange);
+auto shortSubrange = inspect(&embedded, B(4), B(23));
+ASSERT(!shortSubrange.first && shortSubrange.second.size() == 1 && !std::get<3>(shortSubrange.second.front()));
+auto outsidePacket = inspect(&embedded, B(4), B(29));
+ASSERT(!outsidePacket.first && outsidePacket.second.empty());
+
 auto incorrectDelimiter = makeShared<Ieee80211MpduSubframeHeader>();
 incorrectDelimiter->setLength(0);
 incorrectDelimiter->markIncorrect();
