@@ -400,7 +400,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     `cb2c3ec7ab` (the STATUS lines), `0ec0e4c687` to `924ad5694c` (the 10 passing repairs) and
     the plan commits up to `9ea52cf0a7`. The 15 commits of failing tests stay on the branch, one
     for each model finding of S9, and land with their repairs.
-- [ ] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
+- [x] **S4 SELF-REPORT.** 47 tests: a pinned segment, a signal or a later burst in place of the
   log line. With the dump values of S1, some lines need no other change.
   - Started on 2026-12-10. Four clusters: A, the ECN, AccECN and DCTCP results of `other-1` (11
     tests); B, the other results of `other-1` (14 tests, and the SELF-REPORT point of `tcp_frto_1`,
@@ -452,6 +452,15 @@ The second session (from 2026-12-09) works on another machine, with other places
     Z, W and V); the five rounds of the re-review about 1.7 M tokens.
   - Landing: the passing commits and this record first, then the failing commits, one for each
     finding of S9; only the passing part is pushed.
+  - Done on 2026-12-11. The passing part landed through #1641 on 2026-12-11, after the push gates
+    (`runs/s4-landing`, `runs/s4-gates`, `runs/s4-gates-stat-2`: module 856 PASS, the TCP protocol
+    tests equal to the baseline, both builds, 902 fingerprint runs PASS, 737 statistical tests
+    PASS and 1 expected SKIP) and a green CI. The local statistical gate now runs every test: the
+    venv of opp_repl uses the Python that built the result reader of OMNeT++ (3.14), as the CI
+    does. On master the commits of S4 are `5025b53672` (the citation of tcp_sndbuf_limited_1),
+    `48aeb5621d` to `1052ef70d6` (the test library and the 45 passing repairs) and the plan
+    commit `92433af446`. The 17 commits of failing tests stay on the branch (15 of S3,
+    `tcp_options_align_3` for item 26, `tcp_ecn_reno_1` and `tcp_ecn_newreno_1` for item 27).
 - [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
   parts). Observe the precondition, narrow the bounds, check each named effect.
 - [ ] **S6 CONFLICT.** 90 tests:
