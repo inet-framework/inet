@@ -39,8 +39,10 @@ ASSERT(txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION);
 const auto reservation = omnetpp::SimTime(50, omnetpp::SIMTIME_US);
 txop->recordTransmittedDuration(reservation);
 ASSERT(txop->getReservationEnd() == simTime() + reservation);
+ASSERT(txop->getProtectionMechanism() == TxopProcedure::SINGLE_PROTECTION);
 txop->endTxop();
 ASSERT(txop->getReservationEnd() == 0);
+ASSERT(txop->getProtectionMechanism() == TxopProcedure::UNDEFINED_PROTECTION);
 EV << "Default protection selector and active protection retention passed.\n";
 
 %contains: stdout

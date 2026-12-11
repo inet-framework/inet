@@ -24,9 +24,14 @@ namespace inet::ieee80211 {
 class RecipientNavRx : public Rx {
   public:
     int localUpdates = 0;
+    std::vector<std::pair<simtime_t, simtime_t>> txnavUpdates;
     void frameTransmitted(simtime_t duration) override {
         localUpdates++;
         Rx::frameTransmitted(duration);
+    }
+    void successfulFrameTransmitted(simtime_t ppduEnd, simtime_t duration) override {
+        Rx::successfulFrameTransmitted(ppduEnd, duration);
+        txnavUpdates.emplace_back(duration, getTxnavRemaining());
     }
 };
 Define_Module(RecipientNavRx);
@@ -35,6 +40,7 @@ class RecipientNavMac : public Ieee80211Mac {
   public:
     std::vector<int> types;
     std::vector<simtime_t> durations;
+    std::vector<MacAddress> recipients;
     simtime_t addbaResponseEnd = -1;
     Ptr<const Ieee80211BasicBlockAck> basicBlockAck;
     Ptr<const Ieee80211CompressedBlockAck> compressedBlockAck;
@@ -44,6 +50,7 @@ class RecipientNavMac : public Ieee80211Mac {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         types.push_back(header->getType());
         durations.push_back(header->getDurationField());
+        recipients.push_back(header->getReceiverAddress());
         if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
             ASSERT(response->getBlockAckPolicy());
             auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
@@ -251,12 +258,19 @@ class RecipientNavTest : public cSimpleModule {
         ASSERT(rx->localUpdates == 0);
         wait(SimTime(500, SIMTIME_US));
         ASSERT(rx->isMediumFree());
+        const auto txnavUpdatesBeforeHolder = rx->txnavUpdates.size();
         mac->injectHolder();
         wait(SimTime(1, SIMTIME_MS));
         ASSERT(mac->types.size() == 4);
+        ASSERT(mac->types.back() == (mac->par("qosStation").boolValue() ? ST_DATA_WITH_QOS : ST_DATA));
+        ASSERT(mac->recipients.back().isBroadcast());
         ASSERT(rx->localUpdates == (mac->par("qosStation").boolValue() ? 0 : 1));
-        if (mac->par("qosStation").boolValue())
-            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+        if (mac->par("qosStation").boolValue()) {
+            ASSERT(rx->txnavUpdates.size() == txnavUpdatesBeforeHolder + 1);
+            ASSERT(mac->durations.back() == SIMTIME_ZERO);
+            ASSERT(rx->txnavUpdates.back().first == mac->durations.back());
+            ASSERT(rx->txnavUpdates.back().second == SIMTIME_ZERO);
+        }
         std::cout << "Recipient NAV production checks passed.\n";
     }
 };

@@ -3,7 +3,8 @@ Exercise the existing immediate Basic Block Ack exchange through HCF.
 Check zero-limit RTS estimates with an absent agreement, a Block Ack agreement,
 AARF query effects, and a deterministic rate decrease. Check response conversion at Tx.
 Retain all seven existing scenarios. Add Compressed exchanges with positive and zero TXOP limits.
-Repeat negative and fractional Duration/ID conversion with the 32-byte Compressed response.
+Repeat negative and fractional local response Duration/ID conversion with the 32-byte Compressed response.
+The conversion unit supplies an integer incoming BAR reservation and a synthetic calculated response field.
 The Compressed cases supply valid HT peer state and accepted agreements where the exchange requires them.
 
 %extraargs: -r 0..9
@@ -176,7 +177,7 @@ class RateProtectionHcf : public Hcf {
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         processUpperFrame(packet, header);
     }
-    void sendSyntheticBlockAck(simtime_t calculatedField, bool compressed = false) {
+    void submitBlockAckWithCalculatedDuration(simtime_t calculatedField, bool compressed = false) {
         Enter_Method("sendSyntheticBlockAck");
         Ptr<Ieee80211BlockAckReq> request = compressed ? Ptr<Ieee80211BlockAckReq>(makeShared<Ieee80211CompressedBlockAckReq>()) :
                 Ptr<Ieee80211BlockAckReq>(makeShared<Ieee80211BasicBlockAckReq>());
@@ -191,7 +192,7 @@ class RateProtectionHcf : public Hcf {
         auto mode = modeSet->getMode(bps(6000000));
         setFrameMode(received, request, mode);
         auto updatedRequest = received->removeAtFront<Ieee80211BlockAckReq>();
-        updatedRequest->setDurationField(calculatedField + modeSet->getSifsTime() +
+        updatedRequest->setDurationField(modeSet->getSifsTime() +
                 mode->getDuration(compressed ? LENGTH_COMPRESSED_BLOCKACK : LENGTH_BASIC_BLOCKACK));
         received->insertAtFront(updatedRequest);
         request = updatedRequest;
@@ -206,10 +207,7 @@ class RateProtectionHcf : public Hcf {
         else
             response = makeShared<Ieee80211BasicBlockAck>();
         response->setReceiverAddress(request->getTransmitterAddress());
-        response->setDurationField(compressed ? recipientAckPolicy->computeCompressedBlockAckDurationField(received,
-                dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(request)) :
-                recipientAckPolicy->computeBasicBlockAckDurationField(received,
-                        dynamicPtrCast<const Ieee80211BasicBlockAckReq>(request)));
+        response->setDurationField(calculatedField);
         auto packet = new Packet("synthetic-block-ack", response);
         Hcf::transmitControlResponseFrame(packet, response, received, request);
         delete received;
@@ -262,9 +260,9 @@ class RateProtectionTest : public cSimpleModule {
         if (scenario == 5) {
             if (compressed)
                 receiver->seedHtPeer(MacAddress("02:00:00:00:00:07"));
-            receiver->sendSyntheticBlockAck(SimTime(-10, SIMTIME_US), compressed);
+            receiver->submitBlockAckWithCalculatedDuration(SimTime(-10, SIMTIME_US), compressed);
             wait(SimTime(300, SIMTIME_US));
-            receiver->sendSyntheticBlockAck(SimTime(31.2e-6), compressed);
+            receiver->submitBlockAckWithCalculatedDuration(SimTime(31.2e-6), compressed);
         }
         else {
             sender->inject(66, scenario == 6);
@@ -293,7 +291,8 @@ class RateProtectionTest : public cSimpleModule {
             }
             auto firstRtsEndpoint = senderMac->ends[0] + senderMac->durations[0];
             if (scenario == 1 && !compressed) {
-                // The opening RTS covers DATA, the due BAR, and the Basic bitmap.
+                // This fixture checks INET's deterministic zero-limit estimate
+                // and the modeled endpoint of the selected exchange.
                 ASSERT(firstRtsEndpoint - senderMac->starts[0] == SimTime(596, SIMTIME_US));
                 ASSERT(senderMac->types.size() >= 3 && receiverMac->types.size() >= 2);
                 ASSERT(senderMac->types[1] == ST_DATA_WITH_QOS && senderMac->types[2] == ST_BLOCKACK_REQ);

@@ -19,6 +19,5 @@ ned-path = .;../../../../src;../../lib
 **.wlan[*].mac.hcf.edca.edcaf[2].txopProcedure.protectionMechanism = "invalid"
 
 %exitcode: 1
-%postrun-command: grep "<!>" test.* > test_err.out || true
-%contains: test_err.out
-Value "invalid" is not allowed, must be one of: "single","multiple"
+%contains-regex: stderr
+<!>[^\r\n]*SelectorNetwork\.host\.wlan\[0\]\.mac\.hcf\.edca\.edcaf\[2\]\.txopProcedure\.protectionMechanism[^\r\n]*Value "invalid" is not allowed, must be one of:[^\r\n]*"single"[^\r\n]*"multiple"[^\r\n]*during network setup
