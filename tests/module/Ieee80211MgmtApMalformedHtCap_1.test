@@ -140,11 +140,16 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         return staList.at(address).pendingAssociationTransactionId;
     }
 
+    const SentFrame& getSubmittedResponse() const
+    {
+        ASSERT(sentFrames.size() == completedResponses + 1);
+        return sentFrames.back();
+    }
+
     void finishResponse(const MacAddress& address, Ieee80211FrameType subtype)
     {
         Enter_Method("finishResponse");
-        ASSERT(sentFrames.size() == completedResponses + 1);
-        const auto& submitted = sentFrames.back();
+        const auto& submitted = getSubmittedResponse();
         ASSERT(submitted.subtype == subtype && submitted.destAddr == address);
         ASSERT(submitted.transactionId != 0 && submitted.transactionId == getPendingTransactionId(address));
         completedResponses++;
@@ -184,10 +189,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
 
         // 1. Malformed AssociationRequest (exponent = 4) refused with SC_UNSUP_CAP without terminating simulation
         mgmt->submitAssociationRequest(sta1, true, 4);
-        ASSERT(!mgmt->sentFrames.empty());
-        ASSERT(mgmt->sentFrames.back().name == "AssocResp-UnsupportedHtCap");
-        ASSERT(mgmt->sentFrames.back().statusCode == SC_UNSUP_CAP);
-        ASSERT(mgmt->sentFrames.back().aid == 0);
+        ASSERT(mgmt->getSubmittedResponse().name == "AssocResp-UnsupportedHtCap");
+        ASSERT(mgmt->getSubmittedResponse().statusCode == SC_UNSUP_CAP);
+        ASSERT(mgmt->getSubmittedResponse().aid == 0);
         ASSERT(mgmt->hasPendingAssociation(sta1));
         mgmt->finishResponse(sta1, ST_ASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));
@@ -198,9 +202,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
 
         // 2. Malformed AssociationRequest (exponent = -1) refused with SC_UNSUP_CAP
         mgmt->submitAssociationRequest(sta1, true, -1);
-        ASSERT(mgmt->sentFrames.back().name == "AssocResp-UnsupportedHtCap");
-        ASSERT(mgmt->sentFrames.back().statusCode == SC_UNSUP_CAP);
-        ASSERT(mgmt->sentFrames.back().aid == 0);
+        ASSERT(mgmt->getSubmittedResponse().name == "AssocResp-UnsupportedHtCap");
+        ASSERT(mgmt->getSubmittedResponse().statusCode == SC_UNSUP_CAP);
+        ASSERT(mgmt->getSubmittedResponse().aid == 0);
         ASSERT(mgmt->hasPendingAssociation(sta1));
         mgmt->finishResponse(sta1, ST_ASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));
@@ -210,9 +214,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
 
         // 3. Valid AssociationRequest succeeds
         mgmt->submitAssociationRequest(sta1, false);
-        ASSERT(mgmt->sentFrames.back().name == "AssocResp-OK");
-        ASSERT(mgmt->sentFrames.back().statusCode == SC_SUCCESSFUL);
-        ASSERT(mgmt->sentFrames.back().aid > 0);
+        ASSERT(mgmt->getSubmittedResponse().name == "AssocResp-OK");
+        ASSERT(mgmt->getSubmittedResponse().statusCode == SC_SUCCESSFUL);
+        ASSERT(mgmt->getSubmittedResponse().aid > 0);
         mgmt->finishResponse(sta1, ST_ASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));
         ASSERT(mib->bssAccessPointData.stations.at(sta1) == Ieee80211Mib::ASSOCIATED);
@@ -222,9 +226,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
         // 4. Malformed ReassociationRequest (exponent = 4) from associated station
         // IEEE Std 802.11-2024, 11.3.5.5(n): acknowledged refusal clears existing association
         mgmt->submitReassociationRequest(sta1, true, 4);
-        ASSERT(mgmt->sentFrames.back().name == "ReassocResp-UnsupportedHtCap");
-        ASSERT(mgmt->sentFrames.back().statusCode == SC_UNSUP_CAP);
-        ASSERT(mgmt->sentFrames.back().aid == 0);
+        ASSERT(mgmt->getSubmittedResponse().name == "ReassocResp-UnsupportedHtCap");
+        ASSERT(mgmt->getSubmittedResponse().statusCode == SC_UNSUP_CAP);
+        ASSERT(mgmt->getSubmittedResponse().aid == 0);
         ASSERT(mgmt->hasPendingAssociation(sta1));
         mgmt->finishResponse(sta1, ST_REASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));
@@ -236,9 +240,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
         // 5. Malformed ReassociationRequest (exponent = -1) from authenticated station
         mgmt->markAuthenticated(sta2);
         mgmt->submitReassociationRequest(sta2, true, -1);
-        ASSERT(mgmt->sentFrames.back().name == "ReassocResp-UnsupportedHtCap");
-        ASSERT(mgmt->sentFrames.back().statusCode == SC_UNSUP_CAP);
-        ASSERT(mgmt->sentFrames.back().aid == 0);
+        ASSERT(mgmt->getSubmittedResponse().name == "ReassocResp-UnsupportedHtCap");
+        ASSERT(mgmt->getSubmittedResponse().statusCode == SC_UNSUP_CAP);
+        ASSERT(mgmt->getSubmittedResponse().aid == 0);
         ASSERT(mgmt->hasPendingAssociation(sta2));
         mgmt->finishResponse(sta2, ST_REASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta2));
@@ -252,8 +256,9 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
         badTxElem.txMcsSetDefined = false;
         badTxElem.txRxMcsSetNotEqual = true;
         mgmt->submitAssociationRequestWithElement(sta1, badTxElem);
-        auto status = mgmt->sentFrames.back().statusCode;
-        ASSERT((status == SC_SUCCESSFUL) == (mgmt->sentFrames.back().aid > 0));
+        auto status = mgmt->getSubmittedResponse().statusCode;
+        auto aid = mgmt->getSubmittedResponse().aid;
+        ASSERT(status == SC_SUCCESSFUL ? aid > 0 : aid == 0);
         ASSERT(mgmt->hasPendingAssociation(sta1));
         mgmt->finishResponse(sta1, ST_ASSOCIATIONRESPONSE);
         ASSERT(!mgmt->hasPendingAssociation(sta1));

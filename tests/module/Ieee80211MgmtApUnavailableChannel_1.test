@@ -41,4 +41,4 @@ record-scalar-results = false
 %exitcode: 1
 
 %contains-regex: stderr
-<!>.*(IEEE 802\.11 primary channel is unavailable|HT Operation channel conversion requires radioChannelChanged with IEEE 802\.11 band details)
+<!>.*(IEEE 802\.11 primary channel is unavailable|HT Operation channel conversion requires radioChannelChanged with IEEE 802\.11 band details).*\.ap\.wlan\[0\]\.mgmt.*during network initialization

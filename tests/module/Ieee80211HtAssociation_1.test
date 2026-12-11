@@ -12,6 +12,7 @@ at both ends.
 #include "inet/common/SimpleModule.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
@@ -103,8 +104,17 @@ class Ieee80211HtAssociationChecker : public SimpleModule, public cListener
                     scheduleAfter(SimTime(1, SIMTIME_US), channelChangeTimer);
             }
         }
-        else if (signalID == l2ApAssociatedSignal)
+        else if (signalID == l2ApAssociatedSignal) {
+            auto notification = check_and_cast<Ieee80211MgmtAp::NotificationInfoSta *>(value);
+            auto apMib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.ap.wlan[0].mib"));
+            auto staMib = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.sta.wlan[0].mib"));
+            ASSERT(notification->getApAddress() == apMib->address && notification->getStaAddress() == staMib->address);
+            ASSERT(apMib->bssAccessPointData.stations.at(staMib->address) == Ieee80211Mib::ASSOCIATED);
+            ASSERT(apMib->bssAccessPointData.associationIds.at(staMib->address) != 0);
+            auto peer = apMib->findPeerHtState(staMib->address);
+            ASSERT(peer && peer->valid);
             apAssociationNotifications++;
+        }
     }
 
     virtual void receiveSignal(cComponent *source, simsignal_t signalID, intval_t value, cObject *details) override
@@ -163,6 +173,12 @@ class Ieee80211HtAssociationChecker : public SimpleModule, public cListener
         ASSERT((serializedBytes[11] & (1 << 6)) == 0);
         ASSERT(staMib->findPeerHtState(apMib->address) != nullptr);
         ASSERT(staMib->findPeerHtState(apMib->address)->valid);
+        for (auto peer : {apMib->findPeerHtState(staAddress), staMib->findPeerHtState(apMib->address)}) {
+            for (int mcs = 0; mcs < 77; mcs++) {
+                ASSERT(peer->negotiatedCapabilities.localTxPeerRx.supportedMcs[mcs] == (mcs < 8));
+                ASSERT(peer->negotiatedCapabilities.localRxPeerTx.supportedMcs[mcs] == (mcs < 8));
+            }
+        }
         ASSERT(staMib->findPeerHtState(apMib->address)->negotiatedCapabilities.operation.primaryChannel == 6);
         ASSERT(apAssociationNotifications == 1);
         EV << "RTS-protected association committed at AP and STA.\n";

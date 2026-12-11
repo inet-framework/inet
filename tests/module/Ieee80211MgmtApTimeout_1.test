@@ -26,6 +26,8 @@ namespace ieee80211 {
 class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 {
   public:
+    int submittedAssociationResponses = 0;
+
     virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body, int subtype,
             const MacAddress& destAddr, uint64_t transactionId = 0) override
     {
@@ -33,6 +35,8 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
         // test; suppress them so the tester MAC does not need auth actions.
         if (subtype == ST_AUTHENTICATION)
             return;
+        if (subtype == ST_ASSOCIATIONRESPONSE || subtype == ST_REASSOCIATIONRESPONSE)
+            submittedAssociationResponses++;
         Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
     }
 
@@ -350,7 +354,9 @@ class Ieee80211MgmtApTimeoutTest : public cSimpleModule, public cListener
         mgmt->markAuthenticated(expectedAssociatedAddress);
         const MacAddress notReusedWhilePending("02:00:00:00:00:02");
         for (bool reassociation : {false, true}) {
+            const auto responsesBefore = mgmt->submittedAssociationResponses;
             mgmt->submitDuplicateRequest(expectedAssociatedAddress, reassociation);
+            ASSERT(mgmt->submittedAssociationResponses == responsesBefore);
             ASSERT(mgmt->getPendingAssociationTransactionId(expectedAssociatedAddress) == delayedTransaction);
             ASSERT(!mgmt->hasCommittedAssociationId(expectedAssociatedAddress));
             ASSERT(mgmt->getStationStatus(expectedAssociatedAddress) == Ieee80211Mib::AUTHENTICATED);
@@ -453,7 +459,9 @@ class Ieee80211MgmtApTimeoutTest : public cSimpleModule, public cListener
         short failedAid = mgmt->reserveAssociationId(failed);
         ASSERT(failedAid == 3);
         ASSERT(!mgmt->hasCommittedAssociationId(failed));
+        const auto responsesBeforeDuplicate = mgmt->submittedAssociationResponses;
         mgmt->submitAssociationRequest(failed);
+        ASSERT(mgmt->submittedAssociationResponses == responsesBeforeDuplicate);
         ASSERT(mgmt->getPendingAssociationTransactionId(failed) == failedTransaction);
 
         for (int i = 0; i < 100 && (associationResponseRetries.size() < 2 || retryLimitReachedNotifications == 0 || retryLimitReachedDrops == 0 || mgmt->hasPendingAssociation(failed)); i++)

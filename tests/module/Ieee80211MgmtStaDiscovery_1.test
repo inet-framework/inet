@@ -52,7 +52,7 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
 
     void storeSerializedDiscovery(const MacAddress& address, int primaryChannel, bool probeResponse,
             const physicallayer::IIeee80211Band *band = &physicallayer::Ieee80211CompliantBands::band2_4GHz,
-            int secondaryChannelOffset = 0)
+            int secondaryChannelOffset = 0, int receivedPrimaryChannel = -1)
     {
         Enter_Method("storeSerializedDiscovery");
         Ptr<Ieee80211BeaconFrame> original;
@@ -95,7 +95,7 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
             decoded = encoded.popAtFront<Ieee80211ProbeResponseFrame>(B(bytes.size()));
         else
             decoded = encoded.popAtFront<Ieee80211BeaconFrame>(B(bytes.size()));
-        physicallayer::Ieee80211Channel channel(band, primaryChannel);
+        physicallayer::Ieee80211Channel channel(band, receivedPrimaryChannel < 0 ? primaryChannel : receivedPrimaryChannel);
         encoded.addTag<physicallayer::Ieee80211ChannelInd>()->setChannel(&channel);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(probeResponse ? ST_PROBERESPONSE : ST_BEACON);
@@ -414,6 +414,15 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         const MacAddress probeAddress("02:00:00:00:00:02");
         mgmt->storeSerializedDiscovery(probeAddress, 12, true);
         ASSERT(mgmt->getCachedAp(probeAddress)->channel == 12);
+
+        // A valid channel indication alone must never validate an HT Operation
+        // advertising a different primary channel.
+        const MacAddress mismatchedHtOperation("02:00:00:00:02:01");
+        const auto *band24 = &physicallayer::Ieee80211CompliantBands::band2_4GHz;
+        for (bool probeResponse : {false, true}) {
+            mgmt->storeSerializedDiscovery(mismatchedHtOperation, 6, probeResponse, band24, 0, 12);
+            ASSERT(mgmt->getCachedAp(mismatchedHtOperation) == nullptr);
+        }
 
         // Malformed Beacon and Probe Response HT elements are peer input:
         // neither one may abort the simulation or create a new cache entry.

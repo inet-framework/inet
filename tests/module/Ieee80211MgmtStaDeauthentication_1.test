@@ -141,10 +141,8 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
         lastAssociationAddress = ap->address;
         lastAssociationResult = resultCode;
         lastAssociationConfirmationSawTerminalState = !ap->isAuthenticated && assocTimeoutMsg == nullptr;
-        confirmationSawClearedAssociation = confirmationSawClearedAssociation ||
-                (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified());
-        confirmationSawDeauthenticatedAssociation = confirmationSawDeauthenticatedAssociation ||
-                (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified() && !ap->isAuthenticated);
+        confirmationSawClearedAssociation = (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified());
+        confirmationSawDeauthenticatedAssociation = (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified() && !ap->isAuthenticated);
     }
 
     virtual void sendReassociationConfirm(ApInfo *ap, Ieee80211PrimResultCode resultCode) override
@@ -153,10 +151,8 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
         lastReassociationAddress = ap->address;
         lastReassociationResult = resultCode;
         lastReassociationConfirmationSawTerminalState = !ap->isAuthenticated && assocTimeoutMsg == nullptr;
-        confirmationSawClearedAssociation = confirmationSawClearedAssociation ||
-                (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified());
-        confirmationSawDeauthenticatedAssociation = confirmationSawDeauthenticatedAssociation ||
-                (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified() && !ap->isAuthenticated);
+        confirmationSawClearedAssociation = (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified());
+        confirmationSawDeauthenticatedAssociation = (!mib->bssStationData.isAssociated && assocAP.address.isUnspecified() && !ap->isAuthenticated);
     }
 };
 
