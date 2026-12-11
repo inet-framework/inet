@@ -86,6 +86,9 @@ class MigrationTest : public cSimpleModule, public cListener {
                 ASSERT(hcf->normalData >= 12 && hcf->queuedSuccessor);
         }
         ASSERT(check_and_cast<MigrationHcf *>(getModuleByPath("^.host1.wlan[0].mac.hcf"))->normalData >= 12);
+        std::cout << "Policy debug diagnostics compiled: "
+                  << (omnetpp::defaultCompiletimeLogPredicate(omnetpp::LOGLEVEL_DEBUG, COMPILETIME_LOGLEVEL) ? "yes" : "no")
+                  << "\n";
         std::cout << "Compressed default migration assertions passed.\n";
         endSimulation();
     }
@@ -180,6 +183,7 @@ for run in runs[1::2]:
     expected.remove((mode, support))
     ht = mode == "n(mixed-2.4Ghz)"
     supported = support == "true"
+    debug_diagnostics, = re.findall(r"^Policy debug diagnostics compiled: (yes|no)$", run, re.M)
     assert "Compressed default migration assertions passed." in run
     assert run.count(profile) == (2 if supported else 0), run
     assert run.count(profile + "compressed") == (2 if supported else 0), run
@@ -188,7 +192,7 @@ for run in runs[1::2]:
         prefix = rf"\[MigrationNetwork\.{host}\.wlan\[0\]\.mac\.hcf\] [^\n]*"
         assert len(re.findall(prefix + re.escape(profile + "compressed"), run)) == int(supported), run
         assert len(re.findall(prefix + re.escape(warning), run)) == int(supported and not ht), run
-    if supported:
+    if supported and debug_diagnostics == "yes":
         reason = "peer HT state is absent" if ht else "local HT state is absent"
         assert f"Compressed Block Ack setup refused: {reason}; DATA uses Normal Ack." in run, run
     else:
