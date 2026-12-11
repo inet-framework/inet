@@ -1,7 +1,8 @@
 %description:
 A Basic batch deadline 100 us before DATA expiry must leave time for BAR and Block Ack.
 The fixture gives one real Basic DATA a known expiry after production submission.
-Feedback must start before the configured 20 ms batching deadline and finish before expiry.
+The BAR for that DATA must be submitted before the 20 ms batching deadline.
+The matching Block Ack must acknowledge that DATA before expiry.
 
 %file: BasicBarDeadlineNearExpiry.cc
 #include "BlockAckLifecycleTestSupport.h"
@@ -33,18 +34,51 @@ Define_ProtocolTest(wifi_basic_bar_deadline_near_expiry)
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
             return data && data->getAckPolicy() == BLOCK_ACK;
+        }).capture("originator", [](const PacketEvent& event) {
+            return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+        }).capture("recipient", [](const PacketEvent& event) {
+            return cValue(static_cast<intval_t>(event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+        }).capture("tid", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
+        }).capture("sequence", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+        }).capture("fragment", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber());
         }).capture("completion", [](const PacketEvent& event) {
             auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
             return cValue((event.time + mode->getDuration(event.packet->getDataLength())).dbl());
         }).describe("one DATA starts a batch with a nearby lifetime deadline").within(1.02))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([](const MatchContext& c) {
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return bar->getTransmitterAddress().getInt() == c.get("originator").intValue() &&
+                    bar->getReceiverAddress().getInt() == c.get("recipient").intValue() &&
+                    bar->getTidInfo() == c.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    bar->getFragmentNumber() == c.get("fragment").intValue();
+            })
+            .assertEvent([](const MatchContext& c) {
                 return c.event.time < SimTime(c.get("completion").doubleValue()) + SimTime(20, SIMTIME_MS);
-            }).describe("feedback contention starts early enough to preserve feedback airtime").within(0.021))
+            }).capture("barTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+            .describe("BAR for the captured DATA is submitted before the batching deadline").within(0.021))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("barTree").intValue(); })
+            .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+            .describe("AP successfully receives the captured BAR").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([](const MatchContext& c) {
+                auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                return !c.event.packet->hasBitError() &&
+                    reply->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
+                    reply->getReceiverAddress().getInt() == c.get("originator").intValue() &&
+                    reply->getTidInfo() == c.get("tid").intValue() &&
+                    reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    reply->getFragmentNumber() == c.get("fragment").intValue() &&
+                    reply->getBlockAckBitmap(0).getBit(c.get("fragment").intValue());
+            })
+            .assertEvent([](const MatchContext& c) {
                 return c.event.time < SimTime(c.get("completion").doubleValue()) + SimTime(20100, SIMTIME_US);
-            }).describe("the bitmap arrives before the outstanding DATA expires").within(0.002));
+            }).describe("the matching bitmap acknowledges the captured DATA before it expires").within(0.002));
 }
 }
 
