@@ -33,9 +33,22 @@ all, and the two findings shared one cause and one correction.
 The repair does not give the model a branch for Source Quench. The message is discarded
 because its type is unrecognized, not because the host knows what it is. RFC9293-ICMP-2 is a
 rule about what must not happen, and that is what the steps below establish: the message
-reaches host A, no reset leaves host A, and the whole 5000-octet stream is acknowledged. The
-observable rule is met. A host that one day implements type 4 would still have to meet it.
-See doc/project/evidence/model/tcp/results.md.
+reaches the IP layer of host A and quotes the first data segment of this connection; host A
+does not change its congestion window or its slow-start threshold (the signals cwnd and
+ssthresh) from the arrival of the message to the next segment that host A receives; no reset
+leaves host A; and the whole 5000-octet stream is acknowledged. The observable rule is met. A
+host that one day implements type 4 would still have to meet it. See
+doc/project/evidence/model/tcp/results.md.
+
+The window check is the one that separates. MUST-55 (rfc9293.txt:2840-2842) replaces the rule
+of RFC 1122: "TCP MUST react to a Source Quench by slowing transmission on the connection. The
+RECOMMENDED procedure is for a Source Quench to trigger a "slow start," as if a retransmission
+timeout had occurred" (rfc1122.txt:6065-6068). A TCP that still follows it sends no reset and
+completes the stream, because the segment that drew the report is lost anyway and the loss
+recovery repairs it; but it changes its window when the message arrives. The next segment that
+host A receives, the first acknowledgment of host B, comes about 0.25 ms after the message, and
+no timer of host A expires in between, so a discarding TCP has no reason to change its window
+there.
 
 %includes:
 #include "ProtocolTest.h"
@@ -46,9 +59,46 @@ See doc/project/evidence/model/tcp/results.md.
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The number of values of the signals cwnd and ssthresh that host A has emitted so far, and
+// that number when the Source Quench arrived.
+static int windowSignals = 0;
+static int windowSignalsAtQuench = -1;
+
+// Counts each value of cwnd or ssthresh. Never matches: this step only counts.
+static bool countWindowSignal(const MatchContext& context)
+{
+    windowSignals++;
+    return false;
+}
+
+// The Source Quench at the IP layer of host A: it quotes the first data segment of the
+// connection (destination port 1000, sequence number ISS_A + 1). Takes the count of window
+// signals at that moment.
+static bool quotesTheFirstDataSegment(const MatchContext& context)
+{
+    const auto& quoted = quotedTcpHeaderOf(context.event.packet);
+    windowSignalsAtQuench = windowSignals;
+    return quoted->getDestPort() == 1000
+        && quoted->getSequenceNo() == (uint32_t)(context.get("issA").intValue() + 1);
+}
+
+// MUST-55: the discard changes nothing, so host A emits no new cwnd or ssthresh between the
+// Source Quench and the next segment that it receives.
+static bool noWindowChangeSinceQuench(const MatchContext& context)
+{
+    return windowSignalsAtQuench >= 0 && windowSignals == windowSignalsAtQuench;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc9293_source_quench")
+        // Each change of the congestion window or of the slow-start threshold of host A.
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(countWindowSignal)
+                             .describe("each value of cwnd of host A")))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent(countWindowSignal)
+                             .describe("each value of ssthresh of host A")))
         // The relay sets the time to live of the first data segment to 1, so that the gateway
         // produces a real report about this connection.
         .intercept(tap("tap").filterPacket("tcp.destPort == 1000 && ipv4.totalLengthField > 100B").nth(1)
@@ -63,11 +113,13 @@ Define_ProtocolTestProgram()
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("issA", "tcp.sequenceNo")
                   .describe("host A's SYN, carrying ISS_A").within(0.5))
-        // Observation 2: the Source Quench reaches host A's interface. This confirms the
-        // stimulus.
-        .once(on("host1.eth[0].mac").signal("packetReceivedFromLower")
+        // Observation 2: the Source Quench reaches the IP layer of host A, and it quotes the
+        // first data segment of this connection. This confirms the stimulus.
+        .once(on("host1.ipv4").signal("packetReceivedFromLower")
                   .filterPacket("icmpv4.type == 4")
-                  .describe("the Source Quench at host A's interface")
+                  .first()
+                  .assertEvent(quotesTheFirstDataSegment)
+                  .describe("the Source Quench at the IP layer of host A, about the first data segment")
                   .within(1.0))
         // Observation 3: host A ends nothing. No reset leaves it (RFC9293-ICMP-2: the message
         // is discarded, and a discard changes nothing).
@@ -77,7 +129,15 @@ Define_ProtocolTestProgram()
                              .filterPacket("tcp.rstBit == true")
                              .describe("a reset from host A")
                              .within(0.5)))
-        // Observation 4: the connection carries on and the whole stream is acknowledged.
+        // Observation 4: host A does not slow down on the message: no new value of cwnd or
+        // ssthresh up to the next segment that it receives (rfc9293.txt:2840-2842; the
+        // replaced rule, rfc1122.txt:6065-6068, triggered a slow start here).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .first()
+                  .assertEvent(noWindowChangeSinceQuench)
+                  .describe("the next segment that host A receives, with cwnd and ssthresh unchanged since the Source Quench")
+                  .within(1.0))
+        // Observation 5: the connection carries on and the whole stream is acknowledged.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackBit == true && tcp.ackNo >= {issA} + 5001")
                   .describe("the cumulative acknowledgment of the whole 5000-octet stream")

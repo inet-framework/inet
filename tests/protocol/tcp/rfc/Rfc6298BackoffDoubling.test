@@ -4,23 +4,38 @@ RFC 6298 -- each expiry of the retransmission timer doubles the timeout.
 
 Checks RFC6298-BACK-1 (must) and RFC6298-EARLY-1 (must).
 
-RFC 6298 section 5.5: every time the timer expires, the timeout is doubled. Section 5: a
-segment is never retransmitted sooner than one timeout after its previous transmission.
+RFC 6298 section 5.5: every time the timer expires, the timeout is doubled (rfc6298.txt:261-263).
+Section 5: "a segment is never retransmitted too early, i.e., less than one RTO after the
+previous transmission of that segment" (rfc6298.txt:237-239).
 
 The relay discards every copy of host A's data segment, so the segment never arrives and the
 timer expires again and again. The intervals between consecutive transmissions of the same
 sequence number are the timeouts that were in force, one after another, and each must be
-twice the one before it.
+twice the one before it (BACK-1), within one per cent.
 
-The check asserts the ratio and not the values. The initial timeout is the subject of
-`Rfc6298InitialTimeout.test`; this check is about the doubling alone, so it holds on a model
-whose first timeout is any value.
+Host A keeps the connection open: no segment, not even a FIN, follows the lost one. So host B
+receives nothing out of order and has nothing to acknowledge selectively, and only the timer
+can repair the loss. A FIN after the lost segment would reach host B out of order; a receiver
+may SACK it (Linux tcp_input.c:5377-5382), and with that SACK block a RACK sender marks the
+lost segment lost after about one RTT (rfc8985.txt:876-884) and retransmits it long before the
+timer, as it may.
+
+Each interval must also be at least the timeout in force (EARLY-1). The handshake gives host A
+an RTT of some microseconds at most; without a measurement the timeout is 1 s (rule 2.1,
+rfc6298.txt:122-124), and a timeout computed from a measurement "SHOULD be rounded up to 1
+second" (rule 2.4, rfc6298.txt:156-157). Tcp follows both rules by default (initialRto and
+minRexmitTimeout of 1 s, Tcp.ned:558-559). So the first timeout in force is 1 s, and the
+doubling makes the next ones 2 s and 4 s: the intervals must be at least 1, 2 and 4 s. A later
+expiry is allowed, so the bound has no upper side; the ratio of BACK-1 still ties each interval
+to the one before it. A sender that retransmits at half the timeout in force (0.5, 1 and 2 s)
+keeps the ratio and fails EARLY-1; a sender without the backoff, or with a linear one, fails
+BACK-1. The comparison allows 1 ns for the rounding of the times to seconds as doubles.
 
 **One of the three expected observations cannot be made.** The check asks for the doubling
 from both sides: from the link, as the interval, and from the estimator, as the timeout
-variable after each expiry. The model publishes no signal on expiry. `TcpBaseAlg` emits
-`rto` only from `receivedDataAck`, and the doubling happens in the expiry path
-(src/inet/transportlayer/tcp/flavours/TcpBaseAlg.cc:213), which emits nothing. So only the
+variable after each expiry. The model publishes no signal on expiry. `TcpAlgorithmBase` emits
+`rto` only from `updateRttEstimate()`, and the doubling happens in the expiry path
+(src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc:434), which emits nothing. So only the
 link side is checked here. The note in `checks.md` is right that keeping both would be
 better: a model that doubled the variable but not the interval would pass one and fail the
 other. Until the expiry publishes the value, this check cannot tell those two apart.
@@ -28,14 +43,8 @@ other. Until the expiry publishes the value, this check cannot tell those two ap
 The doubling is bounded at 240 seconds by `MAX_REXMIT_TIMEOUT`, which RFC6298-MAX-1 permits.
 The three intervals this check reads are far below that bound, so the cap does not enter.
 
-**The model conforms.** The run doubles the timeout at every expiry, and says so itself:
-
-    Performing retransmission #1; increasing RTO from 3s  to 6s, and cancelling RTT measurement
-    Performing retransmission #2; increasing RTO from 6s  to 12s, and cancelling RTT measurement
-    Performing retransmission #3; increasing RTO from 12s  to 24s, and cancelling RTT measurement
-
-Those lines also show the model cancels the round-trip measurement on a retransmission,
-which is Karn's rule and the subject of a check of its own.
+Expected result: PASS. By these rules, the retransmissions go at 1.2, 3.2 and 7.2 s at the
+earliest, after the first transmission at 0.2 s.
 
 %includes:
 #include "ProtocolTest.h"
@@ -69,6 +78,22 @@ static bool intervalDoubled(const MatchContext& context, const char *earlier, co
 static bool secondIntervalDoubled(const MatchContext& context) { return intervalDoubled(context, "t0", "t1"); }
 static bool thirdIntervalDoubled(const MatchContext& context) { return intervalDoubled(context, "t1", "t2"); }
 
+// The timeout in force at the first transmission: 1 s (rfc6298.txt:122-124, 156-157), doubled
+// at each expiry (rfc6298.txt:261-263).
+const double FIRST_RTO = 1.0;
+
+// EARLY-1: the interval that ends at this event is at least the timeout in force
+// (rfc6298.txt:237-239). 1 ns absorbs the rounding of the times to seconds as doubles.
+static bool notEarlierThan(const MatchContext& context, const char *previous, double rto)
+{
+    double interval = context.event.time.dbl() - context.get(previous).doubleValue();
+    return interval >= rto - 1e-9;
+}
+
+static bool firstNotEarly(const MatchContext& context) { return notEarlierThan(context, "t0", FIRST_RTO); }
+static bool secondNotEarly(const MatchContext& context) { return notEarlierThan(context, "t1", 2 * FIRST_RTO); }
+static bool thirdNotEarly(const MatchContext& context) { return notEarlierThan(context, "t2", 4 * FIRST_RTO); }
+
 static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
 
 Define_ProtocolTestProgram()
@@ -88,27 +113,32 @@ Define_ProtocolTestProgram()
                   .capture("t0", eventTime)
                   .describe("host A's data segment, first transmission")
                   .within(2.0))
-        // The first retransmission. Its interval is the initial timeout, whatever that is.
+        // The first retransmission. Its interval is the first timeout, at least 1 s (EARLY-1).
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {firstSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
+                  .assertEvent(firstNotEarly)
                   .capture("t1", eventTime)
-                  .describe("the first retransmission")
+                  .describe("the first retransmission, at least 1 s after the first transmission")
                   .within(20.0))
-        // The second retransmission, after an interval twice the first.
+        // The second retransmission, after an interval twice the first (BACK-1), and at
+        // least 2 s (EARLY-1).
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {firstSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
                   .assertEvent(secondIntervalDoubled)
+                  .assertEvent(secondNotEarly)
                   .capture("t2", eventTime)
-                  .describe("the second retransmission, twice as long after the first")
+                  .describe("the second retransmission, twice as long after the first, and at least 2 s")
                   .within(40.0))
-        // And the third, after an interval twice the second.
+        // And the third, after an interval twice the second (BACK-1), and at least 4 s
+        // (EARLY-1).
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {firstSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment).first()
                   .assertEvent(thirdIntervalDoubled)
-                  .describe("the third retransmission, twice as long after the second")
+                  .assertEvent(thirdNotEarly)
+                  .describe("the third retransmission, twice as long after the second, and at least 4 s")
                   .within(80.0));
 }
 
@@ -159,7 +189,9 @@ seed-set = 0
 *.host1.app[0].tOpen = 0.1s
 *.host1.app[0].tSend = 0.2s
 *.host1.app[0].sendBytes = 500B
-*.host1.app[0].tClose = -1s
+# A time after the end of the run keeps the connection open, as _bulk.ini does: no FIN follows
+# the lost segment, so no SACK block lets RACK find the loss before the timer.
+*.host1.app[0].tClose = 1000s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpSinkApp"
 *.host2.app[0].localPort = 1000

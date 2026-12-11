@@ -13,7 +13,16 @@ FIN_WAIT_2 with a RST. This test separates "rfc" from "linux".
 
 Host under test: host1, whose TcpTestApp connects to host2 at 0.1 s and closes the connection
 at 0.5 s (a CLOSE without halfClose); the TcpTestApp of host2 does not close, and sends 1000
-bytes at 0.7 s, while host1 is in FIN_WAIT_2. Observation: level 1, host1 acknowledges the 1000 bytes.
+bytes at 1.2 s, while host1 is in FIN_WAIT_2. The test observes that the CLOSE took effect:
+host1 sends its FIN within 0.1 s of the CLOSE (rfc9293.txt:3150-3153), and host2 acknowledges
+it within 0.5 s, the longest delay of an ACK (rfc9293.txt:2326-2328), so the ACK reaches host1
+by 1.1 s, before the data, and host1 is in FIN-WAIT-2 (rfc9293.txt:3772-3776). Observation:
+level 1, host1 acknowledges the 1000 bytes without a RST, and its application receives them.
+"The user who CLOSEs may continue to RECEIVE" (rfc9293.txt:1534-1535); in FIN-WAIT-1 and
+FIN-WAIT-2, TCP delivers the segment text to the RECEIVE of the user (rfc9293.txt:3833-3842,
+3085-3097). The application of host1 reads at once, so the 1000 bytes reach it at their
+arrival. A host1 that acknowledges the data but discards it, as a shut receive side would,
+fails, and so does a host1 whose CLOSE sends no FIN.
 
 %# parameter: Tcp.abortOnDataAfterClose
 %# class: rfc
@@ -42,14 +51,36 @@ Define_ProtocolTestProgram()
              .capture("peerIsn", "tcp.sequenceNo")
              .describe("the SYN-ACK of host2")
              .within(0.5))
+        // The bytes that the application of host1 receives (TcpTestApp emits each delivery).
+        .meanwhile(anyNumberOfTimes(on("host1.app[0]").signal("packetReceivedFromLower")
+                                        .captureSum("delivered", "length")
+                                        .describe("each delivery of data to the application of host1")))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().close(); })
                  .describe("host1 closes the connection"))
-        .act(action().at(0.7).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(0), 1000); })
+        // The CLOSE takes effect: host1 sends its FIN (rfc9293.txt:3150-3153), and host2
+        // acknowledges it within the longest delay of an ACK, 0.5 s (rfc9293.txt:2326-2328), so
+        // host1 is in FIN-WAIT-2 (rfc9293.txt:3772-3776) before the data at 1.2 s.
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.finBit == true && tcp.rstBit == false")
+             .capture("finSeq", "tcp.sequenceNo")
+             .describe("the FIN of host1, after its CLOSE")
+             .within(0.1))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackBit == true && tcp.rstBit == false && tcp.ackNo == {finSeq} + 1")
+             .describe("the ACK of host2 for the FIN of host1")
+             .within(0.5))
+        .act(action().at(1.2).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(0), 1000); })
                  .describe("host2 sends 1000 bytes"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackNo == {peerIsn} + 1001 && tcp.rstBit == false")
              .describe("the ACK of the 1000 bytes")
-             .within(0.5));
+             .within(0.5))
+        // After a CLOSE, the user may still RECEIVE (rfc9293.txt:1534-1535), and TCP delivers
+        // the segment text in FIN-WAIT-2 (rfc9293.txt:3833-3842): all 1000 bytes reach the
+        // application of host1, which reads at once.
+        .act(action().at(2.0)
+                 .describe("the bytes that the application of host1 received after its CLOSE: all 1000")
+                 .assertModule("host1.app[0]", "{delivered} == 1000B"));
 }
 
 %activity:

@@ -1,14 +1,54 @@
 %description:
-Tests that the thresholds of TcpVegas take effect. With the defaults
-(alpha = 2, beta = 4, gamma = 1 segments), Vegas leaves slow start and
-keeps only a few extra segments in the network, so the bottleneck queue
-of 10 packets drops nothing. With thresholds of 1000 segments, Vegas
-never sees enough extra segments to stop the growth of cwnd, so the
-queue overflows. Both runs deliver all the data.
+Tests that each threshold of TcpVegas takes effect, in five runs. The
+thresholds count extra segments in the network (TcpVegas.ned:17-20):
+alpha and beta in congestion avoidance (below alpha cwnd grows, above
+beta it shrinks, by one segment for each RTT), gamma in slow start
+(above gamma Vegas leaves slow start); Linux tcp_vegas.c:234-275 does the
+same, with the check of beta before the check of alpha.
+- Run #0, the defaults (alpha = 2, beta = 4, gamma = 1 segments): Vegas
+  leaves slow start and keeps only a few extra segments in the network,
+  so the bottleneck queue of 10 packets drops nothing.
+- Run #1, only gamma = 1000: Vegas never sees 1000 extra segments, so it
+  does not leave slow start by its own check, and slow start grows cwnd
+  until the queue overflows. A Vegas that ignores gamma leaves slow
+  start at 1 extra segment as in run #0, and drops nothing.
+- Run #2, only alpha = beta = 1000: Vegas leaves slow start at gamma = 1;
+  in congestion avoidance it sees fewer than 1000 extra segments, so
+  cwnd grows by one segment for each RTT until the queue overflows; with
+  beta = 1000, no decrease acts. A Vegas that ignores alpha grows only
+  below 2 extra segments, so it keeps the queue short and drops nothing.
+- Run #3, the defaults on a path that changes: the delay of the link is
+  10 ms from the start and 50 ms from 1 s on (path-change.xml), and the
+  queue holds 100 packets. Before 1 s, cwnd is the window of the path
+  (10 Mbit/s for about 21 ms, about 18 segments) plus 2 to 4 extra
+  segments. The base RTT is the smallest RTT of the connection (Linux
+  tcp_vegas.c:107-109, 122-124), so from 1 s on, the RTT is about five
+  times the base RTT. The estimate of the extra segments is then about 80
+  per cent of cwnd (the difference of the expected and the actual rate,
+  times the base RTT), and about four times cwnd with the formula of Linux
+  (tcp_vegas.c:232): far above beta = 4 by either formula, so cwnd shrinks
+  by one segment for each RTT (TcpVegas.ned:19; tcp_vegas.c:260-264), and
+  it does not grow. From 1 s on, the path holds about 85 segments, more
+  than cwnd, and before it, the queue holds less than 100 packets (in slow
+  start, cwnd at most doubles in the RTT after it passes the window of the
+  path plus gamma): nothing is lost, so each change of cwnd is a decision
+  of Vegas. From 1 s to 2 s, while the client still sends, cwnd shrinks at
+  least once and never grows. A Vegas that never shrinks keeps cwnd.
+- Run #4, as run #3 with beta = 1000: the estimate is between alpha = 2
+  and beta = 1000 by either formula, so from 1 s to 2 s cwnd neither
+  grows nor shrinks. A Vegas that takes beta as 4, whatever its value,
+  shrinks, and fails; in run #2 it would grow and drop as the test expects,
+  if it checked alpha first.
+The script cwnd.pl counts the changes of cwnd from the vector cwnd of the
+connection of the client (TcpConnection.ned:83).
+Runs #0 to #2 deliver all the data.
 
 %inifile: omnetpp.ini
 [General]
-record-vector-results = false
+# the vector cwnd of the connection of the client (TcpConnection.ned:83), and no other vector
+**.client.tcp.conn-*.cwnd:vector.vector-recording = true
+**.vector-recording = false
+output-vector-file = "${resultdir}/${configname}-#${runnumber}.vec"
 ned-path = .;../../../../src;../../lib
 
 output-scalar-file = "${resultdir}/${configname}-#${runnumber}.sca"
@@ -17,15 +57,19 @@ cmdenv-express-mode=true
 
 *.testing=true
 
-network = inet.test.moduletest.lib.ClientServer
+# ClientServer with a scenario manager, which changes the delay of the link in runs #3 and #4
+network = ClientServerPathChange
 total-stack = 7MiB
 
 *.server*.tcpType = "Tcp"
 *.client*.tcpType = "Tcp"
 **.tcp.tcpAlgorithmClass = "TcpVegas"
-**.tcp.conn-*.algorithm.alpha = ${alpha=2, 1000}
-**.tcp.conn-*.algorithm.beta = ${beta=4, 1000 ! alpha}
-**.tcp.conn-*.algorithm.gamma = ${gamma=1, 1000 ! alpha}
+# run #0: the defaults; run #1: only gamma; run #2: only alpha and beta;
+# run #3: the defaults on a path that changes; run #4: only beta, on a path that changes
+**.tcp.conn-*.algorithm.alpha = ${alpha=2, 2, 1000, 2, 2}
+**.tcp.conn-*.algorithm.beta = ${beta=4, 4, 1000, 4, 1000 ! alpha}
+**.tcp.conn-*.algorithm.gamma = ${gamma=1, 1000, 1, 1, 1 ! alpha}
+*.scenarioManager.script = xmldoc(${script="no-change.xml", "no-change.xml", "no-change.xml", "path-change.xml", "path-change.xml" ! alpha})
 
 ## tcp apps
 **.client.numApps = 1
@@ -46,19 +90,76 @@ total-stack = 7MiB
 
 # NIC configuration
 **.ppp[*].queue.typename = "DropTailQueue"
-**.ppp[*].queue.packetCapacity = 10
+**.ppp[*].queue.packetCapacity = ${queue=10, 10, 10, 100, 100 ! alpha}
 
 *.configurator.config=xml("<config><interface hosts='*' address='192.168.1.x' netmask='255.255.255.0'/></config>")
 
+%file: test.ned
+import inet.common.scenario.ScenarioManager;
+import inet.test.moduletest.lib.ClientServer;
+
+network ClientServerPathChange extends ClientServer
+{
+    submodules:
+        scenarioManager: ScenarioManager;
+}
+
+%file: no-change.xml
+<scenario/>
+
+%file: path-change.xml
+<scenario>
+    <at t="0"><set-channel-param src-module="client" dest-module="server" par="delay" value="10ms"/></at>
+    <at t="1"><set-channel-param src-module="client" dest-module="server" par="delay" value="50ms"/></at>
+</scenario>
+
 %#--------------------------------------------------------------------------------------------------------------
-%contains: results/General-#0.sca
-scalar ClientServer.client.ppp[0].queue droppedPacketsQueueOverflow:count 0
-%contains: results/General-#0.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+%file: cwnd.pl
+# the changes of cwnd of the client from 1 s to 2 s, in runs #3 and #4
+foreach my $run (3, 4) {
+    open FILE, "<results/General-#$run.vec" or die "no vector file of run #$run";
+    my ($id, $last, $down, $up) = (undef, undef, 0, 0);
+    while (my $line = <FILE>) {
+        if ($line =~ /^vector (\d+) \S+\.client\.tcp\.conn-\d+ cwnd:vector /) {
+            $id = $1;
+            next;
+        }
+        # a data line: the vector, the event, the time and the value
+        my @field = split ' ', $line;
+        next unless defined $id && @field == 4 && $field[0] eq $id;
+        my ($time, $value) = ($field[2], $field[3]);
+        if ($time > 1 && $time <= 2 && defined $last) {
+            $down++ if $value < $last;
+            $up++ if $value > $last;
+        }
+        $last = $value;
+    }
+    close FILE;
+    print "run #$run: from 1 s to 2 s, cwnd shrinks $down times and grows $up times\n";
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: perl ./cwnd.pl
+%contains-regex: postrun-command(1).out
+run #3: from 1 s to 2 s, cwnd shrinks [1-9][0-9]* times and grows 0 times\n
+%contains-regex: postrun-command(1).out
+run #4: from 1 s to 2 s, cwnd shrinks 0 times and grows 0 times\n
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: results/General-#0.sca
+scalar ClientServerPathChange\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count 0\n
+%contains-regex: results/General-#0.sca
+scalar ClientServerPathChange\.server\.app\[0\] packetReceived:sum\(packetBytes\) 1e\+06\n
 %contains-regex: results/General-#1.sca
-scalar ClientServer\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count [1-9][0-9]*
-%contains: results/General-#1.sca
-scalar ClientServer.server.app[0] packetReceived:sum(packetBytes) 1e+06
+scalar ClientServerPathChange\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count [1-9][0-9]*\n
+%contains-regex: results/General-#1.sca
+scalar ClientServerPathChange\.server\.app\[0\] packetReceived:sum\(packetBytes\) 1e\+06\n
+%contains-regex: results/General-#2.sca
+scalar ClientServerPathChange\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count [1-9][0-9]*\n
+%contains-regex: results/General-#2.sca
+scalar ClientServerPathChange\.server\.app\[0\] packetReceived:sum\(packetBytes\) 1e\+06\n
+%contains-regex: results/General-#3.sca
+scalar ClientServerPathChange\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count 0\n
+%contains-regex: results/General-#4.sca
+scalar ClientServerPathChange\.client\.ppp\[0\]\.queue droppedPacketsQueueOverflow:count 0\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

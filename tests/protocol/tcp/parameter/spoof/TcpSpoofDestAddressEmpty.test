@@ -18,7 +18,10 @@ segment from the type of the address. This test separates "empty" from "host".
 Node under test: host1; host1 has TcpSpoof in place of its TCP and no application. The spoof sends one segment at 1 s
 from the port 5000 to host2:1000 with the sequence number 12345 and the SYN bit, unless the
 test changes one of these values. Observation: level 0, the run stops at the start with the message
-of TcpSpoof::initialize().
+of TcpSpoof::initialize(): the error names host1.tcp and the network initialization as its
+context, which OMNeT++ prints for an error in initialize(), where an error in an event, as the
+send at 1 s, names the time and the event (omnetpp-6.x src/sim/cexception.cc:175-176). A
+TcpSpoof that checks the value only when it sends, at 1 s, fails.
 
 %# parameter: TcpSpoof.destAddress
 %# class: empty
@@ -47,5 +50,7 @@ include ../../parameter/ini/_base.ini
 
 %exitcode: 1
 
+%# "an empty value stops the run at the start" (TcpSpoof.ned:25): the error comes from host1.tcp
+%# during the network initialization, not at a time of the run (cexception.cc:175-176 of OMNeT++).
 %contains-regex: stderr
-destAddress must name a node or an address, but it is empty
+destAddress must name a node or an address, but it is empty -- in module \(inet::tcp::TcpSpoof\) TapPairNetwork\.host1\.tcp \(id=[0-9]+\), during network initialization\n
