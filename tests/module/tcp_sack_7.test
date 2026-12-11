@@ -1,38 +1,43 @@
 %description:
-TCP SACK test
- Testing correct closure of TCP connection when SACK is enabled.
+TCP SACK test: the close of a connection whose FIN goes out above two lost
+segments, with SACK (RFC 2018).
 
- In this example, we assume that the data receiver has first received seven segments of
- 500 bytes each, and has sent an acknowledgement with the cumulative
- acknowledgement field set to 3501 (assuming the first sequence number
- is one). The congestion window size at sender's side is 8 segments (i.e. 4000B)
+The client writes 8200 bytes and closes at 0.005 s. Its initial window is 4
+segments of 500 bytes, the upper bound of RFC 5681 section 3.1 for this SMSS
+(rfc5681.txt:241-249; Tcp.ned:293), and slow start lets it send 8 segments,
+2001:6001, at 0.008 s. The tester deletes the fourth and the fifth, 3501:4001
+and 4001:4501, the ninth and the tenth segment of the client (A9, A10): the
+client sends its first data with the ACK of the handshake, A002 1:501, as Linux
+does when a write waits for the connection ("Save one ACK",
+tcp_input.c:6953-6963), and as RFC 9293 allows ("Data or controls that were
+queued for transmission MAY be included", rfc9293.txt:3419-3420). The
+receiver ACKs each segment (delayedAckFrameCount = 1, which SHLD-19 allows,
+rfc9293.txt:2328-2332), and an out-of-order segment gets an immediate
+duplicate ACK (rfc5681.txt:421-422) whose first SACK block holds the
+segment that triggered it (rfc2018.txt:254-257): SACK[4501,5001),
+SACK[4501,5501) and SACK[4501,6001), all at 0.011 s.
 
-        Transmitted      Received    ACK Sent
-        Segment          Segment     (Including SACK Blocks)
+The three ACKs of new data before them let the sender send the rest, 6001:8201.
+The last segment carries 200 bytes, PSH (MUST-61, rfc9293.txt:2487-2490) and
+the FIN, which Linux adds to the last segment that is not sent yet
+(tcp_output.c:3805-3817). The application turns Nagle off (TCP_NODELAY, which
+MUST-17 asks for, rfc9293.txt:1866-1868), so that this short segment does not
+wait for the ACK of the outstanding data, where RFC 9293
+(rfc9293.txt:1860-1863) and Linux, which sends a FIN at once
+(tcp_output.c:2369-2371), differ.
 
-        [3501-4001)      (data packet dropped)
-        [4001-4501)      (data packet dropped)
-        [4501-5001)      [4501-5001)   3501, SACK=4501-5001
-        [5001-5501)      [5001-5501)   3501, SACK=4501-5501
-        [5501-6001)      [5501-6001)   3501, SACK=4501-6001
-        [6001-6501)      [5001-5501)   3501, SACK=4501-6501
-        [6501-7001)      [6001-6501)   3501, SACK=4501-7001
- 		     [7001-7501)		    [7001-7501)   3501, SACK=4501-7501
-
-   Because of two consecutive lost data packets, the sender receives three duplicate acks,
-   triggering Fast Retransmirt + Fast Recovery. The congestion window is now reduced to 7
-   segments (3500B).
-
- 		(Re-)Transmitted      	Received       ACK Sent
-        Segment           Segment        (Including SACK Blocks)
- 		(R) [3501-4001)     	[3501-4001)   4001, SACK=3501-4001 SACK=4501-5001
-   (R) [4001-4501)  	   [4001-4501)   7501
-   [7501-8001)			  	    [7501-8001)   8001
- 		[8001-8201)+FIN		  	 [8001-8202)   8202
-
- The last segment [8001-8201), which is sent for the first time during Fast Recovery,
- contains 200 bytes of data and 1 byte for the FIN.
-
+The third duplicate ACK starts the fast retransmit of 3501:4001
+(rfc5681.txt:438-444, 488), which reaches the tester at 0.013 s, with the new
+data. 4001:4501 is lost by every rule: three SACKed segments lie above it, and
+the ACK of the retransmission is a partial ACK. So it goes again at the first
+ACKs after the fast retransmit, which reach the sender at 0.016 s, long before
+any retransmission timeout (the RTO is at least 1 s, Tcp.ned:177;
+rfc6298.txt:157-158). The receiver holds the FIN until the data before it is in
+(rfc9293.txt:3479-3481, 3544-3547). The retransmission of 4001:4501 fills the
+gap: the receiver processes the FIN, enters CLOSE-WAIT and acknowledges the FIN
+at once, ack 8202 at 0.019 s (rfc9293.txt:3888-3891, 3896-3898;
+rfc5681.txt:431-433). The ACK of its FIN takes the client to FIN-WAIT-2
+(rfc9293.txt:3775-3776).
 
 %inifile: omnetpp.ini
 [General]
@@ -42,12 +47,14 @@ ned-path = .;../../../../src;../../lib
 network = inet.test.moduletest.lib.TcpTestNet1
 
 cmdenv-event-banners=false
-cmdenv-express-mode = true
+cmdenv-express-mode = false
 cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
 # for scriptabletester
+%# A9 and A10 are 3501:4001 and 4001:4501 because the ACK of the handshake goes with the first data, A002 1:501:
+%# Linux tcp_input.c:6953-6963 ("Save one ACK" when a write waits), which RFC 9293 allows (rfc9293.txt:3419-3420).
 *.tcptester.script="A9 delete; A10 delete"
 
 # client test apps
@@ -77,11 +84,46 @@ cmdenv-log-prefix="[%c]: "
 
 # tcp settings
 *.*_tcp.advertisedWindow = 10000                       # in bytes, corresponds with the maximal receiver buffer capacity (Note: normally, NIC queues should be at least this size)
-*.*_tcp.delayedAcksEnabled = false                   # delayed ACK algorithm (RFC 1122) enabled/disabled
-*.*_tcp.nagleEnabled = false                          # Nagle's algorithm (RFC 896) enabled/disabled
-*.*_tcp.limitedTransmitEnabled = false                # Limited Transmit algorithm (RFC 3042) enabled/disabled (can be used for TcpReno/TcpTahoe/TcpNewReno/TcpNoCongestionControl)
-*.*_tcp.sackSupport = true                            # Selective Acknowledgment (RFC 2018, 2883, 3517) support (header option) (SACK will be enabled for a connection if both endpoints support it)
+*.*_tcp.delayedAckFrameCount = 1                       # an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.cli_app.noDelayScript="0 1"                          # TCP_NODELAY on the connection of the client (RFC 9293 MUST-17)
+*.*_tcp.sackSupport = true                            # Selective Acknowledgment (RFC 2018, 2883, 6675) support (header option) (SACK will be enabled for a connection if both endpoints support it)
 *.*_tcp.windowScalingSupport = false                  # Window Scale (RFC 1323) support (header option) (WS will be enabled for a connection if both endpoints support it)
 *.*_tcp.timestampSupport = false                     # Timestamps (RFC 1323) support (header option) (TS will be enabled for a connection if both endpoints support it)
 *.*_tcp.mss = 500                                     # Maximum Segment Size (RFC 793) (header option)
 *.*_tcp.tcpAlgorithmClass = "TcpReno"                 # TcpReno/TcpTahoe/TcpNewReno/TcpNoCongestionControl/DumbTcp
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# the losses, the three duplicate ACKs with their SACK blocks, the fast retransmit, the retransmission of
+%# 4001:4501 at the first ACKs after it, the FIN processed in order, its immediate ACK and FIN-WAIT-2; the lines
+%# between are free
+%contains-regex: postrun-command(1).out
+\[0\.009 A\d{3}\] A\.1000 > B\.2000: A 3501:4001\(500\) ack 501 win \d+ # deleting
+\[0\.009 A\d{3}\] A\.1000 > B\.2000: A 4001:4501\(500\) ack 501 win \d+ # deleting
+(?:[^\n]*\n)*?\[0\.011 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 3501 win \d+   Option\(s\):(?: NOP)* SACK\[4501,5001\)(?: EOL)*
+\[0\.011 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 3501 win \d+   Option\(s\):(?: NOP)* SACK\[4501,5501\)(?: EOL)*
+\[0\.011 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 3501 win \d+   Option\(s\):(?: NOP)* SACK\[4501,6001\)(?: EOL)*
+(?:[^\n]*\n)*?\[0\.013 A\d{3}\] A\.1000 > B\.2000: A 3501:4001\(500\) ack 501 win \d+
+(?:[^\n]*\n)*?\[0\.017 A\d{3}\] A\.1000 > B\.2000: A 4001:4501\(500\) ack 501 win \d+
+(?:[^\n]*\n)*?srv_tcp: ESTABLISHED --> CLOSE_WAIT  \(on RCV_FIN\)
+(?:[^\n]*\n)*?\[0\.019 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 8202 win \d+(?:   Option\(s\):[^\n]*)?
+(?:[^\n]*\n)*?cli_tcp: FIN_WAIT_1 --> FIN_WAIT_2  \(on RCV_ACK\)
+%# the last segment: 200 bytes, PSH and the FIN, sent on the ACKs of new data
+%contains-regex: postrun-command(1).out
+\[0\.013 A\d{3}\] A\.1000 > B\.2000: A P F 8001:8201\(200\) ack 501 win \d+\n
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

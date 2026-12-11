@@ -6,8 +6,24 @@ Sequence of operations:
  - at 0 client initializes to up
  - at 0 server initializes to down
  - at 1 server executes startup operation
- - at 2 client executes shutdown operation
- - simulation stops at 3
+ - at 3.45 client executes shutdown operation
+ - simulation stops at 4
+
+Each operation changes the bytes that the client receives. The client
+connects at 0 s, and its SYN meets the down server and is lost (ARP fails, as
+arp.retryCount is 0). The initial RTO of the scenario base is 3 s
+(tcp-scenario.ini; rfc6298.txt:127-129), so the SYN goes again at 3 s (RFC
+6298 (5.1) and (5.4), rfc6298.txt:244-246, 258-259), and the server listens
+since 1 s. Then the client sends a request of 100 bytes, gets the echo of 100
+bytes (replyLength), waits 100 ms (thinkTime) and sends the next request
+(TcpBasicClientApp.ned:17-20, 60; TcpEchoApp.ned:13-15): an exchange takes
+100 ms and a round trip of less than 1 ms, so 5 replies arrive before the
+shutdown at 3.45 s, the last about 50 ms before it, and the next request would
+go about 50 ms after it. The shutdown closes the connection, so no more bytes
+arrive. A server that ignores its startup does not answer the SYN at 3 s (the
+next goes at 9 s), and gives 0 bytes; a client that ignores its shutdown gets
+10 replies by 4 s; a server that does not start down accepts the SYN at 0 s,
+and a client that does not start up sends no SYN: each gives another count.
 
 %inifile: omnetpp.ini
 
@@ -16,7 +32,7 @@ record-vector-results = false
 network = Test
 ned-path = .;../../../../src;../../lib
 cmdenv-express-mode = false
-sim-time-limit = 3s
+sim-time-limit = 4s
 
 **.hasStatus = true
 **.client.status.initialStatus = "up"
@@ -35,6 +51,7 @@ sim-time-limit = 3s
 **.client.app[0].connectPort = 1000
 **.client.app[0].numRequestsPerSession = 1000
 **.client.app[0].requestLength = 100B
+**.client.app[0].replyLength = 100B
 **.client.app[0].idleInterval = 1000000s
 **.client.app[0].thinkTime = 100ms
 
@@ -75,7 +92,7 @@ network Test
     <at t="1">
         <startup module="server"/>
     </at>
-    <at t="2">
+    <at t="3.45">
         <shutdown module="client"/>
     </at>
 </scenario>
@@ -89,7 +106,7 @@ Test.client shutting down
 .*
 Test.client shut down
 .*
-Test.client.app\[0\]: received 0 bytes in 0 packets
+Test.client.app\[0\]: received 500 bytes in 5 packets
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

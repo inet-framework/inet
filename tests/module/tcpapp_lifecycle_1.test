@@ -7,7 +7,23 @@ Sequence of operations:
  - at 0 server initializes to down
  - at 1 client executes startup operation
  - at 2 server executes startup operation
- - simulation stops at 3
+ - simulation stops at 4.45
+
+Each operation changes the bytes that the client receives. With its node, the
+client starts its application, which connects at once (startTime 0 has
+passed). The SYN at 1 s meets the down server and is lost (ARP fails, as
+arp.retryCount is 0). The initial RTO of the scenario base is 3 s
+(tcp-scenario.ini; rfc6298.txt:127-129), so the SYN goes again at 4 s (RFC
+6298 (5.1) and (5.4), rfc6298.txt:244-246, 258-259), and the server listens
+since 2 s. Then the client sends a request of 100 bytes, gets the echo of 100
+bytes (replyLength), waits 100 ms (thinkTime) and sends the next request
+(TcpBasicClientApp.ned:17-20, 60; TcpEchoApp.ned:13-15): an exchange takes
+100 ms and a round trip of less than 1 ms, so 5 replies arrive between 4 s and
+4.45 s, the last about 50 ms before the end and the next about 50 ms after it.
+A client that ignores its startup sends no SYN, and a server that ignores its
+startup does not answer the SYN at 4 s (the next goes at 10 s): both give 0
+bytes. A client that does not start down connects at 3 s, and a server that
+does not start down accepts the SYN at 1 s: both give more bytes.
 
 %inifile: omnetpp.ini
 
@@ -16,7 +32,7 @@ record-vector-results = false
 network = Test
 ned-path = .;../../../../src;../../lib
 cmdenv-express-mode = false
-sim-time-limit = 3s
+sim-time-limit = 4.45s
 
 **.hasStatus = true
 **.initialStatus = "down"
@@ -34,6 +50,7 @@ sim-time-limit = 3s
 **.client.app[0].connectPort = 1000
 **.client.app[0].numRequestsPerSession = 1000
 **.client.app[0].requestLength = 100B
+**.client.app[0].replyLength = 100B
 **.client.app[0].idleInterval = 1000000s
 **.client.app[0].thinkTime = 100ms
 
@@ -88,7 +105,7 @@ Test.server starting up
 .*
 Test.server started
 .*
-Test.client.app\[0\]: received 0 bytes in 0 packets
+Test.client.app\[0\]: received 500 bytes in 5 packets
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

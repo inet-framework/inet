@@ -1,10 +1,19 @@
 %description:
 Tests a window probe of an ECN connection: RFC 3168 section 6.1.6, "the TCP
 data sender MUST NOT set either an ECT codepoint or the CWR bit on window
-probe packets." The tester marks the first data segment CE, and the ACK with
-ECE closes the window. The sender reduces cwnd, but its next segment is the
-window probe at t=2 s, without ECT and without CWR. Before, the probe carried
-both.
+probe packets." (rfc3168.txt:1206-1207) The tester marks the first data
+segment CE, and the ACK with ECE closes the window. The sender responds to the
+ECE (its cwnd is one segment, so it resets its retransmission timer,
+rfc3168.txt:997-999), but its next segment is the window probe A004, without
+ECT and without CWR: its dump line ends after the window. The next probe,
+A005, is Not-ECT and has no CWR either. Before, the probe carried both.
+The CWR is still due: the sender "sets the CWR flag in the TCP header of the
+first new data packet sent after the window reduction" (rfc3168.txt:1002-1006),
+and the receiver sets ECE in each ACK until it gets a CWR
+(rfc3168.txt:1060-1062, 1071). The server reads its data at 3 s, so the ACK of
+the probe after it offers a window again, and the data that follows the
+probes carries CWR (W). The receiver ACKs each full-sized segment at once
+(delayedAckFrameCount = 1, which SHLD-19 allows, rfc9293.txt:2328-2332).
 
 %inifile: omnetpp.ini
 [General]
@@ -20,10 +29,10 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 2000"
 *.srv_app.autoRead=false
-*.srv_app.readScript="30 4000"
+*.srv_app.readScript="3 4000"
 *.tcptester.script="a3 ce"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
+*.*_tcp.delayedAckFrameCount = 1
 *.srv_tcp.advertisedWindow = 1000
 *.*_tcp.tcpEcnMode = "rfc3168"
 
@@ -45,6 +54,18 @@ while($sor = <FILE>)
 %contains: postrun-command(1).out
 [1.003 B002] A.1000 < B.2000: A E 501:501(0) ack 1001 win 0 
 [2.005 A004] A.1000 > B.2000: A 1001:1002(1) ack 501 win 16384 
+%# A004 ends after the window, without an ECN codepoint; the last line of a %contains block matches as a prefix
+%contains-regex: postrun-command(1).out
+\[2\.005 A004\] A\.1000 > B\.2000: A 1001:1002\(1\) ack 501 win 16384\n
+%# no window probe, the byte 1001:1002, carries ECT or CWR (rfc3168.txt:1206-1207)
+%not-contains-regex: postrun-command(1).out
+A\.1000 > B\.2000: (?:[A-Z] )*1001:1002\(1\) [^\n]*ECT|A\.1000 > B\.2000: (?:[A-Z] )*W (?:[A-Z] )*1001:1002\(1\)
+%# The first data segment after the probes carries CWR (rfc3168.txt:1002-1006): after the ECE of B002, only
+%# segments of the server, probes and other lines come before it. Its start is 1001, or 1002 if the server took the
+%# byte of a probe; its end, its time, PSH and its codepoint are free (the byte 1001 went out in the probes, and
+%# RFC 3168 lets the sender choose ECT(0) or ECT(1), rfc3168.txt:332-333).
+%contains-regex: postrun-command(1).out
+\[1\.003 B002\] A\.1000 < B\.2000: A E 501:501\(0\) ack 1001 win 0 ?\n(?:(?:[^\[\n]|\[[\d.]+ B\d{3}\]|\[[\d.]+ A\d{3}\] A\.1000 > B\.2000: A 1001:1002\(1\) )[^\n]*\n)*\[[\d.]+ A\d{3}\] A\.1000 > B\.2000: A (?:P )?W 100[12]:\d+\(\d+\) ack 501 win 16384(?: ECT\([01]\))? ?\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

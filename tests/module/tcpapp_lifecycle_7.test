@@ -9,6 +9,21 @@ Sequence of operations:
  - at 2 server executes shutdown operation
  - simulation stops at 10s
 
+Each operation changes the bytes that the client receives, or the connections
+that the TCP of its node holds at the end (Tcp.cc:99 prints their number, a
+listening one included). The client connects at 0 s, sends a request of 100
+bytes, gets the echo of 100 bytes (replyLength), waits 100 ms (thinkTime) and
+sends the next request (TcpBasicClientApp.ned:17-20, 60; TcpEchoApp.ned:13-15):
+an exchange takes 100 ms and a round trip of less than 1 ms, so 10 replies
+arrive before the shutdown of the client at 1 s, which closes the connection; a
+client that ignores it gets 20 replies, until the server shuts down. The server
+closes its side, and its FIN gets no answer from the down client. The shutdown
+of the server at 2 s closes the listening connection and, at the end of its
+wait, deletes the connection whose FIN is not acknowledged (Tcp.ned:480; the
+server is down at 6 s), so the server ends with 0 connections. A server that
+ignores its shutdown ends with 2: the listening one, and the one that sends its
+FIN again, as R2 covers at least 100 seconds (SHLD-11, rfc9293.txt:2014-2015).
+
 %inifile: omnetpp.ini
 
 [General]
@@ -84,7 +99,11 @@ Test.server shutting down
 Test.server shut down
 .*
 Test.client.app\[0\]: received 1000 bytes in 10 packets
-
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Test.client.tcp: finishing with 0 connections open.
+%contains: stdout
+Test.server.tcp: finishing with 0 connections open.
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

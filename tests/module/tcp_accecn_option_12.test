@@ -2,10 +2,13 @@
 Tests the end of the AccECN option after lost ACKs (RFC 9768 section
 3.2.3.2.2): a host "MAY detect loss of ACKs carrying the AccECN Option by
 detecting whether the acknowledged data always reappears as a retransmission",
-and then it "SHOULD disable the sending of the AccECN Option". As Linux, with
-accEcnOptionPolicy="linux": the tester removes the ACK B002 and the ACK B003,
-which carries the option and a D-SACK block for the retransmission A004. The
-same data arrives again (A005), so the server sends no more options.
+and then it "SHOULD disable the sending of the AccECN Option"
+(rfc9768.txt:1874-1878). As Linux, with accEcnOptionPolicy="linux": the tester
+removes the ACK B002 and the ACK B003, which carries the option and a D-SACK
+block for the retransmission A004. The same data arrives again (A005), so the
+server sends no more options: B004 and the ACK B005 of the new data A006 end
+without an option. Linux sets a fail mode that stays (tcp_input.c:5029-5036)
+and sends no option while it is set (tcp_output.c:1221-1224).
 
 %inifile: omnetpp.ini
 [General]
@@ -52,6 +55,9 @@ while($sor = <FILE>)
 [10.003 B004] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP SACK[1,1001)
 [20.001 A006] A.1000 > B.2000: A P E N 1001:2001(1000) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN1(e1b=1,ceb=0,e0b=1)
 [20.203 B005] A.1000 < B.2000: A E N 501:501(0) ack 2001 win 16384 
+%# B005 ends after the window, without an option; the last line of a %contains block matches as a prefix
+%contains-regex: postrun-command(1).out
+\[20\.203 B005\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 2001 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 AccECN: the data of the D-SACK block that went with the AccECN option arrived again: no more AccECN options
