@@ -7,6 +7,7 @@ until it authenticates and associates again.
 %file: TestIeee80211MgmtApLifecycle.cc
 // Author: Miguel González-López
 
+#include <utility>
 #include <vector>
 
 #include "inet/linklayer/ieee80211/mac/contract/FrameTransmissionDetails_m.h"
@@ -22,7 +23,7 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 {
   public:
     std::vector<int> sentSubtypes;
-    std::vector<Ieee80211StatusCode> associationResponseStatuses;
+    std::vector<std::pair<MacAddress, Ptr<Ieee80211AssociationResponseFrame>>> associationResponses;
 
   protected:
     virtual void start() override
@@ -36,10 +37,10 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
             int subtype, const MacAddress& destAddr, uint64_t transactionId = 0) override
     {
         sentSubtypes.push_back(subtype);
-        if (subtype == ST_ASSOCIATIONRESPONSE) {
-            auto response = dynamicPtrCast<const Ieee80211AssociationResponseFrame>(body);
-            if (response != nullptr)
-                associationResponseStatuses.push_back(response->getStatusCode());
+        if (subtype == ST_ASSOCIATIONRESPONSE || subtype == ST_REASSOCIATIONRESPONSE) {
+            auto response = dynamicPtrCast<Ieee80211AssociationResponseFrame>(body);
+            ASSERT(response);
+            associationResponses.emplace_back(destAddr, response);
         }
     }
 
@@ -60,11 +61,18 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
         handleAuthenticationFrame(packet, header);
     }
 
-    void submitAssociationRequest(const MacAddress& address)
+    void submitAssociationRequest(const MacAddress& address, bool reassociate = false)
     {
         Enter_Method("submitAssociationRequest");
         auto packet = new Packet("AssociationRequest");
-        auto body = makeShared<Ieee80211AssociationRequestFrame>();
+        Ptr<Ieee80211AssociationRequestFrame> body;
+        if (reassociate) {
+            auto request = makeShared<Ieee80211ReassociationRequestFrame>();
+            request->setCurrentAP(mib->address);
+            body = request;
+        }
+        else
+            body = makeShared<Ieee80211AssociationRequestFrame>();
         body->setSSID(ssid.c_str());
         // The injected station uses the same operational rate set as this AP.
         setSupportedRateElements(body);
@@ -72,16 +80,18 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
             body->setHtCapabilitiesPresent(true);
             body->setHtCapabilities(makeHtCapabilitiesElement(mib->localHtCapabilities));
         }
-        body->setChunkLength(B(6 + strlen(body->getSSID())) +
+        body->setChunkLength(B(6 + (reassociate ? 6 : 0) + strlen(body->getSSID())) +
                              getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
         packet->insertAtBack(body);
         auto header = makeShared<Ieee80211MgmtHeader>();
-        header->setType(ST_ASSOCIATIONREQUEST);
+        header->setType(reassociate ? ST_REASSOCIATIONREQUEST : ST_ASSOCIATIONREQUEST);
         header->setTransmitterAddress(address);
         header->setReceiverAddress(mib->address);
         header->setAddress3(mib->address);
-        header->setAddress3(mib->address);
-        handleAssociationRequestFrame(packet, header);
+        if (reassociate)
+            handleReassociationRequestFrame(packet, header);
+        else
+            handleAssociationRequestFrame(packet, header);
     }
 
     uint64_t getPendingTransactionId(const MacAddress& address) const
@@ -192,12 +202,16 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(!mgmt->hasPeerHtState(staAddress));
 
         // 4. Former station attempts to associate directly WITHOUT authenticating first
-        size_t responseCountBefore = mgmt->associationResponseStatuses.size();
-        mgmt->submitAssociationRequest(staAddress);
-
-        // IEEE 802.11-2024 11.3.5.3(a)-(b) requires an Association Response refusing State 1.
-        ASSERT(mgmt->associationResponseStatuses.size() == responseCountBefore + 1);
-        ASSERT(mgmt->associationResponseStatuses.back() != SC_SUCCESSFUL);
+        for (bool reassociate : {false, true}) {
+            size_t responseCountBefore = mgmt->associationResponses.size();
+            mgmt->submitAssociationRequest(staAddress, reassociate);
+            ASSERT(mgmt->associationResponses.size() == responseCountBefore + 1);
+            ASSERT(mgmt->sentSubtypes.back() == (reassociate ? ST_REASSOCIATIONRESPONSE : ST_ASSOCIATIONRESPONSE));
+            const auto& [recipient, response] = mgmt->associationResponses.back();
+            ASSERT(recipient == staAddress);
+            ASSERT(response->getStatusCode() == SC_UNSPECIFIED);
+            ASSERT(response->getAid() == 0);
+        }
         ASSERT(!mgmt->hasStation(staAddress) || mgmt->getStationStatus(staAddress) != Ieee80211Mib::ASSOCIATED);
         ASSERT(!mgmt->hasCommittedAid(staAddress));
         ASSERT(!mgmt->hasPeerHtState(staAddress));
