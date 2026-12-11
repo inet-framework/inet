@@ -6,6 +6,9 @@ When that DATA expires during its PPDU, it must leave the reservation at
 zero and no BAR may follow for that sequence. The fragmented case also
 checks that HCF does not reserve airtime for the discarded sibling.
 A live sibling can still follow at SIFS when the BAR threshold is two.
+The AP receives the selected DATA and BAR and sends the matching Basic Block
+Ack after SIFS. Check Duration/ID against the observed PPDU airtimes and SIFS
+intervals (IEEE Std 802.11-2024, 9.2.5.2(a)(5) and (9)).
 The ACK policy receives the observed DATA, its projected completion time,
 and the active voice TXOP.
 The selected same-grant schedule and exact SIFS values are INET regression
@@ -14,7 +17,8 @@ expectations for this fixture. A later BAR grant is also permitted by IEEE 802.1
 %extraargs: -r 0..4
 
 %file: BasicBarReservation.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
+#include "inet/common/Simsignals_m.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -52,70 +56,90 @@ class BasicBarReservationAckPolicy : public OriginatorQosAckPolicy
 
 Define_Module(BasicBarReservationAckPolicy);
 
+static EventPattern sentByStation()
+{
+    return on("sta1.wlan[0].mac").signal("packetSentToLower");
+}
+
+static EventPattern firstBasicData(bool fragmented)
+{
+    return sentByStation().filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
+        .assertEvent([fragmented](const MatchContext& c) {
+            auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            return matchesOpeningData(c, *data, BLOCK_ACK) &&
+                data->getFragmentNumber() == 0 && data->getMoreFragments() == fragmented;
+        })
+        .capture("openingRequestTree", captureOpeningRequest)
+        .capture("dataDuration", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().raw());
+        })
+        .capture("dataGrant", [](const PacketEvent&) { return cValue(senderVoiceTxop()->getStart().raw()); })
+        .within(0.03);
+}
+
+static EventPattern firstDataTransmission()
+{
+    return openingTransmissionStarted().describe("the radio transmits the selected first DATA")
+        .capture("dataEnd", [](const PacketEvent& e) {
+            auto radio = check_and_cast<const IRadio *>(e.module);
+            return cValue(radio->getTransmissionInProgress()->getEndTime().raw());
+        });
+}
+
+static simtime_t roundUpToMicroseconds(simtime_t interval)
+{
+    auto micros = SimTime(interval.inUnit(SIMTIME_US), SIMTIME_US);
+    return interval == micros ? micros : micros + SimTime(1, SIMTIME_US);
+}
+
 static ProtocolTest feedbackReservation(bool fits)
 {
-    auto sender = "sta1.wlan[0].mac";
-    auto txopStart = [](const PacketEvent&) { return cValue(senderVoiceTxop()->getStart().dbl()); };
-    auto ppduEnd = [](const PacketEvent& event) {
-        auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-        return event.time + mode->getDuration(event.packet->getDataLength());
-    };
-    return ProtocolTest(fits ? "wifi_basic_bar_reserved" : "wifi_basic_bar_deferred")
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02))
-        .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
-            .capture("dataTxop", txopStart)
-            .assertEvent([=](const MatchContext& c) {
-                auto root = cSimulation::getActiveSimulation()->getSystemModule();
-                auto policy = check_and_cast<BasicBarReservationAckPolicy *>(
-                    root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
-                return policy->observedForecast(c.event.packet, ppduEnd(c.event));
+    auto test = ProtocolTest(fits ? "wifi_basic_bar_reserved" : "wifi_basic_bar_deferred");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.02, "basic");
+    test.once(firstBasicData(false).assertEvent([](const MatchContext& c) {
+            auto root = cSimulation::getActiveSimulation()->getSystemModule();
+            auto policy = check_and_cast<BasicBarReservationAckPolicy *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.originatorAckPolicy"));
+            auto mode = txMode(c.event);
+            return policy->observedForecast(c.event.packet, c.event.time + mode->getDuration(c.event.packet->getDataLength()));
+        }).describe("the ACK policy forecasts feedback for the first Basic Block Ack DATA"))
+        .once(firstDataTransmission())
+        .once(openingDataAtAp(BLOCK_ACK).within(0.001))
+        .once(sentByStation().filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([fits](const MatchContext& c) {
+                auto grant = senderVoiceTxop()->getStart().raw();
+                auto dataGrant = c.get("dataGrant").intValue();
+                return matchesOpeningBar(c, *c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()) &&
+                    (fits ? grant == dataGrant : grant > dataGrant && c.get("dataDuration").intValue() == 0);
             })
-            .capture("dataEnd", [=](const PacketEvent& event) { return cValue(ppduEnd(event).dbl()); })
-            .capture("dataDuration", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().dbl());
+            .capture("barGrant", [](const PacketEvent&) { return cValue(senderVoiceTxop()->getStart().raw()); })
+            .capture("barSifs", [](const PacketEvent& e) { return cValue(txMode(e)->getSifsTime().raw()); })
+            .capture("barDuration", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().raw());
             })
-            .capture("sequence", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-            })
-            .capture("tid", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
-            })
-            .describe("the first Basic Block Ack DATA after agreement setup").within(0.03))
-        .once(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([=](const MatchContext& context) {
-                const auto& event = context.event;
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                auto request = event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
-                if (request->getTidInfo() != context.get("tid").intValue() ||
-                    request->getStartingSequenceNumber().get() != context.get("sequence").intValue())
-                    return false;
-                auto duration = SimTime(context.get("dataDuration").doubleValue());
-                auto grant = txopStart(event).doubleValue();
-                auto dataGrant = context.get("dataTxop").doubleValue();
-                if (!fits)
-                    return grant > dataGrant && duration == SIMTIME_ZERO;
-                auto gap = event.time - SimTime(context.get("dataEnd").doubleValue());
-                return grant == dataGrant && gap == mode->getSifsTime() && duration > gap;
-            })
-            .capture("barTxop", txopStart)
-            .capture("barEnd", [=](const PacketEvent& event) { return cValue(ppduEnd(event).dbl()); })
-            .capture("barDuration", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().dbl());
-            })
-            .describe(fits ? "BAR follows DATA after SIFS with the full feedback interval reserved" : "BAR acquires a separate TXOP").within(0.01))
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertEvent([=](const MatchContext& context) {
-                auto reply = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                auto responseEnd = SimTime(context.get("barEnd").doubleValue()) + SimTime(context.get("barDuration").doubleValue());
-                auto reservedFeedbackEnd = SimTime(context.get("dataEnd").doubleValue()) + SimTime(context.get("dataDuration").doubleValue());
-                return reply->getTidInfo() == context.get("tid").intValue() &&
-                    reply->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
-                    reply->getBlockAckBitmap(0).getBit(0) &&
-                    txopStart(context.event).doubleValue() == context.get("barTxop").doubleValue() &&
-                    context.event.time <= responseEnd + SimTime(1, SIMTIME_US) &&
-                    (!fits || context.event.time <= reservedFeedbackEnd + SimTime(1, SIMTIME_US));
-            })
-            .describe("the matching Block Ack confirms receipt of DATA forecast in the active TXOP").within(0.001));
+            .capture("openingRequestTree", captureOpeningRequest)
+            .describe(fits ? "the matching BAR uses the DATA grant" : "the matching BAR acquires a fresh grant after zero-Duration DATA").within(0.01))
+        .once(openingTransmissionStarted().assertEvent([fits](const MatchContext& c) {
+            auto sifsStart = c.get("dataEnd").intValue() + c.get("barSifs").intValue();
+            auto start = openingTransmission(c)->getStartTime().raw();
+            return fits ? start == sifsStart : start > sifsStart;
+        }).capture("barAirtime", [](const PacketEvent& e) {
+            auto transmission = check_and_cast<const IRadio *>(e.module)->getTransmissionInProgress();
+            return cValue((transmission->getEndTime() - transmission->getStartTime()).raw());
+        }).describe("the selected BAR PPDU starts at the applicable time"));
+    expectOpeningBasicBlockAck(test, apTransmissions, [fits](const MatchContext& c) {
+        auto reply = c.event.packet->getTag<SignalTimeInd>();
+        auto sifs = SimTime::fromRaw(c.get("barSifs").intValue());
+        auto barAirtime = SimTime::fromRaw(c.get("barAirtime").intValue());
+        // Duration/ID covers transmission time and the IFSs between frames.
+        // The receive timestamps at the two stations also include propagation.
+        auto barReservation = sifs + reply->getEndTime() - reply->getStartTime();
+        auto dataReservation = sifs + barAirtime + barReservation;
+        return senderVoiceTxop()->getStart().raw() == c.get("barGrant").intValue() &&
+            c.get("barDuration").intValue() == roundUpToMicroseconds(barReservation).raw() &&
+            (!fits || c.get("dataDuration").intValue() == roundUpToMicroseconds(dataReservation).raw());
+    });
+    return test;
 }
 
 Define_ProtocolTest(wifi_basic_bar_reserved)
@@ -128,46 +152,70 @@ Define_ProtocolTest(wifi_basic_bar_deferred)
     return feedbackReservation(false);
 }
 
+class LifetimeDrops : public cListener
+{
+  public:
+    std::set<msgid_t> packetIds;
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override
+    {
+        auto drop = check_and_cast<const PacketDropDetails *>(details);
+        if (drop->getReason() == LIFETIME_EXPIRED)
+            packetIds.insert(check_and_cast<const Packet *>(object)->getId());
+    }
+};
+
+static bool matchesSibling(const MatchContext& c, const Ieee80211DataHeader& data)
+{
+    return matchesBlockAckTestPeers(c, data, false) && data.getTid() == c.get("tid").intValue() &&
+        data.getSequenceNumber().get() == c.get("dataSequence").intValue() && data.getFragmentNumber() == 1;
+}
+
 static ProtocolTest expiredFeedbackReservation(bool fragmented)
 {
-    auto sender = "sta1.wlan[0].mac";
-    auto test = ProtocolTest(fragmented ? "wifi_basic_bar_expired_fragment" : "wifi_basic_bar_expired")
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02))
-        .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
-            .assertEvent([fragmented](const MatchContext& context) {
-                const auto& event = context.event;
-                auto root = cSimulation::getActiveSimulation()->getSystemModule();
-                auto edca = check_and_cast<Edca *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
-                auto frames = edca->getEdcaf(AC_VO)->getInProgressFrames();
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                auto header = event.packet->peekAtFront<Ieee80211DataHeader>();
-                if (header->getFragmentNumber() != 0 || header->getMoreFragments() != fragmented)
-                    return false;
-                for (int i = 0; i < frames->getLength(); i++) {
-                    auto frame = frames->getFrames(i);
-                    if (frame->getTreeId() == event.packet->getTreeId()) {
-                        auto deadline = edca->getLifetimeHandler()->getDeadline(frame);
-                        return event.time < deadline && deadline < event.time + mode->getDuration(event.packet->getDataLength()) &&
-                            header->getDurationField() == SIMTIME_ZERO;
-                    }
-                }
-                return false;
-            })
-            .capture("sequence", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-            })
-            .describe("DATA expiring during its PPDU advertises zero Duration/ID").within(0.03));
+    auto test = ProtocolTest(fragmented ? "wifi_basic_bar_expired_fragment" : "wifi_basic_bar_expired");
+    auto lifetimeDrops = std::make_shared<LifetimeDrops>();
+    if (fragmented)
+        test.act(action().run("sta1.wlan[0].mac.hcf", [lifetimeDrops](cModule *hcf) {
+            hcf->subscribe(packetDroppedSignal, lifetimeDrops.get());
+        }));
+    expectImmediateAddba(test, 1.02, "basic");
+    test.once(firstBasicData(fragmented)
+        .assertEvent([](const MatchContext& c) {
+            return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField() == SIMTIME_ZERO;
+        })
+        .capture("dataSequence", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+        })
+        .capture("deadline", [](const PacketEvent& e) {
+            auto root = cSimulation::getActiveSimulation()->getSystemModule();
+            auto edca = check_and_cast<Edca *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca"));
+            auto frames = edca->getEdcaf(AC_VO)->getInProgressFrames();
+            for (int i = 0; i < frames->getLength(); i++) {
+                auto frame = frames->getFrames(i);
+                if (frame->getTreeId() == e.treeId)
+                    return cValue(edca->getLifetimeHandler()->getDeadline(frame).raw());
+            }
+            throw cRuntimeError("Could not locate the selected DATA in the voice queue");
+        }).describe("the selected expiring DATA advertises zero Duration/ID"))
+        .meanwhile(never(sentByStation().filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .filterEvent([](const MatchContext& c) {
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return matchesBlockAckTestPeers(c, *bar, false) && bar->getTidInfo() == c.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == c.get("dataSequence").intValue();
+            }).describe("BAR for the expired DATA").within(0.003)))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto transmission = openingTransmission(c);
+            auto deadline = SimTime::fromRaw(c.get("deadline").intValue());
+            return transmission->getStartTime() < deadline && deadline < transmission->getEndTime();
+        }).describe("the selected DATA expires during its actual PPDU"));
     if (fragmented)
         test.once(on("sta1.wlan[0].mac.hcf").signal("packetDropped")
             .filterPacket("has(Ieee80211DataHeader)")
-            .assertEvent([](const MatchContext& context) {
-                auto header = context.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return header->getFragmentNumber() == 1 &&
-                    header->getSequenceNumber().get() == context.get("sequence").intValue();
-            })
-            .describe("HCF discards the sibling of the expired fragment").within(0.00015));
-    test.never(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq) && ieee80211mac.startingSequenceNumber == {sequence}")
-            .describe("BAR for the expired DATA").within(0.003));
+            .assertEvent([lifetimeDrops](const MatchContext& c) {
+                return matchesSibling(c, *c.event.packet->peekAtFront<Ieee80211DataHeader>()) &&
+                    lifetimeDrops->packetIds.count(c.event.packet->getId()) != 0;
+            }).describe("HCF discards the selected sibling for lifetime expiry").within(0.00015));
     return test;
 }
 
@@ -183,36 +231,31 @@ Define_ProtocolTest(wifi_basic_bar_expired_fragment)
 
 Define_ProtocolTest(wifi_basic_bar_live_fragment)
 {
-    auto sender = "sta1.wlan[0].mac";
-    return ProtocolTest("wifi_basic_bar_live_fragment")
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02))
-        .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3")
-            .assertEvent([](const MatchContext& context) {
-                auto header = context.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return header->getFragmentNumber() == 0 && header->getMoreFragments();
+    auto test = ProtocolTest("wifi_basic_bar_live_fragment");
+    expectImmediateAddba(test, 1.02, "basic");
+    return test.once(firstBasicData(true).describe("send the first Basic Block Ack fragment"))
+        .once(firstDataTransmission())
+        .once(openingDataAtAp(BLOCK_ACK).within(0.001))
+        .once(sentByStation().filterPacket("ieee80211mac.type == 40 || has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
+                return data && matchesSibling(c, *data) && data->getAckPolicy() == BLOCK_ACK &&
+                    senderVoiceTxop()->getStart().raw() == c.get("dataGrant").intValue();
             })
-            .capture("sequence", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-            })
-            .capture("grant", [](const PacketEvent&) { return cValue(senderVoiceTxop()->getStart().dbl()); })
-            .capture("dataEnd", [](const PacketEvent& event) {
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                return cValue((event.time + mode->getDuration(event.packet->getDataLength())).dbl());
-            })
-            .capture("dataDuration", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().dbl());
-            }).describe("the first Basic Block Ack fragment").within(0.03))
-        .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 || has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([](const MatchContext& context) {
-                const auto& event = context.event;
-                auto header = dynamicPtrCast<const Ieee80211DataHeader>(event.packet->peekAtFront<Ieee80211MacHeader>());
-                auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                return header && header->getFragmentNumber() == 1 &&
-                    header->getSequenceNumber().get() == context.get("sequence").intValue() &&
-                    senderVoiceTxop()->getStart() == SimTime(context.get("grant").doubleValue()) &&
-                    event.time == SimTime(context.get("dataEnd").doubleValue()) + mode->getSifsTime() &&
-                    SimTime(context.get("dataDuration").doubleValue()) >= mode->getSifsTime() + mode->getDuration(event.packet->getDataLength());
-            }).describe("the live sibling follows after SIFS using the advertised reservation").within(0.001));
+            .capture("siblingSifs", [](const PacketEvent& e) { return cValue(txMode(e)->getSifsTime().raw()); })
+            .capture("openingRequestTree", captureOpeningRequest)
+            .describe("send the live sibling in the same grant").within(0.001))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto transmission = openingTransmission(c);
+            auto sifs = SimTime::fromRaw(c.get("siblingSifs").intValue());
+            auto airtime = transmission->getEndTime() - transmission->getStartTime();
+            return transmission->getStartTime().raw() == c.get("dataEnd").intValue() + sifs.raw() &&
+                c.get("dataDuration").intValue() >= (sifs + airtime).raw();
+        }).describe("the live sibling starts after SIFS and fits the first fragment's reservation"))
+        .once(selectedOpeningRequestAtAp().assertEvent([](const MatchContext& c) {
+            auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            return matchesSibling(c, *data) && data->getAckPolicy() == BLOCK_ACK;
+        }).describe("the AP receives the selected live sibling").within(0.001));
 }
 
 } // namespace inet::protocoltest
@@ -230,7 +273,8 @@ simple BasicBarReservationAckPolicy extends OriginatorQosAckPolicy
 [General]
 *.tester.testName = ${scenario="wifi_basic_bar_reserved","wifi_basic_bar_deferred","wifi_basic_bar_expired","wifi_basic_bar_expired_fragment","wifi_basic_bar_live_fragment"}
 *.sta1.app[0].sendInterval = 0.1ms
-*.sta1.app[0].stopTime = 1.003s
+# Isolate the fitting and deferred feedback exchanges from any post-BAR DATA.
+*.sta1.app[0].stopTime = ${1.00016s,1.00016s,1.003s,1.003s,1.003s ! scenario}
 *.sta1.wlan[0].mac.hcf.originatorAckPolicy.typename = "BasicBarReservationAckPolicy"
 # Keep both expiry deadlines inside the corresponding DATA PPDU with non-HT control responses.
 *.sta1.wlan[0].mac.hcf.edca.edcaf[3].msduLifetime = ${0.512s,0.512s,840us,1300us,0.512s ! scenario}
