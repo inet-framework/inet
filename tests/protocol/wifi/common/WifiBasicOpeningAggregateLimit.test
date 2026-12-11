@@ -7,9 +7,11 @@ These tests exercise INET's selected opening policy under the configured workloa
 %extraargs: -r 0..5
 
 %file: BasicOpeningAggregateLimit.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/linklayer/ieee80211/mac/aggregation/BasicMsduAggregationPolicy.h"
-#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
+#include "inet/queueing/contract/IPacketQueue.h"
 
 namespace inet::protocoltest {
 class LimitedMsduPolicy : public ieee80211::BasicMsduAggregationPolicy
@@ -36,22 +38,137 @@ class LimitedMsduPolicy : public ieee80211::BasicMsduAggregationPolicy
 
 Define_Module(LimitedMsduPolicy);
 
+static const B openingPayloadLength(1000);
+
+static Edcaf *openingEdcaf()
+{
+    auto root = cSimulation::getActiveSimulation()->getSystemModule();
+    return check_and_cast<Edcaf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3]"));
+}
+
+static TxopProcedure *openingTxop()
+{
+    return openingEdcaf()->getTxopProcedure();
+}
+
+static EventPattern openingTransmissionStarted()
+{
+    return on("sta1.wlan[0].radio").signal("transmissionStateChanged")
+        .filterValue(IRadio::TRANSMISSION_STATE_TRANSMITTING)
+        .assertEvent([](const MatchContext& c) {
+            auto radio = check_and_cast<const IRadio *>(c.event.module);
+            auto transmission = radio->getTransmissionInProgress();
+            return transmission && transmission->getPacket()->getTreeId() == c.get("openingRequestTree").intValue();
+        }).within(0.001);
+}
+
+// EDCAF emits channel ownership before HCF prepares the opening. The pending
+// queue can still contain priming traffic when the second burst starts.
+class OpeningQueuePrefix : public cListener
+{
+  public:
+    simtime_t grantStart = -1;
+    std::vector<intval_t> payloadIds;
+
+    void receiveSignal(cComponent *source, simsignal_t, bool ownsChannel, cObject *) override
+    {
+        if (!ownsChannel || simTime() < SimTime(1020, SIMTIME_MS))
+            return;
+        auto queue = check_and_cast<Edcaf *>(source)->getPendingQueue();
+        grantStart = simTime();
+        payloadIds.clear();
+        for (int i = 0; i < std::min(queue->getNumPackets(), 2); ++i) {
+            auto packet = queue->getPacket(i);
+            if (packet->getDataLength() < openingPayloadLength + B(4))
+                break;
+            auto offset = packet->getDataLength() - B(4) - openingPayloadLength;
+            auto payload = dynamicPtrCast<const ApplicationPacket>(packet->peekDataAt<Chunk>(offset, openingPayloadLength));
+            if (!payload)
+                break;
+            payloadIds.push_back(payload->getChunkId());
+        }
+    }
+};
+
+static std::shared_ptr<OpeningQueuePrefix> observeOpeningQueue(ProtocolTest& test)
+{
+    auto prefix = std::make_shared<OpeningQueuePrefix>();
+    test.act(action().run("sta1.wlan[0].mac.hcf.edca.edcaf[3]", [prefix](cModule *edcaf) {
+        edcaf->subscribe(IChannelAccess::channelOwnershipChangedSignal, prefix.get());
+    }));
+    return prefix;
+}
+
+static bool matchesOpeningMsdus(const MatchContext& c, const OpeningQueuePrefix& prefix, bool aggregate)
+{
+    const auto msduLength = B(8 + 20 + 8) + openingPayloadLength; // LLC/SNAP, IPv4, UDP and application payload.
+    const auto *packet = c.event.packet;
+    const auto header = packet->peekAtFront<Ieee80211DataHeader>();
+    auto offset = header->getChunkLength();
+    const auto end = packet->getDataLength() - B(4);
+    const auto source = MacAddress(static_cast<uint64_t>(c.get("originator").intValue()));
+    const auto network = cSimulation::getActiveSimulation()->getSystemModule();
+    const MacAddress destination(network->getModuleByPath("sta2.wlan[0]")->par("address").stringValue());
+    int members = aggregate ? 2 : 1;
+    if (prefix.grantStart.raw() != c.get("openingGrantStart").intValue() || prefix.payloadIds.size() < static_cast<size_t>(members) ||
+        header->getAMsduPresent() != aggregate ||
+        (!aggregate && header->getAddress3() != destination))
+        return false;
+    for (int i = 0; i < members; ++i) {
+        auto start = offset;
+        if (aggregate) {
+            if (offset >= end)
+                return false;
+            auto subframe = dynamicPtrCast<const Ieee80211MsduSubframeHeader>(packet->peekDataAt<Chunk>(offset));
+            if (!subframe)
+                return false;
+            if (subframe->getDa() != destination || subframe->getSa() != source ||
+                B(subframe->getLength()) != msduLength) {
+                std::cout << "Opening A-MSDU subframe " << i + 1 << " has DA " << subframe->getDa()
+                        << ", SA " << subframe->getSa() << ", length " << subframe->getLength()
+                        << "; expected " << destination << ", " << source << ", " << msduLength << endl;
+                return false;
+            }
+            offset += subframe->getChunkLength();
+        }
+        offset += msduLength;
+        if (offset > end)
+            return false;
+        auto payload = dynamicPtrCast<const ApplicationPacket>(
+            packet->peekDataAt<Chunk>(offset - openingPayloadLength, openingPayloadLength));
+        auto expectedId = prefix.payloadIds[i];
+        if (!payload || payload->getChunkId() != expectedId) {
+            std::cout << "Opening MSDU " << i + 1 << " in " << packet->getName() << " has payload chunk ID "
+                    << (payload ? static_cast<intval_t>(payload->getChunkId()) : -1)
+                    << " differs from the queued payload chunk ID " << expectedId << endl;
+            return false;
+        }
+        if (aggregate && i == 0)
+            offset += B((4 - (offset - start).get<B>() % 4) % 4);
+    }
+    return offset == end;
+}
+
 static ProtocolTest openingAggregateLimit(const char *name, bool aggregate = true)
 {
     auto outbound = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
-    return ProtocolTest(name)
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211AddbaResponse)").describe("the station negotiates Basic Block Ack").within(1.019))
-        .once(outbound().filterEvent([](const MatchContext& context) {
+    auto test = ProtocolTest(name);
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    auto prefix = observeOpeningQueue(test);
+    expectImmediateAddba(test, 1.019, "basic");
+    test.once(outbound().filterEvent([](const MatchContext& context) {
             auto header = context.event.packet->peekAtFront<Ieee80211MacHeader>();
-            auto root = cSimulation::getActiveSimulation()->getSystemModule();
-            auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
-            return context.event.time >= SimTime(1020, SIMTIME_MS) && context.event.time == txop->getStart() &&
+            return context.event.time >= SimTime(1020, SIMTIME_MS) && context.event.time == openingTxop()->getStart() &&
                 (dynamicPtrCast<const Ieee80211RtsFrame>(header) || dynamicPtrCast<const Ieee80211DataHeader>(header));
-        }).assertPacket("has(Ieee80211RtsFrame)").describe("RTS opens the first protected grant after ADDBA").within(0.03))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211CtsFrame)").describe("the AP grants protection").within(0.001))
-        .once(outbound().filterPacket("has(Ieee80211DataHeader)").assertEvent([aggregate](const MatchContext& context) {
+        }).assertPacket("has(Ieee80211RtsFrame)").capture("openingRequestTree", captureOpeningRequest)
+            .capture("openingGrantStart", [](const PacketEvent& e) { return cValue(e.time.raw()); })
+            .capture("openingTxopEnd", [](const PacketEvent& e) { return cValue((e.time + openingTxop()->getLimit()).raw()); })
+            .describe("RTS opens the first protected grant after ADDBA").within(0.03))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            return c.event.time == openingTxop()->getStart();
+        }).describe("the station transmits the selected RTS at the start of the TXOP"));
+    expectOpeningCts(test, apTransmissions);
+    return test.once(outbound().filterPacket("has(Ieee80211DataHeader)").assertEvent([aggregate](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
             auto root = cSimulation::getActiveSimulation()->getSystemModule();
@@ -59,9 +176,28 @@ static ProtocolTest openingAggregateLimit(const char *name, bool aggregate = tru
             auto selected = dynamic_cast<LimitedMsduPolicy *>(module);
             if (selected && selected->largestSelected != (aggregate ? 2 : 0))
                 return false;
-            return header->getAckPolicy() == BLOCK_ACK && header->getAMsduPresent() == aggregate &&
+            return matchesOpeningData(context, *header, BLOCK_ACK) && header->getAMsduPresent() == aggregate &&
                 packet->getByteLength() == (aggregate ? 2132 : 1066);
-        }).describe("the first protected DATA has the size and A-MSDU flag selected by the policy").within(0.001));
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("dataSifs", [](const PacketEvent& e) { return cValue(txMode(e)->getSifsTime().raw()); })
+            .describe("the first protected DATA has the size and A-MSDU flag selected by the policy").within(0.001))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto radio = check_and_cast<const IRadio *>(c.event.module);
+            auto transmission = radio->getTransmissionInProgress();
+            auto dataEnd = transmission->getEndTime();
+            const auto ctsDeadline = SimTime::fromRaw(c.get("openingReservationEnd").intValue());
+            const auto txopDeadline = SimTime::fromRaw(c.get("openingTxopEnd").intValue());
+            if (dataEnd > ctsDeadline || dataEnd > txopDeadline) {
+                std::cout << "Opening DATA PPDU ends at " << dataEnd << ", CTS reservation ends at "
+                        << ctsDeadline << ", TXOP ends at " << txopDeadline << endl;
+                return false;
+            }
+            return transmission->getStartTime().raw() == c.get("openingResponseEnd").intValue() + c.get("dataSifs").intValue();
+        }).describe("the opening DATA PPDU starts at SIFS and fits the CTS reservation and TXOP"))
+        .once(openingDataAtAp(BLOCK_ACK).assertEvent([prefix, aggregate](const MatchContext& c) {
+            return matchesOpeningMsdus(c, *prefix, aggregate);
+        })
+            .describe("the AP receives the selected opening MSDUs with the expected addresses, lengths and order").within(0.004));
 }
 
 Define_ProtocolTest(wifi_basic_opening_aggregate_byte_limit)
@@ -86,15 +222,15 @@ Define_ProtocolTest(wifi_basic_opening_aggregate_selected_pair)
 
 static ProtocolTest openingAggregateDirect(const char *name, bool thresholdBoundary)
 {
-    return ProtocolTest(name)
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211AddbaResponse)").describe("negotiate Basic Block Ack").within(1.019))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
+    auto test = ProtocolTest(name);
+    auto prefix = observeOpeningQueue(test);
+    expectImmediateAddba(test, 1.019, "basic");
+    return test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterEvent([](const MatchContext& c) {
             auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
             return c.event.time >= SimTime(1020, SIMTIME_MS) && (type == ST_RTS || type == ST_DATA_WITH_QOS);
         }).assertEvent([=](const MatchContext& c) {
             auto root = cSimulation::getActiveSimulation()->getSystemModule();
-            auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
+            auto txop = openingTxop();
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
             auto selected = check_and_cast<LimitedMsduPolicy *>(root->getModuleByPath(
                 "sta1.wlan[0].mac.hcf.originatorMacDataService.msduAggregationPolicy"));
@@ -104,9 +240,15 @@ static ProtocolTest openingAggregateDirect(const char *name, bool thresholdBound
             if (thresholdBoundary && mode->getDuration(B(3198)) + mode->getDuration(LENGTH_RTS) +
                     mode->getDuration(LENGTH_CTS) + 2 * mode->getSifsTime() <= txop->getLimit())
                 return false;
-            return c.event.time == txop->getStart() && data && data->getAckPolicy() == BLOCK_ACK &&
+            return c.event.time == txop->getStart() && data && matchesOpeningData(c, *data, BLOCK_ACK) &&
                 data->getAMsduPresent() && c.event.packet->getByteLength() == 2132;
-        }).describe("open with an owned two-MSDU aggregate using Basic Block Ack").within(0.03));
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("openingGrantStart", [](const PacketEvent& e) { return cValue(e.time.raw()); })
+            .describe("open with an owned two-MSDU aggregate using Basic Block Ack").within(0.03))
+        .once(openingDataAtAp(BLOCK_ACK).assertEvent([prefix](const MatchContext& c) {
+            return matchesOpeningMsdus(c, *prefix, true);
+        })
+            .describe("the AP receives the exact two-MSDU prefix in transmission order").within(0.002));
 }
 
 Define_ProtocolTest(wifi_basic_opening_aggregate_direct)

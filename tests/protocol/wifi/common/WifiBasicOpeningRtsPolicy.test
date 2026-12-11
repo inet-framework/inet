@@ -7,7 +7,7 @@ at zero and positive TXOP limits. The Basic BAR and bitmap still acknowledge DAT
 %extraargs: -r 0..5
 
 %file: BasicOpeningRtsPolicy.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
 
@@ -20,12 +20,10 @@ static TxopProcedure *procedure()
 static ProtocolTest opening(const char *name, bool expectRts)
 {
     auto grant = std::make_shared<simtime_t>();
-    auto sequence = std::make_shared<int>();
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
-    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
     auto test = ProtocolTest(name);
-    test.once(received().filterPacket("has(Ieee80211AddbaResponse)")
-        .describe("establish the Basic Block Ack agreement").within(1.03));
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.03, "basic");
     test.once(sent().filterEvent([](const MatchContext& c) {
         auto type = c.event.packet->peekAtFront<Ieee80211MacHeader>()->getType();
         return type == ST_RTS || type == ST_DATA_WITH_QOS;
@@ -44,30 +42,26 @@ static ProtocolTest opening(const char *name, bool expectRts)
         if (expectRts)
             return header->getType() == ST_RTS;
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-        if (!data || data->getAckPolicy() != BLOCK_ACK)
-            return false;
-        *sequence = data->getSequenceNumber().get();
-        return true;
-    }).describe(expectRts ? "open the TXOP with RTS" : "open the TXOP directly with DATA").within(0.01));
+        return data && matchesOpeningData(c, *data, BLOCK_ACK);
+    }).capture("openingRequestTree", captureOpeningRequest)
+        .describe(expectRts ? "open the TXOP with RTS" : "open the TXOP directly with DATA").within(0.01));
     if (expectRts) {
-        test.once(received().filterPacket("has(Ieee80211CtsFrame)")
-            .describe("receive the opening CTS").within(0.001));
+        expectOpeningCts(test, apTransmissions);
         test.once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
             auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-            *sequence = header->getSequenceNumber().get();
-            return procedure()->getStart() == *grant && header->getAckPolicy() == BLOCK_ACK;
-        }).describe("send DATA with Basic Block Ack in the opening grant").within(0.002));
+            return procedure()->getStart() == *grant && matchesOpeningData(c, *header, BLOCK_ACK);
+        }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("send DATA with Basic Block Ack in the opening grant").within(0.002));
     }
+    test.once(openingDataAtAp(BLOCK_ACK).within(0.002));
     test.once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
         auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
         bool needsFreshGrant = !expectRts && procedure()->getLimit() == 0;
-        return bar->getStartingSequenceNumber().get() == *sequence &&
+        return matchesOpeningBar(c, *bar) &&
             (!needsFreshGrant || (procedure()->getStart() == c.event.time && c.event.time > *grant));
-    }).describe("send the matching Basic BAR in a grant that can carry it").within(0.01));
-    test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
-        auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-        return ba->getStartingSequenceNumber().get() == *sequence && ba->getBlockAckBitmap(0).getBit(0);
-    }).describe("receive the bitmap acknowledgment of the opening DATA").within(0.001));
+    }).capture("openingRequestTree", captureOpeningRequest)
+        .describe("send the matching Basic BAR in a grant that can carry it").within(0.01));
+    expectOpeningBasicBlockAck(test, apTransmissions);
     return test;
 }
 
