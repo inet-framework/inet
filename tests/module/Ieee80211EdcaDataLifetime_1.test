@@ -240,24 +240,15 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             auto selected = frames->getFrameToTransmit();
             auto header = selected->peekAtFront<Ieee80211DataHeader>();
             auto recovery = edcaf->getRecoveryProcedure();
+            Packet retryProbe(*selected);
             recovery->rtsFrameTransmissionFailed(header);
+            ASSERT(recovery->getRetryCount(&retryProbe, header) == 1);
             recovery->dataFrameTransmissionFailed(selected, header);
-            ASSERT(recovery->getRetryCount(selected, header) == 2);
+            ASSERT(recovery->getRetryCount(&retryProbe, header) == 2);
             wait(SimTime(513, SIMTIME_MS));
             ASSERT(handler->getNumFrames() == 0);
             ASSERT(frames->getLength() == 0);
-            for (int length : {10, 300}) {
-                Packet probe("resolved-retry-state", header);
-                probe.insertAtBack(makeShared<ByteCountChunk>(B(length)));
-                bool absent = false;
-                try {
-                    recovery->getRetryCount(&probe, header);
-                }
-                catch (const cRuntimeError& error) {
-                    absent = std::string(error.what()).find("retry counter entry doesn't exist") != std::string::npos;
-                }
-                ASSERT(absent);
-            }
+            ASSERT(recovery->getRetryCountOrZero(&retryProbe, header) == 0);
         }
         else if (scenario == 17) {
             accept("due-before-arrival");

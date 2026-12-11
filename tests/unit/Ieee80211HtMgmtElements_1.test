@@ -4,6 +4,7 @@ frame-subtype-specific Basic HT-MCS presence, typed deserialization, and malform
 
 %includes:
 // Author: Miguel González-López
+#include <string_view>
 #include "inet/common/packet/Packet.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
@@ -160,45 +161,63 @@ reencoded->setHtOperation(decoded->getHtOperation());
 reencoded->setChunkLength(B(61));
 ASSERT(serializeResponse(reencoded) == bytes);
 
-auto malformed = bytes;
-malformed[10] = 25;
-bool rejected = false;
-try {
-    Packet packet("malformed", makeShared<BytesChunk>(malformed));
-    packet.popAtFront<Ieee80211AssociationResponseFrame>(B(malformed.size()));
-}
-catch (const cRuntimeError&) {
-    rejected = true;
-}
-ASSERT(rejected);
-
-auto expectRejected = [](const std::vector<uint8_t>& invalid) {
+auto checkMalformed = [](const std::vector<uint8_t>& invalid, bool incomplete,
+        bool capabilitiesPresent, bool operationPresent) {
+    Packet packet("invalid", makeShared<BytesChunk>(invalid));
+    auto length = B(invalid.size());
+    int flags = Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE;
+    auto decoded = packet.peekAtFront<Ieee80211AssociationResponseFrame>(length, flags);
+    ASSERT(decoded->isIncorrect() && decoded->isIncomplete() == incomplete);
+    ASSERT(decoded->getHtCapabilitiesPresent() == capabilitiesPresent);
+    ASSERT(decoded->getHtOperationPresent() == operationPresent);
     bool rejected = false;
     try {
-        Packet packet("invalid", makeShared<BytesChunk>(invalid));
-        packet.popAtFront<Ieee80211AssociationResponseFrame>(B(invalid.size()));
+        packet.popAtFront<Ieee80211AssociationResponseFrame>(length);
     }
-    catch (const cRuntimeError&) {
-        rejected = true;
+    catch (const cRuntimeError& error) {
+        std::string_view message = error.what();
+        rejected = message.find(incomplete ? "Returning an incomplete chunk" : "Returning an incorrect chunk") != std::string_view::npos;
+    }
+    ASSERT(rejected);
+    return decoded;
+};
+
+auto malformedCapabilities = bytes;
+malformedCapabilities[10] = 25;
+malformedCapabilities.erase(malformedCapabilities.begin() + 36);
+checkMalformed(malformedCapabilities, false, false, true);
+auto malformedOperation = bytes;
+malformedOperation[38] = 21;
+malformedOperation.pop_back();
+checkMalformed(malformedOperation, false, true, false);
+auto truncated = bytes;
+truncated.pop_back();
+checkMalformed(truncated, true, true, false);
+auto duplicate = bytes;
+duplicate.insert(duplicate.end(), bytes.begin() + 9, bytes.begin() + 37);
+duplicate[bytes.size() + 5] = 0; // A duplicate must not replace the first Rx MCS bits.
+ASSERT(checkMalformed(duplicate, false, true, true)->getHtCapabilities().rxMcsSupported[0]);
+auto reservedOffset = bytes;
+reservedOffset[40] = (reservedOffset[40] & ~3) | 2;
+ASSERT(checkMalformed(reservedOffset, false, true, true)->getHtOperation().secondaryChannelOffset == 2);
+auto invalidTxMcs = bytes;
+invalidTxMcs[26] = 0x02; // Tx undefined while Tx/Rx unequal is set
+const auto invalidTxCapabilities = checkMalformed(invalidTxMcs, false, true, true)->getHtCapabilities();
+ASSERT(!invalidTxCapabilities.txMcsSetDefined && invalidTxCapabilities.txRxMcsSetNotEqual);
+
+auto expectSerializationRejected = [](const auto& frame, std::string_view elementName) {
+    bool rejected = false;
+    try {
+        Packet packet("forbidden-elements", frame);
+        packet.peekAllAsBytes();
+    }
+    catch (const cRuntimeError& error) {
+        std::string_view message = error.what();
+        rejected = message.find(elementName) != std::string_view::npos &&
+            message.find("element is not allowed in this management frame subtype") != std::string_view::npos;
     }
     ASSERT(rejected);
 };
-
-auto malformedOperation = bytes;
-malformedOperation[38] = 21;
-expectRejected(malformedOperation);
-auto truncated = bytes;
-truncated.pop_back();
-expectRejected(truncated);
-auto duplicate = bytes;
-duplicate.insert(duplicate.end(), bytes.begin() + 9, bytes.begin() + 37);
-expectRejected(duplicate);
-auto reservedOffset = bytes;
-reservedOffset[40] = (reservedOffset[40] & ~3) | 2;
-expectRejected(reservedOffset);
-auto invalidTxMcs = bytes;
-invalidTxMcs[26] = 0x02; // Tx undefined while Tx/Rx unequal is set
-expectRejected(invalidTxMcs);
 
 auto invalidRequest = makeShared<Ieee80211AssociationRequestFrame>();
 invalidRequest->setSSID("h");
@@ -206,45 +225,25 @@ invalidRequest->setSupportedRates(original->getSupportedRates());
 invalidRequest->setHtOperationPresent(true);
 invalidRequest->setHtOperation(original->getHtOperation());
 invalidRequest->setChunkLength(B(34));
-bool invalidSubtypeRejected = false;
-try {
-    Packet packet("invalid-subtype", invalidRequest);
-    packet.peekAllAsBytes();
-}
-catch (const cRuntimeError&) {
-    invalidSubtypeRejected = true;
-}
-ASSERT(invalidSubtypeRejected);
-
-auto expectSerializationRejected = [](const auto& frame) {
-    bool rejected = false;
-    try {
-        Packet packet("forbidden-elements", frame);
-        packet.peekAllAsBytes();
-    }
-    catch (const cRuntimeError&) {
-        rejected = true;
-    }
-    ASSERT(rejected);
-};
+expectSerializationRejected(invalidRequest, "HT Operation");
 
 auto authentication = makeShared<Ieee80211AuthenticationFrame>();
 authentication->setHtCapabilitiesPresent(true);
 authentication->setHtCapabilities(original->getHtCapabilities());
 authentication->setChunkLength(B(34));
-expectSerializationRejected(authentication);
+expectSerializationRejected(authentication, "HT Capabilities");
 
 auto deauthentication = makeShared<Ieee80211DeauthenticationFrame>();
 deauthentication->setHtCapabilitiesPresent(true);
 deauthentication->setHtCapabilities(original->getHtCapabilities());
 deauthentication->setChunkLength(B(30));
-expectSerializationRejected(deauthentication);
+expectSerializationRejected(deauthentication, "HT Capabilities");
 
 auto disassociation = makeShared<Ieee80211DisassociationFrame>();
 disassociation->setHtOperationPresent(true);
 disassociation->setHtOperation(original->getHtOperation());
 disassociation->setChunkLength(B(26));
-expectSerializationRejected(disassociation);
+expectSerializationRejected(disassociation, "HT Operation");
 
 auto probeRequest = makeShared<Ieee80211ProbeRequestFrame>();
 probeRequest->setSSID("h");
@@ -252,7 +251,7 @@ probeRequest->setSupportedRates(original->getSupportedRates());
 probeRequest->setHtOperationPresent(true);
 probeRequest->setHtOperation(original->getHtOperation());
 probeRequest->setChunkLength(B(30));
-expectSerializationRejected(probeRequest);
+expectSerializationRejected(probeRequest, "HT Operation");
 
 auto reassociationRequest = makeShared<Ieee80211ReassociationRequestFrame>();
 reassociationRequest->setSSID("h");
@@ -260,7 +259,7 @@ reassociationRequest->setSupportedRates(original->getSupportedRates());
 reassociationRequest->setHtOperationPresent(true);
 reassociationRequest->setHtOperation(original->getHtOperation());
 reassociationRequest->setChunkLength(B(40));
-expectSerializationRejected(reassociationRequest);
+expectSerializationRejected(reassociationRequest, "HT Operation");
 
 auto allowedProbeRequest = makeShared<Ieee80211ProbeRequestFrame>();
 allowedProbeRequest->setSSID("h");
@@ -269,7 +268,13 @@ allowedProbeRequest->setHtCapabilitiesPresent(true);
 allowedProbeRequest->setHtCapabilities(original->getHtCapabilities());
 allowedProbeRequest->setChunkLength(B(34));
 Packet allowedProbeRequestPacket("allowed-probe-request", allowedProbeRequest);
-ASSERT(allowedProbeRequestPacket.peekAllAsBytes()->getChunkLength() == B(34));
+const std::vector<uint8_t> expectedProbeRequest = {
+    0x00, 0x01, 0x68, 0x01, 0x01, 0x0c, // SSID "h" and 6 Mb/s Supported Rate
+    0x2d, 0x1a, 0x7f, 0x00, 0x02, // HT Capabilities ID, length, flags and A-MPDU parameters
+    0x85, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0x01, 0, 0, 0, // Supported MCS Set
+    0, 0, 0, 0, 0, 0, 0, // Extended, Tx beamforming, and antenna selection capabilities
+};
+ASSERT(allowedProbeRequestPacket.peekAllAsBytes()->getBytes() == expectedProbeRequest);
 
 for (bool probeResponse : {false, true}) {
     Ptr<Ieee80211BeaconFrame> discovery = probeResponse ? staticPtrCast<Ieee80211BeaconFrame>(makeShared<Ieee80211ProbeResponseFrame>()) : makeShared<Ieee80211BeaconFrame>();
