@@ -38,7 +38,7 @@ inline ProtocolTest testImmediateAck(const char *testName, simtime_t sifs)
             radio->subscribe(transmissionStartedSignal, apTransmissions.get());
         }))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32")
+                  .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
                   .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .capture("transmitter", [](const PacketEvent& e) {
                       return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
