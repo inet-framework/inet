@@ -6,17 +6,23 @@ it. If such a frame were served from adaptive state of its own, that state would
 the first broadcast and then raised once per interval by the periodic increase, with nothing
 able to lower it again.
 
-The source sends unicast traffic to sink and broadcasts an ARP request.
-The test observes a group-addressed data frame at the radio and checks the
-AARF station table for group addresses. Every rate
+Two separated unicast bursts cause ARP resolution before and after the sink's AARF state exists.
+The test follows each generated request to broadcast transmission at the radio and checks
+that the later broadcast preserves the existing sink state. Every rate
 the rate control reports must belong to sink: the count of the aggregate
 datarateChanged statistic must equal the count of sink's own dataratePerStation series, because
 a rate emitted for a group address would be untagged and would show up only in the aggregate.
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: AarfRateControlGroupAddressed.cc
+#include <optional>
+#include <tuple>
 #include "inet/common/Simsignals.h"
+#include "inet/linklayer/common/EtherType_m.h"
+#include "inet/linklayer/ieee8022/Ieee8022SnapHeader_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/networklayer/arp/ipv4/ArpPacket_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
@@ -27,6 +33,17 @@ using namespace inet::physicallayer;
 class CheckedAarfRateControl : public AarfRateControl
 {
   public:
+    using Snapshot = std::tuple<const IIeee80211Mode *, simtime_t, bool, int, int>;
+
+    std::optional<Snapshot> snapshot(const MacAddress& peer) const
+    {
+        auto it = stations.find(peer);
+        if (it == stations.end())
+            return std::nullopt;
+        const auto& state = it->second;
+        return Snapshot(state.mode, state.timer, state.probing, state.increaseThreshold, state.numberOfConsSuccTransmissions);
+    }
+
     void checkStations() const
     {
         for (const auto& entry : stations)
@@ -47,29 +64,53 @@ class GroupFrameObserver : public cSimpleModule, public cListener
 {
   protected:
     CheckedAarfRateControl *rateControl = nullptr;
-    int groupDataTransmissions = 0;
+    Ieee80211Mac *sinkMac = nullptr;
+    simsignal_t arpRequestSignal = registerSignal("arpRequestSent");
+    std::map<int64_t, std::optional<CheckedAarfRateControl::Snapshot>> pendingRequests;
+    int observedRequests = 0;
+    int preservedPeerSnapshots = 0;
 
     void initialize() override
     {
         rateControl = check_and_cast<CheckedAarfRateControl *>(getModuleByPath("^.source.wlan[0].mac.dcf.rateControl"));
+        sinkMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.sink.wlan[0].mac"));
+        getModuleByPath("^.source.ipv4.arp")->subscribe(arpRequestSignal, this);
         getModuleByPath("^.source.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
     }
 
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override
     {
+        if (signal == arpRequestSignal) {
+            const auto packet = check_and_cast<Packet *>(object);
+            auto inserted = pendingRequests.emplace(packet->getTreeId(), rateControl->snapshot(sinkMac->getAddress()));
+            ASSERT(inserted.second);
+            return;
+        }
         const auto *transmission = check_and_cast<Ieee80211Transmission *>(object);
         std::unique_ptr<Packet> packet(transmission->getPacket()->dup());
         Ieee80211Radio::popIeee80211PhyHeaderAtFront(packet.get());
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
         if (header != nullptr && header->getReceiverAddress().isMulticast()) {
-            groupDataTransmissions++;
             rateControl->checkStations();
+            auto snap = dynamicPtrCast<const Ieee8022LlcSnapHeader>(packet->peekDataAt<Chunk>(header->getChunkLength()));
+            if (snap && snap->getProtocolId() == ETHERTYPE_ARP) {
+                auto arp = packet->peekDataAt<ArpPacket>(header->getChunkLength() + snap->getChunkLength());
+                ASSERT(arp->getOpcode() == ARP_REQUEST && header->getReceiverAddress().isBroadcast());
+                auto request = pendingRequests.find(packet->getTreeId());
+                ASSERT(request != pendingRequests.end());
+                if (request->second) {
+                    ASSERT(rateControl->snapshot(sinkMac->getAddress()) == request->second);
+                    preservedPeerSnapshots++;
+                }
+                pendingRequests.erase(request);
+                observedRequests++;
+            }
         }
     }
 
     void finish() override
     {
-        ASSERT(groupDataTransmissions > 0);
+        ASSERT(pendingRequests.empty() && observedRequests >= 2 && preservedPeerSnapshots > 0);
     }
 };
 
@@ -137,13 +178,18 @@ cmdenv-express-mode = true
 *.source.wlan[*].mac.dcf.rateControl.interval = 0.05s
 *.source.wlan[*].mac.dcf.rateSelection.dataFrameBitrate = -1bps
 
-# a unicast stream; the group-addressed frames come from ARP, which broadcasts its requests
-*.source.numApps = 1
-*.source.app[0].typename = "UdpBasicApp"
-*.source.app[0].destAddresses = "sink"
-*.source.app[0].destPort = 5000
-*.source.app[0].messageLength = 1000B
-*.source.app[0].sendInterval = 1ms
+# Leave the medium idle while the source's ARP entry expires between bursts.
+*.source.ipv4.arp.cacheTimeout = 0.25s
+*.source.numApps = 2
+*.source.app[*].typename = "UdpBasicApp"
+*.source.app[*].destAddresses = "sink"
+*.source.app[*].destPort = 5000
+*.source.app[*].messageLength = 1000B
+*.source.app[*].sendInterval = 1ms
+*.source.app[0].startTime = 0s
+*.source.app[0].stopTime = 0.1s
+*.source.app[1].startTime = 0.7s
+*.source.app[1].stopTime = 0.8s
 *.sink.numApps = 1
 *.sink.app[0].typename = "UdpSink"
 *.sink.app[0].localPort = 5000
@@ -152,9 +198,8 @@ cmdenv-express-mode = true
 *.source.wlan[*].mac.dcf.rateControl.dataratePerStation.result-recording-modes = count
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: gawk '$1 == "scalar" && $2 ~ /\.source\./ { if ($3 == "datarateChanged:count") agg = $4; else if ($3 == "sink:dataratePerStation:count") per = $4; else if ($3 == "arpRequestSent:count") bc = $4 } END { printf "groupAddressedSent=%s\n", (bc > 0) ? "YES" : "NO"; printf "allRatesAttributed=%s\n", (agg > 0 && agg == per) ? "YES" : "NO"; printf "values aggregate=%d sinkSeries=%d arpRequests=%d\n", agg, per, bc }' results/*.sca > verdict.out
+%postrun-command: gawk '$1 == "scalar" && $2 ~ /\.source\./ { if ($3 == "datarateChanged:count") agg = $4; else if ($3 == "sink:dataratePerStation:count") per = $4 } END { printf "allRatesAttributed=%s\n", (agg > 0 && agg == per) ? "YES" : "NO"; printf "values aggregate=%d sinkSeries=%d\n", agg, per }' results/*.sca > verdict.out
 %contains: verdict.out
-groupAddressedSent=YES
 allRatesAttributed=YES
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
