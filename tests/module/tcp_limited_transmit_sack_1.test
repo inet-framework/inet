@@ -7,6 +7,18 @@ RFC 6675) sends nothing; at the third duplicate ACK, the fast retransmit sends
 the hole once (A007). Before, the first duplicate ACK retransmitted the hole
 through rule 3 of NextSeg(), and the recovery sent it a second time.
 
+The tester holds B003 and B004 for 1 and 2 ms and releases each as a copy,
+which the dump shows with the count of B at that time, B004 (# introducing
+copy, at 1.004 and 1.005). So the three duplicate ACKs reach the client at
+1.004, 1.005 and 1.006, and the dump shows at which of them it retransmits:
+DupThresh is 3 (rfc6675.txt:179-181), and IsLost(HighACK + 1) needs three
+segments above it too (rfc6675.txt:387-390), so A007 leaves at the third, at
+1.006, and reaches the tester at 1.007. A DupThresh of 2, or a retransmission
+at the first duplicate ACK, sends it 1 or 2 ms earlier. The server
+acknowledges each segment at once (delayedAckFrameCount 1: an ACK for each
+full-sized segment, which RFC 9293 SHLD-19 allows); A007 fills the gap, so
+B005 acknowledges all data at once (rfc5681.txt:431-433).
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -22,11 +34,11 @@ sim-time-limit = 10s
 *.cli_app.sendScript="1.0 4000"
 *.*_tcp.mss = 1000
 *.*_tcp.sackSupport = true
-*.*_tcp.delayedAcksEnabled = false
+*.*_tcp.delayedAckFrameCount = 1
 *.cli_tcp.initialWindow = "rfc3390"
 *.cli_tcp.lossDetectionMode = "dupthresh"
 *.cli_tcp.limitedTransmitEnabled = true
-*.tcptester.script="a3 delete"
+*.tcptester.script="a3 delete; b3 delay 0.001; b4 delay 0.002"
 
 include ../../lib/defaults.ini
 
@@ -49,10 +61,12 @@ while($sor = <FILE>)
 [1.001 A005] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 
 [1.001 A006] A.1000 > B.2000: A P 3001:4001(1000) ack 501 win 16384 
 [1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,2001)
-[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,3001)
-[1.003 B004] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,4001)
-[1.005 A007] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
-[1.007 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 16384 
+[1.003 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,3001)# removing original
+[1.003 B004] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,4001)# removing original
+[1.004 B004] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,3001)# introducing copy
+[1.005 B004] A.1000 < B.2000: A 501:501(0) ack 1 win 16384   Option(s): NOP NOP SACK[1001,4001)# introducing copy
+[1.007 A007] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
+[1.009 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 16384 
 [10.000] tcpdump finished, A:7 B:5 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true

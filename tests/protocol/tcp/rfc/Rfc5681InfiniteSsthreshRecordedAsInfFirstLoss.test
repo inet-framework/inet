@@ -8,42 +8,128 @@ does: the rule is about the value, and this test is about its record, the signal
 
 The default of initialSsthresh, 4294967295, stands for "no threshold", and the record shows it as inf
 (Rfc5681InfiniteSsthreshRecordedAsInf reads a connection with no loss). The first loss sets a finite
-threshold, from the data in flight (RFC 5681 equation (4)), and the record shows that value unchanged: a
-finite value, at least two segments, and at most the data that the receive window lets host A have in flight.
+threshold, from the data in flight: "a TCP MUST set ssthresh to no more than the value given in equation (4)"
+(rfc5681.txt:483-484), max (FlightSize / 2, 2*SMSS) (rfc5681.txt:379). The record shows that value unchanged:
+the sample equals the threshold that the connection holds at that moment.
 
 Host A opens the connection at 0.1 s and sends 100000 bytes at 0.2 s, and host B accepts it. The link has
 a delay of 10 ms. The tap removes the 30th data segment of host A once, so the segments after it make host
 B repeat its acknowledgment. The algorithm is the default, TcpNewReno with SACK: it enters its recovery at
 the loss. The initial threshold is the default.
 
-Observation: a guard counts the samples of ssthresh at host A. The first step is the first sample: inf, and
-the count is 1. The second step is the 30th data segment of host A, the one that the tap removes: the count is
-still 1, so the threshold did not change until then. The third step is the next sample: a finite value
-between 2 segments and the largest window of the run, and the count is 2. On a connection that records the
-integer 4294967295, the first step fails on its value.
+Observation: a guard counts the samples of ssthresh at host A, and two observers keep FlightSize, the data
+that host A has sent and host B has not cumulatively acknowledged, and SMSS, the largest data length of host A.
+The first step is the first sample: inf, and the count is 1. The second step is the 30th data segment of host
+A, the one that the tap removes: the count is still 1, so the threshold did not change until then. The third
+step is the next sample: the count is 2, the value is above 0 and at most max(FlightSize / 2, 2*SMSS) with
+FlightSize at that moment, and it equals the threshold in the state of the connection. A threshold of
+FlightSize, not halved, is about twice the bound and fails; so does a record of another value than the one
+that the connection set. On a connection that records the integer 4294967295, the first step fails on its value.
+
+FlightSize here includes the data that Limited Transmit sent at the first two duplicate ACKs, which RFC 5681
+leaves out of the calculation (rfc5681.txt:484-486). The bound is then larger by at most one segment, and it
+does not depend on S9 item 18 of plan/pending/tcp-test-repairs.md (the model counts that data at the start of
+a recovery): the subject of this test is the record of the threshold, not that rule.
 
 Expected result: PASS.
 
 %includes:
+#include <algorithm>
 #include <limits>
 #include "ProtocolTest.h"
+#include "PacketField.h"
+#include "inet/transportlayer/tcp/TcpConnection.h"
+#include "inet/transportlayer/tcp/flavours/TcpClassicAlgorithmBaseState_m.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// Two segments of 1448 bytes (the segment size of the run) is the lower bound of equation (4), and the
-// advertised window of the run, 65535 bytes, is the upper bound of the data in flight and so of half of it.
-const double LOWEST_SSTHRESH = 2 * 1448;
-const double LARGEST_WINDOW = 65535;
 const double INFINITE = std::numeric_limits<double>::infinity();
+
+// What host A has sent and what host B has acknowledged, kept by observers that run beside the ordered steps.
+// The engine offers every event to the running guards first and to the ordered step after them.
+static long smss = 0;             // the largest data length of host A's segments: SMSS
+static long highestSent = -1;     // one past the highest octet host A has sent
+static long cumulativeAck = -1;   // the highest acknowledgment host A has received
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// At host A's TCP a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
+{
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+}
+
+// Observer: every data segment host A sends. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    smss = std::max(smss, length);
+    highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    return false;
+}
+
+// Observer: every acknowledgment host A receives. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    return false;
+}
+
+// The threshold that the connection of host A holds.
+static double heldThreshold()
+{
+    cModule *tcpModule = getSimulation()->getSystemModule()->getModuleByPath("host1.tcp");
+    for (cModule::SubmoduleIterator it(tcpModule); !it.end(); ++it)
+        if (auto connection = dynamic_cast<tcp::TcpConnection *>(*it))
+            if (auto state = dynamic_cast<const tcp::TcpClassicAlgorithmBaseStateVariables *>(connection->getState()))
+                return state->ssthresh;
+    return -1;
+}
+
+// The second sample: above 0, at most equation (4) with FlightSize at this moment, and the threshold that the
+// connection holds.
+static bool equationFourRecorded(const MatchContext& context)
+{
+    double sample = context.event.value;
+    long flight = highestSent - cumulativeAck;
+    double bound = std::max(flight / 2.0, 2.0 * smss);
+    EV_INFO << "ssthresh sample " << sample << ", at most max(" << flight << " / 2, 2 * " << smss << ") = " << bound
+            << ", held " << heldThreshold() << "\n";
+    return sample > 0 && sample <= bound && sample == heldThreshold();
+}
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss")
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 41992 && ipv4.totalLengthField > 100B").nth(1).drop()
                      .describe("the 30th data segment of host A, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every data segment host A sends")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every acknowledgment host A receives")
+                             .within(5.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
@@ -69,11 +155,11 @@ Define_ProtocolTestProgram()
                   .within(1.0))
         .once(on("host1.tcp").signal("ssthresh")
                   .first()
-                  .assertValueBetween(LOWEST_SSTHRESH, LARGEST_WINDOW)
                   .assertEvent([](const MatchContext& context) {
                       return context.get("samples").intValue() == 2;
                   })
-                  .describe("the next sample of ssthresh of host A: the finite threshold that the loss sets, the second sample")
+                  .assertEvent(equationFourRecorded)
+                  .describe("the next sample of ssthresh of host A, the second: the threshold that the loss sets, at most max(FlightSize / 2, 2*SMSS)")
                   .within(2.0));
 }
 

@@ -16,10 +16,70 @@ recovery, TcpTahoe drops it to one segment, and TcpNoCongestionControl and DumbT
 window.
 
 Host under test: host1, without SACK, which sends 100000 bytes; the round trip is 40 ms, and
-the tap drops the 15th data segment once. Observation: level 2, a slow-start threshold at the
+the tap drops the 7th data segment once. Observation: level 2, a slow-start threshold at the
 loss, then a window of at least two segments, and then a larger window: the next duplicate
 ACK adds a segment. The threshold comes in the same instant as the fast retransmission, which
 separates it from the threshold that TcpVegas sets when it leaves slow start.
+
+Level 3, the value of the threshold. The source is the paper of TcpWestwood (rule D3 of the
+plan: an algorithm without an RFC follows its paper), "TCP Westwood: congestion control with
+faster recovery" of Mascolo, Casetti, Gerla, Lee and Sanadidi, UCLA CSD TR #200017, which
+TcpWestwood.cc:96-98 quotes. After three duplicate ACKs, "ssthresh = (BWE*RTTmin)/(pkt_size*8*a)",
+where a "increases from 1 to 4, in steps of 0.25, every time 3 DUPACKs are received in slow start"
+and "At connection setup, a is initialized as 1" (section IV.A, p. 6). The loss comes in slow
+start, the first one, and the pseudocode raises a before it computes the threshold ("a = a +
+0.25", p. 6), so a is 1.25. The documentation of TcpWestwood names no factor (TcpWestwood.ned:10,
+TcpWestwoodState.msg).
+
+The test follows the paper only, with its estimator, its order and its factor together. Linux has
+another estimator, another order and no factor, and its value can not be checked at the instant
+of this test: at the fast retransmit Linux sets the threshold of Reno (".ssthresh =
+tcp_reno_ssthresh", tcp_westwood.c:281), the value that this test rejects, and it sets BWE *
+RTTmin with no factor ("(w->bw_est * w->rtt_min) / tp->mss_cache", tcp_westwood.c:222) only at the
+end of the recovery (CA_EVENT_COMPLETE_CWR, tcp_westwood.c:246-248; tcp_input.c:3026). Its estimate
+is a filter of 7/8 over windows of more than max(RTT, HZ/20) jiffies from the start of the
+congestion control (tcp_westwood.c:47, 72, 81-96, 140), so it needs HZ and the phase of the
+jiffies, which the wire does not show. A Westwood that follows Linux fails this test, and the
+conflict of the two sources goes to stage S6 of the TCP test repairs.
+
+The estimate BWE is a low-pass filter of the rate of the ACKs: at each ACK, "sample_BWE[k] =
+(acked*pkt_size*8)/(now - lastacktime); BWE[k] = (19/21)*BWE[k-1] + (1/21)*(sample_BWE[k]+
+sample_BWE[k-1])" (section II, p. 3), where acked comes from the procedure AckedCount: the
+segments that the ACK acknowledges, one for a duplicate ACK, less the duplicates already counted
+(section II.A, p. 4). "each DUPACK received should trigger a BWE update. On receiving three
+DUPACKs, the TCP will enter the 'Faster Retransmit' phase" (p. 4), so the estimate of the threshold
+includes the third duplicate ACK. No signal carries the estimate, so the test computes it from
+the ACKs that host1 receives, with the times of their arrival, as TcpAlgorithmClassWestwoodRto
+does. The paper gives no value before the first ACK; the test takes the filter at 0 and the time
+before the first ACK of data at 0 s, at the SYN-ACK, or the first ACK of data as the start only,
+and accepts each. RTTmin is "the smallest round-trip time routinely computed by the TCP source"
+(p. 3): observers on the wire measure it, the time from the first transmission of a segment that
+is sent only once to the first ACK that acknowledges it, the SYN included. An ACK can acknowledge
+several segments; the oldest one gives the largest RTT, the newest one the smallest, and the test
+accepts each. The clock of the RTT and the unit of the threshold are free: Linux keeps the RTT of
+Westwood in jiffies, rounded up (tcp_westwood.c:109), and the test accepts a clock of up to 4 ms,
+the jiffy of a kernel with HZ 250 (Tcp.ned:552); Linux and the paper set the threshold in whole
+segments (tcp_westwood.c:222; "ssthresh = 2", p. 6).
+
+Observation: the threshold lies between the estimate times the smallest RTT of the wire divided by
+1.25, rounded down to whole segments of 1448 bytes, and the estimate times the largest of the
+smallest RTTs plus 4 ms, divided by 1.25. The scenario must separate this range from the
+thresholds of a wrong estimate or factor, each computed in the same way, so the test also
+requires that each of these ranges lies apart from it: the estimate before the third duplicate
+ACK updates it, divided by 1.25 or with no factor; the estimate of the paper with no factor; and
+max(FlightSize / 2, 2*SMSS), the threshold of RFC 5681 equation (4) with FlightSize from the wire,
+so a Westwood that takes the threshold of Reno fails. The loss of the 7th segment makes the
+difference: the second and the third duplicate ACK come 123 us apart, at the rate of the link,
+while the estimate is still low, so the third one raises the estimate by a large step. Host1
+receives three ACKs of new data and three duplicate ACKs; the filter gives about 2.51 MB/s with
+the third duplicate ACK, about 1.54 MB/s before it, and about 0.57 MB/s before the duplicate ACKs. The range is 79640 to 89157
+bytes, and the model gives 81524. Before the third duplicate ACK, the thresholds are 47784 to
+54560 bytes with a = 1.25 and 60816 to 68200 bytes with no factor; with the estimate of the paper
+and no factor they are 99912 to 111446 bytes; the threshold of Reno is 5792 bytes; each lies
+apart. The rate of the last ACK without the filter (1448 bytes in 123 us, about 11.8 MB/s) gives
+about 377000 bytes or more, an estimate in bit/s eight times the value, an estimate without the
+duplicate ACKs at most about 20000 bytes, and a factor of 1.5 at most 74297 bytes; each falls
+outside.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: westwood
@@ -28,18 +88,251 @@ separates it from the threshold that TcpVegas sets when it leaves slow start.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <vector>
 #include "ProtocolTest.h"
+#include "PacketField.h"
+#include "inet/transportlayer/tcp_common/TcpHeader.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+// The wire, as host1 sees it, kept by observers that run beside the ordered steps.
+static std::map<uint32_t, std::pair<double, bool>> sends; // start -> (first send time, sent again)
+static std::map<uint32_t, uint32_t> ends;                 // start -> end
+static bool haveAck = false;
+static uint32_t highestAck = 0;
+static uint32_t highestSent = 0;  // one past the highest octet host1 has sent
+static long smss = 0;             // the largest data length of host1: SMSS
+static double smallestRttOldest = std::numeric_limits<double>::infinity(); // the oldest acknowledged segment of each ACK
+static double smallestRttNewest = std::numeric_limits<double>::infinity(); // the newest acknowledged segment of each ACK
+static double synSentTime = -1;  // the first SYN of host1
+static double synAckTime = -1;   // the SYN-ACK at host1
+static double rttSyn = std::numeric_limits<double>::infinity();
+
+// The ACKs that host1 receives after the SYN-ACK: the time and the bytes that the procedure
+// AckedCount of the paper gives each (section II.A, p. 4), in bytes: the bytes that the ACK
+// acknowledges, one segment for a duplicate ACK, and a cumulative ACK of more than one segment
+// less the duplicates already counted. The same estimator as TcpAlgorithmClassWestwoodRto.
+struct AckSample { double time; double acked; };
+static std::vector<AckSample> ackSamples;
+static double accountedFor = 0;
+static const double paperFactor = 1.25;     // a = 1 + 0.25 at the first three duplicate ACKs, in slow start (p. 6)
+static const double coarsestClock = 0.004;  // a jiffy at HZ 250 (tcp_westwood.c:109; Tcp.ned:552)
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool isAck(const Packet *packet)
+{
+    try {
+        return evalPacketField(packet, "tcp.ackBit").boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+static bool isSyn(const Packet *packet)
+{
+    try {
+        return evalPacketField(packet, "tcp.synBit").boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Observer: every data segment that host1 sends, and its first SYN. Never a match.
+static bool recordSend(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    if (isSyn(packet)) {
+        if (synSentTime < 0)
+            synSentTime = context.event.time.dbl();
+        return false;
+    }
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length <= 0)
+        return false;
+    smss = std::max(smss, length);
+    uint32_t seq = (uint32_t)fieldOf(packet, "tcp.sequenceNo");
+    double now = context.event.time.dbl();
+    auto it = sends.find(seq);
+    if (it == sends.end()) {
+        sends[seq] = {now, false};
+        ends[seq] = seq + length;
+    }
+    else if (it->second.first != now)
+        it->second.second = true;
+    if (highestSent == 0 || tcp::seqGreater(seq + length, highestSent))
+        highestSent = seq + length;
+    return false;
+}
+
+// Observer: every ACK that host1 receives. The SYN-ACK gives the RTT of the SYN. An ACK of new
+// data gives an RTT sample of the segments that it acknowledges, unless one of them was sent
+// again (Karn's algorithm). Each ACK after the SYN-ACK goes to the estimate with its AckedCount.
+// Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000 || !isAck(packet))
+        return false;
+    uint32_t ack = (uint32_t)fieldOf(packet, "tcp.ackNo");
+    double now = context.event.time.dbl();
+    if (isSyn(packet)) {
+        if (synAckTime < 0) {
+            synAckTime = now;
+            if (synSentTime >= 0)
+                rttSyn = now - synSentTime;
+        }
+        highestAck = ack;
+        haveAck = true;
+        return false;
+    }
+    if (!haveAck)
+        return false;
+    double segment = (double)smss;
+    double cumulative = tcp::seqGreater(ack, highestAck) ? (double)(uint32_t)(ack - highestAck) : 0;
+    double acked = cumulative;
+    if (cumulative == 0) {
+        accountedFor += segment;
+        acked = segment;
+    }
+    else if (cumulative > segment) {
+        if (accountedFor >= cumulative) {
+            accountedFor -= cumulative;
+            acked = segment;
+        }
+        else {
+            acked = cumulative - accountedFor;
+            accountedFor = 0;
+        }
+    }
+    ackSamples.push_back({now, acked});
+    if (cumulative > 0) {
+        double oldest = -1, newest = -1;
+        bool resent = false;
+        for (auto it = sends.find(highestAck); it != sends.end() && tcp::seqLE(ends[it->first], ack); ++it) {
+            if (oldest < 0)
+                oldest = now - it->second.first;
+            newest = now - it->second.first;
+            resent = resent || it->second.second;
+        }
+        if (oldest >= 0 && !resent) {
+            smallestRttOldest = std::min(smallestRttOldest, oldest);
+            smallestRttNewest = std::min(smallestRttNewest, newest);
+        }
+        highestAck = ack;
+    }
+    return false;
+}
+
+// The estimate of the paper (section II, p. 3) after the ACKs so far, in bytes per second: at each
+// ACK, sample = acked / (now - lastacktime), BWE = 19/21 BWE + 1/21 (sample + the sample before),
+// from BWE = 0 and a sample of 0 before the first ACK. 'before' is the time before the first ACK
+// of data; with skipFirst, the first ACK only sets lastacktime. ACKs at the same time as the one
+// before give no sample.
+static double paperEstimate(double before, bool skipFirst, size_t count)
+{
+    double estimate = 0, previousSample = 0, lastAckTime = before;
+    for (size_t i = 0; i < count && i < ackSamples.size(); i++) {
+        const auto& ack = ackSamples[i];
+        if ((skipFirst && i == 0) || ack.time <= lastAckTime) {
+            lastAckTime = ack.time;
+            continue;
+        }
+        double sample = ack.acked / (ack.time - lastAckTime);
+        estimate = (19.0 / 21.0) * estimate + (1.0 / 21.0) * (sample + previousSample);
+        previousSample = sample;
+        lastAckTime = ack.time;
+    }
+    return estimate;
+}
+
+// The thresholds BWE * RTTmin / a from the estimate of the paper after the first count ACKs, with
+// each start of the filter, and the RTTs of the wire: from the smallest estimate times the smallest
+// RTT of the wire, rounded down to whole segments, to the largest estimate times the largest of the
+// smallest RTTs plus the coarsest clock.
+struct Band { double low; double high; double estimateLow; double estimateHigh; };
+
+static Band thresholdBand(size_t count, double factor)
+{
+    double estimates[] = {paperEstimate(0, false, count), paperEstimate(synAckTime, false, count), paperEstimate(0, true, count)};
+    double estimateLow = *std::min_element(std::begin(estimates), std::end(estimates));
+    double estimateHigh = *std::max_element(std::begin(estimates), std::end(estimates));
+    double rttLow = std::min(smallestRttNewest, rttSyn);
+    double rttHigh = smallestRttOldest + coarsestClock;
+    return {std::floor(estimateLow * rttLow / factor / smss) * smss, estimateHigh * rttHigh / factor, estimateLow, estimateHigh};
+}
+
+static bool isApart(const Band& band, const Band& other)
+{
+    return other.high < band.low || other.low > band.high;
+}
+
+// The threshold of the first fast retransmit, in slow start, is BWE * RTTmin / a with a = 1.25
+// (p. 6), and the estimate of the paper after the third duplicate ACK, the last ACK so far (p. 4).
+// The scenario must separate this band from the thresholds of a wrong estimate or factor: the
+// estimate before the third duplicate ACK updates it, with a = 1.25 or with no factor; the estimate
+// of the paper with no factor; and the threshold of RFC 5681 equation (4), with FlightSize from the
+// wire (a Westwood that takes the threshold of Reno).
+static bool thresholdFromEstimate(const MatchContext& context)
+{
+    if (std::isinf(smallestRttOldest) || synAckTime < 0 || smss <= 0 || ackSamples.size() < 2)
+        return false;
+    size_t count = ackSamples.size();
+    Band paper = thresholdBand(count, paperFactor);
+    Band beforeThird = thresholdBand(count - 1, paperFactor);
+    Band beforeThirdNoFactor = thresholdBand(count - 1, 1);
+    Band noFactor = thresholdBand(count, 1);
+    double flight = (double)(uint32_t)(highestSent - highestAck);
+    double reno = std::max(flight / 2, 2.0 * smss);
+    Band withoutDuplicates = thresholdBand(count - 3, paperFactor);
+    EV_INFO << "threshold " << context.event.value << " after " << count << " ACKs (the last one acknowledges "
+            << ackSamples.back().acked << " bytes), estimate " << paper.estimateLow << " to " << paper.estimateHigh
+            << " B/s, before the third duplicate ACK " << beforeThird.estimateLow << " to " << beforeThird.estimateHigh
+            << " B/s, without the duplicate ACKs " << withoutDuplicates.estimateLow << " to " << withoutDuplicates.estimateHigh
+            << " B/s; smallest RTT " << std::min(smallestRttNewest, rttSyn) << " to "
+            << smallestRttOldest << "; expected (a = 1.25) " << paper.low << " to " << paper.high
+            << "; before the third duplicate ACK: a = 1.25 " << beforeThird.low << " to " << beforeThird.high
+            << ", no factor " << beforeThirdNoFactor.low << " to " << beforeThirdNoFactor.high
+            << "; no factor " << noFactor.low << " to " << noFactor.high
+            << "; max(FlightSize / 2, 2*SMSS) = " << reno << "\n";
+    return paper.low > 0 && context.event.value >= paper.low && context.event.value <= paper.high
+        && isApart(paper, beforeThird) && isApart(paper, beforeThirdNoFactor) && isApart(paper, noFactor)
+        && (reno < paper.low || reno > paper.high);
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAlgorithmClassWestwood")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
-                     .describe("the 15th data segment of host1, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSend)
+                             .describe("every data segment that host1 sends")
+                             .within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK that host1 receives")
+                             .within(2.0)))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 6 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 7th data segment of host1, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
@@ -47,10 +340,12 @@ Define_ProtocolTestProgram()
              .within(0.5))
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
-                  .describe("the slow-start threshold at the fast retransmit")
+                  .first()
+                  .assertEvent(thresholdFromEstimate)
+                  .describe("the slow-start threshold at the fast retransmit, from the bandwidth estimate and the smallest RTT of the wire")
                   .within(1.5))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && pk.dataLength > tcp.headerLength")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 6 * 1448 && pk.dataLength > tcp.headerLength")
                   .describe("the fast retransmission, in the same instant as the threshold")
                   .within(1e-9))
         .once(on("host1.tcp").signal("cwnd")

@@ -16,10 +16,17 @@ The three segments behind it bring three duplicate acknowledgments, and the thir
 Rfc5681Recovery, which takes its threshold from calculateSsthresh(), the function that counts SMSS as 1448.
 All four segments are outstanding, so half of FlightSize is 2896, the floor itself, and a floor of 2920 gives
 another threshold. An observer adds up what host A sent and what host B acknowledged, from the segments and
-acknowledgments themselves, and the check compares the first threshold after the fourth segment, which is the
-one of the loss, with max(FlightSize / 2, 2*SMSS), where SMSS is the largest data length that host A sent. A
-guard forbids a data segment of host A without the timestamp option, because only with it the two floors
-differ.
+acknowledgments themselves, and the check requires the first threshold after the fourth segment, which is the
+one of the loss, to be at most max(FlightSize / 2, 2*SMSS), where SMSS is the largest data length that host A
+sent: "When the third duplicate ACK is received, a TCP MUST set ssthresh to no more than the value given in
+equation (4)" (rfc5681.txt:483-484). A guard forbids a data segment of host A without the timestamp option,
+because only with it the two floors differ.
+
+The threshold must come from the fast retransmit, not from a timeout: a timeout with all four segments
+outstanding sets the same 2896. So the threshold must come in the instant of the third duplicate ACK, and host A
+must send the first segment again in the same instant (rfc5681.txt:488-489). A threshold of two duplicates comes
+one ACK earlier; one of four, with only three duplicates here, waits for the retransmission timer, at least 1 s
+(rfc6298.txt:157-158). Both fail.
 
 The scenario runs TcpReno without SACK, as examples/inet/tcpwindowscale does. It passes before and after the
 repair of BD-6: the fast retransmit without SACK counted the floor right already, and the test keeps it on the
@@ -41,6 +48,11 @@ using namespace inet::protocoltest;
 static long smss = 0;             // the largest data length of host A's segments: SMSS
 static long highestSent = -1;     // one past the highest octet host A has sent
 static long cumulativeAck = -1;   // the highest acknowledgment host A has received
+static long firstSeq = -1;        // the sequence number of the first data segment of host A
+static double resentAt = -1;      // when host A sent the first data segment again
+static int duplicates = 0;        // the duplicates of cumulativeAck while data is outstanding
+static double thirdDuplicateAt = -1; // when the third of them arrived
+static double thresholdAt = -1;   // when the threshold of the loss came
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -68,23 +80,47 @@ static bool recordSent(const MatchContext& context)
     if (length <= 0)
         return false;
     smss = std::max(smss, length);
-    highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
+    long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
+    if (firstSeq < 0)
+        firstSeq = sequenceNumber;
+    else if (sequenceNumber == firstSeq && resentAt < 0)
+        resentAt = context.event.time.dbl();
+    highestSent = std::max(highestSent, sequenceNumber + length);
     return false;
 }
 
-// Observer: every acknowledgment host A receives. Never a match.
+// Observer: every acknowledgment host A receives. RFC 5681 section 2 counts an acknowledgment as a duplicate when
+// data is outstanding, it carries no data, and it repeats the highest acknowledgment number (rfc5681.txt:178-185).
+// Never a match.
 static bool recordAck(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
     if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
         return false;
-    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    long ack = fieldOf(packet, "tcp.ackNo");
+    if (ack > cumulativeAck) {
+        cumulativeAck = ack;
+        duplicates = 0;
+    }
+    else if (ack == cumulativeAck && highestSent > cumulativeAck && dataLengthOf(packet) == 0) {
+        duplicates++;
+        if (duplicates == 3)
+            thirdDuplicateAt = context.event.time.dbl();
+    }
     return false;
 }
 
 static bool dataSegment(const MatchContext& context)
 {
     return context.event.packet != nullptr && dataLengthOf(context.event.packet) > 0;
+}
+
+// RFC 5681 section 3.2: "When the third duplicate ACK is received, a TCP MUST set ssthresh to no more than the value
+// given in equation (4)" (rfc5681.txt:483-484). So the threshold comes in the instant of the third duplicate: a
+// threshold of two duplicates sets it earlier, and one of four, with only three duplicates here, waits for the timer.
+static bool atTheLossDetection(const MatchContext& context)
+{
+    return duplicates == 3 && context.event.time.dbl() == thirdDuplicateAt;
 }
 
 // RFC 5681 equation (4) when the loss is found, with FlightSize as the data sent and not cumulatively
@@ -96,9 +132,17 @@ static bool equationFour(const MatchContext& context)
     long threshold = (long)context.event.value;
     long flight = highestSent - cumulativeAck;
     long expected = std::max(flight / 2, 2 * smss);
-    EV_INFO << "ssthresh " << threshold << ", expected max(" << flight << " / 2, 2 * " << smss << ") = "
-            << expected << "\n";
-    return flight / 2 <= 2 * smss && threshold == expected;
+    thresholdAt = context.event.time.dbl();
+    EV_INFO << "ssthresh " << threshold << ", at most max(" << flight << " / 2, 2 * " << smss << ") = "
+            << expected << ", after " << duplicates << " duplicate ACKs\n";
+    return flight / 2 <= 2 * smss && threshold <= expected && atTheLossDetection(context);
+}
+
+// The threshold belongs to the fast retransmit: host A sends the first segment again in the same instant.
+static bool resentAtTheThreshold(const MatchContext&)
+{
+    EV_INFO << "the first segment sent again at " << resentAt << ", the threshold at " << thresholdAt << "\n";
+    return resentAt >= 0 && resentAt == thresholdAt;
 }
 
 Define_ProtocolTestProgram()
@@ -122,6 +166,11 @@ Define_ProtocolTestProgram()
                              .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.headerLength != 32B")
                              .describe("a segment of host A without the timestamp option")
                              .within(20.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
         // The model publishes the threshold early, before any loss, so the check starts after the fourth segment.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterEvent(dataSegment).nth(4)
@@ -129,7 +178,13 @@ Define_ProtocolTestProgram()
                   .within(5.0))
         .once(on("host1.tcp").signal("ssthresh").first()
                   .assertEvent(equationFour)
-                  .describe("the threshold when host A finds the loss: max(FlightSize / 2, 2*SMSS)")
+                  .describe("the threshold in the instant of the third duplicate ACK: at most max(FlightSize / 2, 2*SMSS)")
+                  .within(2.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 5792")
+                  .first()
+                  .assertEvent(resentAtTheThreshold)
+                  .describe("the ACK of all data: host A sent the first segment again in the instant of the threshold")
                   .within(2.0));
 }
 

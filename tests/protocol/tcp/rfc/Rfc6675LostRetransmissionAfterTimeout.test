@@ -16,21 +16,49 @@ a loss (tcp_rack_reo_timeout()), and in Loss it sends the segments marked lost f
 snd_nxt, so a retransmission of the go-back that RACK marked lost waited for the next timeout
 (BD-84 of the defect list).
 
-Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window
-of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B
-acknowledges each segment at once. The relay removes the second segment once; when its
-retransmission starts the fast recovery, at 0.220528 s, the relay removes each data segment of host
-A for 0.5 s, so the timeout comes at 1.22018208 s, during the fast recovery. The go-back sends the
-segment at 10000 again at 1.24036416 s, and the relay removes it; the reordering timer of RACK marks
-that retransmission lost at 1.26567896 s.
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, the default
+initial window of four segments, 4000 bytes, the most that RFC 5681 allows for this SMSS,
+rfc5681.txt:248-249, Tcp.ned:293-294) sends 40000 bytes at 0.2 s over a link with a round trip of
+20 ms; host B acknowledges each segment at once (delayedAckFrameCount 1: an ACK for each full-sized
+segment, which RFC 9293 SHLD-19 allows). The relay removes the second segment once; when its
+retransmission starts the fast recovery, at 0.22548728 s, the relay removes each data segment of
+host A for 0.5 s, so the timeout comes at 1.22548728 s, during the fast recovery. Host A sent the
+segment at 8000 for the first time in the fast recovery, at 0.24045136 s, and the relay removed it
+with the others. The go-back sends it again at 1.24566936 s, and the relay removes it too. The
+segment at 9000, which the go-back sends one round trip later, reaches host B, and the ACK of
+1.28603448 s with its SACK block lets RACK mark that retransmission lost: a segment sent after it
+was delivered, and RACK.rtt + RACK.reo_wnd has passed since its send (RFC 8985 section 6.2,
+rfc8985.txt:879-884).
 
-Observation: no second timeout comes, and the segment at 10000 leaves again within 50 ms of its
-lost retransmission, at the mark: a fast recovery starts. The last step requires that all 40000
-bytes are acknowledged.
+Observation: no second timeout comes, and the segment at 8000 leaves again within 50 ms of its
+lost retransmission, at the mark: a fast recovery starts. The loss of a retransmission is a second
+indication of congestion: "cwnd (and ssthresh) MUST be lowered twice in this case"
+(rfc5681.txt:681-683); RFC 8985 names the "required additional congestion response" to a lost
+retransmission (rfc8985.txt:1237-1242); and Linux enters Recovery from Loss at an ACK that marks
+a retransmission lost (tcp_input.c:3308-3312 sets FLAG_LOST_RETRANS, and 3402-3437 goes on to
+tcp_enter_recovery()), as its reordering timer does (tcp_recovery.c:125-128), where
+tcp_enter_recovery() starts a new reduction, because Loss is no reduction state
+(tcp_input.c:3195-3199; include/net/tcp.h:1530-1534), and sets a new threshold (tcp_input.c:2981).
+So, in
+the instant of that send, host A sets a new threshold that is lower than the threshold in force
+after the timeout and at most max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379, 483-484), with
+FlightSize at that instant, which observers keep from the segments and the ACKs. The timeout may set
+its own threshold, or keep the one of the fast recovery, as Linux does in Recovery
+(tcp_input.c:2564-2573); the test accepts each. From the mark until the ACK that covers the data sent
+before the mark (the RecoveryPoint, "RecoveryPoint = HighData", rfc6675.txt:417), cwnd stays at most
+the new threshold: each value of the cwnd signal, which records each change (TcpConnection.ned:51),
+in the instant of the mark and later until that ACK, and the value in force before the mark when no
+value comes in that instant, because the sender then keeps it. A
+sender that lowers only ssthresh and keeps the window of the slow start of the timeout (3000 bytes
+here, above the new threshold of 2000) fails. The model gives 4000 after the timeout, 2000 at the
+mark (FlightSize 3000, so the floor 2*SMSS), and cwnd 2000 until the ACK of the RecoveryPoint. The
+last step requires that all 40000 bytes are acknowledged.
 
 Expected result: PASS.
 
 %includes:
+#include <algorithm>
+#include <vector>
 #include "ProtocolTest.h"
 #include "PacketField.h"
 
@@ -48,13 +76,156 @@ static bool carriesData(const MatchContext& context)
     return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
 }
 
+// The wire and the signals of host A, kept by observers that run beside the ordered steps.
+struct Sample { double time; double value; long flight; };
+static long isn = -1;
+static long smss = 0;               // the largest data length of host A: SMSS
+static long highestSent = -1;       // one past the highest octet host A has sent
+static long cumulativeAck = -1;     // the highest acknowledgment host A has received
+static int sendsOfTheSegment = 0;   // the sends of the segment at 8000
+static double markAt = -1;          // the third send of the segment at 8000: the mark of RACK
+static long recoveryPoint = -1;     // the highest octet sent at the mark
+static double recoveryEndAt = -1;   // the ACK that reaches recoveryPoint
+static double timeoutAt = -1;       // the first timeout
+static std::vector<Sample> thresholds; // the thresholds of host A
+static std::vector<Sample> windows;    // the values of cwnd
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+// Observer: every segment host A sends. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
+    try {
+        if (evalPacketField(packet, "tcp.synBit").boolValue()) {
+            isn = sequenceNumber;
+            return false;
+        }
+    }
+    catch (const std::exception&) {
+    }
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length <= 0)
+        return false;
+    smss = std::max(smss, length);
+    if (sequenceNumber == isn + 1 + 8000 && ++sendsOfTheSegment == 3) {
+        markAt = context.event.time.dbl();
+        recoveryPoint = highestSent;
+    }
+    highestSent = std::max(highestSent, sequenceNumber + length);
+    return false;
+}
+
+// Observer: every ACK host A receives. Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
+    if (markAt >= 0 && recoveryEndAt < 0 && cumulativeAck >= recoveryPoint)
+        recoveryEndAt = context.event.time.dbl();
+    return false;
+}
+
+// Observers: the timeout, the thresholds and the windows of host A. Never a match.
+static bool recordTimeout(const MatchContext& context)
+{
+    if (timeoutAt < 0)
+        timeoutAt = context.event.time.dbl();
+    return false;
+}
+
+static bool recordThreshold(const MatchContext& context)
+{
+    thresholds.push_back({context.event.time.dbl(), context.event.value, highestSent - cumulativeAck});
+    return false;
+}
+
+static bool recordWindow(const MatchContext& context)
+{
+    windows.push_back({context.event.time.dbl(), context.event.value, 0});
+    return false;
+}
+
+// The second reduction: a threshold in the instant of the mark, lower than the threshold in force after the timeout
+// (the timeout may set a new one, or keep the one of the fast recovery when it is no more than equation (4), as Linux
+// does in Recovery, tcp_input.c:2564-2573) and at most max(FlightSize / 2, 2*SMSS); and cwnd at most that threshold
+// from the mark until the ACK of the RecoveryPoint: each value in the instant of the mark or later, and, when no value
+// comes in that instant, the value in force before it, which the sender then keeps.
+static bool secondReduction(const MatchContext&)
+{
+    double thresholdAtTimeout = -1;
+    const Sample *second = nullptr;
+    for (auto& sample : thresholds) {
+        if (sample.time <= timeoutAt)
+            thresholdAtTimeout = sample.value;
+        if (sample.time == markAt)
+            second = &sample;
+    }
+    if (second == nullptr) {
+        EV_INFO << "no threshold in the instant of the mark, at " << markAt << "\n";
+        return false;
+    }
+    double bound = std::max(second->flight / 2.0, 2.0 * smss);
+    double largestWindow = 0;
+    double windowBeforeMark = 0;
+    bool windowAtMark = false;
+    for (auto& sample : windows) {
+        if (sample.time < markAt)
+            windowBeforeMark = sample.value;
+        else if (sample.time < recoveryEndAt) {
+            largestWindow = std::max(largestWindow, sample.value);
+            windowAtMark = windowAtMark || sample.time == markAt;
+        }
+    }
+    if (!windowAtMark)
+        largestWindow = std::max(largestWindow, windowBeforeMark);
+    EV_INFO << "threshold " << thresholdAtTimeout << " at the timeout, " << second->value << " at the mark, at most max("
+            << second->flight << " / 2, 2 * " << smss << ") = " << bound << "; the largest cwnd from the mark to "
+            << recoveryEndAt << ": " << largestWindow << "\n";
+    return thresholdAtTimeout > 0 && second->value < thresholdAtTimeout && second->value <= bound
+        && recoveryEndAt > markAt && largestWindow <= second->value;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc6675LostRetransmissionAfterTimeout")
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every segment host A sends")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK host A receives")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("numRtos")
+                             .filterEvent(recordTimeout)
+                             .describe("each timeout of host A")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent(recordThreshold)
+                             .describe("each threshold of host A")
+                             .within(5.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(recordWindow)
+                             .describe("each value of cwnd of host A")
+                             .within(5.0)))
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
                        .describe("the second segment, the first time"))
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 10000 && ipv4.totalLengthField > 100B").nth(2).drop()
-                       .describe("the segment at 10000, the second time: its retransmission of the go-back"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 8000 && ipv4.totalLengthField > 100B").nth(2).drop()
+                       .describe("the segment at 8000, the second time: its retransmission of the go-back"))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
@@ -72,24 +243,26 @@ Define_ProtocolTestProgram()
                   .describe("the retransmission timeout, during the fast recovery")
                   .within(2.0))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 8000")
                   .filterEvent(carriesData)
                   .first()
-                  .describe("the retransmission of the segment at 10000 in the go-back")
+                  .assertEvent([](const MatchContext&) { return sendsOfTheSegment == 2; })
+                  .describe("the retransmission of the segment at 8000 in the go-back, its second send")
                   .within(0.1))
         .meanwhile(never(on("host1.tcp").signal("numRtos")
                              .describe("a second retransmission timeout")
                              .within(0.5)))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 8000")
                   .filterEvent(carriesData)
                   .first()
-                  .describe("the segment at 10000 again: RACK marks the lost retransmission, and a fast recovery starts")
+                  .describe("the segment at 8000 again: RACK marks the lost retransmission, and a fast recovery starts")
                   .within(0.05))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 40000")
                   .first()
-                  .describe("the ACK of the last byte")
+                  .assertEvent(secondReduction)
+                  .describe("the ACK of the last byte: the mark lowered ssthresh again, and cwnd stayed below it in the new recovery")
                   .within(5.0));
 }
 
@@ -101,9 +274,9 @@ EV << "Rfc6675LostRetransmissionAfterTimeout compiled\n";
 [General]
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
-**.tcp.initialWindow = "rfc6928"
 *.linkDelay = 5ms
-**.host2.tcp.delayedAcksEnabled = false
+# an ACK for each full-sized segment, which RFC 9293 SHLD-19 allows
+**.host2.tcp.delayedAckFrameCount = 1
 *.host1.app[0].sendBytes = 40000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

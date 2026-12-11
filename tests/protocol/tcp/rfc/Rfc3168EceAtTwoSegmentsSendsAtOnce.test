@@ -13,7 +13,12 @@ halving from two segments to one is a decrease, and it needs no wait (BD-7 of th
 Host A starts with a congestion window of two segments and uses ECN (RFC 3168). The relay marks the
 first data segment of host A CE, and host B acknowledges both segments with one ACK with ECE, which
 acknowledges all data in flight. Host A must send its next data segment at once, in the same event.
-The run must end with the acknowledgment of all data.
+That segment shows the reaction to the ECE: "the TCP source halves the congestion window" (rfc3168.txt:969-970),
+and "the TCP sender sets the CWR flag in the TCP header of the first new data packet sent after the window
+reduction" (rfc3168.txt:1002-1006), so it carries CWR. The halved window is one segment and nothing is in
+flight, so no second data segment leaves in that instant. A sender that ignores the ECE sends no CWR, and its
+slow start raises cwnd to three segments, so three segments leave at once. The run must end with the
+acknowledgment of all data.
 
 %includes:
 #include "ProtocolTest.h"
@@ -64,8 +69,13 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterEvent(dataSegmentOfHostA)
                   .first()
-                  .describe("the next data segment of host A, at once")
+                  .assertPacket("tcp.cwrBit == true")
+                  .describe("the next data segment of host A, at once, with CWR")
                   .within(0.000001))
+        .never(on("host1.tcp").signal("packetSentToLower")
+                   .filterEvent(dataSegmentOfHostA)
+                   .describe("a second data segment of host A in that instant: the halved window is one segment")
+                   .within(0.000001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 100000")
                   .first()

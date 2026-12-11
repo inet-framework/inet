@@ -12,10 +12,15 @@ The classes: rfc and linux (LinuxTcp, LegacyTcp). The code: TcpClassicAlgorithmB
 test separates "rfc" from "linux".
 
 Host A (TcpNewReno, no SACK) sends 1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which
-offers a window of 16 segments and acknowledges each segment at once; the link has a one-way delay of 5 ms. The
+offers a window of 16 segments and acknowledges each segment at once (delayedAckFrameCount 1: an ACK for each
+full-sized segment, which RFC 9293 SHLD-19 allows); the link has a one-way delay of 5 ms. The
 tap removes two data segments of one window, at the offsets 40000 and 50000, and all but three of the duplicate
-ACKs of the first loss. The third duplicate ACK starts the fast retransmit (ssthresh and cwnd 8 segments). Its
-ACK is a partial ACK, which acknowledges the ten segments up to the second loss (RFC 6582 section 3.2, step 3).
+ACKs of the first loss. The third duplicate ACK starts the fast retransmit (ssthresh and cwnd 8 segments): "When
+the third duplicate ACK is received", the sender retransmits the segment at SND.UNA (rfc5681.txt:483-489;
+rfc6582.txt:243-249). A step requires the retransmission of the segment at 40000 in the instant of the third
+duplicate ACK, so a recovery by the retransmission timer, which would also send no new data at the partial ACK,
+fails. Its ACK is a partial ACK, which acknowledges the ten segments up to the second loss (RFC 6582 section 3.2,
+step 3).
 
 "rfc": the window that RFC 5681 inflated by three segments (11 segments), deflated by the ten acknowledged segments
 and inflated again by one (RFC 6582), is 2 segments, below the 6 segments still outstanding, so the partial ACK
@@ -131,6 +136,17 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        // the first ACK of 40000 acknowledges new data, and the next three are its duplicates
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 40000")
+                  .nth(4)
+                  .describe("the third duplicate ACK of the first loss")
+                  .within(3.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 40000 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("the fast retransmission of the segment at 40000, in the instant of the third duplicate ACK")
+                  .within(0.000001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 100000")
                   .first()
@@ -150,7 +166,7 @@ EV << "TcpBytesInFlightRuleRfc compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 *.host2.tcp.advertisedWindow = 16000
-*.host2.tcp.delayedAcksEnabled = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 5s

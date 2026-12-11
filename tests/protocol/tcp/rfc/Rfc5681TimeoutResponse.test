@@ -8,33 +8,45 @@ RFC 5681 section 3.1: when the retransmission timer detects a loss, the threshol
 more than half the data in flight, with a floor of two segments, and the window becomes one
 segment.
 
-**The relay removes a whole window, not one segment.** From the twentieth data segment
-onward every one is discarded. If only one were removed, the segments behind it would still
-reach host B, host B would answer with duplicate acknowledgments, and fast retransmit would
-repair the loss before the timer ever expired. The check would then be measuring the wrong
-mechanism. That is why the relay uses `fromNth` rather than `nth`.
+**Two writes: the flight is smaller than the window.** RFC 5681 computes the threshold from the
+data in flight, and names the use of the congestion window instead "An easy mistake to make"
+(rfc5681.txt:399-401). With one long write, every later segment dropped, the sender is limited
+by cwnd, so FlightSize equals cwnd at the timeout and the two formulas give the same value. So
+host A writes 49232 bytes (34 segments) at 0.2 s, which all arrive and grow cwnd in slow start,
+and 7240 bytes (5 segments) at 0.3 s, which the relay removes, each one and each copy of it. The
+pause is far shorter than the retransmission timer, so cwnd does not restart (rfc5681.txt:585-587),
+and host A sends all five segments at once: FlightSize is 7240 bytes, and cwnd is many segments
+larger (about 29000 bytes in the model). The tail loss probe of RACK-TLP, on by default, sends
+the last segment again a few milliseconds later, and the relay removes it too; the connection
+stays open, so no FIN follows the data.
 
-**The flight size comes from the wire.** RFC 5681 computes the threshold from the data in
-flight, and the text names the substitution of the congestion window for the flight size as
-an easy mistake to make. So this check does not read the window: it adds up the data host A
-sent and subtracts what host B acknowledged, from the segments and acknowledgments
-themselves, and compares the threshold against that.
+**The relay removes every segment of the second write, not one.** If only one were removed, the
+segments behind it would still reach host B, host B would answer with duplicate acknowledgments,
+and fast retransmit would repair the loss before the timer ever expired.
 
-Both values are read at the moment of the expiry. `TcpReno::processRexmitTimer` publishes
-`ssthresh` and then `cwnd`, so two ordered steps read one moment.
+**The flight size comes from the wire.** This check does not read the window: observers add up
+the data that host A sent and subtract what host B acknowledged, from the data lengths of the
+segments and the acknowledgment numbers, and keep SMSS as the largest data length that host A
+sent.
 
-**The model conforms.** The relay removes twenty segments, the timer expires, and the window
-becomes 536 bytes, which is one segment. The threshold falls inside the bound RFC 5681 gives.
+**The response belongs to the timer.** The first threshold after the first removed segment must
+come in the instant of the retransmission of that segment by the timer, with the window, and be
+at most max(FlightSize / 2, 2*SMSS) = max(3620, 2896) = 3620 bytes, without slack: "When a TCP
+sender detects segment loss using the retransmission timer and the given segment has not yet
+been resent by way of the retransmission timer, the value of ssthresh MUST be set to no more than
+the value given in equation (4)" (rfc5681.txt:374-379). The window must be at most one segment:
+"upon a timeout ... cwnd MUST be set to no more than the loss window, LW, which equals 1
+full-sized segment" (rfc5681.txt:403-405). FlightSize / 2 + SMSS (5068) fails, and so does half
+the window. `TcpReno::processRexmitTimer` publishes `ssthresh` and then `cwnd`, so two ordered
+steps read one moment.
 
 **A trap worth recording.** The model also publishes the threshold **early**, before any
-loss. A step that bound the first publication read that one and ended the run at t=0.2007,
-before the relay had removed anything and before the timer had ever run -- and it did so
-while reporting a verdict, so nothing looked wrong except the numbers. The step therefore
-selects the publication at least one second after the loss begins. That interval chooses
-which publication is meant; the value is still what is judged, so the check can fail.
-
+loss. A step that bound the first publication of the run would read that one, before the relay
+had removed anything. The step therefore takes the first publication after the first removed
+segment.
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
 #include "PacketField.h"
 
@@ -43,13 +55,12 @@ which publication is meant; the value is still what is judged, so the check can 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The data in flight, followed from the wire: the highest sequence number host A has sent
-// past, less the highest acknowledgment host B has returned. RFC 5681 computes the threshold
-// from this and not from the congestion window, and the text names the substitution of one
-// for the other an easy mistake, so the check follows the stream itself.
-static long highestSentPast = 0;   // the highest sequence number plus payload host A sent
-static long highestAcked = 0;      // the highest acknowledgment host A received
-static long segmentSize = 0;       // the largest data segment seen, which is SMSS plus header
+// The data in flight, followed from the wire: what host A sent, less what host B acknowledged.
+// RFC 5681 computes the threshold from this and not from the congestion window.
+static long smss = 0;             // the largest data length of host A's segments: SMSS
+static long highestSent = -1;     // one past the highest octet host A has sent
+static long cumulativeAck = -1;   // the highest acknowledgment host A has received
+static long flightAtThreshold = -1; // FlightSize when the threshold came
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -61,63 +72,70 @@ static long fieldOf(const Packet *packet, const char *path)
     }
 }
 
-static bool dataSegment(const MatchContext& context)
+// At host A's TCP a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
 {
-    return context.event.packet != nullptr && context.event.packet->getByteLength() > 100;
+    return (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
 }
 
-// Runs on every data segment host A sends. Never matches: this step only follows the stream.
+static bool dataSegment(const MatchContext& context)
+{
+    return context.event.packet != nullptr && dataLengthOf(context.event.packet) > 0;
+}
+
+// Observer: every data segment host A sends. Never a match.
 static bool recordSent(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
-    if (packet == nullptr || packet->getByteLength() <= 100)
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
         return false;
-    long sequence = fieldOf(packet, "tcp.sequenceNo");
-    long bytes = packet->getByteLength();
-    if (bytes > segmentSize)
-        segmentSize = bytes;
-    if (sequence >= 0 && sequence + bytes > highestSentPast)
-        highestSentPast = sequence + bytes;
+    long length = dataLengthOf(packet);
+    if (length <= 0)
+        return false;
+    smss = std::max(smss, length);
+    highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
     return false;
 }
 
-// Runs on every acknowledgment host A receives. Never matches either.
+// Observer: every acknowledgment host A receives. Never a match.
 static bool recordAcked(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
-    if (packet == nullptr)
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000)
         return false;
-    long acknowledgment = fieldOf(packet, "tcp.ackNo");
-    if (acknowledgment > highestAcked)
-        highestAcked = acknowledgment;
+    cumulativeAck = std::max(cumulativeAck, fieldOf(packet, "tcp.ackNo"));
     return false;
 }
 
-// RFC 5681 section 3.1 at the moment of the expiry: the threshold is at most half the data
-// in flight, and at least two segments. One segment of slack absorbs the header bytes that
-// the wire measurement carries and the payload measurement does not.
+// RFC 5681 equation (4) at the moment of the expiry, without slack (rfc5681.txt:374-379).
 static bool thresholdWithinTheBound(const MatchContext& context)
 {
-    if (!context.event.hasValue)
-        return false;
     double threshold = context.event.value;
-    double inFlight = (double)(highestSentPast - highestAcked);
-    double upperBound = inFlight / 2.0 + (double)segmentSize;
-    double lowerBound = 2.0 * (double)segmentSize - (double)segmentSize;
-    return inFlight > 0 && threshold <= upperBound && threshold >= lowerBound;
+    flightAtThreshold = highestSent - cumulativeAck;
+    double bound = std::max(flightAtThreshold / 2.0, 2.0 * smss);
+    EV_INFO << "ssthresh " << threshold << ", at most max(" << flightAtThreshold << " / 2, 2 * " << smss << ") = "
+            << bound << "\n";
+    return flightAtThreshold > 0 && threshold <= bound;
+}
+
+// The loss window: at most one full-sized segment (rfc5681.txt:403-405).
+static bool lossWindow(const MatchContext& context)
+{
+    EV_INFO << "cwnd " << context.event.value << ", at most " << smss << "\n";
+    return context.event.value <= smss;
 }
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("rfc5681_timeout_response")
-        // Remove the twentieth data segment and every one after it, so no duplicate
+        // Remove each segment of the second write and each copy of it, so no duplicate
         // acknowledgment can reach host A and only the timer can detect the loss.
         .intercept(tap("relay")
-                       .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
-                       .minBytes(100).fromNth(20)
-                       .drop().describe("the twentieth data segment and every one after it"))
+                       .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.sequenceNo >= {isn} + 1 + 49232")
+                       .minBytes(100)
+                       .drop().describe("each data segment of the second write"))
         // Watch the stream so the flight size is known from the wire and not from the
-        // window. This guard never matches; it only records.
+        // window. These guards never match; they only record.
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                              .filterEvent(recordSent)
                              .describe("every data segment host A sends")
@@ -126,27 +144,37 @@ Define_ProtocolTestProgram()
                              .filterEvent(recordAcked)
                              .describe("every acknowledgment host A receives")
                              .within(30.0)))
-        // The window has grown well past one segment by the time the loss happens.
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.destPort == 1000 && tcp.synBit == false")
-                  .filterEvent(dataSegment).nth(20)
-                  .describe("the first segment the relay removes")
-                  .within(20.0))
-        // The timer expires about three seconds after the last segment leaves, so a
-        // publication at least one second after the loss began is the one this rule is
-        // about. The model also publishes the threshold early, before any loss, and
-        // `first()` alone would bind that one and end the run before the timer ever ran.
-        // The interval selects which publication is meant; the value is what is judged.
-        .once(on("host1.tcp").signal("ssthresh")
-                  .notBefore(1.0).first()
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        // The first write is acknowledged before the second starts.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 49232")
+                  .describe("the acknowledgment of the first write")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 49232")
+                  .filterEvent(dataSegment).first()
+                  .describe("the first segment of the second write, which the relay removes")
+                  .within(1.0))
+        // The first publication after it is the one of the timer.
+        .once(on("host1.tcp").signal("ssthresh").first()
                   .assertEvent(thresholdWithinTheBound)
-                  .describe("the threshold after the timer expired")
-                  .within(20.0))
-        // And the window is one segment.
+                  .describe("the threshold after the timer expired: at most max(FlightSize / 2, 2*SMSS)")
+                  .within(5.0))
+        // And the window is one segment, in the same instant.
         .once(on("host1.tcp").signal("cwnd").first()
-                  .assertValueAtMost(1500)
-                  .describe("the window after the timer expired, one segment")
-                  .within(1.0));
+                  .assertEvent(lossWindow)
+                  .describe("the window after the timer expired: at most one segment")
+                  .within(0.000001))
+        // The timer sends the first removed segment again, in the same instant.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 49232")
+                  .filterEvent(dataSegment).first()
+                  .describe("the retransmission of the first removed segment by the timer, in the same instant")
+                  .within(0.000001));
 }
 
 %activity:
@@ -182,9 +210,11 @@ seed-set = 0
 
 **.ipv4.arp.typename = "GlobalArp"
 
-# RFC 5681's response to a timeout is the rule of Reno TCP. The default algorithm, CUBIC,
-# sets the threshold after a timeout with its own factor (RFC 9438 section 4.8), which is
-# not the bound of RFC 5681 equation (4). The check reads RFC 5681, so it runs Reno.
+# RFC 5681's response to a timeout is the rule of Reno TCP. The check reads RFC 5681 equation (4),
+# so it runs TcpReno, the algorithm of RFC 5681 itself. The default algorithm is TcpNewReno
+# (Tcp.ned:533). RFC 6582 changes only the fast recovery; at a timeout it adds only that the sender
+# records the highest sequence number sent in "recover" and leaves a fast recovery
+# (rfc6582.txt:307-310), so the default would give the same threshold and window here.
 **.tcp.tcpAlgorithmClass = "TcpReno"
 **.tcp.advertisedWindow = 65535
 
@@ -193,9 +223,11 @@ seed-set = 0
 *.host1.app[0].connectAddress = "host2"
 *.host1.app[0].connectPort = 1000
 *.host1.app[0].tOpen = 0.1s
-*.host1.app[0].tSend = 0.2s
-*.host1.app[0].sendBytes = 100000B
-*.host1.app[0].tClose = -1s
+# 34 segments at 0.2 s, which arrive, and 5 segments at 0.3 s, which the relay removes
+*.host1.app[0].sendScript = "0.2 49232; 0.3 7240"
+*.host1.app[0].sendBytes = 0B
+# no FIN: a FIN after the second write would pass the relay and bring host B to answer
+*.host1.app[0].tClose = 1000s
 *.host2.numApps = 1
 *.host2.app[0].typename = "TcpSinkApp"
 *.host2.app[0].localPort = 1000
