@@ -11,8 +11,16 @@ MTU, and TcpConnection::getMtuProbeBytes() keeps the probes at or below it. This
 
 Host under test: host1, with mtuProbing 2 (precondition); host1 sends 1000000 bytes to host2; the path carries 1500 bytes, and the MSS of the handshake
 is 1460 (1448 bytes of data with the Timestamps option). A frame carries 52 bytes of IP, TCP and
-option headers more than its data: 1500 bytes of IP for 1448 bytes of data. Observation: level 1, until 1.9 s,
-the largest frame of data of host1 has at most 1400 bytes of IP, the route MTU.
+option headers more than its data: 1500 bytes of IP for 1448 bytes of data. Observation: level 1, the first frame of
+data of host1 has 1076 bytes of IP, the base MSS, so the search runs; until 1.9 s,
+the largest frame of data of host1 has more than 1392 and at most 1400 bytes of IP: the route
+MTU, 1400, is the top of the search when it is below the MTU of the MSS of the handshake (Linux
+tcp_output.c:2084-2085), and the search stops when its range is narrower than 8 bytes
+(tcp_output.c:2715-2721; ip-sysctl.rst:719-722), so its last acknowledged probe is within 8
+bytes of 1400. With the bisection of Linux (tcp_output.c:2712-2713), the probes have 1238,
+1319, 1359, 1379, 1389 and 1394 bytes. No search leaves the data at 1076 bytes, a top of 1348
+(1400 less the headers) ends at most at 1348, and a search that ignores the route MTU ends at
+1493.
 
 %# parameter: Tcp.pathMtu
 %# class: route
@@ -35,9 +43,18 @@ Define_ProtocolTestProgram()
                                         .filterPacket("ipv4.totalLengthField > 100B")
                                         .captureMax("largest", "ipv4.totalLengthField")
                                         .within(2.0)))
+        // The precondition: the search runs. An active opener starts at the base MSS, 1024
+        // bytes of data (Tcp.ned:579): 1076 bytes of IP; without the search, 1500.
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField > 100B")
+             .first()
+                  .assertPacket("ipv4.totalLengthField == 1076B")
+             .describe("the first frame of data of host1: the base MSS")
+             .within(0.5))
         .act(action().at(1.9)
                  .describe("the largest frame of data until 1.9 s")
-                 .assertModule("host1.tcp.conn-*", "{largest} <= 1400B"));
+                 // within 8 bytes of the route MTU, 1400, and not above it
+                 .assertModule("host1.tcp.conn-*", "{largest} > 1392B && {largest} <= 1400B"));
 }
 
 %activity:

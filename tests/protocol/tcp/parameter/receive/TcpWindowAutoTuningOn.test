@@ -11,9 +11,32 @@ without receiveBufferSize: an error). The code: TcpConnection::configureStateVar
 the offer and the clamp, half the buffer, and checks the buffer; each data segment grows the
 offer by max(2 * MSS, 2 * its length) up to the clamp (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
 
-Host under test: host2, with an advertised window of 16384 bytes and a receive buffer of 131072
-bytes (preconditions), whose application reads at once; host1 sends 1000000 bytes. Observation: level 2, until 2 s, the send window of host1 (the signal sndWnd) grows above
-40000 bytes.
+Host under test: host2, with an advertised window of 16384 bytes and a receive buffer of 163840
+bytes (preconditions), whose application reads at once; host1 sends 1000000 bytes in segments
+of 1448 bytes. Observation: level 1, the windows that host2 sends:
+- the SYN-ACK offers 16384, the start, unscaled (rfc7323.txt:464-465), with the shift count 10,
+  the smallest that represents receiveBufferMax, 32 MiB (Tcp.ned:489), so the window field of
+  a later segment counts units of 1024 bytes;
+- each ACK of host2 that acknowledges N segments, from 1 to 22, offers the start plus the growth
+  of N segments: Linux grows the offer by max(2 * advmss, 2 * the length) = 2920 bytes or by
+  max(2 * rcv_mss, 2 * the length) = 2896 bytes for each segment (tcp_input.c:663-679,
+  719-726), so 16384 + N * 2896 to 16384 + N * 2920 bytes, at most 80624, below the clamp; its
+  field is the offer shifted down (rfc7323.txt:502) or first rounded up to the unit of the scale,
+  as Linux does (tcp_output.c:3376-3383), so the field times 1024 is less than 1024 bytes from
+  that range. The test reads N from the acknowledgment number of each ACK. With the delayed ACK
+  of Tcp (Tcp.ned:516), the first ACK of data acknowledges 2 segments: 22176 to 22224 bytes, the
+  field 21 or 22;
+- the first ACK that acknowledges 24 segments or more has the field 80 (81920 bytes), and host2
+  still has its buffer of 163840 bytes: the offer stops at the clamp, half the buffer, where 24
+  segments without the clamp give at least 16384 + 24 * 2896 = 85888 bytes, the field 83 or
+  more. 81920 is a multiple of 1024, so both ways of rounding give 80. Dynamic Right-Sizing grows
+  the buffer, and the clamp with it, only later.
+A host2 that offers 81920 or its whole free buffer from its first ACK, or that does not grow the
+offer, fails the second check; a host2 that grows the offer once for each ACK (19304 bytes, the
+field 18 or 19, after 2 segments) or by one length for each segment (19280 bytes) fails it too;
+a host2 without the clamp, or with the clamp at the whole buffer, fails the third check, and so
+does a host2 that caps the offer at 65535, the largest window without scaling (the field 63, or
+64 when rounded up), or at any value more than 1024 bytes from 81920.
 
 %# parameter: Tcp.windowAutoTuning
 %# class: on
@@ -23,6 +46,7 @@ bytes (preconditions), whose application reads at once; host1 sends 1000000 byte
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -32,12 +56,42 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpWindowAutoTuningOn")
-        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("sndWnd")
-                                        .captureMax("largestWindow", "value")
-                                        .within(3.0)))
-        .act(action().at(2.0)
-                 .describe("the largest send window of host1 until 2 s")
-                 .assertModule("host1.tcp.conn-*", "{largestWindow} > 40000"));
+        // Tcp.ned:505: "the offered window starts at advertisedWindow"; rfc7323.txt:464-465:
+        // not scaled in a SYN-ACK. Tcp.ned:489: 65535 << 9 < 32 MiB <= 65535 << 10.
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertPacket("tcp.window == 16384")
+                  .assertEvent([](const MatchContext& context) { return tcpWindowScaleOptionOf(context.event.packet) == 10; })
+             .capture("start", "tcp.ackNo")
+             .describe("the SYN-ACK of host2: 16384 and the shift count 10; its acknowledgment number is the first byte of data")
+             .within(0.5))
+        // "grows with each received data segment": 2896 or 2920 bytes for each segment that the
+        // ACK acknowledges, (ackNo - start) / 1448 segments (tcp_input.c:663-679, 719-726),
+        // shifted down (rfc7323.txt:502) or first rounded up to 1024 (tcp_output.c:3376-3383).
+        .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo > {start} && tcp.ackNo <= {start} + 22 * 1448 && "
+                                           "(tcp.window * 1024 <= 16384 + (tcp.ackNo - {start}) / 1448 * 2896 - 1024 || "
+                                           "tcp.window * 1024 >= 16384 + (tcp.ackNo - {start}) / 1448 * 2920 + 1024)")
+                             .describe("an ACK of host2 for 1 to 22 segments whose window is not the start plus the growth of those segments")))
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo > {start}")
+             .first()
+                  .assertPacket("tcp.ackNo <= {start} + 22 * 1448 && "
+                                "tcp.window * 1024 > 16384 + (tcp.ackNo - {start}) / 1448 * 2896 - 1024 && "
+                                "tcp.window * 1024 < 16384 + (tcp.ackNo - {start}) / 1448 * 2920 + 1024")
+             .describe("the first ACK of data of host2: the start and the growth of the segments that it acknowledges")
+             .within(1.0))
+        // "toward a clamp of half the receive buffer": 163840 / 2 = 81920, the field 80; without
+        // the clamp, 24 segments give at least 85888 bytes, the field 83 or more; 65535, the
+        // largest window without scaling, gives 63 or 64.
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo >= {start} + 24 * 1448")
+             .first()
+                  .assertPacket("tcp.window == 80")
+                  .assertModule("host2.tcp.conn-*", "state.rcvBufferSize == 163840")
+             .describe("the first ACK of host2 for 24 segments or more: the clamp, with the first buffer")
+             .within(1.0));
 }
 
 %activity:
@@ -48,7 +102,7 @@ EV << "TcpWindowAutoTuningOn compiled\n";
 [General]
 *.host2.tcp.windowAutoTuning = true    # the parameter under test
 *.host2.tcp.advertisedWindow = 16384
-*.host2.tcp.receiveBufferSize = 131072B
+*.host2.tcp.receiveBufferSize = 163840B
 *.host1.app[0].sendBytes = 1000000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

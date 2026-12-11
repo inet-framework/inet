@@ -11,8 +11,40 @@ TcpConnection::hasEnoughSpaceForSegmentInReceiveQueue() takes an in-order segmen
 empty receive queue whole with true; with false, the segment must end within the buffer. This test separates "accept" from "drop".
 
 Host under test: host2, with a receive buffer of 1000 bytes (precondition), whose application
-reads at once; the tap writes 65535 into the window field of each segment of host2, so that
-host1 sends segments of 1448 bytes, which are larger than the buffer. Observation: level 1, host2 acknowledges data.
+reads only at 1.5 s and 0.1 s after the first ACK of host2 that follows that read (no
+auto-read); the tap writes 65535 into the window field of each segment of host2, so that host1
+sends segments of 1448 bytes, which are larger than the buffer. host1 writes 400 bytes at 0.2 s
+and 4344 bytes at 0.8 s. Observation: level 1:
+- the SYN-ACK of host2 offers 1000 bytes, the free buffer (Tcp.ned:502), and reaches host1 with
+  65535;
+- the first data segment, 400 bytes at isn + 1, fits the buffer and gets in; the first ACK of data
+  of host2 acknowledges isn + 1 + 400 with the window 600, the free buffer (Tcp.ned:502), so the
+  queue holds 400 unread bytes and the window is open. A delayed ACK leaves in less than 0.5 s
+  (rfc9293.txt:2326-2328, MUST-40), so this ACK leaves before the second write;
+- the first segment of the second write, 1448 bytes at isn + 1 + 400, in order and in the
+  window, reaches host2 before the read: it reaches beyond the buffer (400 + 1448 > 1000), and
+  the queue is not empty, so it does not get in whole (Tcp.ned:509; Linux drops an in-order
+  segment that does not fit at a queue that is not empty, tcp_input.c:5621-5634): until the read
+  at 1.5 s, no ACK of host2 goes beyond isn + 1 + 1000, the end of the buffer. host2 drops the
+  segment, as with false, or keeps the part within the window ("trimming off any portions that
+  lie outside the window", rfc9293.txt:3542-3544); the test accepts both;
+- at 1.5 s the application reads all; the queue is empty again, so the next in-order segment, a
+  retransmission of 1448 bytes, gets in whole: the first ACK of host2 beyond isn + 1 + 1000
+  acknowledges isn + 1 + 1848 (after a drop) or isn + 1 + 2448 (after a trim), with the window 0:
+  "the window is then zero until the application reads" (Tcp.ned:509);
+- 0.1 s after that ACK the application reads all again; the next in-order segment of 1448 bytes
+  gets in whole too: the next ACK of host2 acknowledges 1448 bytes more. A transmission that
+  meets the window 0 that host2 offered last may be dropped first ("If the RCV.WND is zero, no
+  segments will be acceptable", rfc9293.txt:3519-3520; Linux counts the window that it offered
+  last, tcp_input.c:5604-5617); a later retransmission gets in.
+A host2 that takes a segment beyond the buffer whatever the queue holds acknowledges
+isn + 1 + 1848 before the read (the segment arrives at about 0.8 s, and its ACK leaves in less
+than 0.5 s); a host2 that trims the segment to its buffer at an empty queue
+("One could tailor actual segments to fit this assumption by trimming off any portions that lie
+outside the window", rfc9293.txt:3542-3544) acknowledges 1000 bytes of it after the read; with
+false, host2 drops the segment and acknowledges nothing beyond isn + 1 + 1000; a host2 that takes
+only the first such segment of a connection does not acknowledge the second one after the second
+read; without the rewrite of the tap, host1 sends segments of at most 1000 bytes.
 
 %# parameter: Tcp.acceptBeyondBufferAtEmptyQueue
 %# class: accept
@@ -22,6 +54,7 @@ host1 sends segments of 1448 bytes, which are larger than the buffer. Observatio
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpTestApp.h"
 
 %global:
 
@@ -31,6 +64,11 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAcceptBeyondBufferAtEmptyQueueAccept")
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+            app.socket().setAutoRead(false);
+            app.socket().bind(1000);
+            app.socket().listen();
+        }))
         .intercept(tap("tap").from("host2").filterPacket("tcp.ackBit == true").set("tcp.window", "65535")
                      .describe("each segment of host2: the window field 65535, so that host1 sends beyond the offer of host2"))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -38,10 +76,72 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The precondition: host2 offers its free buffer, 1000 bytes (Tcp.ned:502); a SYN-ACK
+        // window is not scaled (rfc7323.txt:464-465).
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertPacket("tcp.window == 1000")
+             .describe("the SYN-ACK of host2, before the tap")
+             .within(0.5))
+        // The stimulus: the tap rewrote the window, so host1 may send whole segments.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertPacket("tcp.window == 65535")
+             .describe("the SYN-ACK of host2 at host1, after the tap")
+             .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetSentToLower")
+                                        .filterPacket("tcp.synBit == false && tcp.ackBit == true")
+                                        .captureMax("highestAck", "tcp.ackNo")
+                                        .describe("each segment of host2: the highest acknowledgment number")))
+        // The segment of the second write at isn + 1 + 400, at any time before the read.
+        .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.sequenceNo == {isn} + 1 + 400 && pk.dataLength == tcp.headerLength + 1448B")
+                                        .captureCount("beyond")
+                                        .describe("each transmission of the segment of 1448 bytes at isn + 1 + 400 that reaches host2")))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == false && pk.dataLength > tcp.headerLength")
+             .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength == tcp.headerLength + 400B")
+             .describe("the first data segment at host2: 400 bytes in order, within the buffer")
+             .within(1.0))
+        // The 400 bytes wait unread, and the window is open: the free buffer, 1000 - 400
+        // (Tcp.ned:502). The delayed ACK leaves in less than 0.5 s (rfc9293.txt:2326-2328).
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.ackNo > {isn} + 1")
-             .describe("the first ACK of data")
-             .within(1.0));
+             .first()
+                  .assertPacket("tcp.ackNo == {isn} + 1 + 400 && tcp.window == 600")
+             .describe("the first ACK of data of host2: 400 bytes unread, the window 600")
+             .within(0.5))
+        // Before the read: the segment of 1448 bytes met the queue of 400 unread bytes with the
+        // window open, and did not get in whole (Tcp.ned:509; tcp_input.c:5621-5634); a drop
+        // leaves the ACK at isn + 1 + 400, a trim at isn + 1 + 1000 (rfc9293.txt:3542-3544).
+        .act(action().at(1.5)
+                 .describe("before the read: the segment beyond the buffer reached host2, and no ACK of host2 went beyond the buffer")
+                 .assertModule("host2.tcp", "{beyond} >= 1 && {highestAck} <= {isn} + 1 + 1000"))
+        .act(action().at(1.5).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(65535); })
+                 .describe("the application of host2 reads all"))
+        // The queue is empty again, so the next in-order segment, 1448 bytes, gets in whole, and
+        // the window is then zero (Tcp.ned:509).
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.ackNo > {isn} + 1 + 1000")
+             .first()
+                  .assertPacket("(tcp.ackNo == {isn} + 1 + 1848 || tcp.ackNo == {isn} + 1 + 2448) && tcp.window == 0")
+             .capture("whole", "tcp.ackNo")
+             .describe("the first ACK of host2 beyond the buffer, after the read: a whole segment of 1448 bytes, the window 0")
+             .within(5.0))
+        .act(action().after(0.1).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(65535); })
+                 .describe("the application of host2 reads all again"))
+        // The queue is empty again: the next segment beyond the buffer gets in whole too. A
+        // transmission that meets the window 0 that host2 offered last may be dropped first
+        // (rfc9293.txt:3519-3520; tcp_input.c:5604-5617); a later one gets in.
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.ackNo > {whole}")
+             .first()
+                  .assertPacket("tcp.ackNo == {whole} + 1448")
+             .describe("the first ACK of host2 after the second read: the next whole segment of 1448 bytes")
+             .within(5.0));
 }
 
 %activity:
@@ -52,7 +152,9 @@ EV << "TcpAcceptBeyondBufferAtEmptyQueueAccept compiled\n";
 [General]
 *.host2.tcp.acceptBeyondBufferAtEmptyQueue = true    # the parameter under test
 *.host2.tcp.receiveBufferSize = 1000B
-*.host1.app[0].sendBytes = 4344B
+*.host2.app[0].typename = "TcpTestApp"
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 400;0.8 4344"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

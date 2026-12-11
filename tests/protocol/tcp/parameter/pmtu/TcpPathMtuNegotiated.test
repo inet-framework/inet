@@ -9,10 +9,21 @@ The classes: negotiated (0, the default: the MTU of the MSS of the handshake) an
 route MTU below it). The code: TcpConnection::initMtuProbing() takes the value as the route
 MTU, and TcpConnection::getMtuProbeBytes() keeps the probes at or below it. This test separates "negotiated" from the other value.
 
-Host under test: host1, with mtuProbing 2 (precondition); host1 sends 1000000 bytes to host2; the path carries 1500 bytes, and the MSS of the handshake
-is 1460 (1448 bytes of data with the Timestamps option). A frame carries 52 bytes of IP, TCP and
-option headers more than its data: 1500 bytes of IP for 1448 bytes of data. Observation: level 1, until 1.9 s,
-the largest frame of data of host1 has more than 1400 bytes of IP: the search goes to within 8 bytes of the MTU of the MSS of the handshake, 1500.
+Host under test: host1, with mtuProbing 2 (precondition); host1 sends 1000000 bytes to host2;
+the path carries 1500 bytes, but host2 announces the MSS 1200 (its mss), so the MSS of the
+handshake is 1200 (1188 bytes of data with the Timestamps option), and its MTU, 1200 + 20 + 20 =
+1240 (Linux tcp_output.c:2048-2049), is below the path. A frame carries 52 bytes of IP, TCP and
+option headers more than its data. Observation: level 1, the SYN-ACK of host2 reaches host1 with
+the MSS 1200; the first frame of data of host1 has 1076 bytes of IP, the base MSS, so the search
+runs; until 1.9 s, the largest frame of data of host1 has more than 1232 and at most 1240 bytes of
+IP: the top of the search is the MTU of the MSS of the handshake, 1240, and the search stops when
+its range is narrower than 8 bytes (tcp_output.c:2715-2721; ip-sysctl.rst:719-722), so its last
+acknowledged probe is within 8 bytes of 1240. With the bisection of Linux (tcp_output.c:2712-2713),
+the probes have 1158, 1199, 1219, 1229 and 1234 bytes. A top of the interface MTU, 1500, or no
+top, gives probes above 1240, which the path of 1500 bytes carries (1288, then 1394 and more), and
+a search that stops early ends at or below 1229; a top of 1200 (the MSS taken as the MTU) ends at
+most at 1200. A route MTU at or above 1240 gives the same top as 0, because Linux takes the smaller
+of the two (tcp_output.c:2084-2085).
 
 %# parameter: Tcp.pathMtu
 %# class: negotiated
@@ -22,6 +33,7 @@ the largest frame of data of host1 has more than 1400 bytes of IP: the search go
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -35,9 +47,26 @@ Define_ProtocolTestProgram()
                                         .filterPacket("ipv4.totalLengthField > 100B")
                                         .captureMax("largest", "ipv4.totalLengthField")
                                         .within(2.0)))
+        // The precondition: the MSS of the handshake is 1200, whose MTU, 1240, is below the
+        // path of 1500 bytes.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 1200; })
+             .describe("the SYN-ACK of host2 at host1: the MSS 1200")
+             .within(0.5))
+        // The precondition: the search runs. An active opener starts at the base MSS, 1024
+        // bytes of data (Tcp.ned:579): 1076 bytes of IP; without the search, 1240.
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("ipv4.totalLengthField > 100B")
+             .first()
+                  .assertPacket("ipv4.totalLengthField == 1076B")
+             .describe("the first frame of data of host1: the base MSS")
+             .within(0.5))
         .act(action().at(1.9)
                  .describe("the largest frame of data until 1.9 s")
-                 .assertModule("host1.tcp.conn-*", "{largest} > 1400B"));
+                 // within 8 bytes of the top, 1240, and not above it
+                 .assertModule("host1.tcp.conn-*", "{largest} > 1232B && {largest} <= 1240B"));
 }
 
 %activity:
@@ -50,6 +79,7 @@ EV << "TcpPathMtuNegotiated compiled\n";
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 2s
 *.host1.tcp.mtuProbing = 2
+*.host2.tcp.mss = 1200
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

@@ -9,10 +9,15 @@ second full-sized segment.
 The classes: one (1), many (2 and more; 2 is the default, and the value here), invalid (0 and
 less). This test separates "many" from "one": with 1, each segment gets its own ACK.
 
-Host under test: host2, the receiver. Peer: host1 sends 10000 bytes. Observation: level 1,
-the ACKs without data of host2, counted, and the data segments that host2 receives, counted:
-when host1 receives the ACK of the last byte, there are fewer ACKs than segments, and at
-least one ACK for each two segments.
+Host under test: host2, the receiver. Peer: host1 sends 10000 bytes in segments of 1448
+bytes (the MSS 1460 of host2 less the 12 bytes of the Timestamps option): six full-sized
+segments and one of 1312 bytes, which arrive in order. Observation: level 1, the ACKs without
+data of host2, counted, and the data segments that host2 receives, counted: when host1
+receives the ACK of the last byte, host2 has received 7 segments and sent 4 ACKs. With 2,
+each second full-sized segment gets its ACK at once, so the six full-sized segments get 3
+ACKs; the last segment is not full-sized, and 1312 bytes are less than 2 * RMSS, so it gets
+its ACK from the delayed-ACK timer: 4 ACKs. A count that is not reset after an ACK gives
+an ACK for each segment after the second (6), the value 1 gives 7, and the value 3 gives 3.
 
 %# parameter: Tcp.delayedAckFrameCount
 %# class: many
@@ -46,10 +51,13 @@ Define_ProtocolTestProgram()
                                         .captureCount("acks")
                                         .describe("each ACK without data of host2")
                                         .within(2.0)))
+        // Tcp.ned:516: "the ACK goes at once when this number of full-sized segments waits for
+        // it, or when the unacknowledged data reach this number times RMSS"; RFC 9293 SHLD-19
+        // (rfc9293.txt:2328-2332). 7 segments: 3 ACKs at once, 1 from the timer.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo == {isn} + 10001")
                   .first()
-                  .assertPacket("{acks} < {segments} && {acks} * 2 >= {segments}")
+                  .assertPacket("{segments} == 7 && {acks} == 4")
                   .describe("the ACK of the last byte at host1")
                   .within(1.5));
 }
