@@ -14,10 +14,35 @@ classic ones set the threshold to half the flight at a timeout.
 
 Host under test: host1, with TcpWestwood, without SACK and without TLP (preconditions), which
 sends 100000 bytes; the round trip is 40 ms, and the tap drops the last data segment the first
-time, so only the timer can send it again. Observation: level 3, the threshold that host1
-signals at the timeout is the estimate times the smallest RTT divided by w_a, read from the
-state of the connection; no signal carries the estimate. The smallest RTT is a real sample,
-not the initial value SIMTIME_MAX.
+time, so only the timer can send it again. The source is the paper of TcpWestwood (rule D3 of
+the plan: an algorithm without an RFC follows its paper), "TCP Westwood: congestion control with
+faster recovery" of Mascolo, Casetti, Gerla, Lee and Sanadidi, UCLA CSD TR #200017, which
+TcpWestwood.cc:96-98 quotes. The timeout comes in slow start, the first one, so the reduction
+factor a is 1 + 1 = 2 ("a = a + 1" after a coarse timeout in slow start, a is 1 at the setup,
+section IV.B, p. 7), and "ssthresh = (BWE*RTTmin)/(pkt_size*8*a)" (p. 7). The estimate BWE is a
+low-pass filter of the rate of the ACKs: at each ACK, "sample_BWE[k] = (acked*pkt_size*8)/(now -
+lastacktime); BWE[k] = (19/21)*BWE[k-1] + (1/21)*(sample_BWE[k]+ sample_BWE[k-1])" (section II,
+p. 3), where acked comes from the procedure AckedCount: the segments that the ACK acknowledges,
+one for a duplicate ACK, less the duplicates already counted (section II.A, p. 4). No signal
+carries the estimate, so the test computes it from the ACKs that host1 receives, with the times
+of their arrival. The paper gives no value before the first ACK; the test takes the filter at 0
+and the time before the first ACK of data at 0 s, at the SYN-ACK, or the first ACK of data as
+the start only, and accepts each. RTTmin is "the smallest round-trip time routinely computed by
+the TCP source" (p. 3): observers on the wire measure it, the time from the first transmission
+of a segment that is sent only once to the first ACK that acknowledges it, the SYN included. An
+ACK can acknowledge several segments; the oldest one gives the largest RTT, the newest one the
+smallest, and the test accepts each. The clock of the RTT and the unit of the threshold are
+free: Linux keeps the RTT of Westwood in jiffies, rounded up (tcp_westwood.c:109), and the test
+accepts a clock of up to 4 ms, the jiffy of a kernel with HZ 250 (Tcp.ned:552); Linux and the
+paper set the threshold in whole segments (tcp_westwood.c:222; "ssthresh = 2", p. 7). Observation:
+level 3, the threshold that host1 signals at the timeout lies between the estimate times the
+smallest RTT of the wire divided by 2, rounded down to whole segments of 1448 bytes, and the
+estimate times the largest of the smallest RTTs plus 4 ms divided by 2; and it is more than 2
+SMSS, the value of a classic algorithm here, where only the last segment is outstanding. The
+filter gives about 198000 bytes. An estimate without the filter gives about 150 bytes with the
+rate of the last ACK (1448 bytes in 200 ms), and about 238000 bytes with the rate of two ACKs back
+to back; cwnd/RTTmin for the estimate gives half the window, about 27500 bytes. (A clock of 10 ms
+would let the second pass.)
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: westwood-rto
@@ -26,33 +51,198 @@ not the initial value SIMTIME_MAX.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <vector>
 #include "ProtocolTest.h"
-#include "inet/transportlayer/tcp/TcpConnection.h"
-#include "inet/transportlayer/tcp/flavours/TcpWestwoodState_m.h"
+#include "PacketField.h"
+#include "inet/transportlayer/tcp_common/TcpHeader.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The state of the Westwood connection of host1, or nullptr for another algorithm.
-static const tcp::TcpWestwoodStateVariables *westwoodState()
+// The wire, as host1 sees it, kept by observers that run beside the ordered steps.
+static std::map<uint32_t, std::pair<double, bool>> sends; // start -> (first send time, sent again)
+static std::map<uint32_t, uint32_t> ends;                 // start -> end
+static bool haveAck = false;
+static uint32_t highestAck = 0;
+static double smallestRttOldest = std::numeric_limits<double>::infinity(); // the oldest acknowledged segment of each ACK
+static double smallestRttNewest = std::numeric_limits<double>::infinity(); // the newest acknowledged segment of each ACK
+static double synSentTime = -1;  // the first SYN of host1
+static double synAckTime = -1;   // the SYN-ACK at host1
+static double rttSyn = std::numeric_limits<double>::infinity();
+
+// The ACKs that host1 receives after the SYN-ACK: the time and the bytes that the procedure
+// AckedCount of the paper gives each (section II.A, p. 4), in bytes: the bytes that the ACK
+// acknowledges, one segment for a duplicate ACK, and a cumulative ACK of more than one segment
+// less the duplicates already counted.
+struct AckSample { double time; double acked; };
+static std::vector<AckSample> ackSamples;
+static double accountedFor = 0;
+static const double smss = 1448;      // 1500 - 20 - 20 - 12: the timestamp option is on
+static const double reduction = 2;    // a = 1 + 1 at the first timeout, in slow start (p. 7)
+static const double coarsestClock = 0.004; // a jiffy at HZ 250 (tcp_westwood.c:109; Tcp.ned:552)
+
+static long fieldOf(const Packet *packet, const char *path)
 {
-    cModule *tcpModule = getSimulation()->getSystemModule()->getModuleByPath("host1.tcp");
-    for (cModule::SubmoduleIterator it(tcpModule); !it.end(); ++it)
-        if (auto connection = dynamic_cast<tcp::TcpConnection *>(*it))
-            return dynamic_cast<const tcp::TcpWestwoodStateVariables *>(connection->getState());
-    return nullptr;
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
 }
 
-// The threshold is the estimate times the smallest RTT divided by w_a, from a real RTT sample.
+static bool isAck(const Packet *packet)
+{
+    try {
+        return evalPacketField(packet, "tcp.ackBit").boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+static bool isSyn(const Packet *packet)
+{
+    try {
+        return evalPacketField(packet, "tcp.synBit").boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Observer: every data segment that host1 sends, and its first SYN. Never a match.
+static bool recordSend(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    if (isSyn(packet)) {
+        if (synSentTime < 0)
+            synSentTime = context.event.time.dbl();
+        return false;
+    }
+    long length = (long)(packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B"));
+    if (length <= 0)
+        return false;
+    uint32_t seq = (uint32_t)fieldOf(packet, "tcp.sequenceNo");
+    double now = context.event.time.dbl();
+    auto it = sends.find(seq);
+    if (it == sends.end()) {
+        sends[seq] = {now, false};
+        ends[seq] = seq + length;
+    }
+    else if (it->second.first != now)
+        it->second.second = true;
+    return false;
+}
+
+// Observer: every ACK that host1 receives. The SYN-ACK gives the RTT of the SYN. An ACK of new
+// data gives an RTT sample of the segments that it acknowledges, unless one of them was sent
+// again (Karn's algorithm). Each ACK after the SYN-ACK goes to the estimate with its AckedCount.
+// Never a match.
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.srcPort") != 1000 || !isAck(packet))
+        return false;
+    uint32_t ack = (uint32_t)fieldOf(packet, "tcp.ackNo");
+    double now = context.event.time.dbl();
+    if (isSyn(packet)) {
+        if (synAckTime < 0) {
+            synAckTime = now;
+            if (synSentTime >= 0)
+                rttSyn = now - synSentTime;
+        }
+        highestAck = ack;
+        haveAck = true;
+        return false;
+    }
+    if (!haveAck)
+        return false;
+    double cumulative = tcp::seqGreater(ack, highestAck) ? (double)(uint32_t)(ack - highestAck) : 0;
+    double acked = cumulative;
+    if (cumulative == 0) {
+        accountedFor += smss;
+        acked = smss;
+    }
+    else if (cumulative > smss) {
+        if (accountedFor >= cumulative) {
+            accountedFor -= cumulative;
+            acked = smss;
+        }
+        else {
+            acked = cumulative - accountedFor;
+            accountedFor = 0;
+        }
+    }
+    ackSamples.push_back({now, acked});
+    if (cumulative > 0) {
+        double oldest = -1, newest = -1;
+        bool resent = false;
+        for (auto it = sends.find(highestAck); it != sends.end() && tcp::seqLE(ends[it->first], ack); ++it) {
+            if (oldest < 0)
+                oldest = now - it->second.first;
+            newest = now - it->second.first;
+            resent = resent || it->second.second;
+        }
+        if (oldest >= 0 && !resent) {
+            smallestRttOldest = std::min(smallestRttOldest, oldest);
+            smallestRttNewest = std::min(smallestRttNewest, newest);
+        }
+        highestAck = ack;
+    }
+    return false;
+}
+
+// The estimate of the paper (section II, p. 3) after the ACKs so far, in bytes per second: at each
+// ACK, sample = acked / (now - lastacktime), BWE = 19/21 BWE + 1/21 (sample + the sample before),
+// from BWE = 0 and a sample of 0 before the first ACK. 'before' is the time before the first ACK
+// of data; with skipFirst, the first ACK only sets lastacktime. ACKs at the same time as the one
+// before give no sample.
+static double paperEstimate(double before, bool skipFirst)
+{
+    double estimate = 0, previousSample = 0, lastAckTime = before;
+    for (size_t i = 0; i < ackSamples.size(); i++) {
+        const auto& ack = ackSamples[i];
+        if ((skipFirst && i == 0) || ack.time <= lastAckTime) {
+            lastAckTime = ack.time;
+            continue;
+        }
+        double sample = ack.acked / (ack.time - lastAckTime);
+        estimate = (19.0 / 21.0) * estimate + (1.0 / 21.0) * (sample + previousSample);
+        previousSample = sample;
+        lastAckTime = ack.time;
+    }
+    return estimate;
+}
+
+// The threshold is BWE * RTTmin / a (p. 7) with the estimate of the paper, from the smallest RTT
+// of the wire, rounded down to whole segments, to the largest of the smallest RTTs plus the
+// coarsest clock.
 static bool thresholdFromEstimate(const MatchContext& context)
 {
-    auto state = westwoodState();
-    if (state == nullptr || state->w_RTTmin == SIMTIME_MAX)
+    if (std::isinf(smallestRttOldest) || synAckTime < 0)
         return false;
-    double expected = state->w_bwe * SIMTIME_DBL(state->w_RTTmin) / state->w_a;
-    return std::fabs(context.event.value - std::floor(expected)) < 1;
+    double estimates[] = {paperEstimate(0, false), paperEstimate(synAckTime, false), paperEstimate(0, true)};
+    double estimateLow = *std::min_element(std::begin(estimates), std::end(estimates));
+    double estimateHigh = *std::max_element(std::begin(estimates), std::end(estimates));
+    double rttLow = std::min(smallestRttNewest, rttSyn);
+    double rttHigh = smallestRttOldest + coarsestClock;
+    double low = std::floor(estimateLow * rttLow / reduction / smss) * smss;
+    double high = estimateHigh * rttHigh / reduction;
+    EV_INFO << "threshold " << context.event.value << ", estimate of the paper " << estimateLow << " to " << estimateHigh
+            << " after " << ackSamples.size() << " ACKs, smallest RTT " << rttLow << " to " << smallestRttOldest
+            << ", expected " << low << " to " << high << "\n";
+    return estimateLow > 0 && context.event.value >= low && context.event.value <= high
+        && context.event.value > 2 * smss;
 }
 
 Define_ProtocolTestProgram()
@@ -60,6 +250,14 @@ Define_ProtocolTestProgram()
     return ProtocolTest("TcpAlgorithmClassWestwoodRto")
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 69 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
                      .describe("the last data segment of host1, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSend)
+                             .describe("every data segment that host1 sends")
+                             .within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK that host1 receives")
+                             .within(2.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
@@ -73,7 +271,7 @@ Define_ProtocolTestProgram()
                   .filterValueAtMost(1e8)
                   .first()
                   .assertEvent(thresholdFromEstimate)
-                  .describe("the threshold at the timeout, from the bandwidth estimate")
+                  .describe("the threshold at the timeout, from the bandwidth estimate and the smallest RTT of the wire")
                   .within(3.0))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.sequenceNo == {isn} + 1 + 69 * 1448 && pk.dataLength > tcp.headerLength")

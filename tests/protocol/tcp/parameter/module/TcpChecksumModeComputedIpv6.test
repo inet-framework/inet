@@ -17,10 +17,17 @@ call. This test separates "computed" from "declared" over IPv6.
 Host under test: host1, on IPv6 hosts (precondition); the application of host1 opens at 3 s,
 after the address configuration, and sends 10000 bytes at 3.1 s to host2, which computes no
 checksum of its own (the default). The tap replaces the checksum of the first data segment of
-host1 with its one's complement and changes nothing else. Observation: level 1, host2 discards
-the segment whose checksum the tap changed, and acknowledges all data: a receiver accepts a
-computed checksum only when it is right, so each other segment of host1 carries the right
-checksum.
+host1 with its one's complement and changes nothing else. Over IPv6 the checksum covers the
+pseudo header of RFC 8200 section 8.1: the two addresses, a 32-bit Upper-Layer Packet Length,
+24 zero bits and the Next Header value 6 (rfc8200.txt:1473-1490, 1510-1519). The test computes
+the expected checksum of each segment itself, from the bytes of that pseudo header, the TCP
+header with a zero checksum and the data (expectedTcpChecksumIpv6() of TcpMutations.h), not
+with the checksum code of the model, which host2 also uses: a pseudo header that both hosts
+build wrongly, for example with a wrong length or with addresses that are not the full 128 bits,
+would let host2 accept the segments.
+Observation: level 1, every TCP segment of host1 at its interface carries the checksum of RFC
+9293 over that pseudo header, the first data segment among them; host2 discards the segment
+whose checksum the tap changed, and acknowledges all data.
 
 %# parameter: Tcp.checksumMode
 %# class: computed-ipv6
@@ -37,17 +44,36 @@ checksum.
 using namespace inet;
 using namespace inet::protocoltest;
 
+// True when the checksum field of the TCP header of the frame holds the value that RFC 9293
+// defines for the segment over the IPv6 pseudo header of RFC 8200 section 8.1.
+static bool hasRfc9293ChecksumIpv6(const MatchContext& context)
+{
+    return tcpChecksumField(context.event.packet) == expectedTcpChecksumIpv6(context.event.packet);
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpChecksumModeComputedIpv6")
         .intercept(tap("tap").filterPacket("tcp.destPort == 1000 && ipv6.payloadLength > 100B").nth(1)
                      .mutate([](Packet *frame) { corruptTcpChecksum(frame); })
                      .describe("the first data segment of host1: replace its checksum with the one's complement"))
+        // Every segment of host1 at its interface, before the tap, carries the checksum of RFC 9293.
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("tcp.destPort == 1000")
+                             .filterEvent([](const MatchContext& context) { return !hasRfc9293ChecksumIpv6(context); })
+                             .describe("a segment of host1 whose checksum is not that of RFC 9293 over the IPv6 pseudo header")
+                             .within(6.0)))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(3.5))
+        .once(on("host1.eth[0].mac").signal("packetSentToLower")
+             .filterPacket("tcp.destPort == 1000 && ipv6.payloadLength > 100B")
+             .first()
+             .assertEvent(hasRfc9293ChecksumIpv6)
+             .describe("the first data segment of host1, with the checksum of RFC 9293 over the IPv6 pseudo header")
+             .within(0.5))
         .once(on("host2.tcp").signal("packetDropped")
              .filterPacket("tcp.destPort == 1000")
              .describe("host2 discards the segment whose checksum is wrong")

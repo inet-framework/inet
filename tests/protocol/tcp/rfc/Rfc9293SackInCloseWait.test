@@ -11,13 +11,20 @@ received, but in unexpected state" in each other state (BD-72 of the defect list
 SACK information, RACK marked no loss, the recovery never started, and each loss waited for the retransmission timeout.
 
 Host B listens, and host A connects at 0.1 s and closes at 0.2 s, so host B enters CLOSE_WAIT. Host B sends 30000 bytes
-at 0.3 s, still in CLOSE_WAIT, and its application never closes. The tap removes the third data segment of host B once.
-The segments behind it make host A repeat its acknowledgment with SACK blocks. The test requires that host B, still in
-CLOSE_WAIT, sends the lost segment again in a SACK recovery long before its retransmission timer of 1 s, that it has no
-retransmission timeout, and that host A gets all data.
+at 0.3 s, still in CLOSE_WAIT, and its application never closes: 20 full segments and a last one of 1040 bytes. The tap
+removes the 20th segment of host B once, so only the last segment follows it. The last segment, shorter than a full
+segment, may wait for the acknowledgment of the data before it (the Nagle algorithm, RFC 9293 section 3.7.4), and then
+leaves with the tail loss probe (RFC 8985 section 7) about a round trip later. Host A repeats its acknowledgment for it,
+with a SACK block that covers the last segment. That is one duplicate ACK, fewer than the three that a fast retransmit
+without SACK information needs (rfc5681.txt:483), and a second tail loss probe would add at most one more. So only the
+SACK block can show host B the loss before its retransmission timer of 1 s. The test observes the duplicate ACK with its
+SACK block at host B in CLOSE_WAIT, and requires that host B, still in CLOSE_WAIT, sends the lost segment again in a SACK
+recovery long before its retransmission timer, that it has no retransmission timeout, and that host A gets all data. A
+host B that ignores the SACK option in CLOSE_WAIT sends the segment again only at its timeout.
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 #include "TcpTestApp.h"
 #include "inet/transportlayer/tcp/TcpConnection.h"
 
@@ -42,11 +49,23 @@ static bool hostBInCloseWait(const MatchContext&)
     return hostBInState(tcp::TCP_S_CLOSE_WAIT);
 }
 
+// True if a SACK block of the segment covers [from, to).
+static bool hasSackBlock(const Packet *packet, uint32_t from, uint32_t to)
+{
+    const auto& header = tcpHeaderOf(packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto sack = dynamic_cast<const inet::tcp::TcpOptionSack *>(header->getHeaderOption(i)))
+            for (size_t k = 0; k < sack->getSackItemArraySize(); k++)
+                if (inet::tcp::seqLE(sack->getSackItem(k).getStart(), from) && inet::tcp::seqGE(sack->getSackItem(k).getEnd(), to))
+                    return true;
+    return false;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc9293SackInCloseWait")
-        .intercept(tap("tap").from("host2").filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
-                       .describe("the third data segment of host B, the first time"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the 20th data segment of host B, the first time"))
         .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.socket().bind(1000); app.socket().listen(); })
                  .describe("host B listens"))
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000); })
@@ -68,16 +87,27 @@ Define_ProtocolTestProgram()
         .act(action().at(0.3).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.sendData(app.accepted(), 30000); })
                  .describe("host B sends 30000 bytes in CLOSE_WAIT"))
         .once(on("host2.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && pk.dataLength > tcp.headerLength")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
                   .first()
-                  .describe("the third data segment of host B, which the tap removes")
+                  .describe("the 20th data segment of host B, which the tap removes")
+                  .within(0.5))
+        // The stimulus: the duplicate ACK of the last segment, the only segment behind the
+        // lost one, with a SACK block that covers it, reaches host B in CLOSE_WAIT.
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.destPort == 1000 && tcp.ackNo == {isn2} + 1 + 19 * 1448")
+                  .filterEvent([](const MatchContext& context) {
+                      uint32_t isn2 = (uint32_t)context.get("isn2").intValue();
+                      return hasSackBlock(context.event.packet, isn2 + 1 + 20 * 1448, isn2 + 1 + 30000);
+                  })
+                  .assertEvent(hostBInCloseWait)
+                  .describe("host A's duplicate ACK with a SACK block of the last segment, at host B in CLOSE_WAIT")
                   .within(0.5))
         // A repair by the timer of 1 s would come later than this window.
         .once(on("host2.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 2 * 1448 && pk.dataLength > tcp.headerLength")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.sequenceNo == {isn2} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
                   .assertEvent(hostBInCloseWait)
                   .assertModule("host2.tcp.conn-*", "state.lossRecovery == true")
-                  .describe("the third data segment again, sent in the SACK recovery while host B is in CLOSE_WAIT")
+                  .describe("the 20th data segment again, sent in the SACK recovery while host B is in CLOSE_WAIT")
                   .within(0.5))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.destPort == 1000 && tcp.ackNo == {isn2} + 1 + 30000")

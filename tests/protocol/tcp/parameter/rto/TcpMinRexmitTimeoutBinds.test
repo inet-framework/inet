@@ -9,9 +9,13 @@ The classes: binds (a minimum above SRTT + 4 RTTVAR; 1s is the default) and free
 below it; 200ms is the value of LinuxTcp), on a path whose round trip is 100 ms. The code:
 TcpAlgorithmBase::rttMeasurementComplete(). This test separates "binds" from "free".
 
-Host under test: host1, which sends 10000 bytes on a path with a round trip of 100 ms. The
-first measurement gives SRTT = 0.1 s and RTTVAR = 0.05 s, so the estimate is 0.3 s.
-Observation: level 2, the signal rto after the first measurement is 1 s.
+Host under test: host1, which sends 10000 bytes on a path with a round trip of 100 ms. Its
+initial RTO is 3 s, the value of RFC 1122 that RFC 6298 (2.1) still allows, so that the RTO
+before the first measurement differs from the minimum. The first measurement R gives SRTT = R
+and RTTVAR = R/2 (RFC 6298 (2.2)), so the estimate SRTT + 4 RTTVAR is 3R, about 0.3 s.
+Observation: level 2, the signal rtt gives the first measurement R, below 1/3 s, so the
+estimate is below the minimum; the signal rto of the same measurement is the minimum, 1 s, and
+not the estimate 3R or the initial 3 s.
 
 %# parameter: Tcp.minRexmitTimeout
 %# class: binds
@@ -30,11 +34,21 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpMinRexmitTimeoutBinds")
+        // The first measurement R: RFC 6298 (2.2) sets SRTT <- R and RTTVAR <- R/2
+        // (rfc6298.txt:132-139), so the estimate SRTT + 4 RTTVAR is 3R. The round trip is
+        // 4 * 25 ms; R is below 1/3 s, so the estimate is below the minimum of 1 s.
+        .once(on("host1.tcp").signal("rtt")
+                  .first()
+                  .assertValueBetween(0.099, 0.33)
+                  .describe("the first RTT measurement R, below 1/3 s")
+                  .within(1.0))
+        // The RTO of this measurement: the estimate 3R, rounded up to the minimum of 1 s
+        // (rfc6298.txt:157-158). The initial RTO of 3 s and the estimate 3R both fail.
         .once(on("host1.tcp").signal("rto")
                   .first()
                   .assertValueBetween(0.99, 1.01)
-                  .describe("the RTO after the first measurement, the minimum")
-                  .within(1.0));
+                  .describe("the RTO of the first measurement, the minimum")
+                  .within(0.001));
 }
 
 %activity:
@@ -44,6 +58,9 @@ EV << "TcpMinRexmitTimeoutBinds compiled\n";
 
 [General]
 *.host1.tcp.minRexmitTimeout = 1s    # the parameter under test
+# RFC 6298 (2.1): an implementation "MAY still use this value (or any other value > 1
+# second)" (rfc6298.txt:127-129); the initial RTO then differs from the minimum.
+*.host1.tcp.initialRto = 3s
 *.linkDelay = 25ms
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

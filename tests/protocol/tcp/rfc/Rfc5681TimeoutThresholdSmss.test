@@ -3,22 +3,27 @@
 RFC 5681 -- the threshold after a timeout takes the floor 2*SMSS with the SMSS that the segments carry, which
 is the MSS less the timestamp option on each segment.
 
-RFC 5681 section 3.1, equation (4): "ssthresh = max (FlightSize / 2, 2*SMSS)". Section 2 defines SMSS as "the
-size of the largest segment that the sender can transmit", and adds that "the size does not include the TCP/IP
-headers and options". RFC 1122 section 4.2.2.6 calls the segment that TCP really sends the "effective send MSS",
-which is the MSS option of the peer less the TCP header with its options, and RFC 6691 section 2 says that the
-sender "MUST reduce the TCP data length to account for any IP or TCP options". With the timestamp option on each
-segment (RFC 7323 section 3.2) host A sends at most 1448 bytes of data over an MSS option of 1460, so SMSS is
-1448 and not 1460, and the floor is 2896. The slow start, the loss window and the initial window of the same
-model already count SMSS as 1448; BD-6 of the defect list found that the threshold after a timeout kept
-2*1460 = 2920.
+RFC 5681 section 3.1, equation (4): "ssthresh = max (FlightSize / 2, 2*SMSS)", and after a timeout ssthresh "MUST be
+set to no more than" that value (rfc5681.txt:375-379). Section 2 defines SMSS as "the size of the largest segment
+that the sender can transmit", and adds that "the size does not include the TCP/IP headers and options"
+(rfc5681.txt:131-135). RFC 9293 section 3.7.1 gives the largest segment that a TCP really sends, the effective send
+MSS: "Eff.snd.MSS = min(SendMSS+20, MMS_S) - TCPhdrsize - IPoptionsize", where SendMSS is the MSS option of the peer
+and TCPhdrsize is "the size of the fixed TCP header and any options" (rfc9293.txt:1745-1762), and RFC 6691 section 2
+says that the sender "MUST reduce the TCP data length to account for any IP or TCP options" (rfc6691.txt:87-89). With
+the timestamp option on each segment (RFC 7323 section 3.2) host A sends at most min(1460 + 20, 1500 - 20) - 32 = 1448
+bytes of data over an MSS option of 1460, so SMSS is 1448 and not 1460, and the floor is 2896. The slow start, the loss
+window and the initial window of the same model already count SMSS as 1448; BD-6 of the defect list found that the
+threshold after a timeout kept 2*1460 = 2920.
 
 The relay removes both data segments of host A of the first window, so the retransmission timer expires with 2896
-bytes outstanding and half of them is below the floor: the threshold after the timeout is the floor itself. An
-observer adds up what host A sent and what host B acknowledged, from the segments and acknowledgments themselves,
-and the check compares the threshold at the expiry with max(FlightSize / 2, 2*SMSS), where SMSS is the largest data
-length that host A sent. A guard forbids a data segment of host A without the timestamp option, because only with
-it the two floors differ, and another one forbids a segment of more than 1448 bytes.
+bytes outstanding and half of them is below the floor: the threshold after the timeout is at most the floor itself.
+Observers add up what host A sent and what host B acknowledged, from the segments and acknowledgments themselves, and
+read the MSS option of host B's SYN-ACK. SMSS is the effective send MSS of that option for the segments of host A,
+whose TCP header with the timestamp option is 32 bytes; it does not come from the data that host A sent. The check
+requires the threshold at the expiry to be no more than max(FlightSize / 2, 2*SMSS), and half of FlightSize to be below
+the floor, so that the two floors differ: 2920 fails. A guard forbids a data segment of host A without the timestamp
+option, because only with it the two floors differ, and another one forbids a data segment longer than SMSS: a host A
+that sends 1460 bytes of data with the option breaks RFC 6691 and fails there.
 
 The scenario runs the default algorithm, TcpNewReno, with SACK and the timestamp option, as the model sets them
 up by default, but without the tail loss probe of RFC 8985: the probe would leave 1 s after the last segment, and
@@ -28,6 +33,7 @@ its acknowledgment would start a recovery before the timer expires.
 #include <algorithm>
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -37,9 +43,17 @@ using namespace inet::protocoltest;
 // What host A has sent and what host B has acknowledged, kept by observers that run beside the
 // ordered steps. The engine offers every event to the running guards first and to the ordered
 // step after them, so a step reads values that already include its own event.
-static long smss = 0;           // the largest data length of host A's segments: SMSS
+static long mssOption = -1;     // the MSS option of host B's SYN-ACK: SendMSS
 static long highestSent = -1;   // one past the highest octet host A has sent
 static long cumulativeAck = -1; // the highest acknowledgment host A has received
+
+// RFC 9293 section 3.7.1: Eff.snd.MSS = min(SendMSS+20, MMS_S) - TCPhdrsize - IPoptionsize, with
+// MMS_S = 1500 - 20 for IPv4 on Ethernet and no IP options. With the timestamp option the TCP
+// header is 32 bytes (the guard below), so SMSS = min(1460 + 20, 1480) - 32 = 1448.
+static long smssOf(long tcpHeaderLength)
+{
+    return std::min(mssOption + 20, 1480L) - tcpHeaderLength;
+}
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -66,9 +80,28 @@ static bool recordSent(const MatchContext& context)
     long length = dataLengthOf(packet);
     if (length <= 0)
         return false;
-    smss = std::max(smss, length);
     highestSent = std::max(highestSent, fieldOf(packet, "tcp.sequenceNo") + length);
     return false;
+}
+
+// Observer: host B's SYN-ACK at host A, with its MSS option. Never a match.
+static bool recordSynAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet != nullptr && fieldOf(packet, "tcp.srcPort") == 1000 && matchesExpression(packet, "tcp.synBit == true && tcp.ackBit == true"))
+        mssOption = tcpMssOptionOf(packet);
+    return false;
+}
+
+// A data segment of host A with more data than the effective send MSS of its header.
+static bool longerThanSmss(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000 || mssOption < 0)
+        return false;
+    long length = dataLengthOf(packet);
+    long headerLength = (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    return length > 0 && length > smssOf(headerLength);
 }
 
 // Observer: every acknowledgment host A receives. Never a match.
@@ -82,16 +115,18 @@ static bool recordAck(const MatchContext& context)
 }
 
 // RFC 5681 equation (4) at the expiry of the timer, with FlightSize as the outstanding data and SMSS as the
-// largest data length on the wire. The check tells the two floors apart only when the floor is the larger
-// term, so it fails when half the outstanding data reaches it.
+// effective send MSS of host B's MSS option for a header of 32 bytes. The threshold "MUST be set to no more than"
+// the value (rfc5681.txt:375-377). The check tells the two floors apart only when the floor is the larger term, so it
+// fails when half the outstanding data reaches it.
 static bool equationFour(const MatchContext& context)
 {
     long threshold = (long)context.event.value;
     long flight = highestSent - cumulativeAck;
+    long smss = smssOf(32);
     long expected = std::max(flight / 2, 2 * smss);
-    EV_INFO << "ssthresh " << threshold << ", expected max(" << flight << " / 2, 2 * " << smss << ") = "
+    EV_INFO << "ssthresh " << threshold << ", at most max(" << flight << " / 2, 2 * " << smss << ") = "
             << expected << "\n";
-    return flight / 2 < 2 * smss && threshold == expected;
+    return mssOption > 0 && flight / 2 < 2 * smss && threshold <= expected;
 }
 
 Define_ProtocolTestProgram()
@@ -111,10 +146,20 @@ Define_ProtocolTestProgram()
                              .filterEvent(recordAck)
                              .describe("every acknowledgment host A receives")
                              .within(30.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordSynAck)
+                             .describe("host B's SYN-ACK, with its MSS option")
+                             .within(30.0)))
         // The two floors differ only with the timestamp option on each segment: its header is 20 + 12 bytes.
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                              .filterPacket("tcp.destPort == 1000 && tcp.synBit == false && tcp.headerLength != 32B")
                              .describe("a segment of host A without the timestamp option")
+                             .within(30.0)))
+        // RFC 6691: "the sender MUST reduce the TCP data length to account for any IP or TCP options"
+        // (rfc6691.txt:87-89).
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(longerThanSmss)
+                             .describe("a data segment of host A longer than SMSS")
                              .within(30.0)))
         .once(on("host1.tcp").signal("numRtos")
                   .first()
@@ -123,7 +168,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("ssthresh")
                   .first()
                   .assertEvent(equationFour)
-                  .describe("the threshold after the timeout: max(FlightSize / 2, 2*SMSS)")
+                  .describe("the threshold after the timeout: at most max(FlightSize / 2, 2*SMSS)")
                   .within(1.0));
 }
 

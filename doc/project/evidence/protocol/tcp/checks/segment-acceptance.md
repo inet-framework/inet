@@ -16,6 +16,7 @@ RFC 9293 §3.10.7.4: a segment is acceptable when its sequence number falls in t
 
 - The common transfer, with a relay on the path.
 - The relay adds 100000 to the sequence number of the first data segment and computes the checksum again. The offset is far larger than any window either host advertises, so the segment falls outside the window whichever edge it is measured against.
+- Host A sends 1000 octets, one segment, and closes at 2 s. So the moved segment is the only segment in flight: no later segment of host A draws a duplicate acknowledgment that repeats the same number, and host A sends nothing more before its retransmission timer expires.
 
 ### Procedure
 
@@ -26,7 +27,7 @@ RFC 9293 §3.10.7.4: a segment is acceptable when its sequence number falls in t
 ### Expected observations
 
 1. The crafted segment reaches host B, carrying the moved sequence number.
-2. Host B answers with an acknowledgment that carries no data and repeats where the stream stands, which is still the first octet host A sent.
+2. Host B answers with an acknowledgment that carries no data and repeats where the stream stands, which is still the first octet host A sent. The answer comes before any other segment of host A reaches host B, and it carries no SACK block, because host B holds no data out of order.
 3. Host B never answers with a reset.
 4. The connection stays in the same state and finishes.
 
