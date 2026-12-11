@@ -13,9 +13,19 @@ IsLost() counts DupThresh SACKed segments above it (Rfc6675Recovery::receivedDup
 RACK needs SACK; without it, the connection uses DupThresh. This test separates "rack" from "dupthresh".
 
 Host under test: host1, without the tail loss probe (precondition: the probe would repair the
-loss in both classes), which sends three segments; the round trip is 40 ms, and the tap drops the first segment
-once. host2 SACKs the other two: two duplicate ACKs, one less than DupThresh. Observation: level 1, the retransmission of the first segment comes less than 0.2 s after
-the first transmission (about 50 ms).
+loss in both classes), which sends three segments at 0.2 s; the round trip is 40 ms, and the tap drops the first segment
+once. host2 SACKs the other two: two duplicate ACKs, one less than DupThresh, so RFC 6675 marks
+nothing lost and waits for the retransmission timeout of 1 s. Observation: level 1, host1 gets
+the two duplicate ACKs with a SACK block, and then retransmits the first segment at the
+reordering timer. RACK marks it lost at Segment.xmit_ts + RACK.rtt + RACK.reo_wnd
+(rfc8985.txt:853-858); the three segments left together, so this is RACK.reo_wnd after the last
+ACK. RACK.reo_wnd is min(RACK.reo_wnd_mult * RACK.min_RTT / 4, SRTT) with RACK.reo_wnd_mult 1, no
+reordering and two SACKed segments, less than DupThresh (rfc8985.txt:790-792, 814-820): 10.007 ms
+with the RTT of the handshake, 10.095 ms with the RTT of the first data segment. Linux arms the
+timer 2 ms later, rounded up to whole jiffies (tcp_recovery.c:107; tcp.h:165): 13 ms at HZ 1000,
+16 ms at HZ 250. So the retransmission comes 10 ms to 16 ms after the last ACK, about 50 ms
+after the first transmission: a round trip and a quarter. A reordering window of 0 (at the ACK),
+of SRTT (40 ms), of min_RTT / 2 (20 ms) or one counted from the first SACK (50 ms) fails.
 
 %# parameter: Tcp.lossDetectionMode
 %# class: rack
@@ -25,11 +35,34 @@ the first transmission (about 50 ms).
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// True if the ACK carries a SACK block (RFC 2018 section 3).
+static bool carriesSackBlock(const MatchContext& context)
+{
+    const auto& header = tcpHeaderOf(context.event.packet);
+    for (size_t i = 0; i < header->getHeaderOptionArraySize(); i++)
+        if (auto sack = dynamic_cast<const inet::tcp::TcpOptionSack *>(header->getHeaderOption(i)))
+            if (sack->getSackItemArraySize() > 0)
+                return true;
+    return false;
+}
+
+// The retransmission comes after the two duplicate ACKs, 10 ms to 16 ms after the last ACK:
+// RACK.reo_wnd = min_RTT / 4 (rfc8985.txt:814-820, 853-858), and Linux arms its timer 2 ms
+// later, rounded up to whole jiffies (tcp_recovery.c:107; tcp.h:165).
+static bool atTheReorderingTimer(const MatchContext& context)
+{
+    double sinceTheLastAck = context.event.time.dbl() - context.get("lastAckAt").doubleValue();
+    return context.get("duplicateAcks").intValue() == 2 && sinceTheLastAck >= 0.0100 && sinceTheLastAck <= 0.0160;
+}
 
 Define_ProtocolTestProgram()
 {
@@ -45,9 +78,20 @@ Define_ProtocolTestProgram()
              .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
              .describe("the first data segment of host1")
              .within(2.0))
+        // the time of the last ACK at host1
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.srcPort == 1000")
+                                        .capture("lastAckAt", eventTime)))
+        // the stimulus: the duplicate ACKs that SACK the second and the third segment
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1")
+                                        .filterEvent(carriesSackBlock)
+                                        .captureCount("duplicateAcks")))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
-             .describe("the retransmission of the first segment, by RACK")
+             .first()
+             .assertEvent(atTheReorderingTimer)
+             .describe("the retransmission of the first segment, by RACK, after the two duplicate ACKs with a SACK block, 10 ms to 16 ms after the last ACK")
              .within(0.2));
 }
 

@@ -10,8 +10,14 @@ and TcpAlgorithmBase::getReceiveMss() of host1 takes 536 as its RMSS. This facet
 "off" from "on", where the peer sends 1448 bytes.
 
 Host under test: host1, which listens at the port 1000; host2 connects at 0.1 s and sends 10000
-bytes at 0.2 s. Observation: level 1, the first data segment of host2 carries at most 536
-bytes of data.
+bytes at 0.2 s. Observation: level 1. The SYN-ACK of host1 reaches host2 without an MSS option,
+so host2 assumes a send MSS of 536 (MUST-15, rfc9293.txt:1741-1743). Its segments may carry at
+most Eff.snd.MSS = min(SendMSS+20, MMS_S) - TCPhdrsize - IPoptionsize bytes of data, where
+TCPhdrsize counts the TCP options (rfc9293.txt:1751, 1762): the TCP header and the data of a
+segment together are at most 536 + 20 = 556 bytes. With the timestamp option, which both hosts
+send, a segment has 32 header bytes and at most 524 data bytes; a sender that does not subtract
+the option bytes sends 536 and fails. The first data segment of host2 and every later one keep
+this limit, up to the ACK of the last byte.
 
 %# parameter: Tcp.sendMssOption
 %# class: off-peer
@@ -21,6 +27,7 @@ bytes of data.
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -31,11 +38,29 @@ Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpSendMssOptionOffPeer")
         .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host2")
+             .within(0.5))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .assertEvent([](const MatchContext& context) { return tcpMssOptionOf(context.event.packet) == 0; })
+             .describe("the SYN-ACK of host1 at host2, without an MSS option")
+             .within(0.5))
+        // the TCP header and the data of a segment: at most SendMSS + 20 = 556 bytes (rfc9293.txt:1751, 1762)
+        .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
+                             .filterPacket("pk.dataLength > tcp.headerLength && pk.dataLength > 556B")
+                             .describe("a data segment of host2 with more than 556 bytes of TCP header and data")))
+        .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("pk.dataLength > tcp.headerLength")
              .first()
-                  .assertPacket("pk.dataLength - tcp.headerLength <= 536B")
-             .describe("the first data segment of host2")
-             .within(1.0));
+                  .assertPacket("pk.dataLength <= 556B")
+             .describe("the first data segment of host2: at most 556 bytes of TCP header and data, 524 bytes of data with the timestamp option")
+             .within(1.0))
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo == {isn} + 1 + 10000")
+             .describe("the ACK of the last byte")
+             .within(2.0));
 }
 
 %activity:

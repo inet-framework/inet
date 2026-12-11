@@ -6,7 +6,7 @@ The claim (Tcp.ned): "a SYN that arrives again in SYN_RCVD of a passive open (it
 
 The classes: off (false, the default) and on (true; LinuxTcp). The code: the check of an unacceptable segment (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
 
-Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends its SYN, the tap drops the first SYN-ACK of host2, and host1 sends the SYN again after 1 s. Observation: level 1, host2 answers the SYN that arrives again with the plain ACK of RFC 9293 section 3.10.7.4 and sends the SYN-ACK again only when its timer expires.
+Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends its SYN at 0.1 s, the tap drops the first SYN-ACK of host2, and host1 sends the SYN again after 1.5 s, at 1.6 s, and then after 3 s more, at 4.6 s. Observation: level 1, host2 answers the SYN that arrives again with the plain ACK of RFC 9293 section 3.10.7.4 and sends the SYN-ACK again only when its timer expires: 3 s to 3.1 s after the first SYN-ACK, at about 3.1 s, between the SYNs of host1, so it answers no SYN. The repeated SYN is not an acknowledgment of new data, so it does not restart the timer (rfc6298.txt:244-254), and the timer of the SYN-ACK is the initial RTO of host2 (Tcp.ned:558). A timer that the repeated SYN restarts sends the SYN-ACK at about 4.6 s, a shorter timer earlier; both fail. host1 opens at that SYN-ACK.
 
 
 %# parameter: Tcp.resendSynAckForRepeatedSyn
@@ -25,6 +25,16 @@ Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends 
 using namespace inet;
 using namespace inet::protocoltest;
 
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// The SYN-ACK goes out again when its timer of 3 s expires: 3 s after the first SYN-ACK, with
+// up to 0.1 s for the granularity of a timer.
+static bool atTheTimer(const MatchContext& context)
+{
+    double sinceTheFirstSynAck = context.event.time.dbl() - context.get("synAckAt").doubleValue();
+    return sinceTheFirstSynAck >= 2.9999 && sinceTheFirstSynAck <= 3.1;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpResendSynAckForRepeatedSynOff")
@@ -40,23 +50,26 @@ Define_ProtocolTestProgram()
                   .within(0.2))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .capture("synAckAt", eventTime)
                   .describe("the SYN-ACK of host2, which the tap drops")
                   .within(0.2))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.sequenceNo == {isn}")
-                  .describe("the SYN of host1 again, after its timeout of 1 s, while host2 is in SYN_RCVD")
-                  .within(1.5))
+                  .describe("the SYN of host1 again, after its timeout of 1.5 s, while host2 is in SYN_RCVD")
+                  .within(2.0))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {isn} + 1")
                   .describe("the plain ACK of host2 for the SYN (RFC 9293 section 3.10.7.4)")
                   .within(0.2))
-        .never(on("host2.tcp").signal("packetSentToLower")
-                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
-                   .describe("a SYN-ACK of host2 before its timer expires")
-                   .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .first()
+                  .assertEvent(atTheTimer)
+                  .describe("the next SYN-ACK of host2, at its timer: 3 s to 3.1 s after the first SYN-ACK")
+                  .within(4.0))
         .once(on("host1.app[0]").signal("socketEstablished")
-                  .describe("host1 opens only when the SYN-ACK timer of host2 expires, at about 3.1 s")
-                  .within(3.0));
+                  .describe("host1 opens at that SYN-ACK")
+                  .within(0.1));
 }
 
 %activity:
@@ -67,9 +80,11 @@ EV << "TcpResendSynAckForRepeatedSynOff compiled\n";
 [General]
 *.host2.tcp.resendSynAckForRepeatedSyn = false    # the parameter under test
 *.host1.app[0].typename = "TcpTestApp"
-# host1 sends its SYN again after 1 s; the SYN-ACK timer of host2 expires only after 3 s, so
-# an answer within 0.2 s of the second SYN is the answer to that SYN, not the timer
-*.host1.tcp.initialRto = 1s
+# host1 sends its SYN again after 1.5 s and 3 s more; the SYN-ACK timer of host2 expires only
+# after 3 s, so an answer within 0.2 s of the second SYN is the answer to that SYN, not the
+# timer, and the timer comes between the SYNs. Both values are above the 1 s of RFC 6298 (2.1),
+# which a TCP "MAY still use" (rfc6298.txt:126-128).
+*.host1.tcp.initialRto = 1.5s
 *.host2.tcp.initialRto = 3s
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

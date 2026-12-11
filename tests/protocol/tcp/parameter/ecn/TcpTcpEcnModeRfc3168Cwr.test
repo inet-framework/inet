@@ -13,9 +13,15 @@ separates "rfc3168" from "accecn", which sets no CWR on data, and from the modes
 
 Host under test: host1; host1 sends 100000 bytes at 0.2 s to host2, which answers classic ECN
 and AccECN (tcpEcnMode "accecn-passive", a precondition: with a classic peer, "accecn" falls
-back to RFC 3168), and the tap marks the 10th data segment of host1 CE. Observation: level 1, an ACK of
-host2 carries ECE, a later data segment of host1 carries CWR, and a later ACK of host2 that
-acknowledges it has no ECE.
+back to RFC 3168), and the tap marks the 10th data segment of host1 CE. Observation: level 1.
+The CE mark reaches host2. The first ACK of host2 that covers the CE segment carries ECE
+(rfc3168.txt:1044-1046). At that ACK host1 reduces ssthresh to at most half of its largest
+cwnd and to at least 2*SMSS, 2896 bytes (rfc3168.txt:967-970; rfc5681.txt:379, 483-484, where
+the model and Linux take half of cwnd). The first data segment that host1 sends after that ACK
+carries CWR (rfc3168.txt:1002-1006), and no later data segment does (rfc3168.txt:1025-1027).
+Each ACK of host2 up to the CWR segment carries ECE (rfc3168.txt:1060-1072). The first ACK
+beyond the first byte of the CWR segment and the ACKs after it have no ECE
+(rfc3168.txt:1072-1073).
 
 %# parameter: Tcp.tcpEcnMode
 %# class: rfc3168-cwr
@@ -25,11 +31,44 @@ acknowledges it has no ECE.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// True for a segment with data (a segment of the TCP starts with its TCP header).
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+// True for an ACK that host2 sent before it got the CWR segment: host1 has not sent that
+// segment yet, or the ACK does not reach beyond its first byte. The link keeps the order and
+// drops nothing, so host2 acknowledges beyond that byte only after it got the segment.
+static bool sentBeforeTheCwrSegment(const MatchContext& context)
+{
+    auto it = context.captures.find("cwrSeq");
+    if (it == context.captures.end())
+        return true;
+    return evalPacketField(context.event.packet, "tcp.ackNo").intValue() <= it->second.intValue();
+}
+
+// RFC 3168 section 6.1.2: the source "halves the congestion window "cwnd" and reduces the
+// slow start threshold "ssthresh"" (rfc3168.txt:967-970), as for a loss, where RFC 5681 sets
+// ssthresh to no more than max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379, 483-484). FlightSize is at
+// most cwnd, and the model and Linux (tcp_reno_ssthresh()) take half of cwnd, so the value is
+// at most half of the largest cwnd (one byte more for the rounding of an odd cwnd), and at
+// least 2*SMSS = 2896 bytes.
+static bool isHalved(const MatchContext& context)
+{
+    double ssthresh = context.event.value;
+    return ssthresh >= 2 * 1448 && ssthresh <= context.get("cwndMax").doubleValue() / 2 + 1;
+}
 
 Define_ProtocolTestProgram()
 {
@@ -42,18 +81,49 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
-        .once(on("host1.tcp").signal("packetReceivedFromLower")
-             .filterPacket("tcp.synBit == false && tcp.eceBit == true")
-             .describe("an ACK of host2 with ECE")
+        // the largest cwnd of host1
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd").captureMax("cwndMax", "value")))
+        .once(on("host2.ipv4").signal("packetReceivedFromLower")
+             .filterPacket("ipv4.ecn == 3 && tcp.sequenceNo == {isn} + 1 + 9 * 1448")
+             .describe("the stimulus: the CE-marked 10th data segment of host1 reaches host2")
              .within(1.0))
-        .once(on("host1.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.cwrBit == true && pk.dataLength > tcp.headerLength")
-             .capture("cwrSeq", "tcp.sequenceNo")
-             .describe("a data segment of host1 with CWR")
-             .within(0.5))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-             .filterPacket("tcp.ackNo > {cwrSeq} && tcp.eceBit == false")
-             .describe("an ACK of host2 beyond the CWR segment, without ECE")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackNo > {isn} + 1 + 9 * 1448")
+             .first()
+             .assertPacket("tcp.eceBit == true")
+             .describe("the first ACK of host2 that covers the CE segment, with ECE")
+             .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+             .first()
+             .assertEvent(isHalved)
+             .describe("the reduction of host1 at that ACK: ssthresh at most half of the largest cwnd")
+             .within(0.0001))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.eceBit == false")
+                             .filterEvent(sentBeforeTheCwrSegment)
+                             .describe("an ACK of host2 without ECE before host2 got the CWR segment")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterEvent(carriesData)
+             .first()
+             .assertPacket("tcp.cwrBit == true")
+             .capture("cwrSeq", "tcp.sequenceNo")
+             .describe("the first data segment of host1 after the reduction, with CWR")
+             .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterPacket("tcp.cwrBit == true")
+                             .filterEvent(carriesData)
+                             .describe("CWR on a later data segment of host1")
+                             .within(1.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackNo > {cwrSeq}")
+             .first()
+             .assertPacket("tcp.eceBit == false")
+             .describe("the first ACK of host2 beyond the first byte of the CWR segment, without ECE")
+             .within(0.5))
+        .never(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.eceBit == true")
+             .describe("a later ACK of host2 with ECE")
              .within(0.5));
 }
 

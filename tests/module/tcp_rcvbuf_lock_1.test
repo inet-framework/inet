@@ -6,8 +6,13 @@ its open socket at t=0.8 s. A locked buffer offers only its free space at the
 truesize ratio of the received segments (112/256): 8000 bytes give 3500. The
 right edge of the handshake offer (8001) does not move back, so the offers go
 down from 7000 to 3500 as RCV.NXT moves toward that edge. windowAutoTuning does
-not grow a locked buffer: STATUS reports skRcvbuf=8000 at t=3 s, where
-tcp_rcvbuf_grow_1 grows it to 18240.
+not grow a locked buffer (Linux tcp_rcvbuf_grow(), which Dynamic Right-Sizing
+and the out-of-order queue call, returns at SOCK_RCVBUF_LOCK, tcp_input.c:922-
+924, 988, 5496; tcp_clamp_window() too, 788-789): the only STATUS
+request comes at t=3 s, after the transfer, and it reports skRcvbuf=8000. The
+check ends the value with the next field, so a buffer of 80000 fails too.
+Without the lock, Dynamic Right-Sizing and the out-of-order data after the
+deleted A012 grow the buffer, as tcp_rcvbuf_grow_1 shows.
 
 %inifile: omnetpp.ini
 [General]
@@ -29,7 +34,7 @@ sim-time-limit = 10s
 *.srv_tcp.receiveBufferSize = 8000B
 *.srv_tcp.windowAutoTuning = true
 *.srv_app.rcvBufScript="0.8 8000"
-*.srv_app.statusRequestScript="0.5,3"
+*.srv_app.statusRequestScript="3"
 *.tcptester.script="a12 delete"
 
 include ../../lib/defaults.ini
@@ -65,8 +70,8 @@ while($sor = <FILE>)
 %contains: stdout
 SO_RCVBUF: the receive buffer is 8000 bytes, locked
 %#--------------------------------------------------------------------------------------------------------------
-%not-contains: stdout
-STATUS: skRcvbuf=18240
+%contains: stdout
+STATUS: skRcvbuf=8000 sndbufLimited=
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

@@ -4,9 +4,13 @@ RFC 6298 -- the timeout before any round-trip measurement.
 
 Checks RFC6298-INIT-1 (should).
 
-RFC 6298 section 2.1: until a round-trip time has been measured, the sender's retransmission
-timeout is one second. The text permits a larger value, because the document it replaced used
-three seconds. So the rule is a lower bound: one second or more.
+RFC 6298 section 2.1: until a round-trip time has been measured, the sender "SHOULD set RTO <-
+1 second" (rfc6298.txt:122-124). The text permits a larger value, because the document it
+replaced used three seconds (rfc6298.txt:126-128), but the default of `initialRto` of Tcp is
+the value of the SHOULD, 1 s (Tcp.ned:558), and Linux uses 1 s too (TCP_TIMEOUT_INIT,
+include/net/tcp.h:167). So the check requires the first retransmission 1 s after the first
+transmission, with up to 10 ms for the granularity of a timer. A model that ignores
+`initialRto` and keeps the 3 s of RFC 2988 fails, and so does one with a shorter timeout.
 
 **Deviation from the written procedure.** The check says to read the timeout of host A before
 the first acknowledgment arrives. The model publishes no signal that carries it:
@@ -18,13 +22,21 @@ host A sends that segment again **is** the timeout that was in force.
 The scenario keeps the estimator untouched up to that point. The model takes no round-trip
 sample from the handshake -- only `receivedDataAck` measures, and the acknowledgment of a
 SYN is not a data acknowledgment -- so the segment that is dropped is sent under the initial
-timeout, which is what the check asks for.
+timeout, which is what the check asks for. A TCP that measured the handshake would compute an
+RTO far below 1 s, which RFC 6298 (2.4) rounds up to 1 s (rfc6298.txt:157-158), so the
+expected value is the same.
 
-**The model conforms, and the observed value is three seconds.** The run sends the segment
-at t=0.2 and repeats it at t=3.2. Three seconds is the default of `rexmit_timeout` in
-`TcpBaseAlgState.msg`, and it is the value RFC 2988 used before RFC 6298 lowered the
-recommendation to one second. RFC 6298 permits it for exactly that reason, so the `should`
-is met. A model that used a value below one second would fail this step.
+Host A turns SACK off, so its tail loss probe, which needs SACK, does not run: a probe sends
+before the timeout and re-arms the retransmission timer, so the interval would not be the
+timeout. The SACK option is optional (rfc2018.txt:128-130).
+
+**The repeat must be a timeout.** A tail loss probe also repeats the only segment in flight,
+and without an RTT sample its timeout "SHOULD be 1 second" (rfc8985.txt:955-956). So a probe at
+1 s, with a retransmission timeout of 3 s behind it, would give the same interval. The check
+does not rest on the SACK setting alone: host A publishes `numRtos` at each retransmission
+timeout (TcpConnection.ned:57), and the check requires that the first repeat leaves at the
+moment of the first such publication. A repeat before any timeout, or at another moment than
+the timeout, fails.
 
 The interval is asserted and not filtered. A `notBefore` clause would merely skip a
 retransmission that came too early and wait for the next one, which on a model that backs
@@ -46,13 +58,19 @@ static bool dataSegment(const MatchContext& context)
     return context.event.packet != nullptr && context.event.packet->getByteLength() > 100;
 }
 
-// RFC 6298 section 2.1: one second, or more.
-static const double INITIAL_TIMEOUT_FLOOR = 1.0;
-
-static bool atLeastTheInitialTimeoutLater(const MatchContext& context)
+// RFC 6298 section 2.1: 1 second (rfc6298.txt:122-124), the default of initialRto
+// (Tcp.ned:558), with up to 10 ms for the granularity of a timer. The repeat is a timeout:
+// it leaves at the moment of the first numRtos publication of host A (TcpConnection.ned:57),
+// so a tail loss probe (rfc8985.txt:955-956) before the timeout fails.
+static bool theInitialTimeoutLater(const MatchContext& context)
 {
+    if (context.captures.count("timeoutAt") == 0)
+        return false;
+    if (context.get("timeoutAt").doubleValue() != context.event.time.dbl())
+        return false;
     simtime_t sentAt = context.get("sentAt").doubleValue();
-    return (context.event.time - sentAt).dbl() >= INITIAL_TIMEOUT_FLOOR;
+    double interval = (context.event.time - sentAt).dbl();
+    return interval >= 1.0 && interval <= 1.01;
 }
 
 Define_ProtocolTestProgram()
@@ -72,14 +90,21 @@ Define_ProtocolTestProgram()
                   .capture("sentAt", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
                   .describe("host A's first data segment, sent under the initial timeout")
                   .within(2.0))
+        // The moment of host A's first retransmission timeout. Host A publishes numRtos
+        // before it sends the repeat of that timeout.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("numRtos")
+                                        .first()
+                                        .capture("timeoutAt", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+                                        .describe("host A's first retransmission timeout")))
         // It never arrives, so host A sends that same sequence number again. The first
-        // repeat is the one the rule is about, and the interval must be at least one second.
+        // repeat is the one the rule is about: it must leave at the first timeout, and the
+        // interval must be one second.
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {firstSeq} && tcp.synBit == false")
                   .filterEvent(dataSegment)
                   .first()
-                  .assertEvent(atLeastTheInitialTimeoutLater)
-                  .describe("the first retransmission, at least one second later")
+                  .assertEvent(theInitialTimeoutLater)
+                  .describe("the first retransmission, at the first timeout, one second later")
                   .within(20.0));
 }
 
@@ -116,6 +141,9 @@ seed-set = 0
 
 # static ARP: the only frames on the wire are the TCP/IP ones.
 **.ipv4.arp.typename = "GlobalArp"
+
+# no SACK at host A, so no tail loss probe (RFC 8985 needs SACK); SACK is optional (RFC 2018)
+*.host1.tcp.sackSupport = false
 
 *.host1.numApps = 1
 *.host1.app[0].typename = "TcpSessionApp"

@@ -23,9 +23,15 @@ segment at 18000 by step (C); the relay removes these five segments once each. S
 RecoveryPoint, at 0.24088256 s, ends the recovery with five segments in flight, all lost, and no
 segment is SACKed.
 
-Observation: the next new segment (at 19000), the tail loss probe, leaves within 0.2 s of that
-ACK, and no retransmission timeout comes; its SACK lets RACK mark the five segments lost, and a
-new recovery sends them again. The last step requires that all 30000 bytes are acknowledged.
+Observation: the next new segment (at 19000), the tail loss probe, leaves at the probe timeout
+after that ACK, and no retransmission timeout comes; its SACK lets RACK mark the five segments
+lost, and a new recovery sends them again. The PTO is 2*SRTT (rfc8985.txt:947-953, 967-975),
+and SRTT is about 20.4 ms here (RTT samples of 20.4 ms and 20.5 ms), so the probe leaves about
+40.8 ms after the ACK; Linux adds 2 ms and rounds up to whole jiffies (tcp_output.c:3125-3131),
+43 ms at HZ 1000, 50 ms at HZ 100. The step accepts 40 ms to 50 ms. A segment at 19000 that
+leaves at the ACK itself, as from a sender that counts the Limited Transmit data in ssthresh
+(6500, where rfc5681.txt:484-486 gives 5500) and sends 19000 there by step (C), fails, and so
+does a probe after one SRTT. The last step requires that all 30000 bytes are acknowledged.
 
 Expected result: PASS.
 
@@ -45,6 +51,17 @@ static bool carriesData(const MatchContext& context)
     if (packet == nullptr)
         return false;
     return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+static cValue eventTime(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// The probe leaves at the PTO after the ACK of the RecoveryPoint: 2*SRTT, about 40.8 ms
+// (rfc8985.txt:967-975), or later by the 2 ms and the jiffies of Linux (tcp_output.c:3125-3131),
+// up to 50 ms.
+static bool atTheProbeTimeout(const MatchContext& context)
+{
+    double sinceTheAck = context.event.time.dbl() - context.get("recoveryEndAt").doubleValue();
+    return sinceTheAck >= 0.040 && sinceTheAck <= 0.050;
 }
 
 Define_ProtocolTestProgram()
@@ -67,6 +84,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 14000")
                   .first()
+                  .capture("recoveryEndAt", eventTime)
                   .describe("the ACK of the RecoveryPoint, which ends the recovery with five lost segments in flight")
                   .within(1.0))
         .meanwhile(never(on("host1.tcp").signal("numRtos")
@@ -76,7 +94,8 @@ Define_ProtocolTestProgram()
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 19000")
                   .filterEvent(carriesData)
                   .first()
-                  .describe("the tail loss probe: the next new segment, at the probe timeout")
+                  .assertEvent(atTheProbeTimeout)
+                  .describe("the tail loss probe: the next new segment, at the probe timeout, 40 ms to 50 ms after that ACK")
                   .within(0.2))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
