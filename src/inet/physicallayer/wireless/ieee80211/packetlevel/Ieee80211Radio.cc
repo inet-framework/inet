@@ -24,6 +24,7 @@
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211VhtMode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211ControlInfo_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211OfdmSignalField.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeaderSerializer.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -238,7 +239,7 @@ void Ieee80211Radio::insertFcs(const Ptr<Ieee80211PhyHeader>& phyHeader) const
         header->setFcsMode(fcsMode);
         switch (fcsMode) {
             case FCS_COMPUTED:
-                header->setFcs(0); // TODO calculate FCS
+                header->setFcs(computeIeee80211DsssPlcpCrc(*header));
                 break;
             case FCS_DECLARED_CORRECT:
                 header->setFcs(0xC00D);
@@ -281,7 +282,7 @@ bool Ieee80211Radio::verifyFcs(const Ptr<const Ieee80211PhyHeader>& phyHeader) c
     else if (auto header = dynamicPtrCast<const Ieee80211DsssPhyHeader>(phyHeader)) {
         switch (header->getFcsMode()) {
             case FCS_COMPUTED:
-                return true; // TODO calculate and check FCS
+                return header->getFcs() == computeIeee80211DsssPlcpCrc(*header);
             case FCS_DECLARED_CORRECT:
                 return true;
             case FCS_DECLARED_INCORRECT:
@@ -311,7 +312,12 @@ void Ieee80211Radio::encapsulate(Packet *packet) const
             staticPtrCast<Ieee80211PhyHeader>(makeShared<Ieee80211ErpOfdmPhyHeader>()) : mode->getHeaderMode()->createHeader();
     phyHeader->setChunkLength(b(mode->getHeaderMode()->getLength()));
     phyHeader->setLengthField(B(packet->getDataLength()));
-    if (auto ofdmHeader = dynamicPtrCast<Ieee80211OfdmPhyHeader>(phyHeader)) {
+    if (auto dsssHeader = dynamicPtrCast<Ieee80211DsssPhyHeader>(phyHeader)) {
+        auto signal = static_cast<uint8_t>(mode->getDataMode()->getNetBitrate().get() / 100000);
+        dsssHeader->setSignal(signal);
+        dsssHeader->setService(computeIeee80211DsssLengthExtension(signal, phyHeader->getLengthField().get<B>()));
+    }
+    else if (auto ofdmHeader = dynamicPtrCast<Ieee80211OfdmPhyHeader>(phyHeader)) {
         auto ofdmMode = check_and_cast<const Ieee80211OfdmMode *>(mode);
         ofdmHeader->setRate(ofdmMode->getSignalMode()->getRate());
         ofdmHeader->setParity(computeIeee80211OfdmSignalParity(ofdmHeader->getRate(), false, ofdmHeader->getLengthField().get<B>()));

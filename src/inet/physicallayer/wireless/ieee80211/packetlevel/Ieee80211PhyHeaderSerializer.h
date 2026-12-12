@@ -14,6 +14,11 @@ namespace inet {
 
 namespace physicallayer {
 
+class Ieee80211DsssPhyHeader;
+
+INET_API uint8_t computeIeee80211DsssLengthExtension(uint8_t signal, int64_t psduOctets);
+INET_API uint16_t computeIeee80211DsssPlcpCrc(const Ieee80211DsssPhyHeader& header);
+
 /**
  * Converts between Ieee80211FhssPhyHeader and binary network byte order IEEE 802.11 FHSS PHY header.
  */

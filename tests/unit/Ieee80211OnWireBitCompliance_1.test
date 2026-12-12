@@ -83,7 +83,7 @@ for (int ds = 0; ds < 4; ds++) {
     // IEEE Std 802.11-2024, 15.3.3.7: the 24-octet DBPSK example
     // takes 192 us. Convert the printed transmit-order bits to octets
     // by treating the first transmitted bit of each octet as bit zero.
-    header->setLengthField(B(192));
+    header->setLengthField(B(24));
     header->setFcs(0xEADA);
 
     const std::vector<uint8_t> expected = {0x0A, 0x00, 0xC0, 0x00, 0xDA, 0xEA};
@@ -91,7 +91,7 @@ for (int ds = 0; ds < 4; ds++) {
     ASSERT(packet.peekDataAsBytes()->getBytes() == expected);
     Packet raw("raw-dsss", makeShared<BytesChunk>(expected));
     auto parsed = raw.popAtFront<Ieee80211DsssPhyHeader>();
-    ASSERT(parsed->getLengthField() == B(192));
+    ASSERT(parsed->getLengthField() == B(24));
     ASSERT(parsed->getFcs() == 0xEADA);
     ASSERT(raw.getDataLength() == B(0));
     EV << "DSSS PHY header is byte-exact.\n";
