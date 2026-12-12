@@ -4,8 +4,12 @@ HT protection modes 0 and 2 require permission. This model selects zero in modes
 VHT operation advertises zero for every protection mode.
 For mode 2, the AP advertises 40 MHz. The fixture uses an AP width override
 and a 20 MHz STA radio, and observes their management frames.
+Check the serialized Basic HT-MCS Set in Beacon and Probe Response frames
+received by the STA, and match the 20 MHz Association Request at the AP.
+For VHT, compare 20 MHz-only and 20/40 MHz capabilities in Association Requests
+received by the AP. The wide STA declares width support via the fixture radio.
 
-%extraargs: -r 0..7
+%extraargs: -r 0..11
 
 %file: RifsPermission.cc
 // Author: Miguel González-López
@@ -43,33 +47,82 @@ Define_Module(RifsFixtureReceiver);
 
 class RifsPermissionAudit : public cSimpleModule, public cListener {
     cModule *staMac = nullptr;
+    cModule *apMac = nullptr;
     std::set<msgid_t> advertised;
+    std::set<msgid_t> associationRequests;
     bool beaconReceived = false;
+    bool probeResponseReceived = false;
     bool stationCapabilitiesObserved = false;
     bool published = false;
   protected:
     void initialize() override {
-        getModuleByPath("^.ap.wlan[0].mac")->subscribe(packetSentToLowerSignal, this);
+        apMac = getModuleByPath("^.ap.wlan[0].mac");
+        apMac->subscribe(packetSentToLowerSignal, this);
+        apMac->subscribe(packetReceivedFromLowerSignal, this);
         staMac = getModuleByPath("^.sta1.wlan[0].mac");
         staMac->subscribe(packetReceivedFromLowerSignal, this);
         staMac->subscribe(packetSentToLowerSignal, this);
         scheduleAt(SimTime(900, SIMTIME_MS), new cMessage("check-publication"));
     }
+    static void checkBasicMcs(const Ptr<const Ieee80211BeaconFrame>& body) {
+        Packet serialized("ht-discovery-body", body);
+        const auto bytes = serialized.peekDataAsBytes()->getBytes();
+        // IEEE Std 802.11-2024, 9.4.2.55. The Basic HT-MCS Set
+        // follows the primary-channel octet and five information octets.
+        for (size_t offset = 12; offset + 2 <= bytes.size();) {
+            const auto length = bytes[offset + 1];
+            if (offset + 2 + length > bytes.size())
+                break;
+            if (bytes[offset] == 61 && length == 22) {
+                for (int octet = 0; octet < 16; ++octet)
+                    if (bytes[offset + 8 + octet] != (octet == 0 ? 0xff : 0))
+                        throw cRuntimeError("Wrong Basic HT-MCS Set octet %d in received discovery frame", octet);
+                return;
+            }
+            offset += 2 + length;
+        }
+        throw cRuntimeError("HT Operation element missing from received discovery frame");
+    }
+
+    void checkReceivedStationCapabilities(const Ptr<const Ieee80211AssociationRequestFrame>& body) const {
+        const bool wide = par("staAdvertises40Mhz").boolValue();
+        if (!body->getHtCapabilitiesPresent() || body->getHtCapabilities().supportedChannelWidth40Mhz != wide)
+            throw cRuntimeError("The station advertised the wrong HT channel-width capability");
+        Packet serialized("ht-association-request-body", body);
+        const auto bytes = serialized.peekDataAsBytes()->getBytes();
+        for (size_t offset = 4; offset + 2 <= bytes.size();) {
+            const auto length = bytes[offset + 1];
+            if (offset + 2 + length > bytes.size())
+                break;
+            if (bytes[offset] == 45 && length == 26) {
+                if (((bytes[offset + 2] & 0x02) != 0) != wide)
+                    throw cRuntimeError("Wrong serialized HT channel-width bit in received Association Request");
+                return;
+            }
+            offset += 2 + length;
+        }
+        throw cRuntimeError("HT Capabilities missing from received Association Request");
+    }
+
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *value, cObject *) override {
         auto packet = dynamic_cast<Packet *>(value);
         if (!packet)
             return;
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         if (source == staMac && signal == packetSentToLowerSignal) {
-            if (header->getType() == ST_ASSOCIATIONREQUEST) {
-                auto body = packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength());
-                ASSERT(body->getHtCapabilitiesPresent());
-                ASSERT(!body->getHtCapabilities().supportedChannelWidth40Mhz);
+            if (header->getType() == ST_ASSOCIATIONREQUEST)
+                associationRequests.insert(packet->getTreeId());
+            return;
+        }
+        if (source == apMac && signal == packetReceivedFromLowerSignal) {
+            if (header->getType() == ST_ASSOCIATIONREQUEST && !packet->hasBitError() &&
+                    associationRequests.count(packet->getTreeId())) {
+                checkReceivedStationCapabilities(packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength()));
                 stationCapabilitiesObserved = true;
             }
             return;
         }
-        if (header->getType() != ST_BEACON)
+        if (header->getType() != ST_BEACON && header->getType() != ST_PROBERESPONSE)
             return;
         if (source == staMac && (packet->hasBitError() || !advertised.count(packet->getTreeId())))
             return;
@@ -78,8 +131,13 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
         ASSERT(body->getHtOperation().secondaryChannelOffset == par("secondaryOffset").intValue());
         if (body->getHtOperation().rifsMode != par("expected").boolValue())
             throw cRuntimeError("Advertised RIFS permission differs from the configured HT/VHT rule");
-        if (source == staMac)
-            beaconReceived = true;
+        if (source == staMac) {
+            checkBasicMcs(body);
+            if (header->getType() == ST_BEACON)
+                beaconReceived = true;
+            else
+                probeResponseReceived = true;
+        }
         else
             advertised.insert(packet->getTreeId());
     }
@@ -87,9 +145,14 @@ class RifsPermissionAudit : public cSimpleModule, public cListener {
         delete message;
         auto ap = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.ap.wlan[0].mib"));
         auto sta = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.sta1.wlan[0].mib"));
-        ASSERT(sta->bssStationData.isAssociated);
+        if (!beaconReceived || !probeResponseReceived || !stationCapabilitiesObserved ||
+                !sta->bssStationData.isAssociated)
+            throw cRuntimeError("Missing discovery reception or completed 20 MHz station association");
         auto peer = sta->findPeerHtState(ap->address);
         ASSERT(peer && peer->valid);
+        if (par("staAdvertises40Mhz").boolValue() && par("secondaryOffset").intValue() == 0 &&
+                peer->negotiatedCapabilities.operation.operatingChannelWidth != MHz(20))
+            throw cRuntimeError("The VHT STA must retain the AP's 20 MHz operation while advertising HT40 capability");
         auto band = physicallayer::Ieee80211CompliantBands::getBand(par("band").stringValue());
         auto element = makeHtOperationElement(band, peer->negotiatedCapabilities.operation);
         if (element.rifsMode != par("expected").boolValue())
@@ -124,6 +187,7 @@ simple RifsPermissionAudit {
         bool expected;
         string band;
         int secondaryOffset;
+        bool staAdvertises40Mhz;
         @class(RifsPermissionAudit);
         @signal[testRifsPublicationChecked](type=long);
 }
@@ -136,18 +200,21 @@ network RifsPermissionNetwork extends WifiInfraNetwork {
 [General]
 network = RifsPermissionNetwork
 *.tester.testName = "wifi_rifs_permission"
-**.wlan[*].opMode = ${op="n(mixed-2.4Ghz)","ac"}
-**.centerFrequency = ${op} == "ac" ? 5.18GHz : 2.412GHz
+**.wlan[*].opMode = ${op="n(mixed-2.4Ghz)","ac","ac-wide"} == "ac-wide" ? "ac" : ${op}
+**.centerFrequency = ${op} == "n(mixed-2.4Ghz)" ? 2.412GHz : 5.18GHz
 **.wlan[*].radio.channelNumber = 0
 *.sta1.wlan[*].radio.bandwidth = 20MHz
-**.bandName = ${op} == "ac" ? "5 GHz (mapped 20 MHz)" : "2.4 GHz"
+**.bandName = ${op} == "n(mixed-2.4Ghz)" ? "2.4 GHz" : "5 GHz (mapped 20 MHz)"
 **.wlan[*].mib.htProtectionMode = ${protection=0,1,2,3}
 *.ap.wlan[*].radio.transmitter.typename = "RifsFixtureTransmitter"
 *.ap.wlan[*].radio.receiver.typename = "RifsFixtureReceiver"
+*.sta1.wlan[*].radio.transmitter.typename = ${op} == "ac-wide" ? "RifsFixtureTransmitter" : "Ieee80211Transmitter"
+*.sta1.wlan[*].radio.receiver.typename = ${op} == "ac-wide" ? "RifsFixtureReceiver" : "Ieee80211Receiver"
 *.ap.wlan[*].mib.htSecondaryChannelOffset = ${protection} == 2 ? 1 : 0
 *.audit.secondaryOffset = ${protection} == 2 ? 1 : 0
-*.audit.expected = (${op} != "ac") && (${protection} == 0 || ${protection} == 2)
-*.audit.band = ${op} == "ac" ? "5 GHz (mapped 20 MHz)" : "2.4 GHz"
+*.audit.expected = (${op} == "n(mixed-2.4Ghz)") && (${protection} == 0 || ${protection} == 2)
+*.audit.band = ${op} == "n(mixed-2.4Ghz)" ? "2.4 GHz" : "5 GHz (mapped 20 MHz)"
+*.audit.staAdvertises40Mhz = ${op} == "ac-wide"
 **.wlan[*].mac.hcf.isBlockAckSupported = false
 include ../../ini/_n.ini
 include ../../ini/_base.ini

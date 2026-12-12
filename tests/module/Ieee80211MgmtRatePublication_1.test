@@ -33,6 +33,14 @@ class RatePublicationAp : public Ieee80211MgmtAp
     uint64_t pendingTransaction(const MacAddress& address) const { return staList.at(address).pendingAssociationTransactionId; }
 
   protected:
+    void start() override
+    {
+        if (par("manualBeacon").boolValue())
+            Ieee80211MgmtApBase::start();
+        else
+            Ieee80211MgmtAp::start();
+    }
+
     virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body,
             int subtype, const MacAddress& address, uint64_t transactionId = 0) override
     {
@@ -45,6 +53,13 @@ class RatePublicationAp : public Ieee80211MgmtAp
     }
 
   public:
+    void advertiseBeacon(const Ptr<const Ieee80211BeaconFrame>& advertisement)
+    {
+        Enter_Method("advertiseBeacon");
+        sendManagementFrame("RatePublicationBeacon", constPtrCast<Ieee80211BeaconFrame>(advertisement),
+                ST_BEACON, MacAddress::BROADCAST_ADDRESS);
+    }
+
     void advertiseWithout54Mbps(const MacAddress& address)
     {
         Enter_Method("advertiseWithout54Mbps");
@@ -133,6 +148,16 @@ Define_Module(RatePublicationAp);
 class RatePublicationSta : public Ieee80211MgmtSta
 {
   public:
+    void requestUnauthenticatedTarget(const MacAddress& address)
+    {
+        Enter_Method("requestUnauthenticatedTarget");
+        auto ap = lookupAP(address);
+        if (!ap || !mib->bssStationData.isAssociated)
+            throw cRuntimeError("Expected an associated station with the target AP in its discovery cache");
+        ap->isAuthenticated = true; // The STA remembers authentication that the target AP does not have.
+        startReassociation(ap, SimTime(1));
+    }
+
     Ptr<const Ieee80211AssociationRequestFrame> request;
     bool captureOnly = false;
 
@@ -257,6 +282,11 @@ class RatePublicationTest : public cSimpleModule, public cListener
     cModule *staMac = nullptr;
     cModule *apMac = nullptr;
     bool refreshProbeReceived = false;
+    const MacAddress otherApAddress{"02:00:00:00:00:fe"};
+    bool otherBeaconReceived = false;
+    bool otherRefusalReceived = false;
+    int notificationsBeforeOtherAp = 0;
+    Ieee80211RateSetState ratesBeforeOtherAp;
     Ptr<const Ieee80211BeaconFrame> expectedBeacon;
     Ptr<const Ieee80211AssociationResponseFrame> expectedAssociationResponse;
     int associationPublications = 0;
@@ -356,6 +386,19 @@ class RatePublicationTest : public cSimpleModule, public cListener
         if (!header || !packet->findTag<SignalTimeInd>())
             return;
         auto type = header->getType();
+        if (source == staMac && header->getTransmitterAddress() == otherApAddress && !packet->hasBitError()) {
+            if (type == ST_BEACON) {
+                checkReceivedRateElements<Ieee80211BeaconFrame>(packet, header->getChunkLength(), 12, true);
+                otherBeaconReceived = true;
+            }
+            else if (type == ST_REASSOCIATIONRESPONSE && header->getReceiverAddress() == staMib->address) {
+                auto body = packet->peekDataAt<Ieee80211ReassociationResponseFrame>(header->getChunkLength());
+                if (body->getStatusCode() != SC_UNSPECIFIED || body->getAid() != 0)
+                    throw cRuntimeError("Unexpected response from the unauthenticated target AP");
+                otherRefusalReceived = true;
+            }
+            return;
+        }
         if (header->getTransmitterAddress() == apMib->address && source == staMac) {
             if (type == ST_BEACON)
                 checkReceivedRateElements<Ieee80211BeaconFrame>(packet, header->getChunkLength(), 12, true);
@@ -412,6 +455,9 @@ class RatePublicationTest : public cSimpleModule, public cListener
             apMac->subscribe(packetReceivedFromLowerSignal, this);
             scheduleAt(SimTime(420, SIMTIME_MS), new cMessage("advertiseRates"));
             scheduleAt(SimTime(430, SIMTIME_MS), new cMessage("checkRefreshedRates"));
+            scheduleAt(SimTime(440, SIMTIME_MS), new cMessage("advertiseOtherBss"));
+            scheduleAt(SimTime(450, SIMTIME_MS), new cMessage("requestOtherBss"));
+            scheduleAt(SimTime(460, SIMTIME_MS), new cMessage("checkOtherRefusal"));
             scheduleAt(SimTime(500, SIMTIME_MS), new cMessage("checkAssociation"));
             scheduleAt(SimTime(630, SIMTIME_MS), new cMessage("checkStops"));
         }
@@ -497,6 +543,42 @@ class RatePublicationTest : public cSimpleModule, public cListener
 
     virtual void handleMessage(cMessage *message) override
     {
+        auto checkUnchangedActiveRates = [&]() {
+            auto peer = staMib->findPeerRateSet(apMib->address);
+            if (!staMib->bssStationData.isAssociated || staMib->bssData.bssid != apMib->address ||
+                    staMib->getBssRateSet() != ratesBeforeOtherAp || !peer || *peer != ratesBeforeOtherAp ||
+                    staMib->findPeerRateSet(otherApAddress) || rateNotifications != notificationsBeforeOtherAp)
+                throw cRuntimeError("An unrelated AP changed the active BSS or peer rate publication");
+        };
+        if (message->isName("advertiseOtherBss")) {
+            auto ap = check_and_cast<RatePublicationAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
+            auto other = check_and_cast<RatePublicationAp *>(getModuleByPath("^.otherAp.wlan[0].mgmt"));
+            ratesBeforeOtherAp = staMib->getBssRateSet();
+            if (!ap->beacon || ratesBeforeOtherAp.operational.legacyRates.count(Mbps(54)))
+                throw cRuntimeError("The other BSS must advertise rates different from the active BSS");
+            notificationsBeforeOtherAp = rateNotifications;
+            other->advertiseBeacon(ap->beacon);
+            delete message;
+            return;
+        }
+        if (message->isName("requestOtherBss")) {
+            if (!otherBeaconReceived)
+                throw cRuntimeError("The unrelated Beacon did not reach the station");
+            checkUnchangedActiveRates();
+            auto sta = check_and_cast<RatePublicationSta *>(getModuleByPath("^.sta.wlan[0].mgmt"));
+            sta->requestUnauthenticatedTarget(otherApAddress);
+            delete message;
+            return;
+        }
+        if (message->isName("checkOtherRefusal")) {
+            if (!otherRefusalReceived)
+                throw cRuntimeError("The target refusal did not reach the station");
+            checkUnchangedActiveRates();
+            auto ap = check_and_cast<RatePublicationAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
+            ap->advertiseBeacon(ap->beacon);
+            delete message;
+            return;
+        }
         if (message->isName("advertiseRates")) {
             auto ap = check_and_cast<RatePublicationAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
             if (!staMib->bssStationData.isAssociated ||
@@ -755,6 +837,7 @@ import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMed
 simple RatePublicationAp extends Ieee80211MgmtAp
 {
     parameters:
+        bool manualBeacon = default(false);
         @class(::inet::ieee80211::RatePublicationAp);
 }
 
@@ -776,6 +859,7 @@ network RatePublicationNetwork
         radioMedium: Ieee80211ScalarRadioMedium;
         scenarioManager: ScenarioManager;
         ap: AccessPoint;
+        otherAp: AccessPoint;
         sta: WirelessHost;
         simpleAp: AccessPoint;
         simpleSta: WirelessHost;
@@ -793,6 +877,9 @@ cmdenv-express-mode = true
 record-vector-results = false
 record-scalar-results = false
 *.ap.wlan[0].mgmt.typename = "RatePublicationAp"
+*.otherAp.wlan[0].mgmt.typename = "RatePublicationAp"
+*.otherAp.wlan[0].mgmt.manualBeacon = true
+*.otherAp.wlan[0].address = "02:00:00:00:00:FE"
 *.sta.wlan[0].mgmt.typename = "RatePublicationSta"
 *.sta.wlan[0].agent.typename = "Ieee80211AgentSta"
 *.sta.wlan[0].agent.startingTime = 0s
