@@ -4,20 +4,38 @@ Without an agreement, the AP sends a recipient-role DELBA for the selected peer 
 The DATA case observes the HCF discard and guards against delivery of that MPDU
 while a new agreement is established and a BAR advances the receive window.
 The control establishes an agreement through ADDBA and requires a Basic Block Ack response.
+With Block Ack disabled at the AP, Basic and Compressed BARs elicit no Block Ack
+or DELBA, and the AP can still relay the next ordinary UDP datagram.
 These checks cover INET Basic compatibility behavior, not full standards conformance.
 
-%extraargs: -r 0..2
+%extraargs: -r 0..3
 
 %file: BarWithoutAgreement.cc
 // Author: Miguel González-López
 #include "BlockAckRequestProbe.h"
 #include "WifiBlockAckTestSupport.h"
+#include "WifiUdpPayloadTestSupport.h"
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 
 namespace inet::protocoltest {
 class LifecycleOrphanHcf : public BlockAckRequestProbeHcf
 {
   public:
+    void sendCompressedTestBar(const MacAddress& ap, ITx::ICallback *callback) {
+        Enter_Method("sendCompressedTestBar");
+        auto header = makeShared<Ieee80211CompressedBlockAckReq>();
+        header->setReceiverAddress(ap);
+        header->setTransmitterAddress(mac->getAddress());
+        header->setTidInfo(5);
+        header->setStartingSequenceNumber(SequenceNumberCyclic(100));
+        header->setDurationField(SIMTIME_ZERO);
+        auto frame = new Packet("test-compressed-bar", header);
+        frame->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        setFrameMode(frame, header, modeSet->getMode(bps(6000000)));
+        tx->transmitFrame(frame, header, false, callback);
+        delete frame;
+    }
+
     void sendTestData(const MacAddress& ap, ITx::ICallback *callback) {
         Enter_Method("sendTestData");
         auto header = makeShared<Ieee80211DataHeader>();
@@ -88,6 +106,10 @@ class LifecycleBarStimulus : public cSimpleModule, public ITx::ICallback
         auto peer = lifecycleMib(network, "ap")->address;
         auto station = lifecycleMib(network, "sta1")->address;
         auto stationMac = check_and_cast<LifecycleBarMac *>(network->getModuleByPath("sta1.wlan[0].mac"));
+        if (stage == 3) {
+            check_and_cast<LifecycleOrphanHcf *>(sender)->sendCompressedTestBar(peer, this);
+            return;
+        }
         if (stage == 1) {
             stationMac->probeActive = true;
             check_and_cast<LifecycleOrphanHcf *>(sender)->sendProbeRequest(SIMTIME_ZERO, this);
@@ -109,8 +131,11 @@ class LifecycleBarStimulus : public cSimpleModule, public ITx::ICallback
             check_and_cast<LifecycleOrphanHcf *>(sender)->sendTestData(peer, this);
             scheduleAfter(SimTime(20, SIMTIME_MS), new cMessage("new agreement", 1));
         }
-        else
+        else {
             sender->sendTestBar(peer, tid, this);
+            if (scenario == 3)
+                scheduleAfter(SimTime(3, SIMTIME_MS), new cMessage("compressed BAR", 3));
+        }
     }
     void transmissionComplete(Packet *, const Ptr<const Ieee80211MacHeader>&) override {}
 };
@@ -216,6 +241,36 @@ Define_ProtocolTest(wifi_block_ack_orphan_data)
     return orphanExchange("wifi_block_ack_orphan_data", true);
 }
 
+Define_ProtocolTest(wifi_block_ack_bar_disabled)
+{
+    auto test = ProtocolTest("wifi_block_ack_bar_disabled");
+    const auto sta = MacAddress("02:00:00:00:00:03");
+    const auto ap = MacAddress("02:00:00:00:00:01");
+    test.meanwhile(never(on("ap.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("has(Ieee80211BlockAck) || has(Ieee80211Delba)")
+            .filterEvent([=](const MatchContext& c) {
+                return c.event.packet->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress() == sta;
+            }).describe("Block Ack disabled at the AP produces no Block Ack or DELBA").within(1.16)));
+    for (auto format : {"Ieee80211BasicBlockAckReq", "Ieee80211CompressedBlockAckReq"}) {
+        auto filter = std::string("has(") + format + ")";
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket(filter.c_str())
+                .capture("bar", [](const PacketEvent& e) { return cValue(e.treeId); })
+                .describe("the station submits the selected BAR format").within(1.11))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(filter.c_str())
+                .assertEvent([=](const MatchContext& c) {
+                    auto bar = c.event.packet->peekAtFront<Ieee80211BlockAckReq>();
+                    return c.event.treeId == c.get("bar").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                        bar->getTransmitterAddress() == sta && bar->getReceiverAddress() == ap &&
+                        !lifecycleHcf(c.event.node->getParentModule(), "ap")->hasRecipient(sta, 5);
+                }).describe("the AP receives that BAR intact without an agreement handler").within(0.001));
+    }
+    return test.once(on("sta1.udp").signal("packetSentToLower").filterPacket("udp.destPort == 5000")
+            .capture("payloadId", captureUdpPayload)
+            .describe("the station sends ordinary UDP traffic after both BARs").within(0.05))
+        .once(on("sta2.udp").signal("packetSentToUpper").assertEvent(isSelectedUdpPayload)
+            .describe("the selected UDP datagram still arrives through the AP").within(0.02));
+}
+
 Define_ProtocolTest(wifi_block_ack_known_bar)
 {
     return ProtocolTest("wifi_block_ack_known_bar")
@@ -275,10 +330,12 @@ network LifecycleBarNetwork extends WifiInfraNetwork {
 network = LifecycleBarNetwork
 *.sta1.wlan[*].mac.typename = "LifecycleBarMac"
 *.sta1.wlan[*].mac.hcf.typename = "LifecycleOrphanHcf"
-*.stimulus.scenario = ${scenario=0..2}
-*.tester.testName = ${"wifi_block_ack_orphan_bar","wifi_block_ack_known_bar","wifi_block_ack_orphan_data" ! scenario}
-*.sta1.app[0].startTime = ${scenario} == 1 ? 1s : 2s
-*.sta1.app[0].stopTime = ${scenario} == 1 ? 1.003s : 2.003s
+*.stimulus.scenario = ${scenario=0..3}
+*.tester.testName = ${"wifi_block_ack_orphan_bar","wifi_block_ack_known_bar","wifi_block_ack_orphan_data","wifi_block_ack_bar_disabled" ! scenario}
+*.ap.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} != 3
+*.sta1.wlan[*].mac.hcf.isBlockAckSupported = ${scenario} != 3
+*.sta1.app[0].startTime = ${scenario} == 1 ? 1s : ${scenario} == 3 ? 1.13s : 2s
+*.sta1.app[0].stopTime = ${scenario} == 1 ? 1.003s : ${scenario} == 3 ? 1.13005s : 2.003s
 *.sta1.app[0].sendInterval = 0.1ms
 sim-time-limit = 1.2s
 **.wlan[*].opMode = "g(mixed)" # Legacy QoS peers use the historical Basic Block Ack variant.
@@ -290,5 +347,7 @@ PROTOCOLTEST wifi_block_ack_orphan_bar: PASS
 PROTOCOLTEST wifi_block_ack_known_bar: PASS
 %contains: stdout
 PROTOCOLTEST wifi_block_ack_orphan_data: PASS
+%contains: stdout
+PROTOCOLTEST wifi_block_ack_bar_disabled: PASS
 %not-contains: stdout
 : FAIL
