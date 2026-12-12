@@ -41,11 +41,17 @@ class GroupMac : public Ieee80211Mac {
     int rts = 0;
     int data = 0;
     int responses = 0;
+    int64_t injectedTree = -1;
+    Ieee80211FrameType injectedType = ST_DATA;
+    Ptr<const Chunk> injectedBody;
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        auto body = packet->peekDataAt<Chunk>(header->getChunkLength(), packet->getDataLength() - header->getChunkLength() - B(4));
+        if (packet->getTreeId() != injectedTree || header->getType() != injectedType ||
+                !header->getReceiverAddress().isMulticast() || header->getDurationField() != SIMTIME_ZERO ||
+                !injectedBody || !body->containsSameData(*injectedBody))
+            throw cRuntimeError("A different packet replaced the selected group DATA or management frame");
         data++;
-        ASSERT(header->getReceiverAddress().isMulticast());
-        ASSERT(header->getDurationField() == SIMTIME_ZERO);
         Ieee80211Mac::sendDownFrame(packet);
     }
 };
@@ -113,6 +119,10 @@ class GroupHcf : public Hcf {
         auto packet = new Packet("policy-selection", header);
         packet->insertAtBack(body);
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        auto sender = check_and_cast<GroupMac *>(mac);
+        sender->injectedTree = packet->getTreeId();
+        sender->injectedType = header->getType();
+        sender->injectedBody = body;
         processUpperFrame(packet, header);
     }
 };
@@ -126,7 +136,8 @@ class GroupTest : public cSimpleModule {
         auto sender = check_and_cast<GroupMac *>(getModuleByPath("^.sender.wlan[0].mac"));
         check_and_cast<GroupHcf *>(sender->getSubmodule("hcf"))->inject();
         wait(SimTime(500, SIMTIME_US));
-        ASSERT(sender->data == 1);
+        if (sender->data != 1)
+            throw cRuntimeError("The selected group frame must be submitted exactly once");
         auto hcf = check_and_cast<GroupHcf *>(sender->getSubmodule("hcf"));
         ASSERT(hcf->finishes == 1);
         ASSERT(hcf->timeouts == 0);

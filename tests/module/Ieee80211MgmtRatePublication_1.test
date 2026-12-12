@@ -12,6 +12,7 @@ full STA stop, simplified STA stop, and the AP's static peer departure.
 #include <limits>
 
 #include "inet/common/Simsignals.h"
+#include "inet/common/packet/Packet.h"
 #include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtSta.h"
@@ -44,6 +45,26 @@ class RatePublicationAp : public Ieee80211MgmtAp
     }
 
   public:
+    void advertiseWithout54Mbps(const MacAddress& address)
+    {
+        Enter_Method("advertiseWithout54Mbps");
+        if (!beacon)
+            throw cRuntimeError("A Beacon is required before sending the refresh advertisement");
+        auto advertisement = makeShared<Ieee80211ProbeResponseFrame>();
+        advertisement->setSSID(beacon->getSSID());
+        advertisement->setChannelNumber(beacon->getChannelNumber());
+        advertisement->setBeaconInterval(beacon->getBeaconInterval());
+        advertisement->setSupportedRates(beacon->getSupportedRates());
+        advertisement->setExtendedSupportedRatesPresent(true);
+        auto extended = beacon->getExtendedSupportedRates();
+        if (extended.numRates != 4 || extended.rate[3] != 54 || extended.basicRate[3])
+            throw cRuntimeError("Expected 54 Mbps to be the last optional extended ERP rate");
+        extended.numRates--;
+        advertisement->setExtendedSupportedRates(extended);
+        advertisement->setChunkLength(beacon->getChunkLength() - B(1));
+        sendManagementFrame("RateRefreshProbeResponse", advertisement, ST_PROBERESPONSE, address);
+    }
+
     void request(const MacAddress& address, const Ptr<const Ieee80211AssociationRequestFrame>& body)
     {
         Enter_Method("request");
@@ -232,6 +253,10 @@ class RatePublicationTest : public cSimpleModule, public cListener
     Ieee80211Mib *apMib = nullptr;
     int rateNotifications = 0;
     int datarateNotifications = 0;
+    std::set<int> receivedRateAdvertisements;
+    cModule *staMac = nullptr;
+    cModule *apMac = nullptr;
+    bool refreshProbeReceived = false;
     Ptr<const Ieee80211BeaconFrame> expectedBeacon;
     Ptr<const Ieee80211AssociationResponseFrame> expectedAssociationResponse;
     int associationPublications = 0;
@@ -290,6 +315,70 @@ class RatePublicationTest : public cSimpleModule, public cListener
         ASSERT(state.supported.htMcs.empty() && state.operational.htMcs.empty() && state.basic.htMcs.empty());
     }
 
+    template<typename Frame>
+    void checkReceivedRateElements(const Packet *packet, b headerLength, size_t offset, bool apAdvertisement)
+    {
+        Packet body("received-rate-advertisement", packet->peekDataAt<Frame>(headerLength));
+        const auto bytes = body.peekDataAsBytes()->getBytes();
+        const std::set<uint8_t> expected = {2, 4, 11, 12, 18, 22, 24, 36, 48, 72, 96, 108};
+        const std::set<uint8_t> expectedBasic = {2, 4, 11, 12, 22, 24, 48};
+        std::set<uint8_t> rates, basic;
+        bool supported = false, extended = false;
+        while (offset + 2 <= bytes.size()) {
+            const auto id = bytes[offset++];
+            const auto length = bytes[offset++];
+            if (offset + length > bytes.size())
+                throw cRuntimeError("Truncated management information element");
+            if (id == 1 || id == 50) {
+                if ((id == 1 && (supported || length != 8)) || (id == 50 && (extended || length != 4)))
+                    throw cRuntimeError("Unexpected Supported Rates element length or duplication");
+                supported |= id == 1;
+                extended |= id == 50;
+                for (auto index = offset; index < offset + length; ++index) {
+                    uint8_t rate = bytes[index] & 0x7f;
+                    if (!rates.insert(rate).second)
+                        throw cRuntimeError("Repeated legacy rate in management information elements");
+                    if (bytes[index] & 0x80)
+                        basic.insert(rate);
+                }
+            }
+            offset += length;
+        }
+        if (offset != bytes.size() || !supported || !extended || rates != expected ||
+                (apAdvertisement && basic != expectedBasic))
+            throw cRuntimeError("Incorrect encoded ERP rates in received management frame");
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *value, cObject *details) override
+    {
+        auto packet = check_and_cast<Packet *>(value);
+        auto header = dynamicPtrCast<const Ieee80211MgmtHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (!header || !packet->findTag<SignalTimeInd>())
+            return;
+        auto type = header->getType();
+        if (header->getTransmitterAddress() == apMib->address && source == staMac) {
+            if (type == ST_BEACON)
+                checkReceivedRateElements<Ieee80211BeaconFrame>(packet, header->getChunkLength(), 12, true);
+            else if (type == ST_ASSOCIATIONRESPONSE && header->getReceiverAddress() == staMib->address)
+                checkReceivedRateElements<Ieee80211AssociationResponseFrame>(packet, header->getChunkLength(), 6, true);
+            else if (type == ST_PROBERESPONSE && header->getReceiverAddress() == staMib->address) {
+                auto body = packet->peekDataAt<Ieee80211ProbeResponseFrame>(header->getChunkLength());
+                if (body->getExtendedSupportedRatesPresent() && body->getExtendedSupportedRates().numRates == 3)
+                    refreshProbeReceived = true;
+                return;
+            }
+            else
+                return;
+        }
+        else if (type == ST_ASSOCIATIONREQUEST && header->getTransmitterAddress() == staMib->address &&
+                header->getReceiverAddress() == apMib->address &&
+                source == apMac)
+            checkReceivedRateElements<Ieee80211AssociationRequestFrame>(packet, header->getChunkLength(), 4, false);
+        else
+            return;
+        receivedRateAdvertisements.insert(type);
+    }
+
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
 
     virtual void initialize(int stage) override
@@ -317,6 +406,12 @@ class RatePublicationTest : public cSimpleModule, public cListener
             simpleSta->subscribe(Ieee80211Mib::rateStateChangedSignal, this);
             simpleAp->subscribe(Ieee80211Mib::rateStateChangedSignal, this);
             getModuleByPath("^.sta")->subscribe(cComponent::registerSignal("datarateChanged"), this);
+            staMac = getModuleByPath("^.sta.wlan[0].mac");
+            apMac = getModuleByPath("^.ap.wlan[0].mac");
+            staMac->subscribe(packetReceivedFromLowerSignal, this);
+            apMac->subscribe(packetReceivedFromLowerSignal, this);
+            scheduleAt(SimTime(420, SIMTIME_MS), new cMessage("advertiseRates"));
+            scheduleAt(SimTime(430, SIMTIME_MS), new cMessage("checkRefreshedRates"));
             scheduleAt(SimTime(500, SIMTIME_MS), new cMessage("checkAssociation"));
             scheduleAt(SimTime(630, SIMTIME_MS), new cMessage("checkStops"));
         }
@@ -402,6 +497,24 @@ class RatePublicationTest : public cSimpleModule, public cListener
 
     virtual void handleMessage(cMessage *message) override
     {
+        if (message->isName("advertiseRates")) {
+            auto ap = check_and_cast<RatePublicationAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
+            if (!staMib->bssStationData.isAssociated ||
+                    !staMib->getBssRateSet().operational.legacyRates.count(Mbps(54)))
+                throw cRuntimeError("Expected the station to associate before the over-the-air rate refresh");
+            ap->advertiseWithout54Mbps(staMib->address);
+            delete message;
+            return;
+        }
+        if (message->isName("checkRefreshedRates")) {
+            auto peer = staMib->findPeerRateSet(apMib->address);
+            const auto& bss = staMib->getBssRateSet();
+            if (!refreshProbeReceived || !staMib->bssStationData.isAssociated || !peer || *peer != bss ||
+                    bss.operational.legacyRates.count(Mbps(54)) || !bss.operational.legacyRates.count(Mbps(48)))
+                throw cRuntimeError("An over-the-air Probe Response from the associated AP did not refresh the published rates");
+            delete message;
+            return;
+        }
         if (!strcmp(message->getName(), "checkStops")) {
             ASSERT(apCleanupNotifications == 4);
             ASSERT(simpleTeardownNotifications == 1);
@@ -421,6 +534,8 @@ class RatePublicationTest : public cSimpleModule, public cListener
         }
         auto ap = check_and_cast<RatePublicationAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
         auto sta = check_and_cast<RatePublicationSta *>(getModuleByPath("^.sta.wlan[0].mgmt"));
+        if (receivedRateAdvertisements != std::set<int>{ST_BEACON, ST_ASSOCIATIONREQUEST, ST_ASSOCIATIONRESPONSE})
+            throw cRuntimeError("Missing Beacon, Association Request, or Association Response at the receiving MAC");
         ASSERT(staMib->bssStationData.isAssociated);
         ASSERT(apMib->bssAccessPointData.stations.at(staMib->address) == Ieee80211Mib::ASSOCIATED);
         ASSERT(ap->beacon != nullptr && ap->response != nullptr && sta->request != nullptr);

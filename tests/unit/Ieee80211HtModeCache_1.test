@@ -16,18 +16,17 @@ using namespace inet::units::values;
 
 %activity:
 
-const Ieee80211Htmcs *mcsModes[] = {
-    &Ieee80211HtmcsTable::htMcs0BW20MHz,
-    &Ieee80211HtmcsTable::htMcs0BW40MHz,
+const Ieee80211Htmcs *mcsModes[2][2] = {
+    {&Ieee80211HtmcsTable::htMcs0BW20MHz, &Ieee80211HtmcsTable::htMcs1BW20MHz},
+    {&Ieee80211HtmcsTable::htMcs0BW40MHz, &Ieee80211HtmcsTable::htMcs1BW40MHz},
 };
-for (int testCase = 0; testCase < 2; testCase++) {
-    const auto *mcsMode = mcsModes[testCase];
+auto checkRequestOrder = [](const Ieee80211Htmcs *mcsMode, int mcsIndex) {
     std::vector<const Ieee80211HtMode *> modes;
     for (int bandIndex = 0; bandIndex < 2; bandIndex++) {
-        bool use5Ghz = bandIndex == testCase;
+        bool use5Ghz = bandIndex == mcsIndex;
         auto band = use5Ghz ? Ieee80211HtMode::BAND_5GHZ : Ieee80211HtMode::BAND_2_4GHZ;
         for (int preambleIndex = 0; preambleIndex < 2; preambleIndex++) {
-            bool useGreenfield = preambleIndex == testCase;
+            bool useGreenfield = preambleIndex == mcsIndex;
             auto preambleFormat = useGreenfield ? Ieee80211HtPreambleMode::HT_PREAMBLE_GREENFIELD :
                     Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED;
             const auto *mode = Ieee80211HtCompliantModes::getCompliantMode(mcsMode, band,
@@ -35,7 +34,7 @@ for (int testCase = 0; testCase < 2; testCase++) {
             ASSERT(mode->getCenterFrequencyMode() == band);
             ASSERT(mode->getPreambleMode()->getPreambleFormat() == preambleFormat);
             ASSERT((mode->getLegacySignalMode() == nullptr) == useGreenfield);
-            ASSERT(mode->getHtMcsIndex() == 0);
+            ASSERT(mode->getHtMcsIndex() == mcsIndex);
             ASSERT(mode->getDataMode()->getBandwidth() == mcsMode->getBandwidth());
             ASSERT(!mode->isHtShortGuardInterval());
             // IEEE Std 802.11-2024, Table 19-25: band-specific HT PHY timing.
@@ -48,7 +47,10 @@ for (int testCase = 0; testCase < 2; testCase++) {
         }
     }
     ASSERT(modes.size() == 4);
-}
+};
+for (const auto& width : mcsModes)
+    for (int first = 0; first < 2; first++)
+        checkRequestOrder(width[first], first);
 
 EV << "HT mode cache preserves band, preamble format, and object reuse.\n";
 

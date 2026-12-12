@@ -1,7 +1,7 @@
 %description:
 Check start and finish order through the production frame sequence handler.
 Check empty first preparation and first transmit refusal with empty history.
-Check refusal after a completed DATA/ACK exchange without a failed-frame callback.
+Check refusal after injected DATA completion and matching ACK callbacks at the frame-sequence handler.
 
 %file: Observations.cc
 // Author: Miguel González-López
@@ -88,16 +88,19 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
         ASSERT(countValue->value == (kind == 2 ? 2 : 0));
         finishes++;
     }
-    void originatorProcessRtsProtectionFailed(Packet *) override { ASSERT(false); }
-    void originatorProcessFailedFrame(Packet *) override { ASSERT(false); }
+    void originatorProcessRtsProtectionFailed(Packet *) override { throw cRuntimeError("Unexpected RTS failure callback"); }
+    void originatorProcessFailedFrame(Packet *) override { throw cRuntimeError("Admission refusal invoked a failed-frame callback"); }
     void originatorProcessTransmittedFrame(Packet *packet) override {
-        ASSERT(kind == 2 && packet == submittedData && transmittedCallbacks == 0);
+        if (kind != 2 || packet != submittedData || transmittedCallbacks != 0)
+            throw cRuntimeError("Completion did not identify the selected DATA exactly once");
         transmittedCallbacks++;
         auto step = check_and_cast<TransmitStep *>(handler.getContext()->getLastStep());
         ASSERT(step->getPpduEnd() == simTime());
     }
     void originatorProcessReceivedFrame(Packet *response, Packet *packet) override {
-        ASSERT(kind == 2 && response == injectedAck && packet == submittedData && receivedCallbacks == 0);
+        if (kind != 2 || response != injectedAck || packet != submittedData || receivedCallbacks != 0 ||
+                transmittedCallbacks != 1 || response->peekAtFront<Ieee80211MacHeader>()->getType() != ST_ACK)
+            throw cRuntimeError("The handler did not pair the injected ACK with the completed DATA");
         receivedCallbacks++;
     }
     void scheduleStartRxTimer(simtime_t) override { ASSERT(kind == 2); timers++; }
@@ -119,7 +122,8 @@ class ObservationTest : public cSimpleModule, public IFrameSequenceHandler::ICal
                 wait(SimTime(16, SIMTIME_US));
                 injectedAck = new Packet("ACK", makeShared<Ieee80211AckFrame>());
                 handler.processResponse(injectedAck);
-                ASSERT(submissions == 2 && transmittedCallbacks == 1 && receivedCallbacks == 1);
+                if (submissions != 2 || transmittedCallbacks != 1 || receivedCallbacks != 1)
+                    throw cRuntimeError("Expected completion, one matched ACK, and one later rejected submission");
             }
             else
                 ASSERT(submissions == kind);

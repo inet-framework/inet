@@ -1,12 +1,22 @@
 %description:
+A later contender senses the first DATA PPDU and defers until at least
+DIFS after that PPDU finishes arriving.
 
-Carrier sense test for Ieee80211 in range concurrent and delayed mutual transmission.
+%file: CarrierSenseAudit.cc
+#include "../../lib/WifiCarrierSenseAudit.h"
 
 %file: test.ned
 
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple WifiCarrierSenseAudit {
+    parameters:
+        @class(::inet::ieee80211::WifiCarrierSenseAudit);
+        bool simultaneous = default(false);
+        bool energyOnly = default(false);
+}
 
 network Test
 {
@@ -15,6 +25,7 @@ network Test
         configurator: Ipv4NetworkConfigurator;
         host1: AdhocHost;
         host2: AdhocHost;
+        audit: WifiCarrierSenseAudit;
 }
 
 %inifile: omnetpp.ini
@@ -22,8 +33,7 @@ network Test
 [General]
 record-vector-results = false
 network = Test
-sim-time-limit = 100us
-record-eventlog = true
+sim-time-limit = 5ms
 ned-path = .;../../../../src
 
 **.arp.typename = "GlobalArp"
@@ -38,6 +48,15 @@ ned-path = .;../../../../src
 
 # mac
 **.contention.initialChannelBusy = false
+**.contention.backoffOptimization = false
+**.mac.dcf.channelAccess.cwMin = 0
+**.mac.dcf.channelAccess.cwMax = 0
+**.wlan[0].opMode = "g(erp)"
+**.wlan[0].bitrate = 6Mbps
+**.wlan[0].mac.qosStation = false
+**.mac.dcf.rtsPolicy.rtsThreshold = 3000B
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 2us
 
 # radio
 **.radio.receiver.energyDetection = -100dBm
@@ -59,15 +78,9 @@ ned-path = .;../../../../src
 *.host1.app[0].startTime = 0s
 *.host2.app[0].startTime = 3us
 
-%#--------------------------------------------------------------------------------------------------------------
-%# remove colorizing
-%subst: /\x1B\[[0-9;]*m//
-%#--------------------------------------------------------------------------------------------------------------
-%not-contains: results/General-#0.elog
-reception decision, impossible, unsuccessful
-%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Selected carrier-sense timings verified.
 %not-contains: stdout
 undisposed object:
 %not-contains: stderr
 undisposed object:
-%#--------------------------------------------------------------------------------------------------------------

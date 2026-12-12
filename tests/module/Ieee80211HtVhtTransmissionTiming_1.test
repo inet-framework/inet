@@ -23,8 +23,10 @@ class TimingProbe : public cSimpleModule, public cListener
     opp_component_ptr<cModule> medium;
     const IIeee80211Mode *ht = nullptr;
     const IIeee80211Mode *vht = nullptr;
+    IRadio *receiver = nullptr;
     int departures = 0;
     int deliveries = 0;
+    int busyChecks = 0;
 
     using cListener::receiveSignal;
 
@@ -32,6 +34,7 @@ class TimingProbe : public cSimpleModule, public cListener
     {
         medium = getParentModule()->getSubmodule("radioMedium");
         medium->subscribe(IRadioMedium::signalDepartureStartedSignal, this);
+        receiver = check_and_cast<IRadio *>(getModuleByPath("^.receiver.radio"));
         ht = Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs7BW20MHz,
             Ieee80211HtMode::BAND_5GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT);
         vht = Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss2,
@@ -43,18 +46,27 @@ class TimingProbe : public cSimpleModule, public cListener
 
     void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
     {
+        Enter_Method_Silent();
         auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
         bool isVht = departures == 1;
-        ASSERT(transmission->getMode() == (isVht ? vht : ht));
+        auto expectedMode = isVht ? vht : ht;
+        auto expectedLength = B(isVht ? 3120 : 1560);
         auto header = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
-        ASSERT(header->getLengthField() == B(isVht ? 3120 : 1560));
         auto duration = transmission->getEndTime() - transmission->getStartTime();
-        ASSERT(transmission->getPreambleDuration() == SimTime(isVht ? 36 : 28, SIMTIME_US));
-        ASSERT(transmission->getHeaderDuration() == SimTime(8, SIMTIME_US));
+        if (transmission->getMode() != expectedMode || header->getLengthField() != expectedLength)
+            throw cRuntimeError("The departure has a different PHY mode or PSDU length");
         // 49 short-GI symbols are 176.4 us before the TXTIME adjustment.
-        ASSERT(transmission->getMode()->getDataMode()->getDuration(B(isVht ? 3120 : 1560)) == SimTime(176400, SIMTIME_NS));
-        ASSERT(transmission->getDataDuration() == SimTime(180, SIMTIME_US));
-        ASSERT(duration == SimTime(isVht ? 224 : 216, SIMTIME_US));
+        if (expectedMode->getDataMode()->getDuration(expectedLength) != SimTime(176400, SIMTIME_NS) ||
+                transmission->getPreambleDuration() != SimTime(isVht ? 36 : 28, SIMTIME_US) ||
+                transmission->getHeaderDuration() != SimTime(8, SIMTIME_US) ||
+                transmission->getDataDuration() != SimTime(180, SIMTIME_US) ||
+                duration != SimTime(isVht ? 224 : 216, SIMTIME_US))
+            throw cRuntimeError("The actual short-GI PPDU has incorrect preamble, header, DATA or total airtime");
+        // The modeled receiver is one metre away. Margin of 100 ns includes
+        // propagation but still probes inside the 3.6 µs short-GI rounding.
+        auto expectedEnd = transmission->getStartTime() + SimTime(isVht ? 224 : 216, SIMTIME_US);
+        scheduleAt(expectedEnd - SimTime(100, SIMTIME_NS), new cMessage("busy-before-rounded-end", 3));
+        scheduleAt(expectedEnd + SimTime(100, SIMTIME_NS), new cMessage("idle-after-rounded-end", 4));
         departures++;
     }
 
@@ -63,9 +75,9 @@ class TimingProbe : public cSimpleModule, public cListener
         if (!message->isSelfMessage()) {
             auto packet = check_and_cast<Packet *>(message);
             bool isVht = deliveries == 1;
-            ASSERT(!packet->hasBitError());
-            ASSERT(packet->getTag<Ieee80211ModeInd>()->getMode() == (isVht ? vht : ht));
-            ASSERT(packet->getDataLength() == B(isVht ? 3120 : 1560));
+            if (packet->hasBitError() || packet->getTag<Ieee80211ModeInd>()->getMode() != (isVht ? vht : ht) ||
+                    packet->getDataLength() != B(isVht ? 3120 : 1560))
+                throw cRuntimeError("The matching short-GI PPDU must arrive intact at the expected mode and length");
             delete packet;
             deliveries++;
             return;
@@ -73,9 +85,18 @@ class TimingProbe : public cSimpleModule, public cListener
         int kind = message->getKind();
         delete message;
         if (kind == 2) {
-            ASSERT(departures == 2 && deliveries == 2);
+            if (departures != 2 || deliveries != 2 || busyChecks != 4)
+                throw cRuntimeError("Missing selected HT/VHT transmission, delivery or reception state observation");
             EV << "HT and VHT short-GI departures and deliveries verified\n";
             endSimulation();
+            return;
+        }
+        if (kind == 3 || kind == 4) {
+            auto state = receiver->getReceptionState();
+            bool busy = state == IRadio::RECEPTION_STATE_BUSY || state == IRadio::RECEPTION_STATE_RECEIVING;
+            if ((kind == 3 && !busy) || (kind == 4 && state != IRadio::RECEPTION_STATE_IDLE))
+                throw cRuntimeError("The receiver did not hold its medium-busy state until the rounded PPDU end");
+            busyChecks++;
             return;
         }
         bool isVht = kind == 1;

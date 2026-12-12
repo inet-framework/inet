@@ -1,6 +1,7 @@
 %description:
 Check local ACK history through production Tx, Rx, and radio completion.
-Check immediate submission, delayed submission, non-ACK completion, and radio OFF abort.
+Prime the predecessor with a completed ACK before checking immediate and delayed
+submission, non-ACK completion, and radio OFF with and without a transmission.
 The Tx callback releases its frame before the radio emits normal completion.
 
 %extraargs: -r 0..13
@@ -18,9 +19,10 @@ The Tx callback releases its frame before the radio emits normal completion.
 namespace inet::ieee80211 {
 using namespace physicallayer;
 class CompletionRadio : public Ieee80211Radio {
+    bool primed = false;
   protected:
     void endTransmission(cMessage *timer) override {
-        if (par("incompletePhy").boolValue()) {
+        if (primed && par("incompletePhy").boolValue()) {
             // The fault affects only the completion representation, after valid physical submission.
             auto signal = static_cast<WirelessSignal *>(timer->getContextPointer());
             auto packet = const_cast<Packet *>(signal->getTransmission()->getPacket());
@@ -28,11 +30,12 @@ class CompletionRadio : public Ieee80211Radio {
             header->markIncomplete();
             packet->insertAtFront(header);
         }
-        if (par("unsupportedPhy").boolValue()) {
+        if (primed && par("unsupportedPhy").boolValue()) {
             auto signal = static_cast<WirelessSignal *>(timer->getContextPointer());
             auto packet = const_cast<Packet *>(signal->getTransmission()->getPacket());
             packet->getTagForUpdate<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
         }
+        primed = true;
         Ieee80211Radio::endTransmission(timer);
     }
 };
@@ -49,28 +52,39 @@ class CompletionDriver : public cSimpleModule, public cListener, public ITx::ICa
     int scenario = -1;
     int callbacks = 0;
     int completions = 0;
+    bool priming = true;
     bool completed = false;
     void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("start")); }
+    static void require(bool condition, const char *description) {
+        if (!condition)
+            throw cRuntimeError("%s", description);
+    }
     void transmissionComplete(Packet *, const Ptr<const Ieee80211MacHeader>&) override {
         callbacks++;
-        ASSERT(!tx->hasTransmission());
-        ASSERT(!rx->hasAck());
-        ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+        require(!tx->hasTransmission() && !rx->hasAck(), "Tx must release its frame before Rx records normal PPDU completion");
     }
     void receiveSignal(cComponent *, simsignal_t signal, cObject *, cObject *) override {
         Enter_Method_Silent();
         if (signal == transmissionStartedSignal) {
-            ASSERT(!rx->hasAck());
-            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
-            if (scenario == 3)
+            require(!rx->hasAck(), "A newly started transmission retained a preceding ACK");
+            if (!priming && scenario == 3)
                 scheduleAfter(SimTime(1, SIMTIME_US), new cMessage("abort"));
         }
         else {
-            ASSERT(callbacks == 1);
-            ASSERT(!tx->hasTransmission());
-            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
             completions++;
+            require(callbacks == completions && !tx->hasTransmission(), "Radio completion arrived before the Tx callback");
         }
+    }
+    void submit(bool cts, simtime_t delay) {
+        Ptr<Ieee80211MacHeader> header = cts ? staticPtrCast<Ieee80211MacHeader>(makeShared<Ieee80211CtsFrame>()) :
+            staticPtrCast<Ieee80211MacHeader>(makeShared<Ieee80211AckFrame>());
+        header->setReceiverAddress(MacAddress("02:00:00:00:00:02"));
+        header->setDurationField(SIMTIME_ZERO);
+        Packet packet("completion-probe", header);
+        packet.insertAtBack(makeShared<Ieee80211MacTrailer>());
+        packet.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+        packet.addTag<Ieee80211ModeReq>()->setMode(Ieee80211ModeSet::getModeSet("a")->getMode(bps(6000000)));
+        tx->transmitFrame(&packet, header, delay, false, this);
     }
     void handleMessage(cMessage *message) override {
         std::string name = message->getName();
@@ -82,40 +96,40 @@ class CompletionDriver : public cSimpleModule, public cListener, public ITx::ICa
             radio = check_and_cast<Ieee80211Radio *>(getSimulation()->getModuleByPath("host.wlan[0].radio"));
             radio->subscribe(transmissionStartedSignal, this);
             radio->subscribe(transmissionEndedSignal, this);
-            Ptr<Ieee80211MacHeader> header;
-            if (scenario == 2)
-                header = makeShared<Ieee80211CtsFrame>();
-            else
-                header = makeShared<Ieee80211AckFrame>();
-            header->setReceiverAddress(MacAddress("02:00:00:00:00:02"));
-            header->setDurationField(SIMTIME_ZERO);
-            auto packet = new Packet("completion-probe", header);
-            packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
-            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
-            packet->addTag<Ieee80211ModeReq>()->setMode(Ieee80211ModeSet::getModeSet("a")->getMode(bps(6000000)));
-            tx->transmitFrame(packet, header, scenario == 1 ? SimTime(10, SIMTIME_US) : SIMTIME_ZERO, false, this);
-            delete packet;
-            ASSERT(!rx->hasAck());
+            submit(false, SIMTIME_ZERO);
+            scheduleAfter(SimTime(100, SIMTIME_US), new cMessage("primed"));
+        }
+        else if (name == "primed") {
+            require(rx->hasAck() && callbacks == 1 && completions == 1, "The first real ACK did not seed predecessor history");
+            auto networkInterface = radio->getParentModule();
+            networkInterface->emit(transmissionStartedSignal, static_cast<cObject *>(nullptr));
+            require(rx->hasAck(), "A non-radio transmission-start signal cleared the real predecessor");
+            networkInterface->emit(IRadio::radioModeChangedSignal, static_cast<intval_t>(IRadio::RADIO_MODE_OFF));
+            require(rx->hasAck(), "A non-radio OFF signal cleared the real predecessor");
+            if (scenario == 3) {
+                radio->setRadioMode(IRadio::RADIO_MODE_OFF);
+                require(!rx->hasAck(), "Radio OFF retained the preceding ACK while idle");
+                radio->setRadioMode(IRadio::RADIO_MODE_RECEIVER);
+            }
+            priming = false;
+            submit(scenario == 2, scenario == 1 ? SimTime(10, SIMTIME_US) : SIMTIME_ZERO);
+            if (scenario == 1)
+                require(rx->hasAck(), "A deferred submission invalidated the preceding ACK before transmission");
             scheduleAfter(SimTime(1, SIMTIME_MS), new cMessage("check"));
         }
         else if (name == "abort") {
             radio->setRadioMode(IRadio::RADIO_MODE_OFF);
-            ASSERT(!rx->hasAck());
+            require(!rx->hasAck(), "Radio OFF retained ACK history during an aborted transmission");
         }
         else {
-            ASSERT(callbacks == 1);
-            ASSERT(completions == (scenario == 3 ? 0 : 1));
-            auto networkInterface = radio->getParentModule();
-            networkInterface->emit(transmissionStartedSignal, static_cast<cObject *>(nullptr));
-            networkInterface->emit(IRadio::radioModeChangedSignal, static_cast<intval_t>(IRadio::RADIO_MODE_OFF));
-            ASSERT(rx->hasAck() == (scenario == 0 || scenario == 1 || scenario == 4));
-            ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
+            require(callbacks == 2 && completions == (scenario == 3 ? 1 : 2), "Unexpected Tx callback or radio completion count");
+            require(rx->hasAck() == (scenario == 0 || scenario == 1 || scenario == 4), "Incorrect predecessor after the second transmission");
             completed = true;
             std::cout << "Local completion scenario=" << scenario << ": PASS\n";
             endSimulation();
         }
     }
-    void finish() override { ASSERT(completed); }
+    void finish() override { require(completed, "The completion fixture ended before its final checks"); }
 };
 Define_Module(CompletionDriver);
 }

@@ -76,6 +76,8 @@ ned-path = .;../../../../src;../../lib
 **.receiver.app[0].typename = "UdpSink"
 **.receiver.app[0].localPort = 21
 **.sender.wlan[*].mac.typename = "Ieee80211Mac"
+**.sender.wlan[*].mac.dcf.typename = "RetransmissionAuditDcf"
+**.sender.wlan[*].mac.dcf.expectedDelivered = "MPDU-1"
 **.sender.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 1500B
 **.sender.wlan[*].mac.dcf.channelAccess.cwMin = 15
 **.sender.wlan[*].mac.dcf.channelAccess.cwMin = 1023
@@ -86,23 +88,23 @@ ned-path = .;../../../../src;../../lib
 
 %contains-regex: stdout
 .*
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 31 SRC = 1 LRC = 0 SSRC = 1 and SLRC = 0
+Observed retry state: CW = 31 SRC = 1 LRC = 0 SSRC = 1 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 63 SRC = 2 LRC = 0 SSRC = 2 and SLRC = 0
+Observed retry state: CW = 63 SRC = 2 LRC = 0 SSRC = 2 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 127 SRC = 3 LRC = 0 SSRC = 3 and SLRC = 0
+Observed retry state: CW = 127 SRC = 3 LRC = 0 SSRC = 3 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 255 SRC = 4 LRC = 0 SSRC = 4 and SLRC = 0
+Observed retry state: CW = 255 SRC = 4 LRC = 0 SSRC = 4 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 511 SRC = 5 LRC = 0 SSRC = 5 and SLRC = 0
+Observed retry state: CW = 511 SRC = 5 LRC = 0 SSRC = 5 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 1023 SRC = 6 LRC = 0 SSRC = 6 and SLRC = 0
+Observed retry state: CW = 1023 SRC = 6 LRC = 0 SSRC = 6 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 7 and SLRC = 0
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 7 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 31 SRC = 1 LRC = 0 SSRC = 8 and SLRC = 0
+Observed retry state: CW = 31 SRC = 1 LRC = 0 SSRC = 8 and SLRC = 0
 .*
 
 %#--------------------------------------------------------------------------------------------------------------
@@ -111,4 +113,7 @@ undisposed object:
 %not-contains: stderr
 undisposed object:
 %#--------------------------------------------------------------------------------------------------------------
+
+%contains: stdout
+All scripted exchange outcomes and application payloads verified.
 

@@ -1,6 +1,7 @@
 %description:
 The next fragment must match the receiver, QoS TID, sequence number and allocation
 of the preceding fragment, and its fragment number must be exactly one higher.
+The HT continuation helper excludes aggregate-marked MPDUs on either side.
 
 %includes:
 #include "inet/linklayer/ieee80211/mac/Ieee80211DataSequenceTag_m.h"
@@ -48,9 +49,15 @@ ASSERT(!FrameSequenceContext::isNextFragment(&previous, &candidate));
 setFragment(previous, receiver, 3, 4095, 0, false, 7);
 setFragment(candidate, receiver, 3, 4095, 1, false, 7);
 ASSERT(!FrameSequenceContext::isNextFragment(&previous, &candidate));
-setFragment(previous, receiver, 3, 4095, 0, true, 7, true);
-setFragment(candidate, receiver, 3, 4095, 1, false, 7, true);
-ASSERT(!FrameSequenceContext::isNextFragment(&previous, &candidate));
+for (bool previousAggregated : {false, true}) {
+    for (bool candidateAggregated : {false, true}) {
+        setFragment(previous, receiver, 3, 4095, 0, true, 7, previousAggregated);
+        setFragment(candidate, receiver, 3, 4095, 1, false, 7, candidateAggregated);
+        if (FrameSequenceContext::isNextFragment(&previous, &candidate) != (!previousAggregated && !candidateAggregated))
+            throw cRuntimeError("Unexpected HT fragment continuation for aggregate flags %d/%d",
+                    previousAggregated, candidateAggregated);
+    }
+}
 EV << "Fragment continuation identity checked\n";
 
 %contains: stdout

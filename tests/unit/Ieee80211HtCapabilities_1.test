@@ -1,6 +1,5 @@
 %description:
-Verify directional HT negotiation and association-response classification,
-including acceptance of a genuinely legacy AP.
+Verify directional HT negotiation, operation width, and capability element validation.
 
 %includes:
 // Author: Miguel González-López
@@ -61,18 +60,30 @@ ASSERT(negotiated.localRxPeerTx.receiverLdpc);
 ASSERT(negotiated.localTxPeerRx.receiverMaxAmpduLengthExponent == 3);
 ASSERT(negotiated.localRxPeerTx.receiverMaxAmpduLengthExponent == 1);
 
-// A 20 MHz-only peer may join a 20/40 MHz BSS.
+// The directional result in a 20/40 MHz BSS must restrict a 20 MHz-only peer.
 local.supportedChannelWidths.insert(MHz(40));
 operation.operatingChannelWidth = MHz(40);
+operation.primaryChannel = 5;
+operation.secondaryChannelOffset = 1;
+const auto *band = physicallayer::Ieee80211CompliantBands::getBand("2.4 GHz");
+auto widthElement = makeHtOperationElement(band, operation);
+if (widthElement.primaryChannel != 6 || widthElement.secondaryChannelOffset != 1)
+    throw cRuntimeError("Invalid 20/40 MHz BSS operation fixture");
+operation = makeHtOperation(band, widthElement);
 negotiated = negotiateHtCapabilities(local, peer, operation);
-ASSERT(negotiated.localTxPeerRx.valid);
-ASSERT(negotiated.localTxPeerRx.supportedChannelWidths.count(MHz(20)) == 1);
+if (!negotiated.localTxPeerRx.valid || negotiated.localTxPeerRx.supportedChannelWidths != std::set<Hz>{MHz(20)} ||
+        negotiated.localRxPeerTx.supportedChannelWidths != std::set<Hz>{MHz(20)})
+    throw cRuntimeError("The directional result must restrict a 20 MHz-only peer to 20 MHz");
 
 // Table 9-226 permits an undefined Tx MCS set; unknown is not "cannot transmit".
 peer.txMcsSetDefined = false;
 peer.txMcsNss = Ieee80211HtMcsNssMap();
 negotiated = negotiateHtCapabilities(local, peer, operation);
-ASSERT(negotiated.localRxPeerTx.valid);
+if (!negotiated.localRxPeerTx.valid ||
+        std::any_of(negotiated.localRxPeerTx.supportedMcs.begin(), negotiated.localRxPeerTx.supportedMcs.end(),
+                [](bool supported) { return supported; }) ||
+        !negotiated.localTxPeerRx.valid || !negotiated.localTxPeerRx.supportedMcs[0])
+    throw cRuntimeError("The missing Tx MCS advertisement must remain unknown without clearing known Rx capabilities");
 
 operation.basicMcsSupported[8] = true;
 ASSERT(!supportsBasicHtMcsSet(peer, operation));
@@ -165,7 +176,7 @@ expectRejected(malformedUnequal, "Malformed HT Tx Maximum Number of Spatial Stre
 malformedUnequal.txMaxNss = 5;
 expectRejected(malformedUnequal, "Malformed HT Tx Maximum Number of Spatial Streams: 5");
 
-EV << "HT directional and legacy association checks passed.\n";
+EV << "HT directional capability and operation checks passed.\n";
 
 %contains: stdout
-HT directional and legacy association checks passed.
+HT directional capability and operation checks passed.

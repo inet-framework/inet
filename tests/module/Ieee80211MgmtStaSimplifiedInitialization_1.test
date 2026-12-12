@@ -44,7 +44,11 @@ class TestInitializationObserver : public cSimpleModule
             if (stage == INITSTAGE_NETWORK_CONFIGURATION) {
                 ASSERT(apMib->bssData.ssid == "review-ssid");
                 ASSERT(staMib->bssData.ssid == apMib->bssData.ssid);
-                ASSERT(configurator->getTestWirelessId(apInterface) == configurator->getTestWirelessId(staInterface));
+                auto otherInterface = check_and_cast<NetworkInterface *>(getModuleByPath("^.otherAp.wlan[0]"));
+                if (configurator->getTestWirelessId(apInterface) != "radioMedium:review-ssid" ||
+                        configurator->getTestWirelessId(staInterface) != "radioMedium:review-ssid" ||
+                        configurator->getTestWirelessId(otherInterface) != "radioMedium:other-ssid")
+                    throw cRuntimeError("Wireless topology groups must use the associated SSID before network configuration");
                 ASSERT(!staMib->address.isUnspecified());
                 ASSERT(apMib->bssAccessPointData.stations.find(MacAddress::UNSPECIFIED_ADDRESS) == apMib->bssAccessPointData.stations.end());
                 ASSERT(apMib->bssAccessPointData.stations.at(staMib->address) == ieee80211::Ieee80211Mib::ASSOCIATED);
@@ -169,6 +173,11 @@ network Ieee80211MgmtStaSimplifiedInitializationTestNetwork
                 wlan[*].mgmt.typename = "Ieee80211MgmtApSimplified";
                 wlan[*].agent.typename = "";
         }
+        otherAp: AccessPoint {
+            parameters:
+                wlan[*].mgmt.typename = "Ieee80211MgmtApSimplified";
+                wlan[*].agent.typename = "";
+        }
         observer: TestInitializationObserver;
 }
 
@@ -185,6 +194,8 @@ record-scalar-results = false
 *.ap.wlan[0].address = "02:00:00:00:00:01"
 *.sta.wlan[0].address = "auto"
 *.ap.wlan[0].mgmt.ssid = "review-ssid"
+*.otherAp.wlan[0].address = "02:00:00:00:00:02"
+*.otherAp.wlan[0].mgmt.ssid = "other-ssid"
 *.ap.wlan[0].radio.channelNumber = 6
 *.sta.wlan[0].mgmt.accessPointAddress = "02:00:00:00:00:01"
 **.wlan[0].opMode = "n(mixed-2.4Ghz)"

@@ -103,23 +103,34 @@ const MacAddress legacyAddress("02:00:00:00:00:03");
 
 // HT Operation carries the standards-facing primary channel (Table 9-230/11.14),
 // which is converted to the internal received channel index.
-ASSERT(storeSerializedDiscovery(sta, makeDiscovery(false, 0, 6, true), beaconAddress, 6));
-ASSERT(sta.lookupAP(beaconAddress)->channel == 6);
+if (!storeSerializedDiscovery(sta, makeDiscovery(false, 6, 6, true), beaconAddress, 6) ||
+        sta.lookupAP(beaconAddress)->channel != 6)
+    throw cRuntimeError("A valid Beacon must populate its HT primary channel");
 sta.changeChannel(sta.lookupAP(beaconAddress)->channel);
 ASSERT(sta.changedChannel == 6);
 
 // Probe Response follows the same discovery rule. Its concrete subtype is
-// decoded above, and the serialized DSSS channel field is ignored in favor
-// of HT Operation.
-ASSERT(storeSerializedDiscovery(sta, makeDiscovery(true, 3, 13, true), probeAddress, 13));
-ASSERT(sta.lookupAP(probeAddress)->channel == 13);
+// decoded independently of Beacon reception.
+if (!storeSerializedDiscovery(sta, makeDiscovery(true, 13, 13, true), probeAddress, 13) ||
+        sta.lookupAP(probeAddress)->channel != 13)
+    throw cRuntimeError("A valid Probe Response must populate its HT primary channel");
 sta.changeChannel(sta.lookupAP(probeAddress)->channel);
 ASSERT(sta.changedChannel == 13);
 
-// When both packet-domain fields are available, the HT primary remains the
-// deterministic authority even if the legacy field disagrees.
-storePacketDomainDiscovery(sta, makeDiscovery(true, 3, 13, true), probeAddress);
-ASSERT(sta.lookupAP(probeAddress)->channel == 13);
+// Model input controls deliberately supply conflicting channel fields.
+// The received channel must agree with HT Operation, and an accepted refresh
+// must actually replace the previous cached channel and advertisement.
+const MacAddress mismatchedAddress("02:00:00:00:00:04");
+if (storeSerializedDiscovery(sta, makeDiscovery(false, 6, 6, true), mismatchedAddress, 7) ||
+        sta.lookupAP(mismatchedAddress))
+    throw cRuntimeError("A Beacon whose HT primary and received channels differ must not populate the AP cache");
+auto conflictingRefresh = makeDiscovery(true, 3, 11, true);
+if (!storePacketDomainDiscovery(sta, conflictingRefresh, probeAddress, 11) ||
+        sta.lookupAP(probeAddress)->channel != 11 || sta.lookupAP(probeAddress)->htOperation.primaryChannel != 11)
+    throw cRuntimeError("An accepted refresh must use its validated HT primary over the conflicting legacy channel");
+if (!storePacketDomainDiscovery(sta, makeDiscovery(true, 13, 13, true), probeAddress, 13) ||
+        sta.lookupAP(probeAddress)->channel != 13)
+    throw cRuntimeError("The follow-up valid Probe Response must restore the previous channel");
 
 // Invalid refreshes are rejected without changing the existing cached AP or
 // raising a runtime error at the peer-input boundary.

@@ -14,12 +14,14 @@ while falling back to legacy operational modes.
 #include "inet/common/packet/Packet.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
+#include "inet/linklayer/ieee80211/mac/rateselection/Ieee80211PeerModeSelection.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/RateSelection.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtSta.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet {
@@ -60,6 +62,13 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
         mib->localHtCapabilities.supportedChannelWidths.insert(MHz(40));
         mib->localHtCapabilities.shortGi20 = true;
         mib->localHtCapabilities.shortGi40 = true;
+    }
+
+    void setLocalMcs16(bool enabled)
+    {
+        Enter_Method("setLocalMcs16");
+        mib->localHtCapabilities.rxMcsSupported[16] = enabled;
+        mib->localHtCapabilities.txMcsNss.maxMcsPerNss[2] = enabled ? 0 : -1;
     }
 
     const ApInfo *getCachedAp(const MacAddress& address) const
@@ -343,6 +352,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
 
         // 4. Subsequent Beacon disables Short Guard Interval (20 MHz, Long GI)
         wait(SimTime(1, SIMTIME_US));
+        mgmt->setLocalMcs16(true);
         mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false, {16});
         ASSERT(mgmt->isAssociatedForTest());
         ASSERT(mgmt->hasPeerHtState(apAddress));
@@ -353,6 +363,13 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
 
         // 5. A subsequent Beacon removes optional MCS 16.
         ASSERT(mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[16]);
+        const auto *modeSet = physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)");
+        const auto *requested = modeSet->getMode(Mbps(19.5), MHz(20), 3);
+        auto selectOptionalMode = [&]() {
+            return selectPeerCompatibleMode(modeSet, mgmt->getPeerHtState(apAddress), requested, apAddress);
+        };
+        if (requested->getHtMcsIndex() != 16 || selectOptionalMode() != requested)
+            throw cRuntimeError("The initial advertisement must make optional MCS 16 selectable");
         wait(SimTime(1, SIMTIME_US));
         mgmt->deliverBeaconFrame(apAddress, true, 20, 0, false, false);
         ASSERT(mgmt->isAssociatedForTest());
@@ -361,6 +378,11 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         ASSERT(!mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[16]);
         ASSERT(mgmt->getPeerHtState(apAddress)->negotiatedCapabilities.localTxPeerRx.supportedMcs[0]);
         ASSERT(mgmt->getPeerHtState(apAddress)->negotiatedCapabilities.localTxPeerRx.supportedMcs[7]);
+        const auto *selected = selectOptionalMode();
+        if (selected->getHtMcsIndex() < 0 || selected->getHtMcsIndex() >= 16 ||
+                selected->getDataMode()->getBandwidth() != MHz(20) || selected->isHtShortGuardInterval())
+            throw cRuntimeError("The peer-compatible mode did not demote from MCS 16 after its removal");
+        mgmt->setLocalMcs16(false);
         checkUnicastMode(MHz(20), false, 7);
 
         // 6. Exercise defensive fallback when the existing HT AP omits its HT elements.

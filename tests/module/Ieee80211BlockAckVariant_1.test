@@ -3,14 +3,32 @@ Check profile validation through production HCF initialization.
 Accept the default, explicit Basic, and explicit Compressed profiles.
 Reject unknown values with support enabled or disabled.
 Reject delayed policy for Compressed before any ADDBA transmission.
+For accepted settings, require the initialized HCFs to carry traffic. Confirm
+that the immediate Basic profile establishes an agreement at each peer and
+that disabled Block Ack support carries traffic without creating agreements.
 
 %testprog: python3 check-profile.py
 
 %file: profile.ini
 [General]
 network = inet.showcases.wireless.blockack.BlockAckShowcase
+*.host1.numApps = 1
+*.host1.app[0].typename = "UdpBasicApp"
+*.host1.app[0].destAddresses = "host2"
+*.host1.app[0].destPort = 5000
+*.host1.app[0].startTime = 10ms
+*.host1.app[0].stopTime = 30ms
+*.host1.app[0].sendInterval = 2ms
+*.host1.app[0].messageLength = 100B
+*.host2.numApps = 1
+*.host2.app[0].typename = "UdpSink"
+*.host2.app[0].localPort = 5000
+*.host*.ipv4.arp.typename = "GlobalArp"
 **.wlan[*].mac.qosStation = true
+**.wlan[*].classifier.typename = "QosClassifier"
+**.wlan[*].classifier.udpPortUpMap = "5000 VO"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
+**.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 cmdenv-express-mode = false
 **.mac.hcf.cmdenv-log-level = info
 
@@ -18,6 +36,7 @@ cmdenv-express-mode = false
 # Author: Miguel González-López
 from pathlib import Path
 import os
+import re
 import subprocess
 
 root = Path.cwd().parents[3]
@@ -33,13 +52,15 @@ for policies in [("originator",), ("recipient",), ("originator", "recipient")]:
     cases.append(("compressed", True, policies,
                   "Compressed Block Ack does not support delayedAckPolicySupported"))
     cases.append(("basic", True, policies, None))
-for variant, supported, policies, diagnostic in cases:
+for number, (variant, supported, policies, diagnostic) in enumerate(cases):
     launcher = [str(root / "bin/inet")]
     if os.environ.get("INET_TEST_OPP_RUN", "").endswith("_dbg"):
         launcher.append("--debug")
+    result_file = Path.cwd() / "results" / f"profile-{number}.sca"
+    result_file.unlink(missing_ok=True)
     command = [*launcher, "-u", "Cmdenv", "-f", str(Path.cwd() / "profile.ini"), "-c", "General", "-r", "0",
-               "--sim-time-limit=0s", "--record-vector-results=false", "--record-scalar-results=false",
-               f"--result-dir={Path.cwd() / 'results'}",
+               "--sim-time-limit=50ms", "--record-vector-results=false",
+               f"--output-scalar-file={result_file}",
                f"--**.wlan[*].mac.hcf.isBlockAckSupported={'true' if supported else 'false'}"]
     if variant is not None:
         command.append(f'--**.wlan[*].mac.hcf.blockAckVariant="{variant}"')
@@ -53,8 +74,21 @@ for variant, supported, policies, diagnostic in cases:
         if supported:
             profile = variant or "compressed"
             assert f"Block Ack profile: {profile}" in result.stdout, (variant, result.stdout)
+        scalars = result_file.read_text()
+        delivered = re.findall(r"^scalar \S+\.host2\.app\[0\] packetReceived:count (\d+)$", scalars, re.MULTILINE)
+        assert delivered == ["10"], (variant, supported, delivered, result.stdout)
+        if variant == "basic" and not policies:
+            agreements = re.findall(r"^scalar \S+\.mac\.hcf blockAckAgreementAdded:count (\d+)$", scalars, re.MULTILINE)
+            assert len(agreements) == 2 and all(int(count) > 0 for count in agreements), agreements
+            for frame in ("AddbaReq", "AddbaResponse"):
+                assert re.search(rf"Transmission started: [^\n]*\b{frame}\b", result.stdout), frame
+        if not supported:
+            agreements = re.findall(r"^scalar \S+\.mac\.hcf blockAckAgreementAdded:count (\d+)$", scalars, re.MULTILINE)
+            assert agreements == ["0", "0"], agreements
     else:
-        assert result.returncode != 0 and diagnostic in result.stdout, (variant, supported, result.stdout)
+        assert (result.returncode != 0 and diagnostic in result.stdout and "Initializing" in result.stdout
+                and "Running simulation" not in result.stdout and not result_file.exists()), (
+            variant, supported, result.stdout)
 print("Block Ack profile initialization checks passed.")
 
 %contains: stdout

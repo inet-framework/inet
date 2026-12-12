@@ -21,6 +21,7 @@ class TestIeee80211AgentSta : public Ieee80211AgentSta
   public:
     int associateConfirms = 0;
     int reassociateConfirms = 0;
+    std::vector<std::pair<Ieee80211PrimResultCode, MacAddress>> reassociationResults;
 
     void setPreviousAp(const MacAddress& address) { prevAP = address; }
     const MacAddress& getPreviousAp() const { return prevAP; }
@@ -43,6 +44,7 @@ class TestIeee80211AgentSta : public Ieee80211AgentSta
     virtual void processReassociateConfirm(Ieee80211Prim_ReassociateConfirm *resp) override
     {
         reassociateConfirms++;
+        reassociationResults.emplace_back(resp->getResultCode(), resp->getAddress());
         Ieee80211AgentSta::processReassociateConfirm(resp);
     }
 };
@@ -69,6 +71,7 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
 
   public:
     int scanCommands = 0;
+    int disassociationFrames = 0;
     bool forcePreflightRefusal = false;
 
     void setAssociated(const MacAddress& address)
@@ -112,7 +115,8 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     void terminateCurrentAp(const MacAddress& address)
     {
         Enter_Method("terminateCurrentAp");
-        ASSERT(terminateCurrentAssociationFromPeer(address));
+        if (!terminateCurrentAssociationFromPeer(address))
+            throw cRuntimeError("Could not terminate the active association from the designated peer");
     }
 
     void deliverFailedReassociationResponse(const MacAddress& transmitter)
@@ -138,6 +142,14 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     bool hasPendingReassociation() const { return assocTimeoutMsg != nullptr && reassociationInProgress; }
 
   protected:
+    void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body,
+            int subtype, const MacAddress& address) override
+    {
+        if (subtype == ST_DISASSOCIATION)
+            disassociationFrames++;
+        Ieee80211MgmtSta::sendManagementFrame(name, body, subtype, address);
+    }
+
     virtual void processScanCommand(Ieee80211Prim_ScanRequest *ctrl) override
     {
         scanCommands++;
@@ -253,6 +265,7 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         ASSERT(beaconDeadlineBefore == simTime() + SimTime(1, SIMTIME_S));
         mgmt->forcePreflightRefusal = true;
         int scanCommandsBefore = mgmt->scanCommands;
+        int disassociationFramesBefore = mgmt->disassociationFrames;
         mgmt->requestReassociation(currentAp);
         wait(SimTime(1, SIMTIME_NS));
         ASSERT(agent->reassociateConfirms == 1);
@@ -261,6 +274,9 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         ASSERT(mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress() == currentAp);
         ASSERT(mgmt->beaconDeadline() == beaconDeadlineBefore);
+        if (mgmt->disassociationFrames != disassociationFramesBefore || agent->reassociationResults.size() != 1 ||
+                agent->reassociationResults.back().first != PRC_REFUSED || agent->reassociationResults.back().second != currentAp)
+            throw cRuntimeError("Same-AP preflight refusal initiated teardown or returned the wrong confirm");
 
         // Association success uses the same completion ordering and state
         // visibility as reassociation success.
@@ -323,6 +339,7 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         agent->setPreviousAp(currentAp);
         mgmt->setAssociated(currentAp);
         mgmt->beginPendingReassociation(targetAp);
+        disassociationFramesBefore = mgmt->disassociationFrames;
         mgmt->terminateCurrentAp(currentAp);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->hasPendingReassociation());
@@ -337,6 +354,9 @@ class Ieee80211AgentStaReassociationTest : public cSimpleModule
         ASSERT(mgmt->scanCommands == scansBeforeTargetFailure + 1);
         ASSERT(!mgmt->isAssociated());
         ASSERT(mgmt->getAssociatedAddress().isUnspecified());
+        if (mgmt->disassociationFrames != disassociationFramesBefore || agent->reassociationResults.size() != 4 ||
+                agent->reassociationResults.back().first != PRC_REFUSED || agent->reassociationResults.back().second != targetAp)
+            throw cRuntimeError("Target refusal initiated another teardown or returned the wrong confirm");
 
         // An unspecified previous AP is also classified as a new AP.
         mgmt->setAssociated(currentAp);

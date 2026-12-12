@@ -7,11 +7,14 @@ Hold channel access beyond the default deadline.
 %file: EdcaDataLifetime.cc
 // Author: Miguel González-López
 #include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 namespace inet::ieee80211 {
 class LifetimeHcf : public Hcf {
@@ -34,8 +37,12 @@ class LifetimeHcf : public Hcf {
     }
     void originatorProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
             Packet *last, const Ptr<const Ieee80211MacHeader>& lastHeader, AccessCategory ac) override {
-        if (header->getType() == ST_ACK)
+        if (header->getType() == ST_ACK) {
+            if (lastHeader->getType() != ST_DATA_WITH_QOS)
+                throw cRuntimeError("Normal ACK must complete the selected DATA frame");
+            acknowledgedTrees.insert(last->getTreeId());
             acknowledged++;
+        }
         if (par("checkRtsOnlyRecovery").boolValue() && header->getType() == ST_CTS) {
             auto owner = edca->getChannelOwner();
             owner->getRecoveryProcedure()->edcaTransmissionFailed();
@@ -50,6 +57,7 @@ class LifetimeHcf : public Hcf {
     int delivered = 0;
     int retriedData = 0;
     int successfulRts = 0;
+    std::set<int64_t> acknowledgedTrees;
 };
 Define_Module(LifetimeHcf);
 
@@ -57,6 +65,8 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
     LifetimeHcf *hcf = nullptr;
     Edca *edca = nullptr;
     std::map<int64_t, simtime_t> acceptedAt;
+    std::map<int64_t, unsigned> transmissions;
+    std::set<int64_t> receivedData;
     int lifetimeDrops = 0;
     int otherDrops = 0;
     int nextContentionWindow = -1;
@@ -75,7 +85,7 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
         auto packet = new Packet(name, header);
         packet->insertAtBack(makeShared<ByteCountChunk>(B(bytes)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
-        acceptedAt[packet->getId()] = simTime();
+        acceptedAt[packet->getTreeId()] = simTime();
         hcf->processUpperFrame(packet, header);
         return packet;
     }
@@ -85,18 +95,38 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
         nextContentionWindow = edcaf->getCw();
     }
 
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
+    void receiveSignal(cComponent *, simsignal_t id, cObject *object, cObject *details) override {
+        const auto lifetime = SimTime(edca->getEdcaf(AC_BE)->par("msduLifetime").doubleValue());
+        if (id == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
+            auto packet = transmission->getPacket();
+            auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAt<Ieee80211MacHeader>(phy->getChunkLength()));
+            if (data) {
+                auto acceptance = acceptedAt.find(packet->getTreeId());
+                if (acceptance == acceptedAt.end() || transmission->getStartTime() >= acceptance->second + lifetime)
+                    throw cRuntimeError("DATA started without a matching unexpired lifetime");
+                auto& attempts = transmissions[packet->getTreeId()];
+                if (data->getRetry() != (attempts > 0))
+                    throw cRuntimeError("The actual DATA PPDU has the wrong Retry bit for its attempt");
+                attempts++;
+            }
+            return;
+        }
         auto packet = check_and_cast<Packet *>(object);
+        if (id == packetReceivedFromLowerSignal) {
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+            if (data && !packet->hasBitError() && data->getReceiverAddress() == MacAddress("02:00:00:00:00:02") &&
+                    transmissions.count(packet->getTreeId()))
+                receivedData.insert(packet->getTreeId());
+            return;
+        }
         auto drop = check_and_cast<PacketDropDetails *>(details);
         if (drop->getReason() == LIFETIME_EXPIRED) {
             lifetimeDrops++;
-            auto it = acceptedAt.find(packet->getId());
-            if (it != acceptedAt.end()) {
-                auto age = simTime() - it->second;
-                ASSERT(age >= SimTime(edca->getEdcaf(AC_BE)->par("msduLifetime").doubleValue()));
-                std::cout << "Lifetime disposal: acceptance=" << it->second << " disposal=" << simTime()
-                    << " age=" << age << " cause=LIFETIME_EXPIRED\n";
-            }
+            auto it = acceptedAt.find(packet->getTreeId());
+            if (it == acceptedAt.end() || simTime() - it->second < lifetime)
+                throw cRuntimeError("Lifetime drop has no matching acceptance or occurred before expiry: %s", packet->getName());
         }
         else
             otherDrops++;
@@ -130,6 +160,9 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             ASSERT(SimTime(configured) == expected);
         }
         auto receiverMac = getParentModule()->getSubmodule("receiver")->getSubmodule("wlan", 0)->getSubmodule("mac");
+        auto senderRadio = mac->getParentModule()->getSubmodule("radio");
+        senderRadio->subscribe(transmissionStartedSignal, this);
+        receiverMac->subscribe(packetReceivedFromLowerSignal, this);
         if (scenario == 5 || scenario == 7) {
             auto senderMib = check_and_cast<Ieee80211Mib *>(mac->getParentModule()->getSubmodule("mib"));
             auto receiverMib = check_and_cast<Ieee80211Mib *>(receiverMac->getParentModule()->getSubmodule("mib"));
@@ -194,11 +227,14 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
                     ASSERT(selected->peekAtFront<Ieee80211DataHeader>()->getAMsduPresent());
                     ASSERT(handler->getDeadline(selected) == SimTime(912, SIMTIME_MS));
                     ASSERT(handler->getNumFrames() == 1);
+                    acceptedAt[selected->getTreeId()] = simTime();
                 }
                 if (scenario == 6) {
                     ASSERT(frames->getLength() > 1);
                     for (int i = 0; i < frames->getLength(); i++)
                         ASSERT(handler->getDeadline(frames->getFrames(i)) == SimTime(512, SIMTIME_MS));
+                    for (int i = 0; i < frames->getLength(); i++)
+                        acceptedAt[frames->getFrames(i)->getTreeId()] = SIMTIME_ZERO;
                 }
                 if (scenario == 13) {
                     auto header = selected->peekAtFront<Ieee80211DataHeader>();
@@ -268,13 +304,15 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             accept("new-first");
             accept("new-second");
             auto aggregate = frames->getFrameToTransmit();
+            acceptedAt[aggregate->getTreeId()] = simTime();
             ASSERT(std::string(aggregate->getName()) == "new-first+new-second");
             ASSERT(handler->getDeadline(aggregate) == SimTime(1112, SIMTIME_MS));
             wait(SimTime(513, SIMTIME_MS));
             ASSERT(handler->getNumFrames() == 0);
         }
         else {
-            accept("exchange", scenario == 9 || scenario == 15 ? "02:00:00:00:00:03" : "02:00:00:00:00:02");
+            auto exchange = accept("exchange", scenario == 9 || scenario == 15 ? "02:00:00:00:00:03" : "02:00:00:00:00:02");
+            auto tree = exchange->getTreeId();
             // Leave 100 us of the one-TU lifetime when contention starts.
             if ((scenario >= 8 && scenario <= 10) || scenario == 14)
                 wait(SimTime(924, SIMTIME_US));
@@ -290,6 +328,8 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             ASSERT(handler->getNumFrames() == 0);
             ASSERT(frames->getLength() == 0);
             if (scenario == 15) {
+                if (transmissions[tree] < 2 || !hcf->acknowledgedTrees.empty())
+                    throw cRuntimeError("The missing peer must cause actual unacknowledged DATA retries");
                 ASSERT(hcf->acceptedData > 1);
                 ASSERT(hcf->retriedData > 0);
                 ASSERT(hcf->acknowledged == 0);
@@ -297,6 +337,11 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
                 ASSERT(otherDrops == 0);
             }
             else {
+                bool sent = scenario != 10 && scenario != 14;
+                bool succeeded = sent && scenario != 9;
+                if (transmissions[tree] != unsigned(sent) || receivedData.count(tree) != unsigned(succeeded) ||
+                        hcf->acknowledgedTrees.count(tree) != unsigned(succeeded))
+                    throw cRuntimeError("The selected exchange did not have the expected air transmission, DATA reception and ACK outcome");
                 ASSERT(hcf->acceptedData == (scenario == 10 || scenario == 14 ? 0 : 1));
                 ASSERT(hcf->acknowledged == (scenario == 9 || scenario == 10 || scenario == 14 ? 0 : 1));
                 ASSERT(lifetimeDrops == (scenario == 9 || scenario == 10 || scenario == 14 ? 1 : 0));
@@ -315,6 +360,8 @@ class EdcaDataLifetimeTest : public cSimpleModule, public cListener {
             }
         }
         hcf->unsubscribe(packetDroppedSignal, this);
+        senderRadio->unsubscribe(transmissionStartedSignal, this);
+        receiverMac->unsubscribe(packetReceivedFromLowerSignal, this);
         std::cout << "QoS DATA lifetime scenario " << scenario << " passed.\n";
     }
   public:

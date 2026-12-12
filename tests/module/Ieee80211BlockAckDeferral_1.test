@@ -21,6 +21,8 @@ All runs use seed 0 and zero contention windows.
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
 #include "inet/linklayer/ieee80211/mac/contract/IContention.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 
 using namespace inet;
 using namespace inet::ieee80211;
@@ -182,9 +184,25 @@ class DeferralTest : public cSimpleModule, public cListener {
     int videoRetryDrops = 0;
     int lifetimeDrops = 0;
     int originatorAgreementsAdded = 0;
+    int observedVoicePpdus = 0;
+    int firstAgreementSequence = -1;
   protected:
     void receiveSignal(cComponent *, simsignal_t, unsigned long value, cObject *) override { collisions += value; }
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *details) override {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(object);
+            auto packet = transmission->getPacket();
+            auto phyHeader = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength()));
+            if (header && header->getType() == ST_DATA_WITH_QOS && header->getTid() == 6) {
+                observedVoicePpdus++;
+                if (int(par("scenario")) == 11 && header->getAMsduPresent())
+                    throw cRuntimeError("A legacy profile transmitted an A-MSDU");
+                if (originatorAgreementsAdded && header->getAckPolicy() == BLOCK_ACK && firstAgreementSequence < 0)
+                    firstAgreementSequence = header->getSequenceNumber().get();
+            }
+            return;
+        }
         if (signal == Hcf::blockAckAgreementAddedSignal) {
             auto agreement = dynamic_cast<OriginatorBlockAckAgreement *>(object);
             auto sender = check_and_cast<DeferralHcf *>(source);
@@ -224,6 +242,8 @@ class DeferralTest : public cSimpleModule, public cListener {
         sender->subscribe(Hcf::edcaCollisionDetectedSignal, this);
         sender->subscribe(packetDroppedSignal, this);
         sender->subscribe(Hcf::blockAckAgreementAddedSignal, this);
+        auto senderRadio = getModuleByPath("^.sender.wlan[0].radio");
+        senderRadio->subscribe(transmissionStartedSignal, this);
         senderRx->setContentionBlocked(true);
         if (scenario >= 10) {
             auto edca = check_and_cast<Edca *>(sender->getSubmodule("edca"));
@@ -233,8 +253,9 @@ class DeferralTest : public cSimpleModule, public cListener {
             senderRx->setContentionBlocked(false);
             wait(SimTime(5, SIMTIME_MS));
             if (scenario == 11) {
-                ASSERT(sender->dataVoice > 0);
-                ASSERT(sender->aggregatesAccepted == 0);
+                if (observedVoicePpdus == 0)
+                    throw cRuntimeError("The legacy no-aggregation workload sent no voice DATA PPDU");
+                senderRadio->unsubscribe(transmissionStartedSignal, this);
                 std::cout << "Block Ack deferral scenario 11 passed.\n";
                 endSimulation();
                 return;
@@ -399,6 +420,10 @@ class DeferralTest : public cSimpleModule, public cListener {
                 }
             }
         }
+        if ((scenario == 1 || scenario == 2) &&
+                (originatorAgreementsAdded != 1 || firstAgreementSequence != sender->requestStart))
+            throw cRuntimeError("The first Block Ack policy DATA PPDU did not use the negotiated starting sequence");
+        senderRadio->unsubscribe(transmissionStartedSignal, this);
         sender->unsubscribe(Hcf::edcaCollisionDetectedSignal, this);
         sender->unsubscribe(packetDroppedSignal, this);
         sender->unsubscribe(Hcf::blockAckAgreementAddedSignal, this);

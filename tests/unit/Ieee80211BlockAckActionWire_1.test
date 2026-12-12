@@ -57,8 +57,8 @@ static Ptr<const T> checkAction(const Ptr<T>& header, const std::vector<uint8_t>
     ASSERT(parsed->getAddress3() == header->getAddress3());
     ASSERT(parsed->getFragmentNumber() == 7);
     ASSERT(parsed->getSequenceNumber() == SequenceNumberCyclic(0x123));
-    ASSERT(parsed->getCategory() == 3);
-    ASSERT(parsed->getBlockAckAction() == header->getBlockAckAction());
+    ASSERT(header->getCategory() == body.at(0) && parsed->getCategory() == body.at(0));
+    ASSERT(header->getBlockAckAction() == body.at(1) && parsed->getBlockAckAction() == body.at(1));
     return parsed;
 }
 

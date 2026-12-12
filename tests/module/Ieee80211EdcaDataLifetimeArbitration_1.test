@@ -15,12 +15,21 @@ The prompt submission checks INET's arbitration policy at the first opportunity.
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/Rx.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 
 using namespace inet;
 using namespace inet::ieee80211;
 
 class LifetimeArbitrationHcf : public Hcf {
   protected:
+    void sendUp(const std::vector<Packet *>& frames) override {
+        for (auto *frame : frames) {
+            take(frame);
+            delete frame;
+        }
+    }
+
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
         bool accepted = Hcf::transmitFrame(packet, ifs);
         if (accepted && packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_DATA_WITH_QOS) {
@@ -43,12 +52,38 @@ class LifetimeArbitrationTest : public cSimpleModule, public cListener {
     int lowerRetryDrops = 0;
     int collisions = 0;
     int lowerTid = 5;
+    Edca *edca = nullptr;
+    std::vector<std::pair<int64_t, AccessCategory>> actualGrants;
+    std::vector<int64_t> receivedData;
+    int64_t voiceTree = -1;
+    int64_t videoTree = -1;
   protected:
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *details) override {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(object);
+            auto packet = transmission->getPacket();
+            auto phyHeader = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto header = packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength());
+            if (header->getType() == ST_DATA_WITH_QOS) {
+                auto owner = edca->getChannelOwner();
+                if (!owner)
+                    throw cRuntimeError("A DATA PPDU was sent without an EDCA owner");
+                actualGrants.emplace_back(packet->getTreeId(), owner->getAccessCategory());
+            }
+            return;
+        }
+        auto packet = check_and_cast<Packet *>(object);
+        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        if (signal == packetReceivedFromLowerSignal) {
+            if (!packet->hasBitError() && header->getType() == ST_DATA_WITH_QOS &&
+                    header->getReceiverAddress() == MacAddress("02:00:00:00:00:02"))
+                receivedData.push_back(packet->getTreeId());
+            return;
+        }
         auto reason = check_and_cast<PacketDropDetails *>(details)->getReason();
-        if (reason == LIFETIME_EXPIRED)
+        if (reason == LIFETIME_EXPIRED && packet->getTreeId() == voiceTree)
             lifetimeDrops++;
-        if (reason == RETRY_LIMIT_REACHED && check_and_cast<Packet *>(object)->peekAtFront<Ieee80211DataHeader>()->getTid() == lowerTid)
+        if (reason == RETRY_LIMIT_REACHED && packet->getTreeId() == videoTree)
             lowerRetryDrops++;
     }
     void receiveSignal(cComponent *, simsignal_t, unsigned long count, cObject *) override {
@@ -64,6 +99,7 @@ class LifetimeArbitrationTest : public cSimpleModule, public cListener {
         header->setTransmitterAddress(MacAddress("02:00:00:00:00:01"));
         header->setAddress3(header->getReceiverAddress());
         auto packet = new Packet(tid == 6 ? "expired-voice" : "valid-video", header);
+        (tid == 6 ? voiceTree : videoTree) = packet->getTreeId();
         packet->insertAtBack(makeShared<ByteCountChunk>(B(100)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         hcf->processUpperFrame(packet, header);
@@ -71,10 +107,14 @@ class LifetimeArbitrationTest : public cSimpleModule, public cListener {
     void activity() override {
         auto mac = getParentModule()->getSubmodule("sender")->getSubmodule("wlan", 0)->getSubmodule("mac");
         auto hcf = check_and_cast<LifetimeArbitrationHcf *>(mac->getSubmodule("hcf"));
-        auto edca = check_and_cast<Edca *>(hcf->getSubmodule("edca"));
+        edca = check_and_cast<Edca *>(hcf->getSubmodule("edca"));
         auto rx = check_and_cast<Rx *>(mac->getSubmodule("rx"));
         hcf->subscribe(packetDroppedSignal, this);
         hcf->subscribe(Hcf::edcaCollisionDetectedSignal, this);
+        auto radio = getModuleByPath("^.sender.wlan[0].radio");
+        auto receiver = getModuleByPath("^.receiver.wlan[0].mac");
+        radio->subscribe(transmissionStartedSignal, this);
+        receiver->subscribe(packetReceivedFromLowerSignal, this);
         int scenario = par("scenario");
         bool includeHigh = scenario != 1;
         bool expiredHigh = scenario == 0;
@@ -94,10 +134,20 @@ class LifetimeArbitrationTest : public cSimpleModule, public cListener {
         ASSERT(hcf->acceptedVideo == (genuineCollision ? 0 : 1));
         ASSERT(lowerRetryDrops == (genuineCollision ? 1 : 0));
         ASSERT(collisions == (genuineCollision ? 1 : 0));
-        ASSERT(!edca->getEdcaf(AC_VO)->isOwning() || genuineCollision);
+        auto expectedTree = genuineCollision ? voiceTree : videoTree;
+        auto expectedAc = genuineCollision ? AC_VO : AC_VI;
+        if (actualGrants != std::vector<std::pair<int64_t, AccessCategory>>{{expectedTree, expectedAc}} ||
+                lifetimeDrops != (expiredHigh ? 1 : 0) || lowerRetryDrops != (genuineCollision ? 1 : 0) ||
+                collisions != (genuineCollision ? 1 : 0))
+            throw cRuntimeError("Unexpected packet ownership or drop at the first EDCA opportunity");
+        wait(SimTime(500, SIMTIME_US));
+        if (receivedData != std::vector<int64_t>{expectedTree} || actualGrants.size() != 1 || edca->getChannelOwner())
+            throw cRuntimeError("The selected DATA must reach the peer once and release its EDCA grant");
         std::cout << "Lifetime arbitration verified for scenario " << scenario << ".\n";
         hcf->unsubscribe(packetDroppedSignal, this);
         hcf->unsubscribe(Hcf::edcaCollisionDetectedSignal, this);
+        radio->unsubscribe(transmissionStartedSignal, this);
+        receiver->unsubscribe(packetReceivedFromLowerSignal, this);
         endSimulation();
     }
   public:

@@ -1,7 +1,8 @@
 %description:
 Check complete Block Ack Action delivery through the production recipient data service.
-An original Action reaches HCF. Its MAC retry does not reach the agreement handler.
-A new Action with another sequence number remains eligible for dispatch.
+An original Action is delivered by the MAC data service, its retry is suppressed,
+and a new sequence remains eligible for delivery. The companion HCF dispatch test
+checks the agreement handler for those three inputs.
 The reassembly case uses INET's typed Action header on both fragments to
 exercise the data-service reassembly path. It checks ordered reconstruction of
 distinct fragment payloads and clearing of Fragment Number and More Fragments.

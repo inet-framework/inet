@@ -29,17 +29,22 @@ static void checkDecodedLength(const std::vector<uint8_t>& bytes, int expectedLe
 }
 
 %activity:
-for (int length : {0, 255, 256, 0xABC, 4095}) {
+// IEEE Std 802.11-2024, 9.7.1 and 9.7.2. The Length occupies
+// bits 4 through 15 and the CRC covers the first two octets.
+const std::vector<std::pair<int, std::vector<uint8_t>>> vectors = {
+    {0,    {0x00, 0x00, 0x14, 0x4E}},
+    {255,  {0xF0, 0x0F, 0xAC, 0x4E}},
+    {256,  {0x00, 0x10, 0x08, 0x4E}},
+    {0xABC,{0xC0, 0xAB, 0x4C, 0x4E}},
+    {4095, {0xF0, 0xFF, 0x18, 0x4E}},
+};
+for (const auto& [length, expected] : vectors) {
     auto header = makeShared<Ieee80211MpduSubframeHeader>();
     header->setLength(length);
     Packet output("output", header);
-    auto bytes = output.peekAllAsBytes()->getBytes();
-    ASSERT(bytes.size() == 4);
-    checkDecodedLength(bytes, length);
+    ASSERT(output.peekAllAsBytes()->getBytes() == expected);
+    checkDecodedLength(expected, length);
 }
-
-// Fixed HT delimiter bytes, independent of the round trip.
-checkDecodedLength({0xC0, 0xAB, 0x4C, 0x4E}, 0xABC);
 
 EV << "MPDU subframe lengths preserved across the 8-bit boundary.\n";
 

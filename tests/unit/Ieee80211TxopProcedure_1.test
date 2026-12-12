@@ -1,5 +1,7 @@
 %description:
 Tests that TxopProcedure reports the remaining time until the TXOP limit.
+Checks the INET PHY-profile defaults and verifies that a configured limit
+overrides the p-profile compatibility defaults for each access category.
 
 %includes:
 // Author: Miguel González-López
@@ -111,6 +113,18 @@ checkDefaultLimits("b", SimTime(6016, SIMTIME_US), SimTime(3264, SIMTIME_US));
 checkDefaultLimits("g(mixed)", SimTime(3008, SIMTIME_US), SimTime(1504, SIMTIME_US));
 checkDefaultLimits("g(erp)", SimTime(3008, SIMTIME_US), SimTime(1504, SIMTIME_US));
 checkDefaultLimits("p", SimTime(3008, SIMTIME_US), SimTime(1504, SIMTIME_US));
+txop->setModeSet("p");
+for (auto ac : {AC_BK, AC_BE, AC_VI, AC_VO}) {
+    auto configured = SimTime(96, SIMTIME_US);
+    txop->setTxopLimit(configured);
+    txop->startTxop(ac);
+    if (txop->getLimit() != configured || txop->getRemaining() != configured)
+        throw cRuntimeError("A configured TXOP limit must override the p PHY-profile default");
+    wait(SimTime(96, SIMTIME_US));
+    if (txop->getRemaining() != SIMTIME_ZERO)
+        throw cRuntimeError("The configured p-profile TXOP must expire at the exact limit");
+    txop->endTxop();
+}
 checkDefaultLimits("n(mixed-2.4Ghz)", SimTime(3008, SIMTIME_US), SimTime(1504, SIMTIME_US));
 checkDefaultLimits("ac", SimTime(3008, SIMTIME_US), SimTime(1504, SIMTIME_US));
 

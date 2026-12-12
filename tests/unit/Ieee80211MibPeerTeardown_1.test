@@ -153,6 +153,7 @@ for (bool bulk : {false, true}) {
     else
         mib->removePeerHtCapabilities(first);
     ASSERT(observer.notifications == before + 1);
+    observer.checkState();
     observer.checkState = [&]() {
         ASSERT(mib->findPeerHtState(first) == nullptr);
         ASSERT(mib->findPeerRateSet(first) == nullptr);
@@ -162,6 +163,7 @@ for (bool bulk : {false, true}) {
     else
         mib->removePeerRateSet(first);
     ASSERT(observer.notifications == before + 2);
+    observer.checkState();
     observer.checkState = nullptr;
     mib->clearAssociationIds();
 }

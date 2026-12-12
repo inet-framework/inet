@@ -5,12 +5,91 @@ mediumLimitCache.maxTransmissionDuration can transmit a full-size 1500-byte IP
 packet (1472 B ICMP echo payload) at DSSS 1 Mbit/s (~12.48 ms on the air) and
 complete the ping exchange without hitting "Maximum transmission duration is exceeded".
 
+%file: PingAirtimeObserver.cc
+#include "inet/common/Simsignals.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "inet/networklayer/ipv4/IcmpHeader_m.h"
+#include "inet/networklayer/ipv4/Ipv4Header_m.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211DsssMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+class PingAirtimeObserver : public cSimpleModule, public cListener
+{
+    cModule *requestRadio = nullptr;
+    int dataTransmissions = 0;
+    int echoIdentifier = -1;
+    int echoSequence = -1;
+
+    void initialize() override
+    {
+        requestRadio = getModuleByPath("^.host1.wlan[0].radio");
+        requestRadio->subscribe(transmissionStartedSignal, this);
+        getModuleByPath("^.host2.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+    }
+
+    template<typename EchoHeader>
+    Ptr<const EchoHeader> peekEcho(const Packet& frame, B macLength) const
+    {
+        auto ipv4Offset = macLength + B(8); // LLC/SNAP
+        auto ipv4 = frame.peekDataAt<Ipv4Header>(ipv4Offset);
+        return frame.peekDataAt<EchoHeader>(ipv4Offset + ipv4->getChunkLength());
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t, cObject *object, cObject *) override
+    {
+        auto tx = check_and_cast<const Ieee80211Transmission *>(object);
+        std::unique_ptr<Packet> frame(tx->getPacket()->dup());
+        Ieee80211Radio::popIeee80211PhyHeaderAtFront(frame.get());
+        auto mac = frame->peekAtFront<Ieee80211MacHeader>();
+        if (mac->getType() != ST_DATA)
+            return;
+        // 1500 IPv4 octets + 8 LLC/SNAP + 24 MAC + 4 FCS at 1 Mb/s,
+        // plus the 192 us long DSSS preamble and header.
+        if (!dynamic_cast<const Ieee80211DsssMode *>(tx->getMode()) ||
+                tx->getMode()->getDataMode()->getNetBitrate() != Mbps(1) ||
+                frame->getByteLength() != 1536 || tx->getEndTime() - tx->getStartTime() != SimTime(12480, SIMTIME_US))
+            throw cRuntimeError("Full-size ping DATA did not occupy a 12.48 ms 1 Mb/s DSSS PPDU");
+        if (source == requestRadio) {
+            auto echo = peekEcho<IcmpEchoRequest>(*frame, mac->getChunkLength());
+            echoIdentifier = echo->getIdentifier();
+            echoSequence = echo->getSeqNumber();
+        }
+        else {
+            auto echo = peekEcho<IcmpEchoReply>(*frame, mac->getChunkLength());
+            if (echo->getIdentifier() != echoIdentifier || echo->getSeqNumber() != echoSequence)
+                throw cRuntimeError("The timed echo reply does not match the timed request");
+        }
+        dataTransmissions++;
+    }
+
+    using cListener::finish;
+    void finish() override
+    {
+        if (dataTransmissions != 2 || echoIdentifier < 0)
+            throw cRuntimeError("Expected one matched echo request and reply at the radio");
+        cSimpleModule::finish();
+    }
+};
+
+Define_Module(PingAirtimeObserver);
+
 %file: test.ned
 // Author: Miguel González-López
 
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple PingAirtimeObserver
+{
+    parameters:
+        @class(::PingAirtimeObserver);
+}
 
 network Test
 {
@@ -19,6 +98,7 @@ network Test
         configurator: Ipv4NetworkConfigurator;
         host1: AdhocHost;
         host2: AdhocHost;
+        observer: PingAirtimeObserver;
 }
 
 %inifile: omnetpp.ini

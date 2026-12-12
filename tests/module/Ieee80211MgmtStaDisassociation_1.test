@@ -126,8 +126,9 @@ class TestIeee80211MgmtSta : public Ieee80211MgmtSta
     virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body, int subtype, const MacAddress& address) override
     {
         (void)name;
-        (void)body;
-        (void)subtype;
+        auto disassociation = dynamicPtrCast<const Ieee80211DisassociationFrame>(body);
+        if (subtype != ST_DISASSOCIATION || !disassociation || disassociation->getReasonCode() != RC_UNSPECIFIED)
+            throw cRuntimeError("A local disassociation request must submit a Disassociation body with the requested reason");
         managementFramesSent++;
         lastManagementFrameAddress = address;
     }

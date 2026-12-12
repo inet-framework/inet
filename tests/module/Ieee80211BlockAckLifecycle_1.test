@@ -44,6 +44,7 @@ class LifecycleHcf : public Hcf {
     std::vector<std::string> delivered;
     int deletions = 0;
     int delbas = 0;
+    std::vector<Ptr<const Ieee80211Delba>> generatedDelbas;
     int controlResponses = 0;
     bool selectedRecipient = false;
     bool requireRelease = false;
@@ -174,8 +175,11 @@ class LifecycleHcf : public Hcf {
         }
     }
     void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
-            Packet *, const Ptr<const Ieee80211MacHeader>&) override {
-        ASSERT(dynamicPtrCast<const Ieee80211AckFrame>(header));
+            Packet *, const Ptr<const Ieee80211MacHeader>& request) override {
+        auto transmitter = dynamicPtrCast<const Ieee80211TwoAddressHeader>(request);
+        if (!dynamicPtrCast<const Ieee80211AckFrame>(header) || !transmitter ||
+                header->getReceiverAddress() != transmitter->getTransmitterAddress())
+            throw cRuntimeError("A lifecycle control ACK does not address the trigger's transmitter");
         controlResponses++;
         delete packet;
     }
@@ -184,6 +188,7 @@ class LifecycleHcf : public Hcf {
             if (!dynamicRole)
                 ASSERT(!delba->getInitiator());
             delbas++;
+            generatedDelbas.push_back(delba);
         }
         delete packet;
     }
@@ -305,6 +310,12 @@ class LifecycleTest : public cSimpleModule {
             ASSERT(hcf->controlResponses <= 1);
             ASSERT(!hcf->hasRecipient(absent, 5));
             ASSERT(!hcf->hasOriginator(absent, 5));
+            if (hcf->generatedDelbas.size() != 1)
+                throw cRuntimeError("Expected one generated DELBA for the orphan Block Ack exchange");
+            const auto& delba = hcf->generatedDelbas.front();
+            if (delba->getReceiverAddress() != absent || delba->getTid() != 5 || delba->getInitiator() ||
+                    delba->getReasonCode() != 38)
+                throw cRuntimeError("The generated DELBA does not identify the orphan peer and TID");
             if (scenario == 3)
                 hcf->receiveData(101, "absent-again", absent);
             else

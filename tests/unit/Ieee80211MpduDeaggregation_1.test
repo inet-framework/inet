@@ -37,6 +37,24 @@ static auto inspect(const Packet *packet, B offset, B length)
 }
 
 %activity:
+// IEEE Std 802.11-2024, 9.7.1 and 9.7.2. These delimiters were calculated
+// independently for lengths zero, one and twenty. The 1-byte MPDU is
+// followed by three padding octets and then a 20-byte final MPDU.
+std::vector<uint8_t> wireBytes = {
+    0x00, 0x00, 0x14, 0x4E,
+    0x10, 0x00, 0x01, 0x4E, 0xA5, 0, 0, 0,
+    0x40, 0x01, 0xD1, 0x4E,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+};
+Packet wireLayout("independent-wire-layout", makeShared<BytesChunk>(wireBytes));
+const std::vector<std::tuple<bool, B, B, bool>> expectedWireLayout = {
+    {true, B(0), B(4), true},
+    {true, B(4), B(4), true}, {false, B(8), B(1), true},
+    {true, B(12), B(4), true}, {false, B(16), B(20), true}
+};
+if (inspect(&wireLayout, B(0), B(wireBytes.size())) != std::make_pair(true, expectedWireLayout))
+    throw cRuntimeError("A-MPDU traversal disagrees with the independent delimiter and padding layout");
+
 for (int length : {0, 1, 2, 3, 4, 4095}) {
     Packet packet("layout");
     appendMember(packet, 0);

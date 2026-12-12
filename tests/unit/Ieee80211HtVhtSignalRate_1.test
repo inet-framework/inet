@@ -10,10 +10,12 @@ using namespace inet;
 using namespace inet::physicallayer;
 
 %activity:
-auto check = [this](const char *family, bool shortGi, const IIeee80211HeaderMode *header) {
-    if (header->getGrossBitrate() != Mbps(12) || header->getNetBitrate() != Mbps(6))
-        EV << "mismatch: " << family << " short DATA GI " << shortGi << ", gross SIGNAL rate "
-           << header->getGrossBitrate() << ", net SIGNAL rate " << header->getNetBitrate() << "\n";
+auto check = [](const char *family, bool shortGi, const IIeee80211DataMode *data, const IIeee80211HeaderMode *header) {
+    auto expectedDataInterval = SimTime(shortGi ? 3600 : 4000, SIMTIME_NS);
+    if (data->getSymbolInterval() != expectedDataInterval || header->getSymbolInterval() != SimTime(4, SIMTIME_US) ||
+            header->getGrossBitrate() != Mbps(12) || header->getNetBitrate() != Mbps(6))
+        throw cRuntimeError("%s SIGNAL rate or symbol interval differs from the long SIGNAL GI with short DATA GI = %d",
+                family, shortGi);
 };
 for (bool shortGi : {false, true}) {
     auto htGi = shortGi ? Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT : Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG;
@@ -22,9 +24,10 @@ for (bool shortGi : {false, true}) {
         Ieee80211HtMode::BAND_5GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, htGi);
     auto vht = Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1,
         Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED, vhtGi);
-    check("HT", shortGi, ht->getHeaderMode());
-    check("VHT", shortGi, vht->getHeaderMode());
+    check("HT", shortGi, ht->getDataMode(), ht->getHeaderMode());
+    check("VHT", shortGi, vht->getDataMode(), vht->getHeaderMode());
 }
+EV << "HT and VHT SIGNAL verified with both DATA guard intervals.\n";
 
-%not-contains: stdout
-mismatch:
+%contains: stdout
+HT and VHT SIGNAL verified with both DATA guard intervals.

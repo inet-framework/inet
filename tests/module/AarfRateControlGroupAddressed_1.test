@@ -16,6 +16,7 @@ a rate emitted for a group address would be untagged and would show up only in t
 %#--------------------------------------------------------------------------------------------------------------
 %file: AarfRateControlGroupAddressed.cc
 #include <optional>
+#include <set>
 #include <tuple>
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/common/EtherType_m.h"
@@ -79,20 +80,27 @@ class GroupFrameObserver : public cSimpleModule, public cListener
   protected:
     CheckedAarfRateControl *rateControl = nullptr;
     Ieee80211Mac *sinkMac = nullptr;
+    cModule *sinkRadio = nullptr;
     simsignal_t arpRequestSignal = registerSignal("arpRequestSent");
     std::map<int64_t, std::pair<std::optional<CheckedAarfRateControl::Snapshot>, int>> pendingRequests;
     int observedRequests = 0;
     int preservedPeerSnapshots = 0;
+    std::set<int64_t> transmittedRequests;
+    bool observingBroadcast = false;
+    int receivedRequests = 0;
 
     void initialize() override
     {
         rateControl = check_and_cast<CheckedAarfRateControl *>(getModuleByPath("^.source.wlan[0].mac.dcf.rateControl"));
         sinkMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.sink.wlan[0].mac"));
+        sinkRadio = getModuleByPath("^.sink.wlan[0].radio");
         getModuleByPath("^.source.ipv4.arp")->subscribe(arpRequestSignal, this);
         getModuleByPath("^.source.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+        sinkMac->subscribe(packetReceivedFromLowerSignal, this);
+        sinkRadio->subscribe(transmissionStartedSignal, this);
     }
 
-    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override
     {
         if (signal == arpRequestSignal) {
             const auto packet = check_and_cast<Packet *>(object);
@@ -102,9 +110,26 @@ class GroupFrameObserver : public cSimpleModule, public cListener
             ASSERT(inserted.second);
             return;
         }
+        if (source == sinkMac) {
+            auto packet = check_and_cast<const Packet *>(object);
+            if (transmittedRequests.erase(packet->getTreeId())) {
+                if (packet->hasBitError())
+                    throw cRuntimeError("The sink did not decode the selected broadcast ARP Request");
+                observingBroadcast = true;
+                receivedRequests++;
+            }
+            else if (!packet->hasBitError() && packet->peekAtFront<Ieee80211MacHeader>()->getReceiverAddress() == sinkMac->getAddress())
+                observingBroadcast = false;
+            return;
+        }
         const auto *transmission = check_and_cast<Ieee80211Transmission *>(object);
         std::unique_ptr<Packet> packet(transmission->getPacket()->dup());
         Ieee80211Radio::popIeee80211PhyHeaderAtFront(packet.get());
+        if (source == sinkRadio) {
+            if (observingBroadcast && packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_ACK)
+                throw cRuntimeError("The sink acknowledged a broadcast ARP Request");
+            return;
+        }
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
         if (header != nullptr && header->getReceiverAddress().isMulticast()) {
             rateControl->checkStations();
@@ -120,6 +145,7 @@ class GroupFrameObserver : public cSimpleModule, public cListener
                     preservedPeerSnapshots++;
                 }
                 pendingRequests.erase(request);
+                transmittedRequests.insert(packet->getTreeId());
                 observedRequests++;
             }
         }
@@ -128,6 +154,8 @@ class GroupFrameObserver : public cSimpleModule, public cListener
     void finish() override
     {
         ASSERT(pendingRequests.empty() && observedRequests >= 2 && preservedPeerSnapshots > 0);
+        if (receivedRequests < 2 || !transmittedRequests.empty())
+            throw cRuntimeError("The group-addressed ACK check did not observe every selected request at the sink");
     }
 };
 

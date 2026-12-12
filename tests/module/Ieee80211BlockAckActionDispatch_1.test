@@ -26,6 +26,7 @@ class ActionDispatchHcf : public Hcf {
   public:
     int dispatches = 0;
     int acknowledgments = 0;
+    std::vector<bool> setupAckRetries;
     int responses = 0;
     int delivered = 0;
     Ptr<const Ieee80211AddbaResponse> response;
@@ -50,15 +51,15 @@ class ActionDispatchHcf : public Hcf {
         ASSERT(inactivityTimer->isScheduled() && inactivityTimer->getArrivalTime() == SimTime(5, SIMTIME_MS));
         ASSERT(teardown == nullptr);
     }
-    void receiveRequest(bool retry, int requestedWindow = 8) {
+    void receiveRequest(bool retry, int requestedWindow = 8, int sequence = 10, Tid tid = 5, uint8_t dialog = 37) {
         Enter_Method("receiveRequest");
         auto header = makeShared<Ieee80211AddbaRequest>();
         header->setTransmitterAddress(peer);
         header->setReceiverAddress(mac->getAddress());
-        header->setSequenceNumber(SequenceNumberCyclic(10));
+        header->setSequenceNumber(SequenceNumberCyclic(sequence));
         header->setRetry(retry);
-        header->setTid(5);
-        header->setDialogToken(37);
+        header->setTid(tid);
+        header->setDialogToken(dialog);
         header->setBlockAckPolicy(true);
         header->setBufferSize(requestedWindow);
         header->setStartingSequenceNumber(SequenceNumberCyclic(100));
@@ -87,7 +88,7 @@ class ActionDispatchHcf : public Hcf {
         data->setSequenceNumber(SequenceNumberCyclic(100));
         data->setAckPolicy(BLOCK_ACK);
         auto packet = new Packet("first-data", data);
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), 0x6B));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
         processLowerFrame(packet, data);
@@ -109,6 +110,11 @@ class ActionDispatchHcf : public Hcf {
   protected:
     void sendUp(const std::vector<Packet *>& frames) override {
         for (auto frame : frames) {
+            auto header = frame->peekAtFront<Ieee80211DataHeader>();
+            if (header->getSequenceNumber() != SequenceNumberCyclic(100) || header->getTid() != 5 ||
+                    header->getAckPolicy() != BLOCK_ACK || header->getReceiverAddress() != mac->getAddress() ||
+                    frame->peekDataAt<BytesChunk>(header->getChunkLength(), B(10))->getBytes() != std::vector<uint8_t>(10, 0x6B))
+                throw cRuntimeError("The agreement did not deliver the selected Block Ack DATA payload");
             delivered++;
             take(frame);
             delete frame;
@@ -119,17 +125,24 @@ class ActionDispatchHcf : public Hcf {
         Hcf::recipientProcessReceivedManagementFrame(header);
     }
     void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
-            Packet *, const Ptr<const Ieee80211MacHeader>&) override {
+            Packet *, const Ptr<const Ieee80211MacHeader>& request) override {
         acknowledgments++;
+        if (auto setup = dynamicPtrCast<const Ieee80211AddbaRequest>(request)) {
+            if (!dynamicPtrCast<const Ieee80211AckFrame>(header) || header->getReceiverAddress() != setup->getTransmitterAddress())
+                throw cRuntimeError("An ADDBA attempt did not produce an ordinary ACK addressed to its sender");
+            setupAckRetries.push_back(setup->getRetry());
+        }
         if (auto blockAck = dynamicPtrCast<const Ieee80211BasicBlockAck>(header))
             feedback = blockAck;
         delete packet;
     }
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
         if (auto delba = dynamicPtrCast<const Ieee80211Delba>(header)) {
-            ASSERT(teardown == nullptr);
-            teardown = delba;
-            teardownTime = simTime();
+            if (delba->getTid() == 5) {
+                ASSERT(teardown == nullptr);
+                teardown = delba;
+                teardownTime = simTime();
+            }
         }
         else if (auto addbaResponse = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
             responses++;
@@ -162,13 +175,19 @@ class ActionDispatchTest : public cSimpleModule {
         else {
             hcf->receiveRequest(false);
             hcf->receiveRequest(true);
-            ASSERT(hcf->acknowledgments == 2);
+            if (hcf->acknowledgments != 2 || hcf->setupAckRetries != std::vector<bool>{false, true})
+                throw cRuntimeError("The original and retry ADDBA attempts must each receive an ordinary ACK");
             ASSERT(hcf->dispatches == 1);
             ASSERT(hcf->responses == 1);
             ASSERT(hcf->response != nullptr && hcf->response->getStatusCode() == SC_SUCCESSFUL);
             ASSERT(hcf->response->getDialogToken() == 37);
             ASSERT(hcf->response->getBufferSize() == 64);
             ASSERT(hcf->response->getBlockAckTimeoutValue() == SimTime(4, SIMTIME_MS));
+            hcf->receiveRequest(false, 8, 11, 6, 38);
+            if (hcf->dispatches != 2 || hcf->responses != 2 || hcf->setupAckRetries != std::vector<bool>{false, true, false} ||
+                    !hcf->response || hcf->response->getStatusCode() != SC_SUCCESSFUL ||
+                    hcf->response->getTid() != 6 || hcf->response->getDialogToken() != 38)
+                throw cRuntimeError("A distinct Action must reach the agreement handler after the duplicate was suppressed");
         }
         delete message;
         std::cout << "Block Ack Action dispatch assertions passed.\n";

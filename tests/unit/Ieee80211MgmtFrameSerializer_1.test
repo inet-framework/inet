@@ -274,32 +274,37 @@ static void checkMalformedSupportedRates(const std::vector<uint8_t>& prefix)
 }
 
 bool missingAssociationIdMarkerRejected = false;
+const std::vector<uint8_t> unmarkedAid = {0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x0C};
+Packet unmarkedAidPacket("association-response-without-aid-marker", makeShared<BytesChunk>(unmarkedAid));
 try {
-    deserializeBody<Ieee80211AssociationResponseFrame>({
-        0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
-        0x01, 0x01, 0x0C
-    });
+    unmarkedAidPacket.peekAtFront<Ieee80211AssociationResponseFrame>(B(unmarkedAid.size()));
 }
-catch (const cRuntimeError&) {
-    missingAssociationIdMarkerRejected = true;
+catch (const cRuntimeError& error) {
+    missingAssociationIdMarkerRejected = std::string(error.what()).find(
+            "Malformed successful Association Response AID: missing marker 0xC000") != std::string::npos;
 }
-ASSERT(missingAssociationIdMarkerRejected);
+if (!missingAssociationIdMarkerRejected)
+    throw cRuntimeError("A successful Association Response with an unmarked AID must be rejected");
 
 bool successfulZeroAssociationIdRejected = false;
+auto zeroAidFrame = makeShared<Ieee80211AssociationResponseFrame>();
+zeroAidFrame->setStatusCode(SC_SUCCESSFUL);
+zeroAidFrame->setAid(0);
+Ieee80211SupportedRatesElement zeroAidRates;
+zeroAidRates.numRates = 1;
+zeroAidRates.rate[0] = 6;
+zeroAidFrame->setSupportedRates(zeroAidRates);
+zeroAidFrame->setChunkLength(B(9));
+Packet zeroAidPacket("successful-association-response-with-zero-aid", zeroAidFrame);
 try {
-    auto frame = makeShared<Ieee80211AssociationResponseFrame>();
-    frame->setStatusCode(SC_SUCCESSFUL);
-    frame->setAid(0);
-    Ieee80211SupportedRatesElement supportedRates;
-    supportedRates.numRates = 1;
-    supportedRates.rate[0] = 6;
-    frame->setSupportedRates(supportedRates);
-    assertSerializedBody(frame, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0C});
+    zeroAidPacket.peekAllAsBytes();
 }
-catch (const cRuntimeError&) {
-    successfulZeroAssociationIdRejected = true;
+catch (const cRuntimeError& error) {
+    successfulZeroAssociationIdRejected = std::string(error.what()).find(
+            "Malformed successful Association Response AID: 0") != std::string::npos;
 }
-ASSERT(successfulZeroAssociationIdRejected);
+if (!successfulZeroAssociationIdRejected)
+    throw cRuntimeError("The encoder must reject a zero AID for a successful Association Response");
 
 {
     auto frame = makeShared<Ieee80211AssociationResponseFrame>();
@@ -325,11 +330,13 @@ ASSERT(successfulZeroAssociationIdRejected);
 
 {
     auto frame = deserializeBody<Ieee80211BeaconFrame>(appendTrailingInformationElement({
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01,
         0x34, 0x12, 0x00, 0x00,
         0x00, 0x01, 'B',
         0x01, 0x01, 0x0C
     }));
+    if (!frame->getHasTimestamp() || frame->getTimestamp() != 0x0123456789ABCDEFULL)
+        throw cRuntimeError("The Beacon Timestamp must decode as a little-endian 64-bit value");
     ASSERT(frame->getBeaconInterval() == SimTime((int64_t)0x1234 * 1024, SIMTIME_US));
     ASSERT(std::string(frame->getSSID()) == "B");
 
@@ -354,11 +361,13 @@ ASSERT(successfulZeroAssociationIdRejected);
 
 {
     auto frame = deserializeBody<Ieee80211ProbeResponseFrame>(appendTrailingInformationElement({
-        0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE,
         0x32, 0x00, 0x00, 0x00,
         0x00, 0x01, 'Q',
         0x01, 0x01, 0x0C
     }));
+    if (!frame->getHasTimestamp() || frame->getTimestamp() != 0xFEDCBA9876543210ULL)
+        throw cRuntimeError("The Probe Response Timestamp must decode as a little-endian 64-bit value");
     ASSERT(frame->getBeaconInterval() == SimTime(51200, SIMTIME_US));
     ASSERT(std::string(frame->getSSID()) == "Q");
 
