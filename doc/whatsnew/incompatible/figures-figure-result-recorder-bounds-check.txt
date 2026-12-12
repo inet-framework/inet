@@ -1,0 +1,7 @@
+Figure result recorder bounds check
+
+A @statistic(record=figure; targetFigure=name:N) with N equal to the number of
+items the figure displays was accepted and then wrote one past the end. It is
+now rejected at initialization, so a model that used the boundary index by
+mistake stops with an error instead of writing into an item that does not
+exist.
