@@ -53,7 +53,7 @@ void Ieee80211MgmtApBase::initialize(int stage)
     else if (stage == INITSTAGE_LINK_LAYER)
         mib->bssData.bssid = mib->address;
     else if (stage == INITSTAGE_LAST && mib->isHtOperationSupported()) {
-        mib->setPrimaryChannel(mib->requirePrimaryChannel(), getHtOperationBand());
+        mib->setPrimaryChannel(mib->requirePrimaryChannel(), getHtOperationBand(), radioOperatingWidth);
         const auto& operation = mib->getHtOperation();
         if (operation.operatingChannelWidth == MHz(40) &&
                 !getHtOperationBand()->isHt40OperationSupported(operation.primaryChannel, operation.secondaryChannelOffset))
@@ -70,10 +70,11 @@ void Ieee80211MgmtApBase::receiveSignal(cComponent *source, simsignal_t signalID
         EV << "Updating AP primary channel to " << value << ".\n";
         const auto *channelDetails = dynamic_cast<const physicallayer::Ieee80211RadioChannelChangedDetails *>(details);
         const auto *band = channelDetails == nullptr ? nullptr : channelDetails->getBand();
+        radioOperatingWidth = channelDetails ? channelDetails->getOperatingWidth() : Hz(0);
         if (mib->isHtOperationSupported()) {
             if (band == nullptr)
                 throw cRuntimeError("HT Operation channel conversion requires radioChannelChanged with IEEE 802.11 band details");
-            mib->setPrimaryChannel(value, band);
+            mib->setPrimaryChannel(value, band, radioOperatingWidth);
         }
         else
             mib->setPrimaryChannel(value);

@@ -302,13 +302,34 @@ void Ieee80211MgmtSta::cancelScanTimer()
 
 void Ieee80211MgmtSta::changeChannel(int channelNum)
 {
+    changeChannel(channelNum, Hz(0));
+}
+
+void Ieee80211MgmtSta::changeChannel(int channelNum, Hz operatingWidth)
+{
     EV << "Tuning to channel #" << channelNum << "\n";
 
     Ieee80211ConfigureRadioCommand *configureCommand = new Ieee80211ConfigureRadioCommand();
     configureCommand->setChannelNumber(channelNum);
+    configureCommand->setOperatingWidth(operatingWidth);
     auto request = new Request("changeChannel", RADIO_C_CONFIGURE);
     request->setControlInfo(configureCommand);
     send(request, "macOut");
+}
+
+void Ieee80211MgmtSta::tuneAssociatedHtOperation(const Ieee80211HtOperation *operation)
+{
+    // IEEE Std 802.11-2024, 9.4.2.55 and 11.15.3.3: HT Operation advertises the
+    // BSS width and secondary offset, including in Beacons during width changes.
+    // Modeling simplification: retune directly on an accepted advertisement
+    // and use 20 MHz when no usable advertisement is available.
+    if (!mib->localHtCapabilities.supportedChannelWidths.count(MHz(40)))
+        return;
+    Hz width = operation ? operation->operatingChannelWidth : Hz(MHz(20));
+    if (assocAP.operatingWidth != width) {
+        changeChannel(assocAP.channel, width);
+        assocAP.operatingWidth = width;
+    }
 }
 
 void Ieee80211MgmtSta::beaconLost()
@@ -962,6 +983,7 @@ void Ieee80211MgmtSta::processAssociationResponse(Packet *packet, const Ptr<cons
         scheduleAfter(MAX_BEACONS_MISSED * assocAP.beaconInterval, assocAP.beaconTimeoutMsg);
         mib->installBssAndPeerState(responseRates, ap->address, responseRates,
                 responseHtStatus == HtAssociationResponseStatus::VALID_HT ? &responseHtCapabilities : nullptr, responseHtOperation);
+        tuneAssociatedHtOperation(responseHtStatus == HtAssociationResponseStatus::VALID_HT ? &responseHtOperation : nullptr);
         if (responseHtStatus == HtAssociationResponseStatus::INVALID_HT) {
             EV_WARN << "Association succeeded without usable HT negotiation with AP address=" << ap->address
                     << ": " << responseHtReason << "\n";
@@ -1073,8 +1095,12 @@ void Ieee80211MgmtSta::handleReassociationFailure(ApInfo *ap)
         disassociate();
     else {
         mib->removePeerHtCapabilities(ap->address);
-        if (mib->bssStationData.isAssociated)
-            changeChannel(assocAP.channel);
+        if (mib->bssStationData.isAssociated) {
+            if (assocAP.operatingWidth != Hz(0))
+                changeChannel(assocAP.channel, assocAP.operatingWidth);
+            else
+                changeChannel(assocAP.channel);
+        }
     }
 }
 
@@ -1285,6 +1311,8 @@ bool Ieee80211MgmtSta::storeAPInfo(Packet *packet, const Ptr<const Ieee80211Mgmt
         }
         mib->installBssAndPeerState(advertisedRates, address, advertisedRates,
                 validHt ? &candidate.htCapabilities : nullptr, candidate.htOperation);
+        if (isBeacon)
+            tuneAssociatedHtOperation(validHt ? &candidate.htOperation : nullptr);
     }
     else if (signalPowerInd != nullptr && currentAp)
         assocAP.rxPower = candidate.rxPower;

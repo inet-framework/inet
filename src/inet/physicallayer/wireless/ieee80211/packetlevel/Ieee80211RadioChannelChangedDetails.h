@@ -7,6 +7,7 @@
 #define __INET_IEEE80211RADIOCHANNELCHANGEDDETAILS_H
 
 #include "inet/common/INETDefs.h"
+#include "inet/common/Units.h"
 
 namespace inet {
 namespace physicallayer {
@@ -22,10 +23,14 @@ class INET_API Ieee80211RadioChannelChangedDetails : public cObject
 {
   protected:
     const IIeee80211Band *band;
+    units::values::Hz operatingWidth;
 
   public:
-    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band) : band(band) {}
+    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band, units::values::Hz operatingWidth = units::values::Hz(0)) :
+        band(band), operatingWidth(operatingWidth) {}
+
     const IIeee80211Band *getBand() const { return band; }
+    units::values::Hz getOperatingWidth() const { return operatingWidth; }
 };
 
 } // namespace physicallayer

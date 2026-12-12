@@ -1,0 +1,241 @@
+%description:
+Check live HT40-to-HT20-to-HT40 operation across one association. In a separate
+run, observe different downlink widths and guard intervals for two HT40
+capable peers whose requested modes and advertised guard intervals differ.
+
+%extraargs: -r 0..1
+%postrun-command: python3 check-runs.py
+
+%file: check-runs.py
+from pathlib import Path
+
+text = Path("test.out").read_text()
+assert text.count("PROTOCOLTEST wifi_11n_ht_operating_width: PASS") == 2, text
+
+%file: N_HtOperatingWidth.cc
+#include "ProtocolTest.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee8022/Ieee8022SnapHeader_m.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtSta.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+
+namespace inet::protocoltest {
+
+using namespace ieee80211;
+using namespace physicallayer;
+
+class HtOperatingWidthRateControl : public AarfRateControl
+{
+  public:
+    const IIeee80211Mode *getRate(const MacAddress& receiver) override {
+        bool perPeer = par("perPeer");
+        auto narrowPeer = check_and_cast<const Ieee80211Mib *>(getSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mib"));
+        Hz width = perPeer && receiver == narrowPeer->address ? MHz(20) : MHz(40);
+        for (int i = 0; i < modeSet->getNumModes(); i++) {
+            auto mode = modeSet->getMode(i);
+            if (mode->getHtMcsIndex() == (perPeer ? 0 : 7) && mode->getDataMode()->getBandwidth() == width &&
+                    mode->isHtShortGuardInterval() == perPeer)
+                return mode;
+        }
+        throw cRuntimeError("Requested HT mode is unavailable");
+    }
+};
+Define_Module(HtOperatingWidthRateControl);
+
+class HtOperatingWidthSta : public Ieee80211MgmtSta
+{
+  protected:
+    void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body, int subtype, const MacAddress& address) override {
+        if (par("disallowShortGi20") && subtype == ST_ASSOCIATIONREQUEST && body->getHtCapabilitiesPresent()) {
+            auto capabilities = body->getHtCapabilities();
+            capabilities.shortGi20 = false;
+            body->setHtCapabilities(capabilities);
+        }
+        Ieee80211MgmtSta::sendManagementFrame(name, body, subtype, address);
+    }
+};
+Define_Module(HtOperatingWidthSta);
+
+class HtOperatingWidthMac : public Ieee80211Mac
+{
+  public:
+    void queueProbe(const MacAddress& destination, bool uplink) {
+        Enter_Method("queueProbe");
+        auto header = makeShared<Ieee80211DataHeader>();
+        header->setType(ST_DATA_WITH_QOS);
+        header->addChunkLength(QOSCONTROL_PART_LENGTH);
+        header->setTid(6);
+        header->setToDS(uplink);
+        header->setFromDS(!uplink);
+        header->setTransmitterAddress(getAddress());
+        header->setReceiverAddress(destination);
+        header->setAddress3(uplink ? destination : getAddress());
+        auto llc = makeShared<Ieee8022LlcSnapHeader>();
+        llc->setProtocolId(0x88b5);
+        auto packet = new Packet("HT operating width probe", header);
+        packet->insertAtBack(llc);
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(700), 0));
+        packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        processUpperFrame(packet, header);
+    }
+};
+Define_Module(HtOperatingWidthMac);
+
+static bool usesHtMode(const PacketEvent& event, const MacAddress& sender, const MacAddress& receiver, Hz width, int mcs, bool shortGi)
+{
+    auto packet = event.packet;
+    auto header = packet->peekAtFront<Ieee80211DataHeader>();
+    auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+    return !packet->hasBitError() && header->getTransmitterAddress() == sender && header->getReceiverAddress() == receiver &&
+            mode->getHtMcsIndex() == mcs && mode->isHtShortGuardInterval() == shortGi && mode->getDataMode()->getBandwidth() == width;
+}
+
+Define_ProtocolTest(wifi_11n_ht_operating_width)
+{
+    auto system = cSimulation::getActiveSimulation()->getSystemModule();
+    auto ap = check_and_cast<const Ieee80211Mib *>(system->getModuleByPath("ap.wlan[0].mib"));
+    auto sta1 = check_and_cast<const Ieee80211Mib *>(system->getModuleByPath("sta1.wlan[0].mib"));
+    auto sta2 = check_and_cast<const Ieee80211Mib *>(system->getModuleByPath("sta2.wlan[0].mib"));
+    auto probe = [](const MatchContext& c) { return c.event.packet->isName("HT operating width probe"); };
+    auto test = ProtocolTest("wifi_11n_ht_operating_width");
+    if (system->par("perPeer")) {
+        test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 0")
+                .filterEvent([sta1](const MatchContext& c) {
+                    return c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress() == sta1->address;
+                })
+                .assertEvent([](const MatchContext& c) {
+                    auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+                    auto body = c.event.packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength());
+                    return body->getHtCapabilitiesPresent() && body->getHtCapabilities().supportedChannelWidth40Mhz &&
+                            !body->getHtCapabilities().shortGi20;
+                }).describe("a 40 MHz-capable peer without 20 MHz short GI").within(0.8))
+            .act(action().at(0.85).run<HtOperatingWidthMac>("ap.wlan[0].mac", [sta1, sta2](auto& mac) {
+                if (!sta1->bssStationData.isAssociated || !sta2->bssStationData.isAssociated)
+                    throw cRuntimeError("Both HT peers must be associated before sending the probes");
+                mac.queueProbe(sta1->address, false);
+                mac.queueProbe(sta2->address, false);
+            }))
+            .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterEvent(probe)
+                .filterEvent([sta1](const MatchContext& c) {
+                    return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress() == sta1->address;
+                })
+                .assertEvent([ap, sta1](const MatchContext& c) { return usesHtMode(c.event, ap->address, sta1->address, MHz(20), 0, false); })
+                .describe("HT20 long GI at the first peer").within(0.05))
+            .once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower").filterEvent(probe)
+                .filterEvent([sta2](const MatchContext& c) {
+                    return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress() == sta2->address;
+                })
+                .assertEvent([ap, sta2](const MatchContext& c) { return usesHtMode(c.event, ap->address, sta2->address, MHz(40), 0, true); })
+                .describe("HT40 short GI at the second peer").within(0.05));
+        return test;
+    }
+    test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 1")
+            .assertEvent([](const MatchContext& c) {
+                auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+                auto body = c.event.packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
+                return body->getStatusCode() == SC_SUCCESSFUL && body->getHtOperationPresent() &&
+                        body->getHtOperation().staChannelWidth40Mhz;
+            }).describe("association to the 40 MHz HT BSS").within(0.7))
+        .meanwhile(exactlyTimes(1, on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterPacket("ieee80211mac.type == 1 || ieee80211mac.type == 3").within(1.3)));
+    for (int phase = 0; phase < 3; phase++) {
+        Hz width = phase == 1 ? MHz(20) : MHz(40);
+        if (phase != 0) {
+            test.act(action().at(phase == 1 ? 0.85 : 1.1).run<Ieee80211Radio>("ap.wlan[0].radio",
+                [width](auto& radio) {
+                    auto channel = check_and_cast<const Ieee80211Transmitter *>(radio.getTransmitter())->getChannel();
+                    radio.setChannel(new Ieee80211Channel(channel->getBand(), channel->getChannelNumber(), width));
+                }))
+                .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 8")
+                    .assertEvent([width](const MatchContext& c) {
+                        auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+                        auto body = c.event.packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
+                        return body->getHtOperationPresent() && body->getHtOperation().primaryChannel == 36 &&
+                                body->getHtOperation().staChannelWidth40Mhz == (width == MHz(40)) &&
+                                body->getHtOperation().secondaryChannelOffset == (width == MHz(40) ? 1 : 0);
+                    }).describe("Beacon advertising the changed width on the fixed primary").within(0.2));
+        }
+        test.act(action().after(1e-3).run<HtOperatingWidthMac>("sta1.wlan[0].mac", [ap, sta1, width, system](auto& mac) {
+                auto transmitter = check_and_cast<const Ieee80211Transmitter *>(system->getModuleByPath("sta1.wlan[0].radio.transmitter"));
+                if (!sta1->bssStationData.isAssociated || sta1->bssData.bssid != ap->address ||
+                        transmitter->getChannel()->getOperatingWidth() != width)
+                    throw cRuntimeError("The station must retain its association and apply the advertised width");
+                mac.queueProbe(ap->address, true);
+            }))
+            .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterEvent(probe)
+                .assertEvent([ap, sta1, width](const MatchContext& c) {
+                    return usesHtMode(c.event, sta1->address, ap->address, width, 7, width == MHz(20));
+                }).describe("HT uplink received at the advertised width").within(0.05));
+    }
+    return test;
+}
+
+} // namespace inet::protocoltest
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtSta;
+import inet.protocoltest.wifi.WifiInfraNetwork;
+
+simple HtOperatingWidthRateControl extends AarfRateControl
+{
+    parameters:
+        bool perPeer;
+        @class(::inet::protocoltest::HtOperatingWidthRateControl);
+}
+
+simple HtOperatingWidthSta extends Ieee80211MgmtSta
+{
+    parameters:
+        bool disallowShortGi20;
+        @class(::inet::protocoltest::HtOperatingWidthSta);
+}
+
+module HtOperatingWidthMac extends Ieee80211Mac
+{
+    parameters:
+        @class(::inet::protocoltest::HtOperatingWidthMac);
+}
+
+network HtOperatingWidthNetwork extends WifiInfraNetwork
+{
+    parameters:
+        bool perPeer;
+}
+
+%inifile: test.ini
+[General]
+network = HtOperatingWidthNetwork
+*.perPeer = ${perPeer=false,true}
+*.tester.testName = "wifi_11n_ht_operating_width"
+**.wlan[*].opMode = "n(mixed-5Ghz)"
+**.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.bondedChannel = true
+**.wlan[*].radio.antenna.numAntennas = 1
+**.wlan[*].radio.receiver.bandwidth = 40MHz
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+*.radioMedium.backgroundNoise.power = nan dBm
+*.ap.wlan[*].radio.channelWidth = "40MHz"
+*.ap.wlan[*].mib.htSecondaryChannelOffset = 1
+*.sta*.wlan[*].agent.channelsToScan = "0"
+*.sta1.wlan[*].mgmt.typename = "HtOperatingWidthSta"
+*.sta1.wlan[*].mgmt.disallowShortGi20 = ${perPeer}
+**.wlan[*].mac.typename = "HtOperatingWidthMac"
+**.mac.hcf.rateControl.typename = "HtOperatingWidthRateControl"
+*.ap.wlan[*].mac.hcf.rateControl.perPeer = ${perPeer}
+*.sta*.wlan[*].mac.hcf.rateControl.perPeer = false
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+*.sta1.app[0].startTime = 2s
+include ../../ini/_n.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_11n_ht_operating_width: PASS
