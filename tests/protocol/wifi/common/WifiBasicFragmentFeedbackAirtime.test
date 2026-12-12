@@ -7,7 +7,7 @@ option enabled. All runs verify BAR and Block Ack in the original grant.
 %extraargs: -r 0..2
 
 %file: BasicFragmentFeedbackAirtime.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
 Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
@@ -79,14 +79,23 @@ Define_ProtocolTest(wifi_basic_fragment_feedback_airtime)
             auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(context.event.packet->peekAtFront<Ieee80211MacHeader>());
             return sameGrant(context) && bar && bar->getStartingSequenceNumber().get() == context.get("sequence").intValue() &&
                 bar->getTidInfo() == context.get("tid").intValue() && bar->getReceiverAddress() == evidence->peer;
-        }).describe("the BAR follows the admitted DATA in the original grant").within(0.006))
+        }).capture("barTree", captureOpeningRequest)
+        .describe("the BAR follows the admitted DATA in the original grant").within(0.006))
+        .once(on("wifiHost2.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("barTree").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+            }).describe("the peer receives the selected BAR").within(0.002))
+        .once(on("wifiHost2.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("responseTree", captureOpeningRequest)
+            .describe("the peer submits its Block Ack response").within(0.001))
         .once(received().filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([=](const MatchContext& c) {
                 auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto endWithSibling = c.event.time + (expectFragment ? SIMTIME_ZERO : evidence->siblingExchange);
                 std::cout << "Feedback end=" << c.event.time << " with sibling=" << endWithSibling
                     << " expiry=" << evidence->expiry << " grant deadline=" << evidence->grantDeadline << '\n';
-                return sameGrant(c) && !c.event.packet->hasBitError() && ba->getTransmitterAddress() == evidence->peer &&
+                return sameGrant(c) && c.event.treeId == c.get("responseTree").intValue() &&
+                    isIntactBlockAckTestFrame(c.event.packet) && ba->getTransmitterAddress() == evidence->peer &&
                     ba->getReceiverAddress() == evidence->station && ba->getTidInfo() == c.get("tid").intValue() &&
                     ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
                     ba->getBlockAckBitmap(0).getBit(0) && (!expectFragment || ba->getBlockAckBitmap(0).getBit(1)) &&

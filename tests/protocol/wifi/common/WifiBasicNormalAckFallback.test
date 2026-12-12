@@ -4,7 +4,7 @@ Lower the DATA mode before the next grant so the protected Basic opening cannot 
 The fallback uses Normal Ack for the same DATA and completes with rate control enabled.
 
 %file: BasicNormalAckFallback.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
 #include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
@@ -88,17 +88,35 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
             return data && data->getAckPolicy() == BLOCK_ACK;
         }).capture("sequence", [](const PacketEvent& e) {
             return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-        }).capture("originalTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+        }).capture("originalTree", captureOpeningRequest)
+          .capture("originator", [](const PacketEvent& e) {
+              return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+          }).capture("recipient", [](const PacketEvent& e) {
+              return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getReceiverAddress().getInt()));
+          }).capture("tid", [](const PacketEvent& e) {
+              return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
+          })
           .assertEvent([](const MatchContext& c) {
               auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
               return mode->getDataMode()->getNetBitrate() > bps(6000000);
           })
           .describe("transmit the original Basic DATA").within(1.05))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+                return matchesBlockAckTestPeers(c, *bar, false) && bar->getTidInfo() == c.get("tid").intValue() &&
+                    bar->getStartingSequenceNumber().get() == c.get("sequence").intValue();
+            }).capture("openingRequestTree", captureOpeningRequest).describe("send BAR for the selected Basic DATA").within(0.005))
+        .once(selectedOpeningRequestAtAp().describe("the AP receives that BAR").within(0.002))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("feedbackTree", captureOpeningRequest).describe("the AP submits feedback for that BAR").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([](const MatchContext& c) {
                 auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto offset = (c.get("sequence").intValue() - ba->getStartingSequenceNumber().get() + 4096) % 4096;
-                return !c.event.packet->hasBitError() && offset < 64 && !ba->getBlockAckBitmap(offset).getBit(0);
+                return c.event.treeId == c.get("feedbackTree").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                    matchesBlockAckTestPeers(c, *ba, true) && ba->getTidInfo() == c.get("tid").intValue() &&
+                    offset < 64 && !ba->getBlockAckBitmap(offset).getBit(0);
             })
             .describe("receive the negative bitmap").within(0.002))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211DataHeader)")
@@ -111,6 +129,7 @@ Define_ProtocolTest(wifi_basic_normal_ack_fallback)
                 return c.event.treeId == c.get("originalTree").intValue() &&
                     data->getSequenceNumber().get() == c.get("sequence").intValue() &&
                     requestedMode->getDataMode()->getNetBitrate() == bps(6000000) && data->getAckPolicy() == NORMAL_ACK &&
+                    access->getRecoveryProcedure()->getRetryCountOrZero(nullptr, data) == 0 &&
                     policy->blockAckCandidates.count(c.event.treeId) &&
                     requestedMode->getDuration(c.event.packet->getDataLength()) > access->getTxopProcedure()->getLimit();
             }).capture("retryTree", [](const PacketEvent& e) { return cValue(e.treeId); })

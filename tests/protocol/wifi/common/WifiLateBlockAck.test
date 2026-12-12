@@ -4,7 +4,7 @@ A Block Ack that no exchange waits for leaves the originator exchange and agreem
 %extraargs: -r 0..1
 
 %file: WifiLateBlockAck.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 #include <array>
 #include <tuple>
@@ -105,29 +105,35 @@ Define_Module(LateBlockAckHcf);
 Define_ProtocolTest(wifi_late_block_ack)
 {
     auto feedback = "has(Ieee80211BasicBlockAck) && ieee80211mac.receiverAddress.getInt() == 0x020000000003";
-    return ProtocolTest("wifi_late_block_ack")
+    auto test = ProtocolTest("wifi_late_block_ack")
         .intercept(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).duplicate(0.06)
                      .describe("send one copy of the first Block Ack 60 ms later"))
         .intercept(tap("radioMedium").copiesOnly().from("ap").to("sta1").filterPacket(feedback)
-                     .mutate([](Packet *packet) { packet->setName("late-block-ack-copy"); }))
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket(feedback)
-                  .capture("blockAckTree", [](const PacketEvent& e) { return cValue(e.treeId); })
-                  .describe("the AP sends its first BlockAck to sta1").within(1.2))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
+                     .mutate([](Packet *packet) { packet->setName("late-block-ack-copy"); }));
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.2, "basic");
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
                   .assertEvent([](const MatchContext& c) {
-                      return !c.event.packet->hasBitError() && c.event.treeId == c.get("blockAckTree").intValue();
+                      return matchesOpeningData(c, *c.event.packet->peekAtFront<Ieee80211DataHeader>(), BLOCK_ACK);
                   })
-                  .capture("originalArrival", [](const PacketEvent& e) { return cValue(e.time.raw()); })
-                  .describe("the BlockAck at sta1").within(0.001))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
+                  .capture("openingRequestTree", captureOpeningRequest)
+                  .describe("selected DATA uses the negotiated Basic Block Ack policy").within(0.01))
+        .once(openingDataAtAp(BLOCK_ACK).within(0.002))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+                  .assertEvent([](const MatchContext& c) {
+                      return matchesOpeningBar(c, *c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>());
+                  }).capture("openingRequestTree", captureOpeningRequest)
+                  .describe("the BAR refers to the DATA and agreed TID").within(0.01));
+    expectOpeningBasicBlockAck(test, apTransmissions);
+    return test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket(feedback)
                   .filterEvent([](const MatchContext& c) { return c.event.packet->isName("late-block-ack-copy"); })
                   .assertEvent([](const MatchContext& c) {
-                      return !c.event.packet->hasBitError() && c.event.treeId == c.get("blockAckTree").intValue() &&
-                          c.event.time == SimTime::fromRaw(c.get("originalArrival").intValue()) + SimTime(60, SIMTIME_MS);
+                      return isIntactBlockAckTestFrame(c.event.packet) && c.event.treeId == c.get("openingResponseTree").intValue() &&
+                          c.event.time == SimTime::fromRaw(c.get("openingResponseEnd").intValue()) + SimTime(60, SIMTIME_MS);
                   })
                   .describe("the copy of the BlockAck at sta1, which no exchange of sta1 waits for").within(0.062))
         .once(on("sta1.wlan[0].mac.hcf").signal("ignoredLateBlockAck").assertEvent([](const MatchContext& c) {
-            return c.event.value == c.get("blockAckTree").intValue();
+            return c.event.value == c.get("openingResponseTree").intValue();
         }).describe("idle HCF handles that copy without changing the exchange, agreement or frame set").within(0.001));
 }
 } // namespace protocoltest

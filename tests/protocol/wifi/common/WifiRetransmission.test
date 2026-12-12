@@ -105,9 +105,6 @@ module OneAckLossMac extends Ieee80211Mac
 
 %inifile: test.ini
 [General]
-# the log, for the line of the receiver that the test compares
-cmdenv-express-mode = false
-*.sta2.app[0].cmdenv-log-level = info
 *.tester.testName = "wifi_retransmission"
 *.sta1.wlan[*].mac.typename = "OneAckLossMac"
 *.sta1.app[0].stopTime = 1.001s
@@ -116,6 +113,3 @@ include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_retransmission: PASS
-
-%contains: stdout
-WifiInfraNetwork.sta2.app[0]: received 1 packets

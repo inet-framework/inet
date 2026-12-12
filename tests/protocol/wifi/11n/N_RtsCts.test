@@ -1,38 +1,25 @@
 %description:
-802.11n HCF RTS/CTS exchange followed by QoS data and BlockAck or ACK. [Required]
+Observe a queued uplink datagram protected by RTS/CTS. Match the DATA and response transmissions across both peers and measure each 10 us SIFS at the PHY.
 
 %file: N_RtsCts.cc
 
-#include "ProtocolTest.h"
+#include "WifiRtsCtsTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// 27=RTS, 28=CTS, 40=QoS data, 29=ACK (or 25=BlockAck if block ack is active).
 Define_ProtocolTest(wifi_11n_rts_cts)
 {
-    return ProtocolTest("wifi_11n_rts_cts")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 27")
-                  .describe("an RTS frame from sta1").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 28")
-                  .describe("a CTS response").within(0.02))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .describe("the QoS data frame").within(0.02))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 29 || ieee80211mac.type == 25")
-                  .describe("ACK or BlockAck").within(0.02));
+    return testRtsCts("wifi_11n_rts_cts", true);
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_11n_rts_cts"
+*.sta1.app[0].stopTime = 1.001s
+**.wlan[*].mac.hcf.isBlockAckSupported = false
 **.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 100B
 include ../../ini/_n.ini
 include ../../ini/_base.ini

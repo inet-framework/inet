@@ -1,41 +1,25 @@
 %description:
-802.11 legacy DCF RTS/CTS exchange: STA sends RTS (27), AP responds CTS (28), STA sends
-data (32), AP sends ACK (29). [Required]
-
-Set rtsThreshold below the 1000B payload so every data frame is protected.
+Observe a queued uplink datagram protected by RTS/CTS. Match the DATA and response transmissions across both peers and measure each 10 us SIFS at the PHY.
 
 %file: Legacy_RtsCts.cc
 
-#include "ProtocolTest.h"
+#include "WifiRtsCtsTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// 27=RTS, 28=CTS, 32=Data (non-QoS DCF), 29=ACK.
 Define_ProtocolTest(wifi_legacy_rts_cts)
 {
-    return ProtocolTest("wifi_legacy_rts_cts")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 27")
-                  .describe("an RTS frame from sta1").within(2.5))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 28")
-                  .describe("the CTS response").within(0.02))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32")
-                  .describe("the data frame").within(0.02))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 29")
-                  .describe("the ACK").within(0.02));
+    return testRtsCts("wifi_legacy_rts_cts", false, 3);
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_legacy_rts_cts"
+*.sta1.app[0].sendInterval = 40ms
+*.sta1.app[0].stopTime = 1.09s
 # Threshold below 1000B message so every data frame triggers RTS/CTS.
 **.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 100B
 include ../../ini/_legacy.ini

@@ -3,7 +3,7 @@ Lose the first ACK for an AC_BE fragment. Verify that the sender retries it unde
 zero-limit grant, then sends the next fragment at SIFS once the retry is acknowledged.
 
 %file: N_TxopFragmentRetry.cc
-#include "ProtocolTest.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 
@@ -15,11 +15,20 @@ using namespace physicallayer;
 struct FragmentRetryEvidence
 {
     int sequence = -1;
-    b length;
+    int64_t tree = -1;
+    Tid tid = -1;
+    MacAddress recipient;
+    std::vector<uint8_t> payload;
     simtime_t firstGrant;
     simtime_t retryGrant;
-    simtime_t retryAck;
+    simtime_t backoffTime = -1;
 };
+
+static std::vector<uint8_t> fragmentBytes(const Packet *packet, const Ieee80211DataHeader& header)
+{
+    auto offset = header.getChunkLength();
+    return packet->peekDataAt<BytesChunk>(offset, packet->getDataLength() - offset - B(4))->getBytes();
+}
 
 static simtime_t grantStart(const MatchContext& c)
 {
@@ -30,44 +39,78 @@ static simtime_t grantStart(const MatchContext& c)
 Define_ProtocolTest(wifi_txop_fragment_retry)
 {
     auto evidence = std::make_shared<FragmentRetryEvidence>();
-    auto sifs = Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)")->getSifsTime();
-    return ProtocolTest("wifi_txop_fragment_retry")
+    auto test = ProtocolTest("wifi_txop_fragment_retry");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->sequence = header->getSequenceNumber().get();
-                evidence->length = c.event.packet->getDataLength();
+                evidence->tree = c.event.treeId;
+                evidence->tid = header->getTid();
+                evidence->recipient = header->getReceiverAddress();
+                evidence->payload = fragmentBytes(c.event.packet, *header);
                 evidence->firstGrant = grantStart(c);
                 return header->getFragmentNumber() == 0 && header->getMoreFragments() && !header->getRetry();
-            }).capture("sta1", [](const PacketEvent& e) {
+            }).capture("originator", [](const PacketEvent& e) {
                 return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt());
-            }).describe("initial transmission of fragment zero").within(2))
-        .meanwhile(tap("radioMedium").to("sta1")
-            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}").nth(1).drop()
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("initial transmission of fragment zero").within(2))
+        .meanwhile(tap("radioMedium").from("ap").to("sta1")
+            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {originator}").nth(1).drop()
             .describe("the first addressed ACK is lost at STA1"))
+        .once(selectedOpeningRequestAtAp().capture("initialAckStart", [](const PacketEvent& e) {
+            return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + SimTime(10, SIMTIME_US)).raw());
+        }).describe("the AP receives fragment zero").within(0.003))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211AckFrame)")
+            .capture("initialAckTree", captureOpeningRequest).describe("the AP sends the initial ACK").within(0.001))
+        .meanwhile(atLeastTimes(1, on("sta1.wlan[0].mac.hcf.edca.edcaf[1].contention").signal("backoffPeriodGenerated")
+            .filterEvent([evidence](const MatchContext& c) {
+                if (evidence->backoffTime >= SIMTIME_ZERO)
+                    return false;
+                evidence->backoffTime = c.event.time;
+                return true;
+            }).describe("STA1 enters backoff following the missed ACK").within(0.003)))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("initialAckTree").intValue(); })
+            .describe("STA1 misses the selected ACK").within(0.01)))
         .once(on("sta2.wlan[0].radio").signal("packetSentToUpper")
-            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
+            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {originator}")
+            .assertEvent([apTransmissions](const MatchContext& c) {
+                auto start = apTransmissions->starts.find(c.event.treeId);
+                return c.event.treeId == c.get("initialAckTree").intValue() && start != apTransmissions->starts.end() &&
+                    start->second.raw() == c.get("initialAckStart").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+            })
             .describe("STA2 observes the ACK that STA1 misses").within(0.003))
+        .once(on("sta1.wlan[0].mac.hcf.edca.edcaf[1].contention").signal("backoffStopped").filterValue(0)
+            .capture("newGrant", [](const PacketEvent& e) { return cValue(e.time.raw()); })
+            .describe("STA1 reaches the contention boundary for the retry").within(0.003))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 evidence->retryGrant = grantStart(c);
                 return header->getRetry() && header->getSequenceNumber().get() == evidence->sequence &&
-                    header->getFragmentNumber() == 0 && c.event.packet->getDataLength() == evidence->length &&
-                    evidence->retryGrant > evidence->firstGrant;
-            }).describe("fragment zero is retried unchanged under a new grant").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 29")
+                    header->getFragmentNumber() == 0 && header->getTid() == evidence->tid &&
+                    header->getReceiverAddress() == evidence->recipient && c.event.treeId == evidence->tree &&
+                    fragmentBytes(c.event.packet, *header) == evidence->payload && evidence->retryGrant > evidence->firstGrant &&
+                    evidence->backoffTime > evidence->firstGrant && evidence->backoffTime <= evidence->retryGrant &&
+                    evidence->retryGrant.raw() == c.get("newGrant").intValue();
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("fragment zero is retried unchanged under a new grant").within(0.01));
+    expectOpeningResponse(test, selectedOpeningRequestAtAp().describe("the AP receives the selected retry"),
+            "has(Ieee80211AckFrame)", apTransmissions, "STA1 receives the AP's SIFS ACK to the selected retry");
+    return test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
             .assertEvent([evidence](const MatchContext& c) {
-                evidence->retryAck = c.event.time;
-                return true;
-            }).within(0.003))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 40")
-            .assertEvent([evidence, sifs](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return !header->getRetry() && header->getSequenceNumber().get() == evidence->sequence &&
-                    header->getFragmentNumber() == 1 && grantStart(c) == evidence->retryGrant &&
-                    c.event.time == evidence->retryAck + sifs;
-            }).describe("fragment one follows the accepted retry ACK at SIFS").within(0.003));
+                    header->getFragmentNumber() == 1 && header->getTid() == evidence->tid &&
+                    header->getReceiverAddress() == evidence->recipient && grantStart(c) == evidence->retryGrant;
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("the next fragment uses the retry grant").within(0.003))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            return openingTransmission(c)->getStartTime().raw() == c.get("openingResponseEnd").intValue() + SimTime(10, SIMTIME_US).raw();
+        }).describe("the next fragment's PPDU begins one SIFS after retry ACK reception"))
+        .once(selectedOpeningRequestAtAp().describe("the AP receives the next fragment").within(0.003));
 }
 
 } // namespace inet::protocoltest
@@ -80,6 +123,7 @@ Define_ProtocolTest(wifi_txop_fragment_retry)
 *.radioMedium.propagation.propagationTime = 0s
 *.sta1.app[0].messageLength = 420B
 *.sta1.app[0].stopTime = 1.000001s
+**.checksumMode = "computed"
 *.sta1.wlan[0].classifier.udpPortUpMap = "5000 BE"
 *.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
 *.sta1.wlan[0].mac.hcf.edca.edcaf[1].txopProcedure.txopLimit = 0s

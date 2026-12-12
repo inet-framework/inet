@@ -3,6 +3,7 @@ A CTS that no exchange waits for has no effect, also at a QoS station. The test 
 
 %file: WifiLateCtsQos.cc
 #include "WifiTestSupport.h"
+#include "WifiUdpPayloadTestSupport.h"
 
 namespace inet {
 namespace protocoltest {
@@ -15,8 +16,10 @@ Define_ProtocolTest(wifi_late_cts_qos)
     return ProtocolTest("wifi_late_cts_qos")
         .intercept(tap("radioMedium").from("ap").filterPacket("ieee80211mac.type == 28").nth(1).duplicate(0.002)
                      .describe("the first CTS of the AP, and one copy 2 ms later"))
-        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
-                                    .describe("a datagram from UDP of sta2 to the application").within(2.5)))
+        .once(on("sta1.udp").signal("packetSentToLower").capture("payloadId", captureUdpPayload)
+                  .describe("sta1 submits the selected UDP datagram").within(2))
+        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper").filterEvent(isSelectedUdpPayload)
+                                    .describe("one delivery of the selected datagram").within(1.5)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 27")
                   .capture("sta1", transmitterOf)
                   .capture("rtsTree", [](const PacketEvent& e) { return cValue(e.treeId); })
@@ -68,9 +71,6 @@ Define_ProtocolTest(wifi_late_cts_qos)
 
 %inifile: test.ini
 [General]
-# the log, for the line of the receiver that the test compares
-cmdenv-express-mode = false
-*.sta2.app[0].cmdenv-log-level = info
 *.tester.testName = "wifi_late_cts_qos"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 # RTS/CTS for the DATA frames only: the management frames are shorter.
@@ -81,6 +81,3 @@ include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_late_cts_qos: PASS
-
-%contains: stdout
-WifiInfraNetwork.sta2.app[0]: received 1 packets

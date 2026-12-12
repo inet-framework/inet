@@ -4,9 +4,17 @@ Open-system Authentication: STA sends Auth (type 11) then receives Auth (type 11
 %file: WifiAuthOpen.cc
 
 #include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211Primitives_m.h"
 
 namespace inet {
 namespace protocoltest {
+
+static bool hasOpenSystemAlgorithm(const PacketEvent& e)
+{
+    auto header = e.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+    auto octets = e.packet->peekDataAt<BytesChunk>(header->getChunkLength(), B(2))->getBytes();
+    return octets == std::vector<uint8_t>{0, 0};
+}
 
 Define_ProtocolTest(wifi_auth_open)
 {
@@ -18,9 +26,14 @@ Define_ProtocolTest(wifi_auth_open)
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:11") &&
                              header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
-                             body && body->getSequenceNumber() == 1 && !body->isLast();
+                             body && body->getSequenceNumber() == 1 && !body->isLast() && hasOpenSystemAlgorithm(c.event);
                   })
+                  .capture("authRequestTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("an Authentication request from STA").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("authRequestTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("the AP receives that Authentication request").within(0.01))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 11")
                   .assertEvent([](const MatchContext& c) {
@@ -29,17 +42,21 @@ Define_ProtocolTest(wifi_auth_open)
                       return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
                              header->getReceiverAddress() == MacAddress("02:00:00:00:00:11") &&
                              body && body->getSequenceNumber() == 2 && body->isLast() &&
-                             body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                             body->getStatusCode() == ieee80211::SC_SUCCESSFUL && hasOpenSystemAlgorithm(c.event);
                   })
+                  .capture("authResponseTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("an Authentication response from AP").within(2.0))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 11")
                   .assertEvent([](const MatchContext& c) {
                       auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
-                      return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
+                      return c.event.treeId == c.get("authResponseTree").intValue() && !c.event.packet->hasBitError() &&
+                             header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
                              header->getReceiverAddress() == MacAddress("02:00:00:00:00:11");
                   })
-                  .describe("STA receives the response").within(0.01));
+                  .describe("the STA receives the AP's Authentication response").within(0.01))
+        .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(ieee80211::PR_AUTHENTICATE_CONFIRM)
+                  .describe("the STA accepts Open System authentication").within(0.01));
 }
 
 } // namespace protocoltest

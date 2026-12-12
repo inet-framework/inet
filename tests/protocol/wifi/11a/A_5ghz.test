@@ -1,43 +1,23 @@
 %description:
-802.11a 5 GHz / 20 MHz OFDM channel. Assert plain OFDM mode with 20 MHz bandwidth.
-[Required]
+The selected uplink DATA PPDU uses plain OFDM at 20 MHz on the 5.18 GHz channel.
 
 %file: A_5ghz.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211OfdmMode.h"
-#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-using namespace inet::physicallayer;
-using namespace inet::units::values;
-
-// 802.11a operates in the 5 GHz band with 20 MHz channel spacing.
-// Assert: plain OFDM mode (not ERP-OFDM) and 20 MHz data bandwidth.
 Define_ProtocolTest(wifi_11a_5ghz)
 {
-    return ProtocolTest("wifi_11a_5ghz")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      if (!isOfdm(c.event))
-                          return false;
-                      auto m = dynamic_cast<const Ieee80211OfdmMode *>(txMode(c.event));
-                      auto transmitter = check_and_cast<Ieee80211Transmitter *>(
-                          c.event.node->getModuleByPath(".wlan[0].radio.transmitter"));
-                      auto channel = transmitter->getChannel();
-                      return m != nullptr &&
-                             m->getDataMode()->getBandwidth() == MHz(20) &&
-                             channel != nullptr && channel->getCenterFrequency() == GHz(5.18);
-                  })
-                  .describe("a data frame in OFDM mode at 20 MHz (802.11a 5 GHz channel)").within(2.5));
+    return testDataPhy("wifi_11a_5ghz", "a 20 MHz OFDM DATA PPDU on the 5.18 GHz channel", [](const Ieee80211Transmission& tx) {
+        auto mode = tx.getMode();
+        auto channel = tx.getChannel();
+        return dynamic_cast<const Ieee80211OfdmMode *>(mode) && !dynamic_cast<const Ieee80211ErpOfdmMode *>(mode) &&
+            mode->getDataMode()->getBandwidth() == MHz(20) && channel && channel->getCenterFrequency() == GHz(5.18);
+    });
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 

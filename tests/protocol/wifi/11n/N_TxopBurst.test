@@ -1,9 +1,9 @@
 %description:
 Check that distinct best-effort QoS Data frames are transmitted within one
-EDCA grant. The observation is the MAC handoff and the active AC_BE TXOP.
+EDCA grant, with both DATA PPDUs received and acknowledged.
 
 %file: N_TxopBurst.cc
-#include "WifiTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
 
 namespace inet {
@@ -22,7 +22,9 @@ Define_ProtocolTest(wifi_qos_txop_burst)
             auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
             return header->getTid() == 0 && !header->getRetry();
         });
-    return ProtocolTest("wifi_qos_txop_burst")
+    auto test = ProtocolTest("wifi_qos_txop_burst");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test
         .once(EventPattern(frame).describe("first Data starts filling the transmit queue").within(2.5))
         .once(EventPattern(frame)
                   .assertEvent([=](const MatchContext& c) { return activeGrant(c.event)->getRemaining() > SIMTIME_ZERO; })
@@ -30,8 +32,21 @@ Define_ProtocolTest(wifi_qos_txop_burst)
                   .capture("sequence", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
                   })
-                  .describe("first QoS data frame of TXOP burst").within(2.5))
-        .once(EventPattern(frame)
+                  .capture("deadline", [=](const PacketEvent& e) {
+                      return cValue((activeGrant(e)->getStart() + activeGrant(e)->getLimit()).raw());
+                  })
+                  .capture("originator", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .capture("openingRequestTree", captureOpeningRequest)
+                  .describe("first QoS data frame of TXOP burst").within(2.5));
+    auto atAp = selectedOpeningRequestAtAp().assertEvent([](const MatchContext& c) {
+        return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getAckPolicy() == NORMAL_ACK;
+    }).describe("the AP receives the selected Normal Ack DATA");
+    auto ackWithinGrant = [](const MatchContext& c) { return c.event.time.raw() <= c.get("deadline").intValue(); };
+    expectOpeningResponse(test, atAp, "has(Ieee80211AckFrame)", apTransmissions,
+            "the first DATA's SIFS ACK arrives within the grant", ackWithinGrant);
+    test.once(EventPattern(frame)
                   .assertEvent([=](const MatchContext& c) {
                       auto grant = activeGrant(c.event);
                       auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
@@ -39,7 +54,16 @@ Define_ProtocolTest(wifi_qos_txop_burst)
                              grant->getRemaining() > SIMTIME_ZERO &&
                              header->getSequenceNumber().get() != c.get("sequence").intValue();
                   })
-                  .describe("distinct second Data frame in the same AC_BE grant").within(0.003008));
+                  .capture("openingRequestTree", captureOpeningRequest)
+                  .describe("distinct second Data frame in the same AC_BE grant").within(0.003008))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto transmission = openingTransmission(c);
+            return transmission->getStartTime().raw() == c.get("openingResponseEnd").intValue() + SimTime(10, SIMTIME_US).raw() &&
+                transmission->getEndTime().raw() <= c.get("deadline").intValue();
+        }).describe("the second DATA starts one SIFS after the first ACK and fits the grant"));
+    expectOpeningResponse(test, atAp, "has(Ieee80211AckFrame)", apTransmissions,
+            "the second DATA's SIFS ACK arrives within the grant", ackWithinGrant);
+    return test;
 }
 } // namespace protocoltest
 } // namespace inet

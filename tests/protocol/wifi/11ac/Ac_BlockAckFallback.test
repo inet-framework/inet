@@ -9,7 +9,7 @@ This fixture does not establish an on-air association exchange or a limitation o
 
 %file: Ac_BlockAckFallback.cc
 // Author: Miguel González-López
-#include "ProtocolTest.h"
+#include "WifiBlockAckTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
@@ -19,9 +19,29 @@ using namespace inet::ieee80211;
 
 class FallbackHcf : public Hcf {
   public:
+    struct Response {
+        int64_t dataTree;
+        MacAddress destination;
+        simtime_t start;
+    };
+    std::map<int64_t, Response> expectedAcks;
     bool hasNoAgreements() const {
         return originatorBlockAckAgreementHandler->getAgreements().empty() &&
                 recipientBlockAckAgreementHandler->getAgreements().empty();
+    }
+  protected:
+    void transmitControlResponseFrame(Packet *response, const Ptr<const Ieee80211MacHeader>& header,
+            Packet *trigger, const Ptr<const Ieee80211MacHeader>& triggerHeader) override {
+        if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(triggerHeader)) {
+            if (data->getAckPolicy() != NORMAL_ACK || header->getType() != ST_ACK ||
+                    header->getReceiverAddress() != data->getTransmitterAddress())
+                throw cRuntimeError("Normal Ack fallback constructed the wrong acknowledgement");
+            auto end = trigger->getTag<SignalTimeInd>()->getEndTime();
+            if (!expectedAcks.emplace(response->getTreeId(), Response{trigger->getTreeId(),
+                    data->getTransmitterAddress(), end + SimTime(16, SIMTIME_US)}).second)
+                throw cRuntimeError("Duplicate Normal Ack response tree");
+        }
+        Hcf::transmitControlResponseFrame(response, header, trigger, triggerHeader);
     }
 };
 Define_Module(FallbackHcf);
@@ -33,6 +53,10 @@ class BlockAckFallbackAudit : public cSimpleModule, public cListener {
     Ieee80211Mib *sta2 = nullptr;
     std::vector<FallbackHcf *> hcfs;
     std::map<std::string, cComponent *> macs;
+    std::map<std::string, std::unique_ptr<RadioTransmissionStarts>> radioTransmissions;
+    std::set<int64_t> receivedData;
+    std::set<int64_t> acknowledgedUplink;
+    std::set<int64_t> acknowledgedDownlink;
     bool removed = false;
     bool completed = false;
     int delivered = 0;
@@ -88,6 +112,9 @@ class BlockAckFallbackAudit : public cSimpleModule, public cListener {
                 hcfs.push_back(check_and_cast<FallbackHcf *>(mac->getSubmodule("hcf")));
                 mac->subscribe(sentSignal, this);
                 mac->subscribe(receivedSignal, this);
+                auto transmissions = std::make_unique<RadioTransmissionStarts>();
+                wlan->getSubmodule("radio")->subscribe(transmissionStartedSignal, transmissions.get());
+                radioTransmissions.emplace(name, std::move(transmissions));
             }
             checkAssociation();
             for (auto sta : {sta1, sta2}) {
@@ -109,6 +136,8 @@ class BlockAckFallbackAudit : public cSimpleModule, public cListener {
             ASSERT(delivered >= 5);
             ASSERT(sentFirstHop >= 5 && receivedFirstHop >= 5);
             ASSERT(sentSecondHop >= 5 && receivedSecondHop >= 5);
+            if (acknowledgedUplink.size() < 5 || acknowledgedDownlink.size() < 5)
+                throw cRuntimeError("The fallback workload needs at least five distinct DATA/ACK exchanges on each hop");
             completed = true;
             std::cout << "Absent peer HT fallback: Normal Ack delivered=" << delivered
                       << " firstHop=" << receivedFirstHop << " secondHop=" << receivedSecondHop << "\n";
@@ -127,6 +156,23 @@ class BlockAckFallbackAudit : public cSimpleModule, public cListener {
         ASSERT(!dynamicPtrCast<const Ieee80211AddbaRequest>(header));
         ASSERT(!dynamicPtrCast<const Ieee80211AddbaResponse>(header));
         ASSERT(header->getType() != ST_BLOCKACK_REQ && header->getType() != ST_BLOCKACK);
+        if (signal == receivedSignal && header->getType() == ST_ACK && isIntactBlockAckTestFrame(packet)) {
+            bool uplink = source == macs.at("sta1") && header->getReceiverAddress() == sta1->address;
+            bool downlink = source == macs.at("ap") && header->getReceiverAddress() == ap->address;
+            if (uplink || downlink) {
+                auto responder = uplink ? "ap" : "sta2";
+                auto hcf = check_and_cast<const FallbackHcf *>(check_and_cast<cModule *>(macs.at(responder))->getSubmodule("hcf"));
+                auto ack = hcf->expectedAcks.find(packet->getTreeId());
+                if (ack != hcf->expectedAcks.end()) {
+                    const auto& starts = radioTransmissions.at(responder)->starts;
+                    auto start = starts.find(packet->getTreeId());
+                    if (start == starts.end() || start->second != ack->second.start ||
+                            ack->second.destination != header->getReceiverAddress() || !receivedData.count(ack->second.dataTree))
+                        throw cRuntimeError("The received ACK does not match the on-air SIFS response to the selected DATA");
+                    (uplink ? acknowledgedUplink : acknowledgedDownlink).insert(ack->second.dataTree);
+                }
+            }
+        }
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
         if (!data)
             return;
@@ -140,6 +186,9 @@ class BlockAckFallbackAudit : public cSimpleModule, public cListener {
         else if (signal == receivedSignal) {
             receivedFirstHop += firstHop && source == macs.at("ap");
             receivedSecondHop += secondHop && source == macs.at("sta2");
+            if (((firstHop && source == macs.at("ap")) || (secondHop && source == macs.at("sta2"))) &&
+                    isIntactBlockAckTestFrame(packet))
+                receivedData.insert(packet->getTreeId());
         }
     }
     void finish() override { ASSERT(completed); }

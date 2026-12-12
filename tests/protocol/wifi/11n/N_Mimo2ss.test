@@ -1,34 +1,33 @@
 %description:
-802.11n MIMO 2-spatial-stream HT mode. [Required]
+Check the actual two-stream HT MCS 15 DATA PPDU at 20 MHz with short guard interval.
 
 %file: N_Mimo2ss.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// MCS15 at 20 MHz LGI = 130 Mbps uses 2 spatial streams.
-// isHt(c.event, 2) checks that the mode has >= 2 spatial streams.
 Define_ProtocolTest(wifi_11n_mimo_2ss)
 {
-    return ProtocolTest("wifi_11n_mimo_2ss")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isHt(c.event, 2); })
-                  .describe("a QoS data frame in HT mode with >= 2 spatial streams").within(2.5));
+    return testDataPhy("wifi_11n_mimo_2ss", "a two-stream HT MCS 15 DATA PPDU", [](const Ieee80211Transmission& tx) {
+        auto mode = dynamic_cast<const Ieee80211HtMode *>(tx.getMode());
+        return mode && mode->getHtMcsIndex() == 15 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+            mode->getDataMode()->getNumberOfSpatialStreams() == 2 && mode->isHtShortGuardInterval() &&
+            std::abs(mode->getDataMode()->getNetBitrate().get() - 144444444.444) < 1;
+    });
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_11n_mimo_2ss"
-# MCS15 (2SS, 20 MHz, LGI) = 130 Mbps -- forces 2-stream HT mode.
-*.sta*.wlan[*].bitrate = 130Mbps
+# At 130 Mbps the fixed-rate lookup also matches MCS 14 with short GI.
+# Use the MCS 15 short-GI rate to keep MCS selection unambiguous.
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 144.444444Mbps
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
+*.sta1.wlan[0].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 2
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 

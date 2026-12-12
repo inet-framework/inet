@@ -8,7 +8,8 @@ regression. IEEE 802.11 also permits ending the grant before the later fragment.
 %extraargs: -r 0..1
 
 %file: MultipleProtectionReservation.cc
-#include "ProtocolTest.h"
+#include "WifiBasicOpeningTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/contract/IRx.h"
 #include "inet/linklayer/ieee80211/mac/originator/TxopProcedure.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -25,13 +26,21 @@ struct ReservationEvidence
     simtime_t deadline;
     simtime_t ackEnd;
     simtime_t endpoint;
+    simtime_t advertised;
+    simtime_t airtime;
 };
 
 Define_ProtocolTest(wifi_multiple_protection_reservation)
 {
     auto evidence = std::make_shared<ReservationEvidence>();
-    auto sifs = Ieee80211ModeSet::getModeSet("g(erp)")->getSifsTime();
+    const auto sifs = SimTime(10, SIMTIME_US);
     auto test = ProtocolTest("wifi_multiple_protection_reservation");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test.once(on("sta1.udp").signal("packetSentToLower").filterPacket("udp.destPort == 5000")
+            .describe("the station offers the QoS payload").within(2))
+        .once(on("sta1.wlan[0].mac.hcf.edca.edcaf[1].contention").signal("backoffStopped").filterValue(0)
+            .capture("grantTime", [](const PacketEvent& e) { return cValue(e.time.raw()); })
+            .describe("contention completes to open the selected grant").within(0.003));
     for (int fragment = 0; fragment < 3; fragment++) {
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("ieee80211mac.type == 40")
@@ -40,36 +49,52 @@ Define_ProtocolTest(wifi_multiple_protection_reservation)
                 auto header = packet->peekAtFront<Ieee80211DataHeader>();
                 auto procedure = check_and_cast<TxopProcedure *>(c.event.node->getModuleByPath(
                     ".wlan[0].mac.hcf.edca.edcaf[1].txopProcedure"));
-                auto airtime = packet->getTag<Ieee80211ModeReq>()->getMode()->getDuration(packet->getDataLength());
-                auto endpoint = c.event.time + airtime + header->getDurationField();
+                // ERP 6 Mb/s uses 24 DATA bits per 4 µs symbol. Include
+                // SERVICE, tail and the 6 µs signal extension.
+                const int bits = packet->getDataLength().get<b>() + 22;
+                evidence->airtime = SimTime(26 + 4 * ((bits + 23) / 24), SIMTIME_US);
+                evidence->advertised = header->getDurationField();
                 if (fragment == 0) {
                     evidence->sequence = header->getSequenceNumber().get();
                     evidence->grant = procedure->getStart();
                     evidence->deadline = evidence->grant + procedure->getLimit();
+                    if (evidence->grant.raw() != c.get("grantTime").intValue())
+                        return false;
                 }
-                else if (procedure->getStart() != evidence->grant || c.event.time != evidence->ackEnd + sifs ||
-                    endpoint < evidence->endpoint)
-                    return false;
-                evidence->endpoint = endpoint;
+                else {
+                    auto rx = check_and_cast<IRx *>(c.event.node->getModuleByPath(".wlan[0].mac.rx"));
+                    if (procedure->getStart() != evidence->grant ||
+                            c.event.time + rx->getTxnavRemaining() != evidence->endpoint)
+                        return false;
+                }
                 return procedure->getProtectionMechanism() == TxopProcedure::MULTIPLE_PROTECTION &&
                     header->getSequenceNumber().get() == evidence->sequence && header->getFragmentNumber() == fragment &&
                     header->getMoreFragments() == (fragment < 2) && header->getAckPolicy() == NORMAL_ACK &&
-                    !header->getRetry() && header->getDurationField().raw() % SimTime(1, SIMTIME_US).raw() == 0 &&
-                    endpoint <= evidence->deadline;
-            }).describe("Normal Ack fragment stays inside the same reserved grant").within(fragment == 0 ? 2 : 0.003));
-        test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 40")
-            .assertEvent([evidence, fragment](const MatchContext& c) {
+                    !header->getRetry() && header->getDurationField().raw() % SimTime(1, SIMTIME_US).raw() == 0;
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("originator", [](const PacketEvent& e) {
+                return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+            }).describe("the next Normal Ack fragment uses the reserved grant").within(0.003))
+            .once(openingTransmissionStarted().assertEvent([evidence, fragment, sifs](const MatchContext& c) {
+                auto tx = openingTransmission(c);
+                if (tx->getDuration() != evidence->airtime || (fragment > 0 && tx->getStartTime() != evidence->ackEnd + sifs))
+                    return false;
+                auto endpoint = tx->getEndTime() + evidence->advertised;
+                bool within = (fragment == 0 || endpoint >= evidence->endpoint) && endpoint <= evidence->deadline &&
+                        evidence->advertised >= sifs + SimTime(50, SIMTIME_US);
+                evidence->endpoint = endpoint;
+                return within;
+            }).describe("the actual fragment PPDU and its Duration preserve the reservation"));
+        auto fragmentAtAp = selectedOpeningRequestAtAp().assertEvent([evidence, fragment](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return header->getSequenceNumber().get() == evidence->sequence &&
                     header->getFragmentNumber() == fragment && !header->getRetry();
-            }).describe("the AP receives the matching fragment").within(0.003));
-        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 29")
-            .assertEvent([evidence](const MatchContext& c) {
+            }).describe("the AP receives the matching fragment");
+        expectOpeningResponse(test, fragmentAtAp, "has(Ieee80211AckFrame)", apTransmissions,
+            "the AP's ACK to this fragment arrives before the TXOP deadline", [evidence](const MatchContext& c) {
                 evidence->ackEnd = c.event.time;
                 return c.event.time <= evidence->deadline;
-            }).describe("the peer ACK arrives before the TXOP deadline").within(0.003));
+            });
     }
     return test;
 }

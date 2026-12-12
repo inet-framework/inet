@@ -1,35 +1,49 @@
 %description:
-Check that INET applies an explicitly configured 6.5 Mbps HT data rate to a
-QoS data frame. HT peers may also use supported legacy rates.
+Check the selected uplink MCS 0 DATA PPDU and its 6 Mbps legacy ACK at SIFS.
 
 %file: N_HtPhy.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
+#include "WifiDataPhyTest.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// 40 = QoS data. isHt() reads the Ieee80211ModeReq tag and casts to Ieee80211HtMode.
 Define_ProtocolTest(wifi_11n_ht_phy)
 {
-    return ProtocolTest("wifi_11n_ht_phy")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .assertEvent([](const MatchContext& c) {
-                      return isHt(c.event, 1) && txNetBitrateMbps(c.event) == 6.5;
-                  })
-                  .describe("a QoS data frame uses the configured HT rate").within(2.5));
+    using namespace ieee80211;
+    return testDataPhy("wifi_11n_ht_phy", "an HT MCS 0 DATA PPDU at 6.5 Mbps", [](const Ieee80211Transmission& tx) {
+        auto mode = dynamic_cast<const Ieee80211HtMode *>(tx.getMode());
+        return mode && mode->getHtMcsIndex() == 0 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+            mode->getDataMode()->getNumberOfSpatialStreams() == 1 && !mode->isHtShortGuardInterval() &&
+            mode->getDataMode()->getNetBitrate() == Mbps(6.5);
+    }).once(dataPhyReception(Mbps(6.5)).capture("dataReceivedEnd", [](const PacketEvent& e) {
+            return cValue(e.packet->getTag<SignalTimeInd>()->getEndTime().raw());
+        }).capture("station", [](const PacketEvent& e) {
+            return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+        }))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("has(Ieee80211AckFrame) && ieee80211mac.receiverAddress.getInt() == {station}")
+            .capture("ackTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+            .describe("the AP sends a Normal ACK for the selected MCS 0 DATA").within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("ackTree").intValue(); })
+            .assertEvent([](const MatchContext& c) {
+                auto packet = c.event.packet;
+                auto mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                return !packet->hasBitError() && mode->getHtMcsIndex() < 0 && mode->getDataMode()->getNetBitrate() == Mbps(6) &&
+                    packet->getTag<SignalTimeInd>()->getStartTime().raw() == c.get("dataReceivedEnd").intValue() + SimTime(10, SIMTIME_US).raw();
+            }).describe("the actual 6 Mbps ACK reaches the station at SIFS").within(0.001));
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_11n_ht_phy"
 *.sta1.wlan[0].mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+*.radioMedium.propagation.typename = "ConstantTimePropagation"
+*.radioMedium.propagation.propagationTime = 0s
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 

@@ -16,6 +16,19 @@ inline bool usesLegacyOfdmInBlockAckTest(const Packet *packet)
     return indication && dynamic_cast<const Ieee80211OfdmMode *>(indication->getMode()) != nullptr;
 }
 
+template<typename Header>
+inline bool compressedControlWireMatches(const Ptr<const Header>& header, int octets, uint8_t frameControl)
+{
+    Packet serialized("selected-compressed-control", header);
+    auto bytes = serialized.peekDataAsBytes()->getBytes();
+    int sequence = header->getStartingSequenceNumber().get();
+    // IEEE Std 802.11-2024, 9.3.1.7 and 9.3.1.8: Compressed control type,
+    // little-endian TID and starting sequence, with reserved bits cleared.
+    return bytes.size() == octets && bytes[0] == frameControl && bytes[16] == 4 &&
+        bytes[17] == (header->getTidInfo() << 4) &&
+        bytes[18] == ((sequence & 15) << 4) && bytes[19] == (sequence >> 4);
+}
+
 // The caller captures "originator", "recipient", "tid", and "dataSequence".
 inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const std::shared_ptr<RadioTransmissionStarts>& apTransmissions);
 
@@ -50,6 +63,7 @@ inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const s
                       return bar && isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *bar, false) &&
                           bar->getTidInfo() == c.get("tid").intValue() && bar->getFragmentNumber() == 0 &&
                           c.event.packet->getDataLength() == LENGTH_BLOCKACKREQ && usesLegacyOfdmInBlockAckTest(c.event.packet) &&
+                          compressedControlWireMatches(bar, 20, 0x84) &&
                           c.event.packet->findTag<SignalTimeInd>() != nullptr;
                   })
                   .capture("responseStart", [](const PacketEvent& e) {
@@ -74,6 +88,7 @@ inline ProtocolTest expectSolicitedCompressedBlockAck(ProtocolTest test, const s
                           !isIntactBlockAckTestFrame(c.event.packet) || !matchesBlockAckTestPeers(c, *ba, true) ||
                           !ba->getCompressedBitmap() || ba->getMultiTid() || ba->getTidInfo() != c.get("tid").intValue() ||
                           ba->getStartingSequenceNumber().get() != c.get("barSequence").intValue() ||
+                          !compressedControlWireMatches(ba, 28, 0x94) ||
                           c.event.packet->getDataLength() != LENGTH_COMPRESSED_BLOCKACK)
                           return false;
                       const auto& bitmap = ba->getBlockAckBitmap();

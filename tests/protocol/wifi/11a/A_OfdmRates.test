@@ -1,39 +1,38 @@
 %description:
-802.11a OFDM mandatory rate: 6 Mbps. Assert isOfdm and txNetBitrateMbps == 6. [Required]
+The AP receives an uplink DATA PPDU at each mandatory OFDM rate (6, 12, and 24 Mbps).
+
+%extraargs: -r 0..2
 
 %file: A_OfdmRates.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// 6 Mbps is the lowest mandatory 802.11a OFDM rate (BPSK 1/2).
-// Force it via RateSelection.dataFrameBitrate so the test is deterministic.
 Define_ProtocolTest(wifi_11a_ofdm_rates)
 {
-    return ProtocolTest("wifi_11a_ofdm_rates")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      return isOfdm(c.event) &&
-                             std::abs(txNetBitrateMbps(c.event) - 6.0) < 0.1;
-                  })
-                  .describe("a data frame in plain OFDM mode at 6 Mbps").within(2.5));
+    auto selection = cSimulation::getActiveSimulation()->getSystemModule()->getModuleByPath("sta1.wlan[0].mac.dcf.rateSelection");
+    const bps expected(selection->par("dataFrameBitrate").doubleValue());
+    return testDataPhy("wifi_11a_ofdm_rates", "a plain OFDM DATA PPDU at the selected mandatory rate", [expected](const Ieee80211Transmission& tx) {
+        auto mode = tx.getMode();
+        return dynamic_cast<const Ieee80211OfdmMode *>(mode) && !dynamic_cast<const Ieee80211ErpOfdmMode *>(mode) &&
+            mode->getDataMode()->getNetBitrate() == expected;
+    }).once(dataPhyReception(expected));
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 
 [General]
 *.tester.testName = "wifi_11a_ofdm_rates"
-*.sta*.wlan[*].mac.*.rateSelection.dataFrameBitrate = 6Mbps
-*.ap.wlan[*].mac.*.rateSelection.dataFrameBitrate = 6Mbps
+*.sta*.wlan[*].mac.*.rateSelection.dataFrameBitrate = ${rate=6Mbps,12Mbps,24Mbps}
+*.ap.wlan[*].mac.*.rateSelection.dataFrameBitrate = ${rate}
 include ../../ini/_a.ini
 include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_11a_ofdm_rates: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_11a_ofdm_rates: FAIL

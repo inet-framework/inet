@@ -1,25 +1,22 @@
 %description:
-802.11a OFDM PHY (5 GHz, 20 MHz). [Required]
+Observe 802.11a OFDM on the selected 20 MHz uplink DATA PPDU.
 
 %file: A_PhyMode.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
 Define_ProtocolTest(wifi_11a_ofdm_phy)
 {
-    return ProtocolTest("wifi_11a_ofdm_phy")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 32 || ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isOfdm(c.event); })
-                  .describe("a data frame transmitted in OFDM mode").within(2.5));
+    return testDataPhy("wifi_11a_ofdm_phy", "a 20 MHz plain OFDM DATA PPDU", [](const Ieee80211Transmission& tx) {
+        auto mode = tx.getMode();
+        return dynamic_cast<const Ieee80211OfdmMode *>(mode) && !dynamic_cast<const Ieee80211ErpOfdmMode *>(mode) &&
+            mode->getDataMode()->getBandwidth() == MHz(20);
+    });
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 

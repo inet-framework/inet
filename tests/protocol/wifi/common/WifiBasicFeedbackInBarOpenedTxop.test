@@ -8,7 +8,7 @@ BAR and Block Ack airtime before the second BAR. Feedback must acquire another g
 %extraargs: -r 0..1
 
 %file: BasicFeedbackInBarOpenedTxop.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -55,7 +55,6 @@ Define_Module(BasicFeedbackReservationHcf);
 static ProtocolTest runFeedbackInBarOpenedTxop(bool shortReservation)
 {
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
-    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
     auto grant = [](const PacketEvent&) {
         auto root = cSimulation::getActiveSimulation()->getSystemModule();
         auto txop = check_and_cast<TxopProcedure *>(root->getModuleByPath("sta1.wlan[0].mac.hcf.edca.edcaf[3].txopProcedure"));
@@ -65,32 +64,69 @@ static ProtocolTest runFeedbackInBarOpenedTxop(bool shortReservation)
         return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getStartingSequenceNumber().get());
     };
     auto feedback = "has(Ieee80211BasicBlockAck) && ieee80211mac.receiverAddress.getInt() == 0x020000000003";
-    return ProtocolTest(shortReservation ? "wifi_basic_feedback_needs_sifs" : "wifi_basic_feedback_in_bar_opened_txop")
-        .intercept(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).drop())
-        .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").capture("firstGrant", grant)
-            .capture("openingSequence", barStart).describe("send the request that loses its reply").within(1.05))
-        .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& c) {
+    auto test = ProtocolTest(shortReservation ? "wifi_basic_feedback_needs_sifs" : "wifi_basic_feedback_in_bar_opened_txop");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    expectImmediateAddba(test, 1.05, "basic");
+    auto selectedData = sent().filterPacket("has(Ieee80211DataHeader)").filterEvent([](const MatchContext& c) {
+        return matchesOpeningData(c, *c.event.packet->peekAtFront<Ieee80211DataHeader>(), BLOCK_ACK);
+    });
+    auto selectedBar = sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([](const MatchContext& c) {
+        return matchesOpeningBar(c, *c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>());
+    });
+    test.once(EventPattern(selectedData).capture("openingRequestTree", captureOpeningRequest)
+            .describe("the station submits the first Basic DATA").within(0.01))
+        .once(openingDataAtAp(BLOCK_ACK).within(0.002))
+        .once(EventPattern(selectedBar).capture("firstGrant", grant)
+            .capture("openingRequestTree", captureOpeningRequest)
+            .describe("send the request that loses its reply").within(0.01))
+        .meanwhile(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).drop())
+        .once(selectedOpeningRequestAtAp().capture("lostResponseStart", [](const PacketEvent& e) {
+            return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + SimTime(10, SIMTIME_US)).raw());
+        }).describe("the AP receives the first BAR").within(0.002))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket(feedback)
+            .capture("lostResponseTree", captureOpeningRequest)
+            .describe("the AP submits the selected first Block Ack").within(0.001))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("lostResponseTree").intValue(); })
+            .describe("the originator does not receive that first reply").within(0.005)))
+        .once(on("sta2.wlan[0].radio").signal("packetSentToUpper").filterPacket(feedback)
+            .assertEvent([apTransmissions](const MatchContext& c) {
+                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                auto start = apTransmissions->starts.find(c.event.treeId);
+                return c.event.treeId == c.get("lostResponseTree").intValue() && start != apTransmissions->starts.end() &&
+                    start->second.raw() == c.get("lostResponseStart").intValue() &&
+                    matchesBlockAckTestPeers(c, *ba, true) && ba->getTidInfo() == c.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == c.get("dataSequence").intValue();
+            }).describe("the other station decodes the missing SIFS Block Ack").within(0.001))
+        .once(EventPattern(selectedBar).assertEvent([=](const MatchContext& c) {
             auto start = grant(c.event).doubleValue();
             return start > c.get("firstGrant").doubleValue() && SimTime(start) == c.event.time &&
-                barStart(c.event) == c.get("openingSequence");
-        }).capture("grant", grant).describe("open the fresh grant with the same request").within(0.01))
-        .once(received().filterPacket(feedback).assertEvent([=](const MatchContext& c) {
-            auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-            return grant(c.event) == c.get("grant") && reply->getDurationField() > SIMTIME_ZERO && reply->getBlockAckBitmap(0).getBit(0);
-        }).describe("accept the bitmap with a DATA reservation").within(0.001))
-        .once(sent().filterPacket("has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
-            auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-            return grant(c.event) == c.get("grant") && data->getAckPolicy() == BLOCK_ACK && data->getDurationField() > SIMTIME_ZERO;
-        }).capture("sequence", [](const PacketEvent& event) {
-            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
-        }).capture("nextBar", [](const PacketEvent& event) {
-            auto mode = event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-            return cValue((event.time + mode->getDuration(event.packet->getDataLength()) + mode->getSifsTime()).dbl());
+                barStart(c.event).intValue() == c.get("dataSequence").intValue();
+        }).capture("grant", grant).capture("openingRequestTree", captureOpeningRequest)
+        .describe("open the fresh grant with the same request").within(0.01));
+    expectOpeningBasicBlockAck(test, apTransmissions, [=](const MatchContext& c) {
+        return grant(c.event) == c.get("grant") &&
+            c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getDurationField() > SIMTIME_ZERO;
+    });
+    test.once(EventPattern(selectedData).assertEvent([=](const MatchContext& c) {
+            return grant(c.event) == c.get("grant") && !c.event.packet->peekAtFront<Ieee80211DataHeader>()->getRetry();
+        }).capture("openingRequestTree", captureOpeningRequest)
+        .capture("feedbackDuration", [](const PacketEvent& event) {
+            return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getDurationField().raw());
         }).describe("the fresh DATA reserves another feedback exchange").within(0.00003))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto transmission = openingTransmission(c);
+            return transmission->getStartTime().raw() == c.get("openingResponseEnd").intValue() + SimTime(10, SIMTIME_US).raw() &&
+                transmission->getEndTime().raw() <= c.get("openingReservationEnd").intValue();
+        }).capture("nextBar", [](const PacketEvent& event) {
+            auto tx = check_and_cast<const IRadio *>(event.module)->getTransmissionInProgress();
+            return cValue((tx->getEndTime() + SimTime(10, SIMTIME_US)).raw());
+        }).describe("the fresh DATA PPDU follows the opening Block Ack and fits its reservation"))
+        .once(openingDataAtAp(BLOCK_ACK).within(0.002))
         .once(sent().assertEvent([=](const MatchContext& c) {
             auto bar = dynamicPtrCast<const Ieee80211BasicBlockAckReq>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-            auto delta = c.event.time - SimTime(c.get("nextBar").doubleValue());
-            if (!bar || barStart(c.event).intValue() != c.get("sequence").intValue())
+            auto delta = c.event.time - SimTime::fromRaw(c.get("nextBar").intValue());
+            if (!bar || !matchesOpeningBar(c, *bar))
                 return false;
             auto root = cSimulation::getActiveSimulation()->getSystemModule();
             auto hcf = check_and_cast<BasicFeedbackReservationHcf *>(root->getModuleByPath("sta1.wlan[0].mac.hcf"));
@@ -99,14 +135,17 @@ static ProtocolTest runFeedbackInBarOpenedTxop(bool shortReservation)
             auto sameGrant = grant(c.event) == c.get("grant");
             return shortReservation ? !sameGrant && delta > SimTime(2, SIMTIME_NS) :
                 sameGrant && delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
-        }).capture("feedbackGrant", grant).describe(shortReservation ?
+        }).capture("feedbackGrant", grant).capture("openingRequestTree", captureOpeningRequest)
+        .capture("feedbackBarStart", [](const PacketEvent& event) { return cValue(event.time.raw()); })
+        .describe(shortReservation ?
             "send the second BAR after fresh contention when SIFS does not fit" :
-            "send the second BAR at SIFS inside the opening BAR's grant").within(0.005))
-        .once(received().filterPacket(feedback).assertEvent([=](const MatchContext& c) {
-            auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-            return grant(c.event) == c.get("feedbackGrant") && reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                reply->getBlockAckBitmap(0).getBit(0);
-        }).describe("complete the second bitmap in the same grant").within(0.001));
+            "send the second BAR at SIFS inside the opening BAR's grant").within(0.005));
+    expectOpeningBasicBlockAck(test, apTransmissions, [=](const MatchContext& c) {
+        auto roundTrip = c.event.time.raw() - c.get("feedbackBarStart").intValue();
+        return grant(c.event) == c.get("feedbackGrant") &&
+            c.get("feedbackDuration").intValue() >= SimTime(10, SIMTIME_US).raw() + roundTrip;
+    });
+    return test;
 }
 
 Define_ProtocolTest(wifi_basic_feedback_in_bar_opened_txop) { return runFeedbackInBarOpenedTxop(false); }

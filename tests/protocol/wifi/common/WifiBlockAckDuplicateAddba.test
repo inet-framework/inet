@@ -7,7 +7,7 @@ The AP must receive the retry before it sends its response. Management frames us
 
 %file: DuplicateAddba.cc
 // Author: Miguel González-López
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
 using namespace ieee80211;
@@ -15,43 +15,81 @@ using namespace ieee80211;
 static cValue sequenceOf(const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211AddbaRequest>()->getSequenceNumber().get()); }
 static cValue transmitterOf(const PacketEvent& e) { return cValue((intval_t)e.packet->peekAtFront<Ieee80211AddbaRequest>()->getTransmitterAddress().getInt()); }
 
+class DuplicateAddbaHcf : public Hcf
+{
+    unsigned responseCount = 0;
+  protected:
+    void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
+        if (dynamicPtrCast<const Ieee80211AddbaResponse>(header) && ++responseCount != 1)
+            throw cRuntimeError("A duplicate ADDBA Request caused another agreement response");
+        Hcf::processMgmtFrame(packet, header);
+    }
+};
+Define_Module(DuplicateAddbaHcf);
+
 Define_ProtocolTest(wifi_block_ack_duplicate_addba)
 {
-    return ProtocolTest("wifi_block_ack_duplicate_addba")
+    auto test = ProtocolTest("wifi_block_ack_duplicate_addba");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("has(Ieee80211AddbaRequest) && Ieee80211AddbaRequest.retry == false")
                   .capture("token", "Ieee80211AddbaRequest.dialogToken")
                   .capture("tid", "Ieee80211AddbaRequest.tid")
                   .capture("seq", sequenceOf)
                   .capture("sta1", transmitterOf)
-                  .capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
+                  .capture("recipient", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
+                  .capture("originator", transmitterOf)
+                  .capture("openingRequestTree", captureOpeningRequest)
                   .describe("the original ADDBA Request").within(1.2))
-        .meanwhile(tap("radioMedium").to("sta1").filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}").nth(1).drop()
+        .meanwhile(tap("radioMedium").from("ap").to("sta1").filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}").nth(1).drop()
                      .describe("the ACK of the original request, for sta1 only"))
         .meanwhile(exactlyTimes(1, on("ap.wlan[0].mac").signal("packetSentToLower")
-                                    .filterPacket("has(Ieee80211AddbaResponse) && Ieee80211AddbaResponse.retry == false")
+                                    .filterPacket("has(Ieee80211AddbaResponse)")
                                     .describe("an ADDBA Response, so a dispatch").within(0.02)))
+        .once(selectedOpeningRequestAtAp().assertPacket("has(Ieee80211AddbaRequest) && Ieee80211AddbaRequest.retry == false")
+                  .capture("firstAckStart", [](const PacketEvent& e) {
+                      return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + SimTime(10, SIMTIME_US)).raw());
+                  }).describe("the AP receives the selected original request").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211AckFrame)")
+                  .capture("firstAckTree", captureOpeningRequest)
+                  .describe("the AP submits the first request ACK").within(0.001))
+        .meanwhile(never(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("firstAckTree").intValue(); })
+                  .describe("the tap withholds that ACK from the originator").within(0.01)))
         .once(on("sta2.wlan[0].radio").signal("packetSentToUpper")
                   .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
+                  .assertEvent([apTransmissions](const MatchContext& c) {
+                      auto start = apTransmissions->starts.find(c.event.treeId);
+                      return c.event.treeId == c.get("firstAckTree").intValue() && start != apTransmissions->starts.end() &&
+                          start->second.raw() == c.get("firstAckStart").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+                  })
                   .describe("the first request ACK is on the air: sta2 decodes it").within(0.001))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211AddbaRequest)")
                   .assertPacket("Ieee80211AddbaRequest.retry == true && Ieee80211AddbaRequest.dialogToken == {token}"
                                 " && Ieee80211AddbaRequest.tid == {tid}")
                   .assertEvent([](const MatchContext& c) {
                       return sequenceOf(c.event).intValue() == c.get("seq").intValue() &&
                              transmitterOf(c.event).intValue() == c.get("sta1").intValue();
                   })
-                  .describe("the retry of the same request at the AP").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-                  .describe("the ACK of the retry at sta1").within(0.001))
+                  .capture("openingRequestTree", captureOpeningRequest)
+                  .describe("the station retries the same ADDBA Request").within(0.01));
+    auto retryAtAp = selectedOpeningRequestAtAp()
+        .assertPacket("has(Ieee80211AddbaRequest) && Ieee80211AddbaRequest.retry == true")
+        .describe("the AP receives the selected ADDBA retry");
+    expectOpeningResponse(test, retryAtAp, "has(Ieee80211AckFrame)", apTransmissions,
+            "the station receives the AP's SIFS ACK to the selected retry");
+    return test.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211AddbaResponse)")
+                  .capture("responseTree", captureOpeningRequest)
+                  .describe("the AP submits the sole ADDBA Response").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
                   .assertEvent([](const MatchContext& c) {
                       auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
-                      return !c.event.packet->hasBitError() && response->getStatusCode() == SC_SUCCESSFUL &&
+                      return c.event.treeId == c.get("responseTree").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                          response->getStatusCode() == SC_SUCCESSFUL &&
                           response->getBlockAckPolicy() && response->getTid() == c.get("tid").intValue() &&
                           response->getDialogToken() == c.get("token").intValue() &&
-                          response->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+                          response->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
                           response->getReceiverAddress().getInt() == c.get("sta1").intValue();
                   })
                   .describe("the ADDBA Response, after the retry").within(0.01))
@@ -60,16 +98,24 @@ Define_ProtocolTest(wifi_block_ack_duplicate_addba)
                       auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
                       return data && data->getAckPolicy() == BLOCK_ACK &&
                           data->getTid() == c.get("tid").intValue() &&
-                          data->getReceiverAddress().getInt() == c.get("peer").intValue();
+                          data->getReceiverAddress().getInt() == c.get("recipient").intValue();
                   })
                   .describe("DATA with the Block Ack policy").within(0.02));
 }
+}
+
+%file: DuplicateAddba.ned
+import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
+module DuplicateAddbaHcf extends Hcf {
+    parameters:
+        @class(::inet::protocoltest::DuplicateAddbaHcf);
 }
 
 %inifile: test.ini
 [General]
 *.tester.testName = "wifi_block_ack_duplicate_addba"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
+*.ap.wlan[*].mac.hcf.typename = "DuplicateAddbaHcf"
 # The ADDBA Response of the AP waits AIFS = SIFS + 15 slots, so the retry of sta1 starts
 # first, and the AP receives the retry while its response is still in its queue.
 *.ap.wlan[*].mac.hcf.edca.edcaf[3].aifsn = 15

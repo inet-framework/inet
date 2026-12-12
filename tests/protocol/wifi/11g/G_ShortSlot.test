@@ -1,12 +1,10 @@
 %description:
-Check the 9 µs short slot time used by the configured ERP-only DCF mode set and
-reported by the ERP-OFDM mode selected for the uplink UDP flow.
+Check the 9 µs short-slot interval of actual ERP channel access.
+Measure the first uplink DATA PPDU start after DIFS and a nonzero backoff.
 
 %file: G_ShortSlot.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
+#include "WifiDataPhyTest.h"
 
 namespace inet {
 namespace protocoltest {
@@ -16,15 +14,30 @@ using namespace inet::physicallayer;
 Define_ProtocolTest(wifi_11g_short_slot)
 {
     return ProtocolTest("wifi_11g_short_slot")
+        .once(on("sta1.udp").signal("packetSentToLower").filterPacket("udp.destPort == 5000")
+                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("sta1 offers the selected UDP datagram").within(2.5))
+        .once(on("sta1.wlan[0].mac.dcf.channelAccess.contention").signal("backoffPeriodGenerated")
+                  .assertEvent([](const MatchContext& c) { return c.event.value > 0; })
+                  .capture("accessTime", [](const PacketEvent& e) {
+                      const auto slots = static_cast<int>(e.value);
+                      return cValue((e.time + SimTime(28 + 9 * slots, SIMTIME_US)).raw());
+                  }).describe("DCF chooses a positive number of 9 µs slots following 28 µs DIFS").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 32 && udp.destPort == 5000")
                   .assertEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211ErpOfdmMode *>(txMode(c.event));
-                      auto modeSet = Ieee80211ModeSet::getModeSet(c.event.module->par("modeSet").stringValue());
-                      const SimTime shortSlot(9, SIMTIME_US);
-                      return m && m->getSlotTime() == shortSlot && modeSet && modeSet->getSlotTime() == shortSlot;
+                      return c.event.treeId == c.get("dataTree").intValue();
                   })
-                  .describe("ERP-OFDM data frame using 9 µs short slot time").within(2.5));
+                  .describe("the station submits the selected DATA frame").within(0.001))
+        .once(on("sta1.wlan[0].radio").signal("transmissionStateChanged")
+                  .filterValue(IRadio::TRANSMISSION_STATE_TRANSMITTING)
+                  .assertEvent([](const MatchContext& c) {
+                      auto radio = check_and_cast<const IRadio *>(c.event.module);
+                      auto tx = dynamic_cast<const Ieee80211Transmission *>(radio->getTransmissionInProgress());
+                      return tx && tx->getPacket()->getTreeId() == c.get("dataTree").intValue() &&
+                          dynamic_cast<const Ieee80211ErpOfdmMode *>(tx->getMode()) &&
+                          tx->getStartTime().raw() == c.get("accessTime").intValue();
+                  }).describe("the ERP-OFDM PPDU starts at the predicted slot boundary").within(0.001));
 }
 
 } // namespace protocoltest
@@ -34,6 +47,12 @@ Define_ProtocolTest(wifi_11g_short_slot)
 
 [General]
 *.tester.testName = "wifi_11g_short_slot"
+seed-set = 1
+*.sta1.app[0].startTime = 1.01s
+*.sta1.app[0].stopTime = 1.011s
+*.sta1.wlan[0].mac.dcf.channelAccess.cwMin = 63
+*.sta1.wlan[0].mac.dcf.channelAccess.cwMax = 63
+*.sta1.wlan[0].mac.dcf.channelAccess.contention.backoffOptimization = false
 include ../../ini/_g.ini
 include ../../ini/_base.ini
 

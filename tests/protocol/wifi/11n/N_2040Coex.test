@@ -5,7 +5,8 @@ successful association. Coexistence management is unimplemented.
 
 %file: N_2040Coex.cc
 
-#include "WifiTestSupport.h"
+#include "WifiBlockAckTestSupport.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
 
 namespace inet {
@@ -48,12 +49,23 @@ Define_ProtocolTest(wifi_11n_2040_coex)
                           for (auto it = phyHeaders.rbegin(); it != phyHeaders.rend(); ++it)
                               packet->insertAtFront(*it);
                       }))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 0")
+                  .capture("associationRequest", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the station submits its association request").within(2.0))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 0")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("associationRequest").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+                  }).describe("the AP receives that association request").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 1")
+                  .capture("associationResponse", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the AP submits the association response").within(0.1))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 1 && ieee80211mac.receiverAddress.getInt() == 0x020000000003")
                   .assertEvent([](const MatchContext& c) {
                       auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
                       auto body = c.event.packet->peekDataAt<ieee80211::Ieee80211AssociationResponseFrame>(header->getChunkLength());
-                      return body && body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
+                      return c.event.treeId == c.get("associationResponse").intValue() &&
+                          isIntactBlockAckTestFrame(c.event.packet) && body && body->getStatusCode() == ieee80211::SC_SUCCESSFUL;
                   })
                   .capture("ap", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>()->getTransmitterAddress().str().c_str());
@@ -61,7 +73,12 @@ Define_ProtocolTest(wifi_11n_2040_coex)
                   .capture("sta", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>()->getReceiverAddress().str().c_str());
                   })
-                  .describe("association response identifies the station and AP").within(2.0))
+                  .describe("the station receives that successful association response").within(0.01))
+        .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_ASSOCIATE_CONFIRM)
+                  .assertEvent([](const MatchContext& c) {
+                      auto mib = check_and_cast<const Ieee80211Mib *>(c.event.node->getModuleByPath(".wlan[0].mib"));
+                      return mib->bssStationData.isAssociated && mib->bssData.bssid == MacAddress(c.get("ap").stringValue());
+                  }).describe("the station commits association with the selected AP").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterEvent([](const MatchContext& c) {
                       if (!isManagementAction(c.event, 4, 0))
@@ -99,4 +116,4 @@ Define_ProtocolTest(wifi_11n_2040_coex)
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
-%postrun-command: python3 ../../check_feature_probe.py wifi_11n_2040_coex "deadline missed for step 2"
+%postrun-command: python3 ../../check_feature_probe.py wifi_11n_2040_coex "deadline missed for step 6"

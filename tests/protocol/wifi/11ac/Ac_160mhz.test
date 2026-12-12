@@ -1,27 +1,23 @@
 %description:
-802.11ac VHT 160 MHz channel mode. [Required]
+Check the configured VHT 160 MHz MCS 7 single-stream short-GI mode on the actual uplink DATA PPDU.
 
 %file: Ac_160mhz.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-// VHT 160 MHz 1SS MCS7 (64-QAM 5/6 SHORT GI) = 650 Mbps.
-// isVht(c.event, MHz(160), 1) asserts the frame uses a 160 MHz VHT mode.
 Define_ProtocolTest(wifi_11ac_160mhz)
 {
-    return ProtocolTest("wifi_11ac_160mhz")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) { return isVht(c.event, MHz(160), 1); })
-                  .describe("a QoS data frame in VHT mode at 160 MHz").within(2.5));
+    return testDataPhy("wifi_11ac_160mhz", "a 160 MHz VHT MCS 7 DATA PPDU with short GI", [](const Ieee80211Transmission& tx) {
+        auto mode = dynamic_cast<const Ieee80211VhtMode *>(tx.getMode());
+        return mode && mode->getVhtMcsIndex() == 7 && mode->getDataMode()->getBandwidth() == MHz(160) &&
+            mode->getDataMode()->getNumberOfSpatialStreams() == 1 && mode->isVhtShortGuardInterval() &&
+            mode->getDataMode()->getNetBitrate() == Mbps(650);
+    });
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 

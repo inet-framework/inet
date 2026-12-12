@@ -6,6 +6,7 @@ sta2 receives the datagram once. IEEE 802.11-2024, 10.3.2.11 and 10.3.3.
 
 %file: WifiCorruptAck.cc
 #include "WifiTestSupport.h"
+#include "WifiUdpPayloadTestSupport.h"
 
 namespace inet {
 namespace protocoltest {
@@ -19,10 +20,11 @@ Define_ProtocolTest(wifi_corrupt_ack)
         .filterPacket("ieee80211mac.type == 32").filterEvent(sameData);
 
     return ProtocolTest("wifi_corrupt_ack")
-        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
-                                    .describe("one delivery from UDP of sta2 to the application despite the retry").within(2.5)))
         .once(on("sta1.udp").signal("packetSentToLower").capture("dataTree", treeId)
+                  .capture("payloadId", captureUdpPayload)
                   .describe("STA sends the test UDP datagram").within(2))
+        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper").filterEvent(isSelectedUdpPayload)
+                                    .describe("one delivery of the selected payload despite the retry").within(1.5)))
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 32")
                   .filterEvent(sameData).assertPacket("ieee80211mac.retry == false")
                   .capture("sequence", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); })
@@ -62,8 +64,6 @@ Define_ProtocolTest(wifi_corrupt_ack)
 %inifile: test.ini
 [General]
 # the log, for the line of the receiver that the test compares
-cmdenv-express-mode = false
-*.sta2.app[0].cmdenv-log-level = info
 *.tester.testName = "wifi_corrupt_ack"
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.app[0].stopTime = 1.001s
@@ -72,6 +72,3 @@ include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_corrupt_ack: PASS
-
-%contains: stdout
-WifiInfraNetwork.sta2.app[0]: received 1 packets

@@ -10,13 +10,50 @@ Repeat with the group and unicast sequence numbers equal and check the reply to 
 %file: BasicBlockAckMissingData.cc
 #include <optional>
 
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet::protocoltest {
+
+static void observeDownlinkBlockAck(ProtocolTest& test, const std::shared_ptr<RadioTransmissionStarts>& staTransmissions, bool received)
+{
+    auto matchesBar = [](const MatchContext& c) {
+        auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        return matchesBlockAckTestPeers(c, *bar, false) && bar->getTidInfo() == c.get("tid").intValue() &&
+            bar->getStartingSequenceNumber().get() == c.get("sequence").intValue();
+    };
+    test.once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent(matchesBar).capture("barTree", captureOpeningRequest)
+            .describe("the transmitted BAR asks about the selected DATA").within(0.02))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent(matchesBar).assertEvent([](const MatchContext& c) {
+                return c.event.treeId == c.get("barTree").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+            }).capture("ackStart", [](const PacketEvent& e) {
+                return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + SimTime(10, SIMTIME_US)).raw());
+            }).describe("the station receives that BAR intact").within(0.001))
+        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("responseTree", captureOpeningRequest)
+            .describe("the station submits its response to the selected BAR").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertEvent([staTransmissions, received](const MatchContext& c) {
+                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
+                auto start = staTransmissions->starts.find(c.event.treeId);
+                return c.event.treeId == c.get("responseTree").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                    start != staTransmissions->starts.end() && start->second.raw() == c.get("ackStart").intValue() &&
+                    matchesBlockAckTestPeers(c, *ba, true) && ba->getTidInfo() == c.get("tid").intValue() &&
+                    ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
+                    ba->getFragmentNumber() == 0 && ba->getBlockAckBitmap(0).getBit(0) == received;
+            }).describe("the AP receives that SIFS response with the expected receipt bit").within(0.002));
+}
 
 static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSequenceOffset)
 {
     auto test = ProtocolTest(name);
+    auto staTransmissions = std::make_shared<RadioTransmissionStarts>();
+    auto sentPayload = std::make_shared<Ptr<const Chunk>>();
+    test.act(action().run("sta1.wlan[0].radio", [staTransmissions](cModule *radio) {
+        radio->subscribe(transmissionStartedSignal, staTransmissions.get());
+    }));
+    expectImmediateAddba(test, 1.05, "basic", {}, true);
     auto firstData = tap("radioMedium").from("ap").to("sta1")
         .filterPacket("ieee80211mac.type == 40 && ieee80211mac.ackPolicy == 3").nth(1);
     if (groupSequenceOffset)
@@ -40,13 +77,16 @@ static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSe
             .capture("sequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
-            .capture("tid", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getTid());
-            })
             .capture("firstDataTree", [](const PacketEvent& event) { return cValue(event.treeId); })
-            .assertEvent([](const MatchContext& c) {
+            .assertEvent([sentPayload](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return data->getFragmentNumber() == 0 && !data->getMoreFragments() && !data->getRetry();
+                auto offset = data->getChunkLength();
+                *sentPayload = c.event.packet->peekDataAt<Chunk>(offset, c.event.packet->getDataLength() - offset - B(4));
+                auto network = c.event.node->getParentModule();
+                return matchesBlockAckTestPeers(c, *data, false) && data->getTid() == c.get("tid").intValue() &&
+                    lifecycleHcf(network, "ap")->hasOriginator(data->getReceiverAddress(), data->getTid()) &&
+                    lifecycleHcf(network, "sta1")->hasRecipient(data->getTransmitterAddress(), data->getTid()) &&
+                    data->getFragmentNumber() == 0 && !data->getMoreFragments() && !data->getRetry();
             })
             .describe("the first standalone DATA under the accepted Basic agreement").within(1.05));
     if (groupSequenceOffset)
@@ -60,64 +100,31 @@ static ProtocolTest missingDataTest(const char *name, std::optional<int> groupSe
                     data->getSequenceNumber() == SequenceNumberCyclic(c.get("sequence").intValue()) + offset;
             })
             .describe("the STA receives the group frame with the independent sequence").within(0.01));
+    observeDownlinkBlockAck(test, staTransmissions, false);
     test.once(on("ap.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("ieee80211mac.type == 24")
-            .assertEvent([](const MatchContext& c) {
-                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
-                return bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    bar->getTidInfo() == c.get("tid").intValue();
-            })
-            .describe("the BAR starts at the missing DATA sequence").within(0.02))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("ieee80211mac.type == 25")
-            .assertEvent([](const MatchContext& c) {
-                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    ba->getTidInfo() == c.get("tid").intValue();
-            })
-            .describe("the STA replies for the same sequence and TID").within(0.02))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 25")
-            .assertEvent([](const MatchContext& c) {
-                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return !ba->getBlockAckBitmap(0).getBit(0);
-            })
-            .describe("the received Basic Block Ack leaves the missing fragment bit clear").within(0.02))
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("ieee80211mac.type == 40")
-            .assertEvent([](const MatchContext& c) {
+            .assertEvent([sentPayload](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
-                return data->getSequenceNumber().get() == c.get("sequence").intValue() &&
-                    data->getTid() == c.get("tid").intValue();
+                auto offset = data->getChunkLength();
+                auto payload = c.event.packet->peekDataAt<Chunk>(offset, c.event.packet->getDataLength() - offset - B(4));
+                return c.event.treeId == c.get("firstDataTree").intValue() && data->getRetry() &&
+                    matchesBlockAckTestPeers(c, *data, false) && data->getFragmentNumber() == 0 &&
+                    data->getSequenceNumber().get() == c.get("sequence").intValue() &&
+                    data->getTid() == c.get("tid").intValue() && payload->containsSameData(**sentPayload);
             })
-            .describe("the AP retransmits the missing DATA").within(0.02));
-    if (groupSequenceOffset == 0)
-        test.once(on("sta1.wlan[0].mac.hcf").signal("packetReceivedFromPeer")
+            .describe("the AP retransmits the missing DATA").within(0.02))
+        .once(on("sta1.wlan[0].mac.hcf").signal("packetReceivedFromPeer")
             .filterPacket("ieee80211mac.type == 40")
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 return c.event.treeId == c.get("firstDataTree").intValue() &&
                     data->getSequenceNumber().get() == c.get("sequence").intValue() &&
                     data->getTid() == c.get("tid").intValue() && data->getFragmentNumber() == 0 &&
-                    !data->getReceiverAddress().isMulticast();
+                    matchesBlockAckTestPeers(c, *data, false);
             })
-            .describe("the STA receives that unicast retry").within(0.01))
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("has(Ieee80211BasicBlockAckReq)")
-            .assertEvent([](const MatchContext& c) {
-                auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
-                return bar->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    bar->getTidInfo() == c.get("tid").intValue();
-            })
-            .describe("a BAR solicits feedback for the received retry").within(0.01))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 25")
-            .assertEvent([](const MatchContext& c) {
-                auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return ba->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
-                    ba->getTidInfo() == c.get("tid").intValue() && ba->getBlockAckBitmap(0).getBit(0);
-            })
-            .describe("the first received unicast retry is acknowledged after the matching broadcast").within(0.02));
+            .describe("the STA receives that unicast retry").within(0.01));
+    if (groupSequenceOffset == 0)
+        observeDownlinkBlockAck(test, staTransmissions, true);
     return test;
 }
 

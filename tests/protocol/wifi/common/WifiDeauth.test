@@ -5,8 +5,9 @@ verify the addressed frame, leaving reason, and delivery to AP management.
 %file: WifiDeauth.cc
 // Contributor: Miguel González-López (station deauthentication stimulus and assertions)
 
-#include "WifiTestSupport.h"
+#include "WifiBlockAckTestSupport.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 
 namespace inet {
 namespace protocoltest {
@@ -28,6 +29,38 @@ class WifiDeauthAgent : public Ieee80211AgentSta
 };
 Define_Module(WifiDeauthAgent);
 
+class ObservedDeauthAp : public Ieee80211MgmtAp
+{
+    bool indicated = false;
+  protected:
+    using Ieee80211MgmtAp::receiveSignal;
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *value, cObject *details) override {
+        if (id != l2ApDisassociatedSignal || source != this) {
+            Ieee80211MgmtAp::receiveSignal(source, id, value, details);
+            return;
+        }
+        auto notification = check_and_cast<const NotificationInfoSta *>(value);
+        indicated = notification->getApAddress() == mib->address &&
+            notification->getStaAddress() == MacAddress("02:00:00:00:00:03");
+    }
+
+    void handleDeauthenticationFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
+        const auto peer = header->getTransmitterAddress();
+        const auto tree = packet->getTreeId();
+        if (mib->bssAccessPointData.stations.at(peer) != Ieee80211Mib::ASSOCIATED ||
+                packet->peekAtFront<Ieee80211DeauthenticationFrame>()->getReasonCode() != RC_DEAUTH_MS_LEAVING)
+            throw cRuntimeError("The AP must receive this deauthentication while the station remains associated");
+        subscribe(l2ApDisassociatedSignal, this);
+        Ieee80211MgmtAp::handleDeauthenticationFrame(packet, header);
+        unsubscribe(l2ApDisassociatedSignal, this);
+        if (mib->bssAccessPointData.stations.at(peer) != Ieee80211Mib::NOT_AUTHENTICATED ||
+                mib->bssAccessPointData.associationIds.count(peer) || !indicated)
+            throw cRuntimeError("The selected deauthentication did not clear AP state and emit disassociation");
+        emit(registerSignal("testDeauthenticationProcessed"), tree);
+    }
+};
+Define_Module(ObservedDeauthAp);
+
 Define_ProtocolTest(wifi_deauth)
 {
     return ProtocolTest("wifi_deauth")
@@ -40,17 +73,18 @@ Define_ProtocolTest(wifi_deauth)
                       auto body = managementBody<Ieee80211DeauthenticationFrame>(c.event);
                       return header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
                              body && body->getReasonCode() == RC_DEAUTH_MS_LEAVING;
-                  }).describe("STA deauthentication to the associated AP with leaving reason").within(0.5))
+                  }).capture("deauthTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("STA deauthentication to the associated AP with leaving reason").within(0.5))
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
                   .filterPacket("ieee80211mac.type == 12")
-                  .describe("deauthentication received by AP MAC").within(0.5))
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 8")
                   .assertEvent([](const MatchContext& c) {
-                      auto mib = check_and_cast<Ieee80211Mib *>(c.event.node->getSubmodule("wlan", 0)->getSubmodule("mib"));
-                      auto it = mib->bssAccessPointData.stations.find(MacAddress("02:00:00:00:00:03"));
-                      return it != mib->bssAccessPointData.stations.end() && it->second == Ieee80211Mib::NOT_AUTHENTICATED;
-                  }).describe("AP cleared the station authentication state").within(0.5));
+                      return c.event.treeId == c.get("deauthTree").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+                  })
+                  .describe("deauthentication received by AP MAC").within(0.5))
+        .once(on("ap.wlan[0].mgmt").signal("testDeauthenticationProcessed")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.value == c.get("deauthTree").intValue();
+                  }).describe("the same frame cleared the AP association and emitted the indication").within(0.5));
 }
 
 } // namespace protocoltest
@@ -59,10 +93,16 @@ Define_ProtocolTest(wifi_deauth)
 %file: WifiDeauth.ned
 @namespace(inet::protocoltest);
 import inet.linklayer.ieee80211.mgmt.Ieee80211AgentSta;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 simple WifiDeauthAgent extends Ieee80211AgentSta
 {
     parameters:
         @class(WifiDeauthAgent);
+}
+simple ObservedDeauthAp extends Ieee80211MgmtAp {
+    parameters:
+        @class(ObservedDeauthAp);
+        @signal[testDeauthenticationProcessed](type=long);
 }
 
 %inifile: test.ini
@@ -76,6 +116,7 @@ cmdenv-express-mode = false
 *.sta1.wlan[*].agent.defaultSsid = "first"
 *.sta2.wlan[*].agent.startingTime = 2s
 *.ap.wlan[*].mgmt.ssid = "first"
+*.ap.wlan[*].mgmt.typename = "ObservedDeauthAp"
 *.ap.wlan[*].address = "02:00:00:00:00:01"
 *.sta1.wlan[*].agent.startingTime = 0s
 *.sta1.wlan[*].agent.channelsToScan = "0"

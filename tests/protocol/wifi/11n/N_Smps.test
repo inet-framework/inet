@@ -6,21 +6,42 @@ element of the Association Request.
 
 %file: N_Smps.cc
 
-#include "WifiTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 
 namespace inet {
 namespace protocoltest {
 
 Define_ProtocolTest(wifi_11n_smps)
 {
-    return ProtocolTest("wifi_11n_smps")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
+    auto test = ProtocolTest("wifi_11n_smps");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 0")
-                  .assertEvent([](const MatchContext& c) {
-                      auto body = managementBody<ieee80211::Ieee80211AssociationRequestFrame>(c.event);
-                      return body && body->getHtCapabilitiesPresent() && body->getHtCapabilities().smPowerSave == 3;
-                  })
-                  .describe("an Association Request advertising disabled SM Power Save").within(2.0));
+                  .capture("openingRequestTree", captureOpeningRequest)
+                  .capture("originator", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress().getInt()));
+                  }).describe("the station submits its HT Association Request").within(2.0));
+    auto request = selectedOpeningRequestAtAp().assertEvent([](const MatchContext& c) {
+        auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+        auto body = c.event.packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength());
+        if (!body || !body->getHtCapabilitiesPresent() || body->getHtCapabilities().smPowerSave != 3)
+            return false;
+        Packet serialized("selected-association-request", body);
+        auto bytes = serialized.peekDataAsBytes()->getBytes();
+        // Skip the fixed Capability and Listen Interval before walking the IEs.
+        for (size_t offset = 4; offset + 2 <= bytes.size();) {
+            const auto length = bytes[offset + 1];
+            if (offset + 2 + length > bytes.size())
+                return false;
+            if (bytes[offset] == 45)
+                return length == 26 && (bytes[offset + 2] & 0x0C) == 0x0C;
+            offset += 2 + length;
+        }
+        return false;
+    }).describe("the AP receives that request with disabled SM Power Save in the serialized HT capabilities");
+    expectOpeningResponse(test, request, "has(Ieee80211AckFrame)", apTransmissions,
+            "the AP acknowledges the exact Association Request at SIFS");
+    return test;
 }
 
 } // namespace protocoltest
