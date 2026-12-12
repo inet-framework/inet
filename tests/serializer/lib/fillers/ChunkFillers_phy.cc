@@ -148,25 +148,24 @@ void addFillers_phy(std::vector<ChunkFiller>& fillers)
         // fcsMode: left as set by commonSetup (FCS_COMPUTED)
     }});
 
-    // --- IEEE 802.11 DSSS / HR-DSSS PHY headers: fixed B(6) header (signal, service,
-    // lengthField, fcs), matching the .msg default -- no padding, no content-dependent
-    // length. HR-DSSS reuses the DSSS wire layout verbatim (same fields, no own
-    // serializer branch), so one filler each is enough.
+    // Both headers occupy six octets. Use a valid SIGNAL and a PSDU octet
+    // count that encodes as a microsecond LENGTH. The HR/DSSS sample uses
+    // the 11 Mb/s length-extension bit.
     fillers.push_back({"inet::physicallayer::Ieee80211DsssPhyHeader", "", [](Chunk *c) {
         auto p = check_and_cast<physicallayer::Ieee80211DsssPhyHeader *>(c);
         FillValues v;
-        p->setSignal(v.u8());
+        p->setSignal(10);
         p->setService(v.u8());
-        p->setLengthField(B(v.u16()));
+        p->setLengthField(B(24));
         p->setFcs(v.u16());
         // fcsMode: left as set by commonSetup (FCS_COMPUTED)
     }});
     fillers.push_back({"inet::physicallayer::Ieee80211HrDsssPhyHeader", "", [](Chunk *c) {
         auto p = check_and_cast<physicallayer::Ieee80211HrDsssPhyHeader *>(c);
         FillValues v;
-        p->setSignal(v.u8());
-        p->setService(v.u8());
-        p->setLengthField(B(v.u16()));
+        p->setSignal(110);
+        p->setService(0x80);
+        p->setLengthField(B(25));
         p->setFcs(v.u16());
         // fcsMode: left as set by commonSetup (FCS_COMPUTED, via the DsssPhyHeader cast)
     }});

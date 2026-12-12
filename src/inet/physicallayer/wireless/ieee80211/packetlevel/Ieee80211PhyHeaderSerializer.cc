@@ -9,6 +9,7 @@
 
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeaderSerializer.h"
 
+#include "inet/common/checksum/Checksum.h"
 #include "inet/common/packet/serializer/ChunkSerializerRegistry.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211OfdmSignalField.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211PhyHeader_m.h"
@@ -18,6 +19,55 @@ namespace inet {
 namespace  physicallayer {
 
 namespace {
+
+constexpr uint8_t DSSS_LENGTH_EXTENSION = 0x80;
+
+bool isDsssSignal(uint8_t signal, bool highRate)
+{
+    return signal == 10 || signal == 20 || (highRate && (signal == 55 || signal == 110));
+}
+
+uint16_t encodeDsssLength(uint8_t signal, int64_t octets)
+{
+    // IEEE Std 802.11-2024, 15.3.3.6 and 16.2.3.6. SIGNAL is in 100 kb/s.
+    if (signal == 0 || octets < 0 || octets > (65535 * signal) / 80)
+        throw cRuntimeError("Cannot encode DSSS PLCP LENGTH for SIGNAL %u and %lld PSDU octets",
+                unsigned(signal), static_cast<long long>(octets));
+    return (octets * 80 + signal - 1) / signal;
+}
+
+void writeDsssHeader(MemoryOutputStream& stream, const Ieee80211DsssPhyHeader& header, bool highRate)
+{
+    auto signal = header.getSignal();
+    if (!isDsssSignal(signal, highRate))
+        throw cRuntimeError("Invalid DSSS PLCP SIGNAL %u", unsigned(signal));
+    stream.writeByte(signal);
+    stream.writeByte(header.getService());
+    stream.writeUint16Le(encodeDsssLength(signal, header.getLengthField().get<B>()));
+    stream.writeUint16Le(header.getFcs());
+}
+
+void readDsssHeader(MemoryInputStream& stream, Ieee80211DsssPhyHeader& header, bool highRate)
+{
+    auto signal = stream.readByte();
+    auto service = stream.readByte();
+    auto length = stream.readUint16Le();
+    header.setSignal(signal);
+    header.setService(service);
+    header.setFcs(stream.readUint16Le());
+    header.setFcsMode(FCS_COMPUTED);
+    if (!isDsssSignal(signal, highRate)) {
+        header.markIncorrect();
+        return;
+    }
+    const bool lengthExtension = signal == 110 && (service & DSSS_LENGTH_EXTENSION) != 0;
+    int octets = length * signal / 80 - lengthExtension;
+    if (octets < 0 || encodeDsssLength(signal, octets) != length ||
+            (signal == 110 && computeIeee80211DsssLengthExtension(signal, octets) != (service & DSSS_LENGTH_EXTENSION)))
+        header.markIncorrect();
+    else
+        header.setLengthField(B(octets));
+}
 
 void writeOfdmSignal(MemoryOutputStream& stream, uint8_t rate, bool reserved, uint16_t length, bool parity, uint8_t tail)
 {
@@ -55,6 +105,21 @@ uint8_t computeHtSignalCrc(uint64_t signal)
 }
 
 } // namespace
+
+uint8_t computeIeee80211DsssLengthExtension(uint8_t signal, int64_t psduOctets)
+{
+    return signal == 110 && encodeDsssLength(signal, psduOctets) * signal - psduOctets * 80 >= 80 ?
+            DSSS_LENGTH_EXTENSION : 0;
+}
+
+uint16_t computeIeee80211DsssPlcpCrc(const Ieee80211DsssPhyHeader& header)
+{
+    auto length = encodeDsssLength(header.getSignal(), header.getLengthField().get<B>());
+    const uint8_t bytes[] = {header.getSignal(), header.getService(),
+        static_cast<uint8_t>(length), static_cast<uint8_t>(length >> 8)};
+    // IEEE Std 802.11-2024, 15.3.3.7 and 16.2.3.7.
+    return crc16_ccitt(bytes, sizeof(bytes), 0xFFFF) ^ 0xFFFF;
+}
 
 Register_Serializer(Ieee80211FhssPhyHeader, Ieee80211FhssPhyHeaderSerializer);
 Register_Serializer(Ieee80211IrPhyHeader, Ieee80211IrPhyHeaderSerializer);
@@ -109,20 +174,13 @@ const Ptr<Chunk> Ieee80211IrPhyHeaderSerializer::deserializeFields(MemoryInputSt
 void Ieee80211DsssPhyHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     auto dsssPhyHeader = dynamicPtrCast<const Ieee80211DsssPhyHeader>(chunk);
-    stream.writeByte(dsssPhyHeader->getSignal());
-    stream.writeByte(dsssPhyHeader->getService());
-    stream.writeUint16Le(dsssPhyHeader->getLengthField().get<B>());
-    stream.writeUint16Le(dsssPhyHeader->getFcs());
+    writeDsssHeader(stream, *dsssPhyHeader, false);
 }
 
 const Ptr<Chunk> Ieee80211DsssPhyHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
 {
     auto dsssPhyHeader = makeShared<Ieee80211DsssPhyHeader>();
-    dsssPhyHeader->setSignal(stream.readByte());
-    dsssPhyHeader->setService(stream.readByte());
-    dsssPhyHeader->setLengthField(B(stream.readUint16Le()));
-    dsssPhyHeader->setFcs(stream.readUint16Le());
-    dsssPhyHeader->setFcsMode(FCS_COMPUTED);
+    readDsssHeader(stream, *dsssPhyHeader, false);
     return dsssPhyHeader;
 }
 
@@ -132,20 +190,13 @@ const Ptr<Chunk> Ieee80211DsssPhyHeaderSerializer::deserializeFields(MemoryInput
 void Ieee80211HrDsssPhyHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     auto hrDsssPhyHeader = dynamicPtrCast<const Ieee80211HrDsssPhyHeader>(chunk);
-    stream.writeByte(hrDsssPhyHeader->getSignal());
-    stream.writeByte(hrDsssPhyHeader->getService());
-    stream.writeUint16Le(hrDsssPhyHeader->getLengthField().get<B>());
-    stream.writeUint16Le(hrDsssPhyHeader->getFcs());
+    writeDsssHeader(stream, *hrDsssPhyHeader, true);
 }
 
 const Ptr<Chunk> Ieee80211HrDsssPhyHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
 {
     auto hrDsssPhyHeader = makeShared<Ieee80211HrDsssPhyHeader>();
-    hrDsssPhyHeader->setSignal(stream.readByte());
-    hrDsssPhyHeader->setService(stream.readByte());
-    hrDsssPhyHeader->setLengthField(B(stream.readUint16Le()));
-    hrDsssPhyHeader->setFcs(stream.readUint16Le());
-    hrDsssPhyHeader->setFcsMode(FCS_COMPUTED);
+    readDsssHeader(stream, *hrDsssPhyHeader, true);
     return hrDsssPhyHeader;
 }
 

@@ -1,0 +1,185 @@
+%description:
+Check the serialized DSSS, HR/DSSS and ERP-OFDM PLCP headers of real packet
+radio transmissions. Match reception to the transmitted PSDU, including a
+control that changes only the computed CRC.
+
+%file: PlcpProbe.cc
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+namespace Ieee80211PlcpHeader_1 {
+
+namespace {
+
+struct Sample {
+    int bitrate;
+    int octets;
+    int airtime;
+    std::vector<uint8_t> header;
+    bool badCrc = false;
+};
+
+// IEEE Std 802.11-2024, 15.3.3.4–15.3.3.7, 16.2.3.4–16.2.3.7,
+// 17.3.4 and 18.3.2. The first header is the published DBPSK example.
+const std::vector<Sample> samples = {
+    {1000000, 24, 384, {0x0a, 0, 192, 0, 0xda, 0xea}},
+    {2000000, 24, 288, {0x14, 0, 96, 0, 0xc6, 0x28}},
+    {5500000, 24, 227, {0x37, 0, 35, 0, 0x56, 0xee}},
+    {11000000, 24, 210, {0x6e, 0, 18, 0, 0x59, 0x6d}},
+    {11000000, 25, 211, {0x6e, 0x80, 19, 0, 0x6d, 0x78}},
+    {1000000, 24, 384, {0x0a, 0, 192, 0, 0xdb, 0xea}, true},
+    {6000000, 24, 62, {0x0d, 0x03, 0x02, 0, 0}},
+};
+
+}
+
+class PlcpTestRadio : public Ieee80211Radio
+{
+  protected:
+    void encapsulate(Packet *packet) const override
+    {
+        Ieee80211Radio::encapsulate(packet);
+        if (packet->isName("bad-crc")) {
+            auto header = packet->removeAtFront<Ieee80211DsssPhyHeader>();
+            header->setFcs(header->getFcs() ^ 1);
+            packet->insertAtFront(header);
+        }
+    }
+};
+
+Define_Module(PlcpTestRadio);
+
+class PlcpProbe : public cSimpleModule, public cListener
+{
+    opp_component_ptr<cModule> medium;
+    std::vector<msgid_t> sentTrees;
+    size_t departures = 0;
+    size_t receptions = 0;
+
+  protected:
+    void initialize() override
+    {
+        medium = getParentModule()->getSubmodule("radioMedium");
+        medium->subscribe(IRadioMedium::signalDepartureStartedSignal, this);
+        for (size_t i = 0; i <= samples.size(); i++)
+            scheduleAt(SimTime(i + 1, SIMTIME_MS), new cMessage("next-sample", i));
+    }
+
+    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *) override
+    {
+        auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
+        const auto& sample = samples.at(departures);
+        auto packet = transmission->getPacket();
+        auto header = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+        auto bytes = packet->peekAtFront<BytesChunk>(header->getChunkLength())->getBytes();
+        if (packet->getTreeId() != sentTrees.at(departures) || bytes != sample.header ||
+                header->getLengthField() != B(sample.octets) ||
+                transmission->getEndTime() - transmission->getStartTime() != SimTime(sample.airtime, SIMTIME_US))
+            throw cRuntimeError("Incorrect serialized PLCP header or airtime at sample %zu: SIGNAL length %lld, airtime %s, bytes %02x %02x %02x",
+                    departures, static_cast<long long>(header->getLengthField().get<B>()),
+                    (transmission->getEndTime() - transmission->getStartTime()).str().c_str(),
+                    bytes.at(0), bytes.at(1), bytes.at(2));
+        departures++;
+    }
+
+    void handleMessage(cMessage *message) override
+    {
+        if (!message->isSelfMessage()) {
+            auto packet = check_and_cast<Packet *>(message);
+            const auto& sample = samples.at(receptions);
+            if (packet->getTreeId() != sentTrees.at(receptions) || packet->hasBitError() != sample.badCrc ||
+                    packet->getDataLength() != B(sample.octets) ||
+                    packet->peekDataAsBytes()->getBytes() != std::vector<uint8_t>(sample.octets, receptions))
+                throw cRuntimeError("Incorrect PLCP reception or payload at sample %zu", receptions);
+            delete packet;
+            receptions++;
+            return;
+        }
+        size_t index = message->getKind();
+        delete message;
+        if (index == samples.size()) {
+            if (departures != samples.size() || receptions != samples.size())
+                throw cRuntimeError("Expected one transmission and reception of each PLCP sample");
+            EV_INFO << "PLCP wire headers and receiver CRC verified.\n";
+            return;
+        }
+        const auto& sample = samples.at(index);
+        auto packet = new Packet(sample.badCrc ? "bad-crc" : "valid",
+                makeShared<BytesChunk>(std::vector<uint8_t>(sample.octets, index)));
+        auto mode = Ieee80211ModeSet::getModeSet("g(mixed)")->getMode(bps(sample.bitrate));
+        packet->addTag<Ieee80211ModeReq>()->setMode(mode);
+        packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+        sentTrees.push_back(packet->getTreeId());
+        send(packet, "out");
+    }
+
+    ~PlcpProbe() override
+    {
+        if (medium)
+            medium->unsubscribe(IRadioMedium::signalDepartureStartedSignal, this);
+    }
+};
+
+Define_Module(PlcpProbe);
+
+} // namespace Ieee80211PlcpHeader_1
+
+%file: test.ned
+import inet.mobility.static.StationaryMobility;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadio;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+module PlcpTestRadio extends Ieee80211ScalarRadio
+{
+    parameters:
+        @class(PlcpTestRadio);
+}
+
+simple PlcpProbe
+{
+    gates:
+        output out;
+        input in;
+}
+
+network PlcpTest
+{
+    submodules:
+        radioMedium: Ieee80211ScalarRadioMedium;
+        mobility: StationaryMobility;
+        sender: PlcpTestRadio;
+        receiver: Ieee80211ScalarRadio;
+        probe: PlcpProbe;
+    connections allowunconnected:
+        probe.out --> sender.upperLayerIn;
+        receiver.upperLayerOut --> probe.in;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = PlcpTest
+ned-path = .;../../../../src
+sim-time-limit = 9ms
+**.vector-recording = false
+**.scalar-recording = false
+*.sender.initialRadioMode = "transmitter"
+*.receiver.initialRadioMode = "receiver"
+**.opMode = "g(mixed)"
+**.bandName = "2.4 GHz"
+**.channelNumber = 0
+**.fcsMode = "computed"
+**.antenna.mobilityModule = "^.^.mobility"
+*.mobility.initFromDisplayString = false
+*.mobility.subjectModule = "^.sender"
+*.mobility.initialX = 0m
+*.mobility.initialY = 0m
+*.mobility.initialZ = 0m
+
+%contains: stdout
+PLCP wire headers and receiver CRC verified.
