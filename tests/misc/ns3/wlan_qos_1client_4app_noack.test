@@ -1,5 +1,6 @@
 %description:
 Check data and retries when the server is out of range for 1 QoS ad hoc client with 4 UDP flows each.
+Combine per-frame HCF internal collisions with physical transmissions to check retry exhaustion.
 
 %testprog: "${INET_TEST_OPP_RUN:-opp_run}"
 %extraargs: -f omnetpp.ini ${INET_NS3_REFERENCE:+-c Reference}
@@ -11,10 +12,14 @@ Check data and retries when the server is out of range for 1 QoS ad hoc client w
 *.numClients = 1
 *.numApps = 4
 *.serverYPos = 3000m
+cmdenv-express-mode = false
+cmdenv-log-prefix = "%t %M: "
+*.cliHost[0].wlan[0].mac.hcf.cmdenv-log-level = info
+**.cmdenv-log-level = off
 
 include ../../lib/ns3test.ini
 
-%postrun-command: python3 ../../lib/check_exchange.py 1 4 1 0
+%postrun-command: python3 ../../lib/check_exchange.py 1 4 1 0 test.out
 
 %contains: postrun-command(1).out
 Scenario checks passed

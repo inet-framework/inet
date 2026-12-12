@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -27,6 +28,11 @@ AIFS_SLOTS = {None: 2, 6: 2, 5: 2, 0: 3, 1: 7}
 PORTS = (5000, 4000, 80, 21)
 TIDS = (6, 5, 0, 1)
 CATEGORIES = ("AC_VO", "AC_VI", "AC_BE", "AC_BK")
+EDCA_LOG_PORTS = dict(zip(("Voice", "Video", "Best effort", "Background"), PORTS))
+EDCA_LOSS_LINE = re.compile(
+    r"(?P<time>\d+(?:\.\d+)?) Ns3Test\.cliHost\[0\]\.wlan\[0\]\.mac\.hcf: "
+    r"(?P<queue>Voice|Video|Best effort|Background) \(UdpBasicAppData-(?P<datagram>\d+)\)"
+)
 ADDRESS_PREFIX = bytes.fromhex("0200000000")
 TRACE_LINE = re.compile(
     r"TX: node = [0-9]+, ac = (?:NA|AC_VO|AC_VI|AC_BE|AC_BK), "
@@ -130,7 +136,22 @@ def propagation_delay(expect_ack):
     return round(math.hypot(5, height_difference) / 299_792_458 * 10**12)
 
 
-def check_exchange(clients, applications, qos, expect_ack, reference_mode):
+def read_edca_losses(path):
+    """Read the selected HCF's per-frame internal collision diagnostics."""
+    losses = defaultdict(list)
+    with path.open() as stream:
+        for line in stream:
+            match = EDCA_LOSS_LINE.fullmatch(line.strip())
+            if match:
+                time = int(Decimal(match["time"]) * TRACE_END)
+                if time < TRACE_END:
+                    port = EDCA_LOG_PORTS[match["queue"]]
+                    losses[port, int(match["datagram"])].append(time)
+    require(losses, "no identified EDCA internal collisions in the four-flow workload")
+    return losses
+
+
+def check_exchange(clients, applications, qos, expect_ack, reference_mode, edca_log=None):
     server = ADDRESS_PREFIX + b"\x00"
     client_addresses = {ADDRESS_PREFIX + bytes([node]) for node in range(1, clients + 1)}
     ports = PORTS[:applications]
@@ -146,6 +167,9 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
     acks = Counter()
     received_acks = Counter()
     trace = []
+    edca_losses = read_edca_losses(edca_log) if edca_log is not None and not reference_mode else None
+    aired_attempts = Counter()
+    latest_datagram = {}
     ends = defaultdict(deque)
     failed_exchanges = {}
     exhausted_queues = set()
@@ -191,6 +215,9 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
                 # This workload has a single DCF queue or one EDCAF per TID.
                 # An internal collision can consume retry opportunities without a PPDU.
                 queue = (address, frame.tid)
+                if edca_losses is not None:
+                    aired_attempts[frame.port, frame.datagram] += 1
+                    latest_datagram[frame.port] = frame.datagram
                 previous = failed_exchanges.get(queue)
                 if previous:
                     contention_start = previous.end + timeout + SIFS + AIFS_SLOTS[frame.tid] * OFDM_SLOT
@@ -207,6 +234,12 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
                         require(previous.attempts == SHORT_RETRY_LIMIT,
                                 f"node {node}, TID {frame.tid}: abandoned DATA before exhausting retries")
                         exhausted_queues.add(queue)
+                    if previous and edca_losses is not None:
+                        _, port, number = previous.datagram
+                        losses = edca_losses.get((port, number), ())
+                        require(all(time < start for time in losses) and
+                                previous.attempts + len(losses) == SHORT_RETRY_LIMIT,
+                                f"UDP {port}, datagram {number}: over-the-air and EDCA losses do not exhaust the retry limit")
                     failed_exchanges[queue] = FailedExchange(datagram_key, end)
             sent[(end + propagation, raw_frame)] += 1
         else:
@@ -222,6 +255,16 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
 
     required_flows = {(address, port) for address in client_addresses for port in ports}
     require({address for address, _ in data_seen} == client_addresses, "a configured client did not transmit")
+    if edca_losses is not None:
+        for key in aired_attempts.keys() | edca_losses.keys():
+            port, number = key
+            require(port in latest_datagram, f"UDP {port}: missing physical DATA attempts")
+            attempts = aired_attempts[key] + len(edca_losses.get(key, ()))
+            require(attempts <= SHORT_RETRY_LIMIT,
+                    f"UDP {port}, datagram {number}: physical and internal attempts exceed the retry limit")
+            if number < latest_datagram[port]:
+                require(attempts == SHORT_RETRY_LIMIT,
+                        f"UDP {port}, datagram {number}: completed retry count is incomplete")
     if not reference_mode:
         require(data_seen == required_flows, f"missing client data flows: {sorted(required_flows - data_seen)}")
     received_flows = set()
@@ -302,12 +345,14 @@ def compare_reference(trace, executable, clients, applications, qos, expect_ack)
 
 
 def main():
-    clients, applications, qos, expect_ack = map(int, sys.argv[1:])
+    require(len(sys.argv) in (5, 6), "Expected clients, applications, QoS flag, ACK flag, and optional EDCA log")
+    clients, applications, qos, expect_ack = map(int, sys.argv[1:5])
     scenario = (clients, applications, bool(qos), bool(expect_ack))
     executable = os.environ.get("INET_NS3_REFERENCE")
     require(executable or os.environ.get("INET_NS3_REQUIRE_EXACT") != "1",
             "INET_NS3_REQUIRE_EXACT requires INET_NS3_REFERENCE")
-    trace = check_exchange(*scenario, bool(executable))
+    edca_log = Path(sys.argv[5]) if len(sys.argv) > 5 else None
+    trace = check_exchange(*scenario, bool(executable), edca_log)
     Path("inet-tx.out").write_text("".join(line + "\n" for line in trace))
     if executable:
         print("INET reference-workload exchange checks passed (per-client coverage)")
