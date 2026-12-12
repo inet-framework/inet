@@ -99,8 +99,17 @@ void Ieee80211Radio::handleUpperCommand(cMessage *message)
             if (channel != nullptr)
                 setChannel(channel);
             int newChannelNumber = configureCommand->getChannelNumber();
-            if (newChannelNumber != -1)
-                setChannelNumber(newChannelNumber);
+            if (newChannelNumber != -1) {
+                Hz operatingWidth = configureCommand->getOperatingWidth();
+                if (par("bondedChannel").boolValue() && operatingWidth != Hz(0)) {
+                    auto ieee80211Transmitter = check_and_cast<const Ieee80211Transmitter *>(transmitter);
+                    const auto *current = ieee80211Transmitter->getChannel();
+                    const auto *activeBand = current ? current->getBand() : Ieee80211CompliantBands::getBand(par("bandName"));
+                    setChannel(new Ieee80211Channel(activeBand, newChannelNumber, operatingWidth));
+                }
+                else
+                    setChannelNumber(newChannelNumber);
+            }
         }
     }
     FlatRadioBase::handleUpperCommand(message);
@@ -155,7 +164,8 @@ void Ieee80211Radio::setChannel(const Ieee80211Channel *channel)
     ieee80211Receiver->setChannel(receiverChannel.release());
     EV << "Changing radio channel to " << channel->getChannelNumber() << endl;
     abandonAttemptedReceptions();
-    Ieee80211RadioChannelChangedDetails details(channel->getBand());
+    Ieee80211RadioChannelChangedDetails details(channel->getBand(),
+            par("bondedChannel").boolValue() ? channel->getOperatingWidth() : Hz(0));
     emit(radioChannelChangedSignal, channel->getChannelNumber(), &details);
     emit(listeningChangedSignal, 0);
 }

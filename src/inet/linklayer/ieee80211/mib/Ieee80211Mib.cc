@@ -12,6 +12,7 @@
 #include <algorithm>
 
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 
 namespace inet {
@@ -60,7 +61,7 @@ void Ieee80211Mib::setPrimaryChannel(int primaryChannel)
     setPrimaryChannel(primaryChannel, nullptr);
 }
 
-void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band)
+void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band, Hz operatingWidth)
 {
     Enter_Method("setPrimaryChannel");
     const auto previousOperation = htOperation;
@@ -76,7 +77,13 @@ void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::II
             throw cRuntimeError("Invalid primary channel %d for band '%s'", primaryChannel, band->getName());
         }
 
-        if (localHtCapabilitiesValid) {
+        if (operatingWidth != Hz(0)) {
+            physicallayer::Ieee80211Channel channel(band, primaryChannel, operatingWidth);
+            htOperation.operatingChannelWidth = operatingWidth;
+            htOperation.secondaryChannelOffset = operatingWidth == MHz(20) ? 0 :
+                    channel.getCenterFrequencyForBandwidth(operatingWidth, operatingWidth) > channel.getCenterFrequency() ? 1 : 3;
+        }
+        else if (localHtCapabilitiesValid) {
             if (configuredSecondaryChannelOffset != 0) {
                 if (band->isHt40OperationSupported(primaryChannel, configuredSecondaryChannelOffset)) {
                     htOperation.secondaryChannelOffset = configuredSecondaryChannelOffset;

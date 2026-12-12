@@ -23,4 +23,5 @@ class Ieee80211ConfigureRadioCommand extends ConfigureRadioCommand
     IIeee80211Band *band;                  // new default band or nullptr if not set.
     Ieee80211Channel *channel;             // new default band and channel or nullptr if not set.
     int channelNumber = -1;                // new default channel number in the range [0, numChannels] or -1 if not set.
+    Hz operatingWidth = Hz(0);             // Requested bonded width when changing the channel. Zero selects primary 20 MHz.
 }
