@@ -1,7 +1,8 @@
 %description:
 A controlled peer establishes a recipient agreement through a real ADDBA exchange at 1 s.
 The finite-timeout run observes agreement state before, at, and after its stored absolute deadline.
-The recipient must retire the agreement at that deadline and send recipient-role DELBA.
+The recipient removes the selected agreement at that deadline, emits the model's removal signal,
+and exchanges a recipient-role timeout DELBA and its SIFS ACK over the radio.
 The zero-timeout control requires the agreement to remain active without DELBA.
 The fixture reads agreement state; it never changes a deadline or schedules the production timer.
 
@@ -14,20 +15,33 @@ The fixture reads agreement state; it never changes a deadline or schedules the 
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet::protocoltest {
-class BlockAckInactivityObserver : public cSimpleModule
+class BlockAckInactivityObserver : public cSimpleModule, public cListener
 {
+    BlockAckRequestProbeHcf *recipient = nullptr;
+    MacAddress peer = MacAddress("02:00:00:00:00:03");
+    simtime_t deadline;
+    int deletions = 0;
+
   public:
     BlockAckInactivityObserver() : cSimpleModule(65536) {}
   protected:
+    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override {
+        auto agreement = check_and_cast<const RecipientBlockAckAgreement *>(value);
+        auto record = agreement->getBlockAckRecord();
+        if (++deletions != 1 || simTime() != deadline || record->getOriginatorAddress() != peer ||
+                record->getTid() != 5 || recipient->hasRecipient(peer, 5))
+            throw cRuntimeError("The agreement removal signal must identify the already retired TID 5 agreement at its deadline");
+    }
+
     void activity() override {
         wait(SimTime(1001, SIMTIME_MS));
         auto network = getParentModule();
-        auto peer = MacAddress("02:00:00:00:00:03");
-        auto recipient = check_and_cast<BlockAckRequestProbeHcf *>(lifecycleHcf(network, "ap"));
+        recipient = check_and_cast<BlockAckRequestProbeHcf *>(lifecycleHcf(network, "ap"));
         auto stationMac = check_and_cast<BlockAckRequestProbeMac *>(network->getSubmodule("sta1")->getSubmodule("wlan", 0)->getSubmodule("mac"));
-        ASSERT(stationMac->responseAcknowledged);
-        ASSERT(recipient->hasRecipient(peer, 5));
-        auto deadline = recipient->recipientDeadline(peer, 5);
+        if (!stationMac->responseAcknowledged || !recipient->hasRecipient(peer, 5))
+            throw cRuntimeError("The recipient agreement was not established");
+        deadline = recipient->recipientDeadline(peer, 5);
+        recipient->subscribe(Hcf::blockAckAgreementDeletedSignal, this);
         bool disabled = par("disabled");
         if (disabled) {
             if (deadline != SIMTIME_MAX)
@@ -38,7 +52,8 @@ class BlockAckInactivityObserver : public cSimpleModule
             emit(registerSignal("disabledAgreementRetained"), long(recipient->hasRecipient(peer, 5)));
         }
         else {
-            ASSERT(deadline > simTime() && deadline < SimTime(1030, SIMTIME_MS));
+            if (deadline <= simTime() || deadline >= SimTime(1030, SIMTIME_MS))
+                throw cRuntimeError("The negotiated agreement has an unexpected deadline");
             std::cout << "Recipient absolute deadline: " << deadline << ".\n";
             emit(registerSignal("recipientDeadline"), deadline.dbl());
             wait(deadline - simTime() - SimTime(1, SIMTIME_NS));
@@ -47,8 +62,11 @@ class BlockAckInactivityObserver : public cSimpleModule
             std::cout << "Agreement at absolute deadline " << simTime() << ": active=" << recipient->hasRecipient(peer, 5) << ".\n";
             emit(registerSignal("agreementAtDeadline"), long(recipient->hasRecipient(peer, 5)));
             wait(SimTime(1, SIMTIME_NS));
+            if (deletions != 1)
+                throw cRuntimeError("The AP did not report removal of the expired agreement");
             emit(registerSignal("agreementAfterDeadline"), long(recipient->hasRecipient(peer, 5)));
         }
+        recipient->unsubscribe(Hcf::blockAckAgreementDeletedSignal, this);
     }
 };
 namespace inactivity_observer_registration { Define_Module(::inet::protocoltest::BlockAckInactivityObserver); }
@@ -86,8 +104,11 @@ Define_ProtocolTest(wifi_block_ack_inactivity)
 {
     auto test = ProtocolTest("wifi_block_ack_inactivity");
     auto staTransmissions = std::make_shared<RadioTransmissionStarts>();
+    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
     test.act(action().run("sta1.wlan[0].radio", [staTransmissions](cModule *radio) {
         radio->subscribe(transmissionStartedSignal, staTransmissions.get());
+    }).run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
+        radio->subscribe(transmissionStartedSignal, apTransmissions.get());
     }));
     observeInactivityAgreement(test, 20);
     auto delbaTree = std::make_shared<int64_t>(-1);
@@ -115,8 +136,10 @@ Define_ProtocolTest(wifi_block_ack_inactivity)
         .once(on("observer").signal("agreementAfterDeadline").assertValue(0)
             .describe("agreement remains absent after the deadline").within(0.000001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211Delba)")
-            .assertEvent([delbaTree](const MatchContext& c) {
-                return c.event.treeId == *delbaTree && isIntactBlockAckTestFrame(c.event.packet);
+            .assertEvent([delbaTree, apTransmissions](const MatchContext& c) {
+                auto start = apTransmissions->starts.find(c.event.treeId);
+                return c.event.treeId == *delbaTree && isIntactBlockAckTestFrame(c.event.packet) &&
+                    start != apTransmissions->starts.end() && start->second >= SimTime(c.get("absoluteDeadline").doubleValue());
             }).capture("ackStart", [](const PacketEvent& e) {
                 return cValue((e.packet->getTag<SignalTimeInd>()->getEndTime() + SimTime(10, SIMTIME_US)).raw());
             }).describe("the controlled peer receives the selected timeout DELBA").within(0.005))

@@ -1,5 +1,5 @@
 %description:
-Check Basic teardown through initialized HCF and production receive paths. Each role has agreements for two peers and two TIDs. Deletion callbacks inspect the selected agreement after its removal. Recipient teardown releases complete units behind a gap before the callback. Absent-agreement DATA and BAR cause recipient-role DELBA without agreement allocation. The fixture supplies accepted agreements; it does not test negotiation or wireless transmission.
+Check Basic teardown through initialized HCF and production receive paths. Each role has agreements for two peers and two TIDs. Deletion callbacks inspect the selected agreement after its removal. Recipient teardown releases complete units behind a gap before the callback. Absent-agreement DATA and BAR cause recipient-role DELBA without agreement allocation. The dual-expiry case sends both timeout DELBAs over the radio and observes their ACKs. The fixture supplies accepted agreements.
 
 The inactivity timer uses the earliest absolute deadline from both agreement roles. The fixture checks that derived deadline and the later expiration of the opposite role.
 
@@ -8,6 +8,7 @@ The inactivity timer uses the earliest absolute deadline from both agreement rol
 %file: Lifecycle.cc
 // Author: Miguel González-López
 #include <iostream>
+#include "inet/common/Simsignals.h"
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
@@ -15,6 +16,8 @@ The inactivity timer uses the earliest absolute deadline from both agreement rol
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet::ieee80211 {
 class LifecycleOriginator : public OriginatorBlockAckAgreementHandler {
@@ -190,15 +193,72 @@ class LifecycleHcf : public Hcf {
             delbas++;
             generatedDelbas.push_back(delba);
         }
-        delete packet;
+        if (dynamicRole)
+            Hcf::processMgmtFrame(packet, header);
+        else
+            delete packet;
     }
 };
 Define_Module(LifecycleHcf);
-class LifecycleTest : public cSimpleModule {
+class LifecycleTest : public cSimpleModule, public cListener {
+    std::map<msgid_t, simtime_t> hostTransmissions;
+    std::map<msgid_t, simtime_t> peerTransmissions;
+    std::vector<std::pair<bool, simtime_t>> receivedDelbas;
+    std::vector<msgid_t> receivedAcks;
+    cModule *hostRadio = nullptr;
+    cModule *peerRadio = nullptr;
+    cModule *hostMac = nullptr;
+    cModule *peerMac = nullptr;
+
   protected:
     LifecycleHcf *hcf = nullptr;
     void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("test")); }
+    void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(object);
+            auto& starts = source == hostRadio ? hostTransmissions : peerTransmissions;
+            starts.emplace(transmission->getPacket()->getTreeId(), transmission->getStartTime());
+            return;
+        }
+        auto packet = check_and_cast<const Packet *>(object);
+        if (packet->hasBitError())
+            return;
+        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        if (source == peerMac) {
+            auto delba = dynamicPtrCast<const Ieee80211Delba>(header);
+            if (!delba)
+                return;
+            auto host = check_and_cast<Ieee80211Mac *>(hostMac);
+            auto start = hostTransmissions.find(packet->getTreeId());
+            auto expiry = SimTime(delba->getInitiator() ? 3 : 5, SIMTIME_MS);
+            if (start == hostTransmissions.end() || start->second < expiry ||
+                    delba->getTransmitterAddress() != host->getAddress() || delba->getReceiverAddress() != hcf->peer ||
+                    delba->getTid() != 5 || delba->getReasonCode() != 39)
+                throw cRuntimeError("A timeout DELBA arrived with the wrong trigger, endpoints, TID or reason");
+            auto receptionEnd = packet->getTag<SignalTimeInd>()->getEndTime();
+            receivedDelbas.emplace_back(delba->getInitiator(), receptionEnd);
+        }
+        else if (header->getType() == ST_ACK && header->getReceiverAddress() == check_and_cast<Ieee80211Mac *>(hostMac)->getAddress())
+            receivedAcks.push_back(packet->getTreeId());
+    }
+
     void handleMessage(cMessage *message) override {
+        if (message->isName("verifyTimeoutDelivery")) {
+            delete message;
+            if (receivedDelbas.size() != 2 || !receivedDelbas[0].first || receivedDelbas[1].first || receivedAcks.size() != 2)
+                throw cRuntimeError("Expected one originator and one recipient DELBA, each with a peer ACK");
+            for (size_t i = 0; i < receivedAcks.size(); ++i) {
+                auto start = peerTransmissions.find(receivedAcks[i]);
+                if (start == peerTransmissions.end() || start->second != receivedDelbas[i].second + SimTime(16, SIMTIME_US))
+                    throw cRuntimeError("The host did not receive the matching SIFS ACK for its timeout DELBA");
+            }
+            hostRadio->unsubscribe(transmissionStartedSignal, this);
+            peerRadio->unsubscribe(transmissionStartedSignal, this);
+            hostMac->unsubscribe(packetReceivedFromLowerSignal, this);
+            peerMac->unsubscribe(packetReceivedFromLowerSignal, this);
+            std::cout << "Block Ack lifecycle assertions passed.\n";
+            return;
+        }
         if (message->isName("recipientExpiry")) {
             delete message;
             ASSERT(hcf->hasOriginator(hcf->peer, 5));
@@ -212,21 +272,18 @@ class LifecycleTest : public cSimpleModule {
         }
         if (message->isName("firstExpiry")) {
             delete message;
-            ASSERT(!hcf->hasOriginator(hcf->peer, 5));
-            ASSERT(hcf->hasRecipient(hcf->peer, 5));
-            ASSERT(hcf->deletions == 1);
-            ASSERT(hcf->delbas == 1);
+            if (hcf->hasOriginator(hcf->peer, 5) || !hcf->hasRecipient(hcf->peer, 5) ||
+                    hcf->deletions != 1 || hcf->delbas != 1)
+                throw cRuntimeError("Only the selected originator agreement must expire at the first deadline");
             scheduleAt(SimTime(5000001, SIMTIME_NS), new cMessage("secondExpiry"));
             return;
         }
         if (message->isName("secondExpiry")) {
             delete message;
-            ASSERT(!hcf->hasOriginator(hcf->peer, 5));
-            ASSERT(!hcf->hasRecipient(hcf->peer, 5));
-            ASSERT(hcf->deletions == 2);
-            ASSERT(hcf->delbas == 2);
-            ASSERT(!hcf->hasInactivityTimer());
-            std::cout << "Block Ack lifecycle assertions passed.\n";
+            if (hcf->hasOriginator(hcf->peer, 5) || hcf->hasRecipient(hcf->peer, 5) ||
+                    hcf->deletions != 2 || hcf->delbas != 2 || hcf->hasInactivityTimer())
+                throw cRuntimeError("The selected recipient agreement must expire at the second deadline");
+            scheduleAt(SimTime(6, SIMTIME_MS), new cMessage("verifyTimeoutDelivery"));
             return;
         }
         if (message->isName("zeroExpiry")) {
@@ -268,6 +325,14 @@ class LifecycleTest : public cSimpleModule {
         }
         if (scenario >= 6) {
             if (scenario == 6) {
+                hostRadio = getModuleByPath("^.host.wlan[0].radio");
+                peerRadio = getModuleByPath("^.peer.wlan[0].radio");
+                hostMac = getModuleByPath("^.host.wlan[0].mac");
+                peerMac = getModuleByPath("^.peer.wlan[0].mac");
+                hostRadio->subscribe(transmissionStartedSignal, this);
+                peerRadio->subscribe(transmissionStartedSignal, this);
+                hostMac->subscribe(packetReceivedFromLowerSignal, this);
+                peerMac->subscribe(packetReceivedFromLowerSignal, this);
                 hcf->strictOpposite = false;
                 hcf->dynamicRole = true;
                 hcf->checkInactivityDeadline(SimTime(3, SIMTIME_MS));
@@ -339,6 +404,7 @@ network LifecycleNetwork {
     submodules:
         radioMedium: Ieee80211ScalarRadioMedium;
         host: WirelessHost;
+        peer: WirelessHost;
         test: LifecycleTest;
 }
 
@@ -356,7 +422,8 @@ record-scalar-results = false
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "a"
 **.wlan[*].mac.qosStation = true
-**.wlan[*].mac.hcf.typename = "LifecycleHcf"
+*.host.wlan[*].mac.hcf.typename = "LifecycleHcf"
+*.peer.wlan[*].address = "02:00:00:00:00:02"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
 **.mobility.initFromDisplayString = false
