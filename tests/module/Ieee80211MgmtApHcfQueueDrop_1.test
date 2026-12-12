@@ -2,8 +2,9 @@
 Verify that a tagged Association or Reassociation Response dropped from an
 HCF EDCA compound pending queue reaches the AP as a terminal outcome. The
 child management queue drop signal is propagated through the compound queue,
-pending state is cleared, and a retransmission completes without disturbing a
-committed association.
+pending state is cleared, and a fresh station request completes without
+disturbing a committed association. Match all four requests at the AP and
+the two recovered responses and their SIFS ACKs at the respective endpoints.
 
 %file: TestIeee80211MgmtApHcfQueueDrop.cc
 // Author: Miguel González-López
@@ -19,6 +20,7 @@ committed association.
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/queueing/queue/CompoundPacketQueueBase.h"
 #include "inet/queueing/queue/PacketQueue.h"
+#include "WifiManagementRequestStation.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -61,49 +63,6 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
         Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
     }
 
-    void markAuthenticated(const MacAddress& address)
-    {
-        Enter_Method("markAuthenticated");
-        auto& sta = staList[address];
-        sta.address = address;
-        mib->bssAccessPointData.stations[address] = Ieee80211Mib::AUTHENTICATED;
-    }
-
-    void submitAssociationRequest(const MacAddress& address)
-    {
-        Enter_Method("submitAssociationRequest");
-        auto packet = new Packet("AssociationRequest");
-        auto body = makeShared<Ieee80211AssociationRequestFrame>();
-        body->setSSID("SSID");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
-        body->setChunkLength(B(1));
-        packet->insertAtBack(body);
-        auto header = makeShared<Ieee80211MgmtHeader>();
-        header->setTransmitterAddress(address);
-        handleAssociationRequestFrame(packet, header);
-    }
-
-    void submitReassociationRequest(const MacAddress& address, const MacAddress& currentAp)
-    {
-        Enter_Method("submitReassociationRequest");
-        auto packet = new Packet("ReassociationRequest");
-        auto body = makeShared<Ieee80211ReassociationRequestFrame>();
-        body->setSSID("SSID");
-        body->setCurrentAP(currentAp);
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 1;
-        rates.rate[0] = 1;
-        body->setSupportedRates(rates);
-        body->setChunkLength(B(1));
-        packet->insertAtBack(body);
-        auto header = makeShared<Ieee80211MgmtHeader>();
-        header->setTransmitterAddress(address);
-        handleReassociationRequestFrame(packet, header);
-    }
-
     bool hasPendingAssociation(const MacAddress& address) const
     {
         auto it = staList.find(address);
@@ -136,6 +95,10 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
     {
         ASSERT(responseFrame != nullptr);
         auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
+        if (header->getType() != ST_ASSOCIATIONRESPONSE && header->getType() != ST_REASSOCIATIONRESPONSE) {
+            Ieee80211MgmtAp::frameTransmissionFinished(responseFrame, status);
+            return;
+        }
         auto transactionTag = responseFrame->getTag<Ieee80211MgmtTransactionTag>();
         ASSERT(statuses.size() < submittedIds.size());
         ASSERT(transactionTag->getTransactionId() == submittedIds.at(statuses.size()));
@@ -149,6 +112,7 @@ class TestIeee80211MgmtApHcfQueueDrop : public Ieee80211MgmtAp
 };
 
 Define_Module(TestIeee80211MgmtApHcfQueueDrop);
+Define_Module(WifiManagementRequestStation);
 
 class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule, public cListener
 {
@@ -156,6 +120,7 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule, public cListener
     std::map<int64_t, simtime_t> receivedResponses;
     std::map<int64_t, simtime_t> staTransmissionStarts;
     std::vector<int64_t> acknowledgments;
+    std::vector<std::pair<msgid_t, int>> receivedRequests;
     cModule *staMac = nullptr;
 
   public:
@@ -172,7 +137,14 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule, public cListener
         auto packet = check_and_cast<Packet *>(value);
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto subtype = header->getType();
-        if (subtype == ST_ASSOCIATIONRESPONSE || subtype == ST_REASSOCIATIONRESPONSE) {
+        if (source != staMac && id == packetReceivedFromLowerSignal &&
+                (subtype == ST_ASSOCIATIONREQUEST || subtype == ST_REASSOCIATIONREQUEST) && !packet->hasBitError()) {
+            if (header->getReceiverAddress() != MacAddress("02:00:00:00:00:01") ||
+                    check_and_cast<const Ieee80211MgmtHeader *>(header.get())->getTransmitterAddress() != MacAddress("02:00:00:00:00:09"))
+                throw cRuntimeError("A request did not reach the AP from the selected station");
+            receivedRequests.emplace_back(packet->getTreeId(), subtype);
+        }
+        else if (subtype == ST_ASSOCIATIONRESPONSE || subtype == ST_REASSOCIATIONRESPONSE) {
             if (header->getReceiverAddress() != MacAddress("02:00:00:00:00:09"))
                 throw cRuntimeError("A queued association response was addressed to the wrong station");
             auto response = packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
@@ -198,74 +170,83 @@ class Ieee80211MgmtApHcfQueueDropTest : public cSimpleModule, public cListener
         const MacAddress apAddress("02:00:00:00:00:01");
         auto apMac = getModuleByPath("^.ap.wlan[0].mac");
         staMac = getModuleByPath("^.sta.wlan[0].mac");
+        auto sta = check_and_cast<WifiManagementRequestStation *>(getModuleByPath("^.sta.wlan[0].mgmt"));
+        ASSERT(compoundQueue->getMaxNumPackets() == -1);
+        ASSERT(managementQueue->getMaxNumPackets() == 0);
+        managementQueue->setPacketCapacityForTest(-1);
+        sta->authenticate(apAddress);
+        wait(SimTime(3, SIMTIME_MS));
+        if (mgmt->getStationStatus(station) != Ieee80211Mib::AUTHENTICATED)
+            throw cRuntimeError("Station authentication did not complete before the queue-drop cases");
+        managementQueue->setPacketCapacityForTest(0);
         apMac->subscribe(packetSentToLowerSignal, this);
         apMac->subscribe(packetReceivedFromLowerSignal, this);
         staMac->subscribe(packetReceivedFromLowerSignal, this);
         getModuleByPath("^.sta.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
 
-        ASSERT(compoundQueue->getMaxNumPackets() == -1);
-        ASSERT(managementQueue->getMaxNumPackets() == 0);
-        mgmt->markAuthenticated(station);
-        mgmt->submitAssociationRequest(station);
-        for (int i = 0; i < 100 && mgmt->statuses.empty(); i++)
+        auto firstRequest = sta->associate(apAddress, "SSID");
+        for (int i = 0; i < 3000 && mgmt->statuses.empty(); i++)
             wait(SimTime(1, SIMTIME_US));
-        ASSERT(mgmt->statuses.size() == 1);
-        ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION);
+        if (mgmt->statuses.size() != 1 || mgmt->statuses.back() != FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION ||
+                mgmt->hasPendingAssociation(station) || mgmt->getStationStatus(station) != Ieee80211Mib::AUTHENTICATED ||
+                mgmt->getCommittedAssociationId(station) != 0)
+            throw cRuntimeError("A dropped Association Response must leave the station authenticated without an AID");
         ASSERT(mgmt->transactionIds.back() != 0);
         auto firstTransactionId = mgmt->transactionIds.back();
-        ASSERT(!mgmt->hasPendingAssociation(station));
-        ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::AUTHENTICATED);
-        ASSERT(mgmt->getCommittedAssociationId(station) == 0);
         mgmt->checkNoAssociationIdReservation(station);
         ASSERT(mgmt->reserveAssociationId(reusable) == 1);
         mgmt->cancelAssociationIdReservation(reusable);
 
         managementQueue->setPacketCapacityForTest(-1);
-        mgmt->submitAssociationRequest(station);
-        for (int i = 0; i < 100 && !mgmt->hasPendingAssociation(station); i++)
+        auto secondRequest = sta->associate(apAddress, "SSID");
+        for (int i = 0; i < 3000 && !mgmt->hasPendingAssociation(station); i++)
             wait(SimTime(1, SIMTIME_US));
         ASSERT(mgmt->hasPendingAssociation(station));
         auto secondTransactionId = mgmt->getPendingAssociationTransactionId(station);
         ASSERT(secondTransactionId != 0 && secondTransactionId != firstTransactionId);
         for (int i = 0; i < 10000 && mgmt->statuses.size() < 2; i++)
             wait(SimTime(1, SIMTIME_US));
-        ASSERT(mgmt->statuses.size() == 2);
-        ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
+        if (mgmt->statuses.size() != 2 || mgmt->statuses.back() != FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED ||
+                mgmt->hasPendingAssociation(station) || mgmt->getStationStatus(station) != Ieee80211Mib::ASSOCIATED ||
+                mgmt->getCommittedAssociationId(station) != 1)
+            throw cRuntimeError("The recovered association must commit AID 1 after the response ACK");
         ASSERT(mgmt->transactionIds.back() == secondTransactionId);
-        ASSERT(!mgmt->hasPendingAssociation(station));
-        ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::ASSOCIATED);
         auto committedAid = mgmt->getCommittedAssociationId(station);
-        ASSERT(committedAid == 1);
         ASSERT((mgmt->responseAids == std::vector<short>{1, committedAid}));
 
         managementQueue->setPacketCapacityForTest(-1);
         compoundQueue->setPacketCapacityForTest(0);
-        mgmt->submitReassociationRequest(station, apAddress);
-        for (int i = 0; i < 100 && mgmt->statuses.size() < 3; i++)
+        auto thirdRequest = sta->associate(apAddress, "SSID", true);
+        for (int i = 0; i < 3000 && mgmt->statuses.size() < 3; i++)
             wait(SimTime(1, SIMTIME_US));
-        ASSERT(mgmt->statuses.size() == 3);
-        ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION);
+        if (mgmt->statuses.size() != 3 || mgmt->statuses.back() != FRAME_TRANSMISSION_STATUS_DROPPED_BEFORE_TRANSMISSION ||
+                mgmt->hasPendingAssociation(station) || mgmt->getStationStatus(station) != Ieee80211Mib::ASSOCIATED ||
+                mgmt->getCommittedAssociationId(station) != committedAid)
+            throw cRuntimeError("A dropped Reassociation Response must preserve the committed association");
         ASSERT(mgmt->submittedIds.size() == 3 && mgmt->submittedSubtypes.back() == ST_REASSOCIATIONRESPONSE);
         ASSERT(mgmt->submittedRecipients.back() == station && mgmt->responseAids.back() == committedAid);
-        ASSERT(!mgmt->hasPendingAssociation(station));
-        ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::ASSOCIATED);
-        ASSERT(mgmt->getCommittedAssociationId(station) == committedAid);
 
         compoundQueue->setPacketCapacityForTest(-1);
-        mgmt->submitReassociationRequest(station, apAddress);
-        for (int i = 0; i < 100 && !mgmt->hasPendingAssociation(station); i++)
+        auto fourthRequest = sta->associate(apAddress, "SSID", true);
+        for (int i = 0; i < 3000 && !mgmt->hasPendingAssociation(station); i++)
             wait(SimTime(1, SIMTIME_US));
         ASSERT(mgmt->hasPendingAssociation(station));
         auto reassociationTransactionId = mgmt->getPendingAssociationTransactionId(station);
         for (int i = 0; i < 10000 && mgmt->statuses.size() < 4; i++)
             wait(SimTime(1, SIMTIME_US));
-        ASSERT(mgmt->statuses.size() == 4);
-        ASSERT(mgmt->statuses.back() == FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
+        if (mgmt->statuses.size() != 4 || mgmt->statuses.back() != FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED ||
+                mgmt->hasPendingAssociation(station) || mgmt->getStationStatus(station) != Ieee80211Mib::ASSOCIATED ||
+                mgmt->getCommittedAssociationId(station) != committedAid)
+            throw cRuntimeError("The acknowledged reassociation must retain the committed AID");
         ASSERT(mgmt->transactionIds.back() == reassociationTransactionId);
-        ASSERT(!mgmt->hasPendingAssociation(station));
-        ASSERT(mgmt->getStationStatus(station) == Ieee80211Mib::ASSOCIATED);
-        ASSERT(mgmt->getCommittedAssociationId(station) == committedAid);
 
+        if (receivedRequests != std::vector<std::pair<msgid_t, int>>{{firstRequest, ST_ASSOCIATIONREQUEST},
+                {secondRequest, ST_ASSOCIATIONREQUEST}, {thirdRequest, ST_REASSOCIATIONREQUEST}, {fourthRequest, ST_REASSOCIATIONREQUEST}})
+            throw cRuntimeError("The AP did not receive all four station requests in order");
+        for (const auto& request : receivedRequests) {
+            if (!staTransmissionStarts.count(request.first))
+                throw cRuntimeError("A request arrived without a matching station radio transmission");
+        }
         if (transmittedResponses.size() != 2 || receivedResponses.size() != 2 || acknowledgments.size() != 2 ||
                 transmittedResponses.front().first != secondTransactionId ||
                 transmittedResponses.back().first != reassociationTransactionId)
@@ -290,6 +271,7 @@ Define_Module(Ieee80211MgmtApHcfQueueDropTest);
 %file: test.ned
 
 import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAdhoc;
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 import inet.linklayer.ieee80211.mac.queue.CompoundPendingQueue;
 import inet.queueing.classifier.PacketClassifier;
@@ -346,6 +328,12 @@ simple Ieee80211MgmtApHcfQueueDropTest extends SimpleModule
         @class(::inet::ieee80211::Ieee80211MgmtApHcfQueueDropTest);
 }
 
+simple WifiManagementRequestStation extends Ieee80211MgmtAdhoc
+{
+    parameters:
+        @class(::inet::ieee80211::WifiManagementRequestStation);
+}
+
 network Ieee80211MgmtApHcfQueueDropTestNetwork
 {
     submodules:
@@ -358,7 +346,7 @@ network Ieee80211MgmtApHcfQueueDropTestNetwork
         }
         sta: WirelessHost {
             parameters:
-                wlan[*].mgmt.typename = "Ieee80211MgmtStaSimplified";
+                wlan[*].mgmt.typename = "WifiManagementRequestStation";
                 wlan[*].agent.typename = "";
         }
         test: Ieee80211MgmtApHcfQueueDropTest;
@@ -375,6 +363,7 @@ record-vector-results = false
 record-scalar-results = false
 
 *.ap.wlan[0].mgmt.beaconInterval = 10s
+*.ap.wlan[0].mgmt.numAuthSteps = 2
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m
@@ -384,7 +373,6 @@ record-scalar-results = false
 **.mobility.constraintAreaMaxZ = 0m
 *.ap.wlan[0].address = "02:00:00:00:00:01"
 *.sta.wlan[0].address = "02:00:00:00:00:09"
-*.sta.wlan[0].mgmt.accessPointAddress = "02:00:00:00:00:01"
 
 %contains: stdout
 HCF compound pending-queue drop cleanup, AID preservation, and reassociation recovery verified.
