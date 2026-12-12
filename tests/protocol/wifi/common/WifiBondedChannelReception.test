@@ -1,9 +1,10 @@
 %description:
 Check HT40 at both primary orientations, HT20 inside the bonded channel, and
-non-HT duplicate reception on the secondary 20 MHz channel. Reject HT40 at
-a narrow receiver and on a different bonded pair.
+non-HT duplicate reception at the 20 MHz copy centers. Reject HT40 at
+a narrow receiver and on a different bonded pair. On 2.4 GHz, reject a
+non-HT duplicate on the channel centered between its two copies.
 
-%extraargs: -r 0..5
+%extraargs: -r 0..8
 
 %file: BondedReception.cc
 #include "ProtocolTest.h"
@@ -12,6 +13,9 @@ a narrow receiver and on a different bonded pair.
 #include "inet/common/Simsignals.h"
 #include "inet/common/packet/Packet.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/mobility/contract/IMobility.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IListening.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/INarrowbandSignalAnalogModel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
@@ -27,6 +31,11 @@ class BondedReceptionDriver : public cSimpleModule, public cListener
   protected:
     const IIeee80211Mode *selected = nullptr;
     bool sent = false;
+    bool received = false;
+    bool expectsReception() const {
+        int scenario = par("scenario");
+        return scenario != 3 && scenario != 4 && scenario != 8;
+    }
     virtual void initialize() override {
         getModuleByPath("^.sender.radio")->subscribe(transmissionStartedSignal, this);
         scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("send"));
@@ -37,19 +46,23 @@ class BondedReceptionDriver : public cSimpleModule, public cListener
             std::string action = message->getName();
             delete message;
             if (action == "verify") {
-                ASSERT((par("scenario").intValue() == 3 || par("scenario").intValue() == 4) && sent);
-                emit(registerSignal("testBondedReception"), 1L);
+                if (!sent || received != expectsReception())
+                    throw cRuntimeError("Unexpected delivery outcome in bonded reception scenario %d", (int)par("scenario"));
+                if (!expectsReception())
+                    emit(registerSignal("testBondedReception"), 1L);
                 return;
             }
             int scenario = par("scenario");
+            bool use24Ghz = scenario >= 6;
+            bool duplicate = scenario >= 5;
             auto receiver = check_and_cast<const Ieee80211Receiver *>(getModuleByPath("^.receiver.radio.receiver"));
-            ASSERT(receiver->getBandwidth() == (scenario == 3 || scenario == 5 ? MHz(20) : MHz(40)));
-            auto modes = Ieee80211ModeSet::getModeSet("n(mixed-5Ghz)");
-            bool duplicate = scenario == 5;
+            ASSERT(receiver->getBandwidth() == (scenario == 3 || duplicate ? MHz(20) : MHz(40)));
+            auto modes = Ieee80211ModeSet::getModeSet(use24Ghz ? "n(mixed-2.4Ghz)" : "n(mixed-5Ghz)");
+            auto legacyModulation = use24Ghz ? IIeee80211Mode::ModulationClass::ERP_OFDM : IIeee80211Mode::ModulationClass::OFDM;
             Hz width = scenario == 2 || duplicate ? MHz(20) : MHz(40);
             for (int i = 0; i < modes->getNumModes(); i++) {
                 const auto *candidate = modes->getMode(i);
-                bool formatMatches = duplicate ? candidate->getModulationClass() == IIeee80211Mode::ModulationClass::OFDM &&
+                bool formatMatches = duplicate ? candidate->getModulationClass() == legacyModulation &&
                         candidate->getDataMode()->getNetBitrate() == Mbps(6) :
                         candidate->getHtMcsIndex() == 0 && !candidate->isHtShortGuardInterval();
                 if (formatMatches && candidate->getDataMode()->getBandwidth() == width &&
@@ -68,8 +81,12 @@ class BondedReceptionDriver : public cSimpleModule, public cListener
         }
         else {
             auto packet = check_and_cast<Packet *>(message);
-            ASSERT(par("scenario").intValue() != 3 && par("scenario").intValue() != 4);
+            if (!expectsReception()) {
+                delete packet;
+                throw cRuntimeError("Unexpected delivery in bonded reception scenario %d", (int)par("scenario"));
+            }
             ASSERT(sent && !packet->hasBitError() && packet->getTag<Ieee80211ModeInd>()->getMode() == selected);
+            received = true;
             delete packet;
             emit(registerSignal("testBondedReception"), 1L);
         }
@@ -79,10 +96,18 @@ class BondedReceptionDriver : public cSimpleModule, public cListener
         auto transmission = check_and_cast<const ITransmission *>(object);
         auto analog = check_and_cast<const INarrowbandSignalAnalogModel *>(transmission->getAnalogModel());
         int scenario = par("scenario");
-        Hz expected = scenario == 2 ? MHz(5180) : MHz(5190);
+        Hz expected = scenario >= 6 ? MHz(2422) : scenario == 2 ? MHz(5180) : MHz(5190);
         ASSERT(analog->getCenterFrequency() == expected);
-        Hz expectedWidth = scenario == 5 ? Hz(MHz(40)) : selected->getDataMode()->getBandwidth();
+        Hz expectedWidth = scenario >= 5 ? Hz(MHz(40)) : selected->getDataMode()->getBandwidth();
         ASSERT(analog->getBandwidth() == expectedWidth);
+        auto radio = check_and_cast<const IRadio *>(getModuleByPath("^.receiver.radio"));
+        auto receiver = radio->getReceiver();
+        auto mobility = check_and_cast<IMobility *>(getModuleByPath("^.receiver.mobility"));
+        auto position = mobility->getCurrentPosition();
+        auto listening = std::unique_ptr<const IListening>(receiver->createListening(radio,
+                transmission->getStartTime(), transmission->getEndTime(), position, position));
+        if (receiver->computeIsReceptionPossible(listening.get(), transmission) != expectsReception())
+            throw cRuntimeError("Unexpected reception eligibility in bonded reception scenario %d", scenario);
         sent = true;
     }
 };
@@ -131,16 +156,17 @@ network = Test
 sim-time-limit = 5ms
 *.tester.testName = "wifi_bonded_channel_reception"
 *.tester.stateSignals = "testBondedReception"
-*.driver.scenario = ${scenario=0..5}
+*.driver.scenario = ${scenario=0..8}
 *.sender.radio.channelNumber = ${scenario} == 1 ? 1 : 0
-*.receiver.radio.channelNumber = ${scenario} == 1 || ${scenario} == 5 ? 1 : ${scenario} == 4 ? 2 : 0
+*.receiver.radio.channelNumber = ${scenario} == 7 ? 4 : ${scenario} == 4 || ${scenario} == 8 ? 2 : ${scenario} == 1 || ${scenario} == 5 ? 1 : 0
 *.sender.radio.initialRadioMode = "transmitter"
 *.receiver.radio.initialRadioMode = "receiver"
 *.sender.radio.channelWidth = "40MHz"
-*.receiver.radio.channelWidth = ${scenario} == 3 || ${scenario} == 5 ? "20MHz" : "40MHz"
+*.sender.radio.secondaryChannelOffset = ${scenario} >= 6 ? 1 : 0
+*.receiver.radio.channelWidth = ${scenario} == 3 || ${scenario} >= 5 ? "20MHz" : "40MHz"
 **.radio.bondedChannel = true
-**.radio.opMode = "n(mixed-5Ghz)"
-**.radio.bandName = "5 GHz (mapped 20 MHz)"
+**.radio.opMode = ${scenario} >= 6 ? "n(mixed-2.4Ghz)" : "n(mixed-5Ghz)"
+**.radio.bandName = ${scenario} >= 6 ? "2.4 GHz" : "5 GHz (mapped 20 MHz)"
 **.radio.bandwidth = 40MHz
 **.radio.receiver.bandwidth = 40MHz
 **.radio.transmitter.bitrate = -1bps
@@ -158,4 +184,4 @@ sim-time-limit = 5ms
 %contains: stdout
 PROTOCOLTEST wifi_bonded_channel_reception: PASS
 %contains: stdout
-Run statistics: total 6, successful 6
+Run statistics: total 9, successful 9

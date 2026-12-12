@@ -2,4 +2,5 @@ IEEE 802.11 live HT operating width updates
 
 A bonded HT AP advertises its applied channel width in HT Operation
 elements. An associated HT40-capable station retunes when the AP
-advertises a changed width.
+advertises a changed width. Bonded 2.4 GHz channels use an explicitly
+configured secondary channel offset.

@@ -120,7 +120,7 @@ class INET_API Ieee80211Mib : public SimpleModule
     bool hasPrimaryChannel() const { return primaryChannelAvailable; }
     int requirePrimaryChannel() const;
     void setPrimaryChannel(int primaryChannel);
-    void setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band, Hz operatingWidth = Hz(0));
+    void setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band, Hz operatingWidth = Hz(0), int secondaryChannelOffset = 0);
     const Ieee80211HtOperation& getHtOperation() const;
     const PeerHtState *findPeerHtState(const MacAddress& address) const;
     void setPeerHtCapabilities(const MacAddress& address, const Ieee80211HtCapabilities& capabilities, const Ieee80211HtOperation& operation);

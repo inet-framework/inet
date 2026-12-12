@@ -24,13 +24,16 @@ class INET_API Ieee80211RadioChannelChangedDetails : public cObject
   protected:
     const IIeee80211Band *band;
     units::values::Hz operatingWidth;
+    int secondaryChannelOffset;
 
   public:
-    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band, units::values::Hz operatingWidth = units::values::Hz(0)) :
-        band(band), operatingWidth(operatingWidth) {}
+    explicit Ieee80211RadioChannelChangedDetails(const IIeee80211Band *band,
+            units::values::Hz operatingWidth = units::values::Hz(0), int secondaryChannelOffset = 0) :
+        band(band), operatingWidth(operatingWidth), secondaryChannelOffset(secondaryChannelOffset) {}
 
     const IIeee80211Band *getBand() const { return band; }
     units::values::Hz getOperatingWidth() const { return operatingWidth; }
+    int getSecondaryChannelOffset() const { return secondaryChannelOffset; }
 };
 
 } // namespace physicallayer

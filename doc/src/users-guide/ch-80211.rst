@@ -989,7 +989,7 @@ Radios on different channels do not hear each other in the
 scalar model. Only the dimensional model computes the partial overlap of
 adjacent channels.
 
-The default HT operation uses 20 MHz channels. The dimensional packet radio supports explicitly configured HT40 operation on the mapped 5 GHz band. Wider VHT mode requests use one channel center. See :ref:`ug:sec:80211:limitations` for the model limits.
+The default HT operation uses 20 MHz channels. The dimensional packet radio supports explicitly configured HT40 operation on the mapped 5 GHz and 2.4 GHz bands. Wider VHT mode requests use one channel center. See :ref:`ug:sec:80211:limitations` for the model limits.
 
 .. code-block:: ini
 
@@ -1032,9 +1032,14 @@ radio medium, and configure its radio and MIB as follows:
    *.ap.wlan[*].radio.channelWidth = "40MHz"
    *.ap.wlan[*].radio.receiver.bandwidth = 40MHz
 
-A bonded AP advertises its applied width and offset. A bonded HT40-capable
-station follows the valid HT Operation in its Association Response and
-subsequent Beacons from the associated AP.
+In the 2.4 GHz band, set ``radio.secondaryChannelOffset`` to 1 for a
+secondary above the primary or 3 for a secondary below it. The selected
+pair must have centers 20 MHz apart. A bonded AP advertises its applied
+width and offset. A bonded HT40-capable station follows the valid HT
+Operation in its Association Response and subsequent Beacons from the
+associated AP. A test or scenario can coordinate a primary-channel move
+by retuning both radios. The AP falls back to 20 MHz when its configured
+secondary is unavailable on the new primary.
 
 Normal HT unicast selection checks the negotiated MCS, channel width, and receiver guard interval capabilities. An AP operating on a 40 MHz pair can serve a 20 MHz-only HT station on the primary channel. Absent or invalid peer HT state selects a legacy fallback. Direct PHY requests bypass this selection.
 

@@ -234,6 +234,7 @@ void Ieee80211Mac::handleUpperCommand(cMessage *msg)
             if (newConfigureCommand->getChannelNumber() == -1 && oldConfigureCommand->getChannelNumber() != -1) {
                 newConfigureCommand->setChannelNumber(oldConfigureCommand->getChannelNumber());
                 newConfigureCommand->setOperatingWidth(oldConfigureCommand->getOperatingWidth());
+                newConfigureCommand->setSecondaryChannelOffset(oldConfigureCommand->getSecondaryChannelOffset());
             }
             if (std::isnan(newConfigureCommand->getBitrate().get<bps>()) && !std::isnan(oldConfigureCommand->getBitrate().get<bps>()))
                 newConfigureCommand->setBitrate(oldConfigureCommand->getBitrate());

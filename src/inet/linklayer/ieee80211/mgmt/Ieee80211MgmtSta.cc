@@ -305,13 +305,14 @@ void Ieee80211MgmtSta::changeChannel(int channelNum)
     changeChannel(channelNum, Hz(0));
 }
 
-void Ieee80211MgmtSta::changeChannel(int channelNum, Hz operatingWidth)
+void Ieee80211MgmtSta::changeChannel(int channelNum, Hz operatingWidth, int secondaryChannelOffset)
 {
     EV << "Tuning to channel #" << channelNum << "\n";
 
     Ieee80211ConfigureRadioCommand *configureCommand = new Ieee80211ConfigureRadioCommand();
     configureCommand->setChannelNumber(channelNum);
     configureCommand->setOperatingWidth(operatingWidth);
+    configureCommand->setSecondaryChannelOffset(secondaryChannelOffset);
     auto request = new Request("changeChannel", RADIO_C_CONFIGURE);
     request->setControlInfo(configureCommand);
     send(request, "macOut");
@@ -326,9 +327,12 @@ void Ieee80211MgmtSta::tuneAssociatedHtOperation(const Ieee80211HtOperation *ope
     if (!mib->localHtCapabilities.supportedChannelWidths.count(MHz(40)))
         return;
     Hz width = operation ? operation->operatingChannelWidth : Hz(MHz(20));
-    if (assocAP.operatingWidth != width) {
-        changeChannel(assocAP.channel, width);
+    int offset = operation ? operation->secondaryChannelOffset : 0;
+    if (assocAP.operatingChannel != assocAP.channel || assocAP.operatingWidth != width || assocAP.secondaryChannelOffset != offset) {
+        changeChannel(assocAP.channel, width, offset);
+        assocAP.operatingChannel = assocAP.channel;
         assocAP.operatingWidth = width;
+        assocAP.secondaryChannelOffset = offset;
     }
 }
 
@@ -1097,7 +1101,7 @@ void Ieee80211MgmtSta::handleReassociationFailure(ApInfo *ap)
         mib->removePeerHtCapabilities(ap->address);
         if (mib->bssStationData.isAssociated) {
             if (assocAP.operatingWidth != Hz(0))
-                changeChannel(assocAP.channel, assocAP.operatingWidth);
+                changeChannel(assocAP.operatingChannel, assocAP.operatingWidth, assocAP.secondaryChannelOffset);
             else
                 changeChannel(assocAP.channel);
         }

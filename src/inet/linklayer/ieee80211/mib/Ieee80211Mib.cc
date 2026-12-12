@@ -61,7 +61,8 @@ void Ieee80211Mib::setPrimaryChannel(int primaryChannel)
     setPrimaryChannel(primaryChannel, nullptr);
 }
 
-void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band, Hz operatingWidth)
+void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::IIeee80211Band *band, Hz operatingWidth,
+        int secondaryChannelOffset)
 {
     Enter_Method("setPrimaryChannel");
     const auto previousOperation = htOperation;
@@ -78,10 +79,9 @@ void Ieee80211Mib::setPrimaryChannel(int primaryChannel, const physicallayer::II
         }
 
         if (operatingWidth != Hz(0)) {
-            physicallayer::Ieee80211Channel channel(band, primaryChannel, operatingWidth);
+            physicallayer::Ieee80211Channel channel(band, primaryChannel, operatingWidth, secondaryChannelOffset);
             htOperation.operatingChannelWidth = operatingWidth;
-            htOperation.secondaryChannelOffset = operatingWidth == MHz(20) ? 0 :
-                    channel.getCenterFrequencyForBandwidth(operatingWidth, operatingWidth) > channel.getCenterFrequency() ? 1 : 3;
+            htOperation.secondaryChannelOffset = channel.getSecondaryChannelOffset();
         }
         else if (localHtCapabilitiesValid) {
             if (configuredSecondaryChannelOffset != 0) {

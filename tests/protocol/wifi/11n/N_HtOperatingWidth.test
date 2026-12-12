@@ -2,15 +2,17 @@
 Check live HT40-to-HT20-to-HT40 operation across one association. In a separate
 run, observe different downlink widths and guard intervals for two HT40
 capable peers whose requested modes and advertised guard intervals differ.
+Repeat the live transition on 2.4 GHz while the test changes the primary
+channel of both radios as an external stimulus.
 
-%extraargs: -r 0..1
+%extraargs: -r 0..2
 %postrun-command: python3 check-runs.py
 
 %file: check-runs.py
 from pathlib import Path
 
 text = Path("test.out").read_text()
-assert text.count("PROTOCOLTEST wifi_11n_ht_operating_width: PASS") == 2, text
+assert text.count("PROTOCOLTEST wifi_11n_ht_operating_width: PASS") == 3, text
 
 %file: N_HtOperatingWidth.cc
 #include "ProtocolTest.h"
@@ -103,7 +105,8 @@ Define_ProtocolTest(wifi_11n_ht_operating_width)
     auto sta2 = check_and_cast<const Ieee80211Mib *>(system->getModuleByPath("sta2.wlan[0].mib"));
     auto probe = [](const MatchContext& c) { return c.event.packet->isName("HT operating width probe"); };
     auto test = ProtocolTest("wifi_11n_ht_operating_width");
-    if (system->par("perPeer")) {
+    int scenario = system->par("scenario");
+    if (scenario == 1) {
         test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 0")
                 .filterEvent([sta1](const MatchContext& c) {
                     return c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress() == sta1->address;
@@ -143,27 +146,39 @@ Define_ProtocolTest(wifi_11n_ht_operating_width)
             }).describe("association to the 40 MHz HT BSS").within(0.7))
         .meanwhile(exactlyTimes(1, on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("ieee80211mac.type == 1 || ieee80211mac.type == 3").within(1.3)));
+    bool movePrimary = scenario == 2;
     for (int phase = 0; phase < 3; phase++) {
         Hz width = phase == 1 ? MHz(20) : MHz(40);
+        int primary = movePrimary && phase == 1 ? 10 : 0;
+        int standardChannel = movePrimary ? primary + 1 : 36;
         if (phase != 0) {
             test.act(action().at(phase == 1 ? 0.85 : 1.1).run<Ieee80211Radio>("ap.wlan[0].radio",
-                [width](auto& radio) {
-                    auto channel = check_and_cast<const Ieee80211Transmitter *>(radio.getTransmitter())->getChannel();
-                    radio.setChannel(new Ieee80211Channel(channel->getBand(), channel->getChannelNumber(), width));
+                [width, primary, movePrimary, system](auto& radio) {
+                    if (movePrimary) {
+                        radio.setChannelNumber(primary);
+                        auto station = check_and_cast<Ieee80211Radio *>(system->getModuleByPath("sta1.wlan[0].radio"));
+                        station->setChannelNumber(primary);
+                    }
+                    else {
+                        const auto *band = check_and_cast<const Ieee80211Transmitter *>(radio.getTransmitter())->getChannel()->getBand();
+                        radio.setChannel(new Ieee80211Channel(band, primary, width));
+                    }
                 }))
                 .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 8")
-                    .assertEvent([width](const MatchContext& c) {
+                    .assertEvent([width, standardChannel](const MatchContext& c) {
                         auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
                         auto body = c.event.packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
-                        return body->getHtOperationPresent() && body->getHtOperation().primaryChannel == 36 &&
+                        return body->getHtOperationPresent() && body->getHtOperation().primaryChannel == standardChannel &&
                                 body->getHtOperation().staChannelWidth40Mhz == (width == MHz(40)) &&
                                 body->getHtOperation().secondaryChannelOffset == (width == MHz(40) ? 1 : 0);
-                    }).describe("Beacon advertising the changed width on the fixed primary").within(0.2));
+                    }).describe("Beacon advertising the changed HT operation").within(0.2));
         }
-        test.act(action().after(1e-3).run<HtOperatingWidthMac>("sta1.wlan[0].mac", [ap, sta1, width, system](auto& mac) {
+        test.act(action().after(1e-3).run<HtOperatingWidthMac>("sta1.wlan[0].mac", [ap, sta1, width, primary, system](auto& mac) {
                 auto transmitter = check_and_cast<const Ieee80211Transmitter *>(system->getModuleByPath("sta1.wlan[0].radio.transmitter"));
+                auto channel = transmitter->getChannel();
                 if (!sta1->bssStationData.isAssociated || sta1->bssData.bssid != ap->address ||
-                        transmitter->getChannel()->getOperatingWidth() != width)
+                        channel->getOperatingWidth() != width || channel->getChannelNumber() != primary ||
+                        channel->getSecondaryChannelOffset() != (width == MHz(40) ? 1 : 0))
                     throw cRuntimeError("The station must retain its association and apply the advertised width");
                 mac.queueProbe(ap->address, true);
             }))
@@ -206,16 +221,16 @@ module HtOperatingWidthMac extends Ieee80211Mac
 network HtOperatingWidthNetwork extends WifiInfraNetwork
 {
     parameters:
-        bool perPeer;
+        int scenario;
 }
 
 %inifile: test.ini
 [General]
 network = HtOperatingWidthNetwork
-*.perPeer = ${perPeer=false,true}
+*.scenario = ${scenario=0..2}
 *.tester.testName = "wifi_11n_ht_operating_width"
-**.wlan[*].opMode = "n(mixed-5Ghz)"
-**.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].opMode = ${scenario} == 2 ? "n(mixed-2.4Ghz)" : "n(mixed-5Ghz)"
+**.bandName = ${scenario} == 2 ? "2.4 GHz" : "5 GHz (mapped 20 MHz)"
 **.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
 **.wlan[*].radio.bondedChannel = true
 **.wlan[*].radio.antenna.numAntennas = 1
@@ -224,13 +239,14 @@ network = HtOperatingWidthNetwork
 *.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
 *.radioMedium.backgroundNoise.power = nan dBm
 *.ap.wlan[*].radio.channelWidth = "40MHz"
+*.ap.wlan[*].radio.secondaryChannelOffset = ${scenario} == 2 ? 1 : 0
 *.ap.wlan[*].mib.htSecondaryChannelOffset = 1
 *.sta*.wlan[*].agent.channelsToScan = "0"
 *.sta1.wlan[*].mgmt.typename = "HtOperatingWidthSta"
-*.sta1.wlan[*].mgmt.disallowShortGi20 = ${perPeer}
+*.sta1.wlan[*].mgmt.disallowShortGi20 = ${scenario} == 1
 **.wlan[*].mac.typename = "HtOperatingWidthMac"
 **.mac.hcf.rateControl.typename = "HtOperatingWidthRateControl"
-*.ap.wlan[*].mac.hcf.rateControl.perPeer = ${perPeer}
+*.ap.wlan[*].mac.hcf.rateControl.perPeer = ${scenario} == 1
 *.sta*.wlan[*].mac.hcf.rateControl.perPeer = false
 **.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
 *.sta1.app[0].startTime = 2s
