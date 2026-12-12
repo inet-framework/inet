@@ -1,0 +1,49 @@
+%description:
+The link layer waits for interface configuration even when an additional
+registered stage delays interface readiness until after queueing initialization.
+
+%file: InitStageInterfaceConfigurationCheck.cc
+#include "inet/common/InitStages.h"
+
+namespace inet {
+
+// Make the default registration order insufficient to order the two stages.
+Define_InitStage(TEST_INTERFACE_READY);
+Define_InitStage_Dependency(TEST_INTERFACE_READY, QUEUEING);
+Define_InitStage_Dependency(NETWORK_INTERFACE_CONFIGURATION, TEST_INTERFACE_READY);
+
+class InitStageInterfaceConfigurationCheck : public cSimpleModule
+{
+    void initialize() override
+    {
+        int interfaceConfiguration = INITSTAGE_NETWORK_INTERFACE_CONFIGURATION;
+        int linkLayer = INITSTAGE_LINK_LAYER;
+        if (interfaceConfiguration >= linkLayer)
+            throw cRuntimeError("Interface configuration stage %d must precede link-layer stage %d", interfaceConfiguration, linkLayer);
+        EV_INFO << "Interface configuration precedes link layer\n";
+    }
+};
+
+Define_Module(InitStageInterfaceConfigurationCheck);
+
+} // namespace inet
+
+%file: test.ned
+@namespace(inet);
+
+simple InitStageInterfaceConfigurationCheck {}
+
+network InitStageInterfaceConfigurationNetwork
+{
+    submodules:
+        check: InitStageInterfaceConfigurationCheck;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = InitStageInterfaceConfigurationNetwork
+sim-time-limit = 1ms
+cmdenv-express-mode = false
+
+%contains: stdout
+Interface configuration precedes link layer
