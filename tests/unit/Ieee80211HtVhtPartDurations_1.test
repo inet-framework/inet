@@ -17,16 +17,27 @@ using namespace inet::physicallayer;
 
 %activity:
 int numChecked = 0;
+auto require = [](bool condition, const char *description) {
+    if (!condition)
+        throw cRuntimeError("%s", description);
+};
 for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
     auto modeSet = Ieee80211ModeSet::getModeSet(name);
+    int htModes[2] = {};
+    int vhtModes[2] = {};
     for (int i = 0; i < modeSet->getNumModes(); i++) {
         auto mode = modeSet->getMode(i);
-        if (dynamic_cast<const Ieee80211HtMode *>(mode) == nullptr && dynamic_cast<const Ieee80211VhtMode *>(mode) == nullptr)
+        auto ht = dynamic_cast<const Ieee80211HtMode *>(mode);
+        auto vht = dynamic_cast<const Ieee80211VhtMode *>(mode);
+        if (!ht && !vht)
             continue;
+        if (ht)
+            htModes[ht->isHtShortGuardInterval()]++;
+        if (vht)
+            vhtModes[vht->isVhtShortGuardInterval()]++;
         for (B length : {B(28), B(1500)}) {
             simtime_t dataDuration = mode->getDuration(length) - mode->getPreambleMode()->getDuration() - mode->getHeaderMode()->getDuration();
             simtime_t expectedDataDuration = mode->getDataMode()->getDuration(length);
-            auto ht = dynamic_cast<const Ieee80211HtMode *>(mode);
             if (mode->isVhtShortGuardInterval() || (ht && ht->isHtShortGuardInterval() &&
                 ht->getPreambleMode()->getPreambleFormat() == Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED))
                 expectedDataDuration = ceil(expectedDataDuration, SimTime(4, SIMTIME_US));
@@ -36,6 +47,29 @@ for (const char *name : {"n(mixed-2.4Ghz)", "ac"}) {
             numChecked++;
         }
     }
+    require(htModes[0] && htModes[1], "The named mode set must exercise HT with both guard intervals");
+    if (std::string(name) == "ac")
+        require(vhtModes[0] && vhtModes[1], "The ac mode set must exercise VHT with both guard intervals");
+}
+
+// IEEE Std 802.11-2024, 19.4.3 and 21.4.3. MCS 7 at 20 MHz carries
+// 260 data bits per symbol. The 28-byte and 1500-byte PSDUs take 1 and
+// 47 symbols respectively. Mixed-format short GI rounds DATA to 4 µs.
+auto checkParts = [&](const IIeee80211Mode *mode, int preambleUs, int shortPsduUs, int longPsduUs) {
+    require(mode->getPreambleMode()->getDuration() == SimTime(preambleUs, SIMTIME_US), "Incorrect preamble duration");
+    require(mode->getHeaderMode()->getDuration() == SimTime(8, SIMTIME_US), "Incorrect SIGNAL duration");
+    require(mode->getDuration(B(28)) == SimTime(shortPsduUs, SIMTIME_US), "Incorrect 28-byte PPDU duration");
+    require(mode->getDuration(B(1500)) == SimTime(longPsduUs, SIMTIME_US), "Incorrect 1500-byte PPDU duration");
+};
+for (bool shortGi : {false, true}) {
+    const auto htGi = shortGi ? Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT : Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG;
+    const auto vhtGi = shortGi ? Ieee80211VhtModeBase::HT_GUARD_INTERVAL_SHORT : Ieee80211VhtModeBase::HT_GUARD_INTERVAL_LONG;
+    const auto *ht = Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs7BW20MHz,
+            Ieee80211HtMode::BAND_2_4GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, htGi);
+    const auto *vht = Ieee80211VhtCompliantModes::getCompliantMode(&Ieee80211VhtmcsTable::vhtMcs7BW20MHzNss1,
+            Ieee80211VhtMode::BAND_5GHZ, Ieee80211VhtPreambleMode::HT_PREAMBLE_MIXED, vhtGi);
+    checkParts(ht, 28, 46, shortGi ? 214 : 230);
+    checkParts(vht, 32, 44, shortGi ? 212 : 228);
 }
 EV << "checked the data duration of " << numChecked << " mode and length pairs\n";
 

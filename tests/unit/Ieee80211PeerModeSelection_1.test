@@ -181,6 +181,13 @@ ASSERT(mcs8Long != nullptr);
 ASSERT(mcs8Short != nullptr);
 ASSERT(mcs0_40Long != nullptr);
 ASSERT(mcs0_40Short != nullptr);
+for (const auto& [mode, expected] : std::vector<std::pair<const IIeee80211Mode *, double>>{
+         {mcs0Long, 6.5e6}, {mcs0Short, 26 / 3.6e-6},
+         {mcs1Long, 13e6}, {mcs2Long, 19.5e6}, {mcs8Long, 13e6},
+         {mcs8Short, 52 / 3.6e-6}, {mcs0_40Long, 13.5e6}, {mcs0_40Short, 15e6},
+     })
+    if (!mode || !modeSet->containsMode(mode) || std::abs(mode->getDataMode()->getNetBitrate().get() - expected) > 1)
+        throw cRuntimeError("The HT catalog query did not yield the independently expected PHY rate");
 ASSERT(!mcs0Long->isHtShortGuardInterval());
 ASSERT(mcs0Short->isHtShortGuardInterval());
 ASSERT(!mcs8Long->isHtShortGuardInterval());
@@ -317,9 +324,15 @@ for (const char *catalogName : {"n(mixed-2.4Ghz)", "ac"}) {
     mib->updateLocalHtCapabilities(catalog, {MHz(20)}, 1);
     dcf->configure(catalog, &controller);
     qos->configure(catalog, &controller);
-    for (bool hasPeer : {true, false}) {
-        if (hasPeer)
-            mib->setPeerHtCapabilities(peer, mib->localHtCapabilities, mib->getHtOperation());
+    for (int profile : {0, 1, 2}) {
+        bool hasPeer = profile != 0;
+        bool shortGi = profile == 2;
+        if (hasPeer) {
+            auto peerCapabilities = mib->localHtCapabilities;
+            peerCapabilities.shortGi20 = shortGi;
+            peerCapabilities.shortGi40 = false;
+            mib->setPeerHtCapabilities(peer, peerCapabilities, mib->getHtOperation());
+        }
         else
             mib->removePeerHtCapabilities(peer);
         for (bool useQos : {false, true}) {
@@ -343,6 +356,8 @@ for (const char *catalogName : {"n(mixed-2.4Ghz)", "ac"}) {
                         ASSERT(selected->getHtMcsIndex() < 8);
                         ASSERT(selected->getDataMode()->getBandwidth() == MHz(20));
                         ASSERT(selected->getDataMode()->getNumberOfSpatialStreams() == 1);
+                        if (!shortGi && selected->isHtShortGuardInterval())
+                            throw cRuntimeError("A selector chose short GI for a peer that did not advertise it");
                     }
                     else
                         ASSERT(selected->getHtMcsIndex() < 0);

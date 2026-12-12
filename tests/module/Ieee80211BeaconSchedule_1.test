@@ -160,9 +160,16 @@ void TestBeaconSchedule::activity()
     auto htRadio = check_and_cast<Ieee80211Radio *>(simulation->getModuleByPath("apn.wlan[0].radio"));
     wait(0.001);
     htRadio->setChannelNumber(5);
+    auto previousHtProbe = htAp->lastProbe;
     htAp->requestProbe();
-    ASSERT(htAp->lastProbe->getChannelNumber() == 6);
-    ASSERT(htAp->lastProbe->getHtOperation().primaryChannel == 6);
+    if (!htAp->lastProbe || htAp->lastProbe == previousHtProbe || !htAp->lastProbe->getHtOperationPresent() ||
+            htAp->lastProbe->getChannelNumber() != 6 || htAp->lastProbe->getHtOperation().primaryChannel != 6)
+        throw cRuntimeError("A new HT Probe Response must advertise the configured primary channel");
+    previousHtProbe = htAp->lastProbe;
+    htAp->requestProbe();
+    if (!htAp->lastProbe || htAp->lastProbe == previousHtProbe || !htAp->lastProbe->getHtOperationPresent() ||
+            htAp->lastProbe->getHtOperation().primaryChannel != 6)
+        throw cRuntimeError("A repeated probe on an unchanged channel must construct a new HT response");
     // Nonstandard legacy bands may have no standards channel mapping. Exercise
     // the real timer-driven Beacon and Probe Response factories in both cases.
     static const Ieee80211EnumeratedBand unmappedBand("unmapped-2.4", {GHz(2.412)});

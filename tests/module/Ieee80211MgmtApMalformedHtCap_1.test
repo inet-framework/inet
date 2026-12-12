@@ -10,6 +10,7 @@ Out-of-range exponents exercise internal validation because the wire field is tw
 #include <vector>
 #include <string>
 
+#include "inet/common/packet/chunk/BytesChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
@@ -105,7 +106,21 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
         body->setHtCapabilities(elem);
         body->setChunkLength(B(6 + strlen(body->getSSID())) +
                              getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
-        packet->insertAtBack(body);
+        auto valid = makeHtCapabilitiesElement(mib->localHtCapabilities);
+        body->setHtCapabilities(valid);
+        auto bytes = Packet("valid-request", body).peekDataAsBytes()->getBytes();
+        // The HT Capabilities IE is last. Its 26-byte payload contains two
+        // capability bytes, one A-MPDU byte and the 16-byte Supported MCS Set.
+        auto txMcsFlags = bytes.size() - 26 + 3 + 12;
+        bytes.at(txMcsFlags) = 0x02;
+        Packet malformed("malformed-request", makeShared<BytesChunk>(bytes));
+        auto decoded = malformed.peekData<Ieee80211AssociationRequestFrame>(Chunk::PF_ALLOW_INCORRECT);
+        if (decoded->isCorrect() || !decoded->getHtCapabilitiesPresent() ||
+                decoded->getHtCapabilities().txMcsSetDefined || !decoded->getHtCapabilities().txRxMcsSetNotEqual)
+            throw cRuntimeError("The parser must flag the contradictory Tx MCS bits");
+        auto injected = staticPtrCast<Ieee80211AssociationRequestFrame>(body->dupShared());
+        injected->setHtCapabilities(elem);
+        packet->insertAtBack(injected);
         auto header = makeShared<Ieee80211MgmtHeader>();
         header->setType(ST_ASSOCIATIONREQUEST);
         header->setReceiverAddress(mib->address);

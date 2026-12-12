@@ -91,11 +91,15 @@ Define_Module(TestRecoveryMgmtAp);
 class TestManagementRecoveryHcf : public Hcf
 {
   public:
+    simtime_t failureAt = -1;
+    simtime_t acknowledgmentAt = -1;
+    int windowAtFailure = -1;
     int failures = 0;
     int acknowledgments = 0;
     int cts = 0;
     int groupFrames = 0;
     int attempts = 0;
+    std::map<int64_t, Ptr<const Ieee80211MgmtHeader>> associationAttempts;
     int before[4];
 
     Edcaf *getAc(AccessCategory ac) { return edca->getEdcaf(ac); }
@@ -170,8 +174,16 @@ class TestManagementRecoveryHcf : public Hcf
         auto vo = getAc(AC_VO);
         if (header->getType() == ST_RTS)
             vo->getStationRetryCounters()->incrementStationShortRetryCount();
-        if (header->getType() == ST_ASSOCIATIONRESPONSE)
+        if (header->getType() == ST_ASSOCIATIONRESPONSE) {
+            auto response = packet->peekAtFront<Ieee80211MgmtHeader>();
+            const auto [firstAttempt, first] = associationAttempts.emplace(packet->getTreeId(), response);
+            if (response->getRetry() == first ||
+                    firstAttempt->second->getSequenceNumber() != response->getSequenceNumber() ||
+                    firstAttempt->second->getFragmentNumber() != response->getFragmentNumber() ||
+                    firstAttempt->second->getReceiverAddress() != response->getReceiverAddress())
+                throw cRuntimeError("Association Response retry did not preserve the pending transaction identity");
             attempts++;
+        }
         Hcf::originatorProcessTransmittedFrame(packet);
         if (header->getReceiverAddress().isMulticast()) {
             groupFrames++;
@@ -192,7 +204,9 @@ class TestManagementRecoveryHcf : public Hcf
     {
         auto vo = getAc(AC_VO);
         int oldCw = vo->getCw();
+        failureAt = simTime();
         Hcf::originatorProcessFailedFrame(packet);
+        windowAtFailure = vo->getCw();
         failures++;
         bool terminal = par("retryLimit").intValue() == 1;
         int expectedCw = std::min(2 * oldCw + 1, (int)vo->par("cwMax").intValue());
@@ -220,6 +234,7 @@ class TestManagementRecoveryHcf : public Hcf
         }
         if (header->getType() == ST_ACK) {
             acknowledgments++;
+            acknowledgmentAt = simTime();
             ASSERT(vo->getCw() == oldCw);
             auto transmitted = lastTransmittedPacket->peekAtFront<Ieee80211MgmtHeader>();
             ASSERT(vo->getMgmtAndNonQoSRecoveryProcedure()->getRetryCount(lastTransmittedPacket, transmitted) == 0);
@@ -241,6 +256,7 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
   protected:
     Edcaf *edcaf = nullptr;
     std::vector<long> cwSamples;
+    std::vector<simtime_t> cwSampleTimes;
 
   public:
     ManagementRecoveryTest() : cSimpleModule(65536) {}
@@ -261,6 +277,7 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
     {
         ASSERT(source == edcaf && signalID == IRecoveryProcedure::contentionWindowChangedSignal);
         cwSamples.push_back(value);
+        cwSampleTimes.push_back(simTime());
     }
 
     virtual void activity() override
@@ -274,6 +291,7 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
         hcf->snapshot();
         int initialCw = vo->getCw();
         cwSamples.clear();
+        cwSampleTimes.clear();
         bool longFrame = par("longFrame");
         bool terminal = par("retryLimit").intValue() == 1;
         MacAddress address("02:00:00:00:00:09");
@@ -284,6 +302,8 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
         ASSERT(mgmt->terminalCallbacks == 1);
         ASSERT(hcf->failures == 1);
         ASSERT(hcf->attempts == (terminal ? 1 : 2));
+        if (hcf->associationAttempts.size() != 1)
+            throw cRuntimeError("A single association transaction submitted more than one distinct response");
         ASSERT(hcf->acknowledgments == (terminal ? 0 : 1));
         ASSERT(hcf->cts == (longFrame ? hcf->attempts : 0));
         ASSERT(mgmt->lastStatus == (terminal ? FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED : FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED));
@@ -295,13 +315,10 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
             expectedSamples.push_back(failureCw);
         if (!terminal && resetCw != failureCw)
             expectedSamples.push_back(resetCw);
-        // After a successful RTS/CTS, a nonterminal failure can instead defer
-        // backoff until TXNAV expiry, where the contention window is reset.
-        if (!(longFrame && !terminal))
-            ASSERT(cwSamples == expectedSamples);
-        else
-            for (auto sample : cwSamples)
-                ASSERT(sample == failureCw || sample == resetCw);
+        if (cwSamples != expectedSamples || hcf->windowAtFailure != failureCw ||
+                (failureCw != initialCw && cwSampleTimes.front() != hcf->failureAt) ||
+                (!terminal && resetCw != failureCw && cwSampleTimes.back() < hcf->acknowledgmentAt))
+            throw cRuntimeError("Contention-window changes did not match failure, saturation, and acknowledgment of the selected response");
         hcf->assertNextQosFailure(!terminal);
 
         // A new transaction after success or discard must complete once.
@@ -315,6 +332,8 @@ class ManagementRecoveryTest : public cSimpleModule, public cListener
         ASSERT(mgmt->lastStatus == FRAME_TRANSMISSION_STATUS_ACKNOWLEDGED);
         ASSERT(hcf->failures == 1);
         ASSERT(hcf->acknowledgments == (terminal ? 1 : 2));
+        if (hcf->associationAttempts.size() != 2)
+            throw cRuntimeError("A new association transaction reused the prior response");
 
         // Group management completes the TXOP and resets its shared EDCA state.
         hcf->seedQosCounter();

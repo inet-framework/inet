@@ -19,7 +19,7 @@ namespace ieee80211 {
 class Ieee80211MgmtApReassociationSnapshotAp : public Ieee80211MgmtAp
 {
   protected:
-    int advertisedPrimaryChannel = -1;
+    Ptr<const Ieee80211AssociationResponseFrame> submittedResponse;
 
     virtual void start() override
     {
@@ -32,8 +32,7 @@ class Ieee80211MgmtApReassociationSnapshotAp : public Ieee80211MgmtAp
             int subtype, const MacAddress& destAddr, uint64_t transactionId = 0) override
     {
         if (subtype == ST_REASSOCIATIONRESPONSE) {
-            ASSERT(body->getHtOperationPresent());
-            advertisedPrimaryChannel = body->getHtOperation().primaryChannel;
+            submittedResponse = dynamicPtrCast<const Ieee80211AssociationResponseFrame>(body);
         }
     }
 
@@ -67,7 +66,7 @@ class Ieee80211MgmtApReassociationSnapshotAp : public Ieee80211MgmtAp
         handleReassociationRequestFrame(packet, header);
     }
 
-    int getAdvertisedPrimaryChannel() const { return advertisedPrimaryChannel; }
+    const Ptr<const Ieee80211AssociationResponseFrame>& getSubmittedResponse() const { return submittedResponse; }
 
     uint64_t getPendingTransactionId(const MacAddress& address) const
     {
@@ -114,13 +113,23 @@ class Ieee80211MgmtApReassociationSnapshotTest : public cSimpleModule
         mgmt->submitReassociationRequest(staAddress);
         auto pendingTransactionId = mgmt->getPendingTransactionId(staAddress);
         ASSERT(pendingTransactionId != 0);
-        ASSERT(mgmt->getAdvertisedPrimaryChannel() == 7);
+        const auto initialResponse = mgmt->getSubmittedResponse();
+        if (!initialResponse || !initialResponse->getHtOperationPresent() || initialResponse->getHtOperation().primaryChannel != 7)
+            throw cRuntimeError("The submitted reassociation response did not advertise channel 7");
+        Packet initialBody("initial response", initialResponse);
+        const auto initialBytes = initialBody.peekDataAsBytes()->getBytes();
         ASSERT(mib->requirePrimaryChannel() == 6);
 
         radio->setChannelNumber(11);
         ASSERT(mib->requirePrimaryChannel() == 11);
         ASSERT(mgmt->getPendingTransactionId(staAddress) == pendingTransactionId);
         mgmt->finishReassociationResponse(staAddress);
+        const auto currentResponse = mgmt->getSubmittedResponse();
+        if (currentResponse != initialResponse)
+            throw cRuntimeError("The response snapshot was replaced after submission");
+        Packet currentBody("response after channel change", currentResponse);
+        if (currentBody.peekDataAsBytes()->getBytes() != initialBytes)
+            throw cRuntimeError("The submitted response changed after the AP switched channels");
 
         ASSERT(!mgmt->hasPendingAssociation(staAddress));
         ASSERT(mib->bssAccessPointData.stations.at(staAddress) == Ieee80211Mib::ASSOCIATED);

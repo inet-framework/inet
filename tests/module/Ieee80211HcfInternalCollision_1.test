@@ -1,7 +1,9 @@
 %description:
-Exercise injected losing-EDCAF dispatch with VO, VI and BK management frames.
-VO grows CW, VI saturates at CWmax, and BK exhausts a retry limit of one. The colliding EDCAF's station retry counters must be used, retry-limit
-drop must occur, and the typed terminal callback must be delivered exactly once.
+Exercise losing-EDCAF dispatch with VO, VI and BK management frames and check
+the retry counters, contention window and terminal callback. In a separate
+run, let VI and VO contend at the same slot and observe the actual grant.
+
+%extraargs: -r 0..1
 
 %file: TestIeee80211HcfInternalCollision.cc
 // Author: Miguel González-López
@@ -17,6 +19,39 @@ namespace ieee80211 {
 class TestIeee80211HcfInternalCollision : public Hcf
 {
   public:
+    std::vector<std::pair<AccessCategory, std::vector<AccessCategory>>> grants;
+
+    int64_t requestManagementFrame(AccessCategory ac, const MacAddress& receiver)
+    {
+        Enter_Method("requestManagementFrame");
+        auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(ST_ASSOCIATIONRESPONSE);
+        header->setReceiverAddress(receiver);
+        header->setTransmitterAddress(mib->address);
+        header->setAddress3(mib->address);
+        auto response = makeShared<Ieee80211AssociationResponseFrame>();
+        response->setChunkLength(B(6));
+        auto frame = new Packet("queued-association-response");
+        frame->insertAtBack(header);
+        frame->insertAtBack(response);
+        frame->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        auto treeId = frame->getTreeId();
+        edca->getEdcaf(ac)->getPendingQueue()->enqueuePacket(frame);
+        edca->requestChannelAccess(ac, this);
+        return treeId;
+    }
+
+    void setContentionBlocked(bool blocked) { rx->setContentionBlocked(blocked); }
+
+    virtual void channelGranted(IChannelAccess *channelAccess) override
+    {
+        std::vector<AccessCategory> losers;
+        for (auto *edcaf : edca->getInternallyCollidedEdcafs())
+            losers.push_back(edcaf->getAccessCategory());
+        grants.emplace_back(check_and_cast<Edcaf *>(channelAccess)->getAccessCategory(), losers);
+        Hcf::channelGranted(channelAccess);
+    }
+
     int64_t injectManagementCollisions(AccessCategory ac, int retryLimit, const MacAddress& receiverAddress)
     {
         Enter_Method("injectManagementCollisions");
@@ -68,6 +103,8 @@ class TestIeee80211MgmtApInternalCollision : public Ieee80211MgmtAp
     std::vector<std::pair<int64_t, FrameTransmissionStatus>> outcomes;
 
   protected:
+    virtual void start() override {}
+
     virtual void frameTransmissionFinished(const Packet *responseFrame, FrameTransmissionStatus status) override
     {
         auto header = responseFrame->peekAtFront<Ieee80211MgmtHeader>();
@@ -94,6 +131,22 @@ class Ieee80211HcfInternalCollisionTest : public cSimpleModule
         ASSERT(hcf->getStationShortRetryCount(AccessCategory::AC_VO) == 0);
 
         const auto peer = MacAddress("02:00:00:00:00:09");
+        if (par("natural").boolValue()) {
+            wait(SimTime(100, SIMTIME_US));
+            hcf->setContentionBlocked(true);
+            auto videoTree = hcf->requestManagementFrame(AC_VI, peer);
+            hcf->requestManagementFrame(AC_VO, peer);
+            hcf->setContentionBlocked(false);
+            wait(SimTime(75, SIMTIME_US));
+            if (hcf->grants != std::vector<std::pair<AccessCategory, std::vector<AccessCategory>>>{{AC_VO, {AC_VI}}} ||
+                    mgmt->outcomes != std::vector<std::pair<int64_t, FrameTransmissionStatus>>{{videoTree, FRAME_TRANSMISSION_STATUS_RETRY_LIMIT_REACHED}} ||
+                    hcf->getStationShortRetryCount(AC_VI) != 1 || hcf->getStationShortRetryCount(AC_VO) != 0)
+                throw cRuntimeError("VO must win the simultaneous grant and only VI must drop: grants=%zu, callbacks=%zu, VI retries=%d, VO retries=%d",
+                    hcf->grants.size(), mgmt->outcomes.size(), hcf->getStationShortRetryCount(AC_VI), hcf->getStationShortRetryCount(AC_VO));
+            std::cout << "HCF management internal-collision retry ownership verified.\n";
+            endSimulation();
+            return;
+        }
         auto checkCollision = [&](AccessCategory ac, int retryLimit, size_t expectedCount) {
             auto treeId = hcf->injectManagementCollisions(ac, retryLimit, peer);
             ASSERT(mgmt->outcomes.size() == expectedCount);
@@ -107,7 +160,7 @@ class Ieee80211HcfInternalCollisionTest : public cSimpleModule
         // Synthetic losing-AC dispatch, not a claim that VO loses normal priority arbitration.
         checkCollision(AC_VI, 2, 2);
         checkCollision(AC_BK, 1, 3);
-        std::cout << "HCF AC_VO management internal-collision retry ownership verified.\n";
+        std::cout << "HCF management internal-collision retry ownership verified.\n";
         // Injected collisions scheduled contention; stop before an empty queue
         // can be granted the channel. Arbitration is outside this fixture.
         endSimulation();
@@ -142,6 +195,7 @@ simple TestIeee80211MgmtApInternalCollision extends Ieee80211MgmtAp
 simple Ieee80211HcfInternalCollisionTest extends SimpleModule
 {
     parameters:
+        bool natural;
         @class(::inet::ieee80211::Ieee80211HcfInternalCollisionTest);
 }
 
@@ -169,17 +223,21 @@ record-vector-results = false
 record-scalar-results = false
 
 *.ap.wlan[0].mgmt.beaconInterval = 10s
+*.test.natural = ${natural=false,true}
 *.ap.wlan[0].mac.hcf.rtsPolicy.rtsThreshold = 4096B
 *.ap.wlan[0].mac.hcf.edca.edcaf[0].mgmtAndNonQoSRecoveryProcedure.shortRetryLimit = 1
+*.ap.wlan[0].mac.hcf.edca.edcaf[2].mgmtAndNonQoSRecoveryProcedure.shortRetryLimit = (${natural} ? 1 : 2)
 *.ap.wlan[0].mac.hcf.edca.edcaf[*].mgmtAndNonQoSRecoveryProcedure.shortRetryLimit = 2
 *.ap.wlan[0].mac.hcf.edca.edcaf[0].cwMin = 15
 *.ap.wlan[0].mac.hcf.edca.edcaf[0].cwMax = 31
 *.ap.wlan[0].mac.hcf.edca.edcaf[1].cwMin = 31
 *.ap.wlan[0].mac.hcf.edca.edcaf[1].cwMax = 63
-*.ap.wlan[0].mac.hcf.edca.edcaf[2].cwMin = 7
-*.ap.wlan[0].mac.hcf.edca.edcaf[2].cwMax = 7
-*.ap.wlan[0].mac.hcf.edca.edcaf[3].cwMin = 3
-*.ap.wlan[0].mac.hcf.edca.edcaf[3].cwMax = 15
+*.ap.wlan[0].mac.hcf.edca.edcaf[2].aifsn = 2
+*.ap.wlan[0].mac.hcf.edca.edcaf[3].aifsn = 2
+*.ap.wlan[0].mac.hcf.edca.edcaf[2].cwMin = (${natural} ? 0 : 7)
+*.ap.wlan[0].mac.hcf.edca.edcaf[2].cwMax = (${natural} ? 0 : 7)
+*.ap.wlan[0].mac.hcf.edca.edcaf[3].cwMin = (${natural} ? 0 : 3)
+*.ap.wlan[0].mac.hcf.edca.edcaf[3].cwMax = (${natural} ? 0 : 15)
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m
@@ -189,4 +247,4 @@ record-scalar-results = false
 **.mobility.constraintAreaMaxZ = 0m
 
 %contains: stdout
-HCF AC_VO management internal-collision retry ownership verified.
+HCF management internal-collision retry ownership verified.

@@ -28,6 +28,8 @@ Check the protected DATA reservation before a later RTS and again after the actu
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Dcf.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::ieee80211 {
@@ -45,6 +47,11 @@ struct Transmission {
 class ProtectionMac : public Ieee80211Mac {
   public:
     std::vector<Transmission> transmissions;
+    std::map<int64_t, std::vector<std::pair<simtime_t, simtime_t>>> physicalTransmissions;
+    std::map<int64_t, simtime_t> receivedFrames;
+    std::map<int64_t, MacAddress> responseRecipients;
+    std::set<int64_t> receivedRts;
+    std::vector<int64_t> dataTrees;
     int scenario() const { return par("scenario"); }
     bool sender() const { return getFullPath().find("sender") != std::string::npos; }
     bool suppressed = false;
@@ -52,14 +59,42 @@ class ProtectionMac : public Ieee80211Mac {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
+        if (data)
+            dataTrees.push_back(packet->getTreeId());
+        if (header->getType() == ST_CTS || header->getType() == ST_ACK)
+            responseRecipients.emplace(packet->getTreeId(), header->getReceiverAddress());
         transmissions.push_back({simTime(), mode->getDuration(packet->getDataLength()), header->getDurationField(),
             header->getType(), header->getRetry(), data && data->getSequenceNumber().isSpecified() ? data->getSequenceNumber().get() : -1,
             data ? data->getFragmentNumber() : -1, data && data->getMoreFragments()});
         Ieee80211Mac::sendDownFrame(packet);
     }
   protected:
+    using Ieee80211Mac::receiveSignal;
+
+    void initialize(int stage) override {
+        Ieee80211Mac::initialize(stage);
+        if (stage == INITSTAGE_LOCAL)
+            getParentModule()->getSubmodule("radio")->subscribe(transmissionStartedSignal, this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *value, cObject *details) override {
+        if (id == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(value);
+            physicalTransmissions[transmission->getPacket()->getTreeId()].emplace_back(
+                    transmission->getStartTime(), transmission->getEndTime());
+        }
+        else
+            Ieee80211Mac::receiveSignal(source, id, value, details);
+    }
+
     void handleLowerPacket(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        auto timing = packet->findTag<SignalTimeInd>();
+        if (timing && !packet->hasBitError() && header->getReceiverAddress() == getAddress()) {
+            receivedFrames[packet->getTreeId()] = timing->getEndTime();
+            if (header->getType() == ST_RTS)
+                receivedRts.insert(packet->getTreeId());
+        }
         if (!sender() && !suppressed &&
             ((scenario() == 9 && header->getType() == ST_RTS) ||
              (scenario() == 10 && header->getType() == ST_DATA_WITH_QOS)))
@@ -104,7 +139,8 @@ class ProtectionRx : public Rx {
         auto trailer = makeShared<Ieee80211MacTrailer>();
         trailer->setFcsMode(FCS_DECLARED_CORRECT);
         packet->insertAtBack(trailer);
-        ASSERT(lowerFrameReceived(packet));
+        if (!lowerFrameReceived(packet))
+            throw cRuntimeError("Could not establish the received NAV reservation");
         delete packet;
     }
 };
@@ -143,6 +179,8 @@ class ProtectionHcf : public Hcf {
     int failures = 0;
     int acknowledgments = 0;
     int cts = 0;
+    std::vector<std::pair<int64_t, int64_t>> controlExchanges;
+    std::vector<int64_t> pendingAtGrantEnd;
     std::vector<int> burstData;
     std::vector<simtime_t> burstEnds;
     std::vector<simtime_t> burstFinishTimes;
@@ -210,7 +248,12 @@ class ProtectionHcf : public Hcf {
     void frameSequenceFinished() override {
         ASSERT(starts == finishes + 1);
         finishes++;
-        auto owner = edca->getChannelOwner()->getTxopProcedure();
+        auto access = edca->getChannelOwner();
+        auto owner = access->getTxopProcedure();
+        if (sender() && scenario() >= 14 && scenario() <= 16) {
+            auto candidate = access->getInProgressFrames()->peekFrameToTransmit();
+            pendingAtGrantEnd.push_back(candidate ? candidate->getTreeId() : -1);
+        }
         ASSERT(owner->getReservationEnd() == expectedReservationEnd);
         burstData.push_back(currentData);
         burstEnds.push_back(owner->getReservationEnd());
@@ -222,6 +265,8 @@ class ProtectionHcf : public Hcf {
     }
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
         auto type = packet->peekAtFront<Ieee80211MacHeader>()->getType();
+        if (type == ST_ACK || type == ST_CTS)
+            controlExchanges.emplace_back(request->getTreeId(), packet->getTreeId());
         if (type == ST_ACK) acknowledgments++;
         if (type == ST_CTS) {
             cts++;
@@ -331,8 +376,11 @@ class ProtectionTest : public cSimpleModule {
         auto receiverRx = check_and_cast<ProtectionRx *>(getModuleByPath("^.receiver.wlan[0].mac.rx"));
         auto observerRx = check_and_cast<ProtectionRx *>(getModuleByPath("^.observer.wlan[0].mac.rx"));
         int scenario = sender->scenario();
-        if (scenario == 8)
+        simtime_t protectedUntil = SIMTIME_ZERO;
+        if (scenario == 8) {
             receiverRx->injectReceivedReservation(SimTime(2, SIMTIME_MS));
+            protectedUntil = receiverRx->endpoint();
+        }
         int count = scenario == 36 || scenario >= 47 ? 2 : scenario >= 32 ? 3 : scenario == 2 || scenario == 5 || (scenario >= 14 && scenario <= 19) || scenario >= 22 ? 2 :
             scenario <= 4 || scenario == 11 || scenario == 12 ? 3 : 1;
         for (int i = 0; i < count; i++)
@@ -354,19 +402,36 @@ class ProtectionTest : public cSimpleModule {
         if (scenario != 8)
             ASSERT(!senderRx->successfulEndpoints.empty());
         simtime_t propagation = getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
-        for (auto response : receiverMac->transmissions) {
-            simtime_t requestEnd = -1;
-            for (auto originator : {senderMac, observerMac}) {
-                for (auto request : originator->transmissions) {
-                    auto end = request.start + request.airtime;
-                    if (end <= response.start)
-                        requestEnd = std::max(requestEnd, end);
-                }
+        auto checkExchange = [&](const ProtectionMac *originator, const ProtectionHcf *hcf) {
+            for (const auto& [request, response] : hcf->controlExchanges) {
+                auto sent = originator->physicalTransmissions.find(request);
+                auto received = receiverMac->receivedFrames.find(request);
+                auto reply = receiverMac->physicalTransmissions.find(response);
+                auto address = receiverMac->responseRecipients.find(response);
+                if (sent == originator->physicalTransmissions.end() || received == receiverMac->receivedFrames.end() ||
+                        reply == receiverMac->physicalTransmissions.end() || address == receiverMac->responseRecipients.end())
+                    throw cRuntimeError("Missing physical witness for CTS/ACK exchange: request sent %d received %d, response sent %d addressed %d",
+                            sent != originator->physicalTransmissions.end(), received != receiverMac->receivedFrames.end(),
+                            reply != receiverMac->physicalTransmissions.end(), address != receiverMac->responseRecipients.end());
+                bool sentAttempt = std::any_of(sent->second.begin(), sent->second.end(), [&](const auto& attempt) {
+                    return attempt.second + propagation == received->second;
+                });
+                if (!sentAttempt || address->second != originator->getAddress() || reply->second.size() != 1 ||
+                        reply->second.front().first != received->second + SimTime(16, SIMTIME_US))
+                    throw cRuntimeError("Wrong addressed CTS/ACK response to the observed trigger at %s", received->second.str().c_str());
             }
-            ASSERT(requestEnd >= 0);
-            ASSERT(response.start == requestEnd + propagation + SimTime(16, SIMTIME_US));
+        };
+        checkExchange(senderMac, sender);
+        checkExchange(observerMac, observer);
+        if (sender->controlExchanges.size() + observer->controlExchanges.size() != receiverMac->responseRecipients.size()) {
+            throw cRuntimeError("An emitted CTS or ACK has no matching originator exchange");
         }
         if (scenario == 8) {
+            if (receiverMac->receivedRts.empty() || !receiverMac->responseRecipients.empty())
+                throw cRuntimeError("The NAV control requires an actual addressed RTS with no CTS response");
+            for (auto request : receiverMac->receivedRts)
+                if (!senderMac->physicalTransmissions.count(request) || receiverMac->receivedFrames.at(request) >= protectedUntil)
+                    throw cRuntimeError("The selected RTS must arrive before the established NAV expires");
             ASSERT(sender->failures > 0);
             ASSERT(sender->cts == 0);
             ASSERT(senderMac->transmissions[0].type == ST_RTS);
@@ -436,6 +501,13 @@ class ProtectionTest : public cSimpleModule {
             // The queued DATA must acquire another TXOP after AIFS, rather than continue after SIFS.
             auto ackEnd = receiverMac->transmissions[0].start + receiverMac->transmissions[0].airtime + propagation;
             ASSERT(senderMac->transmissions[1].start > ackEnd + SimTime(16, SIMTIME_US));
+            const auto deadline = first.start + limit;
+            const auto sifsStart = ackEnd + SimTime(16, SIMTIME_US);
+            if (senderMac->dataTrees.size() != 2 || sender->pendingAtGrantEnd.size() != 2 ||
+                    sender->pendingAtGrantEnd.front() != senderMac->dataTrees.back() ||
+                    sifsStart < deadline || (scenario == 15 && sifsStart != deadline) ||
+                    senderMac->physicalTransmissions.at(senderMac->dataTrees.back()).front().first != sender->burstStarts.back())
+                throw cRuntimeError("The live queued DATA must acquire a fresh grant at the exact or expired TXOP boundary");
         }
         if (scenario == 17) {
             ASSERT(sender->burstData == std::vector<int>({1, 1}));

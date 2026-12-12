@@ -1,28 +1,70 @@
 %description:
-Check the default QoS DATA lifetime at AP and non-AP stations.
+Verify that production EDCA queues at AP and non-AP stations keep QoS DATA
+until the default 512 ms deadline and discard each packet at that deadline.
 
 %file: LifetimeDefaults.cc
 // Author: Miguel González-López
+#include <map>
+#include "inet/common/Simsignals.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/Rx.h"
 #include "inet/linklayer/ieee80211/mac/channelaccess/Edca.h"
+#include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 
 namespace inet::ieee80211 {
-class LifetimeDefaultsTest : public cSimpleModule {
+class LifetimeDefaultsTest : public cSimpleModule, public cListener {
+    std::map<int64_t, simtime_t> pendingDeadlines;
+
   protected:
-    int numInitStages() const override { return NUM_INIT_STAGES; }
-    void initialize(int stage) override {
-        if (stage == INITSTAGE_LAST) {
-            for (int station = 0; station < 2; station++) {
-                auto host = getParentModule()->getSubmodule("host", station);
-                auto edca = check_and_cast<Edca *>(host->getSubmodule("wlan", 0)->getSubmodule("mac")
-                    ->getSubmodule("hcf")->getSubmodule("edca"));
-                for (int ac = 0; ac < AC_NUMCATEGORIES; ac++) {
-                    auto value = edca->getEdcaf(static_cast<AccessCategory>(ac))->par("msduLifetime").doubleValue();
-                    ASSERT(SimTime(value) == SimTime(512, SIMTIME_MS));
-                }
-            }
-            std::cout << "AP and non-AP DATA lifetime defaults are 0.512 seconds.\n";
-        }
+    void receiveSignal(cComponent *, simsignal_t id, cObject *object, cObject *details) override {
+        auto packet = check_and_cast<const Packet *>(object);
+        auto entry = pendingDeadlines.find(packet->getTreeId());
+        if (entry == pendingDeadlines.end())
+            return;
+        auto drop = check_and_cast<const PacketDropDetails *>(details);
+        if (id != packetDroppedSignal || drop->getReason() != LIFETIME_EXPIRED || simTime() != entry->second)
+            throw cRuntimeError("A QoS DATA packet did not expire on its default EDCA deadline");
+        pendingDeadlines.erase(entry);
     }
+
+    void activity() override {
+        const SimTime lifetime(512, SIMTIME_MS);
+        for (int station = 0; station < 2; station++) {
+            auto host = getParentModule()->getSubmodule("host", station);
+            auto mac = check_and_cast<Ieee80211Mac *>(host->getSubmodule("wlan", 0)->getSubmodule("mac"));
+            auto hcf = check_and_cast<Hcf *>(mac->getSubmodule("hcf"));
+            auto edca = check_and_cast<Edca *>(hcf->getSubmodule("edca"));
+            check_and_cast<Rx *>(mac->getSubmodule("rx"))->setContentionBlocked(true);
+            hcf->subscribe(packetDroppedSignal, this);
+            for (int tid : {0, 1, 5, 6}) {
+                auto header = makeShared<Ieee80211DataHeader>();
+                header->setType(ST_DATA_WITH_QOS);
+                header->addChunkLength(QOSCONTROL_PART_LENGTH);
+                header->setTid(tid);
+                header->setTransmitterAddress(mac->getAddress());
+                header->setReceiverAddress(MacAddress("02:00:00:00:00:fe"));
+                auto edcaf = edca->getEdcaf(edca->mapTidToAc(tid));
+                if (SimTime(edcaf->par("msduLifetime").doubleValue()) != lifetime)
+                    throw cRuntimeError("The configured default QoS DATA lifetime is not 512 ms");
+                auto packet = new Packet("queued-test-data", header);
+                packet->insertAtBack(makeShared<ByteCountChunk>(B(100)));
+                packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+                pendingDeadlines.emplace(packet->getTreeId(), simTime() + lifetime);
+                hcf->processUpperFrame(packet, header);
+            }
+        }
+        wait(SimTime(511, SIMTIME_MS));
+        if (pendingDeadlines.size() != 8)
+            throw cRuntimeError("QoS DATA left the controlled queues early");
+        wait(SimTime(2, SIMTIME_MS));
+        if (!pendingDeadlines.empty())
+            throw cRuntimeError("QoS DATA survived past the default EDCA lifetime");
+        std::cout << "AP and non-AP DATA lifetime defaults are 0.512 seconds.\n";
+    }
+
+  public:
+    LifetimeDefaultsTest() : cSimpleModule(65536) {}
 };
 Define_Module(LifetimeDefaultsTest);
 }
@@ -46,10 +88,11 @@ network LifetimeDefaultsNetwork {
 [General]
 network = LifetimeDefaultsNetwork
 ned-path = .;../../../../src;../../lib
-sim-time-limit = 0s
+sim-time-limit = 0.52s
 **.wlan[*].mac.qosStation = true
 **.wlan[*].agent.typename = ""
 *.host[0].wlan[*].mgmt.typename = "Ieee80211MgmtAp"
+*.host[0].wlan[*].mgmt.beaconInterval = 10s
 *.host[1].wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.mobility.initFromDisplayString = false
 **.mobility.initialX = 0m

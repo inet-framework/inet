@@ -76,7 +76,7 @@ class PreparedDataTest : public cSimpleModule, public cListener {
         header->setTid(0);
         header->setSequenceNumber(SequenceNumberCyclic(77));
         auto packet = new Packet(name, header);
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(100)));
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(100), std::string(name) == "first-msdu" ? 0x35 : 0xCA));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         auto time = packet->addRegionTag<QueueingTimeTag>(header->getChunkLength(), B(100));
         time->setPacketTotalTimesArraySize(1);
@@ -114,10 +114,13 @@ class PreparedDataTest : public cSimpleModule, public cListener {
     }
 
     void cancelPreview() {
-        ASSERT(preparation->packet.get() == preview && preview->getOwner() == preparation.get());
-        auto live = cOwnedObject::getLiveObjectCount();
+        if (preparation->packet.get() != preview || preview->getOwner() != preparation.get())
+            throw cRuntimeError("An uncommitted preview must remain owned by its preparation");
+        auto live = cMessage::getLiveMessageCount();
+        auto frameCount = service->lifetime()->getNumFrames();
         preparation.reset();
-        ASSERT(cOwnedObject::getLiveObjectCount() == live - 1);
+        if (cMessage::getLiveMessageCount() + 1 != live || service->lifetime()->getNumFrames() != frameCount)
+            throw cRuntimeError("Cancellation must destroy one preview and preserve the queued lifetime records");
         preview = nullptr;
     }
 
@@ -141,7 +144,29 @@ class PreparedDataTest : public cSimpleModule, public cListener {
         for (size_t i = 0; i < preparation->sourceIds.size(); i++)
             ASSERT(preparation->sourceIds[i] == sourceIds[operation() == "selectedCommit" ? 1 : i]);
         auto header = preview->peekAtFront<Ieee80211DataHeader>();
-        ASSERT(header->getAMsduPresent() == aggregate());
+        if (header->getAMsduPresent() != aggregate())
+            throw cRuntimeError("Prepared QoS header does not describe the selected body");
+        auto offset = header->getChunkLength();
+        for (size_t i = 0; i < preparation->sourceIds.size(); i++) {
+            if (aggregate()) {
+                auto subframe = preview->peekDataAt<Ieee80211MsduSubframeHeader>(offset, B(14));
+                if (subframe->getLength() != 100 || subframe->getDa() != peer ||
+                        subframe->getSa() != MacAddress("02:00:00:00:00:01"))
+                    throw cRuntimeError("Incorrect prepared A-MSDU subframe addresses or length");
+                offset += B(14);
+            }
+            auto source = sources[operation() == "selectedCommit" ? 1 : i];
+            auto sourceHeader = source->peekAtFront<Ieee80211DataHeader>();
+            auto sourcePayload = source->peekDataAt<BytesChunk>(sourceHeader->getChunkLength(), B(100));
+            auto preparedPayload = preview->peekDataAt<BytesChunk>(offset, B(100));
+            if (preparedPayload->getBytes() != sourcePayload->getBytes())
+                throw cRuntimeError("Prepared body did not preserve the selected source payload");
+            offset += B(100);
+            if (aggregate() && i + 1 < preparation->sourceIds.size())
+                offset += B(2);
+        }
+        if (offset + B(4) != preview->getDataLength())
+            throw cRuntimeError("Prepared body has trailing bytes before the FCS");
         ASSERT(header->getSequenceNumber() == SequenceNumberCyclic(0));
         ASSERT(!preview->findTag<Ieee80211DataSequenceTag>());
         ASSERT(service->lifetime()->findFrame(preview->getId()) == nullptr);
@@ -224,7 +249,8 @@ class PreparedDataTest : public cSimpleModule, public cListener {
             deleteCommitted(packet);
             ASSERT(service->lifetime()->findFrame(packetId) == nullptr);
         }
-        ASSERT(otherQueue->isEmpty() && service->lifetime()->getNumFrames() == 0);
+        if (!otherQueue->isEmpty() || service->lifetime()->getNumFrames() != 0)
+            throw cRuntimeError("Cleanup left another queued packet or a stale lifetime record");
         std::cout << "Prepared QoS DATA assertions passed: aggregate=" << aggregate()
             << " operation=" << operation() << ".\n";
         endSimulation();

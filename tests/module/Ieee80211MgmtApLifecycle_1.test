@@ -15,6 +15,8 @@ until it authenticates and associates again.
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtTransactionTag_m.h"
+#include "inet/common/Simsignals.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -24,6 +26,7 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
   public:
     std::vector<int> sentSubtypes;
     std::vector<std::pair<MacAddress, Ptr<Ieee80211AssociationResponseFrame>>> associationResponses;
+    bool transmitRefusal = false;
 
   protected:
     virtual void start() override
@@ -41,6 +44,8 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
             auto response = dynamicPtrCast<Ieee80211AssociationResponseFrame>(body);
             ASSERT(response);
             associationResponses.emplace_back(destAddr, response);
+            if (transmitRefusal)
+                Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
         }
     }
 
@@ -142,12 +147,33 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 
 Define_Module(TestIeee80211MgmtAp);
 
-class Ieee80211MgmtApLifecycleTest : public cSimpleModule
+class Ieee80211MgmtApLifecycleTest : public cSimpleModule, public cListener
 {
+    std::map<int64_t, int> submittedRefusals;
+    std::map<int64_t, int> receivedRefusals;
+
   public:
     Ieee80211MgmtApLifecycleTest() : cSimpleModule(65536) {}
 
   protected:
+    void receiveSignal(cComponent *, simsignal_t id, cObject *value, cObject *) override
+    {
+        auto packet = check_and_cast<Packet *>(value);
+        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        const auto subtype = header->getType();
+        if (subtype != ST_ASSOCIATIONRESPONSE && subtype != ST_REASSOCIATIONRESPONSE)
+            return;
+        if (header->getReceiverAddress() != MacAddress("02:00:00:00:00:09"))
+            throw cRuntimeError("A lifecycle response addressed the wrong station");
+        auto response = packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
+        if (response->getStatusCode() != SC_UNSPECIFIED || response->getAid() != 0)
+            throw cRuntimeError("The AP emitted a different response to the unauthenticated request");
+        if (id == packetSentToLowerSignal)
+            submittedRefusals.emplace(packet->getTreeId(), subtype);
+        else if (!packet->hasBitError() && packet->findTag<SignalTimeInd>())
+            receivedRefusals.emplace(packet->getTreeId(), subtype);
+    }
+
     virtual void activity() override
     {
         auto mgmt = check_and_cast<TestIeee80211MgmtAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
@@ -202,6 +228,11 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
         ASSERT(!mgmt->hasPeerHtState(staAddress));
 
         // 4. Former station attempts to associate directly WITHOUT authenticating first
+        auto apMac = getModuleByPath("^.ap.wlan[0].mac");
+        auto staMac = getModuleByPath("^.formerStation.wlan[0].mac");
+        apMac->subscribe(packetSentToLowerSignal, this);
+        staMac->subscribe(packetReceivedFromLowerSignal, this);
+        mgmt->transmitRefusal = true;
         for (bool reassociate : {false, true}) {
             size_t responseCountBefore = mgmt->associationResponses.size();
             mgmt->submitAssociationRequest(staAddress, reassociate);
@@ -212,6 +243,12 @@ class Ieee80211MgmtApLifecycleTest : public cSimpleModule
             ASSERT(response->getStatusCode() == SC_UNSPECIFIED);
             ASSERT(response->getAid() == 0);
         }
+        mgmt->transmitRefusal = false;
+        wait(SimTime(2, SIMTIME_MS));
+        if (submittedRefusals.size() != 2 || receivedRefusals != submittedRefusals)
+            throw cRuntimeError("The station did not receive both selected AP refusals after restart");
+        apMac->unsubscribe(packetSentToLowerSignal, this);
+        staMac->unsubscribe(packetReceivedFromLowerSignal, this);
         ASSERT(!mgmt->hasStation(staAddress) || mgmt->getStationStatus(staAddress) != Ieee80211Mib::ASSOCIATED);
         ASSERT(!mgmt->hasCommittedAid(staAddress));
         ASSERT(!mgmt->hasPeerHtState(staAddress));
@@ -246,6 +283,7 @@ import inet.common.SimpleModule;
 import inet.common.scenario.ScenarioManager;
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 import inet.node.wireless.AccessPoint;
+import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 
 simple TestIeee80211MgmtAp extends Ieee80211MgmtAp
@@ -269,6 +307,7 @@ network Ieee80211MgmtApLifecycleTestNetwork
             parameters:
                 wlan[*].mgmt.typename = "TestIeee80211MgmtAp";
         }
+        formerStation: WirelessHost;
         test: Ieee80211MgmtApLifecycleTest;
 }
 
@@ -277,7 +316,7 @@ network Ieee80211MgmtApLifecycleTestNetwork
 [General]
 network = Ieee80211MgmtApLifecycleTestNetwork
 ned-path = .;../../../../src;../../lib
-sim-time-limit = 50us
+sim-time-limit = 3ms
 cmdenv-express-mode = false
 record-vector-results = false
 record-scalar-results = false
@@ -289,6 +328,12 @@ record-scalar-results = false
 *.ap.wlan[0].mgmt.beaconInterval = 10s
 *.ap.wlan[0].address = "02:00:00:00:00:01"
 *.ap.wlan[0].radio.channelNumber = 6
+*.formerStation.wlan[0].agent.typename = ""
+*.formerStation.wlan[0].mgmt.typename = "Ieee80211MgmtAdhoc"
+*.formerStation.wlan[0].address = "02:00:00:00:00:09"
+*.formerStation.wlan[0].radio.channelNumber = 6
+*.formerStation.mobility.initialX = 1m
+*.formerStation.mobility.initialY = 0m
 **.wlan[*].opMode = "n(mixed-2.4Ghz)"
 **.wlan[*].bitrate = 65Mbps
 **.wlan[*].radio.bandName = "2.4 GHz"

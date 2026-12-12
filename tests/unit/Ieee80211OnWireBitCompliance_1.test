@@ -58,12 +58,20 @@ for (int ds = 0; ds < 4; ds++) {
     header->setChunkLength(B(24));
 
     auto packet = new Packet("data", header);
-    auto bytes = packet->peekDataAsBytes();
-    ASSERT(bytes->getChunkLength() == B(24));
-    ASSERT(bytes->getByte(0) == 0x08); // Frame Control: data type, subtype 0, version 0
-    ASSERT(bytes->getByte(1) == 0x00);
-    ASSERT(bytes->getByte(2) == 0x34 && bytes->getByte(3) == 0x12); // Duration/ID, little endian
-    ASSERT(bytes->getByte(22) == 0x32 && bytes->getByte(23) == 0x12); // Sequence Control: fragment 2, sequence 0x123
+    const std::vector<uint8_t> expected = {
+        0x08, 0x00, 0x34, 0x12,
+        0x10, 0x20, 0x30, 0x40, 0x50, 0x60,
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+        0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        0x32, 0x12
+    };
+    ASSERT(packet->peekDataAsBytes()->getBytes() == expected);
+    Packet raw("raw-data", makeShared<BytesChunk>(expected));
+    auto parsed = raw.popAtFront<Ieee80211DataHeader>();
+    ASSERT(parsed->getReceiverAddress() == MacAddress("10:20:30:40:50:60"));
+    ASSERT(parsed->getTransmitterAddress() == MacAddress("11:22:33:44:55:66"));
+    ASSERT(parsed->getAddress3() == MacAddress("aa:bb:cc:dd:ee:ff"));
+    ASSERT(raw.getDataLength() == B(0));
     delete packet;
     EV << "Data MAC Sequence Control is byte-exact.\n";
 }
@@ -72,19 +80,20 @@ for (int ds = 0; ds < 4; ds++) {
     auto header = makeShared<Ieee80211DsssPhyHeader>();
     header->setSignal(0x0A);
     header->setService(0);
-    // At 1 Mb/s a 582-octet PSDU takes 4656 us (0x1230).
-    // The serializer receives the already encoded LENGTH value in this field.
-    header->setLengthField(B(0x1230));
-    header->setFcs(0xABCD);
+    // IEEE Std 802.11-2024, 15.3.3.7: the 24-octet DBPSK example
+    // takes 192 us. Convert the printed transmit-order bits to octets
+    // by treating the first transmitted bit of each octet as bit zero.
+    header->setLengthField(B(192));
+    header->setFcs(0xEADA);
 
-    auto packet = new Packet("dsss", header);
-    auto bytes = packet->peekDataAsBytes();
-    ASSERT(bytes->getChunkLength() == B(6));
-    ASSERT(bytes->getByte(0) == 0x0A);
-    ASSERT(bytes->getByte(1) == 0);
-    ASSERT(bytes->getByte(2) == 0x30 && bytes->getByte(3) == 0x12);
-    ASSERT(bytes->getByte(4) == 0xCD && bytes->getByte(5) == 0xAB);
-    delete packet;
+    const std::vector<uint8_t> expected = {0x0A, 0x00, 0xC0, 0x00, 0xDA, 0xEA};
+    Packet packet("dsss", header);
+    ASSERT(packet.peekDataAsBytes()->getBytes() == expected);
+    Packet raw("raw-dsss", makeShared<BytesChunk>(expected));
+    auto parsed = raw.popAtFront<Ieee80211DsssPhyHeader>();
+    ASSERT(parsed->getLengthField() == B(192));
+    ASSERT(parsed->getFcs() == 0xEADA);
+    ASSERT(raw.getDataLength() == B(0));
     EV << "DSSS PHY header is byte-exact.\n";
 }
 

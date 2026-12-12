@@ -10,6 +10,7 @@ Record each peer and TID without a change to protocol decisions.
 #include <iostream>
 
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
 
 namespace inet::ieee80211 {
 
@@ -26,6 +27,8 @@ class BasicCompatibilityMac : public Ieee80211Mac {
         std::set<std::pair<int, int>> transmitted;
     };
     std::map<std::pair<MacAddress, int>, Exchange> exchanges;
+    using Dialogue = std::tuple<MacAddress, int, int>;
+    std::map<Dialogue, std::set<int64_t>> sentRequests, receivedRequests, sentResponses, receivedResponses;
     std::map<MacAddress, bool> peerStates;
     int normalAckData = 0;
     int addbaRequests = 0;
@@ -33,7 +36,13 @@ class BasicCompatibilityMac : public Ieee80211Mac {
 
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
-        addbaRequests += dynamicPtrCast<const Ieee80211AddbaRequest>(header) != nullptr;
+        if (auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(header)) {
+            addbaRequests++;
+            sentRequests[{request->getReceiverAddress(), request->getTid(), request->getDialogToken()}].insert(packet->getTreeId());
+        }
+        if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header))
+            if (response->getStatusCode() == SC_SUCCESSFUL && response->getBlockAckPolicy())
+                sentResponses[{response->getReceiverAddress(), response->getTid(), response->getDialogToken()}].insert(packet->getTreeId());
         blockAckResponses += dynamicPtrCast<const Ieee80211BlockAck>(header) != nullptr;
         if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
             peerStates[data->getReceiverAddress()] = mib->findPeerHtState(data->getReceiverAddress()) != nullptr;
@@ -58,9 +67,14 @@ class BasicCompatibilityMac : public Ieee80211Mac {
     void handleLowerPacket(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211OneAddressHeader>();
         if (header->getReceiverAddress() == getAddress() && !packet->hasBitError()) {
+            if (auto request = dynamicPtrCast<const Ieee80211AddbaRequest>(header))
+                if (request->getBlockAckPolicy())
+                    receivedRequests[{request->getTransmitterAddress(), request->getTid(), request->getDialogToken()}].insert(packet->getTreeId());
             if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header)) {
-                if (response->getStatusCode() == 0)
+                if (response->getStatusCode() == SC_SUCCESSFUL && response->getBlockAckPolicy()) {
+                    receivedResponses[{response->getTransmitterAddress(), response->getTid(), response->getDialogToken()}].insert(packet->getTreeId());
                     exchanges[{response->getTransmitterAddress(), response->getTid()}].acceptedAddba++;
+                }
             }
             if (auto response = dynamicPtrCast<const Ieee80211BasicBlockAck>(header)) {
                 auto& exchange = exchanges[{response->getTransmitterAddress(), response->getTidInfo()}];
@@ -83,7 +97,23 @@ class BasicCompatibilityMac : public Ieee80211Mac {
     }
 
     void finish() override {
-        auto peerMac = check_and_cast<Ieee80211Mac *>(getModuleByPath("BasicCompatibilityNetwork.host2.wlan[0].mac"));
+        auto peerMac = check_and_cast<BasicCompatibilityMac *>(getModuleByPath("BasicCompatibilityNetwork.host2.wlan[0].mac"));
+        auto agreesOnDialogue = [&](const MacAddress& peer, int tid) {
+            auto overlaps = [](const auto& observed, const auto& key, const auto& ids) {
+                auto match = observed.find(key);
+                return match != observed.end() && std::any_of(ids.begin(), ids.end(),
+                        [&](int64_t id) { return match->second.count(id) != 0; });
+            };
+            for (const auto& [key, ids] : receivedResponses) {
+                const auto& [address, responseTid, token] = key;
+                Dialogue peerKey{getAddress(), tid, token};
+                auto request = sentRequests.find(key);
+                if (address == peer && responseTid == tid && token != 0 && request != sentRequests.end() &&
+                        overlaps(peerMac->receivedRequests, peerKey, request->second) && overlaps(peerMac->sentResponses, peerKey, ids))
+                    return true;
+            }
+            return false;
+        };
         bool complete = false;
         bool fragment = false;
         for (const auto& [peer, ht] : peerStates)
@@ -96,17 +126,17 @@ class BasicCompatibilityMac : public Ieee80211Mac {
                     << " addba=" << exchange.acceptedAddba << " data=" << exchange.data
                     << " fragments=" << exchange.fragments << " bar=" << exchange.bar
                     << " positive=" << exchange.positiveResponses << " fragmentBits=" << exchange.fragmentResponses << "\n";
-            bool valid = key.first == peerMac->getAddress() && exchange.acceptedAddba > 0 &&
+            bool valid = key.first == peerMac->getAddress() && agreesOnDialogue(key.first, key.second) &&
                 exchange.data > 0 && exchange.bar > 0 && exchange.positiveResponses > 0;
             complete |= valid;
             fragment |= valid && exchange.fragments > 0 && exchange.fragmentResponses > 0;
         }
         std::cout << "BASIC-CONTROL " << getFullPath() << " normalAckData=" << normalAckData
                 << " addbaRequests=" << addbaRequests << " blockAckResponses=" << blockAckResponses << "\n";
-        if (par("requireBasicExchange").boolValue())
-            ASSERT(complete);
-        if (par("requireBasicFragments").boolValue())
-            ASSERT(fragment);
+        if (par("requireBasicExchange").boolValue() && !complete)
+            throw cRuntimeError("The Basic exchange did not complete for the selected peer, TID, and dialogue");
+        if (par("requireBasicFragments").boolValue() && !fragment)
+            throw cRuntimeError("The Basic exchange did not acknowledge a nonzero fragment");
         cSimpleModule::finish();
     }
 };

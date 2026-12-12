@@ -40,6 +40,7 @@ class ServiceObserver : public cSimpleModule, public cListener
     bool sawFarInitialRate = false;
     bool sawFarRetry = false;
     bool sawFarReducedRate = false;
+    std::set<int64_t> farOriginals;
 
   protected:
     void initialize() override
@@ -64,14 +65,22 @@ class ServiceObserver : public cSimpleModule, public cListener
                 return;
             auto bitrate = transmission->getMode()->getDataMode()->getNetBitrate();
             if (header->getReceiverAddress() == nearMac->getAddress()) {
-                ASSERT(bitrate == bps(54000000));
+                if (bitrate != bps(54000000))
+                    throw cRuntimeError("A far-peer failure changed the near peer's selected PHY rate");
                 nearDataTransmissions++;
             }
             else if (header->getReceiverAddress() == farMac->getAddress()) {
                 if (!sawFarInitialRate) {
-                    ASSERT(!header->getRetry() && bitrate == bps(54000000));
+                    if (header->getRetry() || bitrate != bps(54000000))
+                        throw cRuntimeError("The far peer must start at the independent initial PHY rate");
                     sawFarInitialRate = true;
                 }
+                if (header->getRetry()) {
+                    if (!farOriginals.count(packet->getTreeId()))
+                        throw cRuntimeError("The far-peer retry did not correspond to an original far-peer DATA PPDU");
+                }
+                else
+                    farOriginals.insert(packet->getTreeId());
                 sawFarRetry |= header->getRetry();
                 if (sawFarRetry && bitrate < bps(30000000))
                     sawFarReducedRate = true;
@@ -86,10 +95,12 @@ class ServiceObserver : public cSimpleModule, public cListener
 
     void finish() override
     {
-        ASSERT(nearDataTransmissions > 0 && sawFarInitialRate && sawFarRetry && sawFarReducedRate);
+        if (nearDataTransmissions == 0 || !sawFarInitialRate || !sawFarRetry || !sawFarReducedRate)
+            throw cRuntimeError("The per-receiver workload did not exercise independent adaptations");
         for (const auto& peer : receptions)
             for (int count : peer)
-                ASSERT(count > 1);
+                if (count < 2)
+                    throw cRuntimeError("A receiver lacked service in a 500 ms interval");
     }
 };
 
@@ -183,6 +194,7 @@ bothServed=YES
 nearRateUndragged=YES
 farRateReduced=YES
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
-%not-contains: test_undisposed.out
+%not-contains: stdout
+undisposed object:
+%not-contains: stderr
 undisposed object:

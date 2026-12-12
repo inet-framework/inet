@@ -15,6 +15,8 @@ Require a queued successor without ADDBA, BAR, or BA. Check profile and capabili
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/queueing/contract/IPacketQueue.h"
 #include "inet/applications/base/ApplicationPacket_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include <set>
 
 namespace inet::ieee80211 {
@@ -58,14 +60,31 @@ class MigrationTest : public cSimpleModule, public cListener {
     int received = 0;
     int bytes = 0;
     std::set<int> deliveredSequences;
+    int observedNormalData = 0;
   protected:
     void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("subscribe")); }
-    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override {
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *value, cObject *) override {
+        if (signal == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(value);
+            auto packet = transmission->getPacket();
+            auto phyHeader = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto header = packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength());
+            if (dynamicPtrCast<const Ieee80211ActionFrame>(header) || header->getType() == ST_BLOCKACK_REQ || header->getType() == ST_BLOCKACK)
+                throw cRuntimeError("A fallback configuration emitted a Block Ack setup or feedback frame");
+            auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
+            if (data && header->getType() == ST_DATA_WITH_QOS) {
+                if (data->getAckPolicy() != NORMAL_ACK)
+                    throw cRuntimeError("The actual fallback QoS DATA did not use Normal Ack");
+                observedNormalData++;
+            }
+            return;
+        }
         auto packet = check_and_cast<Packet *>(value);
         auto payload = packet->peekAtFront<ApplicationPacket>();
         ASSERT(payload->getChunkLength() == B(700));
         ASSERT(payload->getSequenceNumber() >= 0 && payload->getSequenceNumber() < 12);
-        ASSERT(deliveredSequences.insert(payload->getSequenceNumber()).second);
+        if (!deliveredSequences.insert(payload->getSequenceNumber()).second)
+            throw cRuntimeError("The fallback delivered the same application payload twice");
         received++;
         bytes += packet->getByteLength();
     }
@@ -73,11 +92,14 @@ class MigrationTest : public cSimpleModule, public cListener {
         if (message->isName("subscribe")) {
             delete message;
             getModuleByPath("^.host2.app[0]")->subscribe(packetReceivedSignal, this);
+            for (const char *path : {"^.host1.wlan[0].radio", "^.host2.wlan[0].radio"})
+                getModuleByPath(path)->subscribe(transmissionStartedSignal, this);
             scheduleAt(SimTime(99, SIMTIME_MS), new cMessage("verify"));
             return;
         }
         delete message;
-        ASSERT(received == 12 && bytes == 8400 && deliveredSequences.size() == 12);
+        if (received != 12 || bytes != 8400 || deliveredSequences.size() != 12 || observedNormalData < 12)
+            throw cRuntimeError("The Normal Ack migration workload did not transmit and deliver all selected packets");
         for (const char *path : {"^.host1.wlan[0].mac.hcf", "^.host2.wlan[0].mac.hcf"}) {
             auto hcf = check_and_cast<MigrationHcf *>(getModuleByPath(path));
             ASSERT(hcf->compressed() && hcf->clean());

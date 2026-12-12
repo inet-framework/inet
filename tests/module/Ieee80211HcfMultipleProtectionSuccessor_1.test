@@ -18,6 +18,8 @@ Check the solicited Basic Block Ack bitmap and the MSDU payload identities deliv
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 namespace inet::ieee80211 {
 
@@ -32,21 +34,34 @@ struct SuccessorTransmission {
     bool aggregate;
     bool retry;
     Ptr<const Ieee80211DataHeader> dataHeader;
+    int64_t tree;
 };
 
 class SuccessorMac : public Ieee80211Mac {
+  protected:
+    using Ieee80211Mac::receiveSignal;
+    void initialize(int stage) override {
+        Ieee80211Mac::initialize(stage);
+        if (stage == INITSTAGE_LOCAL)
+            getParentModule()->getSubmodule("radio")->subscribe(transmissionStartedSignal, this);
+    }
+
   public:
     std::vector<SuccessorTransmission> transmissions;
 
-    void sendDownFrame(Packet *packet) override {
-        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+    void receiveSignal(cComponent *, simsignal_t id, cObject *object, cObject *) override {
+        if (id != transmissionStartedSignal)
+            return;
+        auto tx = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
+        auto packet = tx->getPacket();
+        auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+        auto header = packet->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-        auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-        auto end = simTime() + mode->getDuration(packet->getDataLength());
-        transmissions.push_back({simTime(), end, end + header->getDurationField(), header->getType(),
+        auto mode = tx->getMode();
+        auto end = tx->getEndTime();
+        transmissions.push_back({tx->getStartTime(), end, end + header->getDurationField(), header->getType(),
             mode->getDataMode()->getNetBitrate(), header->getReceiverAddress(), data ? int(data->getAckPolicy()) : -1,
-            bool(data && data->getAMsduPresent()), header->getRetry(), data});
-        Ieee80211Mac::sendDownFrame(packet);
+            bool(data && data->getAMsduPresent()), header->getRetry(), data, packet->getTreeId()});
     }
 };
 Define_Module(SuccessorMac);
@@ -80,6 +95,7 @@ class SuccessorHcf : public Hcf {
   public:
     std::vector<uint8_t> delivered;
     std::vector<std::pair<Ptr<const Ieee80211BasicBlockAckReq>, Ptr<const Ieee80211BasicBlockAck>>> feedback;
+    std::vector<std::pair<int64_t, int64_t>> exchanges;
     std::vector<simtime_t> barGrantStarts;
 
     bool transmitFrame(Packet *packet, simtime_t ifs) override {
@@ -133,6 +149,7 @@ class SuccessorHcf : public Hcf {
 
   protected:
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
+        exchanges.emplace_back(request->getTreeId(), packet->getTreeId());
         if (auto reply = dynamicPtrCast<const Ieee80211BasicBlockAck>(packet->peekAtFront<Ieee80211MacHeader>()))
             feedback.emplace_back(request->peekAtFront<Ieee80211BasicBlockAckReq>(), reply);
         Hcf::originatorProcessReceivedFrame(packet, request);
@@ -251,10 +268,25 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
         ASSERT(sent.size() >= 2 && !replies.empty());
         const auto& openingData = sent[aggregationScenario ? 0 : 1];
         ASSERT(openingData.type == ST_DATA_WITH_QOS && !openingData.retry);
+        auto correlated = [=](const auto& request, const auto& reply) {
+            return std::find(sender->exchanges.begin(), sender->exchanges.end(),
+                    std::make_pair(request.tree, reply.tree)) != sender->exchanges.end() &&
+                reply.receiver == senderAddress;
+        };
+        if (scenario <= 2) {
+            auto deadline = sent.front().start + SimTime(par("txopLimit").doubleValue());
+            for (const auto& frame : sent) {
+                if (frame.reservationEnd >= deadline + SimTime(1, SIMTIME_US) ||
+                        (frame.reservationEnd - frame.end).raw() % SimTime(1, SIMTIME_US).raw())
+                    throw cRuntimeError("Observed PPDU advertises a reservation out of bounds or off the Duration/ID grid");
+            }
+        }
         if (!aggregationScenario) {
             ASSERT(sent[0].type == ST_RTS && replies[0].type == ST_CTS);
             ASSERT(replies[0].start == sent[0].end + propagation + sifs);
             ASSERT(openingData.start == replies[0].end + propagation + sifs);
+            if (!correlated(sent[0], replies[0]))
+                throw cRuntimeError("The originator's CTS is not the response to the selected RTS");
         }
         if (scenario <= 1) {
             ASSERT(sent.size() >= 3 && replies.size() >= 2);
@@ -265,6 +297,8 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(blockAck.type == ST_BLOCKACK && blockAck.bitrate == bar.bitrate);
             ASSERT(bar.start == openingData.end + sifs && blockAck.start == bar.end + sifs);
             ASSERT(openingData.reservationEnd >= blockAck.end && bar.reservationEnd >= blockAck.end);
+            if (!correlated(bar, blockAck))
+                throw cRuntimeError("Unrelated Block Ack accepted as the response to the opening BAR");
         }
         else if (scenario == 2) {
             ASSERT(sent.size() >= 4 && replies.size() >= 3);
@@ -276,6 +310,9 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(normalAckData.start == openingData.end + sifs && ack.type == ST_ACK);
             ASSERT(bar.type == ST_BLOCKACK_REQ && bar.start == ack.end + sifs);
             ASSERT(blockAck.type == ST_BLOCKACK && normalAckData.reservationEnd >= blockAck.end);
+            if (!correlated(normalAckData, ack) || !correlated(bar, blockAck) ||
+                    ack.start != normalAckData.end + sifs || blockAck.start != bar.end + sifs)
+                throw cRuntimeError("The two actual SIFS responses do not match the Normal Ack DATA and BAR");
         }
         else if (aggregationScenario) {
             ASSERT(replies.size() == 1 && replies[0].type == ST_ACK);
@@ -295,6 +332,8 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(normalAckData.start == openingData.end + sifs);
             ASSERT(ack.type == ST_ACK && ack.bitrate == normalAckData.bitrate);
             ASSERT(bar.type == ST_BLOCKACK_REQ && replies[2].type == ST_BLOCKACK);
+            if (!correlated(normalAckData, ack) || !correlated(bar, replies[2]))
+                throw cRuntimeError("The selected feedback does not complete the matching requests");
             auto grantStart = sent[0].start;
             auto barGrantStart = sender->barGrantStarts.front();
             simtime_t limit = par("txopLimit");

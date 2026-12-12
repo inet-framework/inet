@@ -9,6 +9,8 @@ production generators; checked frames continue to the real MAC and radio.
 
 #include <iostream>
 
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 
 namespace inet {
@@ -17,7 +19,6 @@ namespace ieee80211 {
 class TestIeee80211MgmtApGenericRadio : public Ieee80211MgmtAp
 {
   protected:
-    cMessage *probeTimer = nullptr;
     int beacons = 0;
     int probeResponses = 0;
 
@@ -27,33 +28,7 @@ class TestIeee80211MgmtApGenericRadio : public Ieee80211MgmtAp
         if (stage == INITSTAGE_LAST) {
             ASSERT(!mib->isHtOperationSupported());
             ASSERT(!mib->hasPrimaryChannel());
-            probeTimer = new cMessage("injectProbe");
-            scheduleAt(SimTime(2, SIMTIME_MS), probeTimer);
         }
-    }
-
-    virtual void handleTimer(cMessage *message) override
-    {
-        if (message != probeTimer) {
-            Ieee80211MgmtAp::handleTimer(message);
-            return;
-        }
-        auto body = makeShared<Ieee80211ProbeRequestFrame>();
-        body->setSSID("");
-        Ieee80211SupportedRatesElement rates;
-        rates.numRates = 3;
-        rates.rate[0] = 6;
-        rates.rate[1] = 12;
-        rates.rate[2] = 24;
-        body->setSupportedRates(rates);
-        body->setChunkLength(B(7));
-        auto packet = new Packet("ProbeRequest", body);
-        auto header = makeShared<Ieee80211MgmtHeader>();
-        header->setType(ST_PROBEREQUEST);
-        header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
-        header->setTransmitterAddress(MacAddress("02:00:00:00:00:02"));
-        header->setAddress3(MacAddress::BROADCAST_ADDRESS);
-        processFrame(packet, header);
     }
 
     virtual void sendManagementFrame(const char *name, const Ptr<Ieee80211MgmtFrame>& body,
@@ -86,11 +61,96 @@ class TestIeee80211MgmtApGenericRadio : public Ieee80211MgmtAp
         std::cout << "GenericRadio AP generated legacy beacons and a probe response with unknown channel and no HT elements.\n";
     }
 
-  public:
-    virtual ~TestIeee80211MgmtApGenericRadio() { cancelAndDelete(probeTimer); }
 };
 
 Define_Module(TestIeee80211MgmtApGenericRadio);
+
+class GenericRadioProbe : public cSimpleModule, public cListener
+{
+    const MacAddress probeAddress{"02:00:00:00:00:02"};
+    simtime_t precedingBeacon = -1;
+    int beacons = 0;
+    int64_t requestTree = -1;
+    int64_t responseTree = -1;
+    bool requestReceived = false;
+    bool responseReceived = false;
+  protected:
+    void initialize() override {
+        auto apMac = getModuleByPath("^.^.ap.wlan[0].mac");
+        apMac->subscribe(packetReceivedFromLowerSignal, this);
+        apMac->subscribe(packetSentToLowerSignal, this);
+        scheduleAt(SimTime(4100, SIMTIME_US), new cMessage("request"));
+    }
+
+    void receiveSignal(cComponent *, simsignal_t id, cObject *value, cObject *) override {
+        auto packet = check_and_cast<const Packet *>(value);
+        auto header = dynamicPtrCast<const Ieee80211MgmtHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (id == packetReceivedFromLowerSignal && header && header->getType() == ST_PROBEREQUEST &&
+                packet->getTreeId() == requestTree && !packet->hasBitError())
+            requestReceived = true;
+        if (id == packetSentToLowerSignal && header && header->getType() == ST_PROBERESPONSE && requestReceived)
+            responseTree = packet->getTreeId();
+    }
+
+    void handleMessage(cMessage *message) override {
+        if (message->isSelfMessage()) {
+            delete message;
+            auto header = makeShared<Ieee80211MgmtHeader>();
+            header->setType(ST_PROBEREQUEST);
+            header->setDurationField(SIMTIME_ZERO);
+            header->setSequenceNumber(SequenceNumberCyclic(0));
+            header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
+            header->setTransmitterAddress(probeAddress);
+            header->setAddress3(MacAddress::BROADCAST_ADDRESS);
+            auto body = makeShared<Ieee80211ProbeRequestFrame>();
+            Ieee80211SupportedRatesElement rates;
+            rates.numRates = 3;
+            rates.rate[0] = 6;
+            rates.rate[1] = 12;
+            rates.rate[2] = 24;
+            body->setSupportedRates(rates);
+            body->setChunkLength(B(7));
+            auto packet = new Packet("on-air-probe", header);
+            packet->insertAtBack(body);
+            auto trailer = makeShared<Ieee80211MacTrailer>();
+            trailer->setFcsMode(FCS_DECLARED_CORRECT);
+            packet->insertAtBack(trailer);
+            packet->addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211Mac);
+            requestTree = packet->getTreeId();
+            send(packet, "radioOut");
+            return;
+        }
+        std::unique_ptr<Packet> packet(check_and_cast<Packet *>(message));
+        if (packet->hasBitError())
+            return;
+        auto header = dynamicPtrCast<const Ieee80211MgmtHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (!header || (header->getType() != ST_BEACON && header->getType() != ST_PROBERESPONSE))
+            return;
+        auto body = packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
+        if (body->getChannelNumber() != -1 || body->getHtCapabilitiesPresent() || body->getHtOperationPresent())
+            throw cRuntimeError("A GenericRadio AP advertised unsupported HT or channel information");
+        if (header->getType() == ST_BEACON && requestTree == -1) {
+            if (!header->getReceiverAddress().isBroadcast() ||
+                    (precedingBeacon >= SIMTIME_ZERO && (simTime() - precedingBeacon < SimTime(768, SIMTIME_US) ||
+                    simTime() - precedingBeacon > SimTime(1280, SIMTIME_US))))
+                throw cRuntimeError("GenericRadio Beacon missed its configured period or broadcast destination");
+            precedingBeacon = simTime();
+            beacons++;
+        }
+        else if (header->getType() == ST_PROBERESPONSE && packet->getTreeId() == responseTree &&
+                header->getReceiverAddress() == probeAddress)
+            responseReceived = true;
+    }
+
+    using cListener::finish;
+    void finish() override {
+        if (beacons < 3 || !requestReceived || !responseReceived)
+            throw cRuntimeError("Missing GenericRadio discovery evidence: %d Beacons, request received %d, response received %d, response tree %lld",
+                    beacons, requestReceived, responseReceived, static_cast<long long>(responseTree));
+    }
+};
+
+Define_Module(GenericRadioProbe);
 
 } // namespace ieee80211
 } // namespace inet
@@ -99,12 +159,30 @@ Define_Module(TestIeee80211MgmtApGenericRadio);
 
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 import inet.node.wireless.AccessPoint;
+import inet.physicallayer.wireless.generic.GenericRadio;
 import inet.physicallayer.wireless.common.medium.RadioMedium;
+import inet.mobility.static.StationaryMobility;
 
 simple TestIeee80211MgmtApGenericRadio extends Ieee80211MgmtAp
 {
     parameters:
         @class(::inet::ieee80211::TestIeee80211MgmtApGenericRadio);
+}
+simple GenericRadioProbe {
+    parameters:
+        @class(::inet::ieee80211::GenericRadioProbe);
+    gates:
+        input radioIn;
+        output radioOut;
+}
+module GenericProbeNode {
+    submodules:
+        driver: GenericRadioProbe;
+        radio: GenericRadio;
+        mobility: StationaryMobility;
+    connections allowunconnected:
+        driver.radioOut --> radio.upperLayerIn;
+        radio.upperLayerOut --> driver.radioIn;
 }
 
 network Ieee80211MgmtApGenericRadioTestNetwork
@@ -112,6 +190,7 @@ network Ieee80211MgmtApGenericRadioTestNetwork
     submodules:
         radioMedium: RadioMedium;
         ap: AccessPoint;
+        probe: GenericProbeNode;
 }
 
 %inifile: omnetpp.ini
@@ -119,7 +198,7 @@ network Ieee80211MgmtApGenericRadioTestNetwork
 [General]
 network = Ieee80211MgmtApGenericRadioTestNetwork
 ned-path = .;../../../../src;../../lib
-sim-time-limit = 5ms
+sim-time-limit = 6ms
 seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
@@ -138,6 +217,15 @@ record-scalar-results = false
 *.ap.mobility.initialX = 0m
 *.ap.mobility.initialY = 0m
 *.ap.mobility.initialZ = 0m
+*.probe.radio.initialRadioMode = "transceiver"
+*.probe.radio.antenna.mobilityModule = "^.^.mobility"
+*.probe.radio.signalAnalogRepresentation = "unitDisk"
+*.probe.radio.transmitter.bitrate = 6Mbps
+*.probe.radio.transmitter.analogModel.communicationRange = 100m
+*.probe.mobility.initFromDisplayString = false
+*.probe.mobility.initialX = 1m
+*.probe.mobility.initialY = 0m
+*.probe.mobility.initialZ = 0m
 
 %contains: stdout
 GenericRadio AP generated legacy beacons and a probe response with unknown channel and no HT elements.

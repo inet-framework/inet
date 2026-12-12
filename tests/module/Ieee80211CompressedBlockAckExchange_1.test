@@ -24,7 +24,10 @@ The LowestResponse configuration supplies two extra runs with a 6 Mbps BAR and B
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreement.h"
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreement.h"
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 namespace inet::ieee80211 {
 class ExchangeHcf : public Hcf {
@@ -37,12 +40,54 @@ class ExchangeHcf : public Hcf {
     struct PendingBar {
         simtime_t bound;
         int dataManagementCount;
+        int64_t requestTree;
+    };
+    struct ResponseTransmission {
+        int64_t requestTree;
+        simtime_t requestEnd;
+        simtime_t start = -1;
+        simtime_t end = -1;
     };
     std::map<std::pair<MacAddress, int>, int> dialogs;
     std::map<std::pair<MacAddress, int>, PendingBar> pendingBars;
+    std::map<int64_t, ResponseTransmission> responses;
+    std::map<std::pair<MacAddress, Tid>, std::set<int>> receivedData;
+    std::map<int64_t, simtime_t> dataPpduEnds;
+    unsigned int observedResponses = 0;
     simtime_t observedTxopStart = -1;
     int dataManagementCount = 0;
-    simtime_t controlReceivedAt = -1;
+
+    template<typename Header>
+    static void checkCompressedWire(const Ptr<const Header>& header, int expectedSize, uint8_t frameControl)
+    {
+        Packet serialized("selected-compressed-control-header", header);
+        const auto bytes = serialized.peekDataAsBytes()->getBytes();
+        const int sequence = header->getStartingSequenceNumber().get();
+        // IEEE Std 802.11-2024, 9.3.1.7 and 9.3.1.8: Type 2, four-bit TID,
+        // zero reserved bits, and little-endian 12-bit starting sequence.
+        if (bytes.size() != expectedSize || bytes.at(0) != frameControl || bytes.at(16) != 4 ||
+                bytes.at(17) != (header->getTidInfo() << 4) || bytes.at(18) != ((sequence & 15) << 4) ||
+                bytes.at(19) != (sequence >> 4))
+            throw cRuntimeError("Incorrect serialized Compressed Block Ack control fields");
+        if (auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(header)) {
+            for (int bit = 0; bit < 64; bit++) {
+                const bool serializedBit = (bytes.at(20 + bit / 8) >> (bit % 8)) & 1;
+                if (serializedBit != ba->getBlockAckBitmap().getBit(bit))
+                    throw cRuntimeError("Incorrect serialized Compressed Block Ack bitmap bit %d", bit);
+            }
+        }
+    }
+
+    const ExchangeHcf *findResponder(MacAddress peer) const
+    {
+        for (auto node : {"sta1", "sta2", "ap"}) {
+            auto hcf = check_and_cast<const ExchangeHcf *>(getSimulation()->getSystemModule()->getModuleByPath(
+                (std::string(node) + ".wlan[0].mac.hcf").c_str()));
+            if (hcf->mib->address == peer)
+                return hcf;
+        }
+        throw cRuntimeError("The Block Ack transmitter is outside the configured exchange");
+    }
   public:
     int requests = 0;
     int acceptedResponses = 0;
@@ -80,6 +125,7 @@ class ExchangeHcf : public Hcf {
             ASSERT(edca->getEdcaf(category)->getInProgressFrames()->getLength() == 0);
         }
         ASSERT(!inactivityTimer->isScheduled() && !addbaResponseTimer->isScheduled());
+        ASSERT(observedResponses == responses.size());
         return originatorBlockAckAgreementHandler->getAgreements().empty() &&
             recipientBlockAckAgreementHandler->getAgreements().empty() && pendingBars.empty();
     }
@@ -93,9 +139,56 @@ class ExchangeHcf : public Hcf {
         ASSERT(mib->isHtOperationSupported() && ht && ht->valid);
     }
   protected:
+    void initialize(int stage) override
+    {
+        Hcf::initialize(stage);
+        if (stage == INITSTAGE_LOCAL)
+            getParentModule()->getParentModule()->getSubmodule("radio")->subscribe(transmissionStartedSignal, this);
+    }
+
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *object, cObject *details) override
+    {
+        if (id != transmissionStartedSignal) {
+            Hcf::receiveSignal(source, id, object, details);
+            return;
+        }
+        auto tx = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
+        auto packet = tx->getPacket();
+        auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+        auto header = packet->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
+        if (header->getType() == ST_BLOCKACK_REQ) {
+            auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(header);
+            if (!bar)
+                throw cRuntimeError("Non-compressed BAR transmitted in a Compressed agreement");
+            checkCompressedWire(bar, 20, 0x84);
+        }
+        else if (header->getType() == ST_BLOCKACK) {
+            auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(header);
+            if (!ba)
+                throw cRuntimeError("Non-compressed Block Ack transmitted in a Compressed agreement");
+            checkCompressedWire(ba, 28, 0x94);
+        }
+        if (auto response = responses.find(packet->getTreeId()); response != responses.end()) {
+            auto& timing = response->second;
+            if (timing.start >= SIMTIME_ZERO || tx->getStartTime() != timing.requestEnd + SimTime(10, SIMTIME_US))
+                throw cRuntimeError("Control response did not start at SIFS relative to its received trigger");
+            timing.start = tx->getStartTime();
+            timing.end = tx->getEndTime();
+            observedResponses++;
+        }
+        if (header->getType() == ST_DATA_WITH_QOS)
+            dataPpduEnds[packet->getTreeId()] = tx->getEndTime();
+        if (par("verifyLowestResponse").boolValue() &&
+                (header->getType() == ST_BLOCKACK_REQ || header->getType() == ST_BLOCKACK) &&
+                tx->getMode()->getDataMode()->getNetBitrate() != Mbps(6))
+            throw cRuntimeError("The LowestResponse run must transmit BAR and Block Ack at 6 Mbps");
+    }
+
     void transmitControlResponseFrame(Packet *responsePacket, const Ptr<const Ieee80211MacHeader>& responseHeader,
             Packet *receivedPacket, const Ptr<const Ieee80211MacHeader>& receivedHeader) override {
-        controlReceivedAt = simTime();
+        auto end = receivedPacket->getTag<SignalTimeInd>()->getEndTime();
+        if (!responses.emplace(responsePacket->getTreeId(), ResponseTransmission{receivedPacket->getTreeId(), end}).second)
+            throw cRuntimeError("Repeated control response packet tree");
         if (auto ba = dynamicPtrCast<const Ieee80211CompressedBlockAck>(responseHeader)) {
             auto bar = check_and_cast<const Ieee80211CompressedBlockAckReq *>(receivedHeader.get());
             auto agreement = recipientBlockAckAgreementHandler->getAgreement(bar->getTidInfo(), bar->getTransmitterAddress());
@@ -109,21 +202,24 @@ class ExchangeHcf : public Hcf {
     }
     void recipientProcessTransmittedControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-        auto airtime = mode->getDuration(packet->getDataLength());
-        // Coverage class zero has aAirPropagationTime of 1 us for this PHY.
-        auto tolerance = (modeSet->getSlotTime() - SimTime(1, SIMTIME_US)) / 10;
-        auto spacing = simTime() - airtime - controlReceivedAt;
-        ASSERT(spacing >= modeSet->getSifsTime() - tolerance && spacing <= modeSet->getSifsTime() + tolerance);
+        const auto& timing = responses.at(packet->getTreeId());
+        if (timing.end != simTime())
+            throw cRuntimeError("Control completion differs from the measured end of the PPDU");
+        auto airtime = timing.end - timing.start;
         if (dynamicPtrCast<const Ieee80211CompressedBlockAck>(header))
             ASSERT(packet->getDataLength() == LENGTH_COMPRESSED_BLOCKACK);
         std::cout << "Exchange response: node=" << getParentModule()->getParentModule()->getParentModule()->getFullName()
-            << " start=" << simTime() - airtime << " end=" << simTime() << " type=" << header->getType()
+            << " start=" << timing.start << " end=" << timing.end << " type=" << header->getType()
             << " bytes=" << packet->getByteLength() << " bitrate=" << mode->getDataMode()->getNetBitrate()
             << " airtime=" << airtime << " ifs=" << modeSet->getSifsTime() << "\n";
         Hcf::recipientProcessTransmittedControlResponseFrame(packet, header);
     }
     void transmissionComplete(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header)) {
+            auto end = dataPpduEnds.at(packet->getTreeId());
+            dataPpduEnds.erase(packet->getTreeId());
+            if (end != simTime())
+                throw cRuntimeError("DATA completion differs from the measured end of the PPDU");
             auto index = packet->getTag<Ieee80211DataSequenceTag>()->getAllocationIndex();
             ASSERT(dataScopes.count(index));
             const auto& scope = dataScopes.at(index);
@@ -134,7 +230,7 @@ class ExchangeHcf : public Hcf {
             ASSERT(owner);
             auto txop = owner->getTxopProcedure();
             auto bound = txop->getStart() + txop->getLimit();
-            if (simTime() > bound) {
+            if (end > bound) {
                 if (par("strictAllTiming").boolValue() && data->getAMsduPresent())
                     ASSERT(dataManagementCount == 1 && data->getRetry() && packet->getDataLength() == scope.initialLength);
                 if (scope.activeCompressed) {
@@ -216,7 +312,7 @@ class ExchangeHcf : public Hcf {
             ASSERT(owner);
             auto txop = owner->getTxopProcedure();
             pendingBars.insert_or_assign({bar->getReceiverAddress(), bar->getTidInfo()},
-                PendingBar{txop->getStart() + txop->getLimit(), dataManagementCount});
+                PendingBar{txop->getStart() + txop->getLimit(), dataManagementCount, packet->getTreeId()});
             bars++;
         }
         ASSERT(!dynamicPtrCast<const Ieee80211BasicBlockAckReq>(header));
@@ -249,6 +345,9 @@ class ExchangeHcf : public Hcf {
         return true;
     }
     void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
+        if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
+                data && data->getType() == ST_DATA_WITH_QOS && data->getReceiverAddress() == mib->address)
+            receivedData[{data->getTransmitterAddress(), data->getTid()}].insert(data->getSequenceNumber().get());
         if (auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header); response && response->getReceiverAddress() == mib->address) {
             auto key = std::make_pair(response->getTransmitterAddress(), int(response->getTid()));
             ASSERT(dialogs.count(key) && dialogs.at(key) == response->getDialogToken());
@@ -259,11 +358,23 @@ class ExchangeHcf : public Hcf {
             auto key = std::make_pair(response->getTransmitterAddress(), int(response->getTidInfo()));
             ASSERT(pendingBars.count(key));
             auto pending = pendingBars.at(key);
+            auto responder = findResponder(response->getTransmitterAddress());
+            auto timing = responder->responses.find(packet->getTreeId());
+            if (timing == responder->responses.end() || timing->second.requestTree != pending.requestTree ||
+                    timing->second.end != packet->getTag<SignalTimeInd>()->getEndTime())
+                throw cRuntimeError("The received Block Ack did not answer the selected BAR");
             ASSERT(response->getCompressedBitmap() && !response->getMultiTid());
             ASSERT(response->getBlockAckBitmap().getSize() == 64);
             bool positive = false;
-            for (unsigned int i = 0; i < response->getBlockAckBitmap().getSize(); i++)
-                positive |= response->getBlockAckBitmap().getBit(i);
+            auto received = responder->receivedData.find({mib->address, response->getTidInfo()});
+            for (unsigned int i = 0; i < response->getBlockAckBitmap().getSize(); i++) {
+                if (!response->getBlockAckBitmap().getBit(i))
+                    continue;
+                auto sequence = (response->getStartingSequenceNumber() + i).get();
+                if (received == responder->receivedData.end() || !received->second.count(sequence))
+                    throw cRuntimeError("The Block Ack reports a sequence that never reached the responder");
+                positive = true;
+            }
             ASSERT(positive);
             std::cout << "Exchange completion: at=" << simTime() << " bound=" << pending.bound
                 << " dataManagementCount=" << pending.dataManagementCount << "\n";
@@ -357,7 +468,12 @@ import inet.node.inet.WirelessHost;
 import inet.node.wireless.AccessPoint;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
-module ExchangeHcf extends Hcf { parameters: bool strictAllTiming = default(false); @class(::inet::ieee80211::ExchangeHcf); }
+module ExchangeHcf extends Hcf {
+    parameters:
+        bool strictAllTiming = default(false);
+        bool verifyLowestResponse = default(false);
+        @class(::inet::ieee80211::ExchangeHcf);
+}
 simple ExchangeTest { parameters: bool ht; bool aggregate; int rate; @class(::inet::ieee80211::ExchangeTest); }
 network ExchangeNetwork {
     submodules:
@@ -441,6 +557,7 @@ constraint = $ht == true && $aggregationPolicy == "" && $rate == 6
 **.wlan[*].bitrate = 6Mbps
 **.originatorMacDataService.msduAggregationPolicy.typename = ""
 **.wlan[*].mac.hcf.rateSelection.controlFrameBitrate = 6Mbps
+**.wlan[*].mac.hcf.verifyLowestResponse = true
 
 %contains: stdout
 Compressed infrastructure exchange assertions passed.

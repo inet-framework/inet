@@ -76,6 +76,8 @@ ned-path = .;../../../../src;../../lib
 **.receiver.app[0].typename = "UdpSink"
 **.receiver.app[0].localPort = 21
 **.sender.wlan[*].mac.typename = "Ieee80211Mac"
+**.sender.wlan[*].mac.dcf.typename = "RetransmissionAuditDcf"
+**.sender.wlan[*].mac.dcf.expectedDelivered = "MPDU-1"
 **.sender.wlan[*].mac.dcf.rtsPolicy.rtsThreshold = 1500B
 **.sender.wlan[*].mac.dcf.channelAccess.cwMin = 15
 **.sender.wlan[*].mac.dcf.channelAccess.cwMin = 1023
@@ -86,25 +88,25 @@ ned-path = .;../../../../src;../../lib
 **.receiver.wlan[*].mac.actions = "ABABABABABAA"
 
 %contains-regex: stdout
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 0
 .*
-For the current frame exchange, we have CW = 31 SRC = 0 LRC = 1 SSRC = 0 and SLRC = 1
+Observed retry state: CW = 31 SRC = 0 LRC = 1 SSRC = 0 and SLRC = 1
 .*
-For the current frame exchange, we have CW = 31 SRC = 0 LRC = 1 SSRC = 0 and SLRC = 1
+Observed retry state: CW = 31 SRC = 0 LRC = 1 SSRC = 0 and SLRC = 1
 .*
-For the current frame exchange, we have CW = 63 SRC = 0 LRC = 2 SSRC = 0 and SLRC = 2
+Observed retry state: CW = 63 SRC = 0 LRC = 2 SSRC = 0 and SLRC = 2
 .*
-For the current frame exchange, we have CW = 63 SRC = 0 LRC = 2 SSRC = 0 and SLRC = 2
+Observed retry state: CW = 63 SRC = 0 LRC = 2 SSRC = 0 and SLRC = 2
 .*
-For the current frame exchange, we have CW = 127 SRC = 0 LRC = 3 SSRC = 0 and SLRC = 3
+Observed retry state: CW = 127 SRC = 0 LRC = 3 SSRC = 0 and SLRC = 3
 .*
-For the current frame exchange, we have CW = 127 SRC = 0 LRC = 3 SSRC = 0 and SLRC = 3
+Observed retry state: CW = 127 SRC = 0 LRC = 3 SSRC = 0 and SLRC = 3
 .*
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 4
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 4
 .*
-For the current frame exchange, we have CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 4
+Observed retry state: CW = 15 SRC = 0 LRC = 0 SSRC = 0 and SLRC = 4
 .*
 %#--------------------------------------------------------------------------------------------------------------
 %not-contains: stdout
@@ -112,3 +114,6 @@ undisposed object:
 %not-contains: stderr
 undisposed object:
 %#--------------------------------------------------------------------------------------------------------------
+
+%contains: stdout
+All scripted exchange outcomes and application payloads verified.

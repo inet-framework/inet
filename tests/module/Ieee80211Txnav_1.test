@@ -15,6 +15,8 @@ Check another AC after an initial DATA failure with the ordinary OFDM ACK start 
 #include "inet/linklayer/ieee80211/mac/framesequence/FrameSequenceContext.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 namespace inet::ieee80211 {
 class TxnavValue : public cNumericResultFilter {
   public:
@@ -23,11 +25,22 @@ class TxnavValue : public cNumericResultFilter {
 };
 class TxnavSelection : public IQosRateSelection {
   public:
+    struct Forecast {
+        int64_t tree;
+        simtime_t grant;
+        simtime_t estimatedEnd;
+    };
     IQosRateSelection *delegate = nullptr;
     bool slow = false;
+    std::vector<Forecast> forecasts;
     const physicallayer::IIeee80211Mode *computeMode(Packet *packet, const Ptr<const Ieee80211MacHeader>& header, TxopProcedure *txop) override {
-        if (header->getType() == ST_DATA_WITH_QOS && !header->getReceiverAddress().isMulticast())
-            return physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(bps(slow ? 6000000 : 54000000));
+        if (header->getType() == ST_DATA_WITH_QOS && !header->getReceiverAddress().isMulticast()) {
+            auto mode = physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(bps(slow ? 6000000 : 54000000));
+            if (slow && txop)
+                forecasts.push_back({packet->getTreeId(), txop->getStart(),
+                        simTime() + SimTime(76, SIMTIME_US) + mode->getDuration(packet->getDataLength())});
+            return mode;
+        }
         return delegate->computeMode(packet, header, txop);
     }
     const physicallayer::IIeee80211Mode *computeResponseCtsFrameMode(Packet *packet, const Ptr<const Ieee80211RtsFrame>& header, ResponseQueryRole role) override { return delegate->computeResponseCtsFrameMode(packet, header, role); }
@@ -39,7 +52,27 @@ class TxnavRx : public Rx {
   public:
     int successes = 0;
     simtime_t lastEndpoint = 0;
+    simtime_t actualPpduEnd = -1;
+    simtime_t actualDuration = -1;
+
+    using Rx::receiveSignal;
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *object, cObject *details) override {
+        if (id == transmissionStartedSignal && source->getParentModule() == networkInterface) {
+            auto transmission = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
+            auto packet = transmission->getPacket();
+            auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto macHeader = packet->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
+            Packet headerBytes("actual-transmitted-header", macHeader);
+            auto bytes = headerBytes.peekDataAsBytes()->getBytes();
+            actualDuration = SimTime(bytes.at(2) + 256 * bytes.at(3), SIMTIME_US);
+            actualPpduEnd = transmission->getEndTime();
+        }
+        Rx::receiveSignal(source, id, object, details);
+    }
+
     void successfulFrameTransmitted(simtime_t ppduEnd, simtime_t duration) override {
+        if (ppduEnd != actualPpduEnd || duration != actualDuration)
+            throw cRuntimeError("Holder TXNAV update does not match the observed PPDU endpoint and encoded Duration/ID");
         successes++;
         lastEndpoint = ppduEnd + duration;
         Rx::successfulFrameTransmitted(ppduEnd, duration);
@@ -52,6 +85,10 @@ class TxnavRx : public Rx {
     void seedTxnav(simtime_t duration) {
         Enter_Method("seedTxnav");
         Rx::successfulFrameTransmitted(simTime(), duration);
+    }
+    void applySimulatedSuccess(simtime_t ppduEnd, simtime_t duration) {
+        Enter_Method("applySimulatedSuccess");
+        Rx::successfulFrameTransmitted(ppduEnd, duration);
     }
 };
 Define_Module(TxnavRx);
@@ -105,7 +142,7 @@ class TxnavHcf : public Hcf {
         }
         return Hcf::transmitFrame(packet, ifs);
     }
-    void inject(int payload, bool group = false, int tid = 5) {
+    int64_t inject(int payload, bool group = false, int tid = 5) {
         Enter_Method("inject");
         auto header = makeShared<Ieee80211DataHeader>();
         header->setType(ST_DATA_WITH_QOS);
@@ -117,7 +154,9 @@ class TxnavHcf : public Hcf {
         auto packet = new Packet("TXNAV-holder", header);
         packet->insertAtBack(makeShared<ByteCountChunk>(B(payload)));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        auto tree = packet->getTreeId();
         processUpperFrame(packet, header);
+        return tree;
     }
     void originatorProcessReceivedFrame(Packet *packet, Packet *request) override {
         if (par("failureProbe").boolValue() && packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_ACK) {
@@ -246,12 +285,21 @@ class TxnavTest : public cSimpleModule {
             return;
         }
         hcf->inject(26, multiple);
+        int64_t successor = -1;
         if (!multiple)
-            hcf->inject(1470);
+            successor = hcf->inject(1470);
         wait(SimTime(200, SIMTIME_US));
         ASSERT(hcf->finishes == 1 && hcf->failures == 0);
         ASSERT(!hcf->hasOwner());
         ASSERT(rx->successes == 1);
+        if (!multiple) {
+            const auto& forecasts = hcf->tracedSelection.forecasts;
+            auto candidate = std::find_if(forecasts.begin(), forecasts.end(), [=](const auto& forecast) {
+                return forecast.tree == successor && forecast.grant == hcf->grantStart && forecast.estimatedEnd > rx->lastEndpoint;
+            });
+            if (candidate == forecasts.end())
+                throw cRuntimeError("The initial grant did not consider the selected slower DATA against its remaining TXNAV");
+        }
         if (multiple) {
             // IEEE 802.11-2024 9.2.5.2 permits any reservation up to the TXOP limit.
             ASSERT(rx->lastEndpoint <= hcf->grantStart + SimTime(1024, SIMTIME_US));
@@ -283,16 +331,16 @@ class TxnavTest : public cSimpleModule {
         ASSERT(hcf->failures == 0);
         // The response confirms success after PPDU end; it does not start the countdown.
         auto oldEnd = simTime() - SimTime(20, SIMTIME_US);
-        rx->successfulFrameTransmitted(oldEnd, SimTime(120, SIMTIME_US));
+        rx->applySimulatedSuccess(oldEnd, SimTime(120, SIMTIME_US));
         ASSERT(rx->getTxnavRemaining() == SimTime(100, SIMTIME_US));
         rx->receivedNav(SimTime(300, SIMTIME_US));
-        rx->successfulFrameTransmitted(simTime(), SimTime(40, SIMTIME_US));
+        rx->applySimulatedSuccess(simTime(), SimTime(40, SIMTIME_US));
         ASSERT(rx->getTxnavRemaining() == SimTime(40, SIMTIME_US));
         ASSERT(!rx->isMediumFree());
-        rx->successfulFrameTransmitted(simTime(), SIMTIME_ZERO);
+        rx->applySimulatedSuccess(simTime(), SIMTIME_ZERO);
         ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
         ASSERT(!rx->isMediumFree());
-        rx->successfulFrameTransmitted(oldEnd, SimTime(10, SIMTIME_US));
+        rx->applySimulatedSuccess(oldEnd, SimTime(10, SIMTIME_US));
         ASSERT(rx->getTxnavRemaining() == SIMTIME_ZERO);
         wait(SimTime(301, SIMTIME_US));
         ASSERT(rx->isMediumFree());

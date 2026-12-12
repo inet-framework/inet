@@ -282,7 +282,27 @@ class StateCommitTest : public cSimpleModule, public cListener
                     selectorBeacon->setChunkLength(B(fixedLength + 2 + selectorRates.numRates + (extended ? 3 : 0)) +
                             getHtMgmtElementsLength(selectorBeacon));
                     Packet wire("SelectorBeacon", selectorBeacon);
-                    Packet decoded("DecodedBeacon", wire.peekAllAsBytes());
+                    auto encoded = wire.peekAllAsBytes();
+                    const auto& bytes = encoded->getBytes();
+                    bool foundSelector = false;
+                    for (size_t offset = 12; offset + 2 <= bytes.size();) {
+                        const auto id = bytes[offset];
+                        const auto length = bytes[offset + 1];
+                        offset += 2;
+                        if (offset + length > bytes.size())
+                            throw cRuntimeError("Truncated Beacon information element");
+                        if (id == (extended ? 50 : 1)) {
+                            const auto index = extended ? 0u : 1u;
+                            const auto expected = selector | (basicBit ? 0x80 : 0);
+                            if (foundSelector || length <= index || bytes[offset + index] != expected)
+                                throw cRuntimeError("Wrong BSS membership selector octet in the Beacon");
+                            foundSelector = true;
+                        }
+                        offset += length;
+                    }
+                    if (!foundSelector)
+                        throw cRuntimeError("The Beacon omitted the expected rates information element");
+                    Packet decoded("DecodedBeacon", encoded);
                     auto decodedBody = decoded.popAtFront<Ieee80211BeaconFrame>(wire.getTotalLength());
                     if (extended) {
                         ASSERT(decodedBody->getExtendedSupportedRates().membershipSelector[0] == selector);

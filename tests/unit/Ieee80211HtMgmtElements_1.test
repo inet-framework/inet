@@ -68,6 +68,19 @@ static std::vector<uint8_t> serializeResponse(const Ptr<const Ieee80211Associati
 auto original = makeHtResponse();
 auto bytes = serializeResponse(original);
 ASSERT(bytes.size() == 61);
+const std::vector<uint8_t> expectedCapabilities = {
+    45, 26, 0x7f, 0, 0x02,
+    0x85, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0x01, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0
+};
+const std::vector<uint8_t> expectedAssociationOperation = {
+    61, 22, 36, 0x05, 0x02, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+std::vector<uint8_t> expectedResponse = {0, 0, 0, 0, 0x01, 0xc0, 0x01, 0x01, 0x0c};
+expectedResponse.insert(expectedResponse.end(), expectedCapabilities.begin(), expectedCapabilities.end());
+expectedResponse.insert(expectedResponse.end(), expectedAssociationOperation.begin(), expectedAssociationOperation.end());
+ASSERT(bytes == expectedResponse);
 
 // IEEE Std 802.11-2024, 9.4.2.54: element ID 45 and fixed 26-octet body.
 ASSERT(bytes[9] == 45 && bytes[10] == 26);
@@ -89,7 +102,7 @@ ASSERT(bytes[40] == 0x05 && bytes[41] == 0x02);
 for (int i = 45; i < 61; i++)
     ASSERT(bytes[i] == 0);
 
-Packet encoded("encoded", makeShared<BytesChunk>(bytes));
+Packet encoded("encoded", makeShared<BytesChunk>(expectedResponse));
 auto decoded = encoded.popAtFront<Ieee80211AssociationResponseFrame>(B(bytes.size()));
 ASSERT(decoded->getChunkLength() == B(bytes.size()));
 ASSERT(decoded->getHtCapabilitiesPresent());
@@ -113,9 +126,10 @@ reassociation->setHtOperationPresent(true);
 reassociation->setHtOperation(original->getHtOperation());
 reassociation->setChunkLength(B(61));
 auto reassociationBytes = serializeResponse(reassociation);
+ASSERT(reassociationBytes == expectedResponse);
 for (int i = 45; i < 61; i++)
     ASSERT(reassociationBytes[i] == 0);
-Packet encodedReassociation("encoded-reassociation", makeShared<BytesChunk>(reassociationBytes));
+Packet encodedReassociation("encoded-reassociation", makeShared<BytesChunk>(expectedResponse));
 auto decodedReassociation = encodedReassociation.popAtFront<Ieee80211ReassociationResponseFrame>(B(reassociationBytes.size()));
 ASSERT(!decodedReassociation->getHtOperation().basicMcsSupported[0]);
 ASSERT(!decodedReassociation->getHtOperation().basicMcsSupported[76]);
@@ -289,15 +303,25 @@ for (bool probeResponse : {false, true}) {
     Packet discoveryPacket("allowed-discovery", discovery);
     auto discoveryBytes = discoveryPacket.peekAllAsBytes()->getBytes();
     ASSERT(discoveryBytes.size() == 69);
-    Packet encodedDiscovery("encoded-discovery", makeShared<BytesChunk>(discoveryBytes));
+    std::vector<uint8_t> expectedDiscovery = {
+        0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0,
+        0, 0, 1, 1, 12 // empty SSID and one 6 Mb/s Supported Rate
+    };
+    auto discoveryOperation = expectedAssociationOperation;
+    discoveryOperation[8] = 0x89; // Basic HT MCS 0, 3 and 7
+    discoveryOperation[17] = 0x10; // Basic HT MCS 76
+    expectedDiscovery.insert(expectedDiscovery.end(), expectedCapabilities.begin(), expectedCapabilities.end());
+    expectedDiscovery.insert(expectedDiscovery.end(), discoveryOperation.begin(), discoveryOperation.end());
+    ASSERT(discoveryBytes == expectedDiscovery);
+    Packet encodedDiscovery("encoded-discovery", makeShared<BytesChunk>(expectedDiscovery));
     Ptr<const Ieee80211BeaconFrame> decodedDiscovery;
     if (probeResponse)
         decodedDiscovery = encodedDiscovery.popAtFront<Ieee80211ProbeResponseFrame>(B(discoveryBytes.size()));
     else
         decodedDiscovery = encodedDiscovery.popAtFront<Ieee80211BeaconFrame>(B(discoveryBytes.size()));
-    ASSERT(decodedDiscovery->getHtOperation().basicMcsSupported[0]);
-    ASSERT(decodedDiscovery->getHtOperation().basicMcsSupported[3]);
-    ASSERT(decodedDiscovery->getHtOperation().basicMcsSupported[76]);
+    ASSERT(decodedDiscovery->getHtOperationPresent());
+    for (int mcs = 0; mcs < 77; mcs++)
+        ASSERT(decodedDiscovery->getHtOperation().basicMcsSupported[mcs] == (mcs == 0 || mcs == 3 || mcs == 7 || mcs == 76));
 }
 
 EV << "HT management element byte and validation checks passed.\n";

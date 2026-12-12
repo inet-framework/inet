@@ -102,7 +102,13 @@ void Ieee80211BitDomainTest::testInterleaver() const
 
 void Ieee80211BitDomainTest::testIeee80211BitDomain() const
 {
-
+    const auto ownedObjects = cOwnedObject::getLiveObjectCount();
+    std::ifstream expectedBits("expected-bits.txt");
+    auto verifyBits = [&](const BitVector& actual, const char *description) {
+        std::string expected;
+        if (!(expectedBits >> expected) || actual != BitVector(expected.c_str()))
+            throw cRuntimeError("The %s bits do not match the Annex L fixture", description);
+    };
     std::string strInput;
     *fileStream >> strInput;
     BitVector input = BitVector(strInput.c_str());
@@ -112,20 +118,26 @@ void Ieee80211BitDomainTest::testIeee80211BitDomain() const
     constexpr int tailLength = 6;
     for (int i = tailStart; i < tailStart + tailLength; i++)
         scrambledInput.setBit(i, false);
+    verifyBits(scrambledInput, "scrambled DATA with zero tail");
     BitVector bccEncodedInput = convCoder->encode(scrambledInput);
+    verifyBits(bccEncodedInput, "BCC-encoded DATA");
     BitVector interleavedInput = interleaver->interleave(bccEncodedInput);
+    verifyBits(interleavedInput, "interleaved DATA");
     BitVector deinterleavedInput = interleaver->deinterleave(interleavedInput);
     if (bccEncodedInput != deinterleavedInput)
-        EV_DETAIL << "Deinterleaving has failed" << endl;
-    BitVector bccDecodedInput = convCoder->decode(deinterleavedInput).first;
-    if (bccDecodedInput != scrambledInput)
-        EV_DETAIL << "BCC decoding has failed" << endl;
+        throw cRuntimeError("Deinterleaving did not recover the encoded bits");
+    const auto [bccDecodedInput, decoded] = convCoder->decode(deinterleavedInput);
+    if (!decoded || bccDecodedInput != scrambledInput)
+        throw cRuntimeError("BCC decoding did not recover the scrambled DATA");
     BitVector descrambledInput = scrambler->descramble(bccDecodedInput);
     // The tail was replaced after scrambling and carries no payload.
     for (int i = tailStart; i < tailStart + tailLength; i++)
         descrambledInput.setBit(i, false);
     if (descrambledInput != input)
-        EV_DETAIL << "Descrambling has failed" << endl;
+        throw cRuntimeError("Descrambling did not recover the original DATA");
+    if (cOwnedObject::getLiveObjectCount() != ownedObjects)
+        throw cRuntimeError("The bit-domain processing retained a simulator-owned object");
+    EV_INFO << "Annex L bit vectors and decoded DATA match.\n";
 }
 
 } /* namespace inet */

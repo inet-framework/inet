@@ -33,6 +33,7 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
     int associationConfirms = 0;
     int reassociationConfirms = 0;
     int managementFramesSent = 0;
+    std::vector<std::tuple<int, MacAddress, int>> managementRequests;
     Ieee80211PrimResultCode lastAssociationResult = PRC_SUCCESS;
     Ieee80211PrimResultCode lastReassociationResult = PRC_SUCCESS;
 
@@ -48,6 +49,7 @@ class TestIeee80211MgmtStaDiscovery : public Ieee80211MgmtSta
         // The channel-tuning seam is the subject of this test; no peer is
         // needed for the generated authentication/association requests.
         managementFramesSent++;
+        managementRequests.emplace_back(subtype, address, changedChannel);
     }
 
     void storeSerializedDiscovery(const MacAddress& address, int primaryChannel, bool probeResponse,
@@ -432,12 +434,17 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         mgmt->deliverDiscovery(malformedAddress, true, false, true);
         ASSERT(mgmt->getCachedAp(malformedAddress) == nullptr);
 
+        mgmt->clearChangedChannelsForTest();
+        const auto initialRequests = mgmt->managementRequests.size();
         mgmt->startAuthenticationForTest(address);
-        ASSERT(mgmt->changedChannel == 6);
         mgmt->finishAuthenticationForTest(address);
 
         mgmt->startAssociationForTest(address);
-        ASSERT(mgmt->changedChannel == 6);
+        if (mgmt->changedChannels != std::vector<int>{6, 6} ||
+                mgmt->managementRequests.size() != initialRequests + 2 ||
+                mgmt->managementRequests[initialRequests] != std::make_tuple(int(ST_AUTHENTICATION), address, 6) ||
+                mgmt->managementRequests[initialRequests + 1] != std::make_tuple(int(ST_ASSOCIATIONREQUEST), address, 6))
+            throw cRuntimeError("Authentication and association must each select channel 6 before issuing the request");
         mgmt->cancelAssociationForTest();
 
         // The Basic HT-MCS Set is authoritative in the cached Beacon/Probe
@@ -578,15 +585,20 @@ class Ieee80211MgmtStaDiscoveryTest : public cSimpleModule, public cListener
         ASSERT(qosRateSelection->computeResponseAckFrameMode(&responsePacket, responseDataHeader, ResponseQueryRole::RESPOND) == legacy6Mbps);
         auto rtsHeader = makeShared<Ieee80211RtsFrame>();
         rtsHeader->setTransmitterAddress(address);
-        ASSERT(dcfRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND)->getHtMcsIndex() >= 0);
-        ASSERT(qosRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND)->getHtMcsIndex() >= 0);
+        for (auto *mode : {dcfRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND),
+                qosRateSelection->computeResponseCtsFrameMode(&responsePacket, rtsHeader, ResponseQueryRole::RESPOND)})
+            if (mode->getHtMcsIndex() != 0 || mode->getDataMode()->getBandwidth() != MHz(20) ||
+                    mode->getDataMode()->getNumberOfSpatialStreams() != 1 || mode->isHtShortGuardInterval())
+                throw cRuntimeError("A CTS to an MCS 0 HT RTS must select the legal MCS 0 mode for this fixture");
 
         auto multicastHeader = makeShared<Ieee80211DataHeader>();
         multicastHeader->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         const auto *dcfMulticastMode = dcfRateSelection->computeMode(&ratePacket, multicastHeader);
         const auto *qosMulticastMode = qosRateSelection->computeMode(&ratePacket, multicastHeader, nullptr);
-        ASSERT(dcfMulticastMode->getHtMcsIndex() >= 0);
-        ASSERT(qosMulticastMode->getHtMcsIndex() >= 0);
+        if (dcfMulticastMode->getDataMode()->getNetBitrate() != bps(6.5e6) || dcfMulticastMode->getHtMcsIndex() != 0 ||
+                qosMulticastMode->getDataMode()->getNetBitrate() != bps(65e6) || qosMulticastMode->getHtMcsIndex() != 7)
+            throw cRuntimeError("Expected DCF MCS 0 and EDCA MCS 7 group DATA, got MCS %d and %d",
+                dcfMulticastMode->getHtMcsIndex(), qosMulticastMode->getHtMcsIndex());
         staMib->setPeerHtCapabilities(address, staMib->localHtCapabilities, staMib->getHtOperation());
         ASSERT(dcfRateSelection->computeMode(&ratePacket, dataHeader)->getHtMcsIndex() >= 0);
         ASSERT(qosRateSelection->computeMode(&ratePacket, dataHeader, nullptr)->getHtMcsIndex() >= 0);
@@ -847,6 +859,7 @@ record-scalar-results = false
 **.wlan[*].opMode = "n(mixed-2.4Ghz)"
 **.wlan[*].bitrate = 65Mbps
 *.sta.wlan[0].mac.qosStation = true
+*.sta.wlan[0].mac.*.rateSelection.multicastFrameBitrate = 6.5Mbps
 **.wlan[*].radio.bandName = "2.4 GHz"
 **.wlan[*].radio.centerFrequency = 2.4GHz
 **.wlan[*].radio.transmitter.power = 100mW

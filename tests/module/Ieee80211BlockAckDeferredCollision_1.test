@@ -19,6 +19,8 @@ HCF must retire that agreement and queue DELBA before a successor can transmit.
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/contract/IContention.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 
 using namespace inet;
 using namespace inet::ieee80211;
@@ -100,9 +102,18 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
     int bestEffortRetryDrops = 0;
     int64_t firstBestEffortTreeId = -1;
     simtime_t bestEffortDropAt = SIMTIME_MAX;
+    simtime_t delbaOverTheAir = SIMTIME_MAX;
   protected:
     void receiveSignal(cComponent *, simsignal_t, unsigned long count, cObject *) override { collisions += count; }
     void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
+        if (auto transmission = dynamic_cast<const physicallayer::ITransmission *>(object)) {
+            auto packet = transmission->getPacket();
+            auto phyHeader = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+            auto delba = dynamicPtrCast<const Ieee80211Delba>(packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength()));
+            if (delba && delba->getTid() == 0)
+                delbaOverTheAir = transmission->getStartTime();
+            return;
+        }
         auto drop = check_and_cast<PacketDropDetails *>(details);
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(check_and_cast<Packet *>(object)->peekAtFront<Ieee80211MacHeader>());
         if (drop->getReason() == RETRY_LIMIT_REACHED && header && header->getTid() == 0) {
@@ -137,6 +148,8 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
             wait(SimTime(991, SIMTIME_US));
         hcf->subscribe(Hcf::edcaCollisionDetectedSignal, this);
         hcf->subscribe(packetDroppedSignal, this);
+        auto radio = getModuleByPath("^.host.wlan[0].radio");
+        radio->subscribe(transmissionStartedSignal, this);
         accept(hcf, 5);
         accept(hcf, 0);
         if (scenario == 2)
@@ -167,10 +180,15 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
             ASSERT(!hcf->eligible(AC_BE));
             ASSERT(hcf->queued(AC_BE) == 1);
             ASSERT(hcf->bestEffortAccepted == 0);
+            wait(SimTime(600, SIMTIME_US));
+            if (!(bestEffortDropAt <= hcf->teardownSubmittedAt && hcf->teardownSubmittedAt < delbaOverTheAir &&
+                    delbaOverTheAir < simTime()))
+                throw cRuntimeError("A later grant must actually transmit the collision-driven DELBA");
             std::cout << "First-DATA collision retires the agreement before successor transmission.\n";
         }
         hcf->unsubscribe(Hcf::edcaCollisionDetectedSignal, this);
         hcf->unsubscribe(packetDroppedSignal, this);
+        radio->unsubscribe(transmissionStartedSignal, this);
         std::cout << "Deferred collision scenario " << par("scenario").intValue() << " passed.\n";
         endSimulation();
     }

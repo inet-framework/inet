@@ -25,6 +25,8 @@ peer state consistent throughout.
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211RadioChannelChangedDetails.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Receiver.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "inet/common/Simsignals.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -57,6 +59,7 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
 {
   public:
     std::vector<Ptr<Ieee80211BeaconFrame>> sentBeacons;
+    bool transmitBeacon = false;
 
     using Ieee80211MgmtApBase::getHtOperationBand;
 
@@ -72,8 +75,11 @@ class TestIeee80211MgmtAp : public Ieee80211MgmtAp
     {
         if (subtype == ST_BEACON) {
             auto beacon = dynamicPtrCast<const Ieee80211BeaconFrame>(body);
-            if (beacon != nullptr)
-                sentBeacons.push_back(constPtrCast<Ieee80211BeaconFrame>(beacon));
+            if (!beacon || beacon->getHtOperationPresent() != mib->isHtOperationSupported())
+                throw cRuntimeError("The generated Beacon's HT Operation does not match AP capabilities");
+            sentBeacons.push_back(constPtrCast<Ieee80211BeaconFrame>(beacon));
+            if (transmitBeacon)
+                Ieee80211MgmtAp::sendManagementFrame(name, body, subtype, destAddr, transactionId);
         }
     }
 
@@ -160,12 +166,27 @@ static const physicallayer::IIeee80211Mode *findHtMode(const physicallayer::Ieee
     return nullptr;
 }
 
-class Ieee80211MgmtApChannelChangeTest : public cSimpleModule
+class Ieee80211MgmtApChannelChangeTest : public cSimpleModule, public cListener
 {
+    int observedDowngradedBeacons = 0;
+
   public:
     Ieee80211MgmtApChannelChangeTest() : cSimpleModule(65536) {}
 
   protected:
+    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *) override {
+        auto packet = check_and_cast<Packet *>(value);
+        auto header = dynamicPtrCast<const Ieee80211MgmtHeader>(packet->peekAtFront<Ieee80211MacHeader>());
+        if (!header || header->getType() != ST_BEACON || header->getTransmitterAddress() != MacAddress("02:00:00:00:00:01"))
+            return;
+        auto body = packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
+        if (packet->hasBitError() || !packet->findTag<SignalTimeInd>() || !body->getHtOperationPresent() ||
+                body->getHtOperation().primaryChannel != 11 || body->getHtOperation().secondaryChannelOffset != 0 ||
+                body->getHtOperation().staChannelWidth40Mhz)
+            throw cRuntimeError("The station did not receive the AP's runtime 20 MHz advertisement");
+        observedDowngradedBeacons++;
+    }
+
     virtual void activity() override
     {
         auto mgmt = check_and_cast<TestIeee80211MgmtAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
@@ -234,6 +255,16 @@ class Ieee80211MgmtApChannelChangeTest : public cSimpleModule
         ASSERT(beaconElem.primaryChannel == 11); // standard channel 11 on wire
         ASSERT(beaconElem.secondaryChannelOffset == 0); // SCN
         ASSERT(!beaconElem.staChannelWidth40Mhz);
+
+        auto staMac = getModuleByPath("^.sta.wlan[0].mac");
+        staMac->subscribe(packetReceivedFromLowerSignal, this);
+        mgmt->transmitBeacon = true;
+        mgmt->emitBeaconNow();
+        mgmt->transmitBeacon = false;
+        wait(SimTime(1, SIMTIME_MS));
+        if (observedDowngradedBeacons != 1)
+            throw cRuntimeError("Expected one downgraded HT advertisement to arrive at the peer radio");
+        staMac->unsubscribe(packetReceivedFromLowerSignal, this);
 
         // Verify rate selection for existing peer restricts to 20 MHz
         selectedMode = selectPeerCompatibleMode(modeSet, peerState, mcs7_40, staAddress);
@@ -352,16 +383,16 @@ class Ieee80211MgmtApChannelChangeTest : public cSimpleModule
         // retain the radio's channel without applying HT-only band validation.
         mib->updateLocalHtCapabilities(nullptr, {}, 0);
         ASSERT(!mib->isHtOperationSupported());
-        bool threwNonHtBandChange = false;
-        try {
-            radio->setBand(&physicallayer::Ieee80211CompliantBands::band5GHz);
-        }
-        catch (const cRuntimeError&) {
-            threwNonHtBandChange = true;
-        }
-        ASSERT(!threwNonHtBandChange);
-        ASSERT(mib->hasPrimaryChannel());
-        ASSERT(mib->requirePrimaryChannel() == 0);
+        const auto *legacyBand = &physicallayer::Ieee80211CompliantBands::band5GHz;
+        radio->setBand(legacyBand);
+        auto transmitter = check_and_cast<const physicallayer::Ieee80211Transmitter *>(radio->getTransmitter());
+        if (mib->isHtOperationSupported() || !mib->hasPrimaryChannel() || mib->requirePrimaryChannel() != 0 ||
+                transmitter->getChannel()->getBand() != legacyBand || transmitter->getChannel()->getChannelNumber() != 0)
+            throw cRuntimeError("A non-HT AP did not retain the selected channel on the unmapped band");
+        auto beaconsBefore = mgmt->sentBeacons.size();
+        mgmt->emitBeaconNow();
+        if (mgmt->sentBeacons.size() != beaconsBefore + 1 || mgmt->sentBeacons.back()->getHtOperationPresent())
+            throw cRuntimeError("A non-HT AP advertised an HT operation after changing bands");
         std::cout << "Non-HT band notification deferred HT-only validation.\n";
     }
 };
@@ -376,6 +407,7 @@ Define_Module(Ieee80211MgmtApChannelChangeTest);
 import inet.common.SimpleModule;
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 import inet.node.wireless.AccessPoint;
+import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211Receiver;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211Transmitter;
@@ -412,6 +444,7 @@ network Ieee80211MgmtApChannelChangeTestNetwork
             parameters:
                 wlan[*].mgmt.typename = "TestIeee80211MgmtAp";
         }
+        sta: WirelessHost;
         test: Ieee80211MgmtApChannelChangeTest;
 }
 
@@ -420,7 +453,7 @@ network Ieee80211MgmtApChannelChangeTestNetwork
 [General]
 network = Ieee80211MgmtApChannelChangeTestNetwork
 ned-path = .;../../../../src;../../lib
-sim-time-limit = 50us
+sim-time-limit = 2ms
 cmdenv-express-mode = false
 record-vector-results = false
 record-scalar-results = false
@@ -433,6 +466,12 @@ record-scalar-results = false
 *.ap.wlan[0].mib.htSecondaryChannelOffset = 1
 *.ap.wlan[0].radio.transmitter.typename = "TestHt40Transmitter"
 *.ap.wlan[0].radio.receiver.typename = "TestHt40Receiver"
+*.sta.wlan[0].address = "02:00:00:00:00:09"
+*.sta.wlan[0].agent.typename = ""
+*.sta.wlan[0].mgmt.typename = "Ieee80211MgmtAdhoc"
+*.sta.wlan[0].radio.channelNumber = 10
+*.sta.mobility.initialX = 1m
+*.sta.mobility.initialY = 0m
 **.wlan[*].opMode = "n(mixed-2.4Ghz)"
 **.wlan[*].bitrate = 65Mbps
 **.wlan[*].radio.bandName = "2.4 GHz"

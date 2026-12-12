@@ -41,6 +41,7 @@ const std::vector<std::vector<uint8_t>> expectedAddress3 = {
     {0x02, 0, 0, 0, 0, 0x02}
 };
 const std::vector<uint8_t> expectedAddress4 = {0x02, 0, 0, 0, 0, 0x02};
+const std::vector<std::pair<uint8_t, uint8_t>> subframeAddressOctets = {{1, 2}, {1, 3}, {3, 2}, {3, 4}};
 for (bool toDS : {false, true}) {
     for (bool fromDS : {false, true}) {
         std::vector<Packet *> frames;
@@ -82,6 +83,15 @@ for (bool toDS : {false, true}) {
         if (toDS && fromDS)
             ASSERT(std::vector<uint8_t>(bytes.begin() + 24, bytes.begin() + 30) == expectedAddress4);
         ASSERT(ackProcedure.buildAck(outer)->getReceiverAddress() == ta);
+
+        auto [da, sa] = subframeAddressOctets.at(2 * toDS + fromDS);
+        const std::vector<uint8_t> firstSubframe = {2, 0, 0, 0, 0, da, 2, 0, 0, 0, 0, sa, 0, 5, 1, 2, 3, 4, 5};
+        const std::vector<uint8_t> secondSubframe = {2, 0, 0, 0, 0, da, 2, 0, 0, 0, 0, sa, 0, 6, 6, 7, 8, 9, 10, 11};
+        // The second subframe starts after one padding byte. Its content is unspecified.
+        if (aggregate->getDataLength() != headerLength + B(44) ||
+                aggregate->peekDataAt<BytesChunk>(headerLength, B(19))->getBytes() != firstSubframe ||
+                aggregate->peekDataAt<BytesChunk>(headerLength + B(20), B(20))->getBytes() != secondSubframe)
+            throw cRuntimeError("Incorrect A-MSDU body bytes for ToDS=%d FromDS=%d", toDS, fromDS);
 
         auto restored = deaggregation.deaggregateFrame(aggregate);
         ASSERT(restored->size() == payloads.size());

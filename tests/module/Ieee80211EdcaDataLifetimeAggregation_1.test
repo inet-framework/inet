@@ -70,7 +70,7 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
             auto payloadLength = scenario == 5 || scenario == 6 ? (i == 0 ? 2001 : 2035 + (scenario == 6)) : 100;
             if (scenario >= 7 && i == 0)
                 payloadLength = 101;
-            frame->insertAtBack(makeShared<ByteCountChunk>(B(payloadLength)));
+            frame->insertAtBack(makeShared<ByteCountChunk>(B(payloadLength), i == 0 ? 0x31 : 0xA7));
             frame->insertAtBack(makeShared<Ieee80211MacTrailer>());
             sourceIds[i] = frame->getId();
             hcf->processUpperFrame(frame, header);
@@ -88,6 +88,25 @@ class LifetimeAggregationTest : public cSimpleModule, public cListener
             if (header->getAMsduPresent() != fits || selected->getDataLength() != B(expectedLength) ||
                 pending->getNumPackets() != (fits ? 0 : 1))
                 throw cRuntimeError("A-MSDU padding limit violated in scenario %d", scenario);
+            if (fits) {
+                const int firstLength = scenario == 5 ? 2001 : 101;
+                const int secondLength = scenario == 5 ? 2035 : 100;
+                auto body = header->getChunkLength();
+                // Both selected PSDUs require one alignment byte before
+                // the second 14-byte MSDU subframe header.
+                for (int i = 0; i < 2; i++) {
+                    const int length = i == 0 ? firstLength : secondLength;
+                    const auto offset = body + B(i == 0 ? 0 : firstLength + 15);
+                    auto wire = selected->peekDataAt<BytesChunk>(offset, B(14))->getBytes();
+                    const std::vector<uint8_t> expected = {
+                        2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1,
+                        static_cast<uint8_t>(length >> 8), static_cast<uint8_t>(length & 255)
+                    };
+                    const std::vector<uint8_t> payload(length, i == 0 ? 0x31 : 0xA7);
+                    if (wire != expected || selected->peekDataAt<BytesChunk>(offset + B(14), B(length))->getBytes() != payload)
+                        throw cRuntimeError("A-MSDU subframe %d has incorrect padding, addresses, length or payload", i);
+                }
+            }
             hcf->unsubscribe(packetDroppedSignal, this);
             std::cout << "Padded aggregation scenario " << scenario << " passed.\n";
             endSimulation();

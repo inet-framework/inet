@@ -96,6 +96,8 @@ class CompressedInputHcf : public Hcf {
     int responses = 0;
     int deliveries = 0;
     int delbas = 0;
+    int64_t injectedTree = -1;
+    std::vector<std::pair<int, std::vector<uint8_t>>> deliveredPayloads;
     const MacAddress peer = MacAddress("02:00:00:00:00:02");
     const MacAddress absent = MacAddress("02:00:00:00:00:04");
     std::vector<bool> receiptSnapshot;
@@ -185,13 +187,14 @@ class CompressedInputHcf : public Hcf {
         data->setAddress3(peer);
         data->setTid(5);
         data->setAckPolicy(policy);
-        data->setSequenceNumber(SequenceNumberCyclic(101));
+        data->setSequenceNumber(SequenceNumberCyclic(policy == NORMAL_ACK ? 100 : 101));
         data->setFragmentNumber(fragment);
         data->setMoreFragments(more);
         auto packet = new Packet("fragment", data);
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), 0xA0 + fragment));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        injectedTree = packet->getTreeId();
         processLowerFrame(packet, data);
     }
     void injectNonQos(int sequence, int fragment = 0, bool more = false) {
@@ -205,8 +208,9 @@ class CompressedInputHcf : public Hcf {
         ASSERT(data->getType() == ST_DATA && data->getTid() == 0);
         auto packet = new Packet("non-qos", data);
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(10)));
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), sequence == 101 ? 0x5C : 0xB0 + fragment));
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+        injectedTree = packet->getTreeId();
         processLowerFrame(packet, data);
     }
     void checkNonQosIsolation() {
@@ -230,6 +234,13 @@ class CompressedInputHcf : public Hcf {
         checkRecord();
         ASSERT(deliveries == 2 && responses == 3);
         ASSERT(agreements->dataUpdates == 0 && dataSpy.dataCalls == 3);
+        std::vector<uint8_t> assembled(10, 0xB0);
+        assembled.insert(assembled.end(), 10, 0xB1);
+        const std::vector<std::pair<int, std::vector<uint8_t>>> expected = {
+            {101, std::vector<uint8_t>(10, 0x5C)}, {102, assembled}
+        };
+        if (deliveredPayloads != expected)
+            throw cRuntimeError("Non-QoS delivery did not preserve the two selected packets and fragment order");
     }
     void sendUp(const std::vector<Packet *>& frames) override {
         deliveries += frames.size();
@@ -237,15 +248,25 @@ class CompressedInputHcf : public Hcf {
             auto header = frame->peekAtFront<Ieee80211DataHeader>();
             ASSERT((header->getType() == ST_DATA || header->getType() == ST_DATA_WITH_QOS) &&
                     header->getFragmentNumber() == 0 && !header->getMoreFragments());
-            ASSERT(header->getSequenceNumber() == SequenceNumberCyclic(101) || header->getSequenceNumber() == SequenceNumberCyclic(102));
+            ASSERT(header->getSequenceNumber() == SequenceNumberCyclic(100) ||
+                    header->getSequenceNumber() == SequenceNumberCyclic(101) ||
+                    header->getSequenceNumber() == SequenceNumberCyclic(102));
             auto payloadLength = header->getType() == ST_DATA_WITH_QOS || header->getSequenceNumber() == SequenceNumberCyclic(102) ? B(20) : B(10);
             ASSERT(frame->getDataLength() == header->getChunkLength() + payloadLength + B(4));
+            auto bytes = frame->peekDataAt<BytesChunk>(header->getChunkLength(), payloadLength)->getBytes();
+            deliveredPayloads.emplace_back(header->getSequenceNumber().get(), bytes);
             take(frame);
             delete frame;
         }
     }
-    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>&,
-            Packet *, const Ptr<const Ieee80211MacHeader>&) override {
+    void transmitControlResponseFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header,
+            Packet *trigger, const Ptr<const Ieee80211MacHeader>& triggerHeader) override {
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(triggerHeader);
+        auto ack = dynamicPtrCast<const Ieee80211AckFrame>(header);
+        if (!data || !ack || trigger->getTreeId() != injectedTree ||
+                ack->getReceiverAddress() != data->getTransmitterAddress() ||
+                packet->getDataLength() != B(10))
+            throw cRuntimeError("The response must be a Normal Ack addressed to the exact injected DATA transmitter");
         responses++;
         delete packet;
     }
@@ -319,10 +340,16 @@ class CompressedInputHcf : public Hcf {
         checkNonQosIsolation();
         if (localVariant == BlockAckVariant::COMPRESSED) {
             int previousResponses = responses;
+            auto previousDeliveries = deliveredPayloads.size();
             injectFragment(0, true, NORMAL_ACK);
-            ASSERT(responses == previousResponses + 1);
+            if (responses != previousResponses + 1 || deliveredPayloads.size() != previousDeliveries)
+                throw cRuntimeError("The first Normal Ack fragment must be acknowledged without delivering an incomplete payload");
             injectFragment(1, false, NORMAL_ACK);
-            ASSERT(responses == previousResponses + 2);
+            std::vector<uint8_t> assembled(10, 0xA0);
+            assembled.insert(assembled.end(), 10, 0xA1);
+            if (responses != previousResponses + 2 || deliveredPayloads.size() != previousDeliveries + 1 ||
+                    deliveredPayloads.back() != std::make_pair(100, assembled))
+                throw cRuntimeError("The final fragment must be acknowledged and deliver the exact reassembled QoS payload");
         }
         std::cout << "Compressed Block Ack input assertions passed.\n";
     }

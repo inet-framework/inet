@@ -61,7 +61,7 @@ class ReorderingAgreements : public RecipientBlockAckAgreementHandler {
     }
 };
 
-class BasicBitmapBuilder : public RecipientBlockAckProcedure {
+class TestBitmapBuilder : public RecipientBlockAckProcedure {
   public:
     using RecipientBlockAckProcedure::buildBlockAck;
 };
@@ -136,7 +136,8 @@ class RecipientReorderingTest : public cSimpleModule {
         for (const auto& name : actualNames)
             std::cout << " " << name;
         std::cout << "\n";
-        ASSERT(actualNames == expectedNames);
+        if (actualNames != expectedNames)
+            throw cRuntimeError("The recipient did not deliver the expected packet identities in order");
     }
 
     void checkWindow(int start, int length, MacAddress transmitter, Tid tid = 5) {
@@ -154,7 +155,7 @@ class RecipientReorderingTest : public cSimpleModule {
         bar->setReceiverAddress(receiver);
         bar->setTidInfo(5);
         bar->setStartingSequenceNumber(SequenceNumberCyclic(start));
-        BasicBitmapBuilder builder;
+        TestBitmapBuilder builder;
         auto reply = dynamicPtrCast<const Ieee80211BasicBlockAck>(builder.buildBlockAck(bar, agreements.getAgreement(5, peer)));
         ASSERT(reply->getStartingSequenceNumber() == SequenceNumberCyclic(start));
         ASSERT(reply->getBlockAckBitmap(offset).getBit(0) == firstFragmentReceived);
@@ -418,12 +419,29 @@ class RecipientReorderingTest : public cSimpleModule {
                 ASSERT(record->getWindowStart() == SequenceNumberCyclic(101));
                 checkDelivery(receive(makeData(102, "after-gap"), true), {"after-gap"});
                 checkWindow(103, 0, peer);
-                ASSERT(!record->getCompressedAckState(SequenceNumberCyclic(101)));
+                auto checkCompressedReceipt = [&](bool receivedLate) {
+                    TestBitmapBuilder builder;
+                    auto reply = dynamicPtrCast<const Ieee80211CompressedBlockAck>(
+                        builder.buildBlockAck(bar, agreements.getAgreement(5, peer)));
+                    if (!reply || reply->getStartingSequenceNumber() != SequenceNumberCyclic(101) ||
+                            reply->getBlockAckBitmap().getSize() != 64)
+                        throw cRuntimeError("The compressed BAR must return a 64-bit bitmap from sequence 101");
+                    for (int bit = 0; bit < 64; bit++) {
+                        if (reply->getBlockAckBitmap().getBit(bit) != (bit == 1 || (bit == 0 && receivedLate)))
+                            throw cRuntimeError("Incorrect compressed receipt bit %d after reordering", bit);
+                    }
+                };
+                checkCompressedReceipt(false);
+                if (record->getCompressedAckState(SequenceNumberCyclic(101)))
+                    throw cRuntimeError("The skipped sequence was incorrectly marked as received");
                 checkDelivery(receive(makeData(101, "first-seen-retry", 0, false, peer, 5, false, true)), {});
-                ASSERT(drops.packets.empty());
-                ASSERT(record->getCompressedAckState(SequenceNumberCyclic(101)));
+                if (!drops.packets.empty() || !record->getCompressedAckState(SequenceNumberCyclic(101)))
+                    throw cRuntimeError("The first late retry must be recorded without a duplicate notification");
                 checkDelivery(receive(makeData(101, "repeat-late-retry", 0, false, peer, 5, false, true)), {});
-                ASSERT(drops.packets == std::vector<std::string>{"repeat-late-retry"});
+                if (drops.packets != std::vector<std::string>{"repeat-late-retry"} ||
+                        !record->getCompressedAckState(SequenceNumberCyclic(101)))
+                    throw cRuntimeError("Only the repeated late retry must be reported as a duplicate");
+                checkCompressedReceipt(true);
                 recipient->unsubscribe(packetDroppedSignal, &drops);
                 break;
             }

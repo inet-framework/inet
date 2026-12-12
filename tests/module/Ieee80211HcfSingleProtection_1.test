@@ -19,6 +19,8 @@ The zero-limit fragment burst must send all fragments in one grant with a SIFS a
 #include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 namespace inet::ieee80211 {
 struct SingleTransmission {
@@ -31,18 +33,30 @@ struct SingleTransmission {
     bool aggregated;
     long treeId;
     const physicallayer::IIeee80211Mode *mode;
+    MacAddress receiver;
 };
 class SingleMac : public Ieee80211Mac {
+  protected:
+    using Ieee80211Mac::receiveSignal;
+    void initialize(int stage) override {
+        Ieee80211Mac::initialize(stage);
+        if (stage == INITSTAGE_LOCAL)
+            getParentModule()->getSubmodule("radio")->subscribe(transmissionStartedSignal, this);
+    }
+
   public:
     std::vector<SingleTransmission> transmissions;
-    void sendDownFrame(Packet *packet) override {
-        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+    void receiveSignal(cComponent *, simsignal_t id, cObject *object, cObject *) override {
+        if (id != transmissionStartedSignal)
+            return;
+        auto tx = check_and_cast<const physicallayer::Ieee80211Transmission *>(object);
+        auto packet = tx->getPacket();
+        auto phy = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
+        auto header = packet->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
         auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
-        auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-        transmissions.push_back({simTime(), mode->getDuration(packet->getDataLength()),
+        transmissions.push_back({tx->getStartTime(), tx->getDuration(),
             header->getDurationField(), header->getType(), header->getRetry(), data ? data->getTid() : -1,
-            data && data->getAMsduPresent(), packet->getTreeId(), mode});
-        Ieee80211Mac::sendDownFrame(packet);
+            data && data->getAMsduPresent(), packet->getTreeId(), tx->getMode(), header->getReceiverAddress()});
     }
 };
 Define_Module(SingleMac);
@@ -135,6 +149,7 @@ class SingleHcf : public Hcf {
     std::vector<simtime_t> waits;
     std::vector<simtime_t> grantTimes;
     std::vector<simtime_t> acknowledgmentTimes;
+    std::vector<std::pair<int64_t, int64_t>> acknowledgedFrames;
     std::vector<int> admissionGrants;
     int scenario() const { return par("scenario"); }
     bool sender() const { return getFullPath().find("sender") != std::string::npos; }
@@ -234,6 +249,7 @@ class SingleHcf : public Hcf {
         if (type == ST_ACK) {
             acknowledgments++;
             acknowledgmentTimes.push_back(simTime());
+            acknowledgedFrames.emplace_back(request->getTreeId(), packet->getTreeId());
             if (sender() && scenario() == 25 && acknowledgments == 2)
                 ASSERT(rx->getTxnavRemaining() == 0);
             if (sender() && acknowledgments == 1) {
@@ -321,6 +337,22 @@ class SingleTest : public cSimpleModule {
         ASSERT(sender->feedback.successfulFeedback == sender->acknowledgments);
         ASSERT(!mac->transmissions.empty());
         for (auto frame : mac->transmissions) ASSERT(!frame.retry);
+        std::map<int64_t, simtime_t> completionTimes;
+        simtime_t propagation = getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
+        if (sender->feedback.failedFeedback != 0 ||
+                sender->feedback.successfulFeedback != sender->acknowledgedFrames.size())
+            throw cRuntimeError("Rate-control feedback does not match the acknowledged DATA frames");
+        for (const auto& exchange : sender->acknowledgedFrames) {
+            auto data = std::find_if(mac->transmissions.begin(), mac->transmissions.end(),
+                    [&](const auto& frame) { return frame.treeId == exchange.first; });
+            auto ack = std::find_if(peer->transmissions.begin(), peer->transmissions.end(),
+                    [&](const auto& frame) { return frame.treeId == exchange.second; });
+            if (data == mac->transmissions.end() || ack == peer->transmissions.end() ||
+                    ack->type != ST_ACK || ack->receiver != MacAddress("02:00:00:00:00:01") ||
+                    ack->start != data->start + data->airtime + propagation + SimTime(16, SIMTIME_US) ||
+                    !completionTimes.emplace(exchange.first, ack->start + ack->airtime + propagation).second)
+                throw cRuntimeError("An originator ACK does not match the actual SIFS response for the selected request");
+        }
         if ((s >= 11 && s <= 13) || s == 7 || s == 20) {
             // Every individually addressed DATA exchange includes its ACK
             // within the grant, including the first frame of the grant.
@@ -332,7 +364,9 @@ class SingleTest : public cSimpleModule {
                 auto grant = std::upper_bound(sender->grantTimes.begin(), sender->grantTimes.end(), frame.start);
                 ASSERT(grant != sender->grantTimes.begin());
                 --grant;
-                ASSERT(frame.start + frame.airtime + SimTime(60, SIMTIME_US) <= *grant + limit);
+                auto feedback = completionTimes.find(frame.treeId);
+                if (feedback == completionTimes.end() || feedback->second > *grant + limit)
+                    throw cRuntimeError("The selected DATA and its actual ACK did not complete before the grant deadline");
                 dataFrames++;
             }
             ASSERT(sender->acknowledgments == dataFrames);

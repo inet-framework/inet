@@ -91,24 +91,48 @@ ASSERT(!mib->findPeerRateSet(peer)->operational.known);
 
 auto invalid = rates;
 invalid.operational.legacyRates.insert(Mbps(0));
+expectedRates = rates;
+expectHt = true;
+install();
+const auto rateNotificationsBeforeRejection = observer.notifications;
+const auto retainedHt = *mib->findPeerHtState(peer);
+auto checkRejectedPublication = [&]() {
+    const auto *retainedRates = mib->findPeerRateSet(peer);
+    const auto *actualHt = mib->findPeerHtState(peer);
+    if (observer.notifications != rateNotificationsBeforeRejection || mib->getBssRateSet() != rates ||
+            mib->getLocalRateSet() != rates || !retainedRates || *retainedRates != rates ||
+            !actualHt || !(actualHt->advertisedCapabilities == retainedHt.advertisedCapabilities) ||
+            !(actualHt->negotiatedCapabilities.operation == retainedHt.negotiatedCapabilities.operation) ||
+            actualHt->negotiatedCapabilities.localTxPeerRx.supportedMcs != retainedHt.negotiatedCapabilities.localTxPeerRx.supportedMcs ||
+            actualHt->negotiatedCapabilities.localRxPeerTx.supportedMcs != retainedHt.negotiatedCapabilities.localRxPeerTx.supportedMcs)
+        throw cRuntimeError("Rejected publication changed the previously committed rate or HT state");
+};
+auto replacementRates = rates;
+replacementRates.supported.legacyRates.insert(Mbps(12));
+replacementRates.operational = replacementRates.supported;
 bool rejected = false;
 try {
-    mib->installBssAndPeerState(rates, peer, invalid, &capabilities, operation);
+    mib->installBssAndPeerState(replacementRates, peer, invalid, &capabilities, operation);
 }
 catch (const cRuntimeError&) { rejected = true; }
-ASSERT(rejected && observer.notifications == 5);
-observer.check();
+if (!rejected)
+    throw cRuntimeError("The MIB accepted an invalid zero legacy bitrate");
+checkRejectedPublication();
 mib->localHtCapabilitiesValid = false;
 rejected = false;
 try {
-    mib->installBssAndPeerState(rates, peer, rates, &capabilities, operation);
+    mib->installBssAndPeerState(replacementRates, peer, replacementRates, &capabilities, operation);
 }
 catch (const cRuntimeError&) { rejected = true; }
-ASSERT(rejected && observer.notifications == 5);
-observer.check();
+if (!rejected)
+    throw cRuntimeError("The MIB accepted a publication without valid local HT capabilities");
+checkRejectedPublication();
 mib->localHtCapabilitiesValid = true;
 
 bool replaced = false;
+expectedRates = Ieee80211RateSetState();
+expectHt = false;
+install();
 observer.check = [&]() {
     if (replaced)
         return;

@@ -6,6 +6,7 @@
 package inet.test.moduletest.lib.ieee80211retransmissiontest;
 
 import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.linklayer.ieee80211.mac.coordinationfunction.Dcf;
 
 module Ieee80211TesterMac extends Ieee80211Mac
 {
@@ -15,4 +16,11 @@ module Ieee80211TesterMac extends Ieee80211Mac
         string actions;
 
     @class(Ieee80211TesterMac);
+}
+
+module RetransmissionAuditDcf extends Dcf
+{
+    parameters:
+        string expectedDelivered;
+        @class(RetransmissionAuditDcf);
 }

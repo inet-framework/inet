@@ -96,6 +96,10 @@ class OriginatorHcf : public Hcf {
             bits.appendBit((offset == 0 && (bit == 2 || (invalidUnsentBit && bit == 5))) ||
                            (offset == 6 && bit == 58) || offset == 100);
         response->setBlockAckBitmap(bits);
+        std::set<int64_t> expectedSurvivors;
+        for (auto *frame : {earlier, requested, unsent, outside, otherTid, otherPeer})
+            if (frame != earlier || offset != 0)
+                expectedSurvivors.insert(frame->getTreeId());
         auto packet = new Packet("supplied-response", response);
         packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         originatorProcessReceivedControlFrame(packet, response, nullptr, request, AC_VI);
@@ -114,7 +118,11 @@ class OriginatorHcf : public Hcf {
             ASSERT(frames->containsFrame(untouched));
             ASSERT(ack->getQoSDataAckStatus(untouched->peekAtFront<Ieee80211DataHeader>()) == QosAckHandler::Status::BLOCK_ACK_NOT_YET_REQUESTED);
         }
-        ASSERT(frames->getLength() == (offset == 0 ? 5 : 6));
+        std::set<int64_t> survivingFrames;
+        for (int i = 0; i < frames->getLength(); ++i)
+            survivingFrames.insert(frames->getFrames(i)->getTreeId());
+        if (survivingFrames != expectedSurvivors || survivingFrames.size() != static_cast<size_t>(frames->getLength()))
+            throw cRuntimeError("A shifted Compressed Block Ack did not preserve the exact unrelated and outstanding packets");
         std::cout << "Compressed HCF originator assertions passed.\n";
         endSimulation();
     }

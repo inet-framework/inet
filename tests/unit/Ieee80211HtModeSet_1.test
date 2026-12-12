@@ -66,6 +66,17 @@ for (int mcsIndex = 0; mcsIndex < 32; mcsIndex++) {
     for (auto bandwidth : {MHz(20), MHz(40)}) {
         for (auto guardIntervalType : {Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG, Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT}) {
             const auto *mode = findHtMode(htModeSet, mcsIndex, bandwidth, guardIntervalType);
+            const auto *inheritedMode = findHtMode(vhtOnlyModeSet, mcsIndex, bandwidth, guardIntervalType);
+            const int bitsPerSymbol20[] = {26, 52, 78, 104, 156, 208, 234, 260};
+            const int bitsPerSymbol40[] = {54, 108, 162, 216, 324, 432, 486, 540};
+            const int streams = mcsIndex / 8 + 1;
+            const int bitsPerSymbol = (bandwidth == MHz(20) ? bitsPerSymbol20 : bitsPerSymbol40)[mcsIndex % 8] * streams;
+            const double symbolSeconds = guardIntervalType == Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG ? 4e-6 : 3.6e-6;
+            for (const auto *selected : {mode, inheritedMode}) {
+                if (!selected || selected->getDataMode()->getNumberOfSpatialStreams() != streams ||
+                        std::abs(selected->getDataMode()->getNetBitrate().get() - bitsPerSymbol / symbolSeconds) > 1)
+                    throw cRuntimeError("Incorrect spatial streams or net bitrate for HT MCS %d", mcsIndex);
+            }
             ASSERT(mode != nullptr);
             ASSERT(htModeSet->containsMode(mode));
             bool mandatory = bandwidth == MHz(20) && guardIntervalType == Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG && mcsIndex < 8;
@@ -177,6 +188,9 @@ ASSERT(reordered.getPhyRxStartDelay() == sparseEntries[0].mode->getPhyRxStartDel
 
 checkRejected(sparseEntries, nullptr, true, "has a null reference mode");
 checkRejected(sparseEntries, vhtOnlyModeSet->getMode(0), true, "is not contained in IEEE 802.11 mode set 'sparse'");
+auto duplicateReferenceEntries = sparseEntries;
+duplicateReferenceEntries.push_back(sparseEntries.front());
+checkRejected(duplicateReferenceEntries, sparseEntries.front().mode, true, "occurs 2 times");
 
 int acHtCount = 0;
 int acVhtCount = 0;

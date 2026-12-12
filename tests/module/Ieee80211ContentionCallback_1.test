@@ -1,8 +1,6 @@
 %description:
-The grant callback installs another request before it returns.
-The production grant handler must retain that request for the next grant.
-This fixture injects callback installation at the reentry boundary.
-It does not test channel arbitration.
+The first grant callback starts another contention before it returns.
+Both requests use the production contention state machine with a free medium.
 
 %file: ContentionCallbackTest.cc
 // Author: Miguel González-López
@@ -16,31 +14,53 @@ class ContentionCallbackTest : public Contention, public IContention::ICallback
 {
   protected:
     int grants = 0;
+    cMessage *start = nullptr;
+    simtime_t expectedGrant;
 
     virtual void initialize(int stage) override
     {
-        if (stage == INITSTAGE_LOCAL) {
-            channelGrantedEvent = new cMessage("channelGranted");
-            callback = this;
-            scheduleAfter(SIMTIME_ZERO, channelGrantedEvent);
-        }
+        Contention::initialize(stage);
+        if (stage == INITSTAGE_LAST)
+            scheduleAt(SimTime(1, SIMTIME_MS), start = new cMessage("start-test-contention"));
     }
 
-    virtual void expectedChannelAccess(simtime_t time) override {}
+    void startRequest()
+    {
+        startContention(0, SimTime(28, SIMTIME_US), SimTime(88, SIMTIME_US), SimTime(9, SIMTIME_US), this);
+    }
+
+    virtual void handleMessage(cMessage *message) override
+    {
+        if (message == start) {
+            delete start;
+            start = nullptr;
+            startRequest();
+        }
+        else
+            Contention::handleMessage(message);
+    }
+
+    virtual void expectedChannelAccess(simtime_t time) override
+    {
+        if (time != simTime() + SimTime(28, SIMTIME_US))
+            throw cRuntimeError("A zero-slot contender must wait exactly one DIFS");
+        expectedGrant = time;
+    }
 
     virtual void channelAccessGranted() override
     {
-        grants++;
-        if (grants == 1) {
-            callback = this;
-            scheduleAfter(SIMTIME_ZERO, channelGrantedEvent);
-        }
+        if (simTime() != expectedGrant || ++grants > 2)
+            throw cRuntimeError("Unexpected contention callback time or count");
+        if (grants == 1)
+            startRequest();
         else {
-            ASSERT(grants == 2);
             std::cout << "Both grant callbacks completed.\n";
             endSimulation();
         }
     }
+
+  public:
+    ~ContentionCallbackTest() { cancelAndDelete(start); }
 };
 
 Define_Module(ContentionCallbackTest);
@@ -48,6 +68,8 @@ Define_Module(ContentionCallbackTest);
 %file: ContentionCallbackNetwork.ned
 
 import inet.linklayer.ieee80211.mac.contention.Contention;
+import inet.node.inet.AdhocHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 
 simple ContentionCallbackTest extends Contention
 {
@@ -58,7 +80,8 @@ simple ContentionCallbackTest extends Contention
 network ContentionCallbackNetwork
 {
     submodules:
-        contention: ContentionCallbackTest;
+        host: AdhocHost;
+        radioMedium: Ieee80211ScalarRadioMedium;
 }
 
 %inifile: omnetpp.ini
@@ -66,6 +89,14 @@ network ContentionCallbackNetwork
 network = ContentionCallbackNetwork
 sim-time-limit = 1s
 cmdenv-express-mode = false
+*.host.wlan[0].opMode = "g(erp)"
+*.host.wlan[0].mac.qosStation = false
+*.host.wlan[0].mac.dcf.channelAccess.contention.typename = "ContentionCallbackTest"
+*.host.wlan[0].mac.dcf.channelAccess.contention.backoffOptimization = false
+*.host.mobility.initFromDisplayString = false
+*.host.mobility.initialX = 0m
+*.host.mobility.initialY = 0m
+*.host.mobility.initialZ = 0m
 
 %contains: stdout
 Both grant callbacks completed.
