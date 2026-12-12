@@ -244,6 +244,13 @@ const DelayedInitializer<std::vector<Ieee80211ModeSet>> Ieee80211ModeSet::modeSe
         entries.insert(entries.end(), legacyEntries.begin(), legacyEntries.end());
         return entries;
     }(), Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs0BW20MHz, Ieee80211HtMode::BAND_2_4GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED, Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG), PhyType::HT, true),
+    Ieee80211ModeSet("n(mixed-5Ghz)", appendHtModeEntries({
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode6MbpsCS20MHz, true },
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode12MbpsCS20MHz, true },
+        { true, &Ieee80211OfdmCompliantModes::ofdmMode24MbpsCS20MHz, true },
+    }, true), Ieee80211HtCompliantModes::getCompliantMode(&Ieee80211HtmcsTable::htMcs0BW20MHz,
+            Ieee80211HtMode::BAND_5GHZ, Ieee80211HtPreambleMode::HT_PREAMBLE_MIXED,
+            Ieee80211HtModeBase::HT_GUARD_INTERVAL_LONG), PhyType::HT, true),
     // IEEE Std 802.11-2024, 11.38.1: a VHT station also supports HT.
     // Model limitation: current advertised HT capability remains 20 MHz only.
     Ieee80211ModeSet("ac", appendHtModeEntries({

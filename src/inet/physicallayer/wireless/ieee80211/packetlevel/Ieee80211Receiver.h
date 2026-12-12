@@ -23,12 +23,16 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase
     const Ieee80211ModeSet *modeSet = nullptr;
     const IIeee80211Band *band = nullptr;
     const Ieee80211Channel *channel = nullptr;
+    bool bondedWidthSupport = false;
+    Hz maximumBandwidth = Hz(NaN);
 
   protected:
     virtual void initialize(int stage) override;
 
     virtual bool computeIsReceptionPossible(const IListening *listening, const ITransmission *transmission) const override;
     virtual bool computeIsReceptionPossible(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part) const override;
+    bool isNonHtDuplicateOnReceiverChannel(const ITransmission *transmission) const;
+    virtual const IReceptionDecision *computeReceptionDecision(const IListening *listening, const IReception *reception, IRadioSignal::SignalPart part, const IInterference *interference, const ISnir *snir) const override;
 
     virtual const IReceptionResult *computeReceptionResult(const IListening *listening, const IReception *reception, const IInterference *interference, const ISnir *snir, const std::vector<const IReceptionDecision *> *decisions) const override;
 
@@ -41,6 +45,7 @@ class INET_API Ieee80211Receiver : public FlatReceiverBase
     virtual void setBand(const IIeee80211Band *band);
     virtual void setChannel(const Ieee80211Channel *channel);
     virtual void setChannelNumber(int channelNumber);
+    void setBondedWidthSupport(bool enabled) { bondedWidthSupport = enabled; }
     virtual bool isHtChannelWidthSupported(Hz channelWidth) const;
 };
 

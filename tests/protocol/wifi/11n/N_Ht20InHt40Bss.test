@@ -1,0 +1,85 @@
+%description:
+Check that a 20 MHz-only HT station associates and exchanges DATA at 20 MHz
+with a physically bonded 40 MHz AP on the mapped 5 GHz band.
+
+%file: N_Ht20InHt40Bss.cc
+#include "ProtocolTest.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+#include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtFrame_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+
+namespace inet::protocoltest {
+
+using namespace ieee80211;
+using namespace physicallayer;
+
+Define_ProtocolTest(wifi_11n_ht20_in_ht40_bss)
+{
+    auto system = cSimulation::getActiveSimulation()->getSystemModule();
+    auto sta = check_and_cast<const Ieee80211Mib *>(system->getModuleByPath("sta1.wlan[0].mib"));
+    auto transmitter = check_and_cast<const Ieee80211Transmitter *>(system->getModuleByPath("ap.wlan[0].radio.transmitter"));
+    auto receivesNarrowData = [](const PacketEvent& event, bool uplink) {
+        auto header = event.packet->peekAtFront<Ieee80211DataHeader>();
+        auto mode = event.packet->getTag<Ieee80211ModeInd>()->getMode();
+        auto channel = event.packet->getTag<Ieee80211ChannelInd>()->getChannel();
+        return (uplink ? header->getToDS() : header->getFromDS()) && !event.packet->hasBitError() &&
+                mode->getHtMcsIndex() == 0 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+                channel && channel->getCenterFrequency() == MHz(5180);
+    };
+    return ProtocolTest("wifi_11n_ht20_in_ht40_bss")
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 0")
+              .filterEvent([sta](const MatchContext& c) {
+                  return c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress() == sta->address;
+              })
+              .assertEvent([](const MatchContext& c) {
+                  auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+                  auto body = c.event.packet->peekDataAt<Ieee80211AssociationRequestFrame>(header->getChunkLength());
+                  return body->getHtCapabilitiesPresent() && !body->getHtCapabilities().supportedChannelWidth40Mhz;
+              }).describe("an Association Request advertising 20 MHz-only HT capability").within(0.9))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 1")
+              .assertEvent([transmitter](const MatchContext& c) {
+                  auto header = c.event.packet->peekAtFront<Ieee80211MgmtHeader>();
+                  auto body = c.event.packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
+                  auto channel = transmitter->getChannel();
+                  return channel && channel->getOperatingWidth() == MHz(40) &&
+                          body->getStatusCode() == SC_SUCCESSFUL && body->getHtOperationPresent() &&
+                          body->getHtOperation().primaryChannel == 36 && body->getHtOperation().staChannelWidth40Mhz &&
+                          body->getHtOperation().secondaryChannelOffset == 1;
+              }).describe("successful association to the physically bonded HT40 AP").within(0.1))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
+              .assertEvent([receivesNarrowData](const MatchContext& c) { return receivesNarrowData(c.event, true); })
+              .describe("an HT20 uplink received by the bonded AP").within(1.2))
+        .once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 40")
+              .filterEvent([](const MatchContext& c) { return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getFromDS(); })
+              .assertEvent([receivesNarrowData](const MatchContext& c) { return receivesNarrowData(c.event, false); })
+              .describe("the forwarded HT20 downlink received by the second station").within(0.1))
+        .once(on("sta2.udp").signal("packetSentToUpper").within(0.1));
+}
+
+} // namespace inet::protocoltest
+
+%inifile: test.ini
+[General]
+*.tester.testName = "wifi_11n_ht20_in_ht40_bss"
+**.wlan[*].opMode = "n(mixed-5Ghz)"
+**.bandName = "5 GHz (mapped 20 MHz)"
+**.wlan[*].radio.typename = "Ieee80211DimensionalRadio"
+**.wlan[*].radio.bondedChannel = true
+**.wlan[*].radio.antenna.numAntennas = 1
+*.radioMedium.typename = "Ieee80211DimensionalRadioMedium"
+*.radioMedium.backgroundNoise.powerSpectralDensity = -130dBmWpMHz
+*.radioMedium.backgroundNoise.power = nan dBm
+*.ap.wlan[*].radio.channelWidth = "40MHz"
+*.ap.wlan[*].radio.receiver.bandwidth = 40MHz
+*.ap.wlan[*].mib.htSecondaryChannelOffset = 1
+*.sta*.wlan[*].radio.receiver.bandwidth = 20MHz
+*.sta*.wlan[*].agent.channelsToScan = "0"
+**.mac.hcf.rateControl.typename = ""
+**.mac.hcf.rateSelection.mgmtFrameBitrate = 6Mbps
+**.mac.hcf.rateSelection.dataFrameBitrate = 6.5Mbps
+include ../../ini/_n.ini
+include ../../ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST wifi_11n_ht20_in_ht40_bss: PASS
