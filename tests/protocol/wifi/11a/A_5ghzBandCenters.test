@@ -11,6 +11,7 @@ channels 0 (5005 MHz), 35 (5180 MHz, interoperating on air with a passive
 // Author: Miguel González-López
 
 #include "ProtocolTest.h"
+#include "inet/applications/base/ApplicationPacket_m.h"
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/INarrowbandSignalAnalogModel.h"
@@ -29,12 +30,15 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
     cModule *radio = nullptr;
     cModule *mappedRadio = nullptr;
     cModule *sink = nullptr;
+    cModule *sender = nullptr;
     bool carrierChecked = false;
     bool dataCarrierChecked = false;
     bool delivered = false;
     bool crossBandReceived = false;
     bool expectCrossBand = false;
     int64_t dataTree = -1;
+    int64_t offeredTree = -1;
+    int64_t payloadId = -1;
     int expectedChannelIndex = -1;
     Hz expectedFreq = Hz(NaN);
 
@@ -49,10 +53,23 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
         mappedRadio->subscribe(packetSentToUpperSignal, this);
         sink = getModuleByPath("^.sta2.app[0]");
         sink->subscribe(packetReceivedSignal, this);
+        sender = getModuleByPath("^.sta1.app[0]");
+        sender->subscribe(packetSentSignal, this);
     }
 
     void receiveSignal(cComponent *source, simsignal_t, cObject *value, cObject *) override {
-        if (source == sink) {
+        if (source == sender || source == sink) {
+            auto packet = check_and_cast<Packet *>(value);
+            auto payload = dynamicPtrCast<const ApplicationPacket>(packet->peekData());
+            if (!payload)
+                return;
+            if (source == sender) {
+                offeredTree = packet->getTreeId();
+                payloadId = payload->getChunkId();
+                return;
+            }
+            if (payload->getChunkId() != payloadId)
+                return;
             delivered = true;
             emit(registerSignal("testPayloadDelivered"), 1L);
             return;
@@ -73,11 +90,11 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
         if (!transmission)
             return;
         auto channel = transmission->getChannel();
-        ASSERT(channel != nullptr);
+        if (!channel || strcmp(channel->getBand()->getName(), "5 GHz") != 0 ||
+                channel->getChannelNumber() != expectedChannelIndex)
+            throw cRuntimeError("The station transmitted on the wrong arithmetic-band channel");
         auto analog = check_and_cast<const INarrowbandSignalAnalogModel *>(transmission->getAnalogModel());
         if (!carrierChecked) {
-            ASSERT(strcmp(channel->getBand()->getName(), "5 GHz") == 0);
-            ASSERT(channel->getChannelNumber() == expectedChannelIndex);
             if (channel->getCenterFrequency() != expectedFreq || analog->getCenterFrequency() != expectedFreq)
                 throw cRuntimeError("5 GHz carrier frequency mismatch: expected %s, channel=%s, analog=%s",
                         expectedFreq.str().c_str(), channel->getCenterFrequency().str().c_str(),
@@ -88,9 +105,9 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
         if (!dataCarrierChecked) {
             auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
             auto mac = transmission->getPacket()->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
-            if (mac->getType() == ST_DATA) {
-                ASSERT(channel->getCenterFrequency() == expectedFreq);
-                ASSERT(analog->getCenterFrequency() == expectedFreq);
+            if (mac->getType() == ST_DATA && transmission->getPacket()->getTreeId() == offeredTree) {
+                if (channel->getCenterFrequency() != expectedFreq || analog->getCenterFrequency() != expectedFreq)
+                    throw cRuntimeError("The selected UDP DATA used the wrong carrier");
                 dataCarrierChecked = true;
                 dataTree = transmission->getPacket()->getTreeId();
                 emit(registerSignal("testDataCarrierChecked"), 1L);
@@ -101,8 +118,8 @@ class FiveGhzBandCentersAudit : public cSimpleModule, public cListener
     }
 
     void finish() override {
-        ASSERT(carrierChecked && dataCarrierChecked && delivered);
-        ASSERT(crossBandReceived == expectCrossBand);
+        if (!carrierChecked || !dataCarrierChecked || !delivered || crossBandReceived != expectCrossBand)
+            throw cRuntimeError("The selected datagram lacked the expected carrier, delivery or cross-band evidence");
     }
 };
 

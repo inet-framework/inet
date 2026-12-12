@@ -1,17 +1,24 @@
 %description:
-Observe the production Ieee80211AssociationRequestFrame and assert its HtCapabilities element is present.
-The element is represented inside the management body, not as a standalone chunk.
+Observe the production HT Association Request and match it at the AP.
+An HT STA must also associate with a legacy ERP AP that replies without HT elements.
+
+%extraargs: -r 0..1
 
 %file: N_HtCapabilitiesIe.cc
 // Contributor: Miguel González-López (assertions for HT Capabilities in association request bodies)
 
 #include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
 
 namespace inet {
 namespace protocoltest {
 
 Define_ProtocolTest(wifi_11n_ht_capabilities_ie)
 {
+    using namespace ieee80211;
+    auto system = cSimulation::getActiveSimulation()->getSystemModule();
+    bool legacy = system->getModuleByPath("ap.wlan[0]")->par("opMode").stdstringValue() == "g(mixed)";
+    auto tree = [](const PacketEvent& e) { return cValue(e.treeId); };
     return ProtocolTest("wifi_11n_ht_capabilities_ie")
         .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 0")
@@ -19,7 +26,40 @@ Define_ProtocolTest(wifi_11n_ht_capabilities_ie)
                       auto body = managementBody<ieee80211::Ieee80211AssociationRequestFrame>(c.event);
                       return body != nullptr && body->getHtCapabilitiesPresent();
                   })
-                  .describe("an Association Request containing HT Capabilities IE").within(2.5));
+                  .capture("request", tree)
+                  .capture("station", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .describe("an Association Request containing HT Capabilities IE").within(2.5))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("request").intValue(); })
+                  .assertEvent([](const MatchContext& c) { return !c.event.packet->hasBitError(); })
+                  .describe("the AP receives that Association Request").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 1 && ieee80211mac.receiverAddress.getInt() == {station}")
+                  .capture("response", tree)
+                  .describe("the AP sends its Association Response").within(0.02))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("response").intValue(); })
+                  .assertEvent([legacy](const MatchContext& c) {
+                      auto packet = c.event.packet;
+                      auto header = packet->peekAtFront<Ieee80211MgmtHeader>();
+                      auto body = packet->peekDataAt<Ieee80211AssociationResponseFrame>(header->getChunkLength());
+                      return c.event.treeId == c.get("response").intValue() && !packet->hasBitError() &&
+                          body->getStatusCode() == SC_SUCCESSFUL && body->getAid() > 0 &&
+                          body->getHtCapabilitiesPresent() == !legacy && body->getHtOperationPresent() == !legacy;
+                  }).describe("the station receives a successful response with the AP's capabilities").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("udp.destPort == 5000")
+                  .assertEvent([system, legacy](const MatchContext& c) {
+                      auto sta = check_and_cast<Ieee80211Mib *>(system->getModuleByPath("sta1.wlan[0].mib"));
+                      auto ap = check_and_cast<Ieee80211Mib *>(system->getModuleByPath("ap.wlan[0].mib"));
+                      auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
+                      return !c.event.packet->hasBitError() && data->getTransmitterAddress() == sta->address &&
+                          sta->bssStationData.isAssociated && sta->bssData.bssid == ap->address &&
+                          (sta->findPeerHtState(ap->address) != nullptr) == !legacy &&
+                          (!legacy || mode->getHtMcsIndex() < 0);
+                  }).describe("the associated station sends a successfully decoded datagram").within(2.5));
 }
 
 } // namespace protocoltest
@@ -29,8 +69,12 @@ Define_ProtocolTest(wifi_11n_ht_capabilities_ie)
 
 [General]
 *.tester.testName = "wifi_11n_ht_capabilities_ie"
+*.ap.wlan[*].opMode = ${apMode="n(mixed-2.4Ghz)","g(mixed)"}
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 
 %contains: stdout
 PROTOCOLTEST wifi_11n_ht_capabilities_ie: PASS
+
+%not-contains: stdout
+PROTOCOLTEST wifi_11n_ht_capabilities_ie: FAIL

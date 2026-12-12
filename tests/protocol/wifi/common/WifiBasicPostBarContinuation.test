@@ -97,7 +97,15 @@ static ProtocolTest protectedContinuation(const char *name, bool continuationFit
             .capture("barDuration", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().dbl());
             })
+            .capture("barTree", [](const PacketEvent& event) { return cValue(event.treeId); })
             .describe("BAR follows DATA after SIFS").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& context) {
+                return context.event.treeId == context.get("barTree").intValue() && !context.event.packet->hasBitError();
+            }).describe("the AP receives that particular BAR").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("responseTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+            .describe("the AP submits the selected BAR response").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
             .capture("responseEnd", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
@@ -109,7 +117,7 @@ static ProtocolTest protectedContinuation(const char *name, bool continuationFit
                 auto mode = context.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
                 auto elapsed = context.event.time - barEnd;
                 auto ba = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return !context.event.packet->hasBitError() &&
+                return context.event.treeId == context.get("responseTree").intValue() && !context.event.packet->hasBitError() &&
                     ba->getTransmitterAddress().getInt() == context.get("peer").intValue() &&
                     ba->getReceiverAddress().getInt() == context.get("originator").intValue() &&
                     ba->getTidInfo() == context.get("tid").intValue() &&
@@ -162,11 +170,19 @@ static ProtocolTest protectedContinuation(const char *name, bool continuationFit
                     bar->getStartingSequenceNumber().get() == context.get("successorSequence").intValue() &&
                     activeTxop()->getStart() == SimTime(context.get("successorGrant").doubleValue()) &&
                     delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS);
-            }).describe("the successor BAR requests feedback in the successor's TXOP").within(0.002))
+            }).capture("barTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+            .describe("the successor BAR requests feedback in the successor's TXOP").within(0.002))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& context) {
+                return context.event.treeId == context.get("barTree").intValue() && !context.event.packet->hasBitError();
+            }).describe("the AP receives the successor BAR").within(0.001))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
+            .capture("responseTree", [](const PacketEvent& event) { return cValue(event.treeId); })
+            .describe("the AP submits the successor BAR response").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([](const MatchContext& context) {
                 auto ba = context.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-                return !context.event.packet->hasBitError() &&
+                return context.event.treeId == context.get("responseTree").intValue() && !context.event.packet->hasBitError() &&
                     ba->getTransmitterAddress().getInt() == context.get("peer").intValue() &&
                     ba->getReceiverAddress().getInt() == context.get("originator").intValue() &&
                     ba->getTidInfo() == context.get("tid").intValue() &&

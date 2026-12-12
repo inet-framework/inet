@@ -10,6 +10,7 @@ All frames cross the radio. Read-only observations check production agreement st
 %file: DialogToken.cc
 // Author: Miguel González-López
 #include "BlockAckRequestProbe.h"
+#include "WifiBlockAckTestSupport.h"
 
 namespace inet::protocoltest {
 class DialogTokenHcf : public BlockAckRequestProbeHcf
@@ -30,74 +31,112 @@ class DialogTokenHcf : public BlockAckRequestProbeHcf
     void processLowerFrame(Packet *frame, const Ptr<const Ieee80211MacHeader>& header) override {
         Enter_Method("processLowerFrame");
         auto response = dynamicPtrCast<const Ieee80211AddbaResponse>(header);
+        auto tree = frame->getTreeId();
+        int pendingToken = -1;
+        if (response) {
+            auto agreement = originatorBlockAckAgreementHandler->getAgreement(response->getTransmitterAddress(), response->getTid());
+            if (agreement && agreement->getIsAddbaRequestSent() && !agreement->getIsAddbaResponseReceived())
+                pendingToken = agreement->getDialogToken();
+        }
         Hcf::processLowerFrame(frame, header);
         if (response) {
             bool accepted = hasOriginator(response->getTransmitterAddress(), response->getTid());
-            std::cout << "Response processed at " << simTime() << ": token=" << int(response->getDialogToken())
-                << ", originator accepted=" << accepted << ".\n";
-            emit(registerSignal("originatorAccepted"), long(accepted));
+            emit(registerSignal("originatorPendingToken"), long(pendingToken));
+            emit(registerSignal("originatorAccepted"), accepted ? tree : -tree);
         }
     }
 };
 namespace dialog_token_registration { Define_Module(::inet::protocoltest::DialogTokenHcf); }
 
-Define_ProtocolTest(wifi_block_ack_token_echo)
+static EventPattern addbaRequest(int tid)
 {
-    return ProtocolTest("wifi_block_ack_token_echo")
+    return on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211AddbaRequest)")
+        .assertEvent([tid](const MatchContext& c) {
+            auto request = c.event.packet->peekAtFront<Ieee80211AddbaRequest>();
+            return request->getTid() == tid && request->getBlockAckPolicy() &&
+                request->getDialogToken() != 0 &&
+                request->getTransmitterAddress() == MacAddress("02:00:00:00:00:03") &&
+                request->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+        }).capture("requestToken", [](const PacketEvent& e) {
+            return cValue(e.packet->peekAtFront<Ieee80211AddbaRequest>()->getDialogToken());
+        }).capture("requestTree", [](const PacketEvent& e) { return cValue(e.treeId); });
+}
+
+static void observeAddbaResponse(ProtocolTest& test, int tid, bool accepted)
+{
+    test
         .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
             .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
-            }).assertEvent([](const MatchContext& c) {
-                auto request = c.event.packet->peekAtFront<Ieee80211AddbaRequest>();
-                return request->getDialogToken() == 37 && request->getTid() == 5;
-            }).describe("recipient receives request token 37").within(1.1))
+                return c.event.treeId == c.get("requestTree").intValue();
+            }).assertEvent([](const MatchContext& c) { return isIntactBlockAckTestFrame(c.event.packet); })
+            .describe("the AP receives that ADDBA Request").within(0.01));
+    if (!accepted)
+        test.once(on("ap.wlan[0].mac.hcf").signal("responseTokenChanged").assertValue(1)
+            .describe("the AP changes the selected response token before transmission").within(0.01));
+    test.once(on("ap.wlan[0].mac").signal("packetSentToLower")
+            .filterPacket("has(Ieee80211AddbaResponse)")
+            .assertEvent([tid, accepted](const MatchContext& c) {
+                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
+                return (response->getDialogToken() == c.get("requestToken").intValue()) == accepted &&
+                    response->getTid() == tid && response->getBlockAckPolicy() &&
+                    response->getStatusCode() == SC_SUCCESSFUL &&
+                    response->getReceiverAddress() == MacAddress("02:00:00:00:00:03") &&
+                    response->getTransmitterAddress() == MacAddress("02:00:00:00:00:01");
+            }).capture("responseTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+            .describe("the AP submits the selected ADDBA Response").within(0.01))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211AddbaResponse>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
+                return c.event.treeId == c.get("responseTree").intValue();
             }).assertEvent([](const MatchContext& c) {
-                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
-                std::cout << "Echo response token at " << simTime() << ": " << int(response->getDialogToken()) << ".\n";
-                return response->getDialogToken() == 37 && response->getTid() == 5 &&
-                    response->getStatusCode() == SC_SUCCESSFUL && response->getTransmitterAddress() == MacAddress("02:00:00:00:00:01");
-            }).describe("response echoes request token 37").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("probeResponseAcknowledged").assertValue(1)
+                return isIntactBlockAckTestFrame(c.event.packet);
+            }).describe("the station receives that exact ADDBA Response").within(0.01));
+}
+
+Define_ProtocolTest(wifi_block_ack_token_echo)
+{
+    auto test = ProtocolTest("wifi_block_ack_token_echo");
+    test.once(addbaRequest(5).assertEvent([](const MatchContext& c) {
+        return c.event.packet->peekAtFront<Ieee80211AddbaRequest>()->getDialogToken() == 37;
+    }).describe("the controlled station transmits token 37").within(1.1));
+    observeAddbaResponse(test, 5, true);
+    return test.once(on("sta1.wlan[0].mac").signal("probeResponseAcknowledged").assertValue(1)
             .describe("controlled peer acknowledges the actual response").within(0.01));
 }
 
 ProtocolTest tokenCorrelationTest(const char *name, bool accepted)
 {
     auto test = ProtocolTest(name);
-    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-            .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211AddbaRequest>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
-            }).capture("requestToken", [](const PacketEvent& event) {
-                return cValue(event.packet->peekAtFront<Ieee80211AddbaRequest>()->getDialogToken());
-            }).describe("production request identifies its token").within(1.1));
-    if (!accepted)
-        test.once(on("ap.wlan[0].mac.hcf").signal("responseTokenChanged").assertValue(1)
-            .describe("one response token changes before transmission").within(0.01));
-    test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterEvent([](const MatchContext& c) {
-                return dynamicPtrCast<const Ieee80211AddbaResponse>(c.event.packet->peekAtFront<Ieee80211MacHeader>()) != nullptr;
-            }).assertEvent([accepted](const MatchContext& c) {
-                auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
-                return (response->getDialogToken() == c.get("requestToken").intValue()) == accepted &&
-                    response->getTid() == 6 && response->getStatusCode() == SC_SUCCESSFUL;
-            }).describe("actual response has the selected token relationship").within(0.01));
+    test.once(addbaRequest(6).describe("the production request identifies the pending dialogue").within(1.1));
+    observeAddbaResponse(test, 6, accepted);
     if (!accepted)
         test.meanwhile(never(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return data && data->getTid() == 6 && data->getAckPolicy() == BLOCK_ACK;
+                return data && data->getTid() == 6 && data->getAckPolicy() == BLOCK_ACK &&
+                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
             }).describe("wrong token cannot release Block Ack-policy DATA").within(0.005)));
-    test.once(on("sta1.wlan[0].mac.hcf").signal("originatorAccepted").assertValue(accepted ? 1 : 0)
-            .describe("originator applies response correlation").within(0.001));
+    test.once(on("sta1.wlan[0].mac.hcf").signal("originatorPendingToken")
+            .assertEvent([](const MatchContext& c) { return c.event.value == c.get("requestToken").intValue(); })
+            .describe("the originator was waiting for the selected request token").within(0.001))
+        .once(on("sta1.wlan[0].mac.hcf").signal("originatorAccepted").assertEvent([accepted](const MatchContext& c) {
+            auto response = c.get("responseTree").intValue();
+            return c.event.value == (accepted ? response : -response);
+        }).describe("the originator applies the expected outcome to that response").within(0.001));
     if (accepted)
         test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
             .filterEvent([](const MatchContext& c) {
                 auto data = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
-                return data && data->getTid() == 6 && data->getAckPolicy() == BLOCK_ACK;
-            }).describe("matching response permits Block Ack-policy DATA").within(0.01));
+                return data && data->getTid() == 6 && data->getAckPolicy() == BLOCK_ACK &&
+                    data->getReceiverAddress() == MacAddress("02:00:00:00:00:01");
+            }).capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+            .describe("the matching response permits Block Ack-policy DATA to the selected peer").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+            .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("dataTree").intValue(); })
+            .assertEvent([](const MatchContext& c) { return isIntactBlockAckTestFrame(c.event.packet); })
+            .describe("the selected AP receives the permitted DATA").within(0.002));
+    else
+        test.once(on("sta1.wlan[0].mac").signal("packetReceivedFromUpper")
+            .describe("the originator receives another offered datagram during the rejection window").within(0.002));
     return test;
 }
 Define_ProtocolTest(wifi_block_ack_wrong_token) { return tokenCorrelationTest("wifi_block_ack_wrong_token", false); }
@@ -112,6 +151,7 @@ module DialogTokenHcf extends BlockAckRequestProbeHcf {
         bool wrongToken = default(false);
         @class(DialogTokenHcf);
         @signal[responseTokenChanged](type=long);
+        @signal[originatorPendingToken](type=long);
         @signal[originatorAccepted](type=long);
 }
 

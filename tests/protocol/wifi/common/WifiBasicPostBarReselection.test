@@ -8,7 +8,7 @@ verifies that the replacement uses the available sequence number.
 %extraargs: -r 0..4
 
 %file: BasicPostBarReselection.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -66,6 +66,10 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
                 return header && header->getAckPolicy() == BLOCK_ACK;
             }).capture("openingSequence", [=](const PacketEvent& event) { return cValue(data(event)->getSequenceNumber().get()); })
             .capture("openingFragment", [=](const PacketEvent& event) { return cValue(data(event)->getFragmentNumber()); })
+            .capture("openingDataMode", [](const PacketEvent& event) {
+                return cValue(const_cast<physicallayer::IIeee80211Mode *>(
+                    event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode()));
+            })
             .capture("grant", txopStart).describe("transmit the first DATA under Basic").within(1.05))
         .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)")
             .assertEvent([=](const MatchContext& c) {
@@ -78,20 +82,41 @@ static ProtocolTest postBarReselection(const char *name, Reselection scenario, b
             .capture("barDuration", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAckReq>()->getDurationField().dbl());
             })
+            .capture("openingRequestTree", captureOpeningRequest)
+            .capture("deadline", [=](const PacketEvent&) {
+                auto txop = senderEdcaf()->getTxopProcedure();
+                return cValue((txop->getStart() + txop->getLimit()).raw());
+            })
             .capture("queuedTree", [=](const PacketEvent&) { return cValue(next()->getTreeId()); })
+            .capture("queuedBits", [=](const PacketEvent&) { return cValue(next()->getDataLength().get()); })
             .capture("queuedSequence", [=](const PacketEvent&) {
                 return cValue(senderEdcaf()->getInProgressFrames()->getCandidateSequenceNumber(next()).get());
             })
             .describe("send BAR in the opening DATA grant with a successor available").within(0.001))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            auto end = openingTransmission(c)->getEndTime() + SimTime(c.get("barDuration").doubleValue());
+            return end.raw() < c.get("deadline").intValue() + SimTime(1, SIMTIME_US).raw();
+        }).describe("the actual BAR PPDU reserves no later than its TXOP with Duration rounding"))
+        .once(selectedOpeningRequestAtAp().describe("the AP receives that BAR intact").within(0.002))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([](const MatchContext& c) {
-                auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
-                auto responseTime = mode->getSifsTime() + mode->getDuration(LENGTH_BASIC_BLOCKACK);
-                return SimTime(c.get("barDuration").doubleValue()) >= responseTime;
-            }).describe("the Basic BAR reserves the response and a follow-on exchange").within(0.001))
+                auto baMode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
+                auto dataMode = c.get("openingDataMode").objectValue();
+                auto nextAirtime = check_and_cast<const physicallayer::IIeee80211Mode *>(dataMode)->getDuration(b(c.get("queuedBits").intValue()));
+                auto sifs = SimTime(10, SIMTIME_US);
+                auto responseTime = sifs + baMode->getDuration(LENGTH_BASIC_BLOCKACK) + SimTime(2, SIMTIME_US);
+                auto roundUpToMicroseconds = [](simtime_t time) {
+                    auto unit = SimTime(1, SIMTIME_US).raw();
+                    return SimTime((time.raw() + unit - 1) / unit, SIMTIME_US);
+                };
+                return SimTime(c.get("barDuration").doubleValue()) ==
+                    roundUpToMicroseconds(responseTime) + roundUpToMicroseconds(sifs + nextAirtime);
+            }).capture("responseTree", captureOpeningRequest)
+            .describe("the Basic BAR reserves the response and a follow-on exchange").within(0.001))
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211BasicBlockAck)")
+            .assertEvent([](const MatchContext& c) { return c.event.treeId == c.get("responseTree").intValue(); })
             .capture("responseEnd", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
             .capture("remaining", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getDurationField().dbl());

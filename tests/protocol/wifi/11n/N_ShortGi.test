@@ -1,39 +1,23 @@
 %description:
-802.11n short guard interval (400 ns): a data frame is transmitted in an HT mode with
-HT_GUARD_INTERVAL_SHORT. [CONFORMS]
-
-Force bitrate to 144.4 Mbps (2SS 20MHz MCS7 short-GI) with bandwidth and NSS pinned.
-The mode-set entry for htMcs15BW20MHz with SHORT GI is non-mandatory but present in the
-n(mixed-2.4Ghz) mode set.
+Check that the configured HT MCS 15 mode transmits the selected DATA with a 400 ns guard interval.
 
 %file: N_ShortGi.cc
 
-#include "ProtocolTest.h"
-#include "WifiTestSupport.h"
-#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211HtMode.h"
+#include "WifiDataPhyTest.h"
 
-namespace inet {
-namespace protocoltest {
+namespace inet::protocoltest {
 
-using namespace inet::physicallayer;
-
-// Assert the HT data mode uses the short (400 ns) guard interval.
 Define_ProtocolTest(wifi_11n_short_gi)
 {
-    return ProtocolTest("wifi_11n_short_gi")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .filterEvent([](const MatchContext& c) {
-                      auto m = dynamic_cast<const Ieee80211HtMode *>(txMode(c.event));
-                      return m != nullptr &&
-                             m->getDataMode()->getGuardIntervalType() ==
-                                 Ieee80211HtModeBase::HT_GUARD_INTERVAL_SHORT;
-                  })
-                  .describe("QoS data frame in HT mode with short GI (400 ns)").within(2.5));
+    return testDataPhy("wifi_11n_short_gi", "an HT MCS 15 DATA PPDU with short GI", [](const Ieee80211Transmission& tx) {
+        auto mode = dynamic_cast<const Ieee80211HtMode *>(tx.getMode());
+        return mode && mode->getHtMcsIndex() == 15 && mode->getDataMode()->getBandwidth() == MHz(20) &&
+            mode->getDataMode()->getNumberOfSpatialStreams() == 2 && mode->isHtShortGuardInterval() &&
+            mode->getDataMode()->getSymbolInterval() == SimTime(3600, SIMTIME_NS);
+    });
 }
 
-} // namespace protocoltest
-} // namespace inet
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 

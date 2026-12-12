@@ -5,7 +5,7 @@ sends for unfragmented Basic DATA in a zero-limit TXOP.
 %extraargs: -r 0..3
 
 %file: BasicZeroTxopAsymmetricCts.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
@@ -65,22 +65,25 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
 {
     auto reservation = std::make_shared<CtsReservation>();
     auto sent = [] { return on("sta1.wlan[0].mac").signal("packetSentToLower"); };
-    auto received = [] { return on("sta1.wlan[0].mac").signal("packetReceivedFromLower"); };
     auto data = [&] {
         return sent().filterPacket("has(Ieee80211DataHeader)").filterEvent([](const MatchContext& c) {
             return c.event.packet->peekAtFront<Ieee80211DataHeader>()->getAckPolicy() == BLOCK_ACK;
         });
     };
-    auto recordCts = [&] {
-        return received().filterPacket("has(Ieee80211CtsFrame)").assertEvent([=](const MatchContext& c) {
-            reservation->ctsEnd = c.event.time;
-            reservation->reservationEnd = c.event.time + c.event.packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
-            auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode();
-            reservation->observedCtsDuration = mode->getDuration(c.event.packet->getDataLength());
-            return true;
-        });
-    };
     auto test = ProtocolTest(name);
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    auto observeCts = [&] {
+        expectOpeningResponse(test, selectedOpeningRequestAtAp().assertEvent([](const MatchContext& c) {
+            return matchesBlockAckTestPeers(c, *c.event.packet->peekAtFront<Ieee80211RtsFrame>(), false);
+        }).describe("the AP receives the selected RTS"), "has(Ieee80211CtsFrame)", apTransmissions,
+            "the station receives the CTS answering this RTS at SIFS", [=](const MatchContext& c) {
+                auto time = c.event.packet->getTag<SignalTimeInd>();
+                reservation->ctsEnd = time->getEndTime();
+                reservation->reservationEnd = reservation->ctsEnd + c.event.packet->peekAtFront<Ieee80211CtsFrame>()->getDurationField();
+                reservation->observedCtsDuration = reservation->ctsEnd - time->getStartTime();
+                return true;
+            });
+    };
     test.once(sent().filterPacket("has(Ieee80211RtsFrame)").filterEvent([](const MatchContext& c) {
         return c.event.time >= SimTime(1020, SIMTIME_MS);
     }).assertEvent([=](const MatchContext& c) {
@@ -91,8 +94,13 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
         reservation->dataTree = protectedData->getTreeId();
         reservation->sequence = protectedData->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get();
         return true;
+    }).capture("openingRequestTree", captureOpeningRequest)
+    .capture("originator", [](const PacketEvent& e) {
+        return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211RtsFrame>()->getTransmitterAddress().getInt()));
+    }).capture("recipient", [](const PacketEvent& e) {
+        return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211RtsFrame>()->getReceiverAddress().getInt()));
     }).describe("first RTS for queued Basic DATA").within(1.03));
-    test.once(recordCts().describe("accept the first CTS").within(0.001));
+    observeCts();
     if (slowerCts) {
         test.once(sent().filterPacket("has(Ieee80211RtsFrame) || has(Ieee80211DataHeader)").assertEvent([=](const MatchContext& c) {
             if (!dynamicPtrCast<const Ieee80211RtsFrame>(c.event.packet->peekAtFront<Ieee80211MacHeader>()))
@@ -107,8 +115,9 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
             return correction > SIMTIME_ZERO && duration == reservation->rtsDuration + correction &&
                 hcf->getVoiceTxopStart() > reservation->rtsGrant && protectedData->getTreeId() == reservation->dataTree &&
                 protectedData->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() == reservation->sequence;
-        }).describe("a fresh RTS advertises room for the slower CTS").within(0.005));
-        test.once(recordCts().describe("accept the corrected CTS reservation").within(0.001));
+        }).capture("openingRequestTree", captureOpeningRequest)
+        .describe("a fresh RTS advertises room for the slower CTS").within(0.005));
+        observeCts();
     }
     test.once(data().assertEvent([=](const MatchContext& c) {
         auto mode = c.event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
@@ -118,10 +127,19 @@ static ProtocolTest verifyCtsReservation(const char *name, bool slowerCts)
             c.event.time == reservation->ctsEnd + mode->getSifsTime() &&
             c.event.time + airtime <= reservation->reservationEnd &&
             (!slowerCts || mode->getSifsTime() + airtime > reservation->firstCtsBudget);
-    }).describe("Basic DATA at SIFS inside the live reservation").within(0.001));
-    return test.once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([](const MatchContext& c) {
-        return c.event.packet->peekAtFront<Ieee80211BasicBlockAck>()->getBlockAckBitmap(0).getBit(0);
-    }).describe("a bitmap acknowledges the first DATA").within(0.012));
+    }).capture("openingRequestTree", captureOpeningRequest)
+    .capture("tid", [](const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getTid()); })
+    .describe("Basic DATA at SIFS inside the live reservation").within(0.001))
+    .once(openingTransmissionStarted().assertEvent([=](const MatchContext& c) {
+        auto tx = openingTransmission(c);
+        return tx->getStartTime() == reservation->ctsEnd + SimTime(10, SIMTIME_US) && tx->getEndTime() <= reservation->reservationEnd;
+    }).describe("observe actual DATA airtime inside the corrected reservation"))
+    .once(openingDataAtAp(BLOCK_ACK).within(0.002))
+    .once(sent().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([](const MatchContext& c) {
+        return matchesOpeningBar(c, *c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>());
+    }).capture("openingRequestTree", captureOpeningRequest).describe("the sender polls for that DATA").within(0.012));
+    expectOpeningBasicBlockAck(test, apTransmissions);
+    return test;
 }
 
 Define_ProtocolTest(wifi_basic_zero_txop_matched_cts) { return verifyCtsReservation("wifi_basic_zero_txop_matched_cts", false); }

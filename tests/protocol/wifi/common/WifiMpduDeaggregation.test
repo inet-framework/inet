@@ -1,7 +1,7 @@
 %description:
-Check production MPDU extraction from complete and overlong-delimiter aggregates.
-An overlong delimiter stops extraction before an out-of-bounds request.
-Four seed-zero runs cover both layouts as typed chunks and reconstructed bytes.
+Check production extraction at unaligned member lengths and stop on an
+overlong delimiter. Exercise typed input and independently specified wire
+delimiters, distinguish each member payload, and check their order and lengths.
 
 %extraargs: -r 0..3
 
@@ -20,17 +20,18 @@ class WifiMpduDeaggregationDriver : public cSimpleModule
 {
     bool checked = false;
   protected:
-    std::vector<uint8_t> appendTypedMember(Packet& aggregate, int declaredLength) {
-        auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
-        delimiter->setLength(declaredLength);
-        aggregate.insertAtBack(delimiter);
-        auto header = makeShared<Ieee80211DataHeader>();
-        header->setSequenceNumber(SequenceNumberCyclic(0));
-        Packet member("typed-member", header);
-        member.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(100 - header->getChunkLength().get<B>(), 0)));
-        auto expected = member.peekAllAsBytes()->getBytes();
-        aggregate.insertAtBack(member.peekData());
-        return expected;
+    void appendMember(Packet& aggregate, int declaredLength, const std::vector<uint8_t>& delimiterBytes,
+            const std::vector<uint8_t>& payload, int padding) {
+        if (par("rawBytes").boolValue())
+            aggregate.insertAtBack(makeShared<BytesChunk>(delimiterBytes));
+        else {
+            auto delimiter = makeShared<Ieee80211MpduSubframeHeader>();
+            delimiter->setLength(declaredLength);
+            aggregate.insertAtBack(delimiter);
+        }
+        aggregate.insertAtBack(makeShared<BytesChunk>(payload));
+        if (padding)
+            aggregate.insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>(padding, 0x7E)));
     }
     void initialize() override {
         scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("extract"));
@@ -39,33 +40,27 @@ class WifiMpduDeaggregationDriver : public cSimpleModule
         delete message;
         bool recovery = par("recovery").boolValue();
         auto aggregate = new Packet("first+middle+last");
-        const auto first = appendTypedMember(*aggregate, 100);
-        const auto middle = appendTypedMember(*aggregate, recovery ? 2000 : 100);
-        auto lastDelimiter = makeShared<Ieee80211MpduSubframeHeader>();
-        lastDelimiter->setLength(20);
-        aggregate->insertAtBack(lastDelimiter);
-        const std::vector<uint8_t> last(20, 0);
-        aggregate->insertAtBack(makeShared<BytesChunk>(last));
-        ASSERT(aggregate->getDataLength() == B(232));
-        if (par("rawBytes").boolValue()) {
-            auto bytes = aggregate->peekAllAsBytes()->getBytes();
-            delete aggregate;
-            aggregate = new Packet("first+middle+last", makeShared<BytesChunk>(bytes));
-        }
+        const std::vector<uint8_t> first(101, 0x19);
+        const std::vector<uint8_t> middle(102, 0xD2);
+        const std::vector<uint8_t> last(97, 0x0F);
+        // IEEE Std 802.11-2024, 9.7.1/9.7.2. HT delimiter CRCs are
+        // independently tabulated for these lengths.
+        appendMember(*aggregate, 101, {0x50, 0x06, 0xB1, 0x4E}, first, 3);
+        if (recovery)
+            appendMember(*aggregate, 2000, {0x00, 0x7D, 0xD8, 0x4E}, middle, 2);
+        else
+            appendMember(*aggregate, 102, {0x60, 0x06, 0x8E, 0x4E}, middle, 2);
+        appendMember(*aggregate, 97, {0x10, 0x06, 0xE5, 0x4E}, last, 0);
+        if (aggregate->getDataLength() != B(317))
+            throw cRuntimeError("Incorrect length of the fixture aggregate");
         MpduDeaggregation deaggregator;
         // The production method owns and deletes the input aggregate.
         auto frames = deaggregator.deaggregateFrame(aggregate);
-        ASSERT(frames != nullptr && frames->size() == (recovery ? 1 : 3));
-        ASSERT(frames->at(0)->getDataLength() == B(100));
-        ASSERT(frames->at(0)->peekAllAsBytes()->getBytes() == first);
-        if (!recovery) {
-            ASSERT(frames->at(1)->getDataLength() == B(100));
-            ASSERT(frames->at(1)->peekAllAsBytes()->getBytes() == middle);
-        }
-        if (!recovery) {
-            ASSERT(frames->back()->getDataLength() == B(20));
-            ASSERT(frames->back()->peekAllAsBytes()->getBytes() == last);
-        }
+        if (!frames || frames->size() != (recovery ? 1 : 3) ||
+                frames->at(0)->peekAllAsBytes()->getBytes() != first ||
+                (!recovery && (frames->at(1)->peekAllAsBytes()->getBytes() != middle ||
+                        frames->at(2)->peekAllAsBytes()->getBytes() != last)))
+            throw cRuntimeError("Deaggregation did not return the expected complete members in order");
         for (auto frame : *frames)
             delete frame;
         delete frames;

@@ -1,19 +1,43 @@
 %description:
-AP sends a Beacon frame (type 8). [Required -- all generations]
+Observe consecutive AP Beacon PPDUs in the configured infrastructure BSS.
 
 %file: WifiBeacon.cc
 
-#include "ProtocolTest.h"
+#include "WifiTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/IRadio.h"
 
 namespace inet {
 namespace protocoltest {
 
 Define_ProtocolTest(wifi_beacon)
 {
+    auto beaconAtMac = [] {
+        return on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 8")
+            .assertEvent([](const MatchContext& c) {
+                auto header = c.event.packet->peekAtFront<ieee80211::Ieee80211MgmtHeader>();
+                auto mac = check_and_cast<const ieee80211::Ieee80211Mac *>(c.event.module);
+                return header->getReceiverAddress().isBroadcast() && header->getTransmitterAddress() == mac->getAddress() &&
+                    header->getAddress3() == mac->getAddress();
+            }).capture("beaconTree", [](const PacketEvent& e) { return cValue(e.treeId); });
+    };
+    auto beaconAtRadio = [] {
+        return on("ap.wlan[0].radio").signal("transmissionStateChanged")
+            .filterValue(IRadio::TRANSMISSION_STATE_TRANSMITTING)
+            .assertEvent([](const MatchContext& c) {
+                auto tx = check_and_cast<const IRadio *>(c.event.module)->getTransmissionInProgress();
+                return tx && tx->getPacket()->getTreeId() == c.get("beaconTree").intValue();
+            }).within(0.001);
+    };
     return ProtocolTest("wifi_beacon")
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 8")
-                  .describe("a Beacon from the AP").within(1.1));
+        .once(beaconAtMac().describe("the AP submits its first broadcast Beacon").within(1.1))
+        .once(beaconAtRadio().capture("firstBeacon", [](const PacketEvent& e) { return cValue(e.time.raw()); })
+            .describe("the first Beacon is transmitted by the AP radio"))
+        .once(beaconAtMac().describe("the AP submits its next broadcast Beacon").within(0.12))
+        .once(beaconAtRadio().assertEvent([](const MatchContext& c) {
+            const auto gap = c.event.time - SimTime::fromRaw(c.get("firstBeacon").intValue());
+            return gap >= SimTime(90, SIMTIME_MS) && gap <= SimTime(110, SIMTIME_MS);
+        }).describe("the second Beacon is transmitted near the configured 100 ms interval"));
 }
 
 } // namespace protocoltest
@@ -23,6 +47,7 @@ Define_ProtocolTest(wifi_beacon)
 
 [General]
 *.tester.testName = "wifi_beacon"
+*.ap.wlan[*].mgmt.beaconInterval = 100ms
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 

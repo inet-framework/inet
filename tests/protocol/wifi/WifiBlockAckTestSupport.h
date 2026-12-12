@@ -25,11 +25,12 @@ inline bool matchesBlockAckTestPeers(const MatchContext& c, const Ieee80211TwoAd
     return frame.getTransmitterAddress().getInt() == transmitter && frame.getReceiverAddress().getInt() == receiver;
 }
 
-inline void expectImmediateAddba(ProtocolTest& test, double requestWindow, const char *profile)
+inline void expectImmediateAddba(ProtocolTest& test, double requestWindow, const char *profile,
+        MatchPredicate checkResponse = {}, bool downlink = false)
 {
-    const char *sta = "sta1.wlan[0].mac";
-    const char *ap = "ap.wlan[0].mac";
-    test.once(on(ap).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
+    const char *originator = downlink ? "ap.wlan[0].mac" : "sta1.wlan[0].mac";
+    const char *recipient = downlink ? "sta1.wlan[0].mac" : "ap.wlan[0].mac";
+    test.once(on(recipient).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaRequest)")
                   .assertEvent([profile](const MatchContext& c) {
                       auto request = c.event.packet->peekAtFront<Ieee80211AddbaRequest>();
                       auto network = c.event.node->getParentModule();
@@ -51,14 +52,14 @@ inline void expectImmediateAddba(ProtocolTest& test, double requestWindow, const
                   })
                   .capture("tid", [](const PacketEvent& e) {
                       return cValue(e.packet->peekAtFront<Ieee80211AddbaRequest>()->getTid());
-                  }).describe("the AP receives an immediate ADDBA request for the configured Block Ack variant").within(requestWindow))
-        .once(on(sta).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
-                  .assertEvent([](const MatchContext& c) {
+                  }).describe("the recipient receives an immediate ADDBA request for the configured Block Ack variant").within(requestWindow))
+        .once(on(originator).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
+                  .assertEvent([checkResponse](const MatchContext& c) {
                       auto response = c.event.packet->peekAtFront<Ieee80211AddbaResponse>();
                       return isIntactBlockAckTestFrame(c.event.packet) && matchesBlockAckTestPeers(c, *response, true) &&
                           response->getDialogToken() == c.get("dialog").intValue() &&
                           response->getTid() == c.get("tid").intValue() && response->getBlockAckPolicy() &&
-                          response->getStatusCode() == SC_SUCCESSFUL;
+                          response->getStatusCode() == SC_SUCCESSFUL && (!checkResponse || checkResponse(c));
                   }).describe("the configured accepting peer replies to the selected ADDBA request").within(0.1));
 }
 

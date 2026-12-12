@@ -5,7 +5,7 @@ Run the same overlapping copy without the drop rule as a positive interference c
 %extraargs: -r 0..1
 
 %file: WifiDropRemovesEnergy.cc
-#include "WifiTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
@@ -21,6 +21,7 @@ static ProtocolTest overlappingCopy(const char *name, bool dropCopy)
     auto test = ProtocolTest(name)
         .intercept(tap("radioMedium").from("sta1").filterPacket("ieee80211mac.type == 32").nth(1).duplicate(copyDelay)
                      .describe("the first DATA frame of sta1, and a copy 50 us later that overlaps it"));
+    auto apTx = observeOpeningApTransmissions(test);
     if (dropCopy)
         test.intercept(tap("radioMedium").from("sta1").copiesOnly().to("ap").drop()
                      .describe("the copy, for the AP"));
@@ -28,7 +29,7 @@ static ProtocolTest overlappingCopy(const char *name, bool dropCopy)
                   .assertPacket("ieee80211mac.retry == false")
                   .capture("dataTree", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.treeId)); })
                   .capture("originalStart", [](const PacketEvent& e) { return cValue(e.time.dbl()); })
-                  .capture("sender", [](const PacketEvent& e) {
+                  .capture("originator", [](const PacketEvent& e) {
                       auto header = e.packet->peekAtFront<Ieee80211DataHeader>();
                       return cValue(static_cast<intval_t>(header->getTransmitterAddress().getInt()));
                   })
@@ -42,9 +43,10 @@ static ProtocolTest overlappingCopy(const char *name, bool dropCopy)
                 return c.event.packet->hasBitError() && timing != nullptr &&
                     timing->getStartTime() >= originalStart && timing->getStartTime() < originalStart + SimTime(copyDelay);
             }).describe("without the drop, the overlapping transmission corrupts that original").within(0.001));
-    return test.meanwhile(never(on("ap.wlan[0].mac").signal("packetDropped").filterPacket("ieee80211mac.type == 32")
-                             .filterEvent(originalData).describe("the AP discards a copy of the test DATA frame").within(0.001)))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
+    test.meanwhile(never(on("ap.wlan[0].mac.rx").signal("packetDropped").filterPacket("ieee80211mac.type == 32")
+                             .filterEvent(originalData).describe("the AP discards a copy of the test DATA frame").within(0.001)));
+    expectOpeningResponse(test,
+        on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
                   .filterEvent(originalData)
                   .assertPacket("ieee80211mac.retry == false")
                   .assertEvent([](const MatchContext& c) {
@@ -55,11 +57,9 @@ static ProtocolTest overlappingCopy(const char *name, bool dropCopy)
                              timing->getStartTime() < originalStart + SimTime(copyDelay) &&
                              timing->getEndTime() - timing->getStartTime() > SimTime(copyDelay);
                   })
-                  .describe("the AP receives the original DATA uncorrupted with airtime exceeding the copy delay")
-                  .within(0.001))
-        .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("ieee80211mac.type == 29")
-                  .assertPacket("ieee80211mac.receiverAddress.getInt() == {sender}")
-                  .describe("the AP acknowledges the DATA frame").within(0.0001));
+                  .describe("the AP receives the original DATA uncorrupted with airtime exceeding the copy delay"),
+        "has(Ieee80211AckFrame)", apTx, "sta1 receives the exact SIFS ACK to the unaffected DATA");
+    return test;
 }
 Define_ProtocolTest(wifi_drop_removes_energy) { return overlappingCopy("wifi_drop_removes_energy", true); }
 Define_ProtocolTest(wifi_overlap_energy_control) { return overlappingCopy("wifi_overlap_energy_control", false); }

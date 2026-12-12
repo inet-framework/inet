@@ -4,7 +4,7 @@ In the next single-protection grant the Basic BAR reserves airtime for the reply
 and a follow-on DATA exchange. The Block Ack carries the remaining reservation.
 
 %file: BasicBarOpeningContinuation.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
@@ -26,14 +26,15 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
         auto header = dynamicPtrCast<const Ieee80211DataHeader>(c.event.packet->peekAtFront<Ieee80211MacHeader>());
         return header && header->getAckPolicy() == BLOCK_ACK;
     };
-    return ProtocolTest("wifi_basic_bar_opening_continuation")
-        .once(sent().filterEvent(data).capture("previousGrant", grant)
+    auto test = ProtocolTest("wifi_basic_bar_opening_continuation");
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test.once(sent().filterEvent(data).capture("previousGrant", grant)
             .capture("remainingAtDataEnd", [=](const PacketEvent& e) {
                 return cValue((procedure()->getStart() + procedure()->getLimit() - e.time - airtime(e)).dbl());
             })
             .capture("tid", "Ieee80211DataHeader.tid")
             .capture("originator", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211TwoAddressHeader>()->getTransmitterAddress().getInt())); })
-            .capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
+            .capture("recipient", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<ieee80211::Ieee80211MacHeader>()->getReceiverAddress().getInt())); })
             .capture("sequence", [](const PacketEvent& e) {
                 return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
@@ -43,7 +44,7 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
             auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
             return start > c.get("previousGrant").doubleValue() && SimTime(start) == c.event.time &&
                 bar->getTransmitterAddress().getInt() == c.get("originator").intValue() &&
-                bar->getReceiverAddress().getInt() == c.get("peer").intValue() &&
+                bar->getReceiverAddress().getInt() == c.get("recipient").intValue() &&
                 bar->getTidInfo() == c.get("tid").intValue() &&
                 bar->getStartingSequenceNumber().get() == c.get("sequence").intValue();
         }).capture("barGrant", grant).capture("barAirtime", [=](const PacketEvent& e) { return cValue(airtime(e).dbl()); })
@@ -57,7 +58,9 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
             .assertEvent([](const MatchContext& c) {
                 return c.event.treeId == c.get("barTree").intValue() && !c.event.packet->hasBitError();
             })
-            .capture("barReceived", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+            .capture("barReceived", [](const PacketEvent& event) {
+                return cValue(event.packet->getTag<SignalTimeInd>()->getEndTime().dbl());
+            })
             .describe("the AP receives the BAR").within(0.001))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAck)")
             .assertEvent([](const MatchContext& c) {
@@ -71,17 +74,22 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
                     rounded += SimTime(1, SIMTIME_US);
                 auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto requiredInOpeningGrant = 2 * mode->getSifsTime() + SimTime(c.get("barAirtime").doubleValue()) + airtime;
-                return reply->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+                return reply->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
                     reply->getReceiverAddress().getInt() == c.get("originator").intValue() &&
                     reply->getTidInfo() == c.get("tid").intValue() &&
                     reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() &&
                     reply->getBlockAckBitmap(0).getBit(0) &&
                     requiredInOpeningGrant > SimTime(c.get("remainingAtDataEnd").doubleValue()) &&
                     advertised >= mode->getSifsTime() + airtime && reply->getDurationField() == rounded;
-            }).describe("the reply carries the remaining reservation for DATA").within(0.001))
+            }).capture("blockAckTree", captureOpeningRequest)
+            .describe("the reply carries the remaining reservation for DATA").within(0.001))
         .once(received().filterPacket("has(Ieee80211BasicBlockAck)").assertEvent([=](const MatchContext& c) {
             auto reply = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
-            return reply->getTidInfo() == c.get("tid").intValue() && reply->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+            auto start = apTransmissions->starts.find(c.event.treeId);
+            return c.event.treeId == c.get("blockAckTree").intValue() && matchesBlockAckTestPeers(c, *reply, true) &&
+                start != apTransmissions->starts.end() && start->second == SimTime(c.get("barReceived").doubleValue()) + SimTime(10, SIMTIME_US) &&
+                isIntactBlockAckTestFrame(c.event.packet) && reply->getTidInfo() == c.get("tid").intValue() &&
+                reply->getStartingSequenceNumber().get() == c.get("sequence").intValue() && reply->getBlockAckBitmap(0).getBit(0) &&
                 grant(c.event) == c.get("barGrant");
         }).capture("responseEnd", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
             .capture("remaining", [](const PacketEvent& event) {
@@ -93,7 +101,17 @@ Define_ProtocolTest(wifi_basic_bar_opening_continuation)
             auto gap = c.event.time - SimTime(c.get("responseEnd").doubleValue());
             return grant(c.event) == c.get("barGrant") && gap == mode->getSifsTime() &&
                 gap + mode->getDuration(packet->getDataLength()) <= SimTime(c.get("remaining").doubleValue());
-        }).describe("DATA continues after SIFS within the BAR grant").within(0.01));
+        }).capture("openingRequestTree", captureOpeningRequest)
+        .describe("DATA continues after SIFS within the BAR grant").within(0.01))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            const auto *tx = openingTransmission(c);
+            const auto endOfFeedback = SimTime(c.get("responseEnd").doubleValue());
+            const auto gap = tx->getStartTime() - endOfFeedback;
+            return gap == SimTime(10, SIMTIME_US) &&
+                tx->getEndTime() <= endOfFeedback + SimTime(c.get("remaining").doubleValue());
+        }).describe("the selected DATA PPDU starts one SIFS after feedback and fits its reservation"))
+        .once(openingDataAtAp(BLOCK_ACK).describe("the AP receives the continuation DATA").within(0.002));
+    return test;
 }
 }
 

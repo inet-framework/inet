@@ -1,22 +1,51 @@
 %description:
-End-to-end data delivery: sta1 sends QoS data (type 40) and sta2 receives it. [Required]
+Observe the AP's relay of the selected uplink UDP payload and its delivery to
+sta2 in the configured infrastructure workload.
 
 %file: WifiDataDelivery.cc
 
-#include "ProtocolTest.h"
+#include "WifiUdpPayloadTestSupport.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 
 namespace inet {
 namespace protocoltest {
 
 Define_ProtocolTest(wifi_data_delivery)
 {
+    using namespace ieee80211;
+    auto selectedPayload = [](const MatchContext& c) {
+        const auto packet = c.event.packet;
+        const auto offset = packet->getDataLength() - B(4) - B(1000);
+        auto payload = dynamicPtrCast<const ApplicationPacket>(packet->peekDataAt<Chunk>(offset, B(1000)));
+        return payload && payload->getChunkId() == c.get("payloadId").intValue();
+    };
     return ProtocolTest("wifi_data_delivery")
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .describe("a QoS data frame from sta1").within(2.5))
+        .once(on("sta1.udp").signal("packetSentToLower").filterPacket("udp.destPort == 5000")
+                  .capture("payloadId", captureUdpPayload)
+                  .capture("uplinkTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("select the uplink UDP datagram").within(2.5))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("uplinkTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      auto ap = check_and_cast<const Ieee80211Mac *>(c.event.module);
+                      return !c.event.packet->hasBitError() && data->getType() == ST_DATA_WITH_QOS &&
+                          data->getToDS() && data->getReceiverAddress() == ap->getAddress();
+                  }).describe("the AP receives the selected uplink DATA").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000")
+                  .assertEvent(selectedPayload)
+                  .capture("downlinkTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("the AP relays the selected payload").within(0.02))
         .once(on("sta2.wlan[0].mac").signal("packetReceivedFromLower")
-                  .filterPacket("ieee80211mac.type == 40")
-                  .describe("the QoS data frame received at sta2").within(0.5));
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("downlinkTree").intValue(); })
+                  .assertEvent([](const MatchContext& c) {
+                      auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                      auto sta = check_and_cast<const Ieee80211Mac *>(c.event.module);
+                      return !c.event.packet->hasBitError() && data->getFromDS() && data->getReceiverAddress() == sta->getAddress();
+                  }).describe("sta2 receives the AP's exact downlink DATA").within(0.01))
+        .once(on("sta2.udp").signal("packetSentToUpper").assertEvent(isSelectedUdpPayload)
+                  .describe("the selected payload is delivered through UDP at sta2").within(0.01));
 }
 
 } // namespace protocoltest
@@ -26,6 +55,8 @@ Define_ProtocolTest(wifi_data_delivery)
 
 [General]
 *.tester.testName = "wifi_data_delivery"
+*.sta1.app[0].stopTime = 1.001s
+**.mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
 include ../../ini/_ac.ini
 include ../../ini/_base.ini
 

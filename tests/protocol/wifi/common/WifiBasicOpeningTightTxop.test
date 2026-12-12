@@ -8,10 +8,10 @@ Two further runs use a permanently slower CTS. Check delivery of the original
 head under a new RTS when neither MSDU fits, and under the original CTS when
 one fits even though a fresh DATA rate query would choose 6 Mbps.
 
-%extraargs: -r 0..3
+%extraargs: -r 0..4
 
 %file: BasicOpeningTightTxop.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/linklayer/ieee8022/Ieee8022SnapHeader_m.h"
 #include "inet/networklayer/ipv4/Ipv4Header_m.h"
@@ -137,6 +137,7 @@ class TightOpeningHcf : public BlockAckLifecycleHcf
     int getOpeningDatagram() const { return openingDatagram; }
     bool hasLoweredRate() const { return rateLowered; }
     const physicallayer::IIeee80211Mode *getAdmittedDataMode() const { return admittedDataMode; }
+    TxopProcedure *getVoiceGrant() const { return edca->getEdcaf(AC_VO)->getTxopProcedure(); }
 };
 Define_Module(TightOpeningHcf);
 Define_Module(TightOpeningPeerHcf);
@@ -150,13 +151,14 @@ static TightOpeningHcf *tightOpeningHcf()
 Define_ProtocolTest(wifi_basic_opening_tight_txop)
 {
     auto test = ProtocolTest("wifi_basic_opening_tight_txop");
+    auto apTransmissions = observeOpeningApTransmissions(test);
     if (tightOpeningHcf()->par("dropCts").boolValue())
         test.intercept(tap("radioMedium").from("ap").to("sta1").filterPacket("has(Ieee80211CtsFrame)")
             .nth(2).drop().describe("lose CTS for the first aggregate after the initial Normal Ack DATA"));
-    test
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)")
-            .describe("establish Basic Block Ack before the queued opening burst").within(1.019))
-        .once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211RtsFrame)")
+    expectImmediateAddba(test, 1.019, "basic", [](const MatchContext& c) {
+        return c.event.packet->peekAtFront<Ieee80211AddbaResponse>()->getAMsduSupported();
+    });
+    test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211RtsFrame)")
             .assertEvent([](const MatchContext&) {
                 return tightOpeningHcf()->getOpeningSequence().isSpecified();
             }).describe("attempt protection for a fresh aggregate").within(0.03))
@@ -164,22 +166,50 @@ Define_ProtocolTest(wifi_basic_opening_tight_txop)
             .assertEvent([](const MatchContext& c) {
                 auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 auto hcf = tightOpeningHcf();
-                return data->getType() == ST_DATA_WITH_QOS && c.event.packet->getByteLength() <= 2132 &&
+                return matchesOpeningData(c, *data, BLOCK_ACK) && data->getType() == ST_DATA_WITH_QOS &&
+                    c.event.packet->getByteLength() <= 2132 &&
                     data->getSequenceNumber() == hcf->getOpeningSequence() &&
                     firstDatagramIdentification(c.event.packet) == hcf->getOpeningDatagram() &&
+                    (!hcf->par("requireAggregate").boolValue() || data->getAMsduPresent()) &&
                     (!hcf->par("dropCts").boolValue() || hcf->hasLoweredRate());
-            }).describe("send a legal opening DATA despite the tight aggregate budget").within(0.03));
-    if (tightOpeningHcf()->par("shortCts").intValue())
-        test.once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211DataHeader)")
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("dataGrantEnd", [](const PacketEvent&) {
+                auto grant = tightOpeningHcf()->getVoiceGrant();
+                return cValue((grant->getStart() + grant->getLimit()).raw());
+            })
+            .describe("send an opening DATA for the selected queue head").within(0.03))
+        .once(openingTransmissionStarted().assertEvent([](const MatchContext& c) {
+            return openingTransmission(c)->getEndTime().raw() <= c.get("dataGrantEnd").intValue();
+        }).describe("the actual opening DATA PPDU ends within the grant"))
+        .once(selectedOpeningRequestAtAp()
             .assertEvent([](const MatchContext& c) {
                 auto header = c.event.packet->peekAtFront<Ieee80211DataHeader>();
                 auto hcf = tightOpeningHcf();
-                return header->getAckPolicy() == BLOCK_ACK && !header->getAMsduPresent() &&
+                return matchesOpeningData(c, *header, BLOCK_ACK) &&
                     header->getSequenceNumber() == hcf->getOpeningSequence() &&
                     firstDatagramIdentification(c.event.packet) == hcf->getOpeningDatagram() &&
-                    hcf->getAdmittedDataMode() && c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode() == hcf->getAdmittedDataMode() &&
-                    (hcf->par("shortCts").intValue() != 2 || hcf->hasLoweredRate());
-            }).describe("the AP receives the original queue head as a protected single MSDU").within(0.001));
+                    (!hcf->par("shortCts").intValue() ||
+                        (!header->getAMsduPresent() && hcf->getAdmittedDataMode() &&
+                            c.event.packet->getTag<physicallayer::Ieee80211ModeInd>()->getMode() == hcf->getAdmittedDataMode() &&
+                            (hcf->par("shortCts").intValue() != 2 || hcf->hasLoweredRate())));
+            }).capture("dataSequence", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
+            }).capture("dataFragment", [](const PacketEvent& e) {
+                return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getFragmentNumber());
+            }).describe("the AP receives the selected opening DATA intact").within(0.007));
+    if (tightOpeningHcf()->par("requireAggregate").boolValue()) {
+        test.once(on("sta1.wlan[0].mac").signal("packetSentToLower").filterPacket("has(Ieee80211BasicBlockAckReq)")
+            .assertEvent([](const MatchContext& c) {
+                return matchesOpeningBar(c, *c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>());
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .capture("feedbackGrantEnd", [](const PacketEvent&) {
+                auto grant = tightOpeningHcf()->getVoiceGrant();
+                return cValue((grant->getStart() + grant->getLimit()).raw());
+            }).describe("the selected aggregate is solicited by a matching Basic BAR").within(0.02));
+        expectOpeningBasicBlockAck(test, apTransmissions, [](const MatchContext& c) {
+            return c.event.packet->getTag<SignalTimeInd>()->getEndTime().raw() <= c.get("feedbackGrantEnd").intValue();
+        });
+    }
     return test;
 }
 }
@@ -198,6 +228,7 @@ module TightOpeningHcf extends BlockAckLifecycleHcf
     parameters:
         bool dropCts;
         int shortCts;
+        bool requireAggregate;
         @class(::inet::protocoltest::TightOpeningHcf);
 }
 module TightOpeningPeerHcf extends BlockAckLifecycleHcf
@@ -212,8 +243,9 @@ module TightOpeningPeerHcf extends BlockAckLifecycleHcf
 *.radioMedium.typename = "Ieee80211ScalarTapRadioMedium"
 *.sta1.wlan[*].mac.hcf.typename = "TightOpeningHcf"
 *.ap.wlan[*].mac.hcf.typename = "TightOpeningPeerHcf"
-*.sta1.wlan[*].mac.hcf.dropCts = ${scenario=0,1,2,3} == 1
-*.sta1.wlan[*].mac.hcf.shortCts = max(0, ${scenario} - 1)
+*.sta1.wlan[*].mac.hcf.dropCts = ${scenario=0,1,2,3,4} == 1
+*.sta1.wlan[*].mac.hcf.shortCts = ${scenario} == 2 ? 1 : (${scenario} == 3 ? 2 : 0)
+*.sta1.wlan[*].mac.hcf.requireAggregate = ${scenario} == 4
 *.sta1.numApps = 3
 *.sta1.app[0].sendInterval = 0.05ms
 *.sta1.app[0].messageLength = ${scenario} == 2 ? 10B : (${scenario} == 3 ? 100B : 1000B)
@@ -236,11 +268,11 @@ module TightOpeningPeerHcf extends BlockAckLifecycleHcf
 *.sta2.app[1].startTime = 1.0195s
 *.sta2.app[1].stopTime = 1.0196s
 *.sta2.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 6Mbps
-**.hcf.edca.edcaf[*].txopProcedure.txopLimit = 3008us
+**.hcf.edca.edcaf[*].txopProcedure.txopLimit = ${scenario} == 4 ? 6016us : 3008us
 **.hcf.rtsPolicy.rtsThreshold = 100B
 *.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${scenario} != 0 ? 54Mbps : 6Mbps
-*.sta1.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} >= 2 ? 24Mbps : -1bps
-*.ap.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} >= 2 ? 6Mbps : -1bps
+*.sta1.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 2 || ${scenario} == 3 ? 24Mbps : -1bps
+*.ap.wlan[*].mac.hcf.rateSelection.responseCtsFrameBitrate = ${scenario} == 2 || ${scenario} == 3 ? 6Mbps : -1bps
 *.sta1.wlan[*].mac.hcf.originatorAckPolicy.maxBlockAckPolicyFrameLength = 10000B
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.subframeNumThreshold = 2
 *.sta1.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.aggregationLengthThreshold = -1

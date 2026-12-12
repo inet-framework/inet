@@ -1,95 +1,20 @@
 %description:
-The radio medium sends a copy of the first DATA frame of sta1 on the air 1 ms after the original, and the copy carries the Retry bit. The AP must acknowledge the copy, and it must not deliver the data again: IEEE 802.11 rejects a frame with the Retry bit as a duplicate when its address, sequence number and fragment number match an earlier frame. So the AP sends two ACKs, and sta2 gets the datagram one time.
-
-Follow the AP's SIFS ACKs for the original and the copy to sta1.
-IEEE 802.11-2024 10.3.2.11 counts an ACK only when it starts within the
-AckTimeout after the frame it answers. The ACK for the copy arrives after
-the original station exchange, and the UDP sink sees the original payload once.
+Duplicate the selected uplink DATA frame exactly 1 ms after its first reception.
+Require one delivery of the original UDP payload when the copy carries Retry.
+Correlate both immediate ACKs and verify that the idle station does not transmit after the late ACK.
 
 %file: WifiDuplicateWithRetry.cc
-#include "WifiTestSupport.h"
-#include "inet/applications/base/ApplicationPacket_m.h"
-#include "inet/common/Simsignals.h"
-#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
-#include "inet/transportlayer/udp/UdpHeader_m.h"
 
-namespace inet {
-namespace protocoltest {
-using namespace ieee80211;
+#include "WifiDuplicateDataTest.h"
 
-static cValue sequenceOf(const PacketEvent& e) { return cValue(e.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get()); }
-static cValue transmitterOf(const PacketEvent& e) { return cValue((intval_t)e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()); }
-static bool hasRetry(const PacketEvent& e) { return e.packet->peekAtFront<Ieee80211DataHeader>()->getRetry(); }
+namespace inet::protocoltest {
 
 Define_ProtocolTest(wifi_duplicate_with_retry)
 {
-    auto apTransmissions = std::make_shared<RadioTransmissionStarts>();
-    auto captureAckStart = [](const PacketEvent& e) {
-        auto end = e.packet->getTag<SignalTimeInd>()->getEndTime();
-        auto sifs = e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
-        return cValue((end + sifs).raw());
-    };
-    auto apAck = [] {
-        return on("ap.wlan[0].mac").signal("packetSentToLower")
-            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-            .capture("ackTree", [](const PacketEvent& e) { return cValue(e.treeId); }).within(0.0001);
-    };
-    auto stationAck = [apTransmissions] {
-        return on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-            .assertEvent([apTransmissions](const MatchContext& c) {
-                auto start = apTransmissions->starts.find(c.event.treeId);
-                return c.event.treeId == c.get("ackTree").intValue() && !c.event.packet->hasBitError() &&
-                    start != apTransmissions->starts.end() && start->second.raw() == c.get("ackStart").intValue();
-            }).within(0.0001);
-    };
-    return ProtocolTest("wifi_duplicate_with_retry")
-        .act(action().run("ap.wlan[0].radio", [apTransmissions](cModule *radio) {
-            radio->subscribe(transmissionStartedSignal, apTransmissions.get());
-        }))
-        .intercept(tap("radioMedium").from("sta1").filterPacket("ieee80211mac.type == 32").nth(1).duplicate(0.001)
-                     .describe("the first DATA frame of sta1, and one copy 1 ms later"))
-        .intercept(tap("radioMedium").copiesOnly().mutate(setRetryBit)
-                     .describe("the copy, with the Retry bit"))
-        .once(on("sta1.udp").signal("packetSentToLower")
-                  .capture("dataTree", [](const PacketEvent& e) { return cValue(e.treeId); })
-                  .capture("payloadId", [](const PacketEvent& e) {
-                      auto offset = e.packet->peekAtFront<UdpHeader>()->getChunkLength();
-                      return cValue(e.packet->peekDataAt<ApplicationPacket>(offset)->getChunkId());
-                  }).describe("sta1 submits the test datagram").within(2))
-        .meanwhile(exactlyTimes(1, on("sta2.udp").signal("packetSentToUpper")
-                  .filterEvent([](const MatchContext& c) {
-                      return c.event.packet->peekData<ApplicationPacket>()->getChunkId() == c.get("payloadId").intValue();
-                  }).describe("delivery of the selected datagram").within(1.5)))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
-                  .assertEvent([](const MatchContext& c) {
-                      return c.event.treeId == c.get("dataTree").intValue() && !hasRetry(c.event) && !c.event.packet->hasBitError();
-                  })
-                  .capture("sequence", sequenceOf)
-                  .capture("sta1", transmitterOf)
-                  .capture("dataArrival", [](const PacketEvent& e) { return cValue(e.time.raw()); })
-                  .capture("ackStart", captureAckStart)
-                  .describe("the original DATA frame at the AP").within(0.1))
-        .meanwhile(exactlyTimes(2, on("ap.wlan[0].mac").signal("packetSentToLower")
-                                    .filterPacket("ieee80211mac.type == 29 && ieee80211mac.receiverAddress.getInt() == {sta1}")
-                                    .describe("an ACK from the AP").within(0.002)))
-        .once(apAck().describe("the AP submits an ACK for the original DATA"))
-        .once(stationAck().describe("sta1 receives the original DATA's SIFS ACK"))
-        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 32")
-                  .assertEvent([](const MatchContext& c) {
-                      return c.event.treeId == c.get("dataTree").intValue() && hasRetry(c.event) &&
-                          sequenceOf(c.event).intValue() == c.get("sequence").intValue() &&
-                          transmitterOf(c.event).intValue() == c.get("sta1").intValue() &&
-                          c.event.time.raw() - c.get("dataArrival").intValue() == SimTime(1, SIMTIME_MS).raw() &&
-                          !c.event.packet->hasBitError();
-                  })
-                  .capture("ackStart", captureAckStart)
-                  .describe("the copy at the AP, 1 ms after the original, with the Retry bit and the same sequence number").within(0.0011))
-        .once(apAck().describe("the AP submits an ACK for the copied DATA"))
-        .once(stationAck().describe("sta1 receives the copied DATA's SIFS ACK"));
+    return testDuplicateData("wifi_duplicate_with_retry", true);
 }
-} // namespace protocoltest
-} // namespace inet
+
+} // namespace inet::protocoltest
 
 %inifile: test.ini
 [General]

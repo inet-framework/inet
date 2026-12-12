@@ -11,7 +11,7 @@ longer fragment 0 and check the exact reservation for the retry sent.
 %extraargs: -r 0..4
 
 %file: BasicBarRetrySuccessor.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/linklayer/ieee80211/mac/originator/OriginatorQosAckPolicy.h"
 #include "inet/linklayer/ieee80211/mac/originator/QosRtsPolicy.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
@@ -192,24 +192,39 @@ static ProtocolTest retrySuccessor(const char *name, Replacement replacement)
         return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
     };
     auto test = ProtocolTest(name);
-    test.intercept(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).drop())
-        .once(on(sender).signal("packetReceivedFromLower").filterPacket("has(Ieee80211AddbaResponse)").within(1.02));
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test.intercept(tap("radioMedium").from("ap").to("sta1").filterPacket(feedback).nth(1).drop());
+    expectImmediateAddba(test, 1.02, "basic", [](const MatchContext& c) { return c.get("tid").intValue() == 6; });
+    auto receivedFragment = [](const char *sequenceKey) {
+        return selectedOpeningRequestAtAp().assertEvent([sequenceKey](const MatchContext& c) {
+            auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+            return matchesOpeningData(c, *data, BLOCK_ACK) && data->getFragmentNumber() == 0 &&
+                data->getMoreFragments() && !data->getRetry() &&
+                data->getSequenceNumber().get() == c.get(sequenceKey).intValue();
+        }).describe("the AP receives the selected original fragment zero").within(0.002);
+    };
     auto secondFragment = firstFragment;
     test
         .once(firstFragment.capture("first", [sequence](const PacketEvent& event) {
                 retrySuccessorHcf()->recordExpiringSequence(event.packet);
                 return sequence(event);
-            }).describe("fragment 0 of the first MSDU").within(0.01))
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("fragment 0 of the first MSDU").within(0.01))
+        .once(receivedFragment("first"))
         .once(secondFragment.capture("second", [sequence](const PacketEvent& event) {
                 retrySuccessorHcf()->recordReplacement(event.packet);
                 return sequence(event);
-            }).describe("fragment 0 of the second MSDU").within(0.01))
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("fragment 0 of the second MSDU").within(0.01))
+        .once(receivedFragment("second"))
         .once(on("ap.wlan[0].mac").signal("packetSentToLower").filterPacket(feedback)
             .assertEvent([](const MatchContext& c) {
                 auto ack = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto start = ack->getStartingSequenceNumber();
-                return start.get() == c.get("first").intValue() && (start + 1).get() == c.get("second").intValue() &&
-                    ack->getBlockAckBitmap(0).getBit(1) && ack->getBlockAckBitmap(1).getBit(0);
+                return matchesBlockAckTestPeers(c, *ack, true) && ack->getTidInfo() == c.get("tid").intValue() &&
+                    start.get() == c.get("first").intValue() && (start + 1).get() == c.get("second").intValue() &&
+                    ack->getBlockAckBitmap(0).getBit(0) && ack->getBlockAckBitmap(0).getBit(1) &&
+                    ack->getBlockAckBitmap(1).getBit(0);
             }).describe("the AP sends a Basic Block Ack covering both MSDUs").within(0.01))
         .once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 && ieee80211mac.retry == true")
             .assertEvent([](const MatchContext& c) {
@@ -273,7 +288,35 @@ static ProtocolTest retrySuccessor(const char *name, Replacement replacement)
                 return false;
             })
             .describe("HCF discards the first retry's sibling during the PPDU").within(0.00015));
-    if (replacement != Replacement::FITTING && replacement != Replacement::ORDERED)
+    if (replacement == Replacement::NORMAL_ACK || replacement == Replacement::RTS) {
+        if (replacement == Replacement::RTS) {
+            test.once(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211RtsFrame)")
+                .assertEvent([](const MatchContext& c) {
+                    return matchesBlockAckTestPeers(c, *c.event.packet->peekAtFront<Ieee80211RtsFrame>(), false) &&
+                        voiceAccessFunction()->getTxopProcedure()->getStart() > SimTime(c.get("grant").doubleValue());
+                }).capture("openingRequestTree", captureOpeningRequest)
+                .describe("protect the replacement retry with an RTS in a fresh grant").within(0.02));
+            expectOpeningCts(test, apTransmissions);
+        }
+        auto policy = replacement == Replacement::NORMAL_ACK ? NORMAL_ACK : BLOCK_ACK;
+        test.once(on(sender).signal("packetSentToLower").filterPacket("has(Ieee80211DataHeader)")
+            .filterEvent([](const MatchContext& c) {
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return data->getSequenceNumber().get() == c.get("second").intValue() && data->getFragmentNumber() == 0;
+            }).assertEvent([policy](const MatchContext& c) {
+                auto data = c.event.packet->peekAtFront<Ieee80211DataHeader>();
+                return matchesOpeningData(c, *data, policy) && data->getRetry() &&
+                    voiceAccessFunction()->getTxopProcedure()->getStart() > SimTime(c.get("grant").doubleValue());
+            }).capture("openingRequestTree", captureOpeningRequest)
+            .describe("transmit the actual replacement retry in the new grant").within(0.02));
+        if (replacement == Replacement::NORMAL_ACK)
+            expectOpeningResponse(test, openingDataAtAp(NORMAL_ACK), "has(Ieee80211AckFrame)", apTransmissions,
+                    "the selected Normal Ack retry receives its own SIFS ACK");
+        else
+            test.once(openingDataAtAp(BLOCK_ACK).within(0.002));
+        return test;
+    }
+    if (replacement == Replacement::SHORT)
         return test;
     return test.once(on(sender).signal("packetSentToLower").filterPacket("ieee80211mac.type == 40 || has(Ieee80211BasicBlockAckReq)")
             .assertEvent([replacement](const MatchContext& c) {

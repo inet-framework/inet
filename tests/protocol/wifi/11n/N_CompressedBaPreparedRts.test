@@ -121,6 +121,10 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
             .capture("deadline", [=](const PacketEvent& event) {
                 return cValue((txop(event)->getStart() + txop(event)->getLimit()).dbl());
             })
+            .capture("roundTripBound", [](const PacketEvent& event) {
+                simtime_t bound = event.node->getModuleByPath(".wlan[0].mac.hcf")->par("multipleProtectionResponseRoundTripTimeBound");
+                return cValue(bound.raw());
+            })
             .capture("dataSequence", [](const PacketEvent& event) {
                 return cValue(event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get());
             })
@@ -151,14 +155,17 @@ static ProtocolTest preparedRts(const char *testName, bool checkSuccessor, bool 
             .assertEvent([checkOpeningOverrun, staTransmissions](const MatchContext& c) {
                 auto start = staTransmissions->starts.find(c.event.treeId);
                 if (c.event.treeId != c.get("dataTreeId").intValue() || start == staTransmissions->starts.end() ||
-                    start->second.raw() != c.get("dataStart").intValue() || c.event.packet->hasBitError() ||
+                    start->second.raw() != c.get("dataStart").intValue() || !isIntactBlockAckTestFrame(c.event.packet) ||
                     c.event.packet->peekAtFront<Ieee80211DataHeader>()->getSequenceNumber().get() != c.get("dataSequence").intValue())
                     return false;
-                if (!checkOpeningOverrun)
-                    return true;
                 auto receptionEnd = c.event.packet->getTag<SignalTimeInd>()->getEndTime();
                 simtime_t propagation = c.event.node->getModuleByPath("^.radioMedium.propagation")->par("propagationTime");
-                return receptionEnd - propagation > SimTime(c.get("deadline").doubleValue());
+                auto actualEnd = receptionEnd - propagation;
+                auto deadline = SimTime(c.get("deadline").doubleValue());
+                if (checkOpeningOverrun)
+                    return actualEnd > deadline;
+                return actualEnd <= deadline && (c.get("roundTripBound").intValue() == 0 ||
+                    actualEnd <= SimTime(c.get("rtsReservationEnd").doubleValue()));
             })
             .describe("the AP receives that DATA").within(0.003));
     }

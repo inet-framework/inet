@@ -188,11 +188,12 @@ class InterframeHcf : public Hcf {
         auto record = accepted->getBlockAckRecord();
         ASSERT(record->getWindowStart() == SequenceNumberCyclic(recordStart));
         ASSERT(record->hasCompleteReceipt(SequenceNumberCyclic(start)) == (scenario != 2 && scenario != 12));
-        unsigned bitmap = 0;
+        uint64_t bitmap = 0;
         for (int i = 0; i < 64; i++)
             if (record->getCompressedAckState(SequenceNumberCyclic((recordStart + i) % 4096)))
-                bitmap |= 1u << i;
-        ASSERT(bitmap == (scenario == 2 || scenario == 12 ? 9u : 8u));
+                bitmap |= uint64_t(1) << i;
+        if (bitmap != (scenario == 2 || scenario == 12 ? 9u : 8u))
+            throw cRuntimeError("Unexpected bit in the entire 64-bit recipient receipt window");
         auto buffer = recipient->buffer(peer);
         ASSERT(buffer);
         int expectedB = release ? (last + 1) % 4096 :
@@ -286,6 +287,11 @@ class InterframeDriver : public cSimpleModule, public cListener {
     bool recovering = false;
     bool beforeRecoveryChecked = false;
     simtime_t propagation;
+    simtime_t requestEnd = -1;
+    simtime_t firstRifsEnd = -1;
+    Ieee80211FrameType expectedFeedback = ST_ACK;
+    int64_t feedbackTree = -1;
+    int expectedStartingSequence = -1;
 
     void initialize() override {
         scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("start"));
@@ -338,14 +344,39 @@ class InterframeDriver : public cSimpleModule, public cListener {
     }
     void receiveSignal(cComponent *source, simsignal_t signal, cObject *object, cObject *) override {
         Enter_Method_Silent();
+        auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
+        auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
+        auto macHeader = transmission->getPacket()->peekAt<Ieee80211MacHeader>(phy->getChunkLength());
         if (source == receiverRadio) {
             if (malformedTreeId != -1)
                 throw cRuntimeError("Receiver started a transmission after a malformed BAR");
+            if (requestEnd < SIMTIME_ZERO || transmission->getStartTime() != requestEnd + propagation + SimTime(10, SIMTIME_US) ||
+                    macHeader->getType() != expectedFeedback || macHeader->getReceiverAddress() != receiver->peer)
+                throw cRuntimeError("The receiver did not send the addressed response one SIFS after the selected PPDU");
+            feedbackTree = transmission->getPacket()->getTreeId();
+            requestEnd = -1;
             return;
         }
-        auto transmission = check_and_cast<const ITransmission *>(object);
-        auto phy = Ieee80211Radio::peekIeee80211PhyHeaderAtFront(transmission->getPacket());
         auto name = std::string(transmission->getPacket()->getName());
+        if (signal == transmissionStartedSignal) {
+            if (name == "first-no-extension" || name == "first-rifs-default") {
+                firstRifsEnd = transmission->getEndTime();
+                auto length = B(phy->getLengthField());
+                auto extension = transmission->getDuration() -
+                    (ht->getDuration(length) - ht->getSignalExtensionTime());
+                if (extension != (name == "first-no-extension" ? SIMTIME_ZERO : SimTime(6, SIMTIME_US)))
+                    throw cRuntimeError("The first RIFS fixture PPDU has an incorrect signal extension");
+            }
+            if (name == "final" && (scenario == 7 || scenario == 8) &&
+                    (firstRifsEnd < SIMTIME_ZERO || transmission->getStartTime() - firstRifsEnd != SimTime(2, SIMTIME_US)))
+                throw cRuntimeError("The actual DATA PPDUs in the RIFS fixture must be separated by 2 µs");
+            if (name == "first" || name == "final" || name == "rts" || name == "initial-bar" || name == "recovery-bar") {
+                requestEnd = transmission->getEndTime();
+                expectedFeedback = name == "rts" ? ST_CTS : (name == "initial-bar" || name == "recovery-bar") ? ST_BLOCKACK : ST_ACK;
+                if (auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(macHeader))
+                    expectedStartingSequence = bar->getStartingSequenceNumber().get();
+            }
+        }
         if (signal == transmissionEndedSignal && name == "unrelated")
             scheduleFinal(catalog->getSifsTime() + (scenario == 11 ?
                 SimTime::fromRaw(catalog->getSlotTime().raw() / 10 + 1) : SIMTIME_ZERO));
@@ -365,7 +396,17 @@ class InterframeDriver : public cSimpleModule, public cListener {
             auto header = packet->peekAtFront<Ieee80211MacHeader>();
             if (malformedTreeId != -1)
                 throw cRuntimeError("Unexpected response to a malformed BAR");
+            if (packet->getTreeId() != feedbackTree || header->getReceiverAddress() != receiver->peer)
+                throw cRuntimeError("The driver did not receive the selected radio response");
             if (header->getType() == ST_BLOCKACK) {
+                auto ba = packet->peekAtFront<Ieee80211CompressedBlockAck>();
+                if (ba->getTransmitterAddress() != receiver->address() || ba->getTidInfo() != 5 ||
+                        ba->getStartingSequenceNumber().get() != expectedStartingSequence || ba->getBlockAckBitmap().getSize() != 64)
+                    throw cRuntimeError("The received Block Ack has incorrect peer, TID, sequence or bitmap length");
+                for (int bit = 0; bit < 64; bit++) {
+                    if (ba->getBlockAckBitmap().getBit(bit) != (recovering && bit == 0))
+                        throw cRuntimeError("Unexpected received Block Ack bitmap bit %d", bit);
+                }
                 if (recovering)
                     scheduleAfter(SimTime(20, SIMTIME_US), new cMessage("recovered"));
                 else {

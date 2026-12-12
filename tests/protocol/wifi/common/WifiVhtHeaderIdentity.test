@@ -51,12 +51,19 @@ class WifiVhtHeaderIdentityDriver : public cSimpleModule, public cListener
         Enter_Method_Silent();
         ASSERT(signal == transmissionStartedSignal && !checked && selected != nullptr);
         const auto transmission = check_and_cast<const Ieee80211Transmission *>(object);
-        ASSERT(transmission->getMode() == selected);
         const auto packet = transmission->getPacket();
         const auto header = packet->peekAtFront<Ieee80211PhyHeader>();
-        ASSERT(dynamicPtrCast<const Ieee80211VhtPhyHeader>(header) != nullptr);
-        ASSERT(dynamicPtrCast<const Ieee80211HtPhyHeader>(header) == nullptr);
+        if (transmission->getMode() != selected || !dynamicPtrCast<const Ieee80211VhtPhyHeader>(header))
+            throw cRuntimeError("The scheduled VHT PPDU did not use the requested mode and VHT header");
         ASSERT(header->getChunkLength() == selected->getHeaderMode()->getLength());
+        // IEEE Std 802.11-2024, 21.4.3: the 100-byte payload plus
+        // SERVICE and tail needs 32 MCS 0 symbols with one stream or 16
+        // with two. Short GI data is rounded to a four-microsecond boundary.
+        const bool shortGi = par("shortGi");
+        if (transmission->getPreambleDuration() != SimTime(shortGi ? 36 : 32, SIMTIME_US) ||
+                transmission->getHeaderDuration() != SimTime(8, SIMTIME_US) ||
+                transmission->getDataDuration() != SimTime(shortGi ? 60 : 128, SIMTIME_US))
+            throw cRuntimeError("The VHT PPDU did not transmit with the expected part durations");
         checked = true;
         emit(registerSignal("testVhtHeaderIdentity"), 1L);
     }

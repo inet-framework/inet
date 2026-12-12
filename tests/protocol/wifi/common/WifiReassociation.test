@@ -5,7 +5,7 @@ the existing station-agent primitives and verify the request, response and compl
 %file: WifiReassociation.cc
 // Contributor: Miguel González-López (two-access-point reassociation scenario and assertions)
 
-#include "WifiTestSupport.h"
+#include "WifiBlockAckTestSupport.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211AgentSta.h"
 
 namespace inet {
@@ -36,6 +36,12 @@ class WifiReassociationAgent : public Ieee80211AgentSta
         else
             Ieee80211AgentSta::processAuthenticateConfirm(response);
     }
+    virtual void processReassociateConfirm(Ieee80211Prim_ReassociateConfirm *response) override
+    {
+        if (response->getResultCode() != PRC_SUCCESS || response->getAddress() != MacAddress("02:00:00:00:00:02"))
+            throw cRuntimeError("The reassociation confirm did not identify AP B");
+        Ieee80211AgentSta::processReassociateConfirm(response);
+    }
 };
 Define_Module(WifiReassociationAgent);
 
@@ -51,7 +57,12 @@ Define_ProtocolTest(wifi_reassociation)
                       auto body = managementBody<Ieee80211ReassociationRequestFrame>(c.event);
                       return header->getReceiverAddress() == MacAddress("02:00:00:00:00:02") &&
                              body && body->getCurrentAP() == MacAddress("02:00:00:00:00:01");
-                  }).describe("reassociation request to AP B naming AP A").within(0.5))
+                  }).capture("requestTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("reassociation request to AP B naming AP A").within(0.5))
+        .once(on("ap2.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 2")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("requestTree").intValue() && isIntactBlockAckTestFrame(c.event.packet);
+                  }).describe("AP B receives the selected reassociation request").within(0.01))
         .once(on("ap2.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 3")
                   .assertEvent([](const MatchContext& c) {
@@ -59,7 +70,13 @@ Define_ProtocolTest(wifi_reassociation)
                       auto body = managementBody<Ieee80211ReassociationResponseFrame>(c.event);
                       return header->getReceiverAddress() == MacAddress("02:00:00:00:01:01") &&
                              body && body->getStatusCode() == SC_SUCCESSFUL;
-                  }).describe("successful reassociation response from AP B").within(0.5))
+                  }).capture("responseTree", [](const PacketEvent& e) { return cValue(e.treeId); })
+                  .describe("successful reassociation response from AP B").within(0.5))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("ieee80211mac.type == 3")
+                  .assertEvent([](const MatchContext& c) {
+                      return c.event.treeId == c.get("responseTree").intValue() && isIntactBlockAckTestFrame(c.event.packet) &&
+                          c.event.packet->peekAtFront<Ieee80211MgmtHeader>()->getTransmitterAddress() == MacAddress("02:00:00:00:00:02");
+                  }).describe("the station receives that successful response from AP B").within(0.01))
         .once(on("sta1.wlan[0].agent").signal("acceptConfirm").filterValue(PR_REASSOCIATE_CONFIRM)
                   .describe("reassociation completed").within(0.5));
 }

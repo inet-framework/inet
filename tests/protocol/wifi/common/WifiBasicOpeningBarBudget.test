@@ -4,7 +4,7 @@ Size fresh Basic DATA so due feedback can fit the TXOP when possible. Otherwise 
 %extraargs: -r 0..2
 
 %file: BasicOpeningBarBudget.cc
-#include "BlockAckLifecycleTestSupport.h"
+#include "WifiBasicOpeningTestSupport.h"
 #include "inet/queueing/contract/IPacketQueue.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/IIeee80211Mode.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
@@ -57,7 +57,9 @@ static ProtocolTest barBudget(const char *name, bool sameTxop, bool continuation
     auto sifsError = [](const MatchContext& context, const char *capture) {
         return context.event.time - SimTime(context.get(capture).doubleValue());
     };
-    auto test = ProtocolTest(name)
+    auto test = ProtocolTest(name);
+    auto apTransmissions = observeOpeningApTransmissions(test);
+    test
         .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
             .filterPacket("has(Ieee80211AddbaResponse)")
             .assertEvent([](const MatchContext& context) {
@@ -67,14 +69,14 @@ static ProtocolTest barBudget(const char *name, bool sameTxop, bool continuation
             })
             .capture("tid", "Ieee80211AddbaResponse.tid")
             .capture("originator", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211AddbaResponse>()->getReceiverAddress().getInt())); })
-            .capture("peer", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211AddbaResponse>()->getTransmitterAddress().getInt())); })
+            .capture("recipient", [](const PacketEvent& e) { return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211AddbaResponse>()->getTransmitterAddress().getInt())); })
             .describe("the station negotiates Basic Block Ack with A-MSDU support").within(1.019))
         .once(data().assertEvent([=](const MatchContext& context) {
             auto packet = context.event.packet;
             auto header = packet->peekAtFront<Ieee80211DataHeader>();
             return header->getAckPolicy() == BLOCK_ACK &&
                 header->getTransmitterAddress().getInt() == context.get("originator").intValue() &&
-                header->getReceiverAddress().getInt() == context.get("peer").intValue() &&
+                header->getReceiverAddress().getInt() == context.get("recipient").intValue() &&
                 header->getTid() == context.get("tid").intValue() && (continuation ?
                 header->getAMsduPresent() && packet->getDataLength() == aggregateBytes : matchingMsduIsQueued(packet));
         }).capture("openingTxop", txopStart)
@@ -91,7 +93,7 @@ static ProtocolTest barBudget(const char *name, bool sameTxop, bool continuation
             auto header = context.event.packet->peekAtFront<Ieee80211DataHeader>();
             auto delta = sifsError(context, "afterOpening");
             return header->getAckPolicy() == BLOCK_ACK && matchingMsduIsQueued(context.event.packet) &&
-                header->getReceiverAddress().getInt() == context.get("peer").intValue() &&
+                header->getReceiverAddress().getInt() == context.get("recipient").intValue() &&
                 header->getTid() == context.get("tid").intValue() &&
                 header->getSequenceNumber() == SequenceNumberCyclic(context.get("openingSequence").intValue()) + 1 &&
                 txopStart(context.event).doubleValue() == context.get("openingTxop").doubleValue() &&
@@ -102,25 +104,30 @@ static ProtocolTest barBudget(const char *name, bool sameTxop, bool continuation
         test.once(on("sta1.wlan[0].mac.hcf.edca.edcaf[3].contention").signal("backoffStopped").filterValue(0)
             .capture("freshGrant", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
             .describe("the station wins channel access again").within(0.01));
-    return test.once(outbound().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& context) {
+    test.once(outbound().filterPacket("has(Ieee80211BasicBlockAckReq)").assertEvent([=](const MatchContext& context) {
             auto opening = context.get("openingTxop").doubleValue();
             auto current = txopStart(context.event).doubleValue();
             auto delta = sifsError(context, continuation ? "afterContinuation" : "afterOpening");
             auto bar = context.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
             if (bar->getTransmitterAddress().getInt() != context.get("originator").intValue() ||
-                bar->getReceiverAddress().getInt() != context.get("peer").intValue() ||
+                bar->getReceiverAddress().getInt() != context.get("recipient").intValue() ||
                 bar->getTidInfo() != context.get("tid").intValue() ||
                 bar->getStartingSequenceNumber().get() != context.get("openingSequence").intValue())
                 return false;
             return sameTxop ? current == opening && delta >= SimTime(-2, SIMTIME_NS) && delta <= SimTime(2, SIMTIME_NS) :
                 current > opening && current == context.get("freshGrant").doubleValue() && delta > SimTime(2, SIMTIME_NS);
-        }).capture("barStart", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
+        }).capture("openingRequestTree", captureOpeningRequest)
+        .capture("barStart", [](const PacketEvent& event) { return cValue(event.time.dbl()); })
         .capture("sifs", [](const PacketEvent& event) {
             return cValue(event.packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode()->getSifsTime().dbl());
-        }).describe(sameTxop ? "the BAR follows the smaller DATA after SIFS in the same TXOP" : "the BAR starts in a later TXOP").within(0.01))
-        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
-            .filterPacket("has(Ieee80211BasicBlockAck)")
-            .assertEvent([=](const MatchContext& c) {
+        }).describe(sameTxop ? "the BAR follows the smaller DATA after SIFS in the same TXOP" : "the BAR starts in a later TXOP").within(0.01));
+    auto barAtAp = selectedOpeningRequestAtAp().assertEvent([](const MatchContext& c) {
+        auto bar = c.event.packet->peekAtFront<Ieee80211BasicBlockAckReq>();
+        return matchesBlockAckTestPeers(c, *bar, false) && bar->getTidInfo() == c.get("tid").intValue() &&
+            bar->getStartingSequenceNumber().get() == c.get("openingSequence").intValue();
+    }).describe("the AP receives that Basic BAR");
+    expectOpeningResponse(test, barAtAp, "has(Ieee80211BasicBlockAck)", apTransmissions,
+            "the station receives the requested Block Ack", [=](const MatchContext& c) {
                 auto ba = c.event.packet->peekAtFront<Ieee80211BasicBlockAck>();
                 auto grantEnd = SimTime(c.get("grantEnd").doubleValue());
                 auto feedbackTime = c.event.time - SimTime(c.get("barStart").doubleValue());
@@ -131,12 +138,13 @@ static ProtocolTest barBudget(const char *name, bool sameTxop, bool continuation
                 auto budgetMatches = sameTxop ?
                     c.event.time <= grantEnd && aggregateEnd <= grantEnd && aggregateEnd + sifs + feedbackTime > grantEnd :
                     immediateBar - sifs <= grantEnd && immediateBar + feedbackTime > grantEnd;
-                return !c.event.packet->hasBitError() && ba->getTransmitterAddress().getInt() == c.get("peer").intValue() &&
+                return !c.event.packet->hasBitError() && ba->getTransmitterAddress().getInt() == c.get("recipient").intValue() &&
                     ba->getReceiverAddress().getInt() == c.get("originator").intValue() &&
                     ba->getTidInfo() == c.get("tid").intValue() &&
                     ba->getStartingSequenceNumber().get() == c.get("openingSequence").intValue() &&
                     ba->getBlockAckBitmap(0).getBit(0) && (!continuation || ba->getBlockAckBitmap(1).getBit(0)) && budgetMatches;
-            }).describe("the station receives the requested Block Ack").within(0.001));
+            });
+    return test;
 }
 
 Define_ProtocolTest(wifi_basic_opening_bar_same_txop)
