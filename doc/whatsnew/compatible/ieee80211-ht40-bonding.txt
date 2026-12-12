@@ -1,0 +1,5 @@
+IEEE 802.11 HT40 tuning on the mapped 5 GHz band
+
+The dimensional packet radio can use a configured 40 MHz channel on
+the mapped 5 GHz band in n(mixed-5Ghz) mode. On a bonded pair it can
+receive primary-channel HT20 frames and HT40 frames at the pair center.
