@@ -8,15 +8,19 @@ server. They run on the current INET MAC with seed 0. The two
 
 The checker pairs each radio transmission's start and end records and
 reads the actual IEEE 802.11 and UDP headers. Standalone runs check each
-configured client and flow, including the data subtype and TID. In-range cases
-require decoded data at the server and its ACK to the sender after SIFS.
+configured client and flow, including the data subtype, TID and Normal Ack
+policy on QoS DATA. In-range cases match DATA reception to the transmitted
+MPDU bytes and arrival time. Each matching server ACK starts after SIFS and
+is decoded at the client. This covers responses to DATA sent just before
+the trace comparison cutoff.
 The standalone fixtures check 28 us ACK airtime at the 24 Mb/s OFDM
 response rate selected for 54 Mb/s DATA. The historical DCF reference
-configuration uses a fixed 6 Mb/s ACK and checks 44 us. For an
-out-of-range server, the checker requires a retransmission of the same
-datagram with the same MAC Sequence Control and the Retry bit set, and
-checks the server's traces for absence of successful PHY data reception
-and ACK transmissions.
+configuration uses a fixed 6 Mb/s ACK and checks 44 us. For an out-of-range
+server, the checker requires a retransmission for each flow and checks every
+observed attempt's Retry bit independently of that bit. Repeated attempts for
+the same datagram must preserve the MPDU fields and payload apart from Duration,
+Retry and FCS. The traces also check for absence of successful server PHY
+reception and ACK transmissions.
 
 Running the INET checks
 -----------------------
@@ -32,9 +36,15 @@ Python 3.10 or later on PATH:
 For release mode use `opp_run` with `../../../../../src/libINET.so`.
 Each test writes its captures and `inet-tx.out` under `work/<test-name>`.
 The comparison window ends at 1 s. The simulator runs one additional
-millisecond so transmissions already in progress can finish. Four-flow
+millisecond to finish those DATA exchanges and observe their ACKs. Four-flow
 QoS tests send every 20 ms so even the lowest-priority flow reaches the
 radio and can retry when reception fails. The other cases use 100 us.
+For out-of-range traffic, the captures check every retry's MPDU identity
+and minimum delay through ACK timeout and AIFS. Completed single-queue
+sequences must exhaust the configured limit of seven attempts before the
+next datagram transmits. The multi-EDCAF check enforces the over-the-air
+attempt limit because an internal collision can consume a retry opportunity
+without an observable PPDU.
 The post-run output reports the local result and explicitly records an
 ns-3 skip when no reference executable has been supplied.
 
@@ -65,9 +75,11 @@ per-flow regression. The INET reference configuration matches the peer's
 both the DCF and HCF paths. The comparison uses the original TX fields
 of node, access category, application sequence, start time and airtime
 in picoseconds. It preserves capture order except for the two-client ACK
-cases, which historically sorted both traces. A failed command,
-empty or malformed trace, or any mismatch fails the test. The test
-keeps `ns3-reference.out` and `tx-comparison.diff` when available.
+cases, which historically sorted both traces. A failed command or an
+empty or malformed trace fails the test. The comparison reports differences
+and keeps `ns3-reference.out` and `tx-comparison.diff`. To require exact
+equality with the configured reference, set `INET_NS3_REQUIRE_EXACT=1`
+along with `INET_NS3_REFERENCE`.
 
 The exact historical comparison was designed for the removed
 `Ieee80211CompatibleMac`. The ns-3 patch changes backoff randomness,

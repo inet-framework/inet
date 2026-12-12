@@ -60,6 +60,6 @@ network Ns3Test
             parameters:
                 @display("p=61,46");
         }
-        recorder[3]: PcapRecorder;
+        recorder[4]: PcapRecorder;
 }
 

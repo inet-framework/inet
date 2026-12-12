@@ -4,13 +4,14 @@
 """Check the legacy ad hoc scenarios from per-radio INET captures."""
 
 import difflib
+import math
 import os
 import re
 import struct
 import subprocess
 import sys
 from collections import Counter, defaultdict, deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -18,6 +19,11 @@ TRACE_END = 10**12
 SIFS = 16_000_000
 ACK_AIRTIME_6_MBPS = 44_000_000
 ACK_AIRTIME_24_MBPS = 28_000_000
+OFDM_SLOT = 9_000_000
+OFDM_RX_START_DELAY = 20_000_000
+REFERENCE_ACK_TIMEOUT = 69_000_000
+SHORT_RETRY_LIMIT = 7
+AIFS_SLOTS = {None: 2, 6: 2, 5: 2, 0: 3, 1: 7}
 PORTS = (5000, 4000, 80, 21)
 TIDS = (6, 5, 0, 1)
 CATEGORIES = ("AC_VO", "AC_VI", "AC_BE", "AC_BK")
@@ -82,6 +88,13 @@ class DataFrame:
     retry: bool
 
 
+@dataclass
+class FailedExchange:
+    datagram: tuple[bytes, int, int]
+    end: int
+    attempts: int = 1
+
+
 def decode_frame(frame):
     control, = struct.unpack_from("<H", frame)
     subtype = control & 0x00FC
@@ -91,6 +104,7 @@ def decode_frame(frame):
     require(subtype in (0x08, 0x88), f"unexpected frame control {control:#06x}")
     require(not control & 0x0300, "data frame is outside the ad hoc address format")
     qos = subtype == 0x88
+    require(not qos or frame[24] & 0x60 == 0, "expected Normal Ack policy in QoS DATA")
     llc_offset = 26 if qos else 24
     require(frame[llc_offset:llc_offset + 8] == bytes.fromhex("aaaa030000000800"), "expected LLC/SNAP IPv4")
     ip_offset = llc_offset + 8
@@ -104,6 +118,18 @@ def decode_frame(frame):
                      datagram, sequence_control, bool(control & 0x0800))
 
 
+def data_identity(raw_frame):
+    # Duration and FCS can change on a retransmission. Preserve the payload,
+    # addresses, sequence control and other fields while clearing Retry.
+    return raw_frame[:1] + bytes([raw_frame[1] & ~0x08]) + raw_frame[4:-4]
+
+
+def propagation_delay(expect_ack):
+    # Each client is 5 m from the server on the x axis in Ns3Test.ned.
+    height_difference = 1 if expect_ack else 2990
+    return round(math.hypot(5, height_difference) / 299_792_458 * 10**12)
+
+
 def check_exchange(clients, applications, qos, expect_ack, reference_mode):
     server = ADDRESS_PREFIX + b"\x00"
     client_addresses = {ADDRESS_PREFIX + bytes([node]) for node in range(1, clients + 1)}
@@ -113,23 +139,34 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
     ack_airtime = ACK_AIRTIME_6_MBPS if reference_mode and not qos else ACK_AIRTIME_24_MBPS
     data_seen = set()
     retries = set()
-    sent = set()
+    propagation = propagation_delay(expect_ack)
+    originals = {}
+    sent = Counter()
+    later_data = Counter()
     acks = Counter()
+    received_acks = Counter()
     trace = []
     ends = defaultdict(deque)
+    failed_exchanges = {}
+    exhausted_queues = set()
+    single_contention_queue = not qos or applications == 1
+    timeout = REFERENCE_ACK_TIMEOUT if reference_mode else SIFS + OFDM_SLOT + OFDM_RX_START_DELAY
     for address, end, frame in read_capture(Path("tx-end.pcapng")):
         ends[address].append((end, frame))
     for address, start, raw_frame in read_capture(Path("tx-start.pcapng")):
-        if start >= TRACE_END:
-            break
         require(address == server or address in client_addresses, f"unexpected transmitter {address.hex()}")
         node = address[-1]
+        if start >= TRACE_END and not ends[address]:
+            continue  # The last out-of-window transmission can still be on air at shutdown.
         require(ends[address], f"node {node}: transmission has no end record")
         end, end_frame = ends[address].popleft()
         require(end_frame == raw_frame and end > start, f"node {node}: unpaired transmission start/end")
         frame = decode_frame(raw_frame)
         category, datagram = "NA", -1
         if isinstance(frame, DataFrame):
+            if start >= TRACE_END:
+                later_data[end + propagation, raw_frame] += 1
+                continue
             require(address in client_addresses and frame.transmitter == address and frame.receiver == server,
                     f"node {node}: data from the wrong transmitter or to the wrong receiver")
             require(frame.port in flow_tids, f"node {node}: unexpected UDP destination {frame.port}")
@@ -140,16 +177,46 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
             datagram = frame.datagram
             flow = (frame.transmitter, frame.port)
             data_seen.add(flow)
-            if frame.retry:
-                require(replace(frame, retry=False) in sent, f"node {node}: retry has no matching original")
+            datagram_key = (frame.transmitter, frame.port, frame.datagram)
+            original = originals.get(datagram_key)
+            require(frame.retry == (original is not None),
+                    f"node {node}, UDP {frame.port}, datagram {datagram}: wrong Retry bit")
+            identity = data_identity(raw_frame)
+            if original is None:
+                originals[datagram_key] = identity
+            else:
+                require(identity == original, f"node {node}, datagram {datagram}: retry changed MPDU identity")
                 retries.add(flow)
-            sent.add(frame)
+            if not expect_ack:
+                # This workload has a single DCF queue or one EDCAF per TID.
+                # An internal collision can consume retry opportunities without a PPDU.
+                queue = (address, frame.tid)
+                previous = failed_exchanges.get(queue)
+                if previous:
+                    contention_start = previous.end + timeout + SIFS + AIFS_SLOTS[frame.tid] * OFDM_SLOT
+                    require(start >= contention_start,
+                            f"node {node}, TID {frame.tid}: transmission before the failed exchange and AIFS elapsed")
+                if previous and previous.datagram == datagram_key:
+                    previous.attempts += 1
+                    require(previous.attempts <= SHORT_RETRY_LIMIT,
+                            f"node {node}, UDP {frame.port}, datagram {datagram}: exceeded the short retry limit")
+                    previous.end = end
+                else:
+                    require(not frame.retry, f"node {node}, TID {frame.tid}: returned to a discarded datagram")
+                    if previous and single_contention_queue:
+                        require(previous.attempts == SHORT_RETRY_LIMIT,
+                                f"node {node}, TID {frame.tid}: abandoned DATA before exhausting retries")
+                        exhausted_queues.add(queue)
+                    failed_exchanges[queue] = FailedExchange(datagram_key, end)
+            sent[(end + propagation, raw_frame)] += 1
         else:
             require(address == server and frame in client_addresses, f"node {node}: ACK in the wrong direction")
             require(end - start == ack_airtime,
                     f"ACK for {frame.hex()}: wrong airtime ({end - start} ps, expected {ack_airtime} ps)")
             acks[frame, start] += 1
-        trace.append(f"TX: node = {node}, ac = {category}, seq = {datagram}, start = {start}, duration = {end - start}")
+            received_acks[frame, end + propagation, raw_frame] += 1
+        if start < TRACE_END:
+            trace.append(f"TX: node = {node}, ac = {category}, seq = {datagram}, start = {start}, duration = {end - start}")
     require(all(end >= TRACE_END for entries in ends.values() for end, _ in entries),
             "a transmission ended in the comparison window without a matching start")
 
@@ -160,27 +227,48 @@ def check_exchange(clients, applications, qos, expect_ack, reference_mode):
     received_flows = set()
     expected_acks = Counter()
     for address, end, raw_frame in read_capture(Path("server-rx.pcapng")):
-        if end >= TRACE_END:
-            break
+        if later_data[end, raw_frame]:
+            later_data[end, raw_frame] -= 1
+            continue
         frame = decode_frame(raw_frame)
-        require(address == server and isinstance(frame, DataFrame) and frame in sent,
+        require(address == server and isinstance(frame, DataFrame) and sent[end, raw_frame] > 0,
                 "server decoded a frame without a matching transmission")
+        sent[end, raw_frame] -= 1
         received_flows.add((frame.transmitter, frame.port))
-        if end + SIFS < TRACE_END:
-            expected_acks[frame.transmitter, end + SIFS] += 1
+        expected_acks[frame.transmitter, end + SIFS] += 1
+
+    # Include the ACKs owed by pre-boundary DATA even when SIFS ends after
+    # the trace window. Ignore later ACKs for DATA outside that window.
+    completion_limit = max((start for _, start in expected_acks), default=TRACE_END - 1)
+    completion_limit = max(completion_limit, TRACE_END - 1)
+    acks = Counter({key: count for key, count in acks.items() if key[1] <= completion_limit})
+    received_acks = Counter({key: count for key, count in received_acks.items()
+                             if key[1] <= completion_limit + ack_airtime + propagation})
+    client_acks = Counter((address, end, raw_frame)
+                          for address, end, raw_frame in read_capture(Path("client-rx.pcapng"))
+                          if raw_frame[0] & 0xFC == 0xD4 and raw_frame[4:10] == address
+                          and end <= completion_limit + ack_airtime + propagation)
 
     if expect_ack:
         require({address for address, _ in received_flows} == client_addresses,
                 "server did not successfully receive a datagram from every configured client")
         if not reference_mode:
             require(received_flows == required_flows, f"missing successful receive flows: {sorted(required_flows - received_flows)}")
+        require(expected_acks, "no DATA reception had an observed ACK response window")
         require(acks == expected_acks, f"server ACKs differ from received data plus SIFS: "
                 f"missing={dict(expected_acks - acks)}, unexpected={dict(acks - expected_acks)}")
+        require(client_acks == received_acks, f"client ACK reception does not match server transmission: "
+                f"missing={sum((received_acks - client_acks).values())}, "
+                f"unexpected={sum((client_acks - received_acks).values())}")
     else:
-        require(not received_flows and not acks, "out-of-range server decoded data or sent an ACK")
+        require(not received_flows and not acks and not client_acks,
+                "out-of-range exchange decoded data or sent or received an ACK")
         require({address for address, _ in retries} == client_addresses, "a configured client did not retry")
         if not reference_mode:
             require(retries == required_flows, f"missing correlated retries: {sorted(required_flows - retries)}")
+        if single_contention_queue:
+            require({address for address, _ in exhausted_queues} == client_addresses,
+                    "a configured client did not exhaust a complete retry sequence")
     return trace
 
 
@@ -205,14 +293,20 @@ def compare_reference(trace, executable, clients, applications, qos, expect_ack)
         trace = sorted(trace)
     difference = list(difflib.unified_diff(reference, trace, fromfile="ns-3", tofile="INET", lineterm=""))
     Path("tx-comparison.diff").write_text("".join(line + "\n" for line in difference))
-    require(not difference, "ns-3 exact TX comparison failed. See tx-comparison.diff.")
-    print("ns-3 exact TX comparison passed")
+    if difference:
+        message = f"ns-3 TX traces differ ({len(trace)} INET records, {len(reference)} ns-3 records). See tx-comparison.diff."
+        require(os.environ.get("INET_NS3_REQUIRE_EXACT") != "1", message)
+        print(message)
+    else:
+        print("ns-3 exact TX comparison passed")
 
 
 def main():
     clients, applications, qos, expect_ack = map(int, sys.argv[1:])
     scenario = (clients, applications, bool(qos), bool(expect_ack))
     executable = os.environ.get("INET_NS3_REFERENCE")
+    require(executable or os.environ.get("INET_NS3_REQUIRE_EXACT") != "1",
+            "INET_NS3_REQUIRE_EXACT requires INET_NS3_REFERENCE")
     trace = check_exchange(*scenario, bool(executable))
     Path("inet-tx.out").write_text("".join(line + "\n" for line in trace))
     if executable:
