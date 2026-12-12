@@ -1,0 +1,193 @@
+%description:
+Send an addressed Normal Ack A-MSDU in each of the four DS directions.
+Require both MSDUs at the recipient service and the actual SIFS ACK to
+reach the transmitter of the corresponding aggregate.
+
+%file: AmsduNormalAck.cc
+#include "inet/common/Simsignals.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/aggregation/MsduAggregation.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+using namespace inet::physicallayer;
+
+namespace Ieee80211AmsduNormalAck_1 {
+
+class AmsduReceiverMac : public Ieee80211Mac
+{
+  public:
+    std::vector<uint8_t> delivered;
+
+    void sendUpFrame(Packet *frame) override
+    {
+        auto header = frame->popAtFront<Ieee80211DataHeader>();
+        frame->popAtBack<Ieee80211MacTrailer>(B(4));
+        if (header->getAMsduPresent() || frame->getDataLength() != B(1))
+            throw cRuntimeError("Expected one deaggregated MSDU");
+        delivered.push_back(frame->peekDataAsBytes()->getBytes().at(0));
+        delete frame;
+    }
+};
+
+Define_Module(AmsduReceiverMac);
+
+class AmsduAckProbe : public cSimpleModule, public cListener
+{
+    Ieee80211Mac *sender = nullptr;
+    AmsduReceiverMac *receiver = nullptr;
+    std::map<msgid_t, simtime_t> departures;
+    std::map<msgid_t, simtime_t> receptions;
+    std::vector<msgid_t> receivedAcks;
+
+    void receiveSignal(cComponent *source, simsignal_t id, cObject *value, cObject *) override
+    {
+        if (id == transmissionStartedSignal) {
+            const auto *tx = check_and_cast<const ITransmission *>(value);
+            departures.emplace(tx->getPacket()->getTreeId(), tx->getStartTime());
+        }
+        else {
+            auto packet = check_and_cast<Packet *>(value);
+            if (packet->hasBitError())
+                return;
+            receptions.emplace(packet->getTreeId(), packet->getTag<SignalTimeInd>()->getEndTime());
+            if (source == sender) {
+                auto header = packet->peekAtFront<Ieee80211MacHeader>();
+                if (header->getType() == ST_ACK && header->getReceiverAddress() == sender->getAddress())
+                    receivedAcks.push_back(packet->getTreeId());
+            }
+        }
+    }
+
+    Packet *makeAggregate(int direction)
+    {
+        std::vector<Packet *> subframes;
+        const bool toDS = (direction & 2) != 0;
+        const bool fromDS = (direction & 1) != 0;
+        for (int i = 0; i < 2; i++) {
+            auto header = makeShared<Ieee80211DataHeader>();
+            header->setType(ST_DATA_WITH_QOS);
+            header->setChunkLength(B(toDS && fromDS ? 32 : 26));
+            header->setToDS(toDS);
+            header->setFromDS(fromDS);
+            header->setReceiverAddress(receiver->getAddress());
+            header->setTransmitterAddress(sender->getAddress());
+            header->setAddress3(MacAddress("02:00:00:00:00:03"));
+            header->setAddress4(MacAddress("02:00:00:00:00:04"));
+            header->setTid(5);
+            header->setAckPolicy(NORMAL_ACK);
+            header->setSequenceNumber(SequenceNumberCyclic(direction));
+            header->setDurationField(SimTime(60, SIMTIME_US));
+            auto frame = new Packet("msdu", header);
+            frame->insertAtBack(makeShared<BytesChunk>(std::vector<uint8_t>{static_cast<uint8_t>(2 * direction + i)}));
+            auto trailer = makeShared<Ieee80211MacTrailer>();
+            trailer->setFcsMode(FCS_DECLARED_CORRECT);
+            frame->insertAtBack(trailer);
+            subframes.push_back(frame);
+        }
+        MsduAggregation aggregation;
+        auto frame = aggregation.aggregateFrames(&subframes);
+        auto sequencedHeader = frame->removeAtFront<Ieee80211DataHeader>();
+        sequencedHeader->setSequenceNumber(SequenceNumberCyclic(direction));
+        sequencedHeader->setDurationField(SimTime(60, SIMTIME_US));
+        frame->insertAtFront(sequencedHeader);
+        auto trailer = frame->removeAtBack<Ieee80211MacTrailer>(B(4));
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        frame->insertAtBack(trailer);
+        auto header = frame->peekAtFront<Ieee80211DataHeader>();
+        if (!header->getAMsduPresent() || header->getToDS() != toDS || header->getFromDS() != fromDS)
+            throw cRuntimeError("Wrong addressed aggregate for the selected DS direction");
+        frame->addTag<Ieee80211ModeReq>()->setMode(Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)")->getMode(bps(6500000)));
+        return frame;
+    }
+
+  public:
+    AmsduAckProbe() : cSimpleModule(65536) {}
+
+  protected:
+    void activity() override
+    {
+        auto senderRadio = getModuleByPath("^.sender.wlan[0].radio");
+        auto receiverRadio = getModuleByPath("^.receiver.wlan[0].radio");
+        sender = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.sender.wlan[0].mac"));
+        receiver = check_and_cast<AmsduReceiverMac *>(getModuleByPath("^.receiver.wlan[0].mac"));
+        sender->subscribe(packetReceivedFromLowerSignal, this);
+        receiver->subscribe(packetReceivedFromLowerSignal, this);
+        senderRadio->subscribe(transmissionStartedSignal, this);
+        receiverRadio->subscribe(transmissionStartedSignal, this);
+        wait(SimTime(1, SIMTIME_MS));
+        std::vector<uint8_t> expectedDelivery;
+        for (int direction = 0; direction < 4; direction++) {
+            auto frame = makeAggregate(direction);
+            auto tree = frame->getTreeId();
+            sender->sendDownFrame(frame);
+            wait(SimTime(500, SIMTIME_US));
+            expectedDelivery.push_back(2 * direction);
+            expectedDelivery.push_back(2 * direction + 1);
+            if (receivedAcks.size() != size_t(direction + 1) || receiver->delivered != expectedDelivery ||
+                    !departures.count(tree) || !receptions.count(tree) ||
+                    !departures.count(receivedAcks.back()) ||
+                    departures.at(receivedAcks.back()) != receptions.at(tree) + SimTime(10, SIMTIME_US))
+                throw cRuntimeError("Missing selected A-MSDU delivery or SIFS ACK in DS direction %d", direction);
+        }
+        senderRadio->unsubscribe(transmissionStartedSignal, this);
+        receiverRadio->unsubscribe(transmissionStartedSignal, this);
+        sender->unsubscribe(packetReceivedFromLowerSignal, this);
+        receiver->unsubscribe(packetReceivedFromLowerSignal, this);
+        EV_INFO << "All four A-MSDU DS directions delivered with the required SIFS ACK.\n";
+    }
+};
+
+Define_Module(AmsduAckProbe);
+
+} // namespace Ieee80211AmsduNormalAck_1
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+module AmsduReceiverMac extends Ieee80211Mac
+{
+    parameters:
+        @class(AmsduReceiverMac);
+}
+
+simple AmsduAckProbe
+{
+}
+
+network AmsduAckNetwork
+{
+    submodules:
+        radioMedium: Ieee80211ScalarRadioMedium;
+        sender: WirelessHost;
+        receiver: WirelessHost;
+        probe: AmsduAckProbe;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AmsduAckNetwork
+ned-path = .;../../../../src
+sim-time-limit = 4ms
+*.receiver.wlan[0].mac.typename = "AmsduReceiverMac"
+*.sender.wlan[0].address = "02:00:00:00:00:02"
+*.receiver.wlan[0].address = "02:00:00:00:00:01"
+**.wlan[0].agent.typename = ""
+**.wlan[0].mgmt.typename = "Ieee80211MgmtAdhoc"
+**.wlan[0].opMode = "n(mixed-2.4Ghz)"
+**.wlan[0].mac.qosStation = true
+**.wlan[0].radio.bandName = "2.4 GHz"
+**.wlan[0].radio.channelNumber = 0
+**.mobility.initFromDisplayString = false
+**.mobility.initialX = 0m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+
+%contains: stdout
+All four A-MSDU DS directions delivered with the required SIFS ACK.
