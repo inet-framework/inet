@@ -48,6 +48,7 @@ class RetransmissionAuditDcf : public Dcf
     std::string actions;
     std::map<int64_t, Ptr<const ieee80211::Ieee80211DataOrMgmtHeader>> attemptedData;
     std::set<int64_t> transmittedData;
+    std::set<int64_t> completedData;
     std::set<std::string> acknowledged;
     std::set<std::string> delivered;
     size_t attempt = 0;
@@ -72,6 +73,7 @@ class RetransmissionAuditDcf : public Dcf
         if (stage == INITSTAGE_LAST) {
             actions = getSystemModule()->getModuleByPath("receiver.wlan[0].mac")->par("actions").stdstringValue();
             getSystemModule()->getModuleByPath("receiver.app[0]")->subscribe(packetReceivedSignal, this);
+            subscribe(packetDroppedSignal, this);
         }
     }
 
@@ -82,6 +84,14 @@ class RetransmissionAuditDcf : public Dcf
             if (!delivered.insert(packet->getName()).second)
                 throw cRuntimeError("Duplicate payload delivered in the retransmission script");
         }
+        else if (source == this && id == packetDroppedSignal) {
+            auto packet = check_and_cast<const Packet *>(object);
+            auto drop = check_and_cast<const PacketDropDetails *>(details);
+            if (drop->getReason() != RETRY_LIMIT_REACHED || waitingForResponse ||
+                    packet->getTreeId() != protectedTree || !attemptedData.count(protectedTree) ||
+                    !completedData.insert(protectedTree).second)
+                throw cRuntimeError("A retry-limit discard did not retire the selected DATA exactly once");
+        }
         else
             Dcf::receiveSignal(source, id, object, details);
     }
@@ -91,13 +101,15 @@ class RetransmissionAuditDcf : public Dcf
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         if (header->getType() != ST_RTS && header->getType() != ST_DATA)
             throw cRuntimeError("Unexpected sender transmission in the retransmission script");
-        if (waitingForResponse || attempt >= actions.size())
+        if (waitingForResponse || attempt >= actions.size() || completedData.count(packet->getTreeId()))
             throw cRuntimeError("Unexpected additional retransmission attempt");
         protectingWithRts = header->getType() == ST_RTS;
         waitingForResponse = true;
         requestTree = packet->getTreeId();
         auto protectedPacket = protectingWithRts ? channelAccess->getInProgressFrames()->getFrameToTransmit() : packet;
         protectedTree = protectedPacket->getTreeId();
+        if (completedData.count(protectedTree))
+            throw cRuntimeError("The sender attempted a frame whose exchange had already ended");
         auto data = protectedPacket->peekAtFront<Ieee80211DataOrMgmtHeader>();
         auto previous = attemptedData.emplace(protectedTree, data).first;
         if (previous->second->getSequenceNumber() != data->getSequenceNumber() ||
@@ -119,8 +131,9 @@ class RetransmissionAuditDcf : public Dcf
                 header->getType() != (protectingWithRts ? ST_CTS : ST_ACK))
             throw cRuntimeError("Expected addressed CTS for RTS or ACK for DATA");
         completeAttempt(true, request->getTreeId());
-        if (!protectingWithRts && !acknowledged.insert(request->getName()).second)
-            throw cRuntimeError("A DATA payload was acknowledged twice");
+        if (!protectingWithRts && (!acknowledged.insert(request->getName()).second ||
+                !completedData.insert(protectedTree).second))
+            throw cRuntimeError("A DATA payload was retired by acknowledgement twice");
         Dcf::originatorProcessReceivedFrame(packet, request);
     }
 
@@ -152,10 +165,16 @@ class RetransmissionAuditDcf : public Dcf
         if (channelAccess->getPendingQueue()->getNumPackets() || channelAccess->getInProgressFrames()->getLength() ||
                 tx->hasTransmission())
             throw cRuntimeError("The sender retained queued, in-progress or transmitting packets after the script completed");
+        if (completedData.size() != attemptedData.size())
+            throw cRuntimeError("Expected one terminal acknowledgement or retry-limit discard per attempted DATA");
         for (const auto& entry : attemptedData) {
-            if (ackHandler->getAckStatus(entry.second) != ieee80211::AckHandler::Status::FRAME_NOT_YET_TRANSMITTED)
-                throw cRuntimeError("The sender retained ACK state for a completed or discarded DATA frame");
+            if (ackHandler->getAckStatus(entry.second) != ieee80211::AckHandler::Status::FRAME_NOT_YET_TRANSMITTED ||
+                    recoveryProcedure->getShortRetryCount(nullptr, entry.second) != 0 ||
+                    recoveryProcedure->getLongRetryCount(nullptr, entry.second) != 0)
+                throw cRuntimeError("The sender retained ACK or retry state for a completed or discarded DATA frame");
         }
+        unsubscribe(packetDroppedSignal, this);
+        getSystemModule()->getModuleByPath("receiver.app[0]")->unsubscribe(packetReceivedSignal, this);
         EV_INFO << "All scripted exchange outcomes and application payloads verified.\n";
         cSimpleModule::finish();
     }
