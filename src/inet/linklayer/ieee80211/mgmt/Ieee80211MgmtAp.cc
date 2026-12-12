@@ -375,7 +375,13 @@ void Ieee80211MgmtAp::handleAssociationRequestFrame(Packet *packet, const Ptr<co
         return;
     }
 
-    const auto& requestBody = packet->peekData<Ieee80211AssociationRequestFrame>();
+    const auto& requestBody = packet->peekData<Ieee80211AssociationRequestFrame>(
+            Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE);
+    if (!requestBody->isCorrect() || requestBody->isIncomplete()) {
+        EV_WARN << "Ignoring malformed Association Request from " << header->getTransmitterAddress() << "\n";
+        delete packet;
+        return;
+    }
     Ieee80211RateSetState peerRateSet;
     try {
         peerRateSet = makeRateSet(requestBody->getSupportedRates(), requestBody->getExtendedSupportedRatesPresent(),
@@ -469,7 +475,13 @@ void Ieee80211MgmtAp::handleReassociationRequestFrame(Packet *packet, const Ptr<
         return;
     }
 
-    const auto& requestBody = packet->peekData<Ieee80211ReassociationRequestFrame>();
+    const auto& requestBody = packet->peekData<Ieee80211ReassociationRequestFrame>(
+            Chunk::PF_ALLOW_INCORRECT | Chunk::PF_ALLOW_INCOMPLETE);
+    if (!requestBody->isCorrect() || requestBody->isIncomplete()) {
+        EV_WARN << "Ignoring malformed Reassociation Request from " << header->getTransmitterAddress() << "\n";
+        delete packet;
+        return;
+    }
     bool sameAp = requestBody->getCurrentAP() == mib->address;
     Ieee80211RateSetState peerRateSet;
     try {

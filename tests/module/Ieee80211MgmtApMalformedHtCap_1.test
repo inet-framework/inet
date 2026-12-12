@@ -3,6 +3,9 @@ Verify that an AP safely validates peer-provided HT Capabilities in
 Association Request and Reassociation Request frames, rejecting malformed
 field-based elements with SC_UNSUP_CAP without terminating the simulation.
 Out-of-range exponents exercise internal validation because the wire field is two bits wide.
+In both request subtypes, the AP must safely ignore a received body with
+contradictory serialized Tx MCS flags. The same bytes with valid flags
+must produce the normal positive response.
 
 %file: TestIeee80211MgmtApMalformedHtCap.cc
 // Author: Miguel González-López
@@ -10,13 +13,17 @@ Out-of-range exponents exercise internal validation because the wire field is tw
 #include <vector>
 #include <string>
 
+#include "inet/common/Simsignals.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211HtMgmtElements.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtAp.h"
 #include "inet/linklayer/ieee80211/mac/contract/FrameTransmissionDetails_m.h"
 #include "inet/linklayer/ieee80211/mgmt/Ieee80211MgmtTransactionTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -24,6 +31,43 @@ namespace ieee80211 {
 class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
 {
   public:
+    Packet *makeRadioRequest(const MacAddress& station, bool reassociation, bool malformed)
+    {
+        Enter_Method("makeRadioRequest");
+        Ptr<Ieee80211AssociationRequestFrame> body;
+        if (reassociation) {
+            auto request = makeShared<Ieee80211ReassociationRequestFrame>();
+            request->setCurrentAP(mib->address);
+            body = request;
+        }
+        else
+            body = makeShared<Ieee80211AssociationRequestFrame>();
+        body->setSSID("SSID");
+        setSupportedRateElements(body);
+        setHtCapabilities(body, mib->localHtCapabilities);
+        body->setChunkLength(B((reassociation ? 12 : 6) + strlen(body->getSSID())) +
+                             getSupportedRateElementsLength(body) + getHtMgmtElementsLength(body));
+        auto bytes = Packet("valid-request", body).peekDataAsBytes()->getBytes();
+        if (malformed)
+            bytes.at(bytes.size() - 26 + 3 + 12) = 0x02;
+        auto header = makeShared<Ieee80211MgmtHeader>();
+        header->setType(reassociation ? ST_REASSOCIATIONREQUEST : ST_ASSOCIATIONREQUEST);
+        header->setDurationField(SIMTIME_ZERO);
+        header->setReceiverAddress(mib->address);
+        header->setTransmitterAddress(station);
+        header->setAddress3(mib->address);
+        header->setSequenceNumber(SequenceNumberCyclic((reassociation ? 2 : 0) + (malformed ? 0 : 1)));
+        auto packet = new Packet("radio-association-request", header);
+        packet->insertAtBack(makeShared<BytesChunk>(bytes));
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        packet->insertAtBack(trailer);
+        packet->addTag<physicallayer::Ieee80211ModeReq>()->setMode(
+            physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)")->getMode(bps(6000000)));
+        drop(packet);
+        return packet;
+    }
+
     struct SentFrame {
         std::string name;
         int subtype = -1;
@@ -190,12 +234,53 @@ class Ieee80211MgmtApMalformedHtCapAp : public Ieee80211MgmtAp
 
 Define_Module(Ieee80211MgmtApMalformedHtCapAp);
 
-class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
+class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule, public cListener
 {
+    std::set<msgid_t> received;
+
   public:
     Ieee80211MgmtApMalformedHtCapTest() : cSimpleModule(65536) {}
 
   protected:
+    void receiveSignal(cComponent *, simsignal_t id, cObject *value, cObject *) override {
+        auto packet = check_and_cast<Packet *>(value);
+        if (!packet->hasBitError() && packet->findTag<SignalTimeInd>())
+            received.insert(packet->getTreeId());
+    }
+
+    void checkRadioRequests(Ieee80211MgmtApMalformedHtCapAp *mgmt, Ieee80211Mib *mib, const MacAddress& station)
+    {
+        auto apMac = getModuleByPath("^.ap.wlan[0].mac");
+        auto peer = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.peer.wlan[0].mac"));
+        apMac->subscribe(packetReceivedFromLowerSignal, this);
+        for (bool reassociation : {false, true}) {
+            const auto responsesBefore = mgmt->sentFrames.size();
+            const auto stateBefore = mib->bssAccessPointData.stations.at(station);
+            for (bool malformed : {true, false}) {
+                auto packet = mgmt->makeRadioRequest(station, reassociation, malformed);
+                const auto tree = packet->getTreeId();
+                peer->sendDownFrame(packet);
+                wait(SimTime(500, SIMTIME_US));
+                if (!received.count(tree))
+                    throw cRuntimeError("The AP did not receive the selected Association or Reassociation Request");
+                if (malformed) {
+                    if (mgmt->sentFrames.size() != responsesBefore || mgmt->hasPendingAssociation(station) ||
+                            mib->bssAccessPointData.stations.at(station) != stateBefore)
+                        throw cRuntimeError("Malformed received request changed the peer association");
+                }
+                else {
+                    const auto subtype = reassociation ? ST_REASSOCIATIONRESPONSE : ST_ASSOCIATIONRESPONSE;
+                    if (mgmt->sentFrames.size() != responsesBefore + 1 ||
+                            mgmt->getSubmittedResponse().statusCode != SC_SUCCESSFUL ||
+                            mgmt->getSubmittedResponse().subtype != subtype)
+                        throw cRuntimeError("The well-formed radio control did not produce the expected response");
+                    mgmt->finishResponse(station, subtype);
+                }
+            }
+        }
+        apMac->unsubscribe(packetReceivedFromLowerSignal, this);
+    }
+
     virtual void activity() override
     {
         auto mgmt = check_and_cast<Ieee80211MgmtApMalformedHtCapAp *>(getModuleByPath("^.ap.wlan[0].mgmt"));
@@ -289,6 +374,8 @@ class Ieee80211MgmtApMalformedHtCapTest : public cSimpleModule
         ASSERT(!mgmt->hasPendingAssociation(sta1));
         ASSERT(mib->bssAccessPointData.stations.at(sta1) == (status == SC_SUCCESSFUL ? Ieee80211Mib::ASSOCIATED : Ieee80211Mib::AUTHENTICATED));
         std::cout << "Contradictory Tx MCS association response checked.\n";
+        checkRadioRequests(mgmt, mib, sta2);
+        std::cout << "Malformed radio requests ignored; valid controls accepted.\n";
     }
 };
 
@@ -302,6 +389,7 @@ Define_Module(Ieee80211MgmtApMalformedHtCapTest);
 import inet.common.SimpleModule;
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtAp;
 import inet.node.wireless.AccessPoint;
+import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 
 simple Ieee80211MgmtApMalformedHtCapAp extends Ieee80211MgmtAp
@@ -324,6 +412,7 @@ network Ieee80211MgmtApMalformedHtCapNetwork
             parameters:
                 wlan[*].mgmt.typename = "Ieee80211MgmtApMalformedHtCapAp";
         }
+        peer: WirelessHost;
         test: Ieee80211MgmtApMalformedHtCapTest;
 }
 
@@ -332,7 +421,7 @@ network Ieee80211MgmtApMalformedHtCapNetwork
 [General]
 network = Ieee80211MgmtApMalformedHtCapNetwork
 ned-path = .;../../../../src;../../lib
-sim-time-limit = 1ms
+sim-time-limit = 3ms
 cmdenv-express-mode = false
 record-vector-results = false
 record-scalar-results = false
@@ -340,6 +429,10 @@ record-scalar-results = false
 *.ap.wlan[0].mgmt.beaconInterval = 10s
 *.ap.wlan[0].address = "02:00:00:00:00:01"
 *.ap.wlan[0].radio.channelNumber = 6
+*.peer.wlan[0].address = "02:00:00:00:00:0A"
+*.peer.wlan[0].radio.channelNumber = 6
+*.peer.wlan[0].mgmt.typename = "Ieee80211MgmtAdhoc"
+*.peer.wlan[0].agent.typename = ""
 **.wlan[*].opMode = "n(mixed-2.4Ghz)"
 **.wlan[*].bitrate = 65Mbps
 **.wlan[*].radio.bandName = "2.4 GHz"
@@ -371,3 +464,6 @@ Malformed ReassociationRequest (exponent -1) refused with SC_UNSUP_CAP.
 
 %contains: stdout
 Contradictory Tx MCS association response checked.
+
+%contains: stdout
+Malformed radio requests ignored; valid controls accepted.
