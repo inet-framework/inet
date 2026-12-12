@@ -9,6 +9,8 @@ The control retains eligible VI and must preserve the genuine collision.
 The third run gives BE an accepted agreement with SSN zero and two DATA frames.
 An internal collision discards sequence zero before transmission.
 HCF must retire that agreement and queue DELBA before a successor can transmit.
+The peer must receive DELBA, retire its corresponding agreement, and return a
+Normal Ack after SIFS.
 
 %extraargs: -r 0..2
 
@@ -17,6 +19,7 @@ HCF must retire that agreement and queue DELBA before a successor can transmit.
 #include "inet/common/packet/chunk/ByteCountChunk.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
+#include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/contract/IContention.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
@@ -97,21 +100,86 @@ class DeferredCollisionHcf : public Hcf {
 };
 Define_Module(DeferredCollisionHcf);
 
+class DeferredCollisionRecipient : public RecipientBlockAckAgreementHandler {
+  public:
+    void accept(const MacAddress& originator) {
+        auto agreement = new RecipientBlockAckAgreement(originator, 0, SequenceNumberCyclic(0), 64, SIMTIME_ZERO);
+        agreement->addbaResposneSent();
+        agreement->calculateExpirationTime();
+        blockAckAgreements[{originator, 0}] = agreement;
+    }
+};
+
+class DeferredCollisionPeerHcf : public Hcf {
+    const MacAddress originator{"02:00:00:00:00:01"};
+
+  public:
+    msgid_t delbaTree = -1;
+    msgid_t ackTree = -1;
+
+    void prepare() {
+        Enter_Method("prepare");
+        delete recipientBlockAckAgreementHandler;
+        auto handler = new DeferredCollisionRecipient();
+        recipientBlockAckAgreementHandler = handler;
+        handler->accept(originator);
+    }
+
+    bool hasAgreement() const {
+        return recipientBlockAckAgreementHandler->getAgreement(0, originator) != nullptr;
+    }
+
+  protected:
+    void transmitControlResponseFrame(Packet *response, const Ptr<const Ieee80211MacHeader>& header,
+            Packet *request, const Ptr<const Ieee80211MacHeader>& requestHeader) override {
+        if (header->getType() == ST_ACK && dynamicPtrCast<const Ieee80211Delba>(requestHeader)) {
+            delbaTree = request->getTreeId();
+            ackTree = response->getTreeId();
+        }
+        Hcf::transmitControlResponseFrame(response, header, request, requestHeader);
+    }
+
+    void sendUp(const std::vector<Packet *>& frames) override {
+        for (auto frame : frames)
+            delete frame;
+    }
+};
+Define_Module(DeferredCollisionPeerHcf);
+
 class DeferredCollisionTest : public cSimpleModule, public cListener {
     int collisions = 0;
     int bestEffortRetryDrops = 0;
     int64_t firstBestEffortTreeId = -1;
     simtime_t bestEffortDropAt = SIMTIME_MAX;
     simtime_t delbaOverTheAir = SIMTIME_MAX;
+    simtime_t delbaEnd = SIMTIME_MAX;
+    simtime_t peerAckStart = SIMTIME_MAX;
+    msgid_t delbaTree = -1;
+    bool receivedDelbaAck = false;
+    DeferredCollisionPeerHcf *peer = nullptr;
   protected:
     void receiveSignal(cComponent *, simsignal_t, unsigned long count, cObject *) override { collisions += count; }
-    void receiveSignal(cComponent *, simsignal_t, cObject *object, cObject *details) override {
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *details) override {
+        if (signal == packetReceivedFromLowerSignal) {
+            auto packet = check_and_cast<Packet *>(object);
+            if (!packet->hasBitError() && packet->getTreeId() == peer->ackTree &&
+                    packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_ACK)
+                receivedDelbaAck = true;
+            return;
+        }
         if (auto transmission = dynamic_cast<const physicallayer::ITransmission *>(object)) {
             auto packet = transmission->getPacket();
             auto phyHeader = physicallayer::Ieee80211Radio::peekIeee80211PhyHeaderAtFront(packet);
-            auto delba = dynamicPtrCast<const Ieee80211Delba>(packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength()));
-            if (delba && delba->getTid() == 0)
+            auto header = packet->peekAt<Ieee80211MacHeader>(phyHeader->getChunkLength());
+            auto delba = dynamicPtrCast<const Ieee80211Delba>(header);
+            if (delba && delba->getTid() == 0) {
                 delbaOverTheAir = transmission->getStartTime();
+                delbaEnd = transmission->getEndTime();
+                delbaTree = packet->getTreeId();
+            }
+            if (peer && packet->getTreeId() == peer->ackTree && header->getType() == ST_ACK &&
+                    header->getReceiverAddress() == MacAddress("02:00:00:00:00:01"))
+                peerAckStart = transmission->getStartTime();
             return;
         }
         auto drop = check_and_cast<PacketDropDetails *>(details);
@@ -150,6 +218,18 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
         hcf->subscribe(packetDroppedSignal, this);
         auto radio = getModuleByPath("^.host.wlan[0].radio");
         radio->subscribe(transmissionStartedSignal, this);
+        cModule *hostMac = nullptr;
+        cModule *peerRadio = nullptr;
+        if (scenario == 2) {
+            peer = check_and_cast<DeferredCollisionPeerHcf *>(getModuleByPath("^.peer.wlan[0].mac.hcf"));
+            peer->prepare();
+            if (!peer->hasAgreement())
+                throw cRuntimeError("Peer did not start with the targeted Block Ack agreement");
+            hostMac = getModuleByPath("^.host.wlan[0].mac");
+            peerRadio = getModuleByPath("^.peer.wlan[0].radio");
+            hostMac->subscribe(packetReceivedFromLowerSignal, this);
+            peerRadio->subscribe(transmissionStartedSignal, this);
+        }
         accept(hcf, 5);
         accept(hcf, 0);
         if (scenario == 2)
@@ -184,6 +264,11 @@ class DeferredCollisionTest : public cSimpleModule, public cListener {
             if (!(bestEffortDropAt <= hcf->teardownSubmittedAt && hcf->teardownSubmittedAt < delbaOverTheAir &&
                     delbaOverTheAir < simTime()))
                 throw cRuntimeError("A later grant must actually transmit the collision-driven DELBA");
+            if (delbaTree != peer->delbaTree || peer->hasAgreement() || !receivedDelbaAck ||
+                    peerAckStart != delbaEnd + SimTime(16, SIMTIME_US))
+                throw cRuntimeError("Peer must retire the matching DELBA agreement and return the SIFS ACK");
+            hostMac->unsubscribe(packetReceivedFromLowerSignal, this);
+            peerRadio->unsubscribe(transmissionStartedSignal, this);
             std::cout << "First-DATA collision retires the agreement before successor transmission.\n";
         }
         hcf->unsubscribe(Hcf::edcaCollisionDetectedSignal, this);
@@ -202,11 +287,15 @@ import inet.node.inet.WirelessHost;
 import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 module DeferredCollisionHcf extends Hcf { parameters: @class(::DeferredCollisionHcf); }
+module DeferredCollisionPeerHcf extends Hcf { parameters: @class(::DeferredCollisionPeerHcf); }
 simple DeferredCollisionTest { parameters: int scenario; @class(::DeferredCollisionTest); }
 network DeferredCollisionNetwork {
+    parameters:
+        bool realPeer;
     submodules:
         radioMedium: Ieee80211ScalarRadioMedium;
         host: WirelessHost;
+        peer: WirelessHost if realPeer;
         test: DeferredCollisionTest;
 }
 
@@ -220,12 +309,14 @@ cmdenv-express-mode = true
 record-scalar-results = false
 record-vector-results = false
 *.test.scenario = ${scenario=0,1,2}
+*.realPeer = ${scenario} == 2
 **.wlan[*].agent.typename = ""
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "a"
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.qosStation = true
-**.wlan[*].mac.hcf.typename = "DeferredCollisionHcf"
+*.host.wlan[0].mac.hcf.typename = "DeferredCollisionHcf"
+*.peer.wlan[0].mac.hcf.typename = "DeferredCollisionPeerHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
 **.wlan[*].mac.hcf.originatorMacDataService.msduAggregationPolicy.typename = ""
@@ -236,6 +327,7 @@ record-vector-results = false
 **.wlan[*].mac.hcf.edca.edcaf[*].aifsn = 2
 **.wlan[*].mac.hcf.edca.edcaf[*].recoveryProcedure.shortRetryLimit = 1
 *.host.wlan[0].address = "02:00:00:00:00:01"
+*.peer.wlan[0].address = "02:00:00:00:00:02"
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m

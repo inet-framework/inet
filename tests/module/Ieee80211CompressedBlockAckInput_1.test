@@ -7,10 +7,11 @@ An active Compressed agreement rejects Block Ack policy fragmented DATA before c
 Normal Ack policy fragments each require an immediate acknowledgment.
 Non-QoS DATA bypasses receipt and reorder state for a TID 0 agreement, including ordinary fragment reassembly.
 A valid Compressed BAR without an agreement requests DELBA. A malformed BAR does not.
-The fixture supplies an accepted agreement. It does not test ADDBA negotiation or wireless reception.
-The separate Compressed exchange fixture tests negotiation and frame exchange.
+The fixture supplies accepted agreements. Its radio run matches each Normal
+Ack and each delivered payload after QoS and non-QoS DATA reception.
+The separate Compressed exchange fixture tests negotiation.
 
-%extraargs: -r 0..1
+%extraargs: -r 0..2
 
 %file: CompressedInput.cc
 // Author: Miguel González-López
@@ -19,6 +20,8 @@ The separate Compressed exchange fixture tests negotiation and frame exchange.
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/blockack/RecipientBlockAckAgreementHandler.h"
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::ieee80211 {
@@ -97,6 +100,7 @@ class CompressedInputHcf : public Hcf {
     int deliveries = 0;
     int delbas = 0;
     int64_t injectedTree = -1;
+    bool radioRun = false;
     std::vector<std::pair<int, std::vector<uint8_t>>> deliveredPayloads;
     const MacAddress peer = MacAddress("02:00:00:00:00:02");
     const MacAddress absent = MacAddress("02:00:00:00:00:04");
@@ -178,40 +182,38 @@ class CompressedInputHcf : public Hcf {
         }
         ASSERT(caught == conflict);
     }
-    void injectFragment(int fragment, bool more, AckPolicy policy) {
+    Packet *makeData(bool qos, int sequence, int fragment, bool more, AckPolicy policy, uint8_t payload) {
         auto data = makeShared<Ieee80211DataHeader>();
-        data->setType(ST_DATA_WITH_QOS);
-        data->addChunkLength(QOSCONTROL_PART_LENGTH);
-        data->setTransmitterAddress(peer);
-        data->setReceiverAddress(mac->getAddress());
-        data->setAddress3(peer);
-        data->setTid(5);
-        data->setAckPolicy(policy);
-        data->setSequenceNumber(SequenceNumberCyclic(policy == NORMAL_ACK ? 100 : 101));
-        data->setFragmentNumber(fragment);
-        data->setMoreFragments(more);
-        auto packet = new Packet("fragment", data);
-        packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), 0xA0 + fragment));
-        packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
-        injectedTree = packet->getTreeId();
-        processLowerFrame(packet, data);
-    }
-    void injectNonQos(int sequence, int fragment = 0, bool more = false) {
-        auto data = makeShared<Ieee80211DataHeader>();
+        if (qos) {
+            data->setType(ST_DATA_WITH_QOS);
+            data->addChunkLength(QOSCONTROL_PART_LENGTH);
+            data->setTid(5);
+            data->setAckPolicy(policy);
+        }
         data->setTransmitterAddress(peer);
         data->setReceiverAddress(mac->getAddress());
         data->setAddress3(peer);
         data->setSequenceNumber(SequenceNumberCyclic(sequence));
         data->setFragmentNumber(fragment);
         data->setMoreFragments(more);
-        ASSERT(data->getType() == ST_DATA && data->getTid() == 0);
-        auto packet = new Packet("non-qos", data);
+        data->setDurationField(more ? SimTime(250, SIMTIME_US) : SIMTIME_ZERO);
+        auto packet = new Packet(qos ? "qos-fragment" : "non-qos", data);
+        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), payload));
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        packet->insertAtBack(trailer);
+        return packet;
+    }
+    void injectData(Packet *packet) {
         packet->addTag<physicallayer::Ieee80211ModeInd>()->setMode(modeSet->getMode(bps(6000000)));
-        packet->insertAtBack(makeShared<ByteCountChunk>(B(10), sequence == 101 ? 0x5C : 0xB0 + fragment));
-        packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
         injectedTree = packet->getTreeId();
-        processLowerFrame(packet, data);
+        processLowerFrame(packet, packet->peekAtFront<Ieee80211DataHeader>());
+    }
+    void injectFragment(int fragment, bool more, AckPolicy policy) {
+        injectData(makeData(true, policy == NORMAL_ACK ? 100 : 101, fragment, more, policy, 0xA0 + fragment));
+    }
+    void injectNonQos(int sequence, int fragment = 0, bool more = false) {
+        injectData(makeData(false, sequence, fragment, more, NORMAL_ACK, sequence == 101 ? 0x5C : 0xB0 + fragment));
     }
     void checkNonQosIsolation() {
         auto agreement = agreements->accept(peer, localVariant, 0);
@@ -268,7 +270,12 @@ class CompressedInputHcf : public Hcf {
                 packet->getDataLength() != B(10))
             throw cRuntimeError("The response must be a Normal Ack addressed to the exact injected DATA transmitter");
         responses++;
-        delete packet;
+        if (radioRun) {
+            ackTrees.emplace(trigger->getTreeId(), packet->getTreeId());
+            Hcf::transmitControlResponseFrame(packet, header, trigger, triggerHeader);
+        }
+        else
+            delete packet;
     }
     void processMgmtFrame(Packet *packet, const Ptr<const Ieee80211MgmtHeader>& header) override {
         auto delba = dynamicPtrCast<const Ieee80211Delba>(header);
@@ -278,6 +285,53 @@ class CompressedInputHcf : public Hcf {
         delete packet;
     }
   public:
+    std::map<msgid_t, msgid_t> ackTrees;
+
+    void prepareRadioRun() {
+        Enter_Method("prepareRadioRun");
+        radioRun = true;
+        delete recipientBlockAckAgreementHandler;
+        agreements = new InputAgreements();
+        recipientBlockAckAgreementHandler = agreements;
+        for (Tid tid : {0, 5}) {
+            auto agreement = agreements->accept(peer, BlockAckVariant::COMPRESSED, tid);
+            agreement->calculateExpirationTime();
+        }
+        scheduleInactivityTimer();
+    }
+
+    msgid_t sendRadioData(Ieee80211Mac *originator, bool qos, int sequence, int fragment, bool more, uint8_t payload) {
+        Enter_Method("sendRadioData");
+        auto packet = makeData(qos, sequence, fragment, more, NORMAL_ACK, payload);
+        packet->addTag<physicallayer::Ieee80211ModeReq>()->setMode(modeSet->getMode(bps(6000000)));
+        injectedTree = packet->getTreeId();
+        originator->sendDownFrame(packet);
+        return injectedTree;
+    }
+
+    void checkRadioSequence(int deliveryCount) {
+        if (deliveries != deliveryCount)
+            throw cRuntimeError("A radio DATA fragment was delivered before reassembly or not delivered when complete");
+        auto agreement = agreements->getAgreement(0, peer);
+        if (!agreement || agreement->getHighestReceivedSequence().isSpecified() ||
+                agreement->getBlockAckRecord()->getWindowStart() != SequenceNumberCyclic(100) ||
+                agreement->getBlockAckRecord()->hasCompleteReceipt(SequenceNumberCyclic(101)) ||
+                agreement->getBlockAckRecord()->hasCompleteReceipt(SequenceNumberCyclic(102)))
+            throw cRuntimeError("Non-QoS radio DATA changed the TID 0 Compressed agreement");
+    }
+
+    void checkRadioPayloads() const {
+        std::vector<uint8_t> qos(10, 0xA0);
+        qos.insert(qos.end(), 10, 0xA1);
+        std::vector<uint8_t> legacy(10, 0xB0);
+        legacy.insert(legacy.end(), 10, 0xB1);
+        const std::vector<std::pair<int, std::vector<uint8_t>>> expected = {
+            {100, qos}, {101, std::vector<uint8_t>(10, 0x5C)}, {102, legacy}
+        };
+        if (deliveredPayloads != expected)
+            throw cRuntimeError("Radio reception did not preserve the delivered DATA payloads and fragment order");
+    }
+
     void runChecks() {
         Enter_Method("runChecks");
         localVariant = std::string(par("blockAckVariant").stringValue()) == "compressed" ? BlockAckVariant::COMPRESSED : BlockAckVariant::BASIC;
@@ -355,12 +409,60 @@ class CompressedInputHcf : public Hcf {
     }
 };
 Define_Module(CompressedInputHcf);
-class CompressedInputTest : public cSimpleModule {
+class CompressedInputTest : public cSimpleModule, public cListener {
+    std::map<msgid_t, simtime_t> received;
+    std::map<msgid_t, simtime_t> ackStarts;
+
+  public:
+    CompressedInputTest() : cSimpleModule(65536) {}
+
   protected:
-    void initialize() override { scheduleAt(SimTime(1, SIMTIME_MS), new cMessage("test")); }
-    void handleMessage(cMessage *message) override {
-        delete message;
-        check_and_cast<CompressedInputHcf *>(getModuleByPath("^.host.wlan[0].mac.hcf"))->runChecks();
+    void receiveSignal(cComponent *, simsignal_t id, cObject *value, cObject *) override {
+        if (id == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::ITransmission *>(value);
+            ackStarts.emplace(transmission->getPacket()->getTreeId(), transmission->getStartTime());
+        }
+        else {
+            auto packet = check_and_cast<Packet *>(value);
+            if (!packet->hasBitError())
+                received.emplace(packet->getTreeId(), packet->getTag<SignalTimeInd>()->getEndTime());
+        }
+    }
+
+    void activity() override {
+        wait(SimTime(1, SIMTIME_MS));
+        auto host = getModuleByPath("^.host.wlan[0].mac");
+        auto hcf = check_and_cast<CompressedInputHcf *>(host->getSubmodule("hcf"));
+        if (!getParentModule()->par("radioRun").boolValue()) {
+            hcf->runChecks();
+            endSimulation();
+            return;
+        }
+        auto peer = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.peer.wlan[0].mac"));
+        auto hostRadio = getModuleByPath("^.host.wlan[0].radio");
+        hostRadio->subscribe(transmissionStartedSignal, this);
+        host->subscribe(packetReceivedFromLowerSignal, this);
+        peer->subscribe(packetReceivedFromLowerSignal, this);
+        hcf->prepareRadioRun();
+        auto checkExchange = [&](bool qos, int sequence, int fragment, bool more, uint8_t payload, int deliveries) {
+            auto data = hcf->sendRadioData(peer, qos, sequence, fragment, more, payload);
+            wait(SimTime(300, SIMTIME_US));
+            auto ack = hcf->ackTrees.find(data);
+            if (ack == hcf->ackTrees.end() || received.count(data) != 1 || received.count(ack->second) != 1 ||
+                    ackStarts.count(ack->second) != 1 || ackStarts.at(ack->second) != received.at(data) + SimTime(10, SIMTIME_US))
+                throw cRuntimeError("The originator must receive the ACK sent one SIFS after the exact DATA fragment");
+            hcf->checkRadioSequence(deliveries);
+        };
+        checkExchange(true, 100, 0, true, 0xA0, 0);
+        checkExchange(true, 100, 1, false, 0xA1, 1);
+        checkExchange(false, 101, 0, false, 0x5C, 2);
+        checkExchange(false, 102, 0, true, 0xB0, 2);
+        checkExchange(false, 102, 1, false, 0xB1, 3);
+        hcf->checkRadioPayloads();
+        peer->unsubscribe(packetReceivedFromLowerSignal, this);
+        host->unsubscribe(packetReceivedFromLowerSignal, this);
+        hostRadio->unsubscribe(transmissionStartedSignal, this);
+        std::cout << "Compressed Block Ack input assertions passed.\n";
         endSimulation();
     }
 };
@@ -374,9 +476,12 @@ import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMed
 module CompressedInputHcf extends Hcf { parameters: @class(::inet::ieee80211::CompressedInputHcf); }
 simple CompressedInputTest { parameters: @class(::inet::ieee80211::CompressedInputTest); }
 network CompressedInputNetwork {
+    parameters:
+        bool radioRun;
     submodules:
         radioMedium: Ieee80211ScalarRadioMedium;
         host: WirelessHost;
+        peer: WirelessHost if radioRun;
         test: CompressedInputTest;
 }
 
@@ -384,7 +489,7 @@ network CompressedInputNetwork {
 [General]
 network = CompressedInputNetwork
 ned-path = .;../../../../src
-sim-time-limit = 2ms
+sim-time-limit = 3ms
 seed-set = 0
 cmdenv-express-mode = true
 record-vector-results = false
@@ -393,9 +498,13 @@ record-scalar-results = false
 **.wlan[*].mgmt.typename = "Ieee80211MgmtAdhoc"
 **.wlan[*].opMode = "n(mixed-2.4Ghz)"
 **.wlan[*].mac.qosStation = true
-**.wlan[*].mac.hcf.typename = "CompressedInputHcf"
+*.host.wlan[0].mac.hcf.typename = "CompressedInputHcf"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
-**.wlan[*].mac.hcf.blockAckVariant = ${"basic", "compressed"}
+*.radioRun = ${case=0,1,2} == 2
+**.wlan[*].mac.hcf.blockAckVariant = ${case} == 0 ? "basic" : "compressed"
+*.host.wlan[0].address = "02:00:00:00:00:01"
+*.peer.wlan[0].address = "02:00:00:00:00:02"
+**.wlan[*].bitrate = 6Mbps
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m

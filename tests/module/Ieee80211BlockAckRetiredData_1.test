@@ -1,5 +1,5 @@
 %description:
-Check peer reset during actual Normal Ack DATA exchanges through HCF and Tx. Reset occurs during ACK wait, transmission, or the SIFS before a second DATA frame. The accepted transmission retains safe ownership until completion. Each completed target transmission must emit one packetSentToPeer signal from its EDCAF. A late ACK must not restore ACK state or cause another DATA attempt. The test injects ACK frames at the HCF receive boundary and uses no peer radio.
+Check peer reset during actual Normal Ack DATA exchanges through HCF and Tx. Reset occurs during ACK wait, transmission, or the SIFS before a second DATA frame. The accepted transmission retains safe ownership until completion. Each completed target transmission must emit one packetSentToPeer signal from its EDCAF. A late ACK must not restore ACK state or cause another DATA attempt. The SIFS case uses a peer radio to acknowledge the first DATA. The late ACK cases inject a frame at the receive boundary.
 
 The late ACK must emit one packetReceivedFromPeer signal. Further cases reset during accepted RTS transmission or CTS wait. DATA and owned Actions must not return to transmission after CTS. The old management exchange must not select another peer's frame after reset. Another peer's DATA retains its lifetime record.
 
@@ -15,9 +15,36 @@ A control queues the same competing frames but retains the protected Action. The
 #include "inet/linklayer/ieee80211/mac/coordinationfunction/Hcf.h"
 #include "inet/linklayer/ieee80211/mac/blockack/OriginatorBlockAckAgreementHandler.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
+#include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::ieee80211 {
+class RetiredDataPeerHcf : public Hcf {
+  public:
+    msgid_t expectedDataTree = -1;
+    msgid_t dataTree = -1;
+    msgid_t ackTree = -1;
+    simtime_t dataEnd;
+  protected:
+    void transmitControlResponseFrame(Packet *response, const Ptr<const Ieee80211MacHeader>& header,
+            Packet *request, const Ptr<const Ieee80211MacHeader>& requestHeader) override {
+        if (header->getType() == ST_ACK && request->getTreeId() == expectedDataTree) {
+            dataTree = request->getTreeId();
+            ackTree = response->getTreeId();
+            dataEnd = request->getTag<SignalTimeInd>()->getEndTime();
+            Hcf::transmitControlResponseFrame(response, header, request, requestHeader);
+        }
+        else
+            delete response;
+    }
+
+    void sendUp(const std::vector<Packet *>& frames) override {
+        for (auto frame : frames)
+            delete frame;
+    }
+};
+Define_Module(RetiredDataPeerHcf);
+
 class RetiredOriginator : public OriginatorBlockAckAgreementHandler {
   public:
     void prepare(const Ptr<const Ieee80211AddbaRequest>& request) { createAgreement(request); }
@@ -45,6 +72,8 @@ class RetiredDataHcf : public Hcf {
     int64_t firstTree = -1;
     int64_t retiredTree = -1;
     simtime_t firstAckBoundary;
+    msgid_t firstAckTree = -1;
+    RetiredDataPeerHcf *livePeer = nullptr;
     simtime_t resetAt;
   public:
     void begin() {
@@ -52,8 +81,12 @@ class RetiredDataHcf : public Hcf {
         edca->getEdcaf(AC_VI)->subscribe("packetSentToPeer", this);
         subscribe("packetReceivedFromPeer", this);
         int scenario = par("scenario");
-        if (scenario == 2)
+        if (scenario == 2) {
+            auto network = getSimulation()->getSystemModule();
+            livePeer = check_and_cast<RetiredDataPeerHcf *>(network->getModuleByPath("peer.wlan[0].mac.hcf"));
             mac->getParentModule()->getSubmodule("radio")->subscribe(transmissionStartedSignal, this);
+            network->getModuleByPath("peer.wlan[0].radio")->subscribe(transmissionStartedSignal, this);
+        }
         if (scenario >= 5) {
             delete originatorBlockAckAgreementHandler;
             auto originator = new RetiredOriginator();
@@ -155,8 +188,11 @@ class RetiredDataHcf : public Hcf {
         }
         if (data && accepted) {
             attempts++;
-            if (attempts == 1)
+            if (attempts == 1) {
                 firstTree = packet->getTreeId();
+                if (livePeer)
+                    livePeer->expectedDataTree = firstTree;
+            }
             int scenario = par("scenario");
             bool target = scenario == 2 ? attempts == 2 : attempts == 1;
             if (target) {
@@ -178,6 +214,11 @@ class RetiredDataHcf : public Hcf {
             ASSERT(protectedSequenceActive && rtsCompleted && !ctsAccepted);
             ASSERT(packet->getId() == lateCtsId && request->getTreeId() == rtsTreeId);
             ctsAccepted = true;
+        }
+        else if (livePeer && request->getTreeId() == firstTree && packet->getTreeId() == livePeer->ackTree &&
+                packet->peekAtFront<Ieee80211MacHeader>()->getType() == ST_ACK) {
+            firstAckTree = packet->getTreeId();
+            firstAckBoundary = packet->getTag<SignalTimeInd>()->getEndTime();
         }
         Hcf::originatorProcessReceivedFrame(packet, request);
     }
@@ -211,8 +252,6 @@ class RetiredDataHcf : public Hcf {
                 else
                     scheduleAfter(SimTime(60, SIMTIME_US), new cMessage("lateAck"));
             }
-            else if (scenario == 2 && completions == 1)
-                scheduleAfter(SimTime(60, SIMTIME_US), new cMessage("firstAck"));
         }
     }
     void handleMessage(cMessage *message) override {
@@ -298,11 +337,6 @@ class RetiredDataHcf : public Hcf {
             else
                 scheduleAfter(SimTime(100, SIMTIME_US), new cMessage("lateAck"));
         }
-        else if (message->isName("firstAck")) {
-            delete message;
-            firstAckBoundary = simTime();
-            injectAck();
-        }
         else if (message->isName("lateAck")) {
             delete message;
             ASSERT(reset);
@@ -317,11 +351,16 @@ class RetiredDataHcf : public Hcf {
             if (par("scenario").intValue() == 2) {
                 auto first = txIntervals.find(firstTree);
                 auto retired = txIntervals.find(retiredTree);
-                if (first == txIntervals.end() || retired == txIntervals.end() || firstTree == retiredTree ||
-                        firstAckBoundary != first->second.second + SimTime(60, SIMTIME_US) ||
+                auto ack = txIntervals.find(firstAckTree);
+                if (first == txIntervals.end() || retired == txIntervals.end() || ack == txIntervals.end() ||
+                        firstTree == retiredTree || livePeer->dataTree != firstTree || livePeer->ackTree != firstAckTree ||
+                        livePeer->dataEnd != first->second.second || ack->second.first != livePeer->dataEnd + SimTime(16, SIMTIME_US) ||
+                        ack->second.second != firstAckBoundary ||
                         retired->second.first != firstAckBoundary + SimTime(16, SIMTIME_US) ||
                         resetAt <= firstAckBoundary || resetAt >= retired->second.first)
                     throw cRuntimeError("The reset did not occur in the observed SIFS before the selected second DATA PPDU");
+                mac->getParentModule()->getSubmodule("radio")->unsubscribe(transmissionStartedSignal, this);
+                livePeer->getParentModule()->getParentModule()->getSubmodule("radio")->unsubscribe(transmissionStartedSignal, this);
             }
             ASSERT(!tx->hasTransmission());
             ASSERT(!frameSequenceHandler->isSequenceRunning());
@@ -357,11 +396,15 @@ import inet.linklayer.ieee80211.mac.coordinationfunction.Hcf;
 import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 module RetiredDataHcf extends Hcf { parameters: int scenario; @class(::inet::ieee80211::RetiredDataHcf); }
+module RetiredDataPeerHcf extends Hcf { parameters: @class(::inet::ieee80211::RetiredDataPeerHcf); }
 simple RetiredDataTest { parameters: @class(::inet::ieee80211::RetiredDataTest); }
 network RetiredDataNetwork {
+    parameters:
+        bool realPeer;
     submodules:
         radioMedium: Ieee80211ScalarRadioMedium;
         host: WirelessHost;
+        peer: WirelessHost if realPeer;
         test: RetiredDataTest;
 }
 
@@ -379,8 +422,12 @@ record-scalar-results = false
 **.wlan[*].opMode = "a"
 **.wlan[*].bitrate = 6Mbps
 **.wlan[*].mac.qosStation = true
-**.wlan[*].mac.hcf.typename = "RetiredDataHcf"
-**.wlan[*].mac.hcf.scenario = ${scenario=0..9}
+*.host.wlan[*].mac.hcf.typename = "RetiredDataHcf"
+*.host.wlan[*].mac.hcf.scenario = ${scenario=0..9}
+*.realPeer = ${scenario} == 2
+*.host.wlan[*].address = "02:00:00:00:00:01"
+*.peer.wlan[*].mac.hcf.typename = "RetiredDataPeerHcf"
+*.peer.wlan[*].address = "02:00:00:00:00:02"
 **.wlan[*].mac.hcf.isBlockAckSupported = true
 **.wlan[*].mac.hcf.blockAckVariant = "basic"
 **.wlan[*].mac.hcf.originatorAckPolicy.ackTimeout = 1ms

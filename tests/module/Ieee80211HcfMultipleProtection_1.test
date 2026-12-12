@@ -30,6 +30,7 @@ Check the protected DATA reservation before a later RTS and again after the actu
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/ITransmission.h"
 #include "inet/physicallayer/wireless/common/contract/packetlevel/SignalTag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
 
 namespace inet::ieee80211 {
@@ -49,12 +50,29 @@ class ProtectionMac : public Ieee80211Mac {
     std::vector<Transmission> transmissions;
     std::map<int64_t, std::vector<std::pair<simtime_t, simtime_t>>> physicalTransmissions;
     std::map<int64_t, simtime_t> receivedFrames;
+    std::map<int64_t, simtime_t> overheardRts;
     std::map<int64_t, MacAddress> responseRecipients;
     std::set<int64_t> receivedRts;
     std::vector<int64_t> dataTrees;
     int scenario() const { return par("scenario"); }
     bool sender() const { return getFullPath().find("sender") != std::string::npos; }
     bool suppressed = false;
+    msgid_t sendReservation(simtime_t duration) {
+        Enter_Method("sendReservation");
+        auto header = makeShared<Ieee80211RtsFrame>();
+        header->setTransmitterAddress(getAddress());
+        header->setReceiverAddress(MacAddress("02:00:00:00:00:07"));
+        header->setDurationField(duration);
+        auto packet = new Packet("unrelated-reservation", header);
+        packet->addTag<physicallayer::Ieee80211ModeReq>()->setMode(
+            physicallayer::Ieee80211ModeSet::getModeSet("a")->getMode(bps(6000000)));
+        auto trailer = makeShared<Ieee80211MacTrailer>();
+        trailer->setFcsMode(FCS_DECLARED_CORRECT);
+        packet->insertAtBack(trailer);
+        auto tree = packet->getTreeId();
+        Ieee80211Mac::sendDownFrame(packet);
+        return tree;
+    }
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
@@ -95,6 +113,8 @@ class ProtectionMac : public Ieee80211Mac {
             if (header->getType() == ST_RTS)
                 receivedRts.insert(packet->getTreeId());
         }
+        else if (timing && !packet->hasBitError() && header->getType() == ST_RTS)
+            overheardRts[packet->getTreeId()] = timing->getEndTime();
         if (!sender() && !suppressed &&
             ((scenario() == 9 && header->getType() == ST_RTS) ||
              (scenario() == 10 && header->getType() == ST_DATA_WITH_QOS)))
@@ -129,19 +149,6 @@ class ProtectionRx : public Rx {
         auto expected = ppduEnd + duration;
         ASSERT(txnavEndpoint() == (expected > simTime() ? expected : SIMTIME_ZERO));
         successfulEndpoints.push_back(expected);
-    }
-    void injectReceivedReservation(simtime_t duration) {
-        Enter_Method("injectReceivedReservation");
-        auto header = makeShared<Ieee80211RtsFrame>();
-        header->setReceiverAddress(MacAddress("02:00:00:00:00:07"));
-        header->setDurationField(duration);
-        auto packet = new Packet("unrelated-reservation", header);
-        auto trailer = makeShared<Ieee80211MacTrailer>();
-        trailer->setFcsMode(FCS_DECLARED_CORRECT);
-        packet->insertAtBack(trailer);
-        if (!lowerFrameReceived(packet))
-            throw cRuntimeError("Could not establish the received NAV reservation");
-        delete packet;
     }
 };
 Define_Module(ProtectionRx);
@@ -378,7 +385,14 @@ class ProtectionTest : public cSimpleModule {
         int scenario = sender->scenario();
         simtime_t protectedUntil = SIMTIME_ZERO;
         if (scenario == 8) {
-            receiverRx->injectReceivedReservation(SimTime(2, SIMTIME_MS));
+            const auto duration = SimTime(2, SIMTIME_MS);
+            auto reservation = senderMac->sendReservation(duration);
+            wait(SimTime(100, SIMTIME_US));
+            auto received = receiverMac->overheardRts.find(reservation);
+            if (received == receiverMac->overheardRts.end() ||
+                    !senderMac->physicalTransmissions.count(reservation) ||
+                    receiverRx->endpoint() != received->second + duration)
+                throw cRuntimeError("The matched overheard RTS must install the recipient NAV");
             protectedUntil = receiverRx->endpoint();
         }
         int count = scenario == 36 || scenario >= 47 ? 2 : scenario >= 32 ? 3 : scenario == 2 || scenario == 5 || (scenario >= 14 && scenario <= 19) || scenario >= 22 ? 2 :
@@ -438,6 +452,16 @@ class ProtectionTest : public cSimpleModule {
             ASSERT(receiverMac->transmissions.empty());
             ASSERT(senderRx->successfulEndpoints.empty());
             ASSERT(sender->acknowledgments == 0);
+            if (simTime() <= protectedUntil || receiverRx->endpoint() != SIMTIME_ZERO)
+                throw cRuntimeError("The NAV must expire before the replay");
+            auto baselineRequests = receiverMac->receivedRts;
+            sender->inject(26);
+            wait(SimTime(1, SIMTIME_MS));
+            checkExchange(senderMac, sender);
+            if (receiverMac->receivedRts.size() != baselineRequests.size() + 1 ||
+                    sender->cts != 1 || sender->acknowledgments != 1 ||
+                    receiverMac->responseRecipients.size() != 2 || sender->controlExchanges.size() != 2)
+                throw cRuntimeError("The same protected exchange must complete after the received NAV expires");
         }
         else if (scenario == 9 || scenario == 10) {
             ASSERT(receiverMac->suppressed);

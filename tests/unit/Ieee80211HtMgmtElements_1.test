@@ -4,6 +4,7 @@ frame-subtype-specific Basic HT-MCS presence, typed deserialization, and malform
 
 %includes:
 // Author: Miguel González-López
+#include <algorithm>
 #include <string_view>
 #include "inet/common/packet/Packet.h"
 #include "inet/common/packet/chunk/BytesChunk.h"
@@ -133,6 +134,25 @@ Packet encodedReassociation("encoded-reassociation", makeShared<BytesChunk>(expe
 auto decodedReassociation = encodedReassociation.popAtFront<Ieee80211ReassociationResponseFrame>(B(reassociationBytes.size()));
 ASSERT(!decodedReassociation->getHtOperation().basicMcsSupported[0]);
 ASSERT(!decodedReassociation->getHtOperation().basicMcsSupported[76]);
+
+// Table 9-230 reserves the whole Basic HT-MCS Set in these responses.
+// Nonzero input must not become an operational basic-rate requirement.
+auto reservedBasicMcs = expectedResponse;
+std::fill(reservedBasicMcs.begin() + 45, reservedBasicMcs.end(), 0xff);
+for (bool isReassociation : {false, true}) {
+    Packet responseWithReservedBits("response-with-reserved-bits", makeShared<BytesChunk>(reservedBasicMcs));
+    Ptr<const Ieee80211AssociationResponseFrame> response;
+    if (isReassociation)
+        response = responseWithReservedBits.popAtFront<Ieee80211ReassociationResponseFrame>(B(reservedBasicMcs.size()));
+    else
+        response = responseWithReservedBits.popAtFront<Ieee80211AssociationResponseFrame>(B(reservedBasicMcs.size()));
+    const auto& operation = response->getHtOperation();
+    if (!response->getHtOperationPresent() || operation.primaryChannel != 36 ||
+            operation.secondaryChannelOffset != 1 || !operation.staChannelWidth40Mhz ||
+            std::any_of(std::begin(operation.basicMcsSupported), std::end(operation.basicMcsSupported),
+                    [](bool supported) { return supported; }))
+        throw cRuntimeError("A reserved Basic HT-MCS Set changed the decoded association response");
+}
 
 // The caller supplies the exact management-body region. A legal vendor IE before
 // the HT elements is ignored by the field parser but retained by

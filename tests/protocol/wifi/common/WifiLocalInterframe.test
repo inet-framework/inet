@@ -2,6 +2,8 @@
 Check local interval consequences through production radio, Rx, HCF, recipient service, and reorder state.
 Retain receipt, delivery, sequence wrap, unrelated traffic, semantic rejection, and agreement replacement checks.
 A rejected local interval retains the last frame until a newer BAR releases it once.
+After a RIFS-related release, require a late retry to update receipt once.
+The repeat is a duplicate, and the driver's received bitmap includes both receipts.
 Each seed-zero run checks its own completion and PASS result.
 
 %extraargs: -r 0..32
@@ -144,7 +146,22 @@ class InterframeAgreements : public RecipientBlockAckAgreementHandler {
         return agreement;
     }
 };
+class InterframeDuplicateProbe : public cListener {
+  public:
+    std::vector<std::string> lateDrops;
+    void receiveSignal(cComponent *, simsignal_t, cObject *value, cObject *details) override {
+        auto packet = check_and_cast<Packet *>(value);
+        if (packet->isName("first-late-retry") || packet->isName("repeat-late-retry")) {
+            if (check_and_cast<PacketDropDetails *>(details)->getReason() != DUPLICATE_DETECTED)
+                throw cRuntimeError("A late retry was dropped for a reason other than duplication");
+            lateDrops.emplace_back(packet->getName());
+        }
+    }
+};
+
 class InterframeHcf : public Hcf {
+    InterframeDuplicateProbe duplicateProbe;
+    std::vector<std::string> lateInputs;
   public:
     const MacAddress peer = MacAddress("02:00:00:00:00:02");
     InterframeRecipient *recipient = nullptr;
@@ -227,7 +244,22 @@ class InterframeHcf : public Hcf {
         ASSERT(buffer && buffer->getLength() == 0);
         ASSERT(buffer->getNextExpectedSequenceNumber() == SequenceNumberCyclic((last + 1) % 4096));
         ASSERT(delivered == (std::vector<int>{first, last}));
-        ASSERT(baCompletions == (scenario == 12 ? 2 : 1));
+        ASSERT(baCompletions == (scenario == 12 || scenario == 7 ? 2 : 1));
+    }
+    void watchLateRetries() {
+        recipient->subscribe(packetDroppedSignal, &duplicateProbe);
+    }
+    void checkLateRetries(int start, bool repeated) {
+        const auto expectedInputs = repeated ? std::vector<std::string>{"first-late-retry", "repeat-late-retry"} :
+                std::vector<std::string>{"first-late-retry"};
+        const auto expectedDrops = repeated ? std::vector<std::string>{"repeat-late-retry"} : std::vector<std::string>{};
+        auto record = accepted->getBlockAckRecord();
+        if (lateInputs != expectedInputs || duplicateProbe.lateDrops != expectedDrops ||
+                delivered != std::vector<int>{start, start + 4} ||
+                !record->getCompressedAckState(SequenceNumberCyclic(start + 1)))
+            throw cRuntimeError("Only the first late arrival may update receipt after the RIFS-released gap");
+        if (repeated)
+            recipient->unsubscribe(packetDroppedSignal, &duplicateProbe);
     }
     void checkNoPending() {
         Enter_Method("checkNoPending");
@@ -240,8 +272,11 @@ class InterframeHcf : public Hcf {
             checkNoPending();
             rejectedBars.push_back(treeId);
         }
-        else
+        else {
+            if (packet->isName("first-late-retry") || packet->isName("repeat-late-retry"))
+                lateInputs.emplace_back(packet->getName());
             Hcf::processLowerFrame(packet, header);
+        }
     }
   protected:
     void recipientProcessReceivedControlFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
@@ -285,6 +320,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
     int malformedIndex = 0;
     msgid_t malformedTreeId = -1;
     bool recovering = false;
+    bool checkingLateBitmap = false;
     bool beforeRecoveryChecked = false;
     simtime_t propagation;
     simtime_t requestEnd = -1;
@@ -314,7 +350,7 @@ class InterframeDriver : public cSimpleModule, public cListener {
         packet->addTag<Ieee80211ModeReq>()->setMode((header->getType() == ST_RTS || header->getType() == ST_BLOCKACK_REQ) ? catalog->getMode(bps(6000000)) : ht);
         send(packet, "out");
     }
-    void data(int sequence, const char *name, bool addressed = true, AckPolicy policy = NORMAL_ACK) {
+    void data(int sequence, const char *name, bool addressed = true, AckPolicy policy = NORMAL_ACK, bool retry = false) {
         auto header = makeShared<Ieee80211DataHeader>();
         header->setType(ST_DATA_WITH_QOS);
         header->addChunkLength(QOSCONTROL_PART_LENGTH);
@@ -324,7 +360,16 @@ class InterframeDriver : public cSimpleModule, public cListener {
         header->setTid(5);
         header->setSequenceNumber(SequenceNumberCyclic(sequence));
         header->setAckPolicy(policy);
+        header->setRetry(retry);
         sendFrame(header, name, true);
+    }
+    void sendBar(int sequence, const char *name) {
+        auto bar = makeShared<Ieee80211CompressedBlockAckReq>();
+        bar->setTransmitterAddress(receiver->peer);
+        bar->setReceiverAddress(receiver->address());
+        bar->setTidInfo(5);
+        bar->setStartingSequenceNumber(SequenceNumberCyclic(sequence));
+        sendFrame(bar, name);
     }
     void sendMalformed() {
         Ptr<Ieee80211BlockAckReq> bar;
@@ -370,11 +415,14 @@ class InterframeDriver : public cSimpleModule, public cListener {
             if (name == "final" && (scenario == 7 || scenario == 8) &&
                     (firstRifsEnd < SIMTIME_ZERO || transmission->getStartTime() - firstRifsEnd != SimTime(2, SIMTIME_US)))
                 throw cRuntimeError("The actual DATA PPDUs in the RIFS fixture must be separated by 2 µs");
-            if (name == "first" || name == "final" || name == "rts" || name == "initial-bar" || name == "recovery-bar") {
+            if (name == "first" || name == "final" || name == "rts" || name == "initial-bar" ||
+                    name == "recovery-bar" || name == "late-bitmap-bar") {
                 requestEnd = transmission->getEndTime();
-                expectedFeedback = name == "rts" ? ST_CTS : (name == "initial-bar" || name == "recovery-bar") ? ST_BLOCKACK : ST_ACK;
-                if (auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(macHeader))
+                expectedFeedback = name == "rts" ? ST_CTS : ST_ACK;
+                if (auto bar = dynamicPtrCast<const Ieee80211CompressedBlockAckReq>(macHeader)) {
+                    expectedFeedback = ST_BLOCKACK;
                     expectedStartingSequence = bar->getStartingSequenceNumber().get();
+                }
             }
         }
         if (signal == transmissionEndedSignal && name == "unrelated")
@@ -404,10 +452,15 @@ class InterframeDriver : public cSimpleModule, public cListener {
                         ba->getStartingSequenceNumber().get() != expectedStartingSequence || ba->getBlockAckBitmap().getSize() != 64)
                     throw cRuntimeError("The received Block Ack has incorrect peer, TID, sequence or bitmap length");
                 for (int bit = 0; bit < 64; bit++) {
-                    if (ba->getBlockAckBitmap().getBit(bit) != (recovering && bit == 0))
+                    if (ba->getBlockAckBitmap().getBit(bit) !=
+                            (checkingLateBitmap ? bit == 0 || bit == 3 : recovering && bit == 0))
                         throw cRuntimeError("Unexpected received Block Ack bitmap bit %d", bit);
                 }
-                if (recovering)
+                if (checkingLateBitmap) {
+                    checkingLateBitmap = false;
+                    scheduleAfter(catalog->getSifsTime(), new cMessage("recovery-bar"));
+                }
+                else if (recovering)
                     scheduleAfter(SimTime(20, SIMTIME_US), new cMessage("recovered"));
                 else {
                     ASSERT(scenario == 12 && receivedAcks == 0);
@@ -463,14 +516,8 @@ class InterframeDriver : public cSimpleModule, public cListener {
             ASSERT(ht);
             receiver->prepare(start);
             bool rifs = scenario == 7 || scenario == 8;
-            if (scenario == 12) {
-                auto bar = makeShared<Ieee80211CompressedBlockAckReq>();
-                bar->setTransmitterAddress(receiver->peer);
-                bar->setReceiverAddress(receiver->address());
-                bar->setTidInfo(5);
-                bar->setStartingSequenceNumber(SequenceNumberCyclic(101));
-                sendFrame(bar, "initial-bar");
-            }
+            if (scenario == 12)
+                sendBar(101, "initial-bar");
             else
                 data((start + (scenario == 2 ? 1 : 0)) % 4096,
                         rifs ? scenario == 8 ? "first-rifs-default" : "first-no-extension" : "first",
@@ -495,13 +542,27 @@ class InterframeDriver : public cSimpleModule, public cListener {
             ASSERT(receivedAcks == (scenario == 7 || scenario == 8 ? 1 : 2));
             receiver->check(start, scenario, propagation);
             beforeRecoveryChecked = true;
+            if (scenario == 7) {
+                receiver->watchLateRetries();
+                data(start + 1, "first-late-retry", true, BLOCK_ACK, true);
+                scheduleAfter(SimTime(250, SIMTIME_US), new cMessage("repeat-late-retry"));
+            }
+            else
+                scheduleAfter(SIMTIME_ZERO, new cMessage("recovery-bar"));
+        }
+        else if (name == "repeat-late-retry") {
+            receiver->checkLateRetries(start, false);
+            data(start + 1, "repeat-late-retry", true, BLOCK_ACK, true);
+            scheduleAfter(SimTime(250, SIMTIME_US), new cMessage("late-bitmap-bar"));
+        }
+        else if (name == "late-bitmap-bar") {
+            receiver->checkLateRetries(start, true);
+            checkingLateBitmap = true;
+            sendBar(start + 1, "late-bitmap-bar");
+        }
+        else if (name == "recovery-bar") {
             recovering = true;
-            auto bar = makeShared<Ieee80211CompressedBlockAckReq>();
-            bar->setTransmitterAddress(receiver->peer);
-            bar->setReceiverAddress(receiver->address());
-            bar->setTidInfo(5);
-            bar->setStartingSequenceNumber(SequenceNumberCyclic((start + 4) % 4096));
-            sendFrame(bar, "recovery-bar");
+            sendBar((start + 4) % 4096, "recovery-bar");
         }
         else if (name == "recovered") {
             ASSERT(beforeRecoveryChecked);

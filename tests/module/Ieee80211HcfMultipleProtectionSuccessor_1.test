@@ -2,6 +2,7 @@
 Check positive multiple-protection TXOP reservations for independently timed
 Basic Block Ack replies after an RTS/CTS opening, mixed ACK policies, and queued A-MSDUs.
 Recheck the BAR's encoded endpoint after a Normal ACK.
+Require a later grant when the measured BAR and feedback cannot fit after that ACK.
 Check opening DATA's encoded endpoint and RTS/CTS coverage of a fallback ACK.
 Check the solicited Basic Block Ack bitmap and the MSDU payload identities delivered to each peer.
 
@@ -331,20 +332,23 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             ASSERT(openingData.ackPolicy == BLOCK_ACK && normalAckData.type == ST_DATA_WITH_QOS && normalAckData.ackPolicy == NORMAL_ACK);
             ASSERT(normalAckData.start == openingData.end + sifs);
             ASSERT(ack.type == ST_ACK && ack.bitrate == normalAckData.bitrate);
-            ASSERT(bar.type == ST_BLOCKACK_REQ && replies[2].type == ST_BLOCKACK);
-            if (!correlated(normalAckData, ack) || !correlated(bar, replies[2]))
+            const auto& blockAck = replies[2];
+            ASSERT(bar.type == ST_BLOCKACK_REQ && blockAck.type == ST_BLOCKACK);
+            if (!correlated(normalAckData, ack) || !correlated(bar, blockAck))
                 throw cRuntimeError("The selected feedback does not complete the matching requests");
             auto grantStart = sent[0].start;
             auto barGrantStart = sender->barGrantStarts.front();
             simtime_t limit = par("txopLimit");
+            const auto ackArrivalEnd = ack.end + propagation;
+            const auto feedbackArrivalEnd = blockAck.end + propagation;
+            const auto barAndFeedback = feedbackArrivalEnd - bar.start;
+            const auto sameGrantFeedbackEnd = ackArrivalEnd + sifs + barAndFeedback;
             ASSERT(normalAckData.reservationEnd >= ack.end);
-            ASSERT(bar.reservationEnd <= barGrantStart + limit);
-            if (barGrantStart == grantStart) {
-                ASSERT(bar.start == ack.end + propagation + sifs);
-                ASSERT(bar.reservationEnd >= normalAckData.reservationEnd);
-            }
-            else
-                ASSERT(barGrantStart >= ack.end + propagation && bar.start == barGrantStart);
+            if (ack.start != normalAckData.end + propagation + sifs || blockAck.start != bar.end + propagation + sifs ||
+                    sameGrantFeedbackEnd <= grantStart + limit || barGrantStart <= ackArrivalEnd ||
+                    bar.start != barGrantStart || feedbackArrivalEnd > barGrantStart + limit ||
+                    bar.reservationEnd > barGrantStart + limit)
+                throw cRuntimeError("The matched BAR and Block Ack must occupy a later grant when they cannot fit after the ACK");
         }
         std::cout << "Multiple protection successor scenario " << scenario << " passed." << std::endl;
     }
