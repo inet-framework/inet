@@ -7,6 +7,7 @@ Measure delivered payload throughput for one client-server pair through an acces
 
 import inet.applications.ethernet.EtherAppClient;
 import inet.applications.ethernet.EtherAppServer;
+import inet.common.packet.recorder.PcapRecorder;
 import inet.linklayer.ieee80211.Ieee80211Interface;
 import inet.mobility.single.CircleMobility;
 import inet.mobility.static.StationaryMobility;
@@ -32,8 +33,8 @@ module WirelessAPSimplified extends AccessPoint
 simple ThroughputSink extends EtherAppServer
 {
     parameters:
-        // The historical throughput denominator was the final reception time.
         @statistic[lastPacketReceived](source=time(packetReceived); record=last; unit=s);
+        @statistic[deliveryBytes](source=packetBytes(packetReceived); record=vector; unit=B);
 }
 
 module ThroughputClient
@@ -131,6 +132,7 @@ network Throughput
             parameters:
                 @display("p=200,200;r=,,#707070");
         }
+        relayCapture[3]: PcapRecorder;
         radioMedium: Ieee80211ScalarRadioMedium {
             parameters:
                 @display("p=61,46");
@@ -144,6 +146,21 @@ network Throughput
 network = Throughput
 sim-time-limit = 50s
 cmdenv-express-mode = true
+*.relayCapture[0..1].moduleNamePatterns = "ap"
+*.relayCapture[2].moduleNamePatterns = "srvHost[*]"
+*.relayCapture[*].dumpProtocols = "ieee80211mac"
+*.relayCapture[*].helpers = "inet::physicallayer::Ieee80211RadiotapPcapRecorderHelper"
+*.relayCapture[*].dumpBadFrames = false
+*.relayCapture[*].verbose = false
+*.relayCapture[*].fileFormat = "pcap"
+*.relayCapture[1].sendingSignalNames = "transmissionStarted"
+*.relayCapture[1].receivingSignalNames = ""
+*.relayCapture[0].sendingSignalNames = ""
+*.relayCapture[2].sendingSignalNames = ""
+*.relayCapture[0].pcapFile = "ap-rx.pcap"
+*.relayCapture[1].pcapFile = "ap-tx.pcap"
+*.relayCapture[2].pcapFile = "server-rx.pcap"
+**.sink.deliveryBytes:vector.vector-recording = true
 **.vector-recording = false
 
 **.constraintAreaMinX = 0m
@@ -170,6 +187,7 @@ cmdenv-express-mode = true
 
 # nic settings
 **.wlan*.bitrate = 11Mbps
+**.wlan*.mac.fcsMode = "computed"
 **.wlan*.mac.dcf.rateSelection.mgmtFrameBitrate = 11Mbps
 **.wlan*.mac.dcf.rateSelection.multicastFrameBitrate = 11Mbps
 **.wlan*.mac.dcf.rateSelection.controlFrameBitrate = 11Mbps
@@ -188,10 +206,17 @@ Throughput.numSrv = 1
 **.cli.sendInterval = 1ms
 
 %#--------------------------------------------------------------------------------------------------------------
-%postrun-command: python3 "$INET_ROOT/tests/statistical/files/check_ieee80211_throughput.py" 'results/General-#0.sca' 1 29.0 2.0 --measurement-end 50
+%postrun-command: python3 "$INET_ROOT/tests/statistical/files/check_ieee80211_throughput.py" 'results/General-#0.sca' 1 29.0 2.0 --measurement-end 50 --delivery-vector 'results/General-#0.vec' --ap-relay ap-rx.pcap ap-tx.pcap server-rx.pcap
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 
+SUSTAINED DELIVERY OK
+
+%contains: postrun-command(1).out
 SPEED OK
 
 %#--------------------------------------------------------------------------------------------------------------
+
+%contains: postrun-command(1).out
+
+AP RELAY OK
