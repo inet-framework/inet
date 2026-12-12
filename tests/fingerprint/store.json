@@ -13219,8 +13219,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "2933-ffa7",
-  "timestamp": 1795532227.7047303,
+  "fingerprint": "804b-55e2",
+  "timestamp": 1796067340.298894,
   "itervars": "$repetition==0"
  },
  {
@@ -13243,8 +13243,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "e0c0-1a63",
-  "timestamp": 1795532227.7056344,
+  "fingerprint": "f99f-8839",
+  "timestamp": 1796067340.3007703,
   "itervars": "$repetition==0"
  },
  {
@@ -13255,8 +13255,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "d7a0-0a20",
-  "timestamp": 1795532227.705179,
+  "fingerprint": "ea89-f6ac",
+  "timestamp": 1796067340.299805,
   "itervars": "$repetition==0"
  },
  {
@@ -13279,8 +13279,8 @@
   "sim_time_limit": "60s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "9e1b-577f",
-  "timestamp": 1795532227.706086,
+  "fingerprint": "3202-1ed5",
+  "timestamp": 1796067340.3016994,
   "itervars": "$repetition==0"
  },
  {
@@ -13303,8 +13303,8 @@
   "sim_time_limit": "60s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "79e7-fb80",
-  "timestamp": 1795532227.7069793,
+  "fingerprint": "2646-bc9c",
+  "timestamp": 1796067340.303512,
   "itervars": "$repetition==0"
  },
  {
@@ -13315,8 +13315,8 @@
   "sim_time_limit": "60s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "b6a6-c3f6",
-  "timestamp": 1795532227.7065315,
+  "fingerprint": "df8e-55f1",
+  "timestamp": 1796067340.302601,
   "itervars": "$repetition==0"
  },
  {
@@ -13339,8 +13339,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "tplx",
-  "fingerprint": "a150-6ab7",
-  "timestamp": 1795532227.7074263,
+  "fingerprint": "4101-b074",
+  "timestamp": 1796067340.3044333,
   "itervars": "$repetition==0"
  },
  {
@@ -13363,8 +13363,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tND",
-  "fingerprint": "4bc4-6b53",
-  "timestamp": 1795532227.7083235,
+  "fingerprint": "81a1-016a",
+  "timestamp": 1796067340.3062694,
   "itervars": "$repetition==0"
  },
  {
@@ -13375,8 +13375,8 @@
   "sim_time_limit": "70s",
   "test_result": "PASS",
   "ingredients": "~tNl",
-  "fingerprint": "20ac-cf44",
-  "timestamp": 1795532227.7078784,
+  "fingerprint": "c5c1-b369",
+  "timestamp": 1796067340.3053527,
   "itervars": "$repetition==0"
  },
  {
