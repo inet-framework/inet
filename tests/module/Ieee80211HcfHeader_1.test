@@ -4,6 +4,7 @@ Check DATA and RTS Duration/ID with fixed 6 Mbit/s modes. At zero TXOP limit,
 an accepted agreement requires RTS/CTS. Without an agreement, the custom policy
 selects Normal Ack and still uses the configured RTS threshold.
 The custom policy must select ACK policy exactly once for the opening DATA.
+Match the receiver's DATA, BAR and Block Ack observations to the sender's grant.
 
 %extraargs: -r 0..4
 %file: Header.cc
@@ -46,6 +47,7 @@ class HeaderMac : public Ieee80211Mac {
         int type;
         simtime_t start;
         simtime_t end;
+        Ptr<const Ieee80211MacHeader> header;
     };
     int rts = 0;
     int data = 0;
@@ -104,7 +106,7 @@ class HeaderMac : public Ieee80211Mac {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
         auto timing = packet->findTag<SignalTimeInd>();
         if (timing && !packet->hasBitError() && header->getReceiverAddress() == getAddress())
-            receptions.push_back({packet->getTreeId(), header->getType(), timing->getStartTime(), timing->getEndTime()});
+            receptions.push_back({packet->getTreeId(), header->getType(), timing->getStartTime(), timing->getEndTime(), header});
         Ieee80211Mac::handleLowerPacket(packet);
     }
 
@@ -128,14 +130,30 @@ class HeaderRecipientAgreementHandler : public RecipientBlockAckAgreementHandler
 
 class HeaderHcf : public Hcf {
   protected:
+    bool transmitFrame(Packet *packet, simtime_t ifs) override {
+        if (!Hcf::transmitFrame(packet, ifs))
+            return false;
+        auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        if (header->getType() == ST_DATA_WITH_QOS)
+            dataGrant = edca->getChannelOwner()->getTxopProcedure()->getStart();
+        else if (header->getType() == ST_BLOCKACK_REQ)
+            barGrant = edca->getChannelOwner()->getTxopProcedure()->getStart();
+        return true;
+    }
+
     void sendUp(const std::vector<Packet *>& frames) override {
         for (auto frame : frames) {
+            if (dynamicPtrCast<const Ieee80211DataHeader>(frame->peekAtFront<Ieee80211MacHeader>()))
+                deliveredData.push_back(frame->getTreeId());
             take(frame);
             delete frame;
         }
     }
 
   public:
+    std::vector<msgid_t> deliveredData;
+    simtime_t dataGrant = -1;
+    simtime_t barGrant = -1;
     OriginatorBlockAckAgreement *accepted = nullptr;
     void prepareRecipient() {
         Enter_Method("prepareRecipient");
@@ -181,10 +199,12 @@ class HeaderTest : public cSimpleModule {
         auto receiver = check_and_cast<HeaderMac *>(getModuleByPath("^.receiver.wlan[0].mac"));
         if (sender->par("negotiated").boolValue())
             check_and_cast<HeaderHcf *>(receiver->getSubmodule("hcf"))->prepareRecipient();
-        check_and_cast<HeaderHcf *>(sender->getSubmodule("hcf"))->inject();
+        auto senderHcf = check_and_cast<HeaderHcf *>(sender->getSubmodule("hcf"));
+        senderHcf->inject();
         for (int i = 0; i < 100 && sender->data == 0; i++)
             wait(SimTime(5, SIMTIME_US));
-        ASSERT(sender->data == 1);
+        if (sender->data != 1)
+            throw cRuntimeError("Expected one selected opening DATA frame");
         if (sender->par("negotiated").boolValue()) {
             auto accepted = check_and_cast<HeaderHcf *>(sender->getSubmodule("hcf"))->accepted;
             ASSERT(accepted != nullptr && accepted->getNumSentBaPolicyFrames() == 0);
@@ -193,6 +213,9 @@ class HeaderTest : public cSimpleModule {
         ASSERT(receiver->responses == sender->rts);
         wait(SimTime(700, SIMTIME_US));
         const auto& data = receiver->requireReception(sender->dataTree, ST_DATA_WITH_QOS);
+        auto receiverHcf = check_and_cast<HeaderHcf *>(receiver->getSubmodule("hcf"));
+        if (receiverHcf->deliveredData != std::vector<msgid_t>{sender->dataTree})
+            throw cRuntimeError("The recipient service must deliver the exact selected DATA once");
         auto sifs = SimTime(16, SIMTIME_US);
         if (!sender->par("negotiated").boolValue()) {
             ASSERT(receiver->dataAcks == 1);
@@ -200,12 +223,28 @@ class HeaderTest : public cSimpleModule {
             if (ack.start != data.end + sifs || ack.end - data.end != sender->dataReservation)
                 throw cRuntimeError("The matched Normal Ack did not start at SIFS and finish at the DATA reservation");
         }
-        else if (sender->par("zeroLimit").boolValue()) {
+        else {
             const auto& bar = receiver->requireReception(sender->barTree, ST_BLOCKACK_REQ);
             const auto& blockAck = sender->requireReception(receiver->blockAckTree, ST_BLOCKACK);
-            if (bar.start != data.end + sifs || blockAck.start != bar.end + sifs ||
+            auto dataHeader = check_and_cast<const Ieee80211DataHeader *>(data.header.get());
+            auto request = check_and_cast<const Ieee80211BasicBlockAckReq *>(bar.header.get());
+            auto response = check_and_cast<const Ieee80211BasicBlockAck *>(blockAck.header.get());
+            if (request->getTransmitterAddress() != sender->getAddress() ||
+                    response->getTransmitterAddress() != receiver->getAddress() ||
+                    request->getTidInfo() != dataHeader->getTid() || response->getTidInfo() != request->getTidInfo() ||
+                    request->getStartingSequenceNumber() != dataHeader->getSequenceNumber() ||
+                    response->getStartingSequenceNumber() != request->getStartingSequenceNumber() ||
+                    request->getFragmentNumber() != dataHeader->getFragmentNumber() ||
+                    response->getFragmentNumber() != request->getFragmentNumber() ||
+                    !response->getBlockAckBitmap(0).getBit(dataHeader->getFragmentNumber()))
+                throw cRuntimeError("The received Block Ack did not acknowledge the selected DATA");
+            if (senderHcf->dataGrant < SIMTIME_ZERO || senderHcf->barGrant != senderHcf->dataGrant ||
+                    bar.start != data.end + sifs || blockAck.start != bar.end + sifs ||
                     blockAck.end - data.end != sender->dataReservation)
                 throw cRuntimeError("The matching BAR and Block Ack did not complete in the selected DATA reservation");
+            std::cout << "Header feedback: dataEnd=" << data.end << " barStart=" << bar.start
+                << " blockAckEnd=" << blockAck.end << " grant=" << senderHcf->dataGrant
+                << " reservedUntil=" << data.end + sender->dataReservation << "\n";
         }
         std::cout << "HCF header assertions passed.\n";
         endSimulation();
