@@ -15,20 +15,21 @@ class BlockAckLifecycleHcf : public Hcf
 {
   public:
     bool hasOriginator(const MacAddress& peer, Tid tid) {
-        auto agreement = originatorBlockAckAgreementHandler->getAgreement(peer, tid);
+        auto agreement = originatorBlockAckAgreementHandler ? originatorBlockAckAgreementHandler->getAgreement(peer, tid) : nullptr;
         return agreement && agreement->getIsAddbaResponseReceived();
     }
     bool hasRecipient(const MacAddress& peer, Tid tid) {
-        return recipientBlockAckAgreementHandler->getAgreement(tid, peer) != nullptr;
+        return recipientBlockAckAgreementHandler && recipientBlockAckAgreementHandler->getAgreement(tid, peer);
     }
-    void sendTestBar(const MacAddress& peer, Tid tid, ITx::ICallback *callback) {
+    void sendTestBar(const MacAddress& peer, Tid tid, ITx::ICallback *callback,
+            SequenceNumberCyclic start = SequenceNumberCyclic(0)) {
         Enter_Method("sendTestBar");
         ASSERT(!tx->hasTransmission());
         auto header = makeShared<Ieee80211BasicBlockAckReq>();
         header->setReceiverAddress(peer);
         header->setTransmitterAddress(mac->getAddress());
         header->setTidInfo(tid);
-        header->setStartingSequenceNumber(SequenceNumberCyclic(0));
+        header->setStartingSequenceNumber(start);
         header->setFragmentNumber(0);
         header->setDurationField(SIMTIME_ZERO);
         auto frame = new Packet("test-bar", header);
