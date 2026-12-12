@@ -31,6 +31,7 @@ module Ieee80211Radio extends FlatRadioBase
         int channelNumber = default(0);                                 // Initial channel number within the band (TODO this is offset by 1)
         bool bondedChannel = default(false);                           // Enable primary-aligned bonded channel tuning
         string channelWidth @enum("20MHz", "40MHz") = default("20MHz");
+        int secondaryChannelOffset = default(0);                        // 1 above, 3 below. Zero selects the mapped 5 GHz HT40 pair.
         string fcsMode @enum("declared","computed") = default("declared");
         transmitter.typename = default("Ieee80211Transmitter");
         receiver.typename = default("Ieee80211Receiver");

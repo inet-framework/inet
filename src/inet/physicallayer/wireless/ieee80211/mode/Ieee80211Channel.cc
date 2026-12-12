@@ -17,11 +17,38 @@ Ieee80211Channel::Ieee80211Channel(const IIeee80211Band *band, int channelNumber
 {
 }
 
-Ieee80211Channel::Ieee80211Channel(const IIeee80211Band *band, int channelNumber, Hz operatingWidth) :
-    band(band), channelNumber(channelNumber), operatingWidth(operatingWidth)
+Ieee80211Channel::Ieee80211Channel(const IIeee80211Band *band, int channelNumber, Hz operatingWidth, int secondaryChannelOffset) :
+    band(band), channelNumber(channelNumber), operatingWidth(operatingWidth), secondaryChannelOffset(secondaryChannelOffset)
 {
+    if (operatingWidth == MHz(20) && secondaryChannelOffset != 0)
+        throw cRuntimeError("A 20 MHz IEEE 802.11 channel has no secondary channel");
     if (operatingWidth != MHz(20))
         getCenterFrequencyForBandwidth(operatingWidth, operatingWidth);
+    if (operatingWidth == MHz(40))
+        this->secondaryChannelOffset = resolveSecondaryChannelOffset();
+}
+
+int Ieee80211Channel::defaultHt40SecondaryChannelOffset(const IIeee80211Band *band, int channelNumber)
+{
+    // The mapped 5 GHz band has a unique secondary for each primary.
+    switch (band->getStandardChannelNumber(channelNumber)) {
+        case 36:
+        case 44:
+            return 1;
+        case 40:
+        case 48:
+            return 3;
+        default:
+            return 0;
+    }
+}
+
+int Ieee80211Channel::resolveSecondaryChannelOffset() const
+{
+    int offset = secondaryChannelOffset != 0 ? secondaryChannelOffset : defaultHt40SecondaryChannelOffset(band, channelNumber);
+    if (offset == 0)
+        throw cRuntimeError("HT40 in band '%s' requires an explicit secondary channel offset", band->getName());
+    return offset;
 }
 
 Hz Ieee80211Channel::getCenterFrequencyForBandwidth(Hz operatingWidth, Hz ppduWidth) const
@@ -32,15 +59,13 @@ Hz Ieee80211Channel::getCenterFrequencyForBandwidth(Hz operatingWidth, Hz ppduWi
     if (operatingWidth == MHz(20))
         return getCenterFrequency();
     int primary = band->getStandardChannelNumber(channelNumber);
-    // The mapped 5 GHz band supplies the HT40 pairs 36/40 and 44/48.
-    int pairStart = primary == 36 || primary == 40 ? 36 : 44;
-    if ((primary != 36 && primary != 40 && primary != 44 && primary != 48) ||
-        !band->isHt40OperationSupported(channelNumber, primary == pairStart ? 1 : 3))
-        throw cRuntimeError("Unsupported IEEE 802.11 bonded primary channel %d", primary);
+    int offset = resolveSecondaryChannelOffset();
+    if (!band->isHt40OperationSupported(channelNumber, offset))
+        throw cRuntimeError("Unsupported HT40 secondary channel offset %d for primary channel %d", offset, primary);
     if (ppduWidth == MHz(20))
         return getCenterFrequency();
-    return (band->getCenterFrequency(band->getChannelIndex(pairStart)) +
-            band->getCenterFrequency(band->getChannelIndex(pairStart + 4))) / 2;
+    int secondary = band->getChannelIndex(primary + (offset == 1 ? 4 : -4));
+    return (getCenterFrequency() + band->getCenterFrequency(secondary)) / 2;
 }
 
 std::ostream& Ieee80211Channel::printToStream(std::ostream& stream, int level, int evFlags) const

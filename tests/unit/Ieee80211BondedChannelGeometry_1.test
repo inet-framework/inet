@@ -1,5 +1,6 @@
 %description:
-Resolve the primary-aligned 20 and 40 MHz centers for each primary.
+Resolve the primary-aligned 20 and 40 MHz centers for each mapped 5 GHz
+primary, and both explicitly configured HT40 orientations in 2.4 GHz.
 
 %includes:
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
@@ -22,6 +23,16 @@ Ieee80211EnumeratedBand incomplete("incomplete", {MHz(5180)}, {36}, {});
 Ieee80211Channel incompleteChannel(&incomplete, 0);
 bool rejected = false;
 try { incompleteChannel.getCenterFrequencyForBandwidth(MHz(40), MHz(40)); }
+catch (const cRuntimeError&) { rejected = true; }
+ASSERT(rejected);
+const auto *band24 = Ieee80211CompliantBands::getBand("2.4 GHz");
+Ieee80211Channel above(band24, 5, MHz(40), 1);
+Ieee80211Channel below(band24, 5, MHz(40), 3);
+ASSERT(above.getCenterFrequencyForBandwidth(MHz(40), MHz(20)) == MHz(2437));
+ASSERT(above.getCenterFrequencyForBandwidth(MHz(40), MHz(40)) == MHz(2447));
+ASSERT(below.getCenterFrequencyForBandwidth(MHz(40), MHz(40)) == MHz(2427));
+rejected = false;
+try { Ieee80211Channel invalid(band24, 10, MHz(40), 1); }
 catch (const cRuntimeError&) { rejected = true; }
 ASSERT(rejected);
 std::cout << "bonded channel geometry passed\n";
