@@ -106,19 +106,11 @@ void NonQosRecoveryProcedure::ctsFrameReceived(StationRetryCounters *stationCoun
 //
 void NonQosRecoveryProcedure::ackFrameReceived(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& ackedHeader, StationRetryCounters *stationCounters)
 {
-    auto id = SequenceControlField(ackedHeader->getSequenceNumber().get(), ackedHeader->getFragmentNumber());
-    if (packet->getByteLength() >= rtsThreshold) {
+    if (packet->getByteLength() >= rtsThreshold)
         stationCounters->resetStationLongRetryCount();
-        auto it = longRetryCounter.find(id);
-        if (it != longRetryCounter.end())
-            longRetryCounter.erase(it);
-    }
-    else {
+    else
         stationCounters->resetStationShortRetryCount();
-        auto it = shortRetryCounter.find(id);
-        if (it != shortRetryCounter.end())
-            shortRetryCounter.erase(it);
-    }
+    dropFrame(packet, ackedHeader);
 
     //
     // The CW shall be reset to aCWmin after every successful attempt to transmit a frame containing
@@ -140,13 +132,12 @@ void NonQosRecoveryProcedure::retryLimitReached(Packet *packet, const Ptr<const 
     emit(retryLimitReachedSignal, packet);
 }
 
-void NonQosRecoveryProcedure::dropFrame(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header)
+void NonQosRecoveryProcedure::dropFrame(Packet *, const Ptr<const Ieee80211DataOrMgmtHeader>& header)
 {
     auto id = SequenceControlField(header->getSequenceNumber().get(), header->getFragmentNumber());
-    if (packet->getByteLength() >= rtsThreshold)
-        longRetryCounter.erase(id);
-    else
-        shortRetryCounter.erase(id);
+    // Both RTS failures and protected DATA failures can belong to the same MPDU.
+    shortRetryCounter.erase(id);
+    longRetryCounter.erase(id);
 }
 
 void NonQosRecoveryProcedure::dropRtsProtectedFrame(const Ptr<const Ieee80211DataOrMgmtHeader>& header)
