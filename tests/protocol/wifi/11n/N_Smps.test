@@ -1,6 +1,6 @@
 %description:
-Check the HT station's association-time SM Power Save indication. This station
-uses the default disabled state and the fixture does not request a state change.
+Check the HT station's association-time disabled SM Power Save indication and
+its ability to receive unprotected DATA using two spatial streams.
 IEEE 802.11-2024 11.2.6 permits advertising the state in the HT Capabilities
 element of the Association Request.
 
@@ -13,8 +13,13 @@ namespace protocoltest {
 
 Define_ProtocolTest(wifi_11n_smps)
 {
+    using namespace ieee80211;
     auto test = ProtocolTest("wifi_11n_smps");
     auto apTransmissions = observeOpeningApTransmissions(test);
+    auto staTransmissions = std::make_shared<RadioTransmissionStarts>();
+    test.act(action().run("sta1.wlan[0].radio", [staTransmissions](cModule *radio) {
+        radio->subscribe(transmissionStartedSignal, staTransmissions.get());
+    }));
     test.once(on("sta1.wlan[0].mac").signal("packetSentToLower")
                   .filterPacket("ieee80211mac.type == 0")
                   .capture("openingRequestTree", captureOpeningRequest)
@@ -41,6 +46,42 @@ Define_ProtocolTest(wifi_11n_smps)
     }).describe("the AP receives that request with disabled SM Power Save in the serialized HT capabilities");
     expectOpeningResponse(test, request, "has(Ieee80211AckFrame)", apTransmissions,
             "the AP acknowledges the exact Association Request at SIFS");
+    test.once(on("ap.wlan[0].mac").signal("packetSentToLower")
+                  .filterPacket("ieee80211mac.type == 40 && udp.destPort == 5000 && ieee80211mac.receiverAddress.getInt() == {originator}")
+                  .capture("downlinkTree", captureOpeningRequest)
+                  .describe("the AP submits downlink DATA to the station that advertised disabled SMPS").within(2.0))
+        .once(on("sta1.wlan[0].mac").signal("packetReceivedFromLower")
+                  .filterEvent([](const MatchContext& c) { return c.event.treeId == c.get("downlinkTree").intValue(); })
+                  .assertEvent([apTransmissions](const MatchContext& c) {
+                      auto packet = c.event.packet;
+                      auto header = packet->peekAtFront<Ieee80211DataHeader>();
+                      const auto *mode = packet->getTag<Ieee80211ModeInd>()->getMode();
+                      if (packet->hasBitError() || !apTransmissions->starts.count(c.event.treeId) ||
+                              header->getAckPolicy() != NORMAL_ACK || mode->getHtMcsIndex() < 0 ||
+                              mode->getDataMode()->getNumberOfSpatialStreams() != 2)
+                          throw cRuntimeError("Unexpected downlink DATA: bit error %d, observed PPDU %d, Ack Policy %d, MCS %d, streams %d",
+                                  packet->hasBitError(), int(apTransmissions->starts.count(c.event.treeId)), int(header->getAckPolicy()),
+                                  mode->getHtMcsIndex(), mode->getDataMode()->getNumberOfSpatialStreams());
+                      return true;
+                  })
+                  .capture("downlinkAckStart", [](const PacketEvent& e) {
+                      const auto end = e.packet->getTag<SignalTimeInd>()->getEndTime();
+                      const auto sifs = e.packet->getTag<Ieee80211ModeInd>()->getMode()->getSifsTime();
+                      return cValue((end + sifs).raw());
+                  })
+                  .capture("downlinkSender", [](const PacketEvent& e) {
+                      return cValue(static_cast<intval_t>(e.packet->peekAtFront<Ieee80211DataHeader>()->getTransmitterAddress().getInt()));
+                  })
+                  .describe("the station decodes two-stream HT DATA").within(0.01))
+        .once(on("ap.wlan[0].mac").signal("packetReceivedFromLower").filterPacket("has(Ieee80211AckFrame)")
+                  .assertEvent([staTransmissions](const MatchContext& c) {
+                      auto tx = staTransmissions->starts.find(c.event.treeId);
+                      auto ack = c.event.packet->peekAtFront<Ieee80211AckFrame>();
+                      return !c.event.packet->hasBitError() && tx != staTransmissions->starts.end() &&
+                          tx->second.raw() == c.get("downlinkAckStart").intValue() &&
+                          ack->getReceiverAddress().getInt() == static_cast<uint64_t>(c.get("downlinkSender").intValue());
+                  })
+                  .describe("the AP receives that station's SIFS ACK").within(0.001));
     return test;
 }
 
@@ -51,6 +92,19 @@ Define_ProtocolTest(wifi_11n_smps)
 
 [General]
 *.tester.testName = "wifi_11n_smps"
+*.sta1.app[0].typename = "UdpSink"
+*.sta1.app[0].localPort = 5000
+*.sta2.app[0].typename = "UdpBasicApp"
+*.sta2.app[0].destAddresses = "sta1"
+*.sta2.app[0].destPort = 5000
+*.sta2.app[0].messageLength = 1000B
+*.sta2.app[0].sendInterval = 10ms
+*.sta2.app[0].startTime = 1s
+*.ap.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = 130Mbps
+*.ap.wlan[*].mac.hcf.rateSelection.dataFrameBandwidth = 20MHz
+*.ap.wlan[*].mac.hcf.rateSelection.dataFrameNumSpatialStreams = 2
+*.ap.wlan[*].mac.hcf.rtsPolicy.rtsThreshold = 2347B
+**.mac.hcf.isBlockAckSupported = false
 include ../../ini/_n.ini
 include ../../ini/_base.ini
 

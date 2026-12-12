@@ -14,8 +14,11 @@ A separate run clears one acknowledged A-MSDU bit at the originator and temporar
 lowers its DATA rate so the identical retry crosses its new TXOP endpoint.
 The 24 Mbps multiple-protection runs check the advertised RTS and DATA reserves
 against the matched CTS, DATA and immediate ACK airtime.
+One multiple-protection run withholds a physically received immediate ACK.
+Require an identical retry and its own received ACK while the fixture also
+completes negotiated Compressed Block Ack exchanges.
 
-%extraargs: -r 0..18
+%extraargs: -r 0..19
 
 %file: Exchange.cc
 // Author: Miguel González-López
@@ -96,6 +99,10 @@ class ExchangeHcf : public Hcf {
     bool targetInitialFit = false;
     bool targetRetryOverran = false;
     bool targetRetryAcknowledged = false;
+    msgid_t normalRetryTree = -1;
+    msgid_t withheldAckTree = -1;
+    MacAddress normalRetryPeer;
+    bool normalRetryAcknowledged = false;
     std::set<msgid_t> receivedAggregateRetries;
     unsigned int observedResponses = 0;
     simtime_t observedTxopStart = -1;
@@ -153,6 +160,7 @@ class ExchangeHcf : public Hcf {
     int observedProtectedAcks = 0;
     bool refreshedRates = false;
     bool exercisedAggregateBoundary() const { return targetInitialFit && feedbackChanged && targetRetryOverran && targetRetryAcknowledged; }
+    bool exercisedNormalAckLoss() const { return withheldAckTree != -1 && normalRetryAcknowledged; }
     bool clean() const {
         std::cout << "Exchange cleanup: node=" << getParentModule()->getParentModule()->getParentModule()->getFullName()
             << " originator=" << originatorBlockAckAgreementHandler->getAgreements().size()
@@ -355,6 +363,12 @@ class ExchangeHcf : public Hcf {
             auto owner = edca->getChannelOwner();
             ASSERT(owner);
             auto txop = owner->getTxopProcedure();
+            if (transmitted->getTreeId() == normalRetryTree && withheldAckTree != -1) {
+                if (!data->getRetry() || packet->getTreeId() == withheldAckTree ||
+                        packet->peekAtFront<Ieee80211MacHeader>()->getType() != ST_ACK)
+                    throw cRuntimeError("Expected the identical retry to complete with a new Normal Ack");
+                normalRetryAcknowledged = true;
+            }
             if (auto match = protectedExchanges.find(transmitted->getTreeId());
                     match != protectedExchanges.end() && data->getAckPolicy() == NORMAL_ACK) {
                 auto ack = packet->peekAtFront<Ieee80211AckFrame>();
@@ -461,6 +475,12 @@ class ExchangeHcf : public Hcf {
                             throw cRuntimeError("The actual CTS must answer the selected RTS at SIFS");
                         protectedExchanges.insert_or_assign(packet->getTreeId(),
                             ProtectedExchange{rtsId, response.end, txop->getStart() + txop->getLimit()});
+                        auto data = packet->peekAtFront<Ieee80211DataHeader>();
+                        if (par("forceNormalAckLoss").boolValue() && normalRetryTree == -1 &&
+                                !data->getRetry() && data->getAckPolicy() == NORMAL_ACK) {
+                            normalRetryTree = packet->getTreeId();
+                            normalRetryPeer = data->getReceiverAddress();
+                        }
                     }
                 }
             }
@@ -511,6 +531,21 @@ class ExchangeHcf : public Hcf {
     }
     void processLowerFrame(Packet *packet, const Ptr<const Ieee80211MacHeader>& header) override {
         auto receivedHeader = header;
+        if (normalRetryTree != -1 && withheldAckTree == -1 && header->getType() == ST_ACK &&
+                header->getReceiverAddress() == mib->address) {
+            const auto responder = findResponder(normalRetryPeer);
+            auto response = responder->responses.find(packet->getTreeId());
+            if (response != responder->responses.end() && response->second.requestTree == normalRetryTree) {
+                const auto& timing = response->second;
+                auto original = airFrames.find(normalRetryTree);
+                if (original == airFrames.end() || timing.start != original->second.end + SimTime(10, SIMTIME_US) ||
+                        timing.end != packet->getTag<SignalTimeInd>()->getEndTime())
+                    throw cRuntimeError("The withheld Normal Ack must be the actual SIFS response to the selected DATA");
+                withheldAckTree = packet->getTreeId();
+                delete packet;
+                return;
+            }
+        }
         if (auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
                 data && data->getType() == ST_DATA_WITH_QOS && data->getReceiverAddress() == mib->address) {
             receivedData[{data->getTransmitterAddress(), data->getTid()}].insert(data->getSequenceNumber().get());
@@ -628,6 +663,9 @@ class ExchangeTest : public cSimpleModule, public cListener {
         if (par("forceAggregateRetry").boolValue() &&
                 !check_and_cast<ExchangeHcf *>(getModuleByPath("^.sta1.wlan[0].mac.hcf"))->exercisedAggregateBoundary())
             throw cRuntimeError("The selected aggregate must be retried past its grant endpoint");
+        if (par("forceNormalAckLoss").boolValue() &&
+                !check_and_cast<ExchangeHcf *>(getModuleByPath("^.sta1.wlan[0].mac.hcf"))->exercisedNormalAckLoss())
+            throw cRuntimeError("The selected protected DATA must retry after one withheld on-air Normal Ack");
         int protectedData = 0;
         int protectedAcks = 0;
         for (const char *path : {"^.sta1.wlan[0].mac.hcf", "^.ap.wlan[0].mac.hcf"}) {
@@ -679,12 +717,13 @@ module ExchangeHcf extends Hcf {
         bool strictAllTiming = default(false);
         bool verifyLowestResponse = default(false);
         bool forceAggregateRetry = default(false);
+        bool forceNormalAckLoss = default(false);
         bool verifyReservations = default(false);
         bool expectMultipleProtection = default(false);
         @class(::inet::ieee80211::ExchangeHcf);
 }
 simple ExchangeRateControl like IRateControl { parameters: @class(::inet::ieee80211::ExchangeRateControl); }
-simple ExchangeTest { parameters: bool ht; bool aggregate; int rate; bool forceAggregateRetry; bool verifyReservations; @class(::inet::ieee80211::ExchangeTest); }
+simple ExchangeTest { parameters: bool ht; bool aggregate; int rate; bool forceAggregateRetry; bool forceNormalAckLoss; bool verifyReservations; @class(::inet::ieee80211::ExchangeTest); }
 network ExchangeNetwork {
     submodules:
         configurator: Ipv4NetworkConfigurator;
@@ -724,9 +763,10 @@ record-scalar-results = false
 *.test.aggregate = ${aggregationPolicy="","BasicMsduAggregationPolicy"} != ""
 *.test.rate = ${rate=6,24}
 *.test.forceAggregateRetry = ${forceAggregateRetry=false,true}
+*.test.forceNormalAckLoss = ${forceNormalAckLoss=false,true}
 *.test.verifyReservations = ${ht} && ${rate} == 24 && ${protection} == "multiple"
 **.wlan[*].mac.hcf.verifyLowestResponse = ${lowestResponse=false,true}
-constraint = (!$forceAggregateRetry || ($ht && $aggregationPolicy != "" && $rate == 24 && $protection == "single")) && (!$lowestResponse || (!$forceAggregateRetry && $ht && $aggregationPolicy == "" && $rate == 6))
+constraint = (!$forceAggregateRetry || ($ht && $aggregationPolicy != "" && $rate == 24 && $protection == "single")) && (!$lowestResponse || (!$forceAggregateRetry && $ht && $aggregationPolicy == "" && $rate == 6)) && (!$forceNormalAckLoss || ($ht && $aggregationPolicy == "" && $rate == 24 && $protection == "multiple" && !$forceAggregateRetry && !$lowestResponse))
 **.wlan[*].opMode = ${ht} ? "n(mixed-2.4Ghz)" : "g(mixed)"
 **.wlan[*].bitrate = ${rate}Mbps
 **.bandName = "2.4 GHz"
@@ -739,6 +779,7 @@ constraint = (!$forceAggregateRetry || ($ht && $aggregationPolicy != "" && $rate
 **.wlan[*].mac.hcf.verifyReservations = ${ht} && ${rate} == 24 && ${protection} == "multiple"
 **.wlan[*].mac.hcf.expectMultipleProtection = ${protection} == "multiple"
 *.sta1.wlan[*].mac.hcf.forceAggregateRetry = ${forceAggregateRetry}
+*.sta1.wlan[*].mac.hcf.forceNormalAckLoss = ${forceNormalAckLoss}
 *.sta1.wlan[*].mac.hcf.rateControl.typename = ${"","ExchangeRateControl" ! forceAggregateRetry}
 *.sta1.wlan[*].mac.hcf.rateSelection.dataFrameBitrate = ${forceAggregateRetry} ? -1bps : ${rate}Mbps
 **.originatorAckPolicy.blockAckReqThreshold = 5

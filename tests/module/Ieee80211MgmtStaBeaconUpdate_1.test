@@ -11,7 +11,10 @@ while falling back to legacy operational modes.
 #include <string>
 #include <vector>
 
+#include "inet/common/Simsignals.h"
 #include "inet/common/packet/Packet.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/QosRateSelection.h"
 #include "inet/linklayer/ieee80211/mac/rateselection/Ieee80211PeerModeSelection.h"
@@ -23,6 +26,7 @@ while falling back to legacy operational modes.
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
 #include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211ModeSet.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
 namespace inet {
 namespace ieee80211 {
@@ -163,7 +167,7 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
             const std::vector<int>& optionalMcs = {},
             const std::vector<int>& basicMcs = {0, 1, 2, 3, 4, 5, 6, 7},
             simtime_t beaconInterval = SimTime(102400, SIMTIME_US),
-            bool malformedOperation = false)
+            bool malformedOperation = false, Ieee80211Mac *beaconSource = nullptr)
     {
         Enter_Method("deliverBeaconFrame");
         auto body = makeShared<Ieee80211BeaconFrame>();
@@ -226,7 +230,21 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
         header->setReceiverAddress(MacAddress::BROADCAST_ADDRESS);
         header->setTransmitterAddress(address);
         header->setAddress3(address);
-        handleBeaconFrame(packet, header);
+        if (beaconSource) {
+            packet->removeTag<SignalPowerInd>();
+            packet->removeTag<physicallayer::Ieee80211ChannelInd>();
+            header->setSequenceNumber(SequenceNumberCyclic(optionalMcs.empty() ? 2 : 1));
+            header->setDurationField(SIMTIME_ZERO);
+            packet->insertAtFront(header);
+            auto trailer = makeShared<Ieee80211MacTrailer>();
+            trailer->setFcsMode(FCS_DECLARED_CORRECT);
+            packet->insertAtBack(trailer);
+            packet->addTag<physicallayer::Ieee80211ModeReq>()->setMode(
+                    physicallayer::Ieee80211ModeSet::getModeSet("n(mixed-2.4Ghz)")->getMode(Mbps(6)));
+            beaconSource->sendDownFrame(packet);
+        }
+        else
+            handleBeaconFrame(packet, header);
     }
 
     void deliverProbeResponseFrame(const MacAddress& address,
@@ -284,8 +302,90 @@ class TestIeee80211MgmtStaBeaconUpdate : public Ieee80211MgmtSta
 
 Define_Module(TestIeee80211MgmtStaBeaconUpdate);
 
-class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
+class BeaconUpdatePeerMac : public Ieee80211Mac
 {
+  public:
+    void sendUpFrame(Packet *packet) override { delete packet; }
+};
+
+Define_Module(BeaconUpdatePeerMac);
+
+class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule, public cListener
+{
+    std::map<msgid_t, const physicallayer::IIeee80211Mode *> transmissions;
+    std::set<msgid_t> receivedData;
+    std::vector<bool> receivedMcs16;
+
+    void receiveSignal(cComponent *, simsignal_t id, cObject *value, cObject *) override
+    {
+        if (id == transmissionStartedSignal) {
+            auto transmission = check_and_cast<const physicallayer::Ieee80211Transmission *>(value);
+            transmissions.emplace(transmission->getPacket()->getTreeId(), transmission->getMode());
+        }
+        else {
+            auto packet = check_and_cast<Packet *>(value);
+            if (packet->hasBitError() || !packet->findTag<SignalTimeInd>())
+                return;
+            auto header = packet->peekAtFront<Ieee80211MacHeader>();
+            if (header->getType() == ST_BEACON) {
+                auto body = packet->peekDataAt<Ieee80211BeaconFrame>(header->getChunkLength());
+                receivedMcs16.push_back(body->getHtCapabilitiesPresent() && body->getHtCapabilities().rxMcsSupported[16]);
+            }
+            else if (header->getType() == ST_DATA_WITH_QOS)
+                receivedData.insert(packet->getTreeId());
+        }
+    }
+
+    void checkRadioMcsUpdate()
+    {
+        auto sta = check_and_cast<Ieee80211Mac *>(getModuleByPath("^.liveSta.wlan[0].mac"));
+        auto peer = check_and_cast<BeaconUpdatePeerMac *>(getModuleByPath("^.liveAp.wlan[0].mac"));
+        auto mgmt = check_and_cast<TestIeee80211MgmtStaBeaconUpdate *>(getModuleByPath("^.liveSta.wlan[0].mgmt"));
+        auto radio = getModuleByPath("^.liveSta.wlan[0].radio");
+        const auto address = peer->getAddress();
+        mgmt->setPrimaryChannelForTest(6);
+        mgmt->deliverBeaconFrame(address, true, 20, 0, false, false);
+        mgmt->prepareResponse(address, false);
+        mgmt->deliverResponse(address, false, SC_SUCCESSFUL, 20, 0, false, false);
+        sta->subscribe(packetReceivedFromLowerSignal, this);
+        peer->subscribe(packetReceivedFromLowerSignal, this);
+        radio->subscribe(transmissionStartedSignal, this);
+        for (bool supported : {true, false}) {
+            const auto bodyMcs = supported ? std::vector<int>{16} : std::vector<int>{};
+            mgmt->deliverBeaconFrame(address, true, 20, 0, false, false, bodyMcs,
+                    {0, 1, 2, 3, 4, 5, 6, 7}, SimTime(102400, SIMTIME_US), false, peer);
+            wait(SimTime(1, SIMTIME_MS));
+            if (receivedMcs16 != (supported ? std::vector<bool>{true} : std::vector<bool>{true, false}) ||
+                    !mgmt->isAssociatedForTest() || !mgmt->hasPeerHtState(address) ||
+                    mgmt->getAssocApForTest().htCapabilities.rxMcsSupported[16] != supported)
+                throw cRuntimeError("Associated STA did not adopt the received MCS 16 advertisement");
+            auto header = makeShared<Ieee80211DataHeader>();
+            header->setType(ST_DATA_WITH_QOS);
+            header->setChunkLength(B(26));
+            header->setTid(5);
+            header->setToDS(true);
+            header->setReceiverAddress(address);
+            header->setAddress3(address);
+            header->setTransmitterAddress(sta->getAddress());
+            auto packet = new Packet("after-beacon", header);
+            packet->insertAtBack(makeShared<ByteCountChunk>(B(50)));
+            packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
+            auto tree = packet->getTreeId();
+            sta->processUpperFrame(packet, header);
+            wait(SimTime(1, SIMTIME_MS));
+            auto tx = transmissions.find(tree);
+            if (tx == transmissions.end() || !receivedData.count(tree) ||
+                    tx->second->getDataMode()->getBandwidth() != MHz(20) || tx->second->isHtShortGuardInterval() ||
+                    (supported ? tx->second->getHtMcsIndex() != 16 :
+                            tx->second->getHtMcsIndex() < 0 || tx->second->getHtMcsIndex() >= 16))
+                throw cRuntimeError("The received Beacon did not control the actual subsequent unicast MCS");
+        }
+        radio->unsubscribe(transmissionStartedSignal, this);
+        peer->unsubscribe(packetReceivedFromLowerSignal, this);
+        sta->unsubscribe(packetReceivedFromLowerSignal, this);
+        std::cout << "Received Beacon withdrawal demotes the actual unicast from MCS 16.\n";
+    }
+
   public:
     Ieee80211MgmtStaBeaconUpdateTest() : cSimpleModule(65536) {}
 
@@ -455,6 +555,7 @@ class Ieee80211MgmtStaBeaconUpdateTest : public cSimpleModule
         ASSERT(probeDcfMode == probeQosMode);
         ASSERT(probeDcfMode->getDataMode()->getBandwidth() == MHz(20));
 
+        checkRadioMcsUpdate();
         std::cout << "Subsequent Beacon updates authoritative associated-AP snapshot and MIB peer HT state.\n";
         std::cout << "Unicast rate selection follows dynamic channel-width, guard-interval, and MCS updates.\n";
         std::cout << "Legacy and unusable HT updates preserve association while falling back to legacy modes.\n";
@@ -475,6 +576,7 @@ Define_Module(Ieee80211MgmtStaBeaconUpdateTest);
 //
 
 import inet.common.SimpleModule;
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
 import inet.linklayer.ieee80211.mgmt.Ieee80211MgmtSta;
 import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
@@ -491,6 +593,12 @@ simple Ieee80211MgmtStaBeaconUpdateTest extends SimpleModule
         @class(::inet::ieee80211::Ieee80211MgmtStaBeaconUpdateTest);
 }
 
+module BeaconUpdatePeerMac extends Ieee80211Mac
+{
+    parameters:
+        @class(::inet::ieee80211::BeaconUpdatePeerMac);
+}
+
 network Ieee80211MgmtStaBeaconUpdateTestNetwork
 {
     submodules:
@@ -500,6 +608,11 @@ network Ieee80211MgmtStaBeaconUpdateTestNetwork
                 wlan[*].mgmt.typename = "TestIeee80211MgmtStaBeaconUpdate";
                 wlan[*].agent.typename = "Ieee80211AgentSta";
         }
+        liveSta: WirelessHost {
+            parameters:
+                wlan[*].mgmt.typename = "TestIeee80211MgmtStaBeaconUpdate";
+        }
+        liveAp: WirelessHost;
         test: Ieee80211MgmtStaBeaconUpdateTest;
 }
 
@@ -522,6 +635,20 @@ record-scalar-results = false
 *.sta.wlan[0].mac.*.rateSelection.dataFrameBandwidth = 40MHz
 *.sta.wlan[0].mac.*.rateSelection.dataFrameNumSpatialStreams = 1
 *.sta.wlan[0].mac.qosStation = true
+*.liveSta.wlan[0].address = "02:00:00:00:00:19"
+*.liveAp.wlan[0].address = "02:00:00:00:00:11"
+*.liveAp.wlan[0].mgmt.typename = "Ieee80211MgmtAdhoc"
+*.liveAp.wlan[0].mac.typename = "BeaconUpdatePeerMac"
+*.liveSta.wlan[0].agent.typename = "Ieee80211AgentSta"
+*.liveSta.wlan[0].agent.startingTime = 100s
+*.liveAp.wlan[0].agent.typename = ""
+*.live*.wlan[0].mac.qosStation = true
+*.live*.wlan[0].radio.channelNumber = 6
+*.live*.wlan[0].radio.antenna.numAntennas = 3
+*.live*.wlan[0].bitrate = 19.5Mbps
+*.live*.wlan[0].mac.*.rateSelection.dataFrameBitrate = 19.5Mbps
+*.live*.wlan[0].mac.*.rateSelection.dataFrameBandwidth = 20MHz
+*.live*.wlan[0].mac.*.rateSelection.dataFrameNumSpatialStreams = 3
 **.wlan[*].radio.bandName = "2.4 GHz"
 **.wlan[*].radio.centerFrequency = 2.4GHz
 **.wlan[*].radio.transmitter.power = 100mW
