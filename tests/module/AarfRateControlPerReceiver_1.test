@@ -6,6 +6,7 @@ One source saturates two ad-hoc peers at once: nearSink 20 m away, farSink 1200 
 away on a link poor enough that frames to it are lost and retried. The rate towards
 the near peer must therefore stay at the initial 54 Mbps, while the rate towards the
 far peer falls well below it, and both peers must receive throughout the run.
+Check that a mode-set notification clears both peers' saved adaptive state.
 
 Measured here: 54 Mbps towards the near peer and 24.7 Mbps towards the far one, with
 3653 and 1350 packets delivered.
@@ -21,6 +22,7 @@ the near peer and only 380 to the far one.
 #include <memory>
 #include "inet/common/Simsignals.h"
 #include "inet/linklayer/ieee80211/mac/Ieee80211Mac.h"
+#include "inet/linklayer/ieee80211/mac/ratecontrol/AarfRateControl.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
 #include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmission.h"
 
@@ -28,6 +30,24 @@ using namespace inet;
 using namespace inet::ieee80211;
 using namespace inet::physicallayer;
 using namespace omnetpp;
+
+class PerReceiverAarfRateControl : public AarfRateControl
+{
+  protected:
+    void finish() override
+    {
+        auto system = getSimulation()->getSystemModule();
+        auto nearMac = check_and_cast<Ieee80211Mac *>(system->getModuleByPath("nearSink.wlan[0].mac"));
+        auto farMac = check_and_cast<Ieee80211Mac *>(system->getModuleByPath("farSink.wlan[0].mac"));
+        if (stations.size() != 2 || !stations.count(nearMac->getAddress()) || !stations.count(farMac->getAddress()))
+            throw cRuntimeError("Missing either of the two exercised per-receiver AARF states");
+        receiveSignal(getParentModule(), modesetChangedSignal, modeSet, nullptr);
+        if (!stations.empty())
+            throw cRuntimeError("AARF retained per-receiver adaptive state after the mode-set notification");
+    }
+};
+
+Define_Module(PerReceiverAarfRateControl);
 
 class ServiceObserver : public cSimpleModule, public cListener
 {
@@ -109,12 +129,19 @@ Define_Module(ServiceObserver);
 %file: test.ned
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.AdhocHost;
+import inet.linklayer.ieee80211.mac.ratecontrol.AarfRateControl;
 import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
 
 simple ServiceObserver
 {
     parameters:
         @class(::ServiceObserver);
+}
+
+simple PerReceiverAarfRateControl extends AarfRateControl
+{
+    parameters:
+        @class(::PerReceiverAarfRateControl);
 }
 
 network AarfRateControlPerReceiverTest
@@ -161,7 +188,7 @@ cmdenv-express-mode = true
 *.farSink.mobility.initialZ = 0m
 
 # the rate control under test, adapting from the same starting rate for every peer
-*.source.wlan[*].mac.dcf.rateControl.typename = "AarfRateControl"
+*.source.wlan[*].mac.dcf.rateControl.typename = "PerReceiverAarfRateControl"
 *.source.wlan[*].mac.dcf.rateControl.initialRate = 54Mbps
 *.source.wlan[*].mac.dcf.rateControl.increaseThreshold = 20
 *.source.wlan[*].mac.dcf.rateControl.decreaseThreshold = 5

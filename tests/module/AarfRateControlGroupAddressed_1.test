@@ -12,6 +12,8 @@ that the later broadcast preserves the existing sink state. Every rate
 the rate control reports must belong to sink: the count of the aggregate
 datarateChanged statistic must equal the count of sink's own dataratePerStation series, because
 a rate emitted for a group address would be untagged and would show up only in the aggregate.
+After the workload, exercise the mode-set notification and verify the tracked
+unicast state is cleared.
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: AarfRateControlGroupAddressed.cc
@@ -68,8 +70,12 @@ class CheckedAarfRateControl : public AarfRateControl
     void finish() override
     {
         auto sink = check_and_cast<Ieee80211Mac *>(getSimulation()->getSystemModule()->getModuleByPath("sink.wlan[0].mac"));
-        ASSERT(observedRateEvents > 0 && snapshot(sink->getAddress()).has_value());
+        if (observedRateEvents == 0 || stations.size() != 1 || !snapshot(sink->getAddress()))
+            throw cRuntimeError("Expected only the exercised unicast peer to own AARF state");
         checkStations();
+        receiveSignal(getParentModule(), modesetChangedSignal, modeSet, nullptr);
+        if (!stations.empty())
+            throw cRuntimeError("The AARF mode-set notification retained state from the workload");
     }
 };
 
