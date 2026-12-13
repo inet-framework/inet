@@ -1007,10 +1007,11 @@ void Ipv6NeighbourDiscovery::makeTentativeAddressPermanent(const Ipv6Address& te
     }
 
     // RFC 4862: If a global address was assigned tentative while link-local DAD
-    // was in progress, start DAD for it now.
+    // was in progress, start DAD for it now. An address that a network configurator
+    // assigned is tentative too, but its DAD already started at boot.
     for (int i = 0; i < ie->getProtocolData<Ipv6InterfaceData>()->getNumAddresses(); i++) {
         Ipv6Address addr = ie->getProtocolData<Ipv6InterfaceData>()->getAddress(i);
-        if (ie->getProtocolData<Ipv6InterfaceData>()->isTentativeAddress(addr)) {
+        if (ie->getProtocolData<Ipv6InterfaceData>()->isTentativeAddress(addr) && findDadEntry(addr, ie) == nullptr) {
             EV_INFO << "Starting DAD for tentative global address " << addr << "\n";
             initiateDad(addr, ie);
             return;
@@ -1048,6 +1049,14 @@ void Ipv6NeighbourDiscovery::cancelDad(const Ipv6Address& addr, NetworkInterface
             break;
         }
     }
+}
+
+Ipv6NeighbourDiscovery::DadEntry *Ipv6NeighbourDiscovery::findDadEntry(const Ipv6Address& addr, NetworkInterface *ie) const
+{
+    for (auto dadEntry : dadList)
+        if (dadEntry->interfaceId == ie->getInterfaceId() && dadEntry->address == addr)
+            return dadEntry;
+    return nullptr;
 }
 
 void Ipv6NeighbourDiscovery::createAndSendRsPacket(NetworkInterface *ie)

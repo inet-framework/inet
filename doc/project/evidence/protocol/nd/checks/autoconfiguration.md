@@ -31,7 +31,7 @@ RFC 4862 §5.3: a node forms a link-local address from the prefix fe80::/64 and 
 
 ## Duplicate Address Detection of a router
 
-Checks: **RFC4862-DAD-1**, **LL-1** (description).
+Checks: **RFC4862-DAD-1**, **DAD-12**, **LL-1** (description).
 
 ### Requirement
 
@@ -49,7 +49,7 @@ RFC 4862 §5.3 and §5.4: a router also forms a link-local address, and it runs 
 ### Expected observations
 
 1. On L1, from R, a Neighbor Solicitation from the unspecified address with the link-local address of R as its target (RFC4862-DAD-1, LL-1). This confirms the stimulus.
-2. On L1, from R, a Neighbor Solicitation from the unspecified address with the global address of R on L1 as its target (RFC4862-DAD-1).
+2. On L1, from R, exactly one Neighbor Solicitation from the unspecified address with the global address of R on L1 as its target: R tests the address, and tests it once, since DupAddrDetectTransmits is 1 (RFC4862-DAD-1, DAD-12).
 3. The first Router Advertisement of R leaves at least 1 second after the solicitation of observation 1 (RFC4862-DAD-1).
 
 ## Global address and its Duplicate Address Detection
