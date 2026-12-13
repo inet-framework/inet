@@ -50,7 +50,11 @@ class BasicFeedbackReservationHcf : public BlockAckLifecycleHcf
   public:
     bool hasShortenedReservation() const { return shortened; }
 };
+
+namespace {
+// Module registration uses source line numbers for its helper symbols.
 Define_Module(BasicFeedbackReservationHcf);
+}
 
 static ProtocolTest runFeedbackInBarOpenedTxop(bool shortReservation)
 {
