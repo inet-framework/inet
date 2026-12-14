@@ -104,7 +104,7 @@ The parameters common to the three configurations are defined in the ``General``
 in :download:`omnetpp.ini <../omnetpp.ini>`. The rest of this section explains the most important
 settings.
 
-``host1`` is configured to send 700B UDP packets to ``host2`` at about 10Mbps:
+``host1`` is configured to send a 700B UDP packet to ``host2`` every 0.1 ms (56 Mbps), which is more than the channel can carry:
 
 .. literalinclude:: ../omnetpp.ini
    :start-at: host1.numApps
