@@ -12,7 +12,7 @@ its window grew it by one segment for each `cnt` ACKs.
 
 Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
 delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches host A
-about 0.23 s after the segment leaves, long before the next segment. The sender is limited by the application: at most
+about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the application: at most
 one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes (`initialCwnd = 2`, no TCP
 options). The threshold is below the initial window (`initialSsthresh = 1000`), so the connection is in congestion
 avoidance from the first ACK: RFC 9438 uses slow start while cwnd is no more than ssthresh (rfc9438.txt:840-841), and
@@ -21,7 +21,7 @@ RFC 9438 would be in slow start, and its check of slow start would hold cwnd (in
 check under test. RFC 5681 lets a sender that knows its path set the initial threshold with care
 (rfc5681.txt:271-274). The count of ACKs for one segment of growth is 2 (`cntClamp = 2`, no W_max yet, no Reno-friendly
 estimate, and at least 2, as in Linux, net/ipv4/tcp_cubic.c:318). Without the check in congestion avoidance, cwnd grows
-to 3000 bytes at the second ACK and to 4000 bytes at the fourth. The link has a one-way delay of 10 ms.
+to 3000 bytes at the second ACK and to 4000 bytes at the fourth. The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
 Observation: at its first segment, host A has cwnd 2000 and ssthresh 1000 (read from the state of the connection), so
 it is in congestion avoidance. Host A then publishes no value of cwnd other than the initial window, 2000 bytes, until
