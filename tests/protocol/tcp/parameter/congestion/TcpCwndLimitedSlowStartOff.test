@@ -2,15 +2,16 @@
 
 Tcp.cwndLimitedSlowStart:off -- the slow start of TcpNewReno grows cwnd while the application limits the sender.
 
-The claim (Tcp.ned): "the slow start of TcpReno, TcpNewReno and DcTcp grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) [true]; false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value".
+The claim (Tcp.ned:538, cwndLimitedSlowStart, default true): "the slow start of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()), so a window that the sender does not use does not grow; [...] a deliberate deviation from the text of RFC 5681, whose section 3 allows a sender to be more conservative [...]. false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says and INET 4.7 did, also for a sender that the application or the receive window limits. TcpCubic has the limit with either value (RFC 9438 section 5.8)".
 
-The classes: on (true; LinuxTcp) and off (false, the default). The code: Rfc5681CongestionControl::slowStart(). This test separates "off" from "on".
+The classes: on (true, the default; LinuxTcp) and off (false). The code: Rfc5681CongestionControl::slowStart(). This test separates "off" from "on".
 
-Host A sends 1000 bytes at 0.2 s and 1000 bytes at 0.7 s. Host B answers each segment with one ACK, 40 ms
-after the segment leaves at the latest, and long before the next segment. The sender is limited by the
+Host A sends 1000 bytes at 0.2 s and 1000 bytes at 0.7 s. Host B answers each segment with one ACK when its
+delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches
+host A about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the
 application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
 (`initialCwnd = 2`, no TCP options). The connection is in slow start (the threshold is high). The link has a
-one-way delay of 10 ms.
+one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
 Observation: cwnd grows to 3000 bytes at the first ACK and to 4000 bytes at the second, one SMSS for each ACK that
 cumulatively acknowledges new data, as RFC 5681 section 3.1 says.
