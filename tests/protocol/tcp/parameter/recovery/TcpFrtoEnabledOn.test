@@ -22,6 +22,15 @@ has all the data. host1 retransmits the first segment; the ACK of the copy ackno
 three segments, two of them sent only once. Observation: level 2, after the timeout, the signal ssthresh gives the threshold of before
 the timeout again, above 1e8.
 
+A real loss is not undone: host1 writes three more segments at 3.0 s, and the tap drops each of
+them once. The next timeout retransmits the first of them, and the ACK of the copy covers only
+data that was sent again, so the timeout was not spurious: Linux undoes only when
+never-retransmitted data is acknowledged or SACKed (FLAG_ORIG_SACK_ACKED, tcp_input.c:3224-3230),
+and RFC 5682 reverts to the conventional RTO recovery there: the ACK does not cover
+RecoveryPoint, and no new data waits to be sent (step 2b, rfc5682.txt:535-544). Observation: level 2, at the second timeout the signal ssthresh gives a
+threshold below 1e8, and it gives none above 1e8 until host2 acknowledges all the data. An F-RTO
+that undoes at the first ACK after each timeout fails there.
+
 %# parameter: Tcp.frtoEnabled
 %# class: on
 %# value: true
@@ -50,7 +59,26 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtLeast(1e8)
                   .describe("the undo: the threshold of before the timeout")
-                  .within(1.0));
+                  .within(1.0))
+        // The real loss: the three segments of the second write.
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 4344 && pk.dataLength > tcp.headerLength")
+                  .describe("the first segment of the second write, at 3.0 s")
+                  .within(3.0))
+        .meanwhile(tap("tap").from("host1").filterPacket("tcp.sequenceNo >= {isn} + 1 + 4344 && ipv4.totalLengthField > 100B").drop().within(0.05)
+                       .describe("each segment of the second write, the first time"))
+        .once(on("host1.tcp").signal("numRtos").describe("the second timeout of host1").within(5.0))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e8)
+                  .describe("the threshold of the second timeout")
+                  .within(0.001))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterValueAtLeast(1e8)
+                             .describe("an undo of the second timeout")))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 8688")
+                  .describe("the ACK of all the data")
+                  .within(5.0));
 }
 
 %activity:
@@ -61,7 +89,8 @@ EV << "TcpFrtoEnabledOn compiled\n";
 [General]
 *.host1.tcp.frtoEnabled = true    # the parameter under test
 *.linkDelay = 10ms
-*.host1.app[0].sendBytes = 4344B
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 4344; 3.0 4344"
 *.host1.tcp.tlpEnabled = false
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

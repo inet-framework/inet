@@ -1,10 +1,36 @@
 %description:
 Tests synRetries on the passive side. The server, a listener that does not
-fork, sends its SYN-ACK again at most twice, with an initial RTO of 1 s. The
-tester removes each ACK of the client, so the SYN-ACKs go at 0, 1 and 3 s,
-and at the third timeout (t=7) the setup times out: the server returns to
-LISTEN (RFC 9293 section 3.10.7.3), and answers the data of the client at
-t=100 with a RST.
+fork, sends its SYN-ACK again at most twice, with an initial RTO of 1 s. With
+these values the setup ends after 7 s, where RFC 9293 section 3.8.3 asks that
+"R2 for a SYN segment MUST be set large enough to provide retransmission of
+the segment for at least 3 minutes (MUST-23)" (rfc9293.txt:2024-2026): such a
+value departs from MUST-23 on purpose, and the comment of synRetries says so
+(Tcp.ned:492); the default of 12 gives about 24 minutes. The
+tester removes each ACK of the client, so the SYN-ACKs go at 0.002, 1.002 and
+3.002 s, after the timeouts of 1 and 2 s, and the setup times out at the
+expiry of the third timeout, 4 s later, at t=7.002: the timeout doubles at
+each expiry (RFC 6298 (5.5), rfc6298.txt:261), and Linux gives up at the
+timeout after the last retransmission (with 5 retries and an initial RTO of
+1 s, the last at 31 s, the final timeout at 63 s, ip-sysctl.rst:955-960). The
+test pins that time by the event in which the server leaves SYN_RCVD. The
+server returns to LISTEN: it answers the data of the client at t=100 with a
+RST, the same <SEQ=SEG.ACK><CTL=RST> that LISTEN and CLOSED both send for a
+segment with the ACK bit (rfc9293.txt:3278-3293, 3308-3314), and it accepts a new SYN of the client
+at t=101, from the same port, with a SYN-ACK (rfc9293.txt:3326-3333), where a
+CLOSED server would answer it with a RST (rfc9293.txt:3287-3289). The ISS of
+the new connection is free; its SYN-ACK acknowledges the new SYN, so the
+client goes to ESTABLISHED, where a SYN-ACK with the stale ack of the first
+connection gets a RST from the client in SYN-SENT ("If SEG.ACK =< ISS or
+SEG.ACK > SND.NXT, send a reset", rfc9293.txt:3356-3359; "If SND.UNA > ISS
+(our SYN has been ACKed), change the connection state to ESTABLISHED",
+rfc9293.txt:3414-3415). RFC 9293
+says only "close the connection" at the threshold R2 (rfc9293.txt:1998-1999,
+2017-2021), and it returns a passive open to LISTEN only for an RST in
+SYN-RECEIVED (section 3.10.7.4, rfc9293.txt:3583-3586). So the RFC does not
+answer for a passive open, and the generally accepted behavior decides: at
+the final timeout of a passive connection attempt (tcp_synack_retries,
+ip-sysctl.rst:955-960), Linux drops the request and keeps its listener, and
+the model returns to LISTEN, as the RST rule does.
 
 %inifile: omnetpp.ini
 [General]
@@ -28,6 +54,11 @@ cmdenv-log-prefix="[%c]: "
 *.srv_tcp.synRetries = 2
 *.tcptester.script="a2 delete;a3 delete;a4 delete"
 
+# a new connection of the client at t=101, which the server accepts only in LISTEN
+*.cli_app.tOpen2=101s
+*.cli_app.active2=true
+*.cli_app.localPort2=1000
+
 include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
@@ -43,18 +74,31 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
-[1.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-[1.005 A003] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
-[3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-[3.005 A004] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 # deleting
-srv_tcp: SYN_RCVD --> LISTEN  (on TIMEOUT_CONN_ESTAB)
-[100.001 A005] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384 
-[100.003 B004] A.1000 < B.2000: R 501:501(0) win 0 
-cli_tcp: ESTABLISHED --> CLOSED  (on RCV_RST)
+%# the ISS of the connection at t=101 is free; the server accepts its SYN, so it is in LISTEN; the client goes to
+%# ESTABLISHED at the SYN-ACK B005 only if B005 acknowledges its new SYN (rfc9293.txt:3356-3359, 3414-3415), so the last
+%# line ties the ack of B005 to the new ISS
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+\[0\.005 A002\] A\.1000 > B\.2000: A 1:1\(0\) ack 501 win 16384 # deleting
+\[1\.003 B002\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+\[1\.005 A003\] A\.1000 > B\.2000: A 1:1\(0\) ack 501 win 16384 # deleting
+\[3\.003 B003\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+\[3\.005 A004\] A\.1000 > B\.2000: A 1:1\(0\) ack 501 win 16384 # deleting
+srv_tcp: SYN_RCVD --> LISTEN  \(on TIMEOUT_CONN_ESTAB\)
+\[100\.001 A005\] A\.1000 > B\.2000: A P 1:101\(100\) ack 501 win 16384
+\[100\.003 B004\] A\.1000 < B\.2000: R 501:501\(0\) win 0
+cli_tcp: ESTABLISHED --> CLOSED  \(on RCV_RST\)
+cli_tcp: INIT --> SYN_SENT  \(on OPEN_ACTIVE\)
+\[101\.001 A006\] A\.1000 > B\.2000: S (\d+):\1\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[101\.003 B005\] A\.1000 < B\.2000: A S (\d+):\2\(0\) ack \d+ win 16384   Option\(s\): MaxSegSize\(1024\)
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)\n
+%#--------------------------------------------------------------------------------------------------------------
+%# the server leaves SYN_RCVD at the expiry of its third timeout, at t=7.002 (an event banner, then the lines of
+%# that event, which start with their log category)
+%contains-regex: stdout
+\*\* Event #\d+ +t=7\.002 [^\n]*\n(?:\[[^\n]*\n)*\[testing\]: srv_tcp: SYN_RCVD --> LISTEN  \(on TIMEOUT_CONN_ESTAB\)\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Retransmission count during connection setup exceeds 2, giving up

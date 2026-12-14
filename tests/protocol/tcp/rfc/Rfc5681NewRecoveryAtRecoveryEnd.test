@@ -12,9 +12,16 @@ when data marked lost stays (step E, tcp_time_to_recover(): lost_out != 0), with
 (tcp_init_cwnd_reduction()); tcp_xmit_retransmit_queue() then sends no segment that was sent again
 already. INET ended the recovery at that ACK and started none (BD-82 of the defect list).
 
+The scenario uses RACK, so RFC 8985 and RFC 5681 decide, not RFC 6675: "the algorithm [RFC6675]
+MUST NOT be used with RACK-TLP" (rfc8985.txt:1240-1241). They ask for two reductions for a loss in
+two successive windows (rfc8985.txt:1268-1273; rfc5681.txt:681-683), but name no instant for the
+second one. The instant that this test checks, the ACK that ends the recovery (within 10 us), is
+that of Linux, which enters the new recovery at that ACK when data marked lost stays
+(tcp_time_to_recover(), tcp_input.c:2717-2720).
+
 Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window
 of ten segments) sends 40000 bytes at 0.2 s over a link with a round trip of 20 ms; host B
-acknowledges each segment at once. The relay holds the third segment for 0.2 ms, so RACK sees
+acknowledges each full-sized segment at once (delayedAckFrameCount = 1, which SHLD-19 allows). The relay holds the third segment for 0.2 ms, so RACK sees
 reordering and keeps its reordering window; it removes the second segment once and holds its
 retransmission for 25 ms, and it removes the segment at 20000, the first new segment that the
 recovery sends, once. The reordering timer starts the recovery at 0.2260852 s (threshold 5500, the
@@ -100,7 +107,7 @@ EV << "Rfc5681NewRecoveryAtRecoveryEnd compiled\n";
 **.tcp.timestampSupport = false
 **.tcp.initialWindow = "rfc6928"
 *.linkDelay = 5ms
-**.host2.tcp.delayedAcksEnabled = false
+**.host2.tcp.delayedAckFrameCount = 1
 *.host1.app[0].sendBytes = 40000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

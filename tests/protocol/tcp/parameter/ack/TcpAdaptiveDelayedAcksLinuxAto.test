@@ -12,8 +12,18 @@ budget is gone, a lone segment schedules the delayed ACK after the ATO, which st
 separates the facet from "rfc": with false, the lone segment waits 200 ms.
 
 Host under test: host2, the receiver. Peer: host1 sends 30000 bytes at 0.2 s, which use up
-the quickack budget, and one segment of 100 bytes at 0.8 s. Observation: level 1, the ACK of
-host2 for the lone segment: none in the first 30 ms after its arrival, one in the next 70 ms.
+the quickack budget, and one segment of 100 bytes at 0.3 s, about 100 ms after the last
+segment of the bulk. That pause is shorter than the RTO of host2, at least 200 ms in Linux
+(TCP_RTO_MIN, tcp.h:162) and at least 1 s in the model (minRexmitTimeout, Tcp.ned:559), so
+neither grants a new quickack budget, which Linux gives only after a pause longer than the RTO
+(tcp_event_data_recv(), tcp_input.c:1045-1049). The application of host2 reads explicitly: it
+reads the 30000 bytes at 0.25 s and nothing after, so the lone segment stays unread. Linux
+sends the ACK of a segment shorter than the received MSS at once when a read empties the
+receive queue, outside the pingpong mode (ICSK_ACK_PUSHED, tcp_input.c:277-278, 303-307;
+__tcp_cleanup_rbuf(), tcp.c:1552-1573); without that read, only the delayed-ACK timer sends
+it, after the ATO. Observation: level 1, the ACK of host2 for the lone segment: none in
+the first 30 ms after its arrival, one in the next 70 ms; host2 read the 30000 bytes before
+the lone segment came, and its application gets no data after it.
 
 %# parameter: Tcp.adaptiveDelayedAcks
 %# class: linux-ato
@@ -23,6 +33,7 @@ host2 for the lone segment: none in the first 30 ms after its arrival, one in th
 
 %includes:
 #include "ProtocolTest.h"
+#include "TcpTestApp.h"
 
 %global:
 
@@ -32,22 +43,40 @@ using namespace inet::protocoltest;
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAdaptiveDelayedAcksLinuxAto")
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+            app.socket().setAutoRead(false);
+            app.socket().bind(1000);
+            app.socket().listen();
+        }))
+        // Without auto-read, only a READ hands data to the application, so this sum is the
+        // data of the reads.
+        .meanwhile(anyNumberOfTimes(on("host2.app[0]").signal("packetReceivedFromLower")
+                                        .captureSum("read", "length")
+                                        .describe("the data at the application of host2")))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host1")
                   .within(0.5))
+        .act(action().at(0.25).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) { app.accepted(0).read(65535); })
+                 .describe("the application of host2 reads the 30000 bytes"))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 30001 && pk.dataLength > tcp.headerLength")
                   .describe("the lone segment of 100 bytes at host2")
-                  .within(1.0))
+                  .within(0.2))
+        // The read at 0.25 s took the 30000 bytes, so the receive queue holds only the lone segment.
+        .act(action()
+                 .describe("the data of the read at the application of host2: 30000 bytes")
+                 .assertModule("host2.tcp", "{read} == 30000B"))
+        .meanwhile(never(on("host2.app[0]").signal("packetReceivedFromLower")
+                             .describe("data at the application of host2 after the lone segment")))
         .never(on("host2.tcp").signal("packetSentToLower")
                    .filterPacket("tcp.ackBit == true")
                    .describe("an ACK of host2 in the first 30 ms")
                    .within(0.03))
         .once(on("host2.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.ackBit == true")
-                  .describe("the delayed ACK of host2, after the ATO")
+                  .filterPacket("tcp.ackBit == true && tcp.ackNo == {isn} + 30101")
+                  .describe("the delayed ACK of host2 for the lone segment, after the ATO")
                   .within(0.07));
 }
 
@@ -58,8 +87,9 @@ EV << "TcpAdaptiveDelayedAcksLinuxAto compiled\n";
 
 [General]
 *.host2.tcp.adaptiveDelayedAcks = true    # the parameter under test
+*.host2.app[0].typename = "TcpTestApp"
 *.host1.app[0].sendBytes = 0B
-*.host1.app[0].sendScript = "0.2 30000; 0.8 100"
+*.host1.app[0].sendScript = "0.2 30000; 0.3 100"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
