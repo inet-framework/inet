@@ -7,7 +7,9 @@ Checks RFC5681-IW-3 (must).
 RFC 5681 section 3.1: when the SYN or the SYN-ACK is lost, the initial window after the
 correctly transmitted SYN is one segment. The larger initial window the same section allows
 is for a connection that opened at the first attempt; a loss during the handshake is already
-evidence about the path, and the sender must start from one segment.
+evidence about the path, and the sender must start from one segment. Linux cuts the window to one
+segment only when more than one SYN or SYN-ACK was retransmitted (tcp_input.c:6682-6690); this test
+follows RFC 5681.
 
 The scenario is the one `Rfc6298TimeoutAfterLostSyn.test` uses, as the check notes: a lost
 SYN changes both control loops, and the two answers come from the same episode. The relay
@@ -24,9 +26,12 @@ writes its 20000 bytes at once, so a sender puts its whole initial window on the
 moment of its first data segment. So the check counts the data segments host A sends at that
 moment, before the first acknowledgment that covers data, and requires one segment "consisting
 of at most SMSS bytes" (rfc5681.txt:253-255). SMSS does not include the TCP/IP headers and
-options (rfc5681.txt:131-136), so the data of that segment and its TCP options together are at
-most the MSS that host B announced. Two segments, of any size, fail. The relay discards the
-first SYN, and host A sends the SYN again, which the check observes before the SYN-ACK.
+options (rfc5681.txt:131-136). The data of a segment that host A sends are at most
+Eff.snd.MSS = min(SendMSS+20, MMS_S) - TCPhdrsize - IPoptionsize bytes, where SendMSS is the MSS
+that host B announced and TCPhdrsize counts the TCP options (rfc9293.txt:1751-1767), so the data
+of that segment and its TCP options together are at most the MSS that host B announced. Two
+segments, of any size, fail. The relay discards the first SYN, and host A sends the SYN again,
+which the check observes before the SYN-ACK.
 
 **A tail loss probe is not part of the window.** Host B may delay its ACK of the one segment by
 up to 200 ms (Tcp.ned:515). With timestamps on (Tcp.ned:490), a TCP may take an RTT sample from
@@ -48,7 +53,7 @@ using namespace inet;
 using namespace inet::protocoltest;
 
 // The data segments host A sends at the moment of its first data segment, and the largest of
-// them with its TCP options: the data and the option bytes, which SMSS does not include.
+// them with its TCP options: the data and the option bytes, which together fit in the MSS of host B.
 static double firstDataAt = -1;
 static long dataSegments = 0;
 static long largestSegmentWithOptions = 0;
@@ -76,8 +81,10 @@ static bool countSentData(const MatchContext& context)
 }
 
 // RFC 5681 section 3.1: "one segment consisting of at most SMSS bytes" (rfc5681.txt:253-255).
-// SMSS does not include the headers and options (rfc5681.txt:131-136), so the data and the
-// option bytes of the segment are at most the MSS that host B announced.
+// SMSS does not include the headers and options (rfc5681.txt:131-136), and a segment carries at
+// most Eff.snd.MSS = min(SendMSS+20, MMS_S) - TCPhdrsize - IPoptionsize bytes of data, where
+// TCPhdrsize counts the TCP options (rfc9293.txt:1751-1767), so the data and the option bytes of
+// the segment are at most the MSS that host B announced.
 static bool oneSegmentOfAtMostSmss(const MatchContext& context)
 {
     return dataSegments == 1 && largestSegmentWithOptions <= context.get("peerMss").intValue();

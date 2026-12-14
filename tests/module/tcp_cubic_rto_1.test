@@ -4,8 +4,12 @@ segment (RFC 5681 section 3.1: equation (4) applies only when "the given
 segment has not yet been resent by way of the retransmission timer"). The
 tester drops the flight of 8 segments at t=1.213 and the first
 retransmission of its first segment. At the first timeout, CUBIC sets
-ssthresh to beta * cwnd (5 segments); at the second timeout, cwnd is 1
-segment, and ssthresh stays 5 segments.
+ssthresh to flight_size * beta (RFC 9438 sections 4.6 and 4.8,
+rfc9438.txt:678, 740-742), 8 * 0.7 = 5.6 segments, which RFC 9438 counts in
+segments (rfc9438.txt:387-389): 5 in whole segments, 5120 bytes, as Linux
+truncates it (tcp_cubic.c:352), or 5734 bytes for a sender that counts
+bytes. The test accepts both. At the second timeout, cwnd is 1 segment, and
+ssthresh keeps the value of the first.
 
 %inifile: omnetpp.ini
 [General]
@@ -30,17 +34,10 @@ cmdenv-express-mode=false
 
 include ../../lib/defaults.ini
 
-%# the first timeout: ssthresh = beta * cwnd
-%contains: stdout
-Loss at cwnd=8 segments, in flight=8 segments
-Begin Slow Start: resetting cwnd to 1024, ssthresh=5120
-
-%# the second timeout of the same segment: ssthresh stays
-%contains: stdout
-Performing retransmission #2; increasing RTO from 2s  to 4s, and cancelling RTT measurement
-recover=15360
-Loss Recovery terminated.
-Begin Slow Start: resetting cwnd to 1024, ssthresh=5120
+%# the first timeout: ssthresh = flight_size * beta = 5.6 segments, 5120 bytes in whole segments (Linux) or 5734 bytes;
+%# the second timeout of the same segment: ssthresh stays, the same value as the first (the back-reference \1)
+%contains-regex: stdout
+Loss at cwnd=8 segments, in flight=8 segments\nBegin Slow Start: resetting cwnd to 1024, ssthresh=(5120|5734)\n.*?Performing retransmission #2; increasing RTO from 2s  to 4s, and cancelling RTT measurement\nrecover=15360\nLoss Recovery terminated\.\nBegin Slow Start: resetting cwnd to 1024, ssthresh=\1\n
 
 %contains: stdout
 [4.427 B010] A.1000 < B.2000: A 501:501(0) ack 16385 win 16384

@@ -1,16 +1,37 @@
 %description:
-Tests Proportional Rate Reduction (RFC 6937, prrEnabled=true) in the fast
-recovery of TcpReno with SACK. The tester drops segment a30 of a flight of 32
-segments, delays the fast retransmission by 20 ms, and spaces the 31 duplicate
-ACKs 1 ms apart, so that the recovery lasts long enough to show the pacing. At
-the third duplicate ACK, cwnd is 16000 and ssthresh 8000. PRR then sends about
-one new segment for every two delivered segments (ssthresh/priorCwnd): the
-first ones leave at t=0.026 and t=0.028, while the pipe is still above
-ssthresh. The quota of PRR counts in whole segments, as Linux counts it in
-packets: at the third delivered segment it is 1.5 segments, rounded up to 2,
-of which the fast retransmission took one. Without PRR, RFC 6675 sends nothing
-until the pipe falls below ssthresh, at t=0.038. When the recovery ends, cwnd
-is ssthresh.
+Tests Proportional Rate Reduction (RFC 9937, which obsoletes RFC 6937;
+prrEnabled=true) in the fast recovery of TcpReno with SACK. The tester drops
+segment a30 of a flight of 32 segments, delays the fast retransmission by 20
+ms, and spaces the 31 duplicate ACKs 1 ms apart, so that the recovery lasts
+long enough to show the pacing. At the third duplicate ACK, cwnd is 16000 and
+ssthresh 8000. PRR then sends about one new segment for every two delivered
+segments (ssthresh/RecoverFS), while the pipe is still above ssthresh. RFC 9937
+section 6.2 writes the quota of this proportional part in bytes
+(rfc9937.txt:516), and its section 13 names the count in segments
+(rfc9937.txt:863-866), which Linux uses (tcp_input.c:2996-3000) and Tcp.ned
+documents (Tcp.ned:350-353). In segments, the quota at the third delivered
+segment is 1.5 segments, rounded up to 2, of which the fast retransmission took
+one, so the first new segments leave at t=0.026 and t=0.028. In bytes, the
+quota reaches a whole segment beyond what was sent one delivered segment later,
+so they leave at t=0.027 and t=0.029. The test accepts both pairs. Without PRR,
+RFC 6675 sends nothing until the pipe falls below ssthresh, at t=0.038. The
+client sends 37000 bytes. The ACK of the first new segment is not delayed, so it
+overtakes the delayed duplicate ACKs and reaches the client at t=0.029 (t=0.030
+with the quota in bytes) with a SACK block up to 30501; the pipe falls to 1500 or less, below ssthresh, and
+PRR may send MIN(ssthresh - pipe, MAX(prr_delivered - prr_out, DeliveredData))
+at once (rfc9937.txt:512-525), at least 6500 bytes, more than the 6000 bytes
+that are left. So every PRR sender sends the last new segment then (t=0.030 at
+the tester, t=0.031 with the quota in bytes), and all new data reaches the server before the fast
+retransmission, which the tester releases at t=0.044. The
+recovery ends at the first cumulative ACK above its RecoveryPoint, HighData at
+its start, 30000 (rfc6675.txt:417, 461-463): the ACK of the fast
+retransmission, at the tester at t=0.046, which acknowledges all the data,
+37001, and reaches the client at t=0.047. STATUS requests at t=0.04 and t=1
+read the congestion state (caState, as Linux tcpi_ca_state: 3 Recovery, 0
+Open), cwnd and ssthresh: at t=0.04 the recovery runs; at t=1 it has ended, and
+cwnd is ssthresh, 8000 (rfc9937.txt:556). No ACK after the full ACK
+acknowledges new data, so congestion avoidance does not grow cwnd (RFC 5681
+grows it only for an ACK of new data, rfc5681.txt:328-331, 347-353).
 
 %inifile: omnetpp.ini
 [General]
@@ -34,8 +55,9 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.connectPort=2000
 *.cli_app.tOpen=0s
 *.cli_app.tSend=0s
-*.cli_app.sendBytes=40000B
+*.cli_app.sendBytes=37000B
 *.cli_app.sendScript=""
+*.cli_app.statusRequestScript="0.04,1"
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -76,16 +98,20 @@ PRR fast recovery: entering, priorCwnd=16000 ssthresh=8000
 %contains-regex: stdout
 \[0\.024 A062\] A\.1000 > B\.2000: A 14001:14501\(500\)
 
-%# PRR sends new data while the pipe is still above ssthresh, one segment for two ACKs
+%# PRR sends new data while the pipe is still above ssthresh, one segment for two ACKs: with the quota in segments
+%# (rfc9937.txt:863-866; Linux tcp_input.c:2998-3000) at t=0.026 and t=0.028, with the quota in bytes
+%# (rfc9937.txt:516) one ACK later each, at t=0.027 and t=0.029
 %contains-regex: stdout
-\[0\.026 A063\] A\.1000 > B\.2000: A 30001:30501\(500\)
-%contains-regex: stdout
-\[0\.028 A064\] A\.1000 > B\.2000: A 30501:31001\(500\)
+\[0\.026 A063\] A\.1000 > B\.2000: A 30001:30501\(500\).*?\[0\.028 A064\] A\.1000 > B\.2000: A 30501:31001\(500\)|\[0\.027 A063\] A\.1000 > B\.2000: A 30001:30501\(500\).*?\[0\.029 A064\] A\.1000 > B\.2000: A 30501:31001\(500\)
 
-%# on leaving recovery cwnd is set to ssthresh (RFC 6937 tcp_end_cwnd_reduction)
-%contains: stdout
-PRR: leaving fast recovery, cwnd=ssthresh=8000
+%# the STATUS reply at t=0.04, in the recovery (caState 3, Linux TCP_CA_Recovery, include/uapi/linux/tcp.h:220); then
+%# the full ACK, the first cumulative ACK above the RecoveryPoint (rfc6675.txt:417, 461-463), which acknowledges all
+%# 37000 bytes; and the STATUS reply at t=1, after the recovery (caState 0, TCP_CA_Open): on the completion of the
+%# recovery cwnd is ssthresh (RFC 9937 section 6.4, rfc9937.txt:556; Linux tcp_end_cwnd_reduction(),
+%# tcp_input.c:3021-3023), 8000, half of the FlightSize of 32 segments (rfc5681.txt:379)
+%contains-regex: stdout
+\n\[\]: STATUS: caState=3 [^\n]*\n(?:[^\n]*\n)*?\[testing\]: \[0\.046 B\d{3}\] A\.1000 < B\.2000: A 501:501\(0\) ack 37001 win \d+\n(?:[^\n]*\n)*?\[\]: STATUS: caState=0 [^\n]*\n(?:\[\]: STATUS: [^\n]*\n)*?\[\]: STATUS: cwnd=8000 ssthresh=8000\n
 
 %# the transfer completed despite the loss
 %contains: stdout
-received 40000 bytes
+received 37000 bytes

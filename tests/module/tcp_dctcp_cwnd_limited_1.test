@@ -2,10 +2,23 @@
 DcTcp grows cwnd in slow start as the other classic flavours do, by the
 shared congestion control. The scenario of tcp_cwnd_limited_1: the
 application sends one segment every 0.5 s, and then 20 segments at t=4 s.
-Slow start does not grow cwnd while the application does not fill it, so
-the 20 segments start with a window of two segments. DCTCP's own copy of
-slow start grew cwnd by one segment at each ACK, so the burst started
-with seven segments at once.
+Each single segment is the only one in flight, so the gate of Linux
+(tcp_is_cwnd_limited(), include/net/tcp.h:1592-1594; Tcp.ned:538) lets cwnd
+grow from the initial window of one segment to two segments, twice the peak,
+and holds it there; the 20 segments start with a window of two segments.
+DCTCP's own copy of slow start grew cwnd by one segment at each ACK, so the
+burst started with seven segments at once, as the text of RFC 5681 gives
+(rfc5681.txt:296-300). RFC 7661 (Experimental) holds below half of cwnd in
+use but grows at exactly half (rfc7661.txt:539-544), which gives three
+segments. RFC 5681 section 3 allows the more conservative hold
+(rfc5681.txt:196-201), so this test follows Linux.
+
+Both sides use classic ECN (tcpEcnMode "rfc3168"), so DcTcp runs in its ECN
+mode: Linux requires ECN for DCTCP (TCP_CONG_NEEDS_ECN, tcp_dctcp.c:265) and
+turns a DCTCP without ECN into Reno (tcp_dctcp.c:110-114), and its DCTCP grows
+cwnd by tcp_reno_cong_avoid() (tcp_dctcp.c:261), which has the gate. The data segments carry ECT(0), which a host sets only after the
+exchange of an ECN-setup SYN and SYN-ACK (rfc3168.txt:847-850), and the pure
+ACKs are Not-ECT (rfc3168.txt:1089-1091; ecnMarkAll false, Tcp.ned:573).
 
 %inifile: omnetpp.ini
 [General]
@@ -27,13 +40,14 @@ cmdenv-express-mode=false
 *.cli_app.sendScript="1.0 1024; 1.5 1024; 2.0 1024; 2.5 1024; 3.0 1024; 3.5 1024; 4.0 20480;"
 
 *.*_tcp.tcpAlgorithmClass = "DcTcp"
+*.*_tcp.tcpEcnMode = "rfc3168" # DCTCP needs ECN
 
 include ../../lib/defaults.ini
 
 %contains: stdout
 [3.703 B007] A.1000 < B.2000: A 501:501(0) ack 6145 win 16384
-[4.001 A009] A.1000 > B.2000: A 6145:7169(1024) ack 501 win 16384
-[4.001 A010] A.1000 > B.2000: A 7169:8193(1024) ack 501 win 16384
+[4.001 A009] A.1000 > B.2000: A 6145:7169(1024) ack 501 win 16384 ECT(0)
+[4.001 A010] A.1000 > B.2000: A 7169:8193(1024) ack 501 win 16384 ECT(0)
 [4.003 B008] A.1000 < B.2000: A 501:501(0) ack 8193 win 16384
 
 %contains: stdout

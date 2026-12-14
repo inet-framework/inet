@@ -1,12 +1,14 @@
 %description:
 Tests the count of DCTCP in a fast recovery, with AccECN and SACK. RFC 8257
 section 3.3 counts the acknowledged and the marked bytes at each ACK, and Linux
-updates alpha at each ACK (dctcp_update_alpha()); only the cut of cwnd waits
-until no recovery runs. The tester removes A028, which starts a fast recovery,
-and marks A030 CE. Limited Transmit sends the last 76 bytes (A042) at the
-first duplicate ACK, so the fast retransmission is A043. Its ACK acknowledges
-14412 bytes in the recovery, and DCTCP counts them and the 1024 marked bytes
-in this window of data.
+counts them at each ACK too (dctcp_update_alpha()); only the cut of cwnd waits
+until no recovery runs. Step 4 of RFC 8257 ends an observation window at the
+first ACK above DCTCP.WindowEnd (rfc8257.txt:403-404), where Linux ends it at
+an ACK equal to it (tcp_dctcp.c:133). The tester removes A028, which starts a
+fast recovery, and marks A030 CE. Limited Transmit sends the last 76 bytes
+(A042) at the first duplicate ACK, so the fast retransmission is A043. Its ACK
+acknowledges 14412 bytes in the recovery, and DCTCP counts them and the 1024
+marked bytes in this window of data.
 
 %inifile: omnetpp.ini
 [General]
@@ -82,10 +84,14 @@ while($sor = <FILE>)
 [1.433 A043] A.1000 > B.2000: A E N 25589:26613(1024) ack 501 win 16384 ECT
 %#--------------------------------------------------------------------------------------------------------------
 %# The ACK of A043 is 40001, as B received A042 before it: 40001 - 25589 = 14412 bytes in the recovery
-%# (rfc8257.txt:384-388), and the window ends at this ACK, from the ACK of 18421: 21580 bytes (tcp_dctcp_gain_1).
-%# M = 1024 / 21580 (rfc8257.txt:408-410). The block ends before the value of alpha: alpha = alpha * 15/16 + M/16
-%# (rfc8257.txt:412-414) depends on the start value of alpha, which RFC 8257 sets to 1 (rfc8257.txt:345-347) and which
-%# is not the subject of this test.
+%# (rfc8257.txt:384-388), and the window ends at this ACK, from the ACK of 18421: 21580 bytes (tcp_dctcp_gain_1). The
+%# ACK of 18421 ended the window before and set DCTCP.WindowEnd to SND.NXT, 25589; B015 acknowledges 25589, which is
+%# not above WindowEnd, so by step 4 the window goes on there (rfc8257.txt:403-404), and this ACK, above WindowEnd,
+%# ends it. Linux ends a window at an ACK equal to WindowEnd (!before(snd_una, next_seq), tcp_dctcp.c:133), so it
+%# would end one at B015 and count 1024 of 14412 bytes here; step 4 is part of the procedure that the sender "MUST
+%# process" (rfc8257.txt:378-379), so this test follows the RFC. M = 1024 / 21580 (rfc8257.txt:408-410). The block
+%# ends before the value of alpha: alpha = alpha * 15/16 + M/16 (rfc8257.txt:412-414) depends on the start value of
+%# alpha, which RFC 8257 sets to 1 (rfc8257.txt:345-347) and which is not the subject of this test.
 %contains: stdout
 DCTCP: counting the 14412 acknowledged bytes in a fast recovery
 []: DCTCP: 1024 bytes newly marked (AccECN option), 1024 bytes marked in this window

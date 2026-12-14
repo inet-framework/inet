@@ -3,13 +3,17 @@ Tests the SACK recovery of a TCP Fast Open server that sends in SYN_RCVD (RFC
 7413 section 4.2.2). The algorithm of the server starts in SYN_RCVD, so that
 the application can send at once, and the recovery that the algorithm chooses
 depends on SACK, which the options of the SYN-ACK settle. The server of
-connection 2 sends 6000 bytes at t=0.5025 s, and the tester drops the first
-and the fifth segment. The client SACKs the segments between them, and the
-server repairs both holes in its SACK recovery: RACK marks the first one lost
-at once, and the second one goes at t=0.511 s. Before the repair, the
-algorithm started before the SYN-ACK, chose the recovery without SACK and
-dropped the SACK options: the server retransmitted the first hole at the third
-duplicate ACK, and the second one at the RTO, at t=1.512 s.
+connection 2 sends 4048 bytes at t=0.5025 s: four segments of 1012 bytes, its
+whole initial window of rfc3390, the upper bound of RFC 5681 section 3.1
+(rfc5681.txt:244-249). The tester drops the first and the third segment. The
+client SACKs the second and the fourth, and the server repairs both holes in
+its SACK recovery, long before the RTO of about t=1.5 s: the reordering timer
+of RACK marks both lost min_RTT/4 after the SACKs (rfc8985.txt:815-820,
+862-867), the recovery retransmits the first, and PRR sends the second at the
+ACK of the first (RFC 9937 section 6.2, rfc9937.txt:518-526; the same in bytes
+and in segments). Before the repair, the algorithm started before the SYN-ACK,
+chose the recovery without SACK and dropped the SACK options; then the two
+duplicate ACKs start no fast retransmission, and the holes wait for the RTO.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -32,11 +36,10 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.localPort2=2000
 
 *.srv_app.tSend2=0.5025s
-*.srv_app.sendBytes2=6000B
-*.tcptester.script="b3 delete; b7 delete"  # the first and the fifth data segment of connection 2
+*.srv_app.sendBytes2=4048B
+*.tcptester.script="b3 delete; b5 delete"
 *.cli_tcp.fastopenClientEnabled = true
 *.srv_tcp.fastopenServerEnabled = true
-*.srv_tcp.initialCwnd = 10
 # the defaults of Tcp, with SACK, timestamps and window scaling, before the include of the scenario base, which
 # turns some of them off
 *.*_tcp.sackSupport = true
@@ -53,10 +56,16 @@ include ../../lib/defaults.ini
 %not-contains: test_sack.out
 no SACK-capable recovery in use
 
-%# ...and retransmits both holes at once
-%contains: stdout
-[0.507 B009] A.1001 < B.2000: A 125501:126513(1012) ack 125201 win 16384   Option(s): NOP NOP TS(506,504)
-%contains: stdout
-[0.511 B010] A.1001 < B.2000: A 129549:130561(1012) ack 125201 win 16384   Option(s): NOP NOP TS(510,508)
-%contains: stdout
-[0.514] tcpdump finished, A:10 B:10 segments
+%# ...and retransmits both holes in the recovery, before the RTO, at least 1 s after the send at t=0.5025 s
+%# (rfc6298.txt:157-158). The times of the two retransmissions are left free: the reordering window of
+%# RACK is min_RTT/4, here 1 ms (rfc8985.txt:820), and Linux arms its timer 2 ms later (tcp_recovery.c:107); a
+%# recovery that starts at the timer sends one segment in Linux (tcp_rack_reo_timeout(), tcp_recovery.c:126-131;
+%# tcp_cwnd_reduction(), tcp_input.c:3002-3010), and the second at the next ACK. The lines of the dropped originals
+%# end with "# deleting", so the regex, which ends each line at the TS option, matches only the retransmissions.
+%contains-regex: stdout
+\[0\.5[0-9]{2} B007\] A\.1001 < B\.2000: A 125501:126513\(1012\) ack 125201 win 16384   Option\(s\): NOP NOP TS\([0-9]+,[0-9]+\)\n.*\[0\.5[0-9]{2} B008\] A\.1001 < B\.2000: A 127525:128537\(1012\) ack 125201 win 16384   Option\(s\): NOP NOP TS\([0-9]+,[0-9]+\)\n
+%# A sends the SYN and the ACK of connection 1, the SYN of connection 2, its ACK of the SYN-ACK, the two SACKs and an
+%# ACK of each retransmission, which fills a gap (rfc5681.txt:642-643); B the two SYN-ACKs, four segments and two
+%# retransmissions. No RTO retransmits anything.
+%contains-regex: stdout
+\] tcpdump finished, A:8 B:8 segments\n

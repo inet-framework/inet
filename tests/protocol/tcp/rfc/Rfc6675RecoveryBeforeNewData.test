@@ -1,13 +1,15 @@
 %description:
 
-RFC 6675 section 5, step (4), and RFC 8985 -- an ACK of new data at which RACK marks a segment lost
+RFC 8985 section 6.2 and RFC 5681 section 4.3 -- an ACK of new data at which RACK marks a segment lost
 starts the loss recovery before the sender sends new data.
 
-RFC 6675 section 2 counts an ACK that carries new SACK information as a duplicate ACK, "even if it
-carries new data ... or moves the cumulative acknowledgment point", and step (2) of section 5 goes to
-step (4) when IsLost (HighACK + 1) returns true: step (4) reduces the window and retransmits the
-first segment. RFC 5681 section 4.3 asks the same of each loss recovery: "when the first loss in a
-window of data is detected, ssthresh MUST be set to no more than the value given by equation (4)".
+With RACK-TLP, the loss detection of Tcp by default, "the sender also enters fast recovery when there
+are any number of SACKed segments, as long as the reorder window has passed for some non-SACKed
+segments" (RFC 8985 section 6.2, rfc8985.txt:747-751). The test was written for RFC 6675, whose name
+it keeps, but RFC 6675 "MUST NOT be used with RACK-TLP" (rfc8985.txt:1240-1241), and its IsLost
+(HighACK + 1) would be false here, with one SACKed segment. RFC 5681 section 4.3 asks of each loss
+recovery: "when the first loss in a window of data is detected, ssthresh MUST be set to no more than
+the value given by equation (4)" (rfc5681.txt:665-666), max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379).
 Linux enters the recovery inside the ACK: tcp_ack() calls tcp_fastretrans_alert(), whose
 tcp_time_to_recover() holds when a segment is marked lost, and the sending comes after it.
 
@@ -15,62 +17,217 @@ INET started the recovery one event later, from the reordering timer of RACK, wh
 armed with no delay, and the ACK of new data sent new data first by the count of the bytes in
 flight, from which the lost segment had left (BD-71 of the defect list).
 
-Host A sends 2000 bytes at 0.2 s and 6000 bytes at 0.3 s, in segments of 1000 bytes, over a link with
-a round trip of 20 ms; host B delays its ACKs. The relay removes the second segment once. The first
-segment arrives, and host B delays its ACK. At 0.3 s host A sends two more segments; the first of them
-arrives out of order, and host B answers at once with an ACK that acknowledges the first segment (new
-data for host A) and SACKs the third. At that ACK RACK marks the second segment lost: host A sent it
-100 ms before the SACKed segment, which is more than the reordering window. The window of host A has
-room for new data then.
+Host A sends 10000 bytes at 0.2 s, 2000 bytes at 0.3 s and 20000 bytes at 0.32 s, in segments of
+1000 bytes, over a link with a round trip of 20 ms; host B delays its ACKs (an ACK for every second
+full-sized segment, the default). The first write grows cwnd in slow start, and host B has
+acknowledged all of it by 0.3 s. The relay removes the second segment of the second write once. The
+first segment of that write arrives, and host B delays its ACK. At 0.32 s the third write fills cwnd;
+its first segment arrives out of order, and host B answers at once with an ACK that acknowledges the
+first segment of the second write (new data for host A) and SACKs the segment after the removed one.
+At that ACK RACK marks the removed segment lost: host A sent it 20 ms before the SACKed segment, more
+than the reordering window, a quarter of the minimum RTT, 5 ms (rfc8985.txt:815-820). No loss probe
+comes first: the third write restarts its timer of about two SRTTs, 40 ms (rfc8985.txt:934-937, 973).
+After the ACK the window of host A has room for new data: the ACK acknowledges 1000 bytes, and slow
+start grows cwnd.
 
-Observation: the first segment with data that host A sends after that ACK is the retransmission of the
-second segment. Sending new data first is the fault. The last step requires that all 8000 bytes are
-acknowledged.
+The threshold of the recovery: RFC 5681 bounds it from above by equation (4), and the algorithms that
+set it take exactly half of FlightSize: RFC 6675 step (4.2), "ssthresh = cwnd = (FlightSize / 2)"
+(rfc6675.txt:422), and Linux max(cwnd / 2, 2) packets (tcp_reno_ssthresh(), tcp_cong.c:519). The
+ACK acknowledges one segment, so FlightSize is one segment smaller after it than before it. The test
+accepts each value up to half of FlightSize before the ACK, which RFC 5681 allows, so it holds half of
+either. cwnd is full when the ACK comes, so the value of Linux, half of cwnd in whole
+segments, lies between them too. How fast slow start grew cwnd in the first write depends on the
+sender: RFC 5681 recommends SMSS for each ACK here, equation (2) (rfc5681.txt:292-300), which gives
+9 segments after the five ACKs of the first write, and Linux grows cwnd by all the acknowledged
+segments (tcp_slow_start(), tcp_cong.c:456-461). So FlightSize is 9 segments or more, and half of it
+is above 2*SMSS: the floor of equation (4) does not give the value.
+
+RACK.rtt decides the mark. RFC 8985 step 2 takes the segments that the ACK acknowledges "in ascending
+order of Segment.xmit_ts" (rfc8985.txt:694-704), so RACK.rtt is the RTT of the most recently sent
+one (rfc8985.txt:565-569), the SACKed segment, about 20 ms, and the removed segment, sent at 0.3 s,
+is lost at the ACK of about 0.34 s (rfc8985.txt:858). This test follows the RFC. Linux sends new data
+first here: it takes the SACKed segment first and the cumulatively acknowledged segment last
+(tcp_sacktag_one(), tcp_input.c:1635; tcp_clean_rtx_queue(), tcp_input.c:3665), and
+tcp_rack_advance() keeps the RTT of the last one (tcp_input.c:1603), about 40 ms, as host B delayed
+its ACK. With that RACK.rtt the removed segment is still inside its reordering window at the ACK, so
+Linux marks it lost a reordering window later and starts the recovery then. INET marks the segment
+while it processes the SACK option, before the cumulative ACK, so this test passes.
+
+Observation: the ACK carries a SACK block over the segment after the removed one. The first segment
+with data that host A sends after that ACK is the retransmission of the removed segment, and before
+it, in the instant of the ACK, host A has set ssthresh to a value above 0 and at most half of
+FlightSize before the ACK; observers record FlightSize, cwnd and ssthresh, and the test
+also checks the scenario (cwnd full at the ACK, half of FlightSize above 2*SMSS). Sending new data
+first is the fault, and a threshold that the sender takes after such new data is above that range. A
+sender that retransmits the segment at the ACK but starts the recovery one event later, at the
+reordering timer (the split of BD-71), sends the retransmission before the threshold and fails too.
+The last step requires that all 32000 bytes are acknowledged.
 
 Expected result: PASS.
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
 #include "PacketField.h"
+#include "TcpMutations.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+static long isn = -1;              // the ISS of host A
+static long highestSent = -1;      // one past the highest octet that host A has sent
+static long highestAck = -1;       // the highest ACK number that host A has received
+static double lastCwnd = -1;       // the last value of cwnd of host A
+static double ackTime = -1;        // the arrival of the ACK of the first segment of the second write
+static long flightBefore = -1;     // FlightSize when that ACK arrives: SND.NXT - SND.UNA
+static long flightAfter = -1;      // FlightSize after that ACK
+static double cwndAtAck = -1;      // cwnd when that ACK arrives
+static double threshold = -1;      // the first value of ssthresh below "infinite", the start value
+static double thresholdTime = -1;  // the time of that value
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool flagOf(const Packet *packet, const char *path)
+{
+    try {
+        return evalPacketField(packet, path).boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
 // At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static long dataLengthOf(const Packet *packet)
+{
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+}
+
 static bool carriesData(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
-    if (packet == nullptr)
+    return packet != nullptr && dataLengthOf(packet) > 0;
+}
+
+// Observers: the segments of host A, its cwnd and ssthresh, and the ACKs of host B. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
         return false;
-    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+    long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
+    if (flagOf(packet, "tcp.synBit")) {
+        isn = sequenceNumber;
+        return false;
+    }
+    long length = dataLengthOf(packet);
+    if (length > 0)
+        highestSent = std::max(highestSent, sequenceNumber + length);
+    return false;
+}
+
+static bool recordCwnd(const MatchContext& context)
+{
+    if (context.event.hasValue)
+        lastCwnd = context.event.value;
+    return false;
+}
+
+static bool recordThreshold(const MatchContext& context)
+{
+    if (context.event.hasValue && context.event.value <= 1e8 && threshold < 0) {
+        threshold = context.event.value;
+        thresholdTime = simTime().dbl();
+    }
+    return false;
+}
+
+static bool recordAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || isn < 0 || fieldOf(packet, "tcp.srcPort") != 1000)
+        return false;
+    long ackNumber = fieldOf(packet, "tcp.ackNo");
+    if (ackTime < 0 && ackNumber == isn + 1 + 11000) {
+        ackTime = simTime().dbl();
+        flightBefore = highestSent - highestAck;
+        flightAfter = highestSent - ackNumber;
+        cwndAtAck = lastCwnd;
+    }
+    highestAck = std::max(highestAck, ackNumber);
+    return false;
+}
+
+// The first segment with data after the ACK: the retransmission of the removed segment, with the
+// threshold of the recovery set before it, in the instant of the ACK, to half of FlightSize after or
+// before the ACK (rfc5681.txt:379, 665-666; rfc6675.txt:422; tcp_cong.c:519).
+static bool checkRetransmission(const MatchContext& context)
+{
+    long sequenceNumber = fieldOf(context.event.packet, "tcp.sequenceNo");
+    EV_INFO << "the first segment with data after the ACK starts at " << sequenceNumber - isn - 1
+            << "; at the ACK: FlightSize " << flightBefore << " before, " << flightAfter << " after, cwnd "
+            << cwndAtAck << "; ssthresh " << threshold << " at " << thresholdTime << " s\n";
+    // the scenario: cwnd full at the ACK, and half of FlightSize above 2*SMSS
+    if (cwndAtAck != flightBefore || flightAfter / 2.0 <= 2 * 1000)
+        return false;
+    return sequenceNumber == isn + 1 + 11000
+        && threshold >= 0 && thresholdTime == ackTime
+        && threshold > 0 && threshold <= flightBefore / 2.0;
 }
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc6675RecoveryBeforeNewData")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
-                       .describe("the second segment of host A, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("every segment of host A")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd")
+                             .filterEvent(recordCwnd)
+                             .describe("every value of cwnd of host A")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent(recordThreshold)
+                             .describe("every value of ssthresh of host A")
+                             .within(3.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordAck)
+                             .describe("every ACK of host B")
+                             .within(3.0)))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 11000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of the second write of host A, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 11000")
                   .first()
-                  .assertPacket("tcp.headerLength > 20B")
-                  .describe("the ACK of the first segment, with the SACK block of the third: an ACK of new data at which RACK marks the second segment lost")
+                  .assertEvent([](const MatchContext& context) {
+                      uint32_t start = (uint32_t)(context.get("isn").intValue() + 1 + 12000);
+                      return hasSackBlockCovering(context.event.packet, start, start + 1000);
+                  })
+                  .describe("the ACK of the first segment of the second write, with a SACK block over the segment after the removed one: an ACK of new data at which RACK marks the removed segment lost")
                   .within(0.5))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterEvent(carriesData)
                   .first()
-                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 1000")
-                  .describe("the first segment with data after that ACK: the retransmission of the second segment, before any new data")
+                  .assertEvent(checkRetransmission)
+                  .describe("the first segment with data after that ACK: the retransmission of the removed segment, after the threshold of the recovery, half of FlightSize (rfc5681.txt:379, 665-666; rfc6675.txt:422), set in the instant of the ACK")
                   .within(0.01))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 8000")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 32000")
                   .first()
                   .describe("the ACK of the last byte")
                   .within(2.0));
@@ -86,7 +243,7 @@ EV << "Rfc6675RecoveryBeforeNewData compiled\n";
 **.tcp.timestampSupport = false
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 0B
-*.host1.app[0].sendScript = "0.2 2000;0.3 6000"
+*.host1.app[0].sendScript = "0.2 10000;0.3 2000;0.32 20000"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
