@@ -3,21 +3,29 @@
 Tcp.retainSackAfterRto:retain -- after a timeout, host1 does not send the SACKed data again.
 
 The claim (Tcp.ned): "false: a retransmission timeout clears the SACKed marks of the
-scoreboard (RFC 2018 section 8, RFC 5682 step 1); true: the marks survive the timeout, as Linux
-keeps them".
+scoreboard (RFC 2018 section 5, a SHOULD, and section 5.1, a MUST, because the receiver may
+renege, section 8; RFC 5682 step 1); true: the marks survive the timeout, as Linux keeps them, a
+departure from that MUST, which RFC 6675 section 5.1 calls too strong in the view of some but does
+not change".
 
 The classes: clear (false, the default) and retain (true, the value of LinuxTcp). The code:
 at a timeout, TcpAlgorithmBase::processRexmitTimer() clears the SACKed marks of the
 retransmission queue unless the value is true; after the timeout, TcpConnection::sendSegment()
 skips the data with a SACKed mark. This test separates "retain" from "clear".
 
-Host under test: host1, with an initial window of 4 segments and without the tail loss probe
-(preconditions), which sends four segments; the round trip is 40 ms. The tap drops each transmission of the first
-and the third segment in the first 0.5 s; host2 SACKs the second and the fourth segment, and
-the timer of host1 expires. After the timeout, the tap hides the SACK blocks of host2 (NOP
-options of the same length), so the marks of before the timeout are the only knowledge of
-host1 about the fourth segment. Observation: level 1, after the timeout, host2 acknowledges all four segments, and host1
-does not send the fourth segment again.
+Host under test: host1, without the tail loss probe (precondition), which sends four segments
+of 1448 bytes; the round trip is 40 ms. The initial window is the default, 3 segments, the upper
+bound of RFC 5681 for this SMSS (rfc5681.txt:246-247), so host1 sends the first three segments;
+the first duplicate ACK lets Limited Transmit, on by default, send the fourth
+(rfc3042.txt:128-141). The tap drops each transmission of the first and the third segment in
+the first 0.5 s; host2 SACKs the second and the fourth segment, and the timer of host1 expires.
+After the timeout, the tap hides the SACK blocks of host2 (NOP options of the same length), so
+the marks of before the timeout are the only knowledge of host1 about the fourth segment.
+Observation: level 1, before the timeout, a duplicate ACK of host2 reaches host1 with a SACK
+block over the fourth segment; after the timeout, the ACK of the first two segments reaches
+host1 without a SACK option, although host2 still holds the fourth segment above the hole
+(rfc2018.txt:241-249); host2 acknowledges all four segments, and host1 does not send the
+fourth segment again.
 
 %# parameter: Tcp.retainSackAfterRto
 %# class: retain
@@ -44,6 +52,18 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        // The precondition: the SACK of the fourth segment reaches host1 before the timeout.
+        // host2 sends a SACK block for the data that it holds above the hole
+        // (rfc2018.txt:241-249), and the sender records it and marks the segments that a block
+        // covers as SACKed (rfc2018.txt:295-296, 310-316).
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1")
+             .filterEvent([](const MatchContext& context) {
+                 uint32_t base = (uint32_t)(context.get("isn").intValue() + 1);
+                 return hasSackBlockCovering(context.event.packet, base + 4344, base + 5792);
+             })
+             .describe("a duplicate ACK of host2 with a SACK block over the fourth segment")
+             .within(1.0))
         .once(on("host1.tcp").signal("numRtos").describe("the timeout of host1").within(3.0))
         .meanwhile(tap("tap").from("host2").filterPacket("tcp.synBit == false").mutate([](Packet *frame) { hideTcpOption(frame, inet::tcp::TCPOPTION_SACK); })
                        .describe("each ACK of host2 after the timeout: the SACK blocks hidden"))
@@ -51,6 +71,15 @@ Define_ProtocolTestProgram()
                              .filterPacket("tcp.sequenceNo == {isn} + 1 + 4344 && pk.dataLength > tcp.headerLength")
                              .describe("the fourth segment again")
                              .within(2.0)))
+        // The hiding works: the first ACK after the timeout, of the first two segments, comes
+        // while host2 still holds the fourth segment, so without the tap it would carry a SACK
+        // block over it (rfc2018.txt:241-249); at host1 it has no SACK option.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 2896")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpOptionCount(context.event.packet, inet::tcp::TCPOPTION_SACK) == 0; })
+             .describe("the ACK of the first two segments at host1, without a SACK option")
+             .within(2.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.ackNo == {isn} + 1 + 5792")
              .describe("the ACK of all four segments")
@@ -66,7 +95,6 @@ EV << "TcpRetainSackAfterRtoRetain compiled\n";
 *.host1.tcp.retainSackAfterRto = true    # the parameter under test
 *.linkDelay = 10ms
 *.host1.app[0].sendBytes = 5792B
-*.host1.tcp.initialCwnd = 4
 *.host1.tcp.tlpEnabled = false
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

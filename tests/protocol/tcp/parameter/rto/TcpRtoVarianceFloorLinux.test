@@ -3,7 +3,9 @@
 Tcp.rtoVarianceFloor:linux -- the minimum limits the variance term, as Linux.
 
 The claim (Tcp.ned): "true: RTO = SRTT + max(4*RTTVAR, minRexmitTimeout), as Linux
-(tcp_set_rto()), whose minimum limits the variance term".
+(tcp_set_rto()), whose minimum limits the variance term; true departs from the MUST of RFC 6298
+(2.2) and (2.3), RTO <- SRTT + max(G, K*RTTVAR), in which the clock granularity G, not the
+minimum, limits the variance term".
 
 The classes: rfc (false, the default) and linux (true; LinuxTcp). The code:
 TcpAlgorithmBase::rttMeasurementComplete(). This test separates "linux" from "rfc".

@@ -3,9 +3,12 @@ Tests acceptBeyondBufferAtEmptyQueue=true. The server offers 2000 bytes, and
 the tester adds 3000 bytes to the first data segment, so A003 reaches beyond
 the window and the buffer, as from a peer that ignores the window. As Linux
 (tcp_data_queue()), the server accepts the whole segment, because its receive
-queue is empty, and offers a zero window until the application reads. Without
-the parameter, the server drops the segment. The simulation stops after the
-ACK, because the client then gets an ACK of bytes that it did not send.
+queue is empty, and offers a zero window until the application reads. This
+departs from RFC 9293 section 3.10.7.4, which processes a segment only up to
+the right edge of the window (rfc9293.txt:3540-3545), as the comment of the
+parameter says (Tcp.ned:509). Without the parameter, the server drops the
+segment. The simulation stops after the ACK, because the client then gets an
+ACK of bytes that it did not send.
 
 %inifile: omnetpp.ini
 [General]
@@ -21,7 +24,6 @@ cmdenv-log-prefix="[%c]: "
 sim-time-limit = 1.004s
 *.cli_app.sendScript="1.0 1000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
 *.srv_tcp.advertisedWindow = 2000
 *.srv_tcp.acceptBeyondBufferAtEmptyQueue = true
 *.srv_app.autoRead=false
@@ -43,6 +45,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The delayed ACK is on (SHLD-18), and B002 still acknowledges A003 at once: A003 brings 4000 bytes of new data,
+%# more than 2*RMSS (2000), and "An ACK SHOULD be generated for at least every second full-sized segment or 2*RMSS
+%# bytes of new data" (SHLD-19, rfc9293.txt:2328-2332). Linux also acknowledges it at once: the segment that it takes
+%# beyond its memory at an empty queue sets ICSK_ACK_NOW (tcp_data_queue(), tcp_input.c:5621-5634), and the first data
+%# segment of a connection starts the quickack mode (tcp_event_data_recv(), tcp_input.c:1029-1034).
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1000)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)

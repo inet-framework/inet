@@ -3,15 +3,18 @@
 TcpCubic.cntClamp:tight -- before the first loss, the window grows by one segment for each 2 ACKed segments or faster.
 
 The claim (TcpCubic.ned): "cap on the per-increment ACK count while no W_max is known: before
-the first loss, and after each RTO, which clears W_max".
+the first loss, and after each RTO, which clears W_max; 20 as Linux (tcp_cubic.c); a cap below
+the count of the curve grows cwnd faster than RFC 9438 allows, which grows cwnd in the convex
+region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and W_max at the
+window at the start of congestion avoidance after a timeout or while W_max is undefined (sections
+4.8 and 4.10)".
 
 The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
 (below 0). The code: while no W_max is known, the ACK count of one increment is at most the
 value (TcpCubic::update()). This test separates "tight" from the other value.
 
-Host under test: host1, with TcpCubic, an initial threshold of 8000 bytes and without the
-Reno-friendly estimate (preconditions: the estimate grows faster than the clamp), which sends
-without a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms.
+Host under test: host1, with TcpCubic and an initial threshold of 8000 bytes, which sends without
+a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms.
 Observation: level 3, at 0.33 s, ssthresh is still the initial 8000 bytes and cwnd is below 25000
 bytes (a precondition): cwnd is above ssthresh, so the flow is in congestion avoidance
 (rfc5681.txt:287-288), which starts at about 8700 bytes near 0.28 s and grows by at most 1.5 times
@@ -21,10 +24,12 @@ each round trip from 4380 bytes at 0.2 s, above 30000 bytes at 0.33 s. At 0.6 s,
 above 100000 bytes. One segment for each 2 ACKed segments grows the window by up to 1.5
 times each round trip (tcp_cubic.c:315-318), so it passes 100000 bytes after about six round
 trips, before 0.6 s; the value 20 of linux gives one segment for each 20 (tcp_cubic.c:293-294),
-about 1.05 times each round trip, and about 13000 bytes at 0.6 s. The window stays far below the
-receive window at that time: RFC 9438 does not let cwnd grow while less data is in flight
-(rfc9438.txt:663-668), so a check after the window has reached the receive window would not show
-the clamp.
+about 1.05 times each round trip, or the Reno-friendly estimate, about half a segment each round
+trip (tcp_cubic.c:296-312), whichever is faster, and about 14500 bytes at 0.6 s. The clamp of 2
+is the floor of the count (tcp_cubic.c:318), and the estimate can only lower the count, so it
+changes nothing here. The window stays far below the receive window at that time: RFC 9438 does
+not let cwnd grow while less data is in flight (rfc9438.txt:663-668), so a check after the window
+has reached the receive window would not show the clamp.
 
 %# parameter: TcpCubic.cntClamp
 %# class: tight
@@ -66,7 +71,6 @@ EV << "TcpCubicCntClampTight compiled\n";
 *.host1.tcp.tcpAlgorithmClass = "TcpCubic"
 *.linkDelay = 10ms
 *.host1.tcp.initialSsthresh = 8000
-*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
 *.host2.tcp.advertisedWindow = 1000000
 *.host1.app[0].sendBytes = 5000000B
 sim-time-limit = 2s

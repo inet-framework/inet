@@ -2,8 +2,11 @@
 
 Tcp.tcpAlgorithmClass:dctcp -- DCTCP sends its ECN-setup SYN with ECT.
 
-The claim (Tcp.ned): "the NED type of the algorithm of each connection"; DcTcp is RFC 8257,
-which needs ECN on each packet, also on the SYN, as Linux.
+The claim (Tcp.ned): "the NED type of the algorithm of each connection"; the claim of DcTcp
+(Tcp.ned, ecnMarkAll): "With either value, DcTcp sets ECT on an ECN-setup SYN, and on the SYN-ACK
+and each RST of an ECN connection (RFC 8257 section 3.6, SHOULD; Linux does it for the SYN, [...]),
+against RFC 3168 sections 5.2 and 6.1.1 (MUST NOT), which RFC 8311 section 4.3 lifts only for an
+Experimental RFC".
 
 The classes: the nine algorithms of the package inet.transportlayer.tcp.flavours (TcpNewReno is
 the default, TcpReno the value of LegacyTcp, TcpCubic of LinuxTcp), qualified-alias (a
@@ -13,7 +16,8 @@ behavior that none of the other eight algorithms shows. The code:
 TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates DcTcp: the eight others send the SYN Not-ECT (RFC 3168 section 6.1.1).
 
 Host under test: host1, with tcpEcnMode "rfc3168" (a precondition), which sends 100000 bytes.
-Observation: level 1, the SYN of host1 arrives at host2 with ECT(0).
+Observation: level 1, the SYN of host1 arrives at host2 as an ECN-setup SYN, a SYN with the ECE
+and CWR flags set (rfc3168.txt:798-799), so the test sees the precondition, and with ECT(0).
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: dctcp
@@ -35,8 +39,8 @@ Define_ProtocolTestProgram()
         .once(on("host2.eth[0].mac").signal("packetReceivedFromLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .first()
-                  .assertPacket("ipv4.ecn == 2")
-             .describe("the SYN of host1 at host2, with ECT(0)")
+                  .assertPacket("ipv4.ecn == 2 && tcp.eceBit == true && tcp.cwrBit == true")
+             .describe("the ECN-setup SYN of host1 at host2 (rfc3168.txt:798-799), with ECT(0)")
              .within(0.5));
 }
 

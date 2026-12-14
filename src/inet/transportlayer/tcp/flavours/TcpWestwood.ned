@@ -7,7 +7,7 @@
 package inet.transportlayer.tcp.flavours;
 
 //
-// Westwood: the window after a loss follows an estimate of the bandwidth.
+// Westwood: the window after a loss follows an estimate of the bandwidth. At the third duplicate ACK and at a timeout, the threshold is BWE*RTTmin/a of the paper (Mascolo, Casetti, Gerla, Lee and Sanadidi, UCLA CSD TR #200017), with its factor a, at least two segments at a timeout; it can exceed equation (4) of RFC 5681, a MUST at both events (sections 3.1 and 3.2). Linux sets the threshold of Reno at a fast retransmit, and BWE*RTTmin with no factor at the end of the recovery and at a timeout.
 //
 simple TcpWestwood extends TcpAlgorithm
 {

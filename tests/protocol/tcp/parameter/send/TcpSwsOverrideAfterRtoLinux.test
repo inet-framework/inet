@@ -3,7 +3,8 @@
 Tcp.swsOverrideAfterRto:linux -- the override timeout of the sender SWS avoidance is one RTO, also above 1.0 s.
 
 The claim (Tcp.ned): "true: one RTO, at most maxPersistTimeout, as Linux, which sends such data from its probe timer
-(tcp_probe_timer(), tcp_write_wakeup())".
+(tcp_probe_timer(), tcp_write_wakeup()); false: the RTO held in the range 0.1 s to 1.0 s of the RFC, at most
+maxPersistTimeout; true with an RTO above 1 s departs from that range (a lowercase "should")".
 
 The classes: rfc-upper and rfc-lower (false): the RTO held in the range 0.1 s to 1.0 s of RFC 9293 section 3.8.6.2.1;
 linux (true; the value of LinuxTcp): one RTO. The code: TcpAlgorithmBase::startPersistTimer() and

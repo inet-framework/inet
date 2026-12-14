@@ -3,7 +3,9 @@
 Tcp.abortRstWithAck:linux -- the RST of an abort comes with the ACK bit and RCV.NXT.
 
 The claim (Tcp.ned): "true: the RST of an abort carries the ACK bit and RCV.NXT, as Linux
-(tcp_send_active_reset()); false: <SEQ=SND.NXT><CTL=RST> of RFC 9293".
+(tcp_send_active_reset()); false: <SEQ=SND.NXT><CTL=RST> of RFC 9293; true departs from that reset
+of the ABORT call (RFC 9293 section 3.10.5), although section 3.1 says that an established
+connection always sends the acknowledgment number".
 
 The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
 TcpConnection::sendAbortRst() sends <SEQ=SND.NXT><CTL=RST>, or with true a RST with the ACK bit

@@ -3,8 +3,14 @@
 Tcp.tcpAlgorithmClass:dctcp-rst -- the RST of a DCTCP connection carries ECT(0).
 
 The claim (Tcp.ned): "the NED type of the algorithm of each connection"; the comment of
-each algorithm module names its behavior. The claim of DcTcp (RFC 8257 section 3.6): "a DCTCP sender ... SHOULD set ECT
-on all packets", also on a RST.
+each algorithm module names its behavior. The claim of DcTcp (Tcp.ned, ecnMarkAll): "With either value, DcTcp
+sets ECT on an ECN-setup SYN, and on the SYN-ACK and each RST of an ECN connection (RFC 8257 section 3.6, SHOULD;
+Linux does it for the SYN, the SYN-ACK and the RST of an abort, not for the RST that answers a segment), against RFC
+3168 sections 5.2 and 6.1.1 (MUST NOT), which RFC 8311 section 4.3 lifts only for an Experimental RFC". RFC 8257
+says "for DCTCP connections, the sender SHOULD set ECT for SYN, SYN-ACK, and RST packets" (rfc8257.txt:470-471).
+The RST of this test is the RST of an abort, which Linux sends with ECT for DCTCP: tcp_send_active_reset() builds
+it (tcp_output.c:3867-3871), tcp_transmit_skb() calls tcp_ecn_send() (tcp_output.c:1646-1648), and that keeps ECT
+when the congestion control needs ECN (tcp_output.c:374-376).
 
 The class dctcp-rst: TcpConnection::sendRst() and sendRstAck() put ECT(0) on the RST when the
 algorithm needs ECN and the connection uses it. This facet comes from the coverage gap loop: no test reached the code of this part. This test separates "dctcp" from the other
@@ -12,7 +18,10 @@ algorithms, whose RST is Not-ECT.
 
 Host under test: host1, with DcTcp and classic ECN (tcpEcnMode "rfc3168", a precondition), whose
 TcpTestApp connects to host2 at 0.1 s and aborts the
-connection at 0.5 s. Observation: level 1, the RST of host1 carries ECT(0) in its IPv4 header.
+connection at 0.5 s. host2 answers ECN by its default "passive" (Tcp.ned:567). The test observes
+the precondition: host1 gets an ECN-setup SYN-ACK, a SYN-ACK with ECE set and CWR not set
+(rfc3168.txt:801-802), so the connection is an ECN connection before the abort. Observation:
+level 1, the RST of host1 carries ECT(0) in its IPv4 header.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: dctcp-rst
@@ -34,6 +43,12 @@ Define_ProtocolTestProgram()
     return ProtocolTest("TcpAlgorithmClassDcTcpRst")
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000); })
                  .describe("host1 connects to host2"))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+                  .assertPacket("tcp.eceBit == true && tcp.cwrBit == false")
+             .describe("the ECN-setup SYN-ACK of host2 at host1 (rfc3168.txt:801-802)")
+             .within(0.2))
         .act(action().at(0.5).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().abort(); })
                  .describe("host1 aborts the connection"))
         .once(on("host1.eth[0].mac").signal("packetSentToLower")

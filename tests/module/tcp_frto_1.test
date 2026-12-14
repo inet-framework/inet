@@ -1,13 +1,16 @@
 %description:
-Tests that F-RTO (RFC 5682, SACK-enhanced, frtoEnabled=true) finds a
-spurious timeout after a delay of the ACKs. The receiver sends one ACK
-for each two segments (RFC 5681 section 4.2), and the tester delays the
-two ACKs of the first flight by 3.5 s, so the timeout at t=4 retransmits
+Tests that F-RTO as Linux tcp_frto=2 (frtoEnabled=true; RFC 5682,
+SACK-enhanced) finds a spurious timeout after a delay of the ACKs. The
+receiver sends one ACK for each two segments (RFC 5681 section 4.2), and the
+tester delays the two ACKs of the first flight by 3.5 s, so the timeout at t=4 retransmits
 1:501. The receiver holds all data, so its ACK at t=4.003 acknowledges
 2001 and reports the retransmission by a D-SACK. The ACK covers data
 that the sender sent only once, so the original flight arrived (Linux
-FLAG_ORIG_SACK_ACKED), and the sender restores cwnd 2000 and ssthresh. A
-STATUS request at t=5 reads them.
+FLAG_ORIG_SACK_ACKED), and the sender restores cwnd 2000 and ssthresh. The
+ACK covers all the data sent, where step 2a of RFC 5682 section 3.1 reverts to
+the conventional RTO recovery (rfc5682.txt:529-533); the comment of the
+parameter names this departure of Linux (Tcp.ned:548). A STATUS request at t=5
+reads them.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false

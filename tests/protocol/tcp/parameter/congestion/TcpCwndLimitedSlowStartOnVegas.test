@@ -2,15 +2,26 @@
 
 Tcp.cwndLimitedSlowStart:on-vegas -- the slow start of TcpVegas does not grow cwnd while the application limits the sender.
 
-The claim (Tcp.ned): "the slow start of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd only while cwnd is below twice the peak segments in flight of the current window of data, as Linux (tcp_is_cwnd_limited()) and RFC 7661 (experimental) section 4.4 [true]; false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value".
+The claim (Tcp.ned): "the slow start of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas grows cwnd
+only while cwnd is below twice the peak segments in flight of the current window of data, as Linux
+(tcp_is_cwnd_limited()), so a window that the sender does not use does not grow; RFC 7661 (experimental) agrees
+while less than half of cwnd is in use (section 4.4), and grows at exactly half (its validated phase, section
+4.3); a deliberate deviation from the text of RFC 5681, whose section 3 allows a sender to be more conservative
+... false: each ACK that acknowledges new data grows cwnd by at most one SMSS, as RFC 5681 section 3.1 says ...
+TcpCubic has the limit with either value". In this test one of the two segments of cwnd is in flight, exactly
+half: Linux holds cwnd (2 < 2 * 1 is false, include/net/tcp.h:1592-1594; Linux Vegas takes the path of Reno here,
+with at most two RTT samples in a round trip, tcp_vegas.c:197-201), RFC 7661 grows it in its validated
+phase ("pipeACK >=(1/2)*cwnd ... the standard methods are used to increase cwnd", rfc7661.txt:539-544), and
+RFC 5681 lets a sender be more conservative than its algorithms (rfc5681.txt:196-201). The test follows Linux.
 
 The classes: on (true, the default; LinuxTcp) and off (false), each with the facet of its phase and its
 algorithm. The code: TcpVegas::receivedAckForUnackedData(). This test separates "on" from "off".
 
-Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK, 40 ms
-after the segment leaves at the latest, and long before the next segment. The sender is limited by the
+Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
+delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches
+host A about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the
 application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
-(`initialCwnd = 2`, no TCP options). The connection is in slow start (the threshold is high). The link has a one-way delay of 10 ms.
+(`initialCwnd = 2`, no TCP options). The connection is in slow start (the threshold is high). The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
 Observation: cwnd stays at 2000 bytes until the ACK of the fourth segment arrives. The window is not below twice the peak of
 the segments in flight (one), so the limit of Linux holds the growth back.

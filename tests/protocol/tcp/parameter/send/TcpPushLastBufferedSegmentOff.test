@@ -2,7 +2,9 @@
 
 Tcp.pushLastBufferedSegment:off -- no segment carries PSH.
 
-The claim (Tcp.ned): "set PSH on the last buffered segment"; false sets none.
+The claim (Tcp.ned): "set PSH on the last buffered segment, after which no queued data waits
+(RFC 9293 section 3.9.1.2, MUST-61) ...; false: no PSH by this rule, a departure from MUST-61, as
+LegacyTcp has it".
 
 The classes: on (true, the default), off (false; LegacyTcp). The code: PSH on the segment
 after which no queued data waits, unless pushSegmentsOnWriteBoundary replaces the rule

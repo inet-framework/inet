@@ -3,7 +3,13 @@
 Tcp.tcpAlgorithmClass:westwood-rto -- at a timeout, Westwood sets the threshold from its bandwidth estimate.
 
 The claim (Tcp.ned): "the NED type of the algorithm of each connection"; TcpWestwood sets the
-threshold from its estimate of the bandwidth, also at a timeout.
+threshold from its estimate of the bandwidth, also at a timeout. The claim of TcpWestwood
+(TcpWestwood.ned:10): "At the third duplicate ACK and at a timeout, the threshold is BWE*RTTmin/a of
+the paper (Mascolo, Casetti, Gerla, Lee and Sanadidi, UCLA CSD TR #200017), with its factor a, at
+least two segments at a timeout; it can exceed equation (4) of RFC 5681, a MUST at both events
+(sections 3.1 and 3.2)". At a timeout, RFC 5681 says "the value of ssthresh MUST be set to no more
+than the value given in equation (4)" (rfc5681.txt:374-379), here 2*SMSS, because only the last
+segment is outstanding.
 
 The class westwood-rto: TcpWestwood::processRexmitTimer() adapts the reduction factor w_a (one
 more in slow start, at most 4; 1 in congestion avoidance) and sets the slow-start threshold

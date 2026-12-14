@@ -2,14 +2,27 @@
 
 Tcp.cwndLimitedCongestionAvoidance:on -- the congestion avoidance of TcpNewReno does not grow cwnd while the application limits the sender.
 
-The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux (tcp_is_cwnd_limited()) does [true]; false: each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value". This check is stricter than RFC 7661 section 4.4, which forbids the growth only while less than half of cwnd is in use.
+The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas
+grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux
+(tcp_is_cwnd_limited()) does, so a window that the sender does not use does not grow; a deliberate deviation
+from the text of RFC 5681, whose section 3 allows a sender to be more conservative ... RFC 7661 (experimental)
+section 4.4 says "A sender that is not cwnd-limited MUST NOT increase the cwnd when ACK packets are received in
+this phase", where this phase is its non-validated phase, in which less than half of cwnd is in use (pipeACK <
+(1/2)*cwnd), and from half of cwnd in use it grows cwnd by the standard methods (its validated phase, section
+4.3), so this check is stricter than RFC 7661 and follows Linux. false: each ACK that acknowledges new data grows
+cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says ... TcpCubic has the limit with either value". In
+this test one of the two segments of cwnd is in flight, exactly half of cwnd: Linux holds cwnd
+(tcp_reno_cong_avoid() returns while tcp_is_cwnd_limited() is false, tcp_cong.c:500-501), RFC 7661 grows it in
+its validated phase
+(rfc7661.txt:539-544), and RFC 5681 lets a sender be more conservative than its algorithms (rfc5681.txt:196-201).
+The test follows Linux.
 
 The classes: on (true, the default; LinuxTcp) and off (false; LegacyTcp), each with the facet of its phase and its
 algorithm. The code: Rfc5681CongestionControl. This test separates "on" from "off".
 
 Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
 delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches
-host A about 0.23 s after the segment leaves, long before the next segment. The sender is limited by the
+host A about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the
 application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
 (`initialCwnd = 2`, no TCP options). The threshold is below the initial window (`initialSsthresh = 1000`), so
 the connection is in congestion avoidance from the first ACK under each source: RFC 5681 uses congestion
@@ -17,7 +30,7 @@ avoidance when cwnd > ssthresh and lets a sender choose either phase when the tw
 (rfc5681.txt:287-290), and Linux uses slow start while cwnd < ssthresh (include/net/tcp.h:1520-1522). With a
 threshold equal to the window, a sender in slow start would hold cwnd by the check of slow start and pass
 without the check under test. RFC 5681 lets a sender that knows its path set the initial
-threshold with care (rfc5681.txt:271-274). The link has a one-way delay of 10 ms.
+threshold with care (rfc5681.txt:271-274). The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
 Observation: at its first segment, host A has cwnd 2000 and ssthresh 1000 (read from the state of the
 connection), so it is in congestion avoidance. cwnd then stays at 2000 bytes until the ACK of the fourth segment

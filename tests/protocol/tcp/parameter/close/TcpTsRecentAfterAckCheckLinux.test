@@ -3,8 +3,10 @@
 Tcp.tsRecentAfterAckCheck:linux -- TS.Recent does not take the TSval of a segment that acknowledges unsent data.
 
 The claim (Tcp.ned): "false: TS.Recent takes the TSval of each acceptable segment before its ACK
-is processed (RFC 7323 section 5.3, R3); true: not from a segment that acknowledges data that
-was not sent, as Linux".
+is processed (RFC 7323 section 5.3, R3); true: not from a segment whose ACK fails the check, an
+ACK of data that was not sent or, with rfc5961AckCheck, an ACK below SND.UNA - MAX.SND.WND, as
+Linux ...; true departs from R3, which RFC 7323 section 5.3 says MUST be performed
+on all incoming segments, before the ACK test".
 
 The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
 TcpConnection::updateTsRecent() (RFC 7323 section 5.3, R3) takes the TSval of an acceptable

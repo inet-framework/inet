@@ -4,7 +4,10 @@ The server application does not read (autoRead=false), and the client sends
 two segments of 1000 bytes. At t=1.5 s the server application sets SO_RCVBUF to
 1000 bytes, less than the 2000 bytes in its queue. The third segment (A005)
 does not fit: the server drops it and offers a zero window, although its last
-offer was 14384 bytes. The server also refuses the retransmission A006 with a
+offer was 14384 bytes, so the right edge of the window moves back. RFC 9293
+says that a receiver SHOULD NOT shrink the window (SHLD-14,
+rfc9293.txt:2150-2151); the comment of SO_RCVBUF names this departure
+(TcpCommand.msg:171-173). The server also refuses the retransmission A006 with a
 zero window. At t=4 s the application reads the queue. The ACK of the next
 retransmission (B006) offers 437 bytes: the empty buffer at the truesize ratio
 of the received segments (112/256). The offer is less than one MSS, but it is

@@ -1,7 +1,12 @@
 %description:
-Tests the RST of a DCTCP connection: RFC 8257 section 3.6 asks for ECT on it.
-The server closes the connection (abortOnDataAfterClose=true), and data that
-arrives after that makes it reset the connection; the RST is ECT(0).
+Tests the RST of a DCTCP connection: RFC 8257 section 3.6 asks for ECT on it
+(rfc8257.txt:470-471). RFC 3168 section 5.2 forbids it, because the loss of a
+RST goes unseen (rfc3168.txt:582-585); DcTcp is an opt-in algorithm, and the
+comment of ecnMarkAll names the departure (Tcp.ned:573). The server closes the
+connection (abortOnDataAfterClose=true), and data that arrives after that makes
+it reset the connection; the RST is ECT(0). Linux sends such a RST, the answer
+to a segment, Not-ECT (tcp_v4_send_reset(), tcp_ipv4.c:865-866), and only the
+RST of an abort ECT; the model follows RFC 8257 for each RST.
 
 %inifile: omnetpp.ini
 [General]

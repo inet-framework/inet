@@ -4,7 +4,9 @@ Tcp.keepAliveProbeCount:zero -- the connection aborts after 0 unanswered probes.
 
 The claim (Tcp.ned): "the keepalive probes without an answer, after which the connection
 aborts (Linux tcp_keepalive_probes; RFC 9293 MUST-29: one probe without an answer is not a
-dead connection)".
+dead connection); 1 departs from MUST-29 as a simulation choice, and so does 0, at which the
+connection aborts at the idle time without a probe (Linux does not allow 0: TCP_KEEPCNT is at
+least 1)".
 
 The classes: linux (9, the default, the value of Linux tcp_keepalive_probes), other (another
 count), zero (0: the connection aborts at the idle time, without a probe). The code:

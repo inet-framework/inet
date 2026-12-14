@@ -2,7 +2,10 @@
 
 Tcp.maxRexmitCount:limit -- after this many retransmissions of a segment, the connection aborts.
 
-The claim (Tcp.ned): "the retransmissions of one segment, after which the connection aborts".
+The claim (Tcp.ned): "the retransmissions of one segment, after which the connection aborts (R2
+of RFC 9293 section 3.8.3, as a count); with the doubled timeouts the count gives the time of R2,
+which SHLD-11 asks to be at least 100 s, so a small count, such as 2 with an RTO of 1 s (an abort 7
+s after the first transmission), departs from SHLD-11 as a simulation choice".
 
 The classes: limit (1 and more; 12 is the default, 15 the value of LinuxTcp) and zero (0).
 The code: TcpAlgorithmBase::processRexmitTimer() aborts the connection when the count of

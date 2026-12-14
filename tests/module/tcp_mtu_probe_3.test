@@ -87,7 +87,10 @@ while($sor = <FILE>)
 %# A018-A021 reach the server at 1.020, while the probe B021 is unacknowledged, so tcp_mtu_probe() returns -1
 %# (tcp_output.c:2700-2705) and each ACK sends one segment of the MSS of the search before the first success, 600 bytes
 %# as in tcp_mtu_probe_1, as far as the window allows (A018: 10101 + 8000 = 18101 leaves room for 17087:17687 only).
-%# The tester dumps them at 1.021, before the ACK of the probe arrives at the server.
+%# The tester dumps them at 1.021, before the ACK of the probe arrives at the server. As in tcp_mtu_probe_1,
+%# search_low rises only at the ACK of a probe, as Linux (tcp_input.c:3100): the acknowledged segments of 600 bytes
+%# (MTU 640) are no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
+%# rfc4821.txt:826-829); Tcp.ned:579 names this departure.
 %contains: postrun-command(1).out
 [1.021 B029] A.1000 < B.2000: A 17087:17687(600) ack 1 win 16384
 [1.021 B030] A.1000 < B.2000: A 17687:18287(600) ack 1 win 16384
