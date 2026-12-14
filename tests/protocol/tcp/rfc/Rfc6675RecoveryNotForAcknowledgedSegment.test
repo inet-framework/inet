@@ -17,14 +17,19 @@ relay removes the second segment once. Host B holds the ACK of the first segment
 arrives out of order, and host B answers at once with an ACK that acknowledges the first segment and
 SACKs the third. At that ACK RACK marks the first segment lost, as it was sent 100 ms before the SACKed
 one, but the ACK acknowledges it. The second segment was sent with the third, so it is not marked
-lost there. The cumulatively acknowledged first segment then sets RACK.rtt to its own round trip,
-120 ms, as Linux tcp_clean_rtx_queue() -> tcp_rack_advance() does after the SACK processing (RFC
-8985 step 2 takes the segments in ascending order of their send times, and would keep the 20 ms of
-the third segment), so the reordering timer of RACK marks the second segment lost about 100 ms later.
+lost there: its reordering window, min_RTT/4 = 5 ms (rfc8985.txt:815-820), has not passed. When the
+reordering timer of RACK marks it lost depends on RACK.rtt. RFC 8985 step 2 takes the segments that
+an ACK acknowledges "in ascending order of Segment.xmit_ts" (rfc8985.txt:694-704), so RACK.rtt is the
+20 ms of the third segment, the most recently sent one (rfc8985.txt:565-569), and the timer marks the
+second segment lost about 5 ms after the ACK. Linux takes the cumulatively acknowledged first
+segment last (tcp_sacktag_one(), tcp_input.c:1635, then tcp_clean_rtx_queue(), tcp_input.c:3665),
+and tcp_rack_advance() keeps the RTT of the last one (tcp_input.c:1603), its 120 ms, so the timer
+marks the second segment lost about 105 ms after the ACK. INET takes the order of Linux. The test
+accepts both times: its subject is that the ACK starts no recovery.
 
-Observation: host A does not send the second segment again at that ACK, nor within 50 ms after it; it
-sends it again when the reordering timer marks it lost. The last step requires that all 3000 bytes
-are acknowledged.
+Observation: host A does not send the second segment again at that ACK, nor within 4 ms after it,
+less than the reordering window; it sends it again when the reordering timer marks it lost, within
+200 ms. The last step requires that all 3000 bytes are acknowledged.
 
 Expected result: PASS.
 
@@ -55,12 +60,12 @@ Define_ProtocolTestProgram()
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
-                  .describe("the second segment sent again at that ACK, or before RACK marks it lost")
-                  .within(0.05)))
+                  .describe("the second segment sent again at that ACK, or within 4 ms, before its reordering window of 5 ms passes")
+                  .within(0.004)))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
                   .first()
-                  .describe("the retransmission of the second segment, when the reordering timer of RACK marks it lost")
+                  .describe("the retransmission of the second segment, when the reordering timer of RACK marks it lost: about 5 ms (RFC 8985) or 105 ms (Linux) after the ACK")
                   .within(0.2))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 3000")

@@ -5,24 +5,50 @@ RFC 9438 sections 4.2 and 5.8 -- the time t of the curve of TcpCubic does not in
 RFC 9438 section 4.2: "The elapsed time t in [Figure 1] MUST NOT include periods during which cwnd has not been
 updated due to application-limited behavior (see Section 5.8)." Section 5.8: "it is required that t in [Figure 1] not
 include application-limited periods, such as idle periods; otherwise, Wcubic(t) might be very high after restarting
-from these periods." Linux does it in `bictcp_cwnd_event()` at `CA_EVENT_TX_START`: when the sender sends with no
+from these periods." Linux does it in `cubictcp_cwnd_event_tx_start()` (tcp_cubic.c:142) at `CA_EVENT_TX_START`: when the sender sends with no
 packet in flight, the start of the epoch moves forward by the time since the last send. `TcpCubic::dataSent()` does
 the same.
 
-Host A sends 2000 bytes (2 segments, the whole initial window) at 0.2 s, and 2000 bytes again at 5.2 s, after
-5 s with nothing in flight. The connection is in congestion avoidance from the start (`initialSsthresh = 2000`,
-equal to the initial window), and the sender fills cwnd, so the check for an application-limited flow passes. The
-epoch of the curve starts at the first ACK, near 0.24 s. The curve starts at cwnd, and `cntClamp = 20` bounds the
-count of ACKs for one segment of growth while the curve is flat (`tcpFriendliness = false`: no Reno-friendly estimate).
-The curve is flat, so cwnd stays, for a time t below about 1.36 s. At the first ACK after the idle period:
- - with the start of the epoch where the first ACK put it, t is about 5 s, the target of the curve is 52 segments, the
-   count is 2, and cwnd grows to 3000 bytes;
- - with the start of the epoch moved by the idle period, t is about the round trip time, the curve is flat, and cwnd
-   stays.
-The link has a one-way delay of 10 ms.
+Host A sends 4000 bytes (4 segments, the whole initial window) at 0.2 s, and 24000 bytes at 5.2 s, after 5 s with
+nothing in flight. A segment carries 1000 bytes and no TCP options, so the initial window of `Tcp` is 4 segments, the
+largest that RFC 5681 allows (rfc5681.txt:248-249). The connection is in congestion avoidance from the start
+(`initialSsthresh = 1000`, below the initial window: RFC 9438 uses slow start while cwnd is no more than ssthresh,
+rfc9438.txt:840-841, and Linux while cwnd is below it, include/net/tcp.h:1520-1522). Host B acknowledges each segment
+at once (`delayedAckFrameCount = 1`; RFC 9293 asks for an ACK for at least every second full-sized segment,
+rfc9293.txt:2328-2332), so each segment brings one ACK. The sender fills cwnd, so the check for an application-limited
+flow passes. The epoch of the curve starts at the first ACK, near 0.24 s, with K = 0 and W_max at the window, 4
+segments (no loss has set W_max, rfc9438.txt:851-858). Each half of the link has a delay of 10 ms (linkDelay,
+TapPairNetwork.ned:28, 44-45), so one way takes 20 ms, and the round trip about 40 ms. `TcpCubic` runs with its
+defaults: C = 0.4 (rfc9438.txt:982) and the Reno-friendly estimate on.
 
-Observation: host A publishes no value of cwnd other than the initial window, 2000 bytes, until the ACK of the
-fourth segment arrives.
+With the start of the epoch moved by the idle period, t stays below 0.3 s until the last ACK, and the curve adds less
+than 0.01 segment. Only the Reno-friendly estimate can grow cwnd: W_est grows by alpha_cubic * segments_acked / cwnd at
+each ACK, and cwnd SHOULD follow it (rfc9438.txt:558-578). alpha_cubic is 0.53, or 1 once W_est reaches cwnd_prior
+(rfc9438.txt:580-584), which here is the window when ssthresh was set, at the start (rfc9438.txt:391-393), so a sender
+may use 1 from the first ACK. With 1 at each of the 28 ACKs, cwnd grows from 4 to 8.5 segments; with 0.53, to 6.8.
+Linux and `TcpCubic` keep the fixed scale of 0.53 in whole segments and the clamp of 20 ACKed segments for one
+segment of growth (tcp_cubic.c:293-312), and reach 6 segments. Nothing is in flight in the idle period, so no ACK
+comes that W_est could take.
+With the start of the epoch where the first ACK put it, t is about 5 s at the first ACK after the idle period, and
+W_cubic(t + RTT) is about 55 segments, above 1.5 * cwnd, so the target is 1.5 * cwnd and cwnd grows by half a segment
+at each ACK while the sender fills it (rfc9438.txt:475-487, 623-631); Linux and `TcpCubic` take a count of 2, one
+segment for each 2 ACKed segments (tcp_cubic.c:283-284, 315-318). cwnd then reaches 11 segments or more before the
+last ACK, also when the check for an application-limited flow counts only an ACK that comes while cwnd is full. A
+sender that counts the idle period in t fails.
+
+The restart after the idle period sets cwnd to at most the initial window, 4 segments (RFC 5681 section 4.1,
+rfc5681.txt:585-587; Linux tcp_cwnd_restart(), tcp_output.c:166), and so does `Tcp`. A sender whose check never
+passes after the idle period keeps cwnd at that value, or at its value before the idle period: at most 4.92 segments,
+the W_est of alpha_cubic 1 after the 4 ACKs of the first window (4 + 1/4 + 1/4.25 + 1/4.49 + 1/4.71). With the idle
+period left out, each allowed sender grows cwnd to 5.9 segments or more in the 24 ACKs after the write of 5.2 s:
+W_est of alpha_cubic 0.53 from 4 segments reaches 6.5 segments, or 5.9 when only the about 18 ACKs that come while
+the sender fills cwnd count, and `TcpCubic`, with the count of Linux, reaches 6 segments at the 14th of these ACKs.
+
+Observation: host A publishes no value of cwnd of 9500 bytes or more until the ACK of the last byte arrives. The bound
+lies 1 segment above the largest window with the idle period left out, and 1.5 segments below the smallest with it
+counted. After the write of 5.2 s and before the ACK of the last byte, host A publishes a value of cwnd of 5500 bytes
+or more. That bound lies 0.4 segment below the smallest window that an allowed sender reaches, and 0.58 segment above
+the largest window of a sender whose check never passes.
 
 Expected result: PASS.
 
@@ -35,12 +61,17 @@ Expected result: PASS.
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The initial window of the ini: 2 segments of 1000 bytes.
-const double INITIAL_WINDOW = 2000;
+// Above the largest window of RFC 9438 and Linux with the idle period left out (8.5 segments), below the smallest
+// with it counted (11 segments); the description gives the computation.
+const double BOUND = 9500;
 
-static bool notInitialWindow(const MatchContext& context)
+// Below the smallest window that an allowed sender reaches after the idle period (5.9 segments), above the largest
+// window of a sender whose check never passes (4.92 segments); the description gives the computation.
+const double LOWER_BOUND = 5500;
+
+static bool atOrAboveBound(const MatchContext& context)
 {
-    return context.event.hasValue && context.event.value != INITIAL_WINDOW;
+    return context.event.hasValue && context.event.value >= BOUND;
 }
 
 Define_ProtocolTestProgram()
@@ -55,22 +86,26 @@ Define_ProtocolTestProgram()
                   .describe("the SYN of host A")
                   .within(0.5))
         .act(action().at(0.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
-            app.sendData(app.socket(), 2000);
+            app.sendData(app.socket(), 4000);
         }))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
                   .describe("the first segment of host A")
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("cwnd")
-                             .filterEvent(notInitialWindow)
-                             .describe("a value of cwnd other than the initial window")
+                             .filterEvent(atOrAboveBound)
+                             .describe("a value of cwnd of 9500 bytes or more")
                              .within(6.0)))
         .act(action().at(5.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
-            app.sendData(app.socket(), 2000);
+            app.sendData(app.socket(), 24000);
         }))
+        .once(on("host1.tcp").signal("cwnd")
+                  .filterValueAtLeast(LOWER_BOUND)
+                  .describe("a value of cwnd of 5500 bytes or more, after the idle period")
+                  .within(1.0))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 4000")
-                  .describe("the ACK of the fourth segment arrives at host A")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 28000")
+                  .describe("the ACK of the last byte arrives at host A")
                   .within(6.0));
 }
 
@@ -82,11 +117,9 @@ EV << "Rfc9438CongestionAvoidanceIdlePeriod compiled\n";
 [General]
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
-**.tcp.initialCwnd = 2
-**.tcp.initialSsthresh = 2000
+**.tcp.initialSsthresh = 1000
 **.tcp.tcpAlgorithmClass = "TcpCubic"
-*.host1.tcp.conn-*.algorithm.cntClamp = 20
-*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 10ms
 *.host1.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini

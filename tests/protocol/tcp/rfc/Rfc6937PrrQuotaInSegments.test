@@ -1,37 +1,54 @@
 %description:
 
-RFC 6937 section 3 and Linux tcp_cwnd_reduction() -- in the proportional phase of PRR, a quota that
-is a part of a segment sends one whole segment.
+RFC 9937 sections 6.2 and 13 and Linux tcp_cwnd_reduction() -- in the proportional phase of PRR, a
+quota that is a part of a segment sends one whole segment.
 
 PRR sets the window of each ACK of a recovery to pipe + sndcnt; in its proportional phase (pipe >
-ssthresh) sndcnt = CEIL(prr_delivered * ssthresh / RecoverFS) - prr_out. RFC 6937 writes the formula
-in bytes, and its section 8 names the implementations that count it in segments. Linux counts it in
-packets (tcp_cwnd_reduction(): ssthresh, prr_delivered, prior_cwnd and prr_out are packets, and
-div_u64(dividend, prior_cwnd) with dividend = ssthresh * prr_delivered + prior_cwnd - 1 rounds up), so
-a quota of a part of a packet sends one whole packet. INET computed the quota in bytes: a quota of a
-part of a segment gave cwnd - pipe below one segment, step (C) of RFC 6675 sent nothing at that ACK,
-and when no ACK came after it the connection waited for its retransmission timeout (BD-78 of the
-defect list).
+ssthresh) sndcnt = CEIL(prr_delivered * ssthresh / RecoverFS) - prr_out. RFC 9937, which obsoletes RFC
+6937, writes the formula in bytes in section 6.2 (rfc9937.txt:515-517), and its section 13 speaks of
+implementers "that change PRR from counting bytes to segments" (rfc9937.txt:863-866). The count in
+segments is the rule that Tcp.ned documents for the model (Tcp.ned:350-353), and this test checks it.
+Linux counts it in packets (tcp_cwnd_reduction(), tcp_input.c:2996-3000: ssthresh, prr_delivered,
+prior_cwnd and prr_out are packets, and div_u64(dividend, prior_cwnd) with dividend = ssthresh *
+prr_delivered + prior_cwnd - 1 rounds up), so a quota of a part of a packet sends one whole packet.
+INET computed the quota in bytes: a quota of a part of a segment gave cwnd - pipe below one segment,
+step (C) of RFC 6675 sent nothing at that ACK, and when no ACK came after it the connection waited for
+its retransmission timeout (BD-78 of the defect list).
 
-Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, an initial window of
-ten segments) sends 30000 bytes at 0.2 s over a link with a round trip of 20 ms. It counts the bytes in
-flight as Linux does (bytesInFlightRule = "linux"), so that each SACK before the recovery sends a new
-segment and the quota below is a part of a segment. With the count of the RFCs, the default, only Limited
-Transmit sends before the recovery: ssthresh is then 5500, and the quota at the next SACK is exactly the
-one segment sent, so that ACK shows nothing about the rounding. The relay removes the
-second segment of the first flight once. Host B answers each out-of-order segment at once with a SACK.
-At the third SACK, RACK marks the second segment lost and the recovery starts (priorCwnd 11000,
-ssthresh 6000); the entry retransmits the second segment. At the next SACK, pipe is 9000, above
-ssthresh, prr_delivered is 2000 and the quota is CEIL(2000 * 6000 / 11000) = 1091 bytes, of which 1000
-are sent: sndcnt is 91 bytes. In segments the quota is CEIL(2 * 6 / 11) = 2 segments, of which one is
-sent: sndcnt is one segment.
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps, the initial window of
+four segments, as RFC 5681 allows for this SMSS, rfc5681.txt:248-249) sends 40000 bytes at 0.2 s over a
+link with a round trip of 20 ms. Host B acknowledges each full-sized segment at once (delayedAckFrameCount
+1: RFC 9293 asks for an ACK for at least every second one, rfc9293.txt:2328-2332), so slow start grows
+the window by one segment at each ACK (rfc5681.txt:300): the 4 ACKs of the first flight send 8 segments,
+the 5th to the 12th. The tap removes the 12th segment, the last of that flight, once. The ACKs of the
+5th to the 11th segment grow the window to 15 segments, and each sends two segments, the 13th to the
+26th. Host B answers the 13th segment, which arrives out of order, at once with a SACK (rfc5681.txt:421-422).
+At that first SACK, RACK marks the 12th segment lost: host A sent it about 20 ms before the 13th, more
+than the reordering window of min_RTT / 4 = 5 ms (rfc8985.txt:820, 853). So the recovery starts at the
+first SACK, before Limited Transmit sends anything, with 15000 bytes in flight (the 12th to the 26th
+segment): ssthresh = FlightSize / 2 = 7500 (rfc5681.txt:379; rfc6675.txt:422), and RecoverFS = SND.NXT -
+SND.UNA = 15000, as nothing was SACKed before (rfc9937.txt:441-446). Linux takes ssthresh = cwnd / 2 =
+7 packets (tcp_reno_ssthresh(), tcp_cong.c:519) and RecoverFS = prior_cwnd = 15 packets.
 
-Observation: host A sends a data segment at that ACK. Sending nothing is the fault. The last step
-requires that all 30000 bytes are acknowledged.
+At the k-th SACK of the recovery prr_delivered is k segments, and pipe is at least 15000 - 3000 SACKed -
+1000 lost + 1000 retransmitted = 12000 for k up to 3, above ssthresh: the proportional phase. Its
+quota in segments is CEIL(k * 7500 / 15000) = 1, 1, 2 for k = 1, 2, 3 (Linux: CEIL(k * 7 / 15) = 1, 1, 2).
+So the first SACK sends the retransmission of the 12th segment, the second SACK sends nothing, and the
+third SACK sends one segment. In bytes the quota at the third SACK is CEIL(3000 * 7500 / 15000) = 1500
+bytes, 500 bytes beyond the 1000 bytes sent: a part of a segment, which step (C) of RFC 6675 does not
+send. The quotas above hold for each ssthresh above FlightSize / 3 and at most FlightSize / 2.
+
+Observation: the threshold that host A records at the first SACK is at most FlightSize / 2 and above
+FlightSize / 3, with FlightSize from the wire. Then host A sends the retransmission of the 12th segment
+at the first SACK, nothing after the second SACK, and exactly one segment of SMSS bytes, the largest
+segment that it sent, after the third SACK. Sending nothing there is the fault; a short segment, two
+segments, or a segment after the second SACK fail too. The last step requires that all 40000 bytes are
+acknowledged.
 
 Expected result: PASS.
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
 #include "PacketField.h"
 
@@ -40,48 +57,143 @@ Expected result: PASS.
 using namespace inet;
 using namespace inet::protocoltest;
 
+// What host A sends after each SACK of host B at the hole, kept by observers that run beside the ordered steps.
+static long hole = -1;              // the first octet of the 12th segment, which the tap removes
+static long smss = 0;               // the largest data length of host A: SMSS
+static long highestSent = -1;       // one past the highest octet host A has sent
+static long flightAtEntry = -1;     // FlightSize at the first SACK: from the hole to the highest octet sent
+static int sacks = 0;               // the SACKs of host B at the hole so far
+static int segmentsAfter[5];        // the data segments that host A sends after the k-th SACK, before the next
+static long lengthAfter[5];         // their data octets
+static long firstSequenceAfter[5];  // the sequence number of the first of them
+
+static long fieldOf(const Packet *packet, const char *path)
+{
+    try {
+        return (long)evalPacketField(packet, path).intValue();
+    }
+    catch (const std::exception&) {
+        return -1;
+    }
+}
+
+static bool flagOf(const Packet *packet, const char *path)
+{
+    try {
+        return evalPacketField(packet, path).boolValue();
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+static long headerLengthOf(const Packet *packet)
+{
+    return (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+}
+
 // At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
 static bool carriesData(const MatchContext& context)
 {
     const Packet *packet = context.event.packet;
     if (packet == nullptr)
         return false;
-    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+    return packet->getByteLength() - headerLengthOf(packet) > 0;
+}
+
+// Observer: the SYN and every data segment of host A. Never a match.
+static bool recordSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || fieldOf(packet, "tcp.destPort") != 1000)
+        return false;
+    long sequenceNumber = fieldOf(packet, "tcp.sequenceNo");
+    if (flagOf(packet, "tcp.synBit")) {
+        hole = sequenceNumber + 1 + 11000;
+        return false;
+    }
+    long length = packet->getByteLength() - headerLengthOf(packet);
+    if (length <= 0)
+        return false;
+    if (sacks >= 1 && sacks <= 4) {
+        if (segmentsAfter[sacks]++ == 0)
+            firstSequenceAfter[sacks] = sequenceNumber;
+        lengthAfter[sacks] += length;
+    }
+    smss = std::max(smss, length);
+    highestSent = std::max(highestSent, sequenceNumber + length);
+    return false;
+}
+
+// Observer: every SACK of host B at the hole, an ACK of the hole with an option, which is the SACK option, as
+// no other option is in use. Never a match.
+static bool recordSack(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr || hole < 0 || fieldOf(packet, "tcp.srcPort") != 1000
+            || fieldOf(packet, "tcp.ackNo") != hole || headerLengthOf(packet) <= 20)
+        return false;
+    if (++sacks == 1)
+        flightAtEntry = highestSent - hole;
+    return false;
+}
+
+// The threshold at the first SACK: at most FlightSize / 2 (rfc5681.txt:379; rfc6675.txt:422), and above FlightSize / 3,
+// where the quotas of the scenario hold.
+static bool thresholdInRange(const MatchContext& context)
+{
+    double threshold = context.event.value;
+    EV_INFO << "ssthresh " << threshold << ", FlightSize " << flightAtEntry << "\n";
+    return flightAtEntry > 0 && threshold <= flightAtEntry / 2.0 && threshold > flightAtEntry / 3.0;
+}
+
+// The sends after the first three SACKs: the retransmission of the hole, nothing, one segment of SMSS bytes.
+static bool quotaInSegments(const MatchContext&)
+{
+    for (int k = 1; k <= 3; k++)
+        EV_INFO << "after SACK " << k << ": " << segmentsAfter[k] << " segments, " << lengthAfter[k] << " bytes\n";
+    return segmentsAfter[1] == 1 && firstSequenceAfter[1] == hole
+            && segmentsAfter[2] == 0
+            && segmentsAfter[3] == 1 && lengthAfter[3] == smss;
 }
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc6937PrrQuotaInSegments")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
-                       .describe("the second segment of host A, the first time"))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                             .filterEvent(recordSent)
+                             .describe("the SYN and every data segment of host A")
+                             .within(1.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower")
+                             .filterEvent(recordSack)
+                             .describe("every SACK of host B at the hole")
+                             .within(1.0)))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 11000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the 12th segment of host A, the first time"))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false")
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
-                  .nth(3)
-                  .describe("the third SACK of the second segment: RACK marks it lost, and the recovery starts")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 11000 && tcp.headerLength > 20B")
+                  .first()
+                  .describe("the first SACK of host B at the hole: RACK marks the 12th segment lost")
                   .within(0.5))
-        .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterEvent(carriesData)
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e8)
                   .first()
-                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 1000")
-                  .describe("the retransmission of the second segment, at the start of the recovery")
+                  .assertEvent(thresholdInRange)
+                  .describe("the threshold at the start of the recovery: at most FlightSize / 2, above FlightSize / 3")
                   .within(0.00001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
-                  .first()
-                  .describe("the next SACK: the quota of PRR is 1091 bytes, a part of a segment beyond the 1000 bytes sent")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 11000 && tcp.headerLength > 20B")
+                  .nth(3)
+                  .assertEvent(quotaInSegments)
+                  .describe("the fourth SACK at the hole: after the first three, host A sent the retransmission, nothing, and one segment of SMSS bytes")
                   .within(0.01))
-        .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterEvent(carriesData)
-                  .first()
-                  .describe("a data segment at that SACK: the quota rounds up to a whole segment")
-                  .within(0.00001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 40000")
                   .first()
                   .describe("the ACK of the last byte")
                   .within(5.0));
@@ -95,10 +207,11 @@ EV << "Rfc6937PrrQuotaInSegments compiled\n";
 [General]
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
-**.tcp.initialWindow = "rfc6928"
-**.tcp.bytesInFlightRule = "linux"
+# an ACK for each full-sized segment, so that slow start doubles the window in each round trip; RFC 9293 asks for at
+# least every second one (SHLD-19, rfc9293.txt:2328-2332)
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 5ms
-*.host1.app[0].sendBytes = 30000B
+*.host1.app[0].sendBytes = 40000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
