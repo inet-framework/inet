@@ -1,7 +1,7 @@
 %description:
-Tests ecnMarkAll=true with AccECN and Reno: as Linux, each segment after the
-handshake is ECT(0), also the ACK of the SYN-ACK, the retransmission A004 and
-the FINs. The SYN and the SYN-ACK stay Not-ECT (RFC 3168 section 6.1.1).
+Tests ecnMarkAll=true with AccECN and NewReno (the default, Tcp.ned:533): as
+Linux, each segment after the handshake is ECT(0), also the ACK of the
+SYN-ACK, the retransmission A004 and the FINs. The SYN and the SYN-ACK stay Not-ECT (RFC 3168 section 6.1.1).
 
 %inifile: omnetpp.ini
 [General]
