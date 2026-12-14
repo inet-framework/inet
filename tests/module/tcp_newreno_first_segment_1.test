@@ -1,13 +1,27 @@
 %description:
-Tests the fast retransmit of NewReno without SACK (RFC 6582) when the first
-data segment is lost. RFC 6582 starts "recover" at the initial send sequence
-number, and step 2 enters fast retransmit only when the ACK covers more than
-"recover". The duplicate ACKs of the first segment acknowledge only the SYN,
-so "recover" starts one below the ISS. A sends 4 segments at t=1, and the
-tester drops the first. At the third duplicate ACK, A retransmits it at once,
-as Linux and FreeBSD do (the packetdrill script fr-4pkt). Before the repair,
-"recover" started at the ISS, and A retransmitted the segment at the RTO, at
-t=2.001.
+Tests NewReno without SACK (RFC 6582) when the first data segment is lost.
+"When the TCP protocol control block is initialized, recover is set to the
+initial send sequence number" (step 1, rfc6582.txt:239-241), and at the third
+duplicate ACK the TCP enters fast retransmit only when the ACK covers more
+than recover, "ack_number - 1 > recover" (step 2, rfc6582.txt:243-250,
+315-317). The duplicate ACKs of the first segment acknowledge only the SYN, so
+ack_number - 1 is the ISS, which is recover. A sends 4 segments at t=1, and
+the tester drops the first. B answers the other three with three duplicate
+ACKs (B002 to B004, at the tester at t=1.003), and the tester holds the third
+of them for 0.1 s, so that it reaches A at t=1.104, apart from the first two
+(t=1.004). By step 2 alone, A does not enter fast retransmit, and it
+retransmits the segment at the RTO, 1 s after the first send (RFC 6298 (2.1):
+1 s before an RTT sample), at t=2.001. Section 4 lets the sender use a heuristic to enter
+fast retransmit "even when the three duplicate acknowledgments do not cover
+more than recover" (rfc6582.txt:384-387). By the
+ACK heuristic, step 2* (rfc6582.txt:422-427), it does so when cwnd is above
+SMSS and the cumulative ACK advanced by at most 4*SMSS: here cwnd is 4000
+bytes and the ACK advanced by the 1 byte of the SYN, so A retransmits the
+segment at the third duplicate ACK, at t=1.105, as Linux and FreeBSD do (the
+packetdrill script fr-4pkt). The test accepts both. A sender that enters fast
+retransmit at the first or the second duplicate ACK, below the threshold of
+three (rfc5681.txt:438-442; rfc6582.txt:243-244, 384-387), retransmits at
+t=1.005 and fails.
 
 %inifile: omnetpp.ini
 [General]
@@ -22,7 +36,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.testing=false
 
-*.tcptester.script="A3 delete"  # the first data segment
+*.tcptester.script="A3 delete; b4 delay 0.1"  # the first data segment; the third duplicate ACK, 0.1 s late
 
 *.cli_app.active=true
 *.cli_app.localAddress="10.0.0.1"
@@ -50,8 +64,10 @@ cmdenv-log-prefix="[%c]: "
 *.*_tcp.sackSupport = false
 *.*_tcp.timestampSupport = false
 
-%# the fast retransmit of the first segment, at the third duplicate ACK
+%# the next segment of A, A007, is the retransmission of the first segment: at the third duplicate ACK (B004, at A at
+%# t=1.104, so A007 at the tester at t=1.105) by the ACK heuristic of RFC 6582 section 4.1, or at the RTO (t=2.001) by
+%# step 2 alone; then B acknowledges all the data, and no other segment goes
+%contains-regex: stdout
+\[(?:1\.105|2\.001) A007\] A\.1000 > B\.2000: A 1:1001\(1000\) ack 501 win 65535\n
 %contains: stdout
-[1.005 A007] A.1000 > B.2000: A 1:1001(1000) ack 501 win 65535
-%contains: stdout
-[1.008] tcpdump finished, A:7 B:5 segments
+tcpdump finished, A:7 B:5 segments
