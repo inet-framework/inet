@@ -1,5 +1,5 @@
 %description:
-Check peer reset during actual Normal Ack DATA exchanges through HCF and Tx. Reset occurs during ACK wait, transmission, or the SIFS before a second DATA frame. The accepted transmission retains safe ownership until completion. Each completed target transmission must emit one packetSentToPeer signal from its EDCAF. A late ACK must not restore ACK state or cause another DATA attempt. The test injects ACK frames at the HCF receive boundary and uses no peer radio.
+Check peer reset during actual Normal Ack DATA exchanges through HCF and Tx. Reset occurs during ACK wait, transmission, or the SIFS before a second DATA frame. A transmission handed to the radio completes and emits one packetSentToPeer signal from its EDCAF. A request still waiting for SIFS is withdrawn and emits no sent signal. A late ACK must not restore ACK state or cause another DATA attempt. The test injects ACK frames at the HCF receive boundary and uses no peer radio.
 
 The late ACK must emit one packetReceivedFromPeer signal. Further cases reset during accepted RTS transmission or CTS wait. DATA and owned Actions must not return to transmission after CTS. The old management exchange must not select another peer's frame after reset. Another peer's DATA retains its lifetime record.
 
@@ -228,7 +228,12 @@ class RetiredDataHcf : public Hcf {
             resetPeer(peer);
             reset = true;
             ASSERT(edca->getLifetimeHandler()->findFrame(retiredId) == nullptr);
-            if (scenario != 0)
+            if (scenario == 2) {
+                ASSERT(!tx->hasTransmission());
+                ASSERT(!frameSequenceHandler->isSequenceRunning());
+                scheduleAfter(SimTime(60, SIMTIME_US), new cMessage("lateAck"));
+            }
+            else if (scenario != 0)
                 ASSERT(tx->hasTransmission());
             else
                 scheduleAfter(SimTime(100, SIMTIME_US), new cMessage("lateAck"));
@@ -240,14 +245,15 @@ class RetiredDataHcf : public Hcf {
         else if (message->isName("lateAck")) {
             delete message;
             ASSERT(reset);
-            ASSERT(targetCompleted);
+            ASSERT(targetCompleted == (par("scenario").intValue() != 2));
             injectAck();
             scheduleAfter(SimTime(2, SIMTIME_MS), new cMessage("verify"));
         }
         else if (message->isName("verify")) {
             delete message;
-            ASSERT(reset && targetCompleted);
-            ASSERT(attempts == (par("scenario").intValue() == 2 ? 2 : 1));
+            bool withdrawn = par("scenario").intValue() == 2;
+            ASSERT(reset && targetCompleted == !withdrawn);
+            ASSERT(attempts == (withdrawn ? 2 : 1));
             ASSERT(!tx->hasTransmission());
             ASSERT(!frameSequenceHandler->isSequenceRunning());
             ASSERT(edca->getLifetimeHandler()->getNumFrames() == 0);
@@ -256,7 +262,7 @@ class RetiredDataHcf : public Hcf {
             std::cout << "Retired target sent signals: " << targetSentSignals << std::endl;
             std::cout << "Late ACK received signals: " << lateAckSignals << std::endl;
             unsubscribe("packetReceivedFromPeer", this);
-            ASSERT(targetSentSignals == 1);
+            ASSERT(targetSentSignals == (withdrawn ? 0 : 1));
             ASSERT(lateAckSignals == 1);
             std::cout << "Block Ack retired-DATA assertions passed.\n";
             endSimulation();
