@@ -463,6 +463,59 @@ The second session (from 2026-12-09) works on another machine, with other places
     `tcp_options_align_3` for item 26, `tcp_ecn_reno_1` and `tcp_ecn_newreno_1` for item 27).
 - [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
   parts). Observe the precondition, narrow the bounds, check each named effect.
+  - Started on 2026-12-11. The 203 tests are 91 parameter tests, 43 RFC tests, 67 module tests and
+    2 unit tests. The pilot is 10 tests of `weak-1` (parameter, RFC and module tests), with the
+    brief `s5-agent-brief.md` of the evidence folder: the brief of S4, with the protocol test
+    language of the primer, the rule of the line citations, and the checks that made the rounds of
+    the S4 re-review longer (the wrong behavior fails, every allowed behavior passes, the scenario
+    separates, no dependency on a known defect outside the subject, a pinned line ends, the stimulus
+    is observed).
+  - The pilot (about 411 k tokens for the repair, 266 k for the first round of the re-review): all
+    10 tests pass; every WEAK repair held, 7 tests OK after round 1, three new points repaired by a
+    fresh agent. An ICMP error reaches the TCP without a signal, so the ICMP tests observe it at the
+    IP layer (`quotedTcpHeaderOf()` in `TcpMutations.h`). Measured: about 100 k tokens a test with
+    the rounds of the re-review.
+  - The user approved the rest on 2026-12-11 ("yes", about 15 M tokens): 13 clusters of 13 to 18
+    tests (`s5-clusters/` of the evidence folder), one fresh Opus agent each, four at a time, then
+    the rounds of the re-review: `s5-a` to `s5-c` the rest of `weak-1`, `s5-d` and `s5-e` `weak-2`,
+    `s5-f` and `s5-g` `weak-3` and `weak-14`, `s5-h` `weak-4`, `s5-i` `weak-5`, `s5-j` `weak-6` and
+    `weak-9`, `s5-k` `weak-10`, `weak-11` and `weak-18`, `s5-l` `weak-7` and `weak-8`, `s5-m` the
+    small groups `weak-12`, `weak-15` to `weak-17`. Each cluster is one commit.
+  - On 2026-12-11 the S5 agents passed the budget: 74 agents, about 15.4 M tokens, with 166 of the
+    203 tests OK after the re-review, 3 tests with a new point and 34 repaired tests that wait for
+    their next round. The user approved about 3 M tokens more on 2026-12-13 ("yes", about 18 M in
+    total for S5).
+  - The round of 2026-12-13 on the tree of `5aab445ed0`: eight fresh Opus reviewers (about 1.17 M
+    tokens) for the 34 repaired tests; 24 OK, 10 with a new point that holds, one point refuted
+    (`runs/s5-rereview-1.md` of the evidence folder). Agent R11 repairs the round-2 points of
+    `tcp_algorithm_cubic`, `tcp_cubic_hystart_1` and `tcp_undo_1`; agents R12 and R13 repair the 10
+    new points. A candidate for S6: the default 10 ms of `TcpCubic.delta`, where Linux discards the
+    delay samples for HZ (1 s) after the start of an epoch (tcp_cubic.c:460).
+  - R11 (about 386 k tokens), R12 (about 347 k) and R13 (about 344 k): all repairs pass, failing sets
+    unchanged; merged as fixups up to `338dcf5ed3` (suites on it: the same failing sets as on
+    `5aab445ed0`). The lead repaired the last point of `tcp_algorithm_cubic` (bit errors and queue
+    overflows counted apart; `b8e9db7861`). Re-reviews `s5r3-r11`, `s5r3-r12`, `s5r3-r13` (about
+    0.46 M tokens): 202 of the 203 tests OK. The agents of the approval of 2026-12-13 used about
+    2.7 M tokens.
+  - `tcp_rfc5961_ack_1` (the user approved about 0.3 M tokens more on 2026-12-14): the lead added a
+    run 1 with more bytes acknowledged than MAX.SND.WND, so that the bound of Linux is the bound of
+    the RFC (Linux counts the SYN in bytes_acked, tcp_input.c:3908-3913), with data in flight at
+    2 s (SEG.ACK = L accepted) and SEG.ACK = L - 1 at 7 s (dropped); three rounds of the
+    re-review (`s5r4-lead` to `s5r6-lead`), the last OK.
+  - **All 203 tests of S5 have the verdict OK** (2026-12-14, head `22ddb26c43`, local). Four
+    commits hold tests that fail on the model and stay on the branch at the landing: S9 items 28
+    (`TcpPushSegmentsOnWriteBoundaryLongWrite`), 29 (`Rfc6582WestwoodOneFastRetransmitPerWindow`),
+    30 (`TcpCubicHystartLowWindowLinux`) and 31 (`TcpLossUndoEnabledOnDsack`).
+  - Landing (the user agreed on 2026-12-14): the fixups squashed into their cluster commits, whose
+    messages follow the final tests; the passing commits and this record first, then the commits of
+    failing tests, 17 of S3 and S4 and 4 of S5 (items 28 to 31); only the passing part is pushed.
+    No passing commit of S5 touches a test whose citation the failing commit of `tcp_zerocopy_1`
+    moves, and S5 adds only citations of TcpCommand.msg below the lines that it moves.
+  - New for later stages: S6, `TcpAlgorithmClassWestwood` requires the paper's threshold above the
+    MUST of RFC 5681 equation (4) (rfc5681.txt:483-484), and TcpWestwood.ned does not name the
+    departure (D2-A); S7, Tcp.ned:547 says "off" means "classic cwnd inflation/halving", where
+    Tcp.ned:278-282 keeps cwnd at ssthresh; S9 candidate without a test, TcpBasicClientApp does not
+    wait at its stop (TcpBasicClientApp.cc:59-66), so its CLOSE reaches a TCP that has stopped.
 - [ ] **S6 CONFLICT.** 90 tests:
   - D2-A (`other-9`, `other-14`, 40 tests): add the departed RFC rule to each NED comment that does
     not name it. The tests stay.
@@ -582,6 +635,26 @@ The second session (from 2026-12-09) works on another machine, with other places
         rfc3168.txt:970-972; Linux tcp_input.c:3868-3874; `tcp_ecn_reno_1`, `tcp_ecn_newreno_1`; also
         TcpCubic); processEce() returns false for an ECE ACK inside the reaction window, and the
         growth runs; small.
+    28. F-s5e-1 (found in S5): a long write gets PSH only at its end, where Linux sets the forced
+        PSH on every second full skb (tcp.c:687-695, 1388-1393; size goal from the MSS less the option
+        bytes, tcp.h:840-848; `TcpPushSegmentsOnWriteBoundaryLongWrite`); the model computes the size
+        goal from an MSS of 1460 and puts the mark where no segment ends; small; `tcp_push_write_2`
+        moves its pinned mark with the repair.
+    29. F-s5r1-1 (found in S5): with recover set at each fast retransmit (RFC 6582 step 2,
+        rfc6582.txt:243-250), TcpWestwood starts a second fast retransmit at the third duplicate ACK
+        below recover, because it sets recover only at a timeout
+        (`Rfc6582WestwoodOneFastRetransmitPerWindow`); small (recover at the fast retransmit, as
+        TcpTahoe); TcpWestwood has no RFC (Tcp.ned:327-329) and the test has an open OVERSPEC for S7,
+        so the user decides between this repair and a test narrowed to the case after a timeout.
+    30. F-s5g-1 (found in S5): the HyStart round of TcpCubic does not reset below the low window,
+        so a fresh round starts at 16 segments and slow start ends early; Linux resets the round before
+        it checks the low window (tcp_cubic.c:389-394, 432-443; `TcpCubicHystartLowWindowLinux`:
+        ssthresh 34788 against 46372); small; HyStart-on configurations may move their fingerprints.
+    31. F-s5i-1 (found in S5): the undo of a spurious reduction by D-SACK waits for the next ACK
+        that moves SND.UNA, where Linux undoes at the ACK that brings the D-SACK (tcp_input.c:111,
+        1516-1518, 2922-2933, 3416-3417; Tcp.ned:361, 550; `TcpLossUndoEnabledOnDsack`: 40.1 ms
+        late; at the end of a transfer no such ACK comes); small (run the undo check after the SACK
+        processing of an ACK with a D-SACK).
     - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
       rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
       over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
