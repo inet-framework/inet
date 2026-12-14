@@ -2,11 +2,11 @@
 
 Tcp.resendSynAckForRepeatedSyn:off -- a SYN in SYN_RCVD gets a plain ACK.
 
-The claim (Tcp.ned): "a SYN that arrives again in SYN_RCVD of a passive open (its SYN-ACK was lost) gets the SYN-ACK again, as Linux (tcp_check_req()); false: it gets the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT> that RFC 9293 section 3.10.7.4 asks for an unacceptable segment, and the SYN-ACK goes out again when its retransmission timer expires".
+The claim (Tcp.ned): "a SYN that arrives again in SYN_RCVD of a passive open (its SYN-ACK was lost) gets the SYN-ACK again, as Linux (tcp_check_req()); a deliberate deviation from the text of RFC 9293 section 3.10.7.4 (see RFC 9293 in the documentation above), whose plain ACK the peer in SYN-SENT drops (section 3.10.7.3). false: it gets the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT> of that text, as INET 4.7 did, and the SYN-ACK goes out again when its retransmission timer expires. A simultaneous open always gets the plain ACK".
 
-The classes: off (false, the default) and on (true; LinuxTcp). The code: the check of an unacceptable segment (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
+The classes: on (true, the default; LinuxTcp) and off (false). The code: the check of an unacceptable segment (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
 
-Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends its SYN at 0.1 s, the tap drops the first SYN-ACK of host2, and host1 sends the SYN again after 1.5 s, at 1.6 s, and then after 3 s more, at 4.6 s. Observation: level 1, host2 answers the SYN that arrives again with the plain ACK of RFC 9293 section 3.10.7.4 and sends the SYN-ACK again only when its timer expires: 3 s to 3.1 s after the first SYN-ACK, at about 3.1 s, between the SYNs of host1, so it answers no SYN. The repeated SYN is not an acknowledgment of new data, so it does not restart the timer (rfc6298.txt:244-254), and the timer of the SYN-ACK is the initial RTO of host2 (Tcp.ned:558). A timer that the repeated SYN restarts sends the SYN-ACK at about 4.6 s, a shorter timer earlier; both fail. host1 opens at that SYN-ACK.
+Host under test: host2, the server; its SYN-ACK timer is 3 s. Peer: host1 sends its SYN at 0.1 s, the tap drops the first SYN-ACK of host2, and host1 sends the SYN again after 1.5 s, at 1.6 s, and then after 3 s more, at 4.6 s. Observation: level 1, host2 answers the SYN that arrives again with the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> of RFC 9293 section 3.10.7.4 (rfc9293.txt:3523-3527), in which SND.NXT is the ISS of its SYN-ACK plus 1 (rfc9293.txt:3332) and RCV.NXT the sequence number of the SYN of host1 plus 1 (rfc9293.txt:3326), and sends the SYN-ACK again only when its timer expires: 3 s to 3.1 s after the first SYN-ACK, at about 3.1 s, between the SYNs of host1, so it answers no SYN. The repeated SYN is not an acknowledgment of new data, so it does not restart the timer (rfc6298.txt:244-254), and the timer of the SYN-ACK is the initial RTO of host2 (Tcp.ned:558). A timer that the repeated SYN restarts sends the SYN-ACK at about 4.6 s, a shorter timer earlier; both fail. host1 opens at that SYN-ACK.
 
 
 %# parameter: Tcp.resendSynAckForRepeatedSyn
@@ -51,6 +51,7 @@ Define_ProtocolTestProgram()
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")
                   .capture("synAckAt", eventTime)
+                  .capture("iss", "tcp.sequenceNo")
                   .describe("the SYN-ACK of host2, which the tap drops")
                   .within(0.2))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
@@ -58,8 +59,10 @@ Define_ProtocolTestProgram()
                   .describe("the SYN of host1 again, after its timeout of 1.5 s, while host2 is in SYN_RCVD")
                   .within(2.0))
         .once(on("host2.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {isn} + 1")
-                  .describe("the plain ACK of host2 for the SYN (RFC 9293 section 3.10.7.4)")
+                  .filterPacket("tcp.ackBit == true && tcp.synBit == false")
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {iss} + 1 && tcp.ackNo == {isn} + 1")
+                  .describe("the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT> of host2 for the SYN (RFC 9293 section 3.10.7.4)")
                   .within(0.2))
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == true")

@@ -1,12 +1,38 @@
 %description:
-Tests the blackhole detection of TCP Fast Open (RFC 7413 section 4.1.3.1:
-the client caches negative responses). Connection 1 caches the cookie.
-The tester deletes the SYN of connection 2, which carries the cookie and 200
-bytes, and its first retransmission. The third transmission of the SYN
-suggests a path that drops Fast Open SYNs (Linux waits for the fourth), so
-Fast Open stops for fastopenBlackholeTimeout (3600 s). The SYN-ACK acknowledges only the SYN,
-and the first ACK carries the 200 bytes. Connection 3 asks for Fast Open at
-t=20 s, but its SYN carries no Fast Open option and no data, as in Linux.
+Tests the black-hole detection of TCP Fast Open with the default
+fastopenBlackholeTimeout (3600 s). RFC 7413 section 4.1.3.1: "The client MUST
+cache negative responses from the server ... Negative responses include the
+server not acknowledging the data in the SYN, ICMP error messages, and (most
+importantly) no response (SYN-ACK) from the server at all, i.e., connection
+timeout", and "For any negative responses, the client SHOULD disable Fast Open
+on the specific path ... at least temporarily" (rfc7413.txt:533-537, 544-546).
+Connection 1 caches the cookie. The tester deletes the SYN of connection 2,
+which carries the cookie and 200 bytes, and its first retransmission, so the
+SYN times out twice. The client retransmits the SYN without data and without
+the Fast Open option (section 7.1: "retransmitting the SYN without data or
+cookie options after the initial SYN timeout", rfc7413.txt:1043-1046); the
+SYN-ACK of its third transmission (A005) acknowledges only the SYN, which
+section 4.2.2 names as the sign of a path that drops Fast Open SYNs
+(rfc7413.txt:735-740), and the first ACK carries the 200 bytes. The deleted
+SYN A003 carries the cookie and the data, so connection 2 uses Fast Open.
+
+The subject of this test is the length of the pause: "no connection uses Fast
+Open for this time" (Tcp.ned:599), 3600 s by default. The test observes it on
+the wire. Connections 3 and 4 ask for Fast Open from the same client address
+to the same server address and port (the path, whose cache "should include
+remote port numbers", rfc7413.txt:544-548). The test accepts a detection at
+each time from the first timeout of the SYN (t=4 s) to the SYN-ACK that
+acknowledges only the SYN (t=10.004 s), so it also accepts the second timeout
+(t=10 s), which no source names; the pause then ends from t=3604 s to
+t=3610.004 s. Connection 3 opens just before that range, at t=3603.9 s, and
+sends its SYN without a Fast Open option and without data. Connection 4 opens
+just after it, at t=3610.1 s, and sends its SYN with a Fast Open option again.
+So a pause shorter than about 3594 s or longer than about 3606 s fails, and so
+does a pause that never ends. Another test checks that the first timeout of a
+Fast Open SYN is enough. Linux pauses Fast Open only at the third timeout of a
+SYN (tcp_fastopen_active_detect_blackhole(), tcp_fastopen.c:674-688), and by
+default not at all (ip-sysctl.rst:1055-1057), so it would send connection 3
+with the cookie and the data; the default of Tcp follows the SHOULD of the RFC.
 
 %inifile: omnetpp.ini
 [General]
@@ -26,16 +52,24 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend2=1s
 *.cli_app.sendBytes2=200B
 *.cli_app.fastOpen2=true
-*.cli_app.tOpen3=20s
+*.cli_app.tOpen3=3603.9s
 *.cli_app.active3=true
 *.cli_app.localPort3=1002
-*.cli_app.tSend3=20s
+*.cli_app.tSend3=3603.9s
 *.cli_app.sendBytes3=200B
 *.cli_app.fastOpen3=true
+*.cli_app.tOpen4=3610.1s
+*.cli_app.active4=true
+*.cli_app.localPort4=1003
+*.cli_app.tSend4=3610.1s
+*.cli_app.sendBytes4=200B
+*.cli_app.fastOpen4=true
 *.srv_app.tOpen2=1s
 *.srv_app.localPort2=2000
-*.srv_app.tOpen3=20s
+*.srv_app.tOpen3=3603.9s
 *.srv_app.localPort3=2000
+*.srv_app.tOpen4=3610.1s
+*.srv_app.localPort4=2000
 
 *.tcptester.script="a3 delete; a4 delete"
 *.cli_tcp.fastopenClientEnabled = true
@@ -56,15 +90,35 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[10.001 A005] A.1001 > B.2000: S 250000:250000(0) win 16384   Option(s): MaxSegSize(1024)
+%# Connection 2 uses Fast Open: its SYN A003 carries the cookie of connection 1 and the 200 bytes, and the tester
+%# deletes it. Its flags are not the subject here, so the line accepts each PSH. The padding of the Fast Open option is
+%# free: the model puts two NOPs before it (alignOptions, Tcp.ned:487), Linux two NOPs after it (tcp_output.c:824-827).
+%# The client sends the SYN again without data and without the option at each timeout (rfc7413.txt:1043-1046), after
+%# the initial RTO of 3 s and after 6 s (tcp-scenario.ini:25; rfc6298.txt:261); the tester deletes A004.
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1001 > B\.2000: (P )?S 250000:250200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\) (NOP NOP FastOpen\(cookieLen=8\)|FastOpen\(cookieLen=8\) NOP NOP)# deleting
+\[4\.001 A004\] A\.1001 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[10\.001 A005\] A\.1001 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[20.001 A007] A.1002 > B.2000: S 5000000:5000000(0) win 16384   Option(s): MaxSegSize(1024)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+%# The pause ends 3600 s after the detection (Tcp.ned:599). The detection comes at a negative response: from the first
+%# timeout of the SYN (t=4 s, section 4.1.3.1) to the SYN-ACK that acknowledges only the SYN (t=10.004 s, section
+%# 4.2.2), so the pause ends from t=3604 to t=3610.004. The window holds the second timeout of the SYN too (t=10 s); the
+%# count of the timeouts is not the subject of this test. Connection 3 opens at t=3603.9 s, before that range: its SYN
+%# has no Fast Open option and no data (the range n:n(0)), and the next line, the SYN_RCVD of the server, ends the SYN
+%# line after its MSS option. The counter of the client segments is free: connection 2 may send its 200 bytes with the
+%# ACK of the SYN-ACK or after it ("Data or controls that were queued for transmission MAY be included", RFC 9293
+%# section 3.10.7.3, rfc9293.txt:3419-3420).
+%contains-regex: postrun-command(1).out
+\[3603\.901 A\d{3}\] A\.1002 > B\.2000: S (\d+):\1\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-Fast Open: suspected blackhole 1, no Fast Open until t=3610
+%# Connection 4 opens at t=3610.1 s, after that range: its SYN carries a Fast Open option again. The line accepts the
+%# cookie of connection 1 with the 200 bytes (the client "MUST cache cookies from servers for later Fast Open
+%# connections", rfc7413.txt:491-492) and a cookie request without data (a Length of 0, rfc7413.txt:595-596), the SYN of
+%# a client that dropped the cookie at the negative response; the form of the option, its padding and the PSH of the SYN
+%# are not the subject here.
+%contains-regex: postrun-command(1).out
+\[3610\.101 A\d{3}\] A\.1003 > B\.2000: (P )?S \d+:\d+\((200|0)\) win 16384   Option\(s\): MaxSegSize\(1024\) (NOP NOP FastOpen\(cookieLen=(8|0)\)|FastOpen\(cookieLen=(8|0)\) NOP NOP)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
