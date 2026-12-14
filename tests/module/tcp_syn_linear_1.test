@@ -1,10 +1,15 @@
 %description:
-Tests synLinearTimeouts, as Linux net.ipv4.tcp_syn_linear_timeouts. With 2,
-the first two retransmissions of the SYN keep the initial timeout of 1 s, so
-the timeouts are 1, 1, 1, 2 s; then maxRexmitTimeout limits the next one to
-3 s (not 4 s). The tester removes the first five SYNs: they go at 0, 1, 2, 3
-and 5 s, and the sixth at 8 s opens the connection. Without the parameter, the
-timeout doubles at each expiry (RFC 6298 section 5.5).
+Tests synLinearTimeouts, as Linux net.ipv4.tcp_syn_linear_timeouts
+(Tcp.ned:496). With 2 and an initial RTO of 1 s, the first two
+retransmissions of the SYN keep the initial timeout of 1 s, and then it
+doubles, so the timeouts are 1, 1, 1, 2, 4 s, as Linux gives them (with 4:
+1, 1, 1, 1, 1, 2, 4 s, ip-sysctl.rst:1148-1156). The tester removes the first
+five SYNs: they go at 0, 1, 2, 3 and 5 s, and the sixth at 9 s opens the
+connection. maxRexmitTimeout keeps its default, 240 s (Tcp.ned:560), above
+the 60 s that RFC 6298 (2.5) asks of an upper limit (rfc6298.txt:179-180), so
+it limits none of these timeouts. Without the parameter, the timeout doubles
+at each expiry (RFC 6298 (5.5), rfc6298.txt:261); a value above 0 departs
+from that MUST (Tcp.ned:496).
 
 %inifile: omnetpp.ini
 [General]
@@ -19,7 +24,6 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_tcp.initialRto = 1s
 *.cli_tcp.synLinearTimeouts = 2
-*.cli_tcp.maxRexmitTimeout = 3s
 *.tcptester.script="a1 delete; a2 delete; a3 delete; a4 delete; a5 delete"
 
 include ../../lib/defaults.ini
@@ -37,17 +41,19 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[1.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[2.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[3.001 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[5.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# deleting
-[8.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[8.003 B001] A.1000 < B.2000: A S 2000500:2000500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[8.005 A007] A.1000 > B.2000: A 1:1(0) ack 2000501 win 16384 
+%# the ISS of the server is free
+%contains-regex: postrun-command(1).out
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[1\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[2\.001 A003\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[3\.001 A004\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[5\.001 A005\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[9\.001 A006\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[9\.003 B001\] A\.1000 < B\.2000: A S (\d+):\1\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+\[9\.005 A007\] A\.1000 > B\.2000: A 1:1\(0\) ack \d+ win 16384\n
+
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
