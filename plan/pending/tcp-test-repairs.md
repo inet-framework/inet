@@ -461,7 +461,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     `48aeb5621d` to `1052ef70d6` (the test library and the 45 passing repairs) and the plan
     commit `92433af446`. The 17 commits of failing tests stay on the branch (15 of S3,
     `tcp_options_align_3` for item 26, `tcp_ecn_reno_1` and `tcp_ecn_newreno_1` for item 27).
-- [ ] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
+- [x] **S5 WEAK.** 203 tests, one group in one commit (the large groups `weak-1` to `weak-5` in
   parts). Observe the precondition, narrow the bounds, check each named effect.
   - Started on 2026-12-11. The 203 tests are 91 parameter tests, 43 RFC tests, 67 module tests and
     2 unit tests. The pilot is 10 tests of `weak-1` (parameter, RFC and module tests), with the
@@ -511,6 +511,15 @@ The second session (from 2026-12-09) works on another machine, with other places
     failing tests, 17 of S3 and S4 and 4 of S5 (items 28 to 31); only the passing part is pushed.
     No passing commit of S5 touches a test whose citation the failing commit of `tcp_zerocopy_1`
     moves, and S5 adds only citations of TcpCommand.msg below the lines that it moves.
+  - Done on 2026-12-14. The passing part landed through #1665 on 2026-12-14, after the push gates
+    (`runs/s5-landing`, `runs/s5-gates`, `runs/s5-gates-stat`: at each of the 14 commits that change
+    tests, module 856 PASS and the TCP protocol tests equal to the baseline; unit 161 PASS; both
+    builds; 831 fingerprint runs PASS; 737 statistical tests PASS and 1 expected SKIP) and a green
+    CI. The gate check-required-contexts.sh, new on master, needs PyYAML, which the venv of
+    opp_repl lacks: it runs with the system Python. On master the commits of S5 are `48dd5fa260`
+    (the record of the S4 landing), `724227ae04` to `906e19078c` (the 14 commits of 199 repaired
+    tests and the additions to the test libraries) and the plan commit `d48eca7aba`. The 21
+    commits of failing tests stay on the branch (17 of S3 and S4, and 4 of S5 for items 28 to 31).
   - New for later stages: S6, `TcpAlgorithmClassWestwood` requires the paper's threshold above the
     MUST of RFC 5681 equation (4) (rfc5681.txt:483-484), and TcpWestwood.ned does not name the
     departure (D2-A); S7, Tcp.ned:547 says "off" means "classic cwnd inflation/halving", where
