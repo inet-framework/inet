@@ -4,7 +4,7 @@ Tcp.windowAutoTuning:off -- the offer stays at the advertised window.
 
 The claim (Tcp.ned): "receive window auto-tuning, as Linux (tcp_grow_window()): the offered
 window starts at advertisedWindow and grows with each received data segment toward a clamp of
-half the receive buffer; needs receiveBufferSize, else an error".
+half the receive buffer; needs receiveBufferSize, else an error; ...".
 
 The classes: off (false, the default), on (true, the value of LinuxTcp), no-buffer (true
 without receiveBufferSize: an error). The code: TcpConnection::configureStateVariables() sets
