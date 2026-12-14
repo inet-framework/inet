@@ -1,6 +1,6 @@
 %description:
 
-Tcp.fastopenBlackholeTimeout:other -- 5 s after a black hole, the SYN has no Fast Open option; 15 s after it, a Fast Open option.
+Tcp.fastopenBlackholeTimeout:other -- after a black hole, the SYN at 8.1 s has no Fast Open option and no data; the SYN at 18.1 s, after the 10 s, has a Fast Open option.
 
 The claim (Tcp.ned): "TCP Fast Open, client: when a SYN with a Fast Open option or data times out
 the second time, so that it goes the third time (a negative response, RFC 7413 section 4.1.3.1),
@@ -12,11 +12,24 @@ hole when a SYN with a Fast Open option or data goes the third time;
 Tcp::recordFastOpenBlackhole() then stops Fast Open for the value, and
 TcpConnection::process_OPEN_ACTIVE() opens without it. This test separates "other" from the other values.
 
-Host under test: host1, a Fast Open client; host2 is a Fast Open server (preconditions). host1
-opens connection 1 at 0.1 s with Fast Open; the tap drops the SYNs of host1 in the first 2.5 s,
-so the SYN goes at 0.1 s, 1.1 s and the third time at 3.1 s. host1 opens connection 2 at 8.1 s
-and connection 3 at 18.1 s with Fast Open and 500 bytes, 5 s and 15 s after the black hole. A Fast
-Open option is a cookie request or, after a cookie, the cookie. Observation: level 1, the SYN of connection 2 has no Fast Open option, and the SYN of connection 3 has a Fast Open option.
+Host under test: host1, a Fast Open client; host2 is a Fast Open server (preconditions). host1 opens
+connection 1 at 0.1 s with Fast Open; the tap drops the SYNs of host1 in the first 2.5 s, so the SYN
+goes at 0.1 s, 1.1 s and the third time at 3.1 s. host1 opens connection 2 at 8.1 s and connection 3
+at 18.1 s with Fast Open and 500 bytes. A Fast Open option is a cookie request or, after a cookie,
+the cookie. RFC 7413 section 4.1.3.1 counts "no response (SYN-ACK) from the server at all, i.e.,
+connection timeout" as a negative response, after which "the client SHOULD disable Fast Open on the
+specific path" (rfc7413.txt:533-537, 544-546); section 7.1 recommends to "negatively cache such
+incidents" after the initial SYN timeout (rfc7413.txt:1043-1047), and section 4.2.2 detects such a
+path at the SYN-ACK that acknowledges only the SYN after timeouts (rfc7413.txt:735-740). All three
+connections go from host1 to port 1000 of host2, so they share the path, whose cache "should include
+remote port numbers" (rfc7413.txt:544-548). So the client knows the black hole from the first
+timeout at 1.1 s, or at the latest from the SYN-ACK of the third SYN at 3.1 s: connection 2 comes 5
+to 7 s after it, within the 10 s, and connection 3 comes 15 to 17 s after it, after the 10 s. A SYN
+without the option that still carries the 500 bytes uses Fast Open too, so the test also checks that
+it has no data. Linux detects a black hole only at the third timeout of a SYN
+(tcp_fastopen_active_detect_blackhole(), tcp_fastopen.c:674-688), which this scenario does not
+reach; the default follows the RFC. Observation: level 1, the SYN of connection 2 has no Fast Open
+option and no data, and the SYN of connection 3 has a Fast Open option.
 
 %# parameter: Tcp.fastopenBlackholeTimeout
 %# class: other
@@ -60,9 +73,9 @@ Define_ProtocolTestProgram()
                   .first()
                   .assertEvent([](const MatchContext& context) {
                       std::string cookie = tcpFastOpenCookieOf(context.event.packet);
-                      return cookie == "-";
+                      return cookie == "-" && !matchesExpression(context.event.packet, "pk.dataLength > tcp.headerLength");
                   })
-                  .describe("the SYN of connection 2: no Fast Open option")
+                  .describe("the SYN of connection 2: no Fast Open option and no data")
                   .within(0.5))
         .act(action().at(18.1).run<TcpTestApp>("host1.app[2]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); app.sendData(app.socket(), 500); })
                  .describe("host1 opens connection 3 with Fast Open, and sends 500 bytes"))
