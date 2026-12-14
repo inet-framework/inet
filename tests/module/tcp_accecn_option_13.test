@@ -3,7 +3,11 @@ Tests the counts of a duplicate segment with accEcnOptionPolicy="linux". Linux
 tests the acceptability against the left edge of the window that it advertised
 last (tcp_sequence()), so a duplicate that ends at RCV.NXT passes, and its
 payload counts. The tester removes the ACK B002 and marks the retransmission
-A004 ECT(0), so B003 reports EE0B=2001, as Linux does.
+A004 ECT(0), so B003 reports EE0B=2001, as Linux does. RFC 9768 counts only
+Acceptable packets (MUST, rfc9768.txt:1117-1118, 2306-2310), and this segment
+is not acceptable by the test of RFC 9293 section 3.10.7.4
+(rfc9293.txt:3505-3511): the value "linux" departs from that MUST, as its
+comment says (Tcp.ned:571).
 
 %inifile: omnetpp.ini
 [General]

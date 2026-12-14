@@ -6,33 +6,42 @@ The claim (Tcp.ned): "the count of the bytes in flight that cwnd limits, in TcpR
 TcpCubic: the room to send is cwnd less this count". "linux": as Linux tcp_packets_in_flight(), the outstanding
 bytes less the SACKed and the lost bytes, plus the retransmitted bytes; "rfc": snd_nxt - snd_una, the sequence
 rule of RFC 5681 section 2, less the window inflation of a fast recovery without SACK, and the pipe of RFC 6675
-in a SACK recovery.
+in a SACK recovery. The comment names the departure of "linux": ""linux" breaks the MUST NOT of RFC 5681 section 2
+(no data above SND.UNA plus the smaller of cwnd and rwnd) when SACKed or lost data drop out of its count outside a
+recovery, and at a partial ACK it sends more than the deflated window of RFC 6582 section 3.2 step 3 allows".
 
 The classes: rfc and linux (LinuxTcp, LegacyTcp). The code: TcpClassicAlgorithmBase::getBytesInFlight(). This
 test separates "linux" from "rfc" with SACK.
 
-Host A (TcpNewReno with SACK, loss detection "dupthresh" with a DupThresh of 10, so that a few SACKed
-segments start no recovery) sends 1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which
-acknowledges each segment at once; the link has a one-way delay of 5 ms. The tap holds the data segment at the
-offset 20000 back for 0.5 ms and removes the next one, so the segments after them arrive first and host B
-SACKs them. Then the held segment arrives, and its ACK acknowledges new data, outside a recovery, while the
-SACKed segments above the hole stay outstanding.
+Host A (TcpNewReno with SACK and the loss detection "dupthresh", with the default DupThresh of 3) sends
+1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which acknowledges each segment at once (a
+delayed ACK for each full-sized segment, delayedAckFrameCount 1, which RFC 9293 SHLD-19 allows); each half of
+the link has a delay of 5 ms (linkDelay, TapPairNetwork.ned:28, 44-45), so one way takes 10 ms. The tap holds
+the data segment at the offset 20000 back for 0.3 ms and removes the next one. The frame of a segment, with
+its preamble and gap 1078 bytes, takes 86 us at 100 Mb/s (TapPairNetwork.ned:27), and host A sends these
+segments back to back, so the two segments at 22000 and 23000 arrive in the hold, and host B SACKs them with
+two duplicate ACKs; the segment at 24000 arrives after the held one. Two
+SACKed segments start no recovery: two duplicate ACKs are fewer than DupThresh, and IsLost needs DupThresh
+SACKed segments or more than (DupThresh - 1) * SMSS SACKed bytes above the hole (rfc6675.txt:245-251, 387).
+Then the held segment arrives, and its ACK acknowledges new data, outside a recovery, while the SACKed
+segments above the hole stay outstanding.
 
 "rfc": at that ACK, host A sends new data only up to SND.UNA plus cwnd (RFC 5681 section 2); RFC 6675 sends by
 its pipe only in a recovery and in Limited Transmit, and an ACK of new data is neither here. "linux": the SACKed
 segments leave the count of the bytes in flight (tcp_packets_in_flight()), so host A sends beyond SND.UNA plus
 cwnd, by up to the SACKed bytes.
 
-Observation: level 1 and 2, at the ACK of the held segment, the new data that host A sends at once. "linux": the
+Observation: level 1 and 2, at the ACK of the held segment, the new data that host A sends at once; the ACK must
+report SACKed bytes above SND.UNA, at most 2000, the scenario of the hold. "linux": the
 room is cwnd less the bytes in flight, which are the outstanding bytes less the SACKed and the lost bytes, plus
 the retransmitted bytes (Tcp.ned:540); no byte is lost, because fewer segments than DupThresh are SACKed above
 the hole. So the new data go beyond SND.UNA plus cwnd, end at most at SND.UNA plus cwnd plus the bytes that the
 SACK blocks of that ACK report above SND.UNA, less the retransmitted bytes, and end less than one segment of
 1000 bytes before that limit: a sender sends a full-sized segment when it fits ("if a maximum-sized segment can
-be sent", rfc9293.txt:2238-2240). Here host A has sent up to SND.UNA plus cwnd plus
-2000 when the ACK comes, the ACK reports 4000 SACKed bytes, and host A sends 2000 bytes. A count that ignores
-the outstanding bytes (the room is cwnd) sends about cwnd, and a count that takes the SACKed bytes off twice
-sends 4000 bytes more.
+be sent", rfc9293.txt:2238-2240). Here host A sent new data at the duplicate ACKs before, so when the ACK
+comes it has sent up to SND.UNA plus cwnd as they are after the ACK; the ACK reports 2000 SACKed bytes, and
+host A sends 2000 bytes. A count that ignores the outstanding bytes (the room is cwnd) sends about cwnd, and a
+count that takes the SACKed bytes off twice sends 2000 bytes more.
 
 Host under test: host1.
 
@@ -155,6 +164,10 @@ static bool checkAck(const MatchContext&)
     long room = (long)(isn + 1 + 21000 + cwndAtAck) + sackedAtAck - retransmitted - highestBeforeAck;
     EV_INFO << "at the ACK of the held segment: cwnd " << cwndAtAck << ", new data up to SND.UNA plus cwnd: "
             << allowed << " bytes, room by the linux count: " << room << " bytes, new data sent: " << sent << " bytes\n";
+    // the scenario: SACKed data above the hole, and at most two SACKed segments, too few to start a recovery
+    // (rfc6675.txt:245-251, 387)
+    if (sackedAtAck <= 0 || sackedAtAck > 2000)
+        return false;
     return EXPECT_RFC ? sent <= allowed : sent > allowed && sent <= room && sent > room - 1000;
 }
 
@@ -175,7 +188,7 @@ Define_ProtocolTestProgram()
                              .within(5.0)))
         // one segment late, the next one lost: the segments after them are SACKed
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 20000 && ipv4.totalLengthField > 100B")
-                       .nth(1).delay(0.0005).describe("the data segment at the offset 20000, 0.5 ms late"))
+                       .nth(1).delay(0.0003).describe("the data segment at the offset 20000, 0.3 ms late"))
         .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 21000 && ipv4.totalLengthField > 100B")
                        .nth(1).drop().describe("the data segment at the offset 21000"))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -201,9 +214,8 @@ EV << "TcpBytesInFlightRuleLinuxSack compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 *.host1.tcp.lossDetectionMode = "dupthresh"
-*.host1.tcp.dupthresh = 10
 *.host2.tcp.advertisedWindow = 1000000
-*.host2.tcp.delayedAcksEnabled = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 5s

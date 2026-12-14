@@ -3,8 +3,10 @@
 Tcp.retainSackAfterRto:clear -- after a timeout, host1 sends the SACKed data again.
 
 The claim (Tcp.ned): "false: a retransmission timeout clears the SACKed marks of the
-scoreboard (RFC 2018 section 8, RFC 5682 step 1); true: the marks survive the timeout, as Linux
-keeps them". RFC 2018 states the rule in section 5 ("After a retransmit timeout the data sender
+scoreboard (RFC 2018 section 5, a SHOULD, and section 5.1, a MUST, because the receiver may
+renege, section 8; RFC 5682 step 1); true: the marks survive the timeout, as Linux keeps them, a
+departure from that MUST, which RFC 6675 section 5.1 calls too strong in the view of some but does
+not change". RFC 2018 states the rule in section 5 ("After a retransmit timeout the data sender
 SHOULD turn off all of the SACKed bits", rfc2018.txt:324-325) and section 5.1 ("the data sender
 MUST ignore prior SACK information in determining which data to retransmit", rfc2018.txt:360-363);
 section 8 gives its reason, that the receiver may discard SACKed data.

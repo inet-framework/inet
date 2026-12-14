@@ -4,7 +4,11 @@ Tcp.fastopenExpOptionEnabled:off -- after a request without an answer, the next 
 
 The claim (Tcp.ned): "TCP Fast Open: also use the experimental option (kind 254 with the magic
 number 0xF989, RFC 7413 appendix A), as Linux: the server answers it in the same option, and the
-client tries it once when a cookie request had no answer".
+client tries it once when a cookie request had no answer". The request of the next connect() after a
+request without an answer belongs to the client of Fast Open, whose comment names its departure
+(Tcp.ned:590): "as Linux, a cookie request without an answer does not hold back the request of the
+next connect(), where RFC 7413 section 4.2.1 RECOMMENDs another request only after a certain
+period".
 
 The classes: off (false, the default) and on (true, the value of LinuxTcp), with the facets
 client and server. The code: TcpConnection::processSegmentInSynSent() lets a client whose

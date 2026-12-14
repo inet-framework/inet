@@ -3,7 +3,7 @@
 Tcp.initialSendSequenceNumber:clock -- the ISS comes from the clock, one tick in 4 microseconds.
 
 The claim (Tcp.ned): "-1: from the clock, one tick in 4 microseconds (RFC 9293 section
-3.4.1)".
+3.4.1); the clock has no keyed function F of SHLD-1 (ISN = M + F), which is not implemented".
 
 The classes: clock (-1, the default), fixed (a value from 0 to 4294967295), random (a
 distribution, which the parameter takes again for each connection, because it is volatile),

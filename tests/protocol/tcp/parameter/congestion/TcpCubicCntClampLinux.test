@@ -3,7 +3,11 @@
 TcpCubic.cntClamp:linux -- before the first loss, the window grows by one segment for each 20 acknowledged segments.
 
 The claim (TcpCubic.ned): "cap on the per-increment ACK count while no W_max is known: before
-the first loss, and after each RTO, which clears W_max". Linux, whose value 20 this is, counts
+the first loss, and after each RTO, which clears W_max; 20 as Linux (tcp_cubic.c); a cap below
+the count of the curve grows cwnd faster than RFC 9438 allows, which grows cwnd in the convex
+region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and W_max at the
+window at the start of congestion avoidance after a timeout or while W_max is undefined (sections
+4.8 and 4.10)". Linux, whose value 20 this is, counts
 the acknowledged segments, not the ACKs: "if (ca->last_max_cwnd == 0 && ca->cnt > 20)
 ca->cnt = 20;" (tcp_cubic.c:293-294), and tcp_cong_avoid_ai() adds one segment to the window
 each time the acknowledged segments reach cnt (tcp_cong.c:478-483).
@@ -12,21 +16,26 @@ The classes: linux (20, the default, the value of Linux) and tight (a smaller va
 (below 0). The code: while no W_max is known, the count of acknowledged segments of one
 increment is at most the value (TcpCubic::update()). This test separates "linux" from the other value.
 
-Host under test: host1, with TcpCubic, an initial threshold of 8000 bytes and without the
-Reno-friendly estimate (preconditions: the estimate grows faster than the clamp), which sends
+Host under test: host1, with TcpCubic and an initial threshold of 30000 bytes, which sends
 without a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms, and a segment
 carries 1448 bytes. In congestion avoidance no W_max is known, so K is 0 and the origin is the
 window at the start of the epoch (tcp_cubic.c:237-239); the cubic target grows by
 C * t^3 = 0.4 * 1.2^3 < 1 segment until 1.5 s, while the window grows by about 5 % each round
 trip, so the window stays above the target, cnt is 100 * cwnd (tcp_cubic.c:283-286), and the
-clamp gives the count, 20.
+clamp gives the count, 20. The Reno-friendly estimate, on by default, starts at the window at the
+start of the epoch and grows by one segment for each (cwnd * 15) >> 3 acknowledged segments
+(tcp_cubic.c:235, 296-312), about 0.53 segments each round trip (rfc9438.txt:541-548, 564-578). The
+threshold puts the start of congestion avoidance at 21 segments, 30444 bytes, where that count is
+39, about twice the 20 of the clamp, so the estimate stays below the window and does not lower
+the count. Below 11 segments the estimate would grow faster than the clamp and hide it. RFC 5681
+lets a sender that knows its path set the initial threshold with care (rfc5681.txt:271-274).
 Observation: level 2, the signal cwnd of host1 and the ACKs that host1 receives: in congestion
-avoidance (cwnd at or above 8000 bytes), each increment adds one segment, 1448 bytes, and the
+avoidance (cwnd at or above 30000 bytes), each increment adds one segment, 1448 bytes, and the
 k-th increment after the first comes after 20 * k acknowledged segments, give or take 2
 segments for the segments that one ACK acknowledges; until 1.5 s, at least 10 increments
-come. No clamp gives one increment for about 100 * cwnd segments, a clamp of 50 one for 50
-segments, a clamp of 15 one for 15, and a count of ACKs one for 40 segments with an ACK for
-each second segment.
+come. No clamp, or a clamp of 50, leaves the count to the Reno-friendly estimate, one increment
+for about 40 segments; a clamp of 15 gives one for 15, and a count of ACKs one for 40 segments
+with an ACK for each second segment.
 
 %# parameter: TcpCubic.cntClamp
 %# class: linux
@@ -43,7 +52,7 @@ each second segment.
 using namespace inet;
 using namespace inet::protocoltest;
 
-static const double SSTHRESH = 8000;     // the initial threshold of host1
+static const double SSTHRESH = 30000;    // the initial threshold of host1
 static const double SMSS = 1448;         // the MSS 1460 of host2 less the Timestamps option
 static const int CNT_CLAMP = 20;         // the parameter under test
 
@@ -113,7 +122,7 @@ Define_ProtocolTestProgram()
         // No loss: W_max stays unknown, and the clamp stays in force.
         .meanwhile(never(on("host1.tcp").signal("ssthresh")
                              .filterEvent([](const MatchContext& context) { return context.event.value != SSTHRESH; })
-                             .describe("a congestion event of host1: a value of ssthresh other than 8000")
+                             .describe("a congestion event of host1: a value of ssthresh other than 30000")
                              .within(2.0)))
         .once(on("host1.tcp").signal("cwnd")
              .filterEvent([](const MatchContext&) { return increments >= 10; })
@@ -130,8 +139,7 @@ EV << "TcpCubicCntClampLinux compiled\n";
 *.host1.tcp.conn-*.algorithm.cntClamp = 20    # the parameter under test
 *.host1.tcp.tcpAlgorithmClass = "TcpCubic"
 *.linkDelay = 10ms
-*.host1.tcp.initialSsthresh = 8000
-*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
+*.host1.tcp.initialSsthresh = 30000
 *.host2.tcp.advertisedWindow = 1000000
 *.host1.app[0].sendBytes = 5000000B
 sim-time-limit = 2s

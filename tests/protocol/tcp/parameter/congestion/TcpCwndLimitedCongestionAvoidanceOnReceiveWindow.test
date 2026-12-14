@@ -2,18 +2,38 @@
 
 Tcp.cwndLimitedCongestionAvoidance:on-receive-window -- the congestion avoidance of TcpNewReno does not grow cwnd while the receive window limits the sender.
 
-The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno and DcTcp grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux (tcp_is_cwnd_limited()) does [true]; false: each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says. TcpCubic has this limit with either value". This check is stricter than RFC 7661 section 4.4, which forbids the growth only while less than half of cwnd is in use.
+The claim (Tcp.ned): "the congestion avoidance of TcpReno, TcpNewReno, DcTcp, TcpTahoe, TcpWestwood and TcpVegas
+grows cwnd only while the peak segments in flight of the current window of data reaches cwnd, as Linux
+(tcp_is_cwnd_limited()) does, so a window that the sender does not use does not grow; a deliberate deviation
+from the text of RFC 5681, whose section 3 allows a sender to be more conservative ... RFC 7661 (experimental)
+section 4.4 says "A sender that is not cwnd-limited MUST NOT increase the cwnd when ACK packets are received in
+this phase", where this phase is its non-validated phase, in which less than half of cwnd is in use (pipeACK <
+(1/2)*cwnd), and from half of cwnd in use it grows cwnd by the standard methods (its validated phase, section
+4.3), so this check is stricter than RFC 7661 and follows Linux. false: each ACK that acknowledges new data grows
+cwnd by about SMSS*SMSS/cwnd, as RFC 5681 section 3.1 says ... TcpCubic has the limit with either value". In
+this test the receive window lets three of the four segments of cwnd be in flight, more than half of cwnd and
+less than all of it: Linux holds cwnd (tcp_reno_cong_avoid() returns while tcp_is_cwnd_limited() is false,
+tcp_cong.c:500-501), RFC 7661 grows it in its validated phase (rfc7661.txt:539-544), whether that phase starts at
+half of cwnd in use or above half, and RFC 5681 grows it, but lets a sender be more conservative than its algorithms
+(rfc5681.txt:196-201). The rule of Linux for slow start, cwnd below twice the peak in flight
+(include/net/tcp.h:1593-1594), would grow it too, as 4 < 2 * 3. The test follows Linux.
 
 The classes: on (true, the default; LinuxTcp) and off (false; LegacyTcp), each with the facet of its phase and its
 algorithm. The code: Rfc5681CongestionControl. This test separates "on" from "off".
 
-Host A sends 10000 bytes at 0.2 s. Host B offers a window of 2000 bytes (`advertisedWindow`), so the receive window
-limits the sender: at most 2 segments are in flight, and cwnd is the initial window, 4 segments of 1000 bytes
-(`initialCwnd = 4`, no TCP options). The connection is in congestion avoidance (`initialSsthresh = 2000`, below the initial window, 4000 bytes). The link has a one-way delay of 10 ms.
+Host A sends 10000 bytes at 0.2 s. Host B offers a window of 3000 bytes (`advertisedWindow`), so the receive window
+limits the sender: at most 3 segments are in flight, and cwnd is the initial window, 4 segments of 1000 bytes
+(`initialCwnd = 4`, no TCP options). The threshold is below the initial window (`initialSsthresh = 2000`), so
+the connection is in congestion avoidance from the first ACK under each source: RFC 5681 uses congestion
+avoidance when cwnd > ssthresh (rfc5681.txt:287-290), and Linux uses slow start while cwnd < ssthresh
+(include/net/tcp.h:1520-1522). Each half of the link has a delay of 10 ms (linkDelay, TapPairNetwork.ned:28,
+44-45), so one way takes 20 ms.
 
-Observation: cwnd stays at 4000 bytes until host A has the ACK of all 10000 bytes. The peak of the segments in flight (2)
-is below cwnd (4 segments), so the limit holds the growth back. Without the limit, each ACK grows cwnd by
-about SMSS*SMSS/cwnd.
+Observation: at its first data segment, host A has cwnd 4000 and ssthresh 2000 (read from the state of the
+connection), so it is in congestion avoidance. cwnd stays at 4000 bytes until host A has the ACK of all 10000
+bytes. The peak of the segments in flight (3) is below cwnd (4 segments), so the limit holds the growth back.
+Without the limit, each ACK grows cwnd by about SMSS*SMSS/cwnd; with a limit at half of cwnd, of RFC 7661 or of the
+rule of Linux for slow start, it grows too, as 3 segments are more than half of 4.
 
 Host under test: host1.
 
@@ -51,6 +71,12 @@ Define_ProtocolTestProgram()
                              .filterEvent(notInitialWindow)
                              .describe("a value of cwnd other than the initial window")
                              .within(1.0)))
+        // cwnd above ssthresh: congestion avoidance (rfc5681.txt:287-290; include/net/tcp.h:1520-1522)
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd == 4000 && state.ssthresh == 2000")
+                  .describe("the first data segment of host A, with cwnd 4000 above ssthresh 2000: congestion avoidance")
+                  .within(0.5))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 10000")
                   .describe("the ACK of all 10000 bytes arrives at host A")
@@ -67,8 +93,8 @@ EV << "TcpCwndLimitedCongestionAvoidanceOnReceiveWindow compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 **.tcp.initialCwnd = 4
-*.host2.tcp.advertisedWindow = 2000
-**.tcp.initialSsthresh = 2000    # cwnd equals ssthresh: congestion avoidance from the first ACK
+*.host2.tcp.advertisedWindow = 3000
+**.tcp.initialSsthresh = 2000    # below the initial window: congestion avoidance from the first ACK under each source
 *.linkDelay = 10ms
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini

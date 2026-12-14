@@ -2,7 +2,9 @@
 
 Tcp.sendMssOption:off -- the SYN carries no MSS option.
 
-The claim (Tcp.ned): "false: leave it out, as some peers do".
+The claim (Tcp.ned): "false: leave it out, as some peers do (the other side then assumes the
+default send MSS of RFC 9293 MUST-15); false departs from RFC 9293 SHLD-5, which asks for the
+option in every SYN when the receive MSS differs from the default 536 for IPv4 or 1220 for IPv6".
 
 The classes: on (true, the default), off (false). The code: the MSS option goes into a SYN and
 a SYN-ACK only with this flag (TcpAlgorithmBase). This test separates "off" from "on".

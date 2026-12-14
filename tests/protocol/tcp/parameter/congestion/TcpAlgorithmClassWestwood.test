@@ -28,8 +28,13 @@ TcpWestwood.cc:96-98 quotes. After three duplicate ACKs, "ssthresh = (BWE*RTTmin
 where a "increases from 1 to 4, in steps of 0.25, every time 3 DUPACKs are received in slow start"
 and "At connection setup, a is initialized as 1" (section IV.A, p. 6). The loss comes in slow
 start, the first one, and the pseudocode raises a before it computes the threshold ("a = a +
-0.25", p. 6), so a is 1.25. The documentation of TcpWestwood names no factor (TcpWestwood.ned:10,
-TcpWestwoodState.msg).
+0.25", p. 6), so a is 1.25. The documentation of TcpWestwood names this threshold and its departure
+from RFC 5681 (TcpWestwood.ned:10): "At the third duplicate ACK and at a timeout, the threshold is
+BWE*RTTmin/a of the paper (Mascolo, Casetti, Gerla, Lee and Sanadidi, UCLA CSD TR #200017), with its
+factor a, at least two segments at a timeout; it can exceed equation (4) of RFC 5681, a MUST at both
+events (sections 3.1 and 3.2)". Here equation (4) gives max(FlightSize/2, 2*SMSS) ("a TCP MUST set
+ssthresh to no more than the value given in equation (4)", rfc5681.txt:482-484), far below the
+threshold of the paper.
 
 The test follows the paper only, with its estimator, its order and its factor together. Linux has
 another estimator, another order and no factor, and its value can not be checked at the instant
@@ -39,8 +44,9 @@ RTTmin with no factor ("(w->bw_est * w->rtt_min) / tp->mss_cache", tcp_westwood.
 end of the recovery (CA_EVENT_COMPLETE_CWR, tcp_westwood.c:246-248; tcp_input.c:3026). Its estimate
 is a filter of 7/8 over windows of more than max(RTT, HZ/20) jiffies from the start of the
 congestion control (tcp_westwood.c:47, 72, 81-96, 140), so it needs HZ and the phase of the
-jiffies, which the wire does not show. A Westwood that follows Linux fails this test, and the
-conflict of the two sources goes to stage S6 of the TCP test repairs.
+jiffies, which the wire does not show. A Westwood that follows Linux fails this test: the plan of
+the TCP test repairs keeps the paper (decision R10.1, rule D3), and TcpWestwood.ned:10 names the
+Linux difference.
 
 The estimate BWE is a low-pass filter of the rate of the ACKs: at each ACK, "sample_BWE[k] =
 (acked*pkt_size*8)/(now - lastacktime); BWE[k] = (19/21)*BWE[k-1] + (1/21)*(sample_BWE[k]+

@@ -3,7 +3,9 @@
 Tcp.synLinearTimeouts:linear -- the first retransmissions of a SYN keep the initial timeout.
 
 The claim (Tcp.ned): "the first retransmissions of a SYN that keep the initial timeout before
-it doubles [...]: with 4 and an initial RTO of 1 s, the SYN timeouts are 1, 1, 1, 1, 1, 2, 4 s".
+it doubles [...]: with 4 and an initial RTO of 1 s, the SYN timeouts are 1, 1, 1, 1, 1, 2, 4 s
+[...]. A value above 0 departs from the MUST of RFC 6298 (5.5), which doubles the timeout at each
+expiry".
 
 The classes: doubling (0, the default), linear (1 and more; 4 is the value of LinuxTcp). The
 code: TcpConnection::process_TIMEOUT_SYN_REXMIT() keeps the timeout of a SYN for this many

@@ -2,7 +2,9 @@
 
 Tcp.initialSendSequenceNumber:random -- a distribution gives each connection its own ISS.
 
-The claim (Tcp.ned): "volatile, so a distribution gives each connection its own value".
+The claim (Tcp.ned): "volatile, so a distribution gives each connection its own value ...; a
+fixed value or a distribution departs from MUST-8, which asks for a clock-driven ISS, as a
+simulation choice".
 
 The classes: clock (-1, the default), fixed (a value from 0 to 4294967295), random (a
 distribution, which the parameter takes again for each connection, because it is volatile),

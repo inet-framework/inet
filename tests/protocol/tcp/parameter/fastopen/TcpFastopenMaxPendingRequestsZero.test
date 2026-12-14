@@ -4,7 +4,10 @@ Tcp.fastopenMaxPendingRequests:zero -- no SYN gets Fast Open.
 
 The claim (Tcp.ned): "TCP Fast Open, server: the largest number of Fast Open connections of a
 listener in SYN_RCVD (PendingFastOpenRequests, RFC 7413 section 4.2 ...); above it, a SYN gets no
-Fast Open: no cookie, and its data is not acknowledged".
+Fast Open: no cookie, and its data is not acknowledged; RFC 7413 section 4.2 disables Fast Open when
+the count is "over the system limit", and its Appendix A.2 calls the value "the maximum length of
+pending SYNs with data payload": this follows the second reading, as Linux
+(tcp_fastopen_queue_check()), so 0 gives no Fast Open".
 
 The classes: ample (16, the default: more than the pending connections of the test), limit (a
 value that the pending connections reach), zero (0: no Fast Open at all). The code:

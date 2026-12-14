@@ -4,7 +4,10 @@ Tcp.accEcnOptionPolicy:linux-duplicate -- a CE-marked duplicate that ends at RCV
 
 The claim (Tcp.ned): "AccECN: when the option goes out and which fields it has. "rfc": the
 recommended scheme of RFC 9768 section 3.2.3.3 ...; "linux": as Linux tcp_ecn_option=2: on each
-segment, kind 174 with each field that fits".
+segment, kind 174 with each field that fits ...; "linux" also counts a duplicate segment that ends
+at RCV.NXT in the ACE field and the byte counts, as Linux, where RFC 9768 section 3.2 counts only
+Acceptable packets (MUST), and such a segment is not acceptable by the test of RFC 9293 section
+3.10.7.4".
 
 The classes: rfc (the default) and linux (the value of LinuxTcp), with the facets kind and
 duplicate. The code:

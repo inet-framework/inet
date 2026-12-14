@@ -77,6 +77,10 @@ print "$key x$count\n" if $count;
 %# bytes (tcp_output.c:2712-2713). It goes first in the burst of the ACK that gives the congestion window 11 segments
 %# (tcp_output.c:2700-2705, 2981-2988), and the segments after it keep the MSS of 600, as in the Linux script
 %# (basic-v4.pkt:37-44 of inet-gpl): Linux raises the MSS only at the ACK of the probe.
+%# It raises search_low only at that ACK too (tcp_input.c:3100): the acknowledged segments of 600 bytes (MTU 640) are
+%# no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
+%# rfc4821.txt:826-829), which would give a first probe of tcp_mtu_to_mss((640 + 1500) / 2) = 1030 bytes; Tcp.ned:579
+%# names this departure.
 %contains: postrun-command(1).out
 [1.017 B020] A.1000 < B.2000: A 11301:11901(600) ack 1 win 16384 
 [1.017 B021] A.1000 < B.2000: A 11901:12887(986) ack 1 win 16384 

@@ -79,7 +79,10 @@ print "$key x$count\n" if $count;
 %#--------------------------------------------------------------------------------------------------------------
 %# The probe of 1223 bytes, tcp_mtu_to_mss((1026 + 1500) / 2) after the ACK of the first probe (tcp_input.c:3100,
 %# tcp_output.c:2712-2713), as in tcp_mtu_probe_1; its MTU of 1263 is above the pathMtu of the tester. The segment
-%# after it carries the MSS of 986 (tcp_input.c:3102).
+%# after it carries the MSS of 986 (tcp_input.c:3102). As in tcp_mtu_probe_1,
+%# search_low rises only at the ACK of a probe, as Linux (tcp_input.c:3100): the acknowledged segments of 600 bytes
+%# (MTU 640) are no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
+%# rfc4821.txt:826-829); Tcp.ned:579 names this departure.
 %contains: postrun-command(1).out
 [1.021 B040] A.1000 < B.2000: A 23687:24910(1223) ack 1 win 16384 # dropping, larger than the path MTU
 [1.021 B041] A.1000 < B.2000: A 24910:25896(986) ack 1 win 16384 
@@ -98,11 +101,11 @@ print "$key x$count\n" if $count;
 %# tcp_mtu_to_mss((1026 + 1143) / 2) = 1044 bytes, and the path carries it (MTU 1084). The minus one shows only here: with search_high at the probe size,
 %# (1026 + 1263) / 2 gives the same 1144 for the second probe, but (1026 + 1144) / 2 gives 1085, a probe of 1045 bytes.
 %# The lengths of the runs depend on the congestion window, so they are free; Tcp.ned:414-415 documents the congestion
-%# response to the loss of a probe, which RFC 4821 section 7.6.2 does not ask for. The time of each next probe is the
-%# documented behavior too: it goes when cwnd is 11 segments again (Linux tcp_mtu_probe(), tcp_output.c:2700-2705),
-%# where RFC 4821 forbids a probe after a lost one before the probe timeout, "the same number of round trips as the
-%# current congestion window in packets" (rfc4821.txt:961-967, 1082-1087), a deviation that Tcp.ned:416-419 names for
-%# the opt-in mtuProbing. The transfer of 300000 bytes is long enough for the third probe.
+%# response to the loss of a probe, a SHOULD NOT of RFC 4821 section 7.6.2 (rfc4821.txt:1047-1049). The time of each
+%# next probe is the documented behavior too: it goes when cwnd is 11 segments again (Linux tcp_mtu_probe(),
+%# tcp_output.c:2700-2705), where RFC 4821 forbids a probe after a lost one before the probe timeout, "the same number
+%# of round trips as the current congestion window in packets" (rfc4821.txt:961-967, 1082-1087), a deviation that
+%# Tcp.ned:416-419 names for the opt-in mtuProbing. The transfer of 300000 bytes is long enough for the third probe.
 %contains-regex: postrun-command(2).out
 \A600 x\d+\n986 x1\n600 x\d+\n1223 dropped x1\n986 x\d+\n986 again x1\n(?:986 x\d+\n)?237 again x1\n986 x\d+\n1104 dropped x1\n986 x\d+\n986 again x1\n(?:986 x\d+\n)?118 again x1\n986 x\d+\n1044 x1\n
 %#--------------------------------------------------------------------------------------------------------------

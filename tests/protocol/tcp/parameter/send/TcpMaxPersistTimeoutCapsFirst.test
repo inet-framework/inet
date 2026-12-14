@@ -2,7 +2,8 @@
 
 Tcp.maxPersistTimeout:caps-first -- a value below the RTO limits the first interval of the probes too.
 
-The claim (Tcp.ned): "it limits the first interval too; more than 0".
+The claim (Tcp.ned): "it limits the first interval too; more than 0; a value below the RTO sends
+the first probe before one RTO, a departure from SHLD-29".
 
 The classes: caps-growth (a value above the RTO; 60s is the default, 120s the value of
 LinuxTcp): the interval of the probes starts at the RTO, doubles, and stops at the value;

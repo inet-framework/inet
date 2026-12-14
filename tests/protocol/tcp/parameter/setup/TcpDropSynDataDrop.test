@@ -3,7 +3,10 @@
 Tcp.dropSynData:drop -- the data of a SYN is dropped, and the client sends it again.
 
 The claim (Tcp.ned): "the data of a SYN that Fast Open does not accept is dropped, so the
-SYN-ACK acknowledges only the SYN and the client sends the data again, as Linux".
+SYN-ACK acknowledges only the SYN and the client sends the data again, as Linux ...; false: the
+data waits in the receive queue until the handshake ends (RFC 9293 section 3.10.7.2); true
+departs from that section, which queues the text of a SYN for processing later (a lowercase
+"should")".
 
 The classes: keep (false, the default), drop (true; LinuxTcp). The code: the text of a SYN that
 Fast Open does not accept waits in the receive queue, and the ACK that ends the handshake

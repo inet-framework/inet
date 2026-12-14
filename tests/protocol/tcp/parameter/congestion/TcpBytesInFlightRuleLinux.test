@@ -6,22 +6,34 @@ The claim (Tcp.ned): "the count of the bytes in flight that cwnd limits, in TcpR
 TcpCubic: the room to send is cwnd less this count". "linux": as Linux tcp_packets_in_flight(), the outstanding
 bytes less the SACKed and the lost bytes, plus the retransmitted bytes; "rfc": snd_nxt - snd_una, the sequence
 rule of RFC 5681 section 2, less the window inflation of a fast recovery without SACK, and the pipe of RFC 6675
-in a SACK recovery.
+in a SACK recovery. The comment names the departure of "linux": ""linux" breaks the MUST NOT of RFC 5681 section 2
+(no data above SND.UNA plus the smaller of cwnd and rwnd) when SACKed or lost data drop out of its count outside a
+recovery, and at a partial ACK it sends more than the deflated window of RFC 6582 section 3.2 step 3 allows".
 
 The classes: rfc and linux (LinuxTcp, LegacyTcp). The code: TcpClassicAlgorithmBase::getBytesInFlight(). This
 test separates "linux" from "rfc".
 
 Host A (TcpNewReno, no SACK) sends 1000000 bytes in segments of 1000 bytes (no TCP options) to host B, which
-offers a window of 16 segments and acknowledges each segment at once; the link has a one-way delay of 5 ms. The
+offers a window of 16 segments and acknowledges each segment at once (delayedAckFrameCount 1: an ACK for each
+full-sized segment, which RFC 9293 SHLD-19 allows); the link has a one-way delay of 5 ms. The
 tap removes two data segments of one window, at the offsets 40000 and 50000, and all but three of the duplicate
-ACKs of the first loss. The third duplicate ACK starts the fast retransmit (ssthresh and cwnd 8 segments). Its
-ACK is a partial ACK, which acknowledges the ten segments up to the second loss (RFC 6582 section 3.2, step 3).
+ACKs of the first loss. The third duplicate ACK starts the fast retransmit (ssthresh and cwnd 8 segments): "When
+the third duplicate ACK is received", the sender retransmits the segment at SND.UNA (rfc5681.txt:483-489;
+rfc6582.txt:243-249). A step requires the retransmission of the segment at 40000 in the instant of the third
+duplicate ACK. Its ACK is a partial ACK, which acknowledges the ten segments up to the second loss (RFC 6582
+section 3.2, step 3).
 
 "rfc": the window that RFC 5681 inflated by three segments (11 segments), deflated by the ten acknowledged segments
 and inflated again by one (RFC 6582), is 2 segments, below the 6 segments still outstanding, so the partial ACK
 sends the retransmission and no new data. "linux": each duplicate ACK took one segment out of the count, and the ACK of ten
-segments takes all of them out (tcp_remove_reno_sacks()), so 6 segments are in flight, and cwnd 8 lets two new
-segments go with the retransmission.
+segments takes all of them out (tcp_remove_reno_sacks(), tcp_input.c:2470-2481), so 6 segments are in flight, and
+cwnd 8 lets two new segments go with the retransmission (tcp_packets_in_flight(), tcp.h:1504).
+
+Observation: host A gets exactly four ACKs of the first 40000 bytes, the ACK of the segment before the first loss
+and its three duplicates, so that the window of "rfc" is inflated by three segments only; and at the partial ACK
+it sends exactly two new data segments. A count that kept the three duplicate ACKs as SACKs after the partial ACK
+would leave 3 segments in flight and send up to five, the right edge of the window of host B; a count without
+the lost segment sends one; "rfc" sends none.
 
 Host under test: host1.
 
@@ -48,6 +60,7 @@ static long highestSent = -1;     // one past the highest octet host A has sent
 static double partialAckTime = -1; // the arrival of the partial ACK, which acknowledges up to the second loss
 static long highestAtPartial = -1; // highestSent when the partial ACK arrives
 static int newAtPartial = 0;       // the new data segments that host A sends at the partial ACK
+static int acksOfFirstLoss = 0;    // the ACKs of the first 40000 bytes that reach host A
 
 static long fieldOf(const Packet *packet, const char *path)
 {
@@ -94,6 +107,8 @@ static bool recordAck(const MatchContext& context)
     const Packet *packet = context.event.packet;
     if (packet == nullptr || isn < 0 || fieldOf(packet, "tcp.srcPort") != 1000)
         return false;
+    if (fieldOf(packet, "tcp.ackNo") == isn + 1 + 40000)
+        acksOfFirstLoss++;
     if (partialAckTime < 0 && fieldOf(packet, "tcp.ackNo") == isn + 1 + 50000) {
         partialAckTime = simTime().dbl();
         highestAtPartial = highestSent;
@@ -104,8 +119,8 @@ static bool recordAck(const MatchContext& context)
 
 static bool checkPartialAck(const MatchContext&)
 {
-    EV_INFO << "new data segments at the partial ACK: " << newAtPartial << "\n";
-    return partialAckTime >= 0 && (EXPECT_RFC ? newAtPartial == 0 : newAtPartial >= 1);
+    EV_INFO << "ACKs of 40000: " << acksOfFirstLoss << "; new data segments at the partial ACK: " << newAtPartial << "\n";
+    return partialAckTime >= 0 && acksOfFirstLoss == 4 && (EXPECT_RFC ? newAtPartial == 0 : newAtPartial == 2);
 }
 
 Define_ProtocolTestProgram()
@@ -131,11 +146,22 @@ Define_ProtocolTestProgram()
                   .capture("isn", "tcp.sequenceNo")
                   .describe("the SYN of host A")
                   .within(0.5))
+        // the first ACK of 40000 acknowledges new data, and the next three are its duplicates
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 40000")
+                  .nth(4)
+                  .describe("the third duplicate ACK of the first loss")
+                  .within(3.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 40000 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .describe("the fast retransmission of the segment at 40000, in the instant of the third duplicate ACK")
+                  .within(0.000001))
         .once(on("host1.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.ackNo >= {isn} + 1 + 100000")
                   .first()
                   .assertEvent(checkPartialAck)
-                  .describe("the ACK of 100000 bytes, after the partial ACK")
+                  .describe("the ACK of 100000 bytes, after the partial ACK: four ACKs of 40000, and two new segments at the partial ACK")
                   .within(3.0));
 }
 
@@ -150,7 +176,7 @@ EV << "TcpBytesInFlightRuleLinux compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 *.host2.tcp.advertisedWindow = 16000
-*.host2.tcp.delayedAcksEnabled = false
+*.host2.tcp.delayedAckFrameCount = 1
 *.linkDelay = 5ms
 *.host1.app[0].sendBytes = 1000000B
 sim-time-limit = 5s

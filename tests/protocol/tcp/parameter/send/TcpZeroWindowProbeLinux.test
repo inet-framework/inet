@@ -2,8 +2,11 @@
 
 Tcp.zeroWindowProbe:linux -- the probe of a zero window is an old sequence number without data.
 
-The claim (Tcp.ned): ""linux": a segment without data with SEG.SEQ = SND.UNA - 1, which the
-receiver answers with an ACK, as Linux (tcp_xmit_probe_skb())".
+The claim (Tcp.ned): ""rfc": the first unacknowledged octet, as RFC 9293 section 3.8.6.1 says
+("at least one octet of new data (if available), or retransmit"); "linux": a segment without data
+with SEG.SEQ = SND.UNA - 1, which the receiver answers with an ACK, as Linux (tcp_xmit_probe_skb());
+"linux" departs from that text of section 3.8.6.1 (a lowercase "must"), because its probe carries
+no octet".
 
 The classes: rfc ("rfc", the default), linux ("linux"; LinuxTcp). The code:
 TcpConnection::sendProbe(). This test separates "linux" from "rfc".

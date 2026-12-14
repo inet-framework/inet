@@ -2,7 +2,7 @@
 
 Tcp.prrEnabled:off -- in the recovery, the window is the threshold.
 
-The claim (Tcp.ned): "Proportional Rate Reduction (RFC 6937) during fast recovery instead of
+The claim (Tcp.ned): "Proportional Rate Reduction (RFC 9937) during fast recovery instead of
 classic cwnd inflation/halving".
 
 The classes: on (true, the default) and off (false, the value of LegacyTcp). The code: at the

@@ -7,7 +7,7 @@
 package inet.transportlayer.tcp.flavours;
 
 //
-// CUBIC (RFC 9438), as Linux tcp_cubic.c, with its slow start (HyStart).
+// CUBIC (RFC 9438), as Linux tcp_cubic.c, with its slow start (HyStart). At cwnd = ssthresh it is in congestion avoidance, as Linux (tcp_in_slow_start()) and RFC 5681 section 3.1 allow, where RFC 9438 section 4.10 asks for slow start (MUST), although its own reduction leaves cwnd = ssthresh for congestion avoidance (section 4.6).
 //
 simple TcpCubic extends TcpAlgorithm
 {
@@ -18,7 +18,7 @@ simple TcpCubic extends TcpAlgorithm
         bool fastConvergence = default(true); // on a loss below the previous W_max, release extra window so a newly arrived competing flow can grow (RFC 9438 section 4.7)
         bool tcpFriendliness = default(true); // never grow slower than the Reno-friendly estimate of RFC 9438 section 4.3, which grows by about 0.53 segments per RTT (alpha_cubic for beta = 0.7); false: no estimate
         // Linux behaviors (no RFC)
-        int cntClamp = default(20); // cap on the per-increment ACK count while no W_max is known: before the first loss, and after each RTO, which clears W_max
+        int cntClamp = default(20); // cap on the per-increment ACK count while no W_max is known: before the first loss, and after each RTO, which clears W_max; 20 as Linux (tcp_cubic.c); a cap below the count of the curve grows cwnd faster than RFC 9438 allows, which grows cwnd in the convex region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and W_max at the window at the start of congestion avoidance after a timeout or while W_max is undefined (sections 4.8 and 4.10)
         double delta @unit(s) = default(10ms); // settling time from the start of each epoch of congestion avoidance (its first ACK), during which RTT samples are ignored; samples during a recovery count
         bool hystartEnabled = default(false); // HyStart: leave slow start when the path appears full, instead of overshooting into loss; ~LinuxTcp and ~LegacyTcp turn it on
         double hystartAckDelta @unit(s) = default(2ms); // largest ACK spacing still counted as part of an ACK train

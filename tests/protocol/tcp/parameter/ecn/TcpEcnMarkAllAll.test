@@ -3,8 +3,10 @@
 Tcp.ecnMarkAll:all -- the pure ACKs of an AccECN connection are ECT(0).
 
 The claim (Tcp.ned): "ECN: ECT also on the pure ACKs, FINs, retransmissions and window probes of
-an AccECN connection (RFC 9768) and of a DCTCP connection, as Linux does ...; false: ECT only on
-new data, as RFC 3168 sections 6.1.4 to 6.1.6 ask".
+an AccECN connection (RFC 9768) and of a DCTCP connection, as Linux does (tcp_ecn_send()), against
+the MUST NOTs of RFC 3168 sections 6.1.4 to 6.1.6; RFC 8257 section 4.1 recommends such a knob for
+DCTCP. false: ECT only on new data, as RFC 3168 sections 6.1.4 to 6.1.6 ask, which RFC 9768 section
+4 keeps".
 
 The classes: new-data (false, the default) and all (true, the value of LinuxTcp). The code:
 TcpConnection::sendToIP() sets ECT(0) only on new data with false; with true, also on the pure

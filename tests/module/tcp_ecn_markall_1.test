@@ -1,9 +1,15 @@
 %description:
 Tests the ECT codepoint of DCTCP with ECN (tcpEcnMode="rfc3168") and the
 default ecnMarkAll=false. RFC 8257 section 3.6: "for DCTCP connections, the
-sender SHOULD set ECT for SYN, SYN-ACK, and RST packets", so the SYN and the
-SYN-ACK are ECT(0). The other control segments (the pure ACKs and the FINs)
-are Not-ECT, as RFC 3168 asks.
+sender SHOULD set ECT for SYN, SYN-ACK, and RST packets" (rfc8257.txt:470-471),
+so the SYN and the SYN-ACK are ECT(0), as Linux sends them: the SYN of a
+congestion control that needs ECN (tcp_ecn.h:620-621), and the SYN-ACK with the
+TOS of such a listener (tcp_cong.c:230-231; tcp_ipv4.c:1182). This departs from
+RFC 3168, "A host MUST NOT set ECT on SYN or SYN-ACK packets"
+(rfc3168.txt:872), which RFC 8311 section 4.3 lifts only for an Experimental
+RFC (rfc8311.txt:722-726); DcTcp is an opt-in algorithm, and the comment of
+ecnMarkAll names the departure (Tcp.ned:573). The other control segments (the
+pure ACKs and the FINs) are Not-ECT, as RFC 3168 asks.
 
 %inifile: omnetpp.ini
 [General]

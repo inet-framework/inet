@@ -1,9 +1,13 @@
 %description:
 Tests that initialWindow = "rfc6928" keeps the initial window after one lost
 SYN (RFC 6928 section 2: no reset to one segment "unless there have been
-more than one SYN or SYN/ACK retransmissions", as Linux). The tester drops
-the first SYN, and after the handshake the client sends ten segments before
-the first ACK arrives.
+more than one SYN or SYN/ACK retransmissions", as Linux). RFC 6928 is
+experimental, and "rfc6928" departs from two MUSTs of RFC 5681 section 3.1, as
+its comment says (Tcp.ned:534): ten segments are above the upper bound of the
+initial window (rfc5681.txt:241-249), and after a lost SYN "the initial window
+used by a sender after a correctly transmitted SYN MUST be one segment"
+(rfc5681.txt:251-255). The tester drops the first SYN, and after the handshake
+the client sends ten segments before the first ACK arrives.
 
 %inifile: omnetpp.ini
 [General]

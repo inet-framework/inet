@@ -168,9 +168,9 @@ class TcpSetOptionCommand extends TcpCommand
 }
 
 //
-// SO_RCVBUF on an open connection: the receive buffer of the connection, in bytes, which the
-// option also locks, so the buffer no longer grows (Linux SOCK_RCVBUF_LOCK). A buffer
-// smaller than the queued data discards nothing.
+// SO_RCVBUF on an open connection: the receive buffer, in bytes, locked (Linux SOCK_RCVBUF_LOCK),
+// so it no longer grows. A smaller buffer discards no queued data; an arrival that it drops closes
+// the window at once (Linux ICSK_ACK_NOMEM): its right edge moves back, against RFC 9293 SHLD-14.
 //
 // @see ~TcpSocket::setReceiveBufferSize
 //
@@ -346,9 +346,9 @@ class TcpConnectInfo extends TcpCommand
 }
 
 //
-// Sent with message kind TCP_I_STATUS, in response to command TCP_C_STATUS.
-// For explanation of variables, see RFC 9293 or TcpStateVariables in
-// TcpConnection.h.
+// Sent with message kind TCP_I_STATUS, in response to command TCP_C_STATUS, also before the open,
+// as Linux TCP_INFO (RFC 9293 section 3.10.6 returns an error). For explanation of variables, see
+// RFC 9293 or TcpStateVariables in TcpConnection.h.
 //
 // @see ~TcpStatusInd, ~TcpCommandCode, ~ITcp
 //

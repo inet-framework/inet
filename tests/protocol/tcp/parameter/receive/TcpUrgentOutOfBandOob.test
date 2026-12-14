@@ -3,7 +3,9 @@
 Tcp.urgentOutOfBand:oob -- the application receives 4343 of the 4344 bytes.
 
 The claim (Tcp.ned): "true: as Linux without SO_OOBINLINE, the last byte of received urgent data
-leaves the stream ...; INET does not deliver that byte".
+leaves the stream ...; INET does not deliver that byte, which Linux gives to recv(MSG_OOB); true
+departs from RFC 9293 section 3.8.5, whose urgent pointer marks a point in the data stream, so the
+urgent data stay in the stream".
 
 The classes: inline (false, the default) and oob (true, the value of LinuxTcp). The code: with
 true, TcpConnection::processUrgentPointer() marks the last urgent byte, at the sequence number
@@ -11,7 +13,15 @@ of the segment plus the urgent pointer, less one, and TcpConnection::extractData
 that byte out of the stream; with false, the receiver ignores the urgent pointer. This test separates "oob" from the other value.
 
 Host under test: host2, whose application reads at once; host1 sends 4344 bytes, and the tap
-sets the URG bit and an urgent pointer of 100 in the first data segment. Observation: the application of host2 receives 4343 bytes.
+sets the URG bit and an urgent pointer of 100 in the first data segment. The urgent pointer
+points to the octet after the urgent data (MUST-62, rfc9293.txt:2103-2104), so the last urgent
+byte is the 100th byte of the stream, at the sequence number of the segment plus 99; Linux
+takes the same byte (tcp_check_urg(), tcp_input.c:6183-6185), and a read stops before it
+(tcp_recvmsg_locked(), tcp.c:2817-2831). Observation: the segment reaches host2 with the URG
+bit and the urgent pointer 100; the first delivery to the application of host2 is the 99 bytes
+before the urgent byte, and the application receives 4343 bytes in all. A TCP that takes
+another single byte out of the stream, such as the 101st byte of the reading of RFC 1122 or
+of tcp_stdurg, delivers 100 bytes first.
 
 %# parameter: Tcp.urgentOutOfBand
 %# class: oob
@@ -46,6 +56,21 @@ Define_ProtocolTestProgram()
         .meanwhile(anyNumberOfTimes(on("host2.app[0]").signal("packetReceivedFromLower")
                                         .captureSum("received", "length")
                                         .within(2.0)))
+        // The stimulus: urgent data. The tap marks the first data segment, and it reaches the
+        // TCP of host2 with the URG bit and the urgent pointer (RFC 9293 section 3.8.5).
+        .once(on("host2.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+             .first()
+             .assertPacket("tcp.urgBit == true && tcp.urgentPointer == 100")
+             .describe("the first data segment at host2, with the URG bit and the urgent pointer 100")
+             .within(0.5))
+        // The byte that leaves the stream: the read stops before the last urgent byte, the 100th
+        // (rfc9293.txt:2103-2104; tcp.c:2817-2831), so the first delivery holds 99 bytes.
+        .once(on("host2.app[0]").signal("packetReceivedFromLower")
+             .first()
+             .assertEvent([](const MatchContext& context) { return context.event.packet->getByteLength() == 99; })
+             .describe("the first delivery to the application of host2: the 99 bytes before the urgent byte")
+             .within(0.5))
         .act(action().at(1.5)
                  .describe("the bytes that the application of host2 received")
                  .assertModule("host2.app[0]", "{received} == 4343B"));

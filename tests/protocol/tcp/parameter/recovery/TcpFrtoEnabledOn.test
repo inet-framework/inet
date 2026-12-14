@@ -3,7 +3,12 @@
 Tcp.frtoEnabled:on -- the ACK of data sent once shows that the timeout was spurious, and the threshold comes back.
 
 The claim (Tcp.ned): "F-RTO spurious-RTO detection (RFC 5682, SACK-enhanced; Linux
-tcp_frto=2)".
+tcp_frto=2). [...] F-RTO decides at the first ACK after the timeout [...]. As Linux
+(tcp_process_loss()), that ACK shows a spurious timeout when it acknowledges or SACKs data that
+was sent only once, also when it covers all the data sent (RecoveryPoint), where step 2a of RFC
+5682 section 3.1 reverts to the conventional RTO recovery". In this scenario the ACK of the copy
+covers all the data sent, the case of step 2a (rfc5682.txt:529-533); the test checks the undo of
+Linux, which the comment names.
 
 The classes: off (false, the default) and on (true, the value of LinuxTcp). The code:
 Rfc6675Recovery::onRexmitTimeout() opens the detection; at the first ACK of new data after the

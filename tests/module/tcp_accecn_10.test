@@ -1,6 +1,25 @@
 %description:
-Tests accEcnBareTimeWaitAck=true: the ACK in TIME_WAIT has no ACE field, as in
-Linux. The other segments carry the ACE field.
+Tests accEcnBareTimeWaitAck=true: the ACKs of a time-wait socket have no ACE
+field, as in Linux; the other segments carry the ACE field, 5 (E N: AE 1, CWR
+0, ECE 1), because no packet was CE-marked. RFC 9768 says that the Data
+Receiver MUST encode r.cep into the ACE field of each ACK with SYN=0
+(rfc9768.txt:1331-1334); the value true departs from that MUST, as its comment
+says (Tcp.ned:572).
+
+The client closes fully (a CLOSE without halfClose, as Linux close()), so at
+the ACK B003 of its FIN, Linux keeps only a time-wait socket in FIN_WAIT_2
+(tcp_time_wait(sk, TCP_FIN_WAIT2, tmo), tcp_input.c:7280-7315; tmo is
+tcp_fin_timeout, 60 s, which is not above TCP_TIMEWAIT_LEN,
+include/net/tcp.h:140-142, 1878-1888). That socket answers the FIN B004 of
+the server (TCP_TW_ACK, tcp_minisocks.c:132-183) by tcp_v4_send_ack(), which
+sets only the ACK bit (tcp_ipv4.c:2327-2329, 925-945), so A005 has no ACE
+field. Only a socket that the application did not close (Linux shutdown(), a
+halfClose here) stays a full socket in FIN_WAIT_2 and acknowledges that FIN
+from tcp_fin() (tcp_input.c:4929-4933), with the ACE field. The tester
+deletes A005, so the server sends its FIN again (B005) at its retransmission
+timeout, whose time this test leaves free; the client answers it in
+TIME_WAIT from the time-wait socket (tcp_minisocks.c:236-238, 272-284) with
+the bare ACK A006, and the server closes.
 
 %inifile: omnetpp.ini
 [General]
@@ -19,6 +38,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tClose=2s
 *.srv_app.tClose=3s
 *.*_tcp.accEcnBareTimeWaitAck = true
+*.tcptester.script="a5 delete" # the server sends its FIN again, which the client gets in TIME_WAIT
 
 include ../../lib/defaults.ini
 
@@ -35,15 +55,20 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[2.001 A004] A.1000 > B.2000: A F E N 1001:1001(0) ack 501 win 16384 
-srv_tcp: ESTABLISHED --> CLOSE_WAIT  (on RCV_FIN)
-[2.003 B003] A.1000 < B.2000: A E N 501:501(0) ack 1002 win 16384 
-cli_tcp: FIN_WAIT_1 --> FIN_WAIT_2  (on RCV_ACK)
-srv_tcp: CLOSE_WAIT --> LAST_ACK  (on CLOSE)
-[3.001 B004] A.1000 < B.2000: A F E N 501:501(0) ack 1002 win 16384 
-cli_tcp: FIN_WAIT_2 --> TIME_WAIT  (on RCV_FIN)
-[3.003 A005] A.1000 > B.2000: A 1002:1002(0) ack 502 win 16384 
+%# B005 goes at the retransmission timeout of the server: its initial RTO of 3 s without an RTT sample (tcp-scenario.ini),
+%# 1 s with a sample of the handshake (RFC 6298 (2.2), (2.4)), so its time and that of A006 are free
+%contains-regex: postrun-command(1).out
+\[2\.001 A004\] A\.1000 > B\.2000: A F E N 1001:1001\(0\) ack 501 win 16384
+srv_tcp: ESTABLISHED --> CLOSE_WAIT  \(on RCV_FIN\)
+\[2\.003 B003\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1002 win 16384
+cli_tcp: FIN_WAIT_1 --> FIN_WAIT_2  \(on RCV_ACK\)
+srv_tcp: CLOSE_WAIT --> LAST_ACK  \(on CLOSE\)
+\[3\.001 B004\] A\.1000 < B\.2000: A F E N 501:501\(0\) ack 1002 win 16384
+cli_tcp: FIN_WAIT_2 --> TIME_WAIT  \(on RCV_FIN\)
+\[3\.003 A005\] A\.1000 > B\.2000: A 1002:1002\(0\) ack 502 win 16384 # deleting
+\[\d+\.\d{3} B005\] A\.1000 < B\.2000: A F E N 501:501\(0\) ack 1002 win 16384
+\[\d+\.\d{3} A006\] A\.1000 > B\.2000: A 1002:1002\(0\) ack 502 win 16384
+srv_tcp: LAST_ACK --> CLOSED  \(on RCV_ACK\)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
