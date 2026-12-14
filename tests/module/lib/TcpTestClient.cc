@@ -574,11 +574,12 @@ void TcpTestClient::handleSelfMessage(cMessage *msg)
                 int i = msg->getKind() - TEST_OPEN_EXTRA;
                 const char *localAddress = par("localAddress");
                 const char *connectAddress = *extraPar("connectAddress", i).stringValue() ? extraPar("connectAddress", i).stringValue() : par("connectAddress").stringValue();
+                int connectPort = extraPar("connectPort", i).intValue() >= 0 ? extraPar("connectPort", i).intValue() : par("connectPort").intValue();
                 TcpSocket& extraSocket = getExtraSocket(i);
                 extraSocket.bind(*localAddress ? L3Address(localAddress) : L3Address(), extraPar("localPort", i));
                 extraSocket.setAutoRead(par("autoRead"));
                 if (extraPar("active", i))
-                    extraSocket.connect(L3Address(connectAddress), par("connectPort"), extraPar("fastOpen", i));
+                    extraSocket.connect(L3Address(connectAddress), connectPort, extraPar("fastOpen", i));
                 else
                     extraSocket.listenOnce();
                 scheduleNextExtraSend(i);

@@ -1,11 +1,20 @@
 %description:
 Tests that the limit of pending TCP Fast Open connections counts the
 connections of a listener (Linux fastopenq.qlen), not those of a local
-address. The scenario is that of tcp_fastopen_pending_1, and connection 3
-goes to a second address of the server (10.0.0.3); the server listens on each
-address, and both sides use Fast Open without a cookie. Connections 2 and 3
-send their SYNs with data at the same time, and the limit of the listener
-admits one of them: the other SYN-ACK acknowledges only the SYN.
+address or of the whole TCP module. RFC 7413: "The server keeps two variables
+per listening socket (IP address and port)", one of them
+PendingFastOpenRequests (rfc7413.txt:572-573, 580-583); Linux checks the queue
+of the listener (tcp_fastopen_queue_check(), tcp_fastopen.c:402-407). The
+scenario is that of tcp_fastopen_pending_1, and connection 3 goes to a second
+address of the server (10.0.0.3); the server listens on each address, and
+both sides use Fast Open without a cookie. Connections 2 and 3 send their SYNs
+with data at the same time, and the limit of the listener admits one of them:
+the other SYN-ACK acknowledges only the SYN. Connection 4 sends its SYN with
+data at the same time to a second listener of the server, on port 2001 (the
+test client gives it its own port, connectPort4). That listener has no
+pending Fast Open connection, so it accepts the data, and its SYN-ACK
+acknowledges it. A limit that counts the Fast Open connections of the whole
+TCP module refuses the data of connection 4 too.
 
 %inifile: omnetpp.ini
 [General]
@@ -32,7 +41,16 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.sendBytes3=200B
 *.cli_app.fastOpen3=true
 *.cli_app.connectAddress3="10.0.0.3"
-*.srv_app.localAddress="" # the listener takes each address
+*.cli_app.tOpen4=0.5s
+*.cli_app.active4=true
+*.cli_app.localPort4=1003
+*.cli_app.tSend4=0.5s
+*.cli_app.sendBytes4=200B
+*.cli_app.fastOpen4=true
+*.cli_app.connectPort4=2001 # connection 4 goes to the second listener
+*.srv_app.localAddress="" # the listeners take each address
+*.srv_app.tOpen2=0s # a second listener, on port 2001 (listenOnce())
+*.srv_app.localPort2=2001
 *.cli_tcp.fastopenClientNoCookieRequired = true # data on the SYN also to 10.0.0.3, which gave no cookie
 *.srv_tcp.fastopenAcceptWithoutCookie = true
 *.srv_app.fork=true
@@ -56,9 +74,23 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.503 B001] A.1001 < B.2000: A S 125500:125500(0) ack 125201 win 16184   Option(s): MaxSegSize(1024)
-[0.503 B002] A.1002 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize(1024)
+%# Connections 2 and 3 send their SYNs at t=0.5 s, each with the 200 bytes and without a Fast Open option
+%# (fastopenClientNoCookieRequired, Tcp.ned:592): A001 and A002. The flags of these SYNs are not the subject here, so
+%# each line accepts each PSH. The listener admits the first SYN, whose SYN-ACK B001 acknowledges the data (ack
+%# 125201). With the limit of 1 (Tcp.ned:597; rfc7413.txt:580-583; Linux tcp_fastopen_queue_check(),
+%# tcp_fastopen.c:402-407), the SYN of connection 3, which has data too, gets no Fast Open at the other address: its
+%# SYN-ACK B002 acknowledges only the SYN (ack 125001). Connection 4 sends its SYN A003 at the same time to port 2001,
+%# with the 200 bytes too. Its listener has no Fast Open connection in SYN_RCVD, while the first listener is at its
+%# limit, so its SYN-ACK B003 acknowledges the data (ack 125201): the count is that of each listener (rfc7413.txt:572-573,
+%# 580-583). The window of B001 and of B003 is free (Linux sends the window of the request, tcp_output.c:4049), so these
+%# lines accept each window.
+%contains-regex: postrun-command(1).out
+\[0\.501 A001\] A\.1001 > B\.2000: (P )?S 125000:125200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[0\.501 A002\] A\.1002 > B\.2000: (P )?S 125000:125200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[0\.501 A003\] A\.1003 > B\.2001: (P )?S 125000:125200\(200\) win 16384   Option\(s\): MaxSegSize\(1024\)
+([^\n]*\n)*\[0\.503 B001\] A\.1001 < B\.2000: A S 125500:125500\(0\) ack 125201 win \d+   Option\(s\): MaxSegSize\(1024\)
+\[0\.503 B002\] A\.1002 < B\.2000: A S 125500:125500\(0\) ack 125001 win 16384   Option\(s\): MaxSegSize\(1024\)
+\[0\.503 B003\] A\.1003 < B\.2001: A S 125500:125500\(0\) ack 125201 win \d+   Option\(s\): MaxSegSize\(1024\)\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Fast Open: the limit of pending Fast Open connections is reached, no Fast Open for this SYN

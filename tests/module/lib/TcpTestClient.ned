@@ -56,6 +56,7 @@ simple TcpTestClient like IApp
         bool fastOpen = default(false); // active open: request TCP Fast Open (RFC 7413) for the connection
         double tOpen2 @unit(s) = default(-1s); // the open of a second connection of this application (and Tcp module), for example to use the Fast Open cookie that the first connection got; -1s: no second connection
         string connectAddress2 = default(""); // the address of the server of the second connection; "": connectAddress
+        int connectPort2 = default(-1); // the port of the server of the second connection; -1: connectPort
         bool active2 = default(false); // the second connection: active open (to connectAddress:connectPort), or passive open (listenOnce())
         int localPort2 = default(-1); // the local port of the second connection
         double tSend2 @unit(s) = default(-1s); // the time of the SEND of the second connection
@@ -63,6 +64,7 @@ simple TcpTestClient like IApp
         bool fastOpen2 = default(false); // the second connection: request TCP Fast Open
         double tOpen3 @unit(s) = default(-1s); // a third connection, as the second one
         string connectAddress3 = default(""); // the address of the server of the third connection; "": connectAddress
+        int connectPort3 = default(-1); // the port of the server of the third connection; -1: connectPort
         bool active3 = default(false);
         int localPort3 = default(-1);
         double tSend3 @unit(s) = default(-1s);
@@ -70,6 +72,7 @@ simple TcpTestClient like IApp
         bool fastOpen3 = default(false);
         double tOpen4 @unit(s) = default(-1s); // a fourth connection, as the second one
         string connectAddress4 = default(""); // the address of the server of the fourth connection; "": connectAddress
+        int connectPort4 = default(-1); // the port of the server of the fourth connection; -1: connectPort
         bool active4 = default(false);
         int localPort4 = default(-1);
         double tSend4 @unit(s) = default(-1s);
