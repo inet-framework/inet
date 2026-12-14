@@ -1,6 +1,6 @@
 %description:
 
-Tcp.initialSendSequenceNumber:clock -- the ISS comes from the clock, one tick in 4 microseconds.
+Tcp.initialSendSequenceNumber:clock -- the ISS follows the clock, one tick in 4 microseconds.
 
 The claim (Tcp.ned): "-1: from the clock, one tick in 4 microseconds (RFC 9293 section
 3.4.1); the clock has no keyed function F of SHLD-1 (ISN = M + F), which is not implemented".
@@ -10,8 +10,20 @@ distribution, which the parameter takes again for each connection, because it is
 invalid (below -1 or above 4294967295). The code: TcpConnection::selectInitialSeqNum(). This test separates "clock" from "fixed" and "random": their
 ISS does not follow the time of the SYN.
 
-Host under test: host1, the active opener. Observation: level 1, the sequence number of the
-SYN of host1 is the time of the SYN times 250000, modulo 2^32.
+-1 is the default, so RFC 9293 decides: a TCP "MUST use the above type of "clock" for
+clock-driven selection of initial sequence numbers (MUST-8), and SHOULD generate its initial
+sequence numbers with the expression: ISN = M + F(localip, localport, remoteip, remoteport,
+secretkey) where M is the 4 microsecond timer, and F() is a pseudorandom function" (SHLD-1,
+rfc9293.txt:1031-1041); Linux adds such a keyed hash too. The claim says that F is not
+implemented, so this test checks M only, in a way that holds with any F: F is the same for
+two connections of the same four values, so their ISS differ by the ticks of M between their
+SYNs, 250000 per second, modulo 2^32.
+
+Host under test: host1, the active opener. host1 connects from its port 2000 to the port 1000
+of host2 at 0.1 s, aborts the connection at 0.3 s (an RST closes it at both ends, with no
+TIME-WAIT), and connects again from the port 2000 at 1.0 s. Observation: level 1, the
+sequence number of the second SYN of host1 less that of the first is 250000 times the time
+between them, modulo 2^32, give or take one tick of rounding.
 
 %# parameter: Tcp.initialSendSequenceNumber
 %# class: clock
@@ -21,21 +33,67 @@ SYN of host1 is the time of the SYN times 250000, modulo 2^32.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
+#include "TcpTestApp.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+static uint32_t firstIss = 0;
+static double firstSynTime = 0;
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpInitialSendSequenceNumberClock")
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().bind(2000);
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }).describe("host1 connects from its port 2000 to host2"))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.srcPort == 2000 && tcp.destPort == 1000")
                   .first()
-                  .assertEvent([](const MatchContext& context) { return (uint32_t)evalPacketField(context.event.packet, "tcp.sequenceNo").intValue() == (uint32_t)(unsigned long)std::fmod(context.event.time.dbl() * 250000.0, 4294967296.0); })
-                  .describe("the SYN of host1, with the ISS of the clock")
-                  .within(0.5));
+                  .assertEvent([](const MatchContext& context) {
+                      firstIss = (uint32_t)evalPacketField(context.event.packet, "tcp.sequenceNo").intValue();
+                      firstSynTime = context.event.time.dbl();
+                      return true;
+                  })
+                  .describe("the first SYN of host1: its ISS and its time")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .describe("the SYN-ACK of host2: the first connection is open")
+                  .within(0.1))
+        .act(action().at(0.3).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().abort(); })
+                 .describe("host1 aborts the first connection"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.rstBit == true && tcp.srcPort == 2000")
+                  .describe("the RST of host1, which closes the connection at both ends")
+                  .within(0.01))
+        // A new socket of the application, bound to the same port: the connection has the
+        // same four values. The application does not know the new socket, so it drops its
+        // indications; the test observes the segments at the TCP.
+        .act(action().at(1.0).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().renewSocket();
+            app.socket().bind(2000);
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }).describe("host1 connects again from its port 2000 to host2"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.srcPort == 2000 && tcp.destPort == 1000")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      uint32_t iss = (uint32_t)evalPacketField(context.event.packet, "tcp.sequenceNo").intValue();
+                      uint32_t ticks = (uint32_t)(unsigned long)std::fmod(std::round((context.event.time.dbl() - firstSynTime) * 250000.0), 4294967296.0);
+                      uint32_t difference = iss - firstIss;
+                      return difference == ticks || difference == ticks + 1 || difference == ticks - 1;
+                  })
+                  .describe("the second SYN of host1, whose ISS is that of the first plus the ticks of the clock between them")
+                  .within(0.01))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+                  .describe("the SYN-ACK of host2: the second connection opens")
+                  .within(0.1));
 }
 
 %activity:
@@ -45,6 +103,7 @@ EV << "TcpInitialSendSequenceNumberClock compiled\n";
 
 [General]
 *.host1.tcp.initialSendSequenceNumber = -1    # the parameter under test
+*.host1.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 

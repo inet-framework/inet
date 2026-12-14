@@ -1,9 +1,13 @@
 %description:
 Tests that a new TCP_NOTSENT_LOWAT wakes a writer that waits for the old
-mark (Linux calls sk_write_space() in the setsockopt). The scenario is that of
-tcp_notsent_lowat_2: the mark is 2000 bytes, and the write of 6000 bytes at
-t=1 leaves more unsent bytes. At t=1.002 the client raises the mark to 6000,
-and TCP_I_SEND_MSG comes at once, before the first ACK.
+mark (Linux calls sk_write_space() in the setsockopt, tcp.c:4147-4149). The
+scenario is that of tcp_notsent_lowat_2: the mark is 2000 bytes, and the write
+of 6000 bytes at t=1 leaves more unsent bytes. At t=1.002, with 5000 bytes
+unsent, the client raises the mark to 12000, and TCP_I_SEND_MSG comes at once,
+before the first ACK. Linux wakes a writer when twice the unsent bytes are
+below the mark (tcp_stream_memory_free() with wake = 1, tcp.c:506-515):
+10000 < 12000. With 12000, a wake at or below the mark comes at once too, so
+the result does not depend on that rule.
 
 %inifile: omnetpp.ini
 [General]
@@ -18,9 +22,10 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 6000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
+# an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.*_tcp.delayedAckFrameCount = 1
 *.cli_app.notsentLowat = 2000
-*.cli_app.notsentLowatScript="1.002 6000"
+*.cli_app.notsentLowatScript="1.002 12000"
 *.cli_app.logIndications = true
 
 include ../../lib/defaults.ini

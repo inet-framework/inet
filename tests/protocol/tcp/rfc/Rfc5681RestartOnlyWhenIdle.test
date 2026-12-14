@@ -10,10 +10,18 @@ retransmission timeout". Linux tcp_slow_start_after_idle_check() returns while p
 example while the connection waited for the timeout of a lost segment, so new data of the
 application left with the restart window (BD-79 of the defect list).
 
+The reading: the sentence of the SHOULD names no condition on data in flight (rfc5681.txt:585-587),
+but its section is about an idle connection, "Restarting Idle Connections" (rfc5681.txt:543), whose
+problem is that "all the ACKs have drained from the network" (rfc5681.txt:548-550). With data in
+flight, ACKs still come. So the RFC does not answer for a connection with data in flight, and the
+generally accepted behavior decides: Linux restarts only a connection with no packets out
+(include/net/tcp.h:1713-1718), and so does the model since BD-79.
+
 Host A (TcpNewReno with SACK and RACK; mss 1000, no timestamps, the tail loss probe off so that a
 lost last segment waits for its timeout; the default initial window of 4000 bytes) writes 1000
 bytes at 0.2 s, 4000 bytes at 0.3 s and 25000 bytes at 1.31 s over a link with a round trip of 20
-ms; host B acknowledges each segment at once. The relay removes the last segment of the second
+ms; host B acknowledges each full-sized segment at once (delayedAckFrameCount = 1, which SHLD-19
+allows). The relay removes the last segment of the second
 write once. The ACKs of its first three segments arrive at 0.32 s, grow cwnd to 7000 bytes and
 restart the retransmission timer, which expires at 1.32035456 s. At 1.31 s the last data was
 sent 1.01 s before, more than the retransmission timeout of 1 s, and 1000 bytes are in flight.
@@ -81,7 +89,7 @@ EV << "Rfc5681RestartOnlyWhenIdle compiled\n";
 **.tcp.timestampSupport = false
 **.tcp.tlpEnabled = false
 *.linkDelay = 5ms
-**.host2.tcp.delayedAcksEnabled = false
+**.host2.tcp.delayedAckFrameCount = 1
 *.host1.app[0].sendBytes = 0B
 *.host1.app[0].sendScript = "0.2 1000;0.3 4000;1.31 25000"
 include ../../parameter/ini/_bulk.ini

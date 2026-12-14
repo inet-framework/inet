@@ -13,8 +13,12 @@ segments, and TcpConnection::updateRcvWnd() lets the right edge move back; with 
 right edge never moves back. This test separates "yes" from "no".
 
 Host under test: host2, with a receive buffer of 32768 bytes (precondition: the class needs a
-buffer), whose application does not read; host1 sends 100000 bytes. Observation: level 1, an ACK of host2 has a right edge (ACK number + window) below the
-highest edge before it.
+buffer), whose application does not read; host1 sends 100000 bytes. host2 uses the window
+scale 2 (a free shift count, rfc7323.txt:480-482), observed in its SYN-ACK: Linux shrinks the
+window only with a non-zero receive window scale (tcp_select_window(), tcp_output.c:309;
+__tcp_select_window(), tcp_output.c:3343; ip-sysctl.rst:1213-1216), so this scenario does not
+depend on that condition. Observation: level 1, an ACK of host2 has a right edge (ACK number +
+window << 2, rfc7323.txt:489-493) below the highest edge before it.
 
 %# parameter: Tcp.windowShrinkAllowed
 %# class: yes-shrink
@@ -25,6 +29,7 @@ highest edge before it.
 %includes:
 #include "ProtocolTest.h"
 #include "TcpTestApp.h"
+#include "TcpMutations.h"
 
 %global:
 
@@ -44,12 +49,19 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == true")
+             .first()
+             .assertEvent([](const MatchContext& context) { return tcpWindowScaleOptionOf(context.event.packet) == 2; })
+             .describe("the SYN-ACK of host2, with the shift count 2")
+             .within(0.5))
+        // The window field of a segment without SYN is the window shifted right by 2.
         .meanwhile(anyNumberOfTimes(on("host2.tcp").signal("packetSentToLower")
                                         .filterPacket("tcp.ackBit == true && tcp.synBit == false")
-                                        .captureMax("edge", "tcp.ackNo + tcp.window")
+                                        .captureMax("edge", "tcp.ackNo + tcp.window * 4")
                                         .within(3.0)))
         .once(on("host2.tcp").signal("packetSentToLower")
-             .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo + tcp.window < {edge}")
+             .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo + tcp.window * 4 < {edge}")
              .describe("an ACK whose right edge is below the highest edge")
              .within(2.0));
 }
@@ -63,6 +75,7 @@ EV << "TcpWindowShrinkAllowedYesShrink compiled\n";
 *.host2.tcp.windowShrinkAllowed = true    # the parameter under test
 *.host2.app[0].typename = "TcpTestApp"
 *.host2.tcp.receiveBufferSize = 32768B
+*.host2.tcp.windowScalingFactor = 2
 *.host1.app[0].sendBytes = 100000B
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
