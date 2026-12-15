@@ -22,7 +22,7 @@ module DirectionReverserLayer like IProtocolLayer
 {
     parameters:
         string interfaceTableModule; // Relative module path of the interface table
-        *.interfaceTableModule = default(this.interfaceTableModule);
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @display("i=block/layer");
     gates:
         input upperLayerIn;
