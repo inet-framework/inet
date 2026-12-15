@@ -1,0 +1,8 @@
+A ground model takes the terrain from elevation data files
+
+The new ElevationMapGround module is a ground model whose surface comes from elevation data files: tiles of the SRTM HGT format (.hgt), which are freely available for most of the world, and ESRI ASCII grids in degrees (.asc), to which the gdal_translate tool converts other elevation data. It needs no external library and works under any user interface, unlike OsgEarthGround. It needs a geographic coordinate system module, and it supplies the terrain profile between two positions.
+
+  *.physicalEnvironment.ground.typename = "ElevationMapGround"
+  *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt", "N47E019.hgt"]
+
+The data of each file is kept at its own resolution, and the elevation between its samples is interpolated. A position that no file covers is an error. Network nodes are not placed on the terrain automatically: a mobility model still gives each node its altitude.

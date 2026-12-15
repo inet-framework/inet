@@ -1,0 +1,112 @@
+%description:
+Tests that a terrain profile of ElevationMapGround follows the straight line between the
+two positions in the scene, under a coordinate system where that line is not a straight
+line in latitude and longitude.
+
+The coordinate system is Wgs84AnchoredGeographicCoordinateSystem: the scene is the plane
+that touches the WGS84 ellipsoid at latitude 47, longitude 19, with x to the east. The path
+runs along the x axis from x = -25 km to x = +25 km at z = 1100 m. A straight line that
+starts to the east is not a circle of latitude: it bends towards the equator, so the two
+ends of the path are at the latitude 46.9995284, about 52 m south of the latitude 47 of
+the middle.
+
+The terrain makes that visible. It is a plane that depends on the latitude only,
+1000 m + 100000 m/deg * (latitude - 47), which is 0.9 m of elevation for each meter to
+the north. The expected elevations are 1000 m in the middle of the path, at the origin of
+the scene, and 952.840 m at the two ends. A path that was a straight line in latitude and
+longitude between the two ends would stay at the latitude of the ends and give 952.840 m
+everywhere.
+
+The ground converts a point of the scene line for each kilometer, 51 points for the 50 km,
+and each of them is a sample. Between two of them the path is a straight line in latitude
+and longitude, and it has a sample where it crosses a line of the grid. The cells are 0.1
+degrees, so the path crosses the longitudes 18.7, 18.8, 18.9, 19.1, 19.2 and 19.3; it passes
+the longitude 19 at a converted point, and it touches the latitude 47 without crossing it.
+That makes 57 samples. The crossing of the longitude 18.7 is sample 3, between the
+converted points at 2 km and 3 km of the scene line. Its expected elevation, 960.692 m, is
+the one on the straight line in latitude and longitude between those two points; the scene
+line itself is 1.2 cm to the north there, at 960.703 m. The largest such deviation is
+d^2 * tan(latitude) / (8 R) for points d apart, which is 2.1 cm for d = 1 km at this
+latitude.
+
+The scene plane leaves the ellipsoid with the distance from the origin, so z = 1100 m is
+the altitude 1148.899 m at the ends, 196.059 m above the terrain. The distances are those
+along a sphere of the mean Earth radius between the converted points: 49845.789 m in all.
+That is less than the 50 km of the scene line, because the line is 1.1 km above the
+ellipsoid and because the sphere is smaller than the ellipsoid is in the east-west
+direction at this latitude.
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/elevation-map-ground-expected.py, from the
+definition of the ellipsoid and of the tangent plane.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.Wgs84AnchoredGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        coordinateSystem: Wgs84AnchoredGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: terrain.asc
+ncols 9
+nrows 3
+xllcenter 18.6
+yllcenter 46.9
+cellsize 0.1
+11000 11000 11000 11000 11000 11000 11000 11000 11000
+1000 1000 1000 1000 1000 1000 1000 1000 1000
+-9000 -9000 -9000 -9000 -9000 -9000 -9000 -9000 -9000
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 47deg
+*.coordinateSystem.sceneLongitude = 19deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["terrain.asc"]
+
+*.test.startX = -25000m
+*.test.startY = 0m
+*.test.startZ = 1100m
+*.test.endX = 25000m
+*.test.endY = 0m
+*.test.endZ = 1100m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "terrain\|ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain profile: 57 samples, startHeight = 196.059 m, endHeight = 196.059 m, referenceSurfaceRadius = 6371009 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 0: distance = 0.000 m, elevation = 952.840 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 1: distance = 996.906 m, elevation = 956.537 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 2: distance = 1993.814 m, elevation = 960.084 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 3: distance = 2172.324 m, elevation = 960.692 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 4: distance = 2990.722 m, elevation = 963.479 m
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 28: distance = 24922.894 m, elevation = 1000.000 m
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 53: distance = 47673.465 m, elevation = 960.692 m
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 55: distance = 48848.882 m, elevation = 956.537 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 56: distance = 49845.789 m, elevation = 952.840 m
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor

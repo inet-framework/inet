@@ -1,0 +1,67 @@
+%description:
+Tests that ElevationMapGround reports an error for a terrain profile that leaves the
+elevation data.
+
+The terrain and the path are those of TerrainProfile_ElevationMapGround_2, but only the
+western file is given, which covers the longitudes 0 to 0.01. The path ends at the
+longitude 0.017, so its last part has no elevation data. The ground must not invent an
+elevation there: the simulation stops with an error that names the first sample of the
+profile that no file covers. The samples are at the crossings of the grid lines, which are
+0.002 degrees apart. The one at the longitude 0.01 is on the border of the file and is
+covered, so the first one without data is at the longitude 0.012.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%file: west.asc
+ncols 6
+nrows 5
+xllcenter 0
+yllcenter -0.004
+cellsize 0.002
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+100 120 140 160 180 200
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+*.physicalEnvironment.ground.elevationFiles = ["west.asc"]
+
+*.test.startX = 222.64m
+*.test.startY = 0m
+*.test.startZ = 150m
+*.test.endX = 1892.44m
+*.test.endY = 0m
+*.test.endZ = 280m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "<!>" test.err > filtered.err || true
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: filtered.err
+No elevation data file covers latitude 0 deg, longitude 0\.012 deg

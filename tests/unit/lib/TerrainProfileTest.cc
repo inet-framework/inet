@@ -6,6 +6,8 @@
 
 #include <cstdio>
 
+#include <cmath>
+
 #include "inet/common/SimpleModule.h"
 #include "inet/common/geometry/common/Coord.h"
 #include "inet/environment/contract/IPhysicalEnvironment.h"
@@ -27,6 +29,12 @@ class TerrainProfileTest : public SimpleModule
 
 Define_Module(TerrainProfileTest);
 
+// rounds to the printed precision, so that a value that prints as zero has no sign
+static double roundTo(double value, double unit)
+{
+    return std::round(value / unit) * unit + 0.0;
+}
+
 void TerrainProfileTest::initialize(int stage)
 {
     if (stage != INITSTAGE_LAST)
@@ -42,7 +50,7 @@ void TerrainProfileTest::initialize(int stage)
     snprintf(buffer, sizeof(buffer), "ground projection of the start: (%.3f, %.3f, %.3f)", projection.x, projection.y, projection.z);
     EV << buffer << endl;
     Coord normal = ground->computeGroundNormal(start);
-    snprintf(buffer, sizeof(buffer), "ground normal at the start: (%.5f, %.5f, %.5f)", normal.x, normal.y, normal.z);
+    snprintf(buffer, sizeof(buffer), "ground normal at the start: (%.5f, %.5f, %.5f)", roundTo(normal.x, 1e-5), roundTo(normal.y, 1e-5), roundTo(normal.z, 1e-5));
     EV << buffer << endl;
     auto profile = ground->computeTerrainProfile(start, end);
     snprintf(buffer, sizeof(buffer), "terrain profile: %d samples, startHeight = %.3f m, endHeight = %.3f m, referenceSurfaceRadius = %.0f m",
