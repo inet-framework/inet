@@ -1,0 +1,61 @@
+%description:
+
+Checks that the interfaceName parameter of PacketTagger and ContentBasedTagger
+selects the outgoing interface of the packets. The taggers look up the interface
+in the interface table of the network node. They get the path of the interface
+table from the application that contains them.
+
+Each source has two interfaces. The applications do not set the interface, and
+only the tagger selects it. All packets must leave through eth1.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.node.ethernet.EthernetLink;
+import inet.node.inet.StandardHost;
+
+network PacketTagger_interfaceName
+{
+    submodules:
+        source1: StandardHost;
+        source2: StandardHost;
+        receiver: StandardHost;
+    connections:
+        source1.ethg++ <--> EthernetLink <--> receiver.ethg++;
+        source1.ethg++ <--> EthernetLink <--> receiver.ethg++;
+        source2.ethg++ <--> EthernetLink <--> receiver.ethg++;
+        source2.ethg++ <--> EthernetLink <--> receiver.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = PacketTagger_interfaceName
+ned-path = .;../../../../src
+sim-time-limit = 9.9ms
+cmdenv-express-mode = false
+record-vector-results = false
+
+*.*.eth[*].bitrate = 100Mbps
+
+*.source*.numApps = 1
+*.source*.app[0].typename = "EthernetSourceApp"
+*.source*.app[0].io.remoteAddress = "FF-FF-FF-FF-FF-FF"
+*.source*.app[0].source.packetLength = 100B
+*.source*.app[0].source.productionInterval = 1ms
+*.source1.app[0].tagger.typename = "PacketTagger"
+*.source2.app[0].tagger.typename = "ContentBasedTagger"
+*.source2.app[0].tagger.packetFilter = "*"
+*.source*.app[0].tagger.interfaceName = "eth1"
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: results/General-#0.sca
+scalar PacketTagger_interfaceName.source1.eth[0].queue outgoingPackets:count 0
+%contains: results/General-#0.sca
+scalar PacketTagger_interfaceName.source1.eth[1].queue outgoingPackets:count 10
+%contains: results/General-#0.sca
+scalar PacketTagger_interfaceName.source2.eth[0].queue outgoingPackets:count 0
+%contains: results/General-#0.sca
+scalar PacketTagger_interfaceName.source2.eth[1].queue outgoingPackets:count 10
+%#--------------------------------------------------------------------------------------------------------------
