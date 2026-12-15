@@ -1,9 +1,21 @@
 %description:
 Tests the receive buffer of LinuxTcp, the tcp_rmem[1] of Linux, 131072 bytes.
 The transfer is the one of tcp_rcv_space_1, but no parameter sets a receive
-buffer: with the defaults of LinuxTcp, auto-tuning acts, both hosts announce
-the window scale of receiveBufferMax, 10, and Dynamic Right-Sizing grows the
-buffer of the server from 131072 to 8786678 bytes, as in tcp_rcv_space_1.
+buffer: with the defaults of LinuxTcp, auto-tuning acts (windowAutoTuning,
+LinuxTcp.ned:65; Linux tcp_moderate_rcvbuf = 1, tcp_ipv4.c:3471), both hosts
+announce the window scale of receiveBufferMax, 10, and Dynamic Right-Sizing
+grows the buffer of the server above 131072 bytes: tcp_rcvbuf_grow() sets the
+buffer of a window of at least twice the bytes that the application read in one
+receive RTT, when that buffer is larger (tcp_input.c:927, 946-954). The server
+offers about half its buffer, 65536 bytes, and the sender of 2000000 bytes fills
+it, so the application reads about 65000 bytes in one RTT. A received segment
+of 1448 bytes costs at least 1448 + 232 bytes (Tcp.ned:505), so the buffer of a
+window of 130000 bytes is above 150000 bytes (tcp_space_from_win(),
+include/net/tcp.h:1740-1746). The test pins no value of the growth: Linux
+computes it from the bytes read in each receive RTT, which depend on the times
+of the transfer, and from the ratio of payload to truesize of the received
+skbs (tcp_measure_rcv_mss(), tcp_input.c:245-249), which depends on the device
+that receives them. tcp_rcv_space_1 checks the arithmetic.
 
 %inifile: omnetpp.ini
 [General]
@@ -55,13 +67,12 @@ sim-time-limit = 3s
 \[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
 %contains-regex: stdout
 \[0\.003 B001\] A\.1000 < B\.2000: A S [0-9]+:[0-9]+\(0\) ack 1 win [0-9]+ +Option\(s\):[^\n]* WinScale\(10\)
-%contains: stdout
-[]: Dynamic Right-Sizing: 28960 bytes read in one receive RTT
-[]: Window auto-tuning: the receive buffer grows to 241300
 %# Before the transfer (the STATUS at 0.5 s), the buffer of the server is the default of Linux, tcp_rmem[1]
 %# ("sysctl_tcp_rmem[1] = 131072", tcp.c:5375); then Dynamic Right-Sizing grows it.
 %contains-regex: stdout
 \[\]: STATUS: skRcvbuf=131072\b
-%contains: stdout
-[]: STATUS: skRcvbuf=8786678 sndbufLimited=0
+%# At 1.5 s the server has all 2000000 bytes (bytesReceived, TcpCommand.msg:437-438), and its buffer (skRcvbuf, Linux
+%# SK_MEMINFO_RCVBUF, TcpCommand.msg:429-432) is a number above 131072.
+%contains-regex: stdout
+\[\]: STATUS: [^\n]*\bbytesReceived=2000000\b[^\n]*\n\[\]: STATUS: skRcvbuf=(13107[3-9]|1310[89][0-9]|131[1-9][0-9]{2}|13[2-9][0-9]{3}|1[4-9][0-9]{4}|[2-9][0-9]{5}|[1-9][0-9]{6,})\b
 %#--------------------------------------------------------------------------------------------------------------

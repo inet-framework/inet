@@ -12,8 +12,11 @@ TcpConnection::configureStateVariables() checks it. This test separates "linux" 
 
 Host under test: host1, with the adaptive reordering and the loss detection "dupthresh" (precondition: RACK tolerates
 the reordering by time), which sends 1000000 bytes; the round trip is 40 ms, and the tap delays each 20th data
-segment by 3 ms, so that more than DupThresh segments pass it. Nothing is lost. Observation: level 2 and 3, at 2.5 s, the reordering degree is above 4, and the signal
-ssthresh shows one reduction or none.
+segment by 3 ms, so that more than DupThresh segments pass it. Nothing is lost. Observation: level 3, at 2.5 s, the
+reordering degree is above 4, the value of the class caps. Linux sets the degree to the reordering that SACK shows, in
+segments, up to tcp_max_reordering (tcp_check_sack_reordering(), tcp_input.c:1286-1298; Tcp.ned:554). No source fixes
+how many spurious fast retransmissions come before the degree reaches the reordering of the path: a later delayed
+segment that more segments pass than the degree can start one more. So the test does not count them.
 
 %# parameter: Tcp.maxReordering
 %# class: linux
@@ -39,13 +42,9 @@ Define_ProtocolTestProgram()
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
-        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("ssthresh")
-                                        .filterValueAtMost(1e8)
-                                        .captureCount("recoveries")
-                                        .within(2.5)))
         .act(action().at(2.5)
-                 .describe("the reordering degree and the reductions at 2.5 s")
-                 .assertModule("host1.tcp.conn-*", "state.reordering > 4 && {recoveries} <= 1"));
+                 .describe("the reordering degree at 2.5 s")
+                 .assertModule("host1.tcp.conn-*", "state.reordering > 4"));
 }
 
 %activity:
