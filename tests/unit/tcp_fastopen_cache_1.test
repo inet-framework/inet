@@ -1,9 +1,10 @@
 %description:
 Tests the bound of the cookie cache of TCP Fast Open (fastopenCookieCacheSize,
 RFC 7413 section 4.1.3). With a cache of 2 entries, the cookie of a third
-server replaces an arbitrary entry: the first entry of the map, that is, the
-lowest address (10.0.0.1), not the least recently used one. With the default
-size (1024), the cache keeps all three cookies.
+server replaces "an arbitrary entry" (Tcp.ned:595): the cache keeps the new
+cookie and exactly one of the two older ones, and the test accepts either.
+RFC 7413 gives no bound and no rule of eviction (rfc7413.txt:491-495). With
+the default size (1024), the cache keeps all three cookies.
 
 %includes:
 #include "inet/transportlayer/tcp/Tcp.h"
@@ -50,10 +51,9 @@ unbounded->deleteModule();
 
 EV << ".\n";
 
-%contains: stdout
-bounded: 10.0.0.1 cached=no
-bounded: 10.0.0.2 cached=yes
-bounded: 10.0.0.3 cached=yes
+%# the new cookie stays, and the cache drops either one of the two older ones (Tcp.ned:595)
+%contains-regex: stdout
+bounded: 10\.0\.0\.1 cached=(?:no\nbounded: 10\.0\.0\.2 cached=yes|yes\nbounded: 10\.0\.0\.2 cached=no)\nbounded: 10\.0\.0\.3 cached=yes\n
 
 %contains: stdout
 default: 10.0.0.1 cached=yes

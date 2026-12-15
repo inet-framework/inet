@@ -2,8 +2,14 @@
 Tests that LinuxTcp selects the defaults of Linux. The client sends 30000
 bytes at t=1. Its SYN carries the options of Linux (MSS, SACK permitted,
 timestamps and window scale), and its first flight is the initial window
-of Linux (TCP_INIT_CWND), ten segments, where Tcp sends three. With the
-receive buffer of Linux (tcp_rmem[1]), the window scale is 10, so the windows
+of Linux (TCP_INIT_CWND), ten segments, where Tcp sends three. The test
+accepts the options in any order: RFC 9293 fixes no order ("An option may
+begin on any octet boundary", rfc9293.txt:475), and Linux writes MSS, then
+SACK permitted with the timestamps, then NOP and window scale
+(tcp_output.c:678-685, 759-763). The window scale is 10: Linux derives it
+from its largest receive buffer, tcp_rmem[2], 32 MiB on a usual host
+(tcp.c:5368, 5376; ilog2(2^25) - 15 = 10, tcp_output.c:264-268), and
+LinuxTcp from receiveBufferMax, 32 MiB (Tcp.ned:489, 507). So the windows
 after the handshake are in units of 1024 bytes.
 
 %inifile: omnetpp.ini
@@ -58,9 +64,9 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# the SYN carries the options of Linux
-%contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 65535   Option(s): MaxSegSize(1460) NOP WinScale(10) SackPermitted TS(0,0)
+%# the SYN carries the four options of Linux, in any order (rfc9293.txt:475), with any NOP or EOL padding
+%contains-regex: postrun-command(1).out
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 65535   Option\(s\):(?=[^\n]* MaxSegSize\(1460\))(?=[^\n]* WinScale\(10\))(?=[^\n]* SackPermitted)(?=[^\n]* TS\(0,0\))(?: (?:NOP|EOL|MaxSegSize\(1460\)|WinScale\(10\)|SackPermitted|TS\(0,0\)))+\n
 %# the tenth data segment leaves before the first ACK arrives
 %contains: postrun-command(1).out
 [1.001 A012] A.1000 > B.2000: A 13033:14481(1448) ack 501 win 63   Option(s): NOP NOP TS(1000,2)

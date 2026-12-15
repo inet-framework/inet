@@ -3,6 +3,9 @@ Tests the TS option on the RST of a user abort (RFC 7323 section 5.2: "If an
 <RST> is being generated because of a user abort, and Snd.TS.OK is set, then a
 Timestamps option SHOULD be included in the <RST>"). The client aborts at
 t=2 s; its RST carries TSecr 0, because it has no ACK bit (section 3.2).
+The window of the RST is free, so the test accepts any value: RFC 9293
+gives the RST of an abort as <SEQ=SND.NXT><CTL=RST> (rfc9293.txt:3209), and
+Linux fills it with tcp_select_window() (tcp_output.c:1646-1647).
 
 %inifile: omnetpp.ini
 [General]
@@ -34,11 +37,12 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384   Option(s): NOP NOP TS(1000,2)
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 101 win 16384   Option(s): NOP NOP TS(1202,1000)
-cli_tcp: ESTABLISHED --> CLOSED  (on ABORT)
-[2.001 A004] A.1000 > B.2000: R 101:101(0) win 0   Option(s): NOP NOP TS(2000,0)
+%# the window of the RST is free (rfc9293.txt:3209; Linux tcp_output.c:1646-1647)
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1000 > B\.2000: A P 1:101\(100\) ack 501 win 16384   Option\(s\): NOP NOP TS\(1000,2\)
+\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 101 win 16384   Option\(s\): NOP NOP TS\(1202,1000\)
+cli_tcp: ESTABLISHED --> CLOSED  \(on ABORT\)
+\[2\.001 A004\] A\.1000 > B\.2000: R 101:101\(0\) win [0-9]+   Option\(s\): NOP NOP TS\(2000,0\)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
