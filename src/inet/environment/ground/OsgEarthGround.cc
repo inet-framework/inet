@@ -64,6 +64,11 @@ Coord OsgEarthGround::computeGroundNormal(const Coord& position) const
     return normal;
 }
 
+TerrainProfile OsgEarthGround::computeTerrainProfile(const Coord& start, const Coord& end) const
+{
+    throw cRuntimeError("OsgEarthGround cannot supply terrain profiles");
+}
+
 } // namespace physicalenvironment
 
 } // namespace inet

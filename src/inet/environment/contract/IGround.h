@@ -9,6 +9,7 @@
 #define __INET_IGROUND_H
 
 #include "inet/common/geometry/common/Coord.h"
+#include "inet/environment/contract/TerrainProfile.h"
 
 namespace inet {
 
@@ -32,6 +33,17 @@ class INET_API IGround
      * first projected to the ground internally by the implementation.
      */
     virtual Coord computeGroundNormal(const Coord& position) const = 0;
+
+    /**
+     * Returns the terrain under the straight line from "start" to "end": samples of the
+     * distance along the ground and of the terrain elevation, the heights of the two
+     * positions above the terrain, and the radius of the surface that the elevations are
+     * measured from. See TerrainProfile for the exact meaning of each of them. Neither
+     * position has to be on the ground; a position below the terrain is reported with a
+     * negative height. A ground that cannot supply the terrain between two positions
+     * throws an error.
+     */
+    virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const = 0;
 };
 
 } // namespace physicalenvironment

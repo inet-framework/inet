@@ -35,6 +35,7 @@ class INET_API OsgEarthGround : public IGround, public Module
   public:
     virtual Coord computeGroundProjection(const Coord& position) const override;
     virtual Coord computeGroundNormal(const Coord& position) const override;
+    virtual TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const override;
 };
 
 } // namespace physicalenvironment

@@ -1,0 +1,58 @@
+%description:
+Tests the terrain profile of FlatGround, which IGround::computeTerrainProfile() returns
+for the path between two positions.
+
+The ground is a horizontal plane at the elevation 100 m. The start position is at
+(1000, 2000, 110) and the end position is at (4000, 6000, 130), so the path is 3 km long
+in x and 4 km long in y. A plane needs only its two end points, so the expected profile
+has two samples: at the distance 0 and at sqrt(3000^2 + 4000^2) = 5000 m, both with the
+elevation of the plane. The start is 110 - 100 = 10 m and the end is 130 - 100 = 30 m
+above the ground. The reference surface is the plane itself, so its radius is infinite.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+import inet.environment.common.PhysicalEnvironment;
+import inet.test.unittest.lib.TerrainProfileTest;
+
+network TerrainProfileTestNetwork
+{
+    submodules:
+        physicalEnvironment: PhysicalEnvironment;
+        test: TerrainProfileTest;
+}
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+[General]
+network = TerrainProfileTestNetwork
+ned-path = .;../../../../src;../../lib
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+cmdenv-log-prefix = "%l %C: "
+**.cmdenv-log-level = INFO
+
+*.physicalEnvironment.ground.typename = "FlatGround"
+*.physicalEnvironment.ground.elevation = 100m
+
+*.test.startX = 1000m
+*.test.startY = 2000m
+*.test.startZ = 110m
+*.test.endX = 4000m
+*.test.endY = 6000m
+*.test.endZ = 130m
+%#--------------------------------------------------------------------------------------------------------------
+%extraargs: -s
+%subst: /\n<!> No more events, simulation completed.*?\n//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "terrain\|ground" test.out > filtered.out
+%#--------------------------------------------------------------------------------------------------------------
+%contains: filtered.out
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground projection of the start: (1000.000, 2000.000, 100.000)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: ground normal at the start: (0.00000, 0.00000, 1.00000)
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain profile: 2 samples, startHeight = 10.000 m, endHeight = 30.000 m, referenceSurfaceRadius = inf m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 0: distance = 0.000 m, elevation = 100.000 m
+INFO (TerrainProfileTest)TerrainProfileTestNetwork.test: terrain sample 1: distance = 5000.000 m, elevation = 100.000 m
+%#--------------------------------------------------------------------------------------------------------------
+%not-contains: stdout
+undisposed object:
+%not-contains: stdout
+-- check module destructor
