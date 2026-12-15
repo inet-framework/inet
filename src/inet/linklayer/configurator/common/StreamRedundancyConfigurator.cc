@@ -104,12 +104,20 @@ void StreamRedundancyConfigurator::computeStreamSendersAndReceivers(cValueMap *s
                             senderNetworkNodeNames.push_back(senderNetworkNodeName);
                         if (receiverName != nullptr && std::find(receiverNetworkNodeNames.begin(), receiverNetworkNodeNames.end(), receiverNetworkNodeName) == receiverNetworkNodeNames.end()) {
                             Interface *interface = nullptr;
-                            if (interfaceName.empty())
-                                interface = findLinkOut(node, receiverNetworkNodeName.c_str())->sourceInterface;
-                            else
-                                interface = *std::find_if(node->interfaces.begin(), node->interfaces.end(), [&] (auto interface) {
+                            if (interfaceName.empty()) {
+                                auto linkOut = findLinkOut(node, receiverNetworkNodeName.c_str());
+                                if (linkOut == nullptr)
+                                    throw cRuntimeError("Stream '%s': there is no link from network node '%s' to network node '%s'", streamName.c_str(), networkNodeName, receiverNetworkNodeName.c_str());
+                                interface = linkOut->sourceInterface;
+                            }
+                            else {
+                                auto it = std::find_if(node->interfaces.begin(), node->interfaces.end(), [&] (auto interface) {
                                     return interface->networkInterface->getInterfaceName() == interfaceName;
                                 });
+                                if (it == node->interfaces.end())
+                                    throw cRuntimeError("Stream '%s': network node '%s' has no network interface '%s'", streamName.c_str(), networkNodeName, interfaceName.c_str());
+                                interface = *it;
+                            }
                             receiverNetworkNodeNames.push_back(receiverNetworkNodeName);
                             interfaces.push_back(interface->networkInterface);
                         }
@@ -220,6 +228,8 @@ void StreamRedundancyConfigurator::computeStreamPolicyConfigurations(cValueMap *
         for (auto senderNetworkNodeName : streamNode.senders) {
             auto inputStreamName = streamNode.senders.size() == 1 ? streamName : streamName + "_" + senderNetworkNodeName;
             auto linkIn = findLinkIn(node, senderNetworkNodeName.c_str());
+            if (linkIn == nullptr)
+                throw cRuntimeError("Stream '%s': there is no link from network node '%s' to network node '%s'", streamName.c_str(), senderNetworkNodeName.c_str(), networkNodeName);
             auto vlanId = assignedVlanIds.at({senderNetworkNodeName, networkNodeName, destinationAddress, streamName});
             StreamDecoding streamDecoding;
             streamDecoding.name = inputStreamName;

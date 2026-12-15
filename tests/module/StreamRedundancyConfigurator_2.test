@@ -1,0 +1,70 @@
+%description:
+
+Checks that the StreamRedundancyConfigurator reports a path that does not match
+the network with an error that names the stream, the nodes and the interface.
+
+Run 0: the path goes from s1 to s3, which have no common link.
+Run 1: the path leaves s1 through an interface that s1 does not have.
+Run 2: the first node of the path does not exist.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.networks.base.TsnNetworkBase;
+import inet.node.ethernet.EthernetLink;
+import inet.node.tsn.TsnDevice;
+import inet.node.tsn.TsnSwitch;
+
+network StreamRedundancyConfigurator_2 extends TsnNetworkBase
+{
+    parameters:
+        *.eth[*].bitrate = default(100Mbps);
+    submodules:
+        source: TsnDevice;
+        destination: TsnDevice;
+        s1: TsnSwitch;
+        s2: TsnSwitch;
+        s3: TsnSwitch;
+    connections:
+        source.ethg++ <--> EthernetLink <--> s1.ethg++;
+        s1.ethg++ <--> EthernetLink <--> s2.ethg++;
+        s2.ethg++ <--> EthernetLink <--> s3.ethg++;
+        s3.ethg++ <--> EthernetLink <--> destination.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = StreamRedundancyConfigurator_2
+ned-path = .;../../../../src
+sim-time-limit = 1ms
+cmdenv-express-mode = false
+record-vector-results = false
+cmdenv-stop-batch-on-error = false
+
+*.*.hasStreamRedundancy = true
+*.macForwardingTableConfigurator.typename = ""
+
+*.streamRedundancyConfigurator.typename = "StreamRedundancyConfigurator"
+*.streamRedundancyConfigurator.configuration =
+   [{name: "S1", packetFilter: "*", source: "source", destination: "destination",
+     trees: [[select(${path=0..2},
+                     ["source", "s1", "s3", "destination"],
+                     ["source", "s1.eth9", "s2", "s3", "destination"],
+                     ["sourc", "s1", "s2", "s3", "destination"])]]}]
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "<!>" test.* > test_err.out || true
+%contains: test_err.out
+Stream 'S1': there is no link from network node 's1' to network node 's3'
+%contains: test_err.out
+Stream 'S1': network node 's1' has no network interface 'eth9'
+%contains: test_err.out
+Stream 'S1': there is no link from network node 'sourc' to network node 's1'
+%#--------------------------------------------------------------------------------------------------------------
