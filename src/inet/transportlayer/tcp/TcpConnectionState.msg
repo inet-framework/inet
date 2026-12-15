@@ -317,7 +317,7 @@ struct TcpStateVariables
 
     uint32_t dupthresh = 0; // used for TcpTahoe, TcpReno and SACK (RFC 6675)
 
-    // Path MTU Discovery (RFC 1191, RFC 1981)
+    // Path MTU Discovery (RFC 1191, RFC 8201)
     bool pmtudEnabled = false;              // set if Path MTU Discovery is enabled
     uint32_t pmtudOriginalMss = 0;          // negotiated MSS before any PMTUD reduction
     simtime_t pmtudTimeout;                 // time after which the original MSS is restored to probe for increased path MTU

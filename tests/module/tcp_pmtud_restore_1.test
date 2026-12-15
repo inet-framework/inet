@@ -2,17 +2,42 @@
 Tests that the path MTU discovery restores the MSS of the handshake after
 pmtudTimeout when the peer sent no MSS option. The client sends no MSS option,
 so the server, with an MSS of 500, keeps 500 (below the default of 536). The
-error for an MTU of 400 lowers the MSS of the server to 360 at its first data
-segment. With pmtudTimeout = 1s, the send of the data at t=3 restores the MSS
-of 500 before it sizes a segment (BD-89). cwnd (860) less the 500 bytes in
-flight (861:1361) leaves room for 360 bytes, less than one segment of 500, so
-Nagle holds the new data (RFC 9293 section 3.7.4); with the MSS of 360, the
-segment 1361:1721 would go at t=3.001. The ACK 861 at t=1.205 acknowledges the
-retransmission of 501:861, so Karn's rule (RFC 6298 section 3) takes no RTT
-sample from it and the RTO stays at its initial 3 s. So the rest of the first
-segment, 861:1001, goes again with the timeout at t=4.207, together with
-1001:1361, in one segment of 500 bytes, and after its ACK the segments
-1361:1861 and 1861:2361 carry 500 bytes too.
+server writes 1000 bytes at t=1, t=5 and t=7. The tester drops its first data
+segment, B002 (501:1001), and answers it with an error for an MTU of 400,
+which reaches the server at t=1.002. The TCP "should not send datagrams that
+would be larger than" the path MTU (rfc1191.txt:698-699), and its segment size
+is "PMTU - 40" (rfc1191.txt:768), so the MSS of the server falls to 360. After
+pmtudTimeout the original MSS comes back (Tcp.ned:577): with pmtudTimeout =
+5s, at t=6.002. So the write of t=5 goes in segments of at most 360 bytes, and
+the first segment of the write of t=7 carries 500 bytes (the send restores the
+MSS before it sizes a segment, BD-89), where the MSS of 360 gives 360 bytes.
+The value of 5 s is below the 5 minutes of RFC 1191, a departure that
+Tcp.ned:577 names as a simulation choice; the test checks that claim of the
+NED.
+
+RFC 1191 lets the server wait for the retransmission timer to send the dropped
+data again (rfc1191.txt:714-718), or retransmit it at once at the new MSS
+(rfc1191.txt:722-726). Both choices send the dropped data before the restore
+with the MSS of 360: at once, or at the timer, at most 3 s after B002 (the
+initial RTO of tcp-scenario.ini), so by about t=4; pmtudTimeout is longer than
+that RTO so that the timer choice shows the MSS of 360 too. So the test
+requires a server segment of exactly 360 bytes after B002 and before t=6, and
+no server segment in that time with more than 360 bytes: a server that ignores
+the error sends 500 bytes and none of 360, and a server that restores the MSS
+of 500 too early, at its next send after the error or at any time before t=5,
+sends 500 bytes before t=6. The other segments follow from the choice, so of
+the write of t=7 the test checks only the size of the first segment that the
+server sends from t=7 on.
+
+Tcp retransmits 501:861 at once (B003), sends 1001:1361 (B004), both with 360
+bytes, leaves 861:1001 to the timer at t=4.207, and sends the write of t=5 in
+segments of 360, 360 and 280 bytes. Linux marks the whole dropped segment lost
+and retransmits the lost data at once, without the timer
+(tcp_simple_retransmit(), tcp_input.c:3135-3175;
+tcp_non_congestion_loss_retransmit(), tcp_input.c:3116-3128). At t=7 Tcp
+restarts the idle window before it restores the MSS, so the data waits for
+its persist timer, and the first segment, 2501:3001 with 500 bytes, leaves at
+t=8; the RFCs leave that time free.
 
 %inifile: omnetpp.ini
 [General]
@@ -25,12 +50,13 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-sim-time-limit = 10s
-*.srv_app.sendScript="1.0 1000; 3.0 1000"
+sim-time-limit = 15s
+*.srv_app.sendScript="1.0 1000; 5.0 1000; 7.0 1000"
 *.srv_tcp.mss = 500
 *.cli_tcp.sendMssOption = false
 *.srv_tcp.pmtudEnabled = true
-*.srv_tcp.pmtudTimeout = 1s
+# the subject: longer than the initial RTO of 3 s, so that both choices of RFC 1191 send before the restore at t=6.002
+*.srv_tcp.pmtudTimeout = 5s
 *.tcptester.script="b2 icmp 3 4 mtu 400"
 
 include ../../lib/defaults.ini
@@ -48,23 +74,24 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# No segment goes between A004 and B005: at t=3, cwnd is 860, one segment of 500 plus 360 for the ACK A003 of 360 new
-%# bytes (cwnd += min(N, SMSS), rfc5681.txt:296-299), and 861:1361 is in flight, so the room is 360 bytes
-%# (rfc5681.txt:152-154); with unacknowledged data, Nagle sends only a full-sized segment (Eff.snd.MSS bytes,
-%# rfc9293.txt:1860-1863), and the MSS is 500 again. The retransmission timer runs from the ACK A003
-%# (rfc6298.txt:252-254) with the initial RTO of 3 s, as Karn's rule takes no sample from A003 (rfc6298.txt:184-186),
-%# and B005 retransmits the earliest unacknowledged data (rfc6298.txt:258-259) in one segment of the restored 500
-%# bytes. B005 fills the gap 861:1001 below the out-of-order 1001:1361, so the client acknowledges it at once (A005 at
-%# 4.209: "a TCP receiver SHOULD send an immediate ACK when the incoming segment fills in all or part of a gap",
-%# rfc5681.txt:431-433; Linux sends the ACK at once when the segment empties its out-of-order queue,
-%# tcp_input.c:5643-5650). After the timeout, cwnd is one segment (rfc5681.txt:403-405), and A005 adds one SMSS
-%# (rfc5681.txt:292-293), so B006 and B007 go together, each of 500 bytes.
-%contains: postrun-command(1).out
-[1.209 A004] A.1000 > B.2000: A 1:1(0) ack 861 win 16384 
-[4.207 B005] A.1000 < B.2000: A 861:1361(500) ack 1 win 16384 
-[4.209 A005] A.1000 > B.2000: A 1:1(0) ack 1361 win 16384 
-[4.211 B006] A.1000 < B.2000: A 1361:1861(500) ack 1 win 16384 
-[4.211 B007] A.1000 < B.2000: A 1861:2361(500) ack 1 win 16384 
+%# The MSS of 360 shows on the wire before the restore (rfc1191.txt:698-699, 768): a segment of the server after B002
+%# and before t=6 carries exactly 360 bytes. Tcp sends B003 at 1.003; a server that waits for the timer sends the
+%# dropped data at about t=4; both send the write of t=5 with it.
+%contains-regex: postrun-command(1).out
+^\[[1-5]\.\d{3} B\d{3}\] A\.1000 < B\.2000: A (?:P )?\d+:\d+\(360\)
+%#--------------------------------------------------------------------------------------------------------------
+%# The MSS stays at 360 until pmtudTimeout (5 s) has passed after the error, which reaches the server at t=1.002
+%# (Tcp.ned:577): no segment of the server after B002, the segment that the error answers, and before t=6 carries more
+%# than 360 bytes; the write of t=5 shows the MSS one second before the restore.
+%not-contains-regex: postrun-command(1).out
+^\[[1-5]\.\d{3} B(?!002\])\d{3}\] A\.1000 < B\.2000: [^\n]*\d+:\d+\((?:36[1-9]|3[7-9]\d|[4-9]\d\d|\d{4,})\)
+%#--------------------------------------------------------------------------------------------------------------
+%# The first segment of the server from t=7 on carries 500 bytes, the restored MSS: the last line of the server before
+%# t=7, then only lines of the client, then the first line of the server at t=7 or later. Its time and its sequence
+%# numbers depend on the choice of RFC 1191 (rfc1191.txt:714-718, 722-726), which the test leaves free, and the time
+%# also on the idle restart (see the description).
+%contains-regex: postrun-command(1).out
+\n\[[0-6]\.\d{3} B\d{3}\] [^\n]*\n(?:\[\d+\.\d{3} A\d{3}\] [^\n]*\n)*\[(?:[7-9]|\d\d+)\.\d{3} B\d{3}\] A\.1000 < B\.2000: A (?:P )?\d+:\d+\(500\)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 PMTUD: probe timeout elapsed, restoring snd_mss from 360 to original 500

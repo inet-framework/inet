@@ -4,7 +4,7 @@ RFC 9293 — every segment carries the receive window, and the peer sends new da
 that edge; when the window is smaller than a full segment, the window and not the segment
 size bounds what the sender transmits.
 
-Checks RFC9293-WND-1 and RFC9293-WND-2 (description, with the SHLD-15 rule), and covers
+Checks RFC9293-WND-1 and RFC9293-WND-2 (description), and covers
 RFC9293-ACKD-1 (must, as a scenario condition) from
 doc/project/evidence/standard/rfc9293/catalog.md. The English procedure and the mockup are
 in doc/project/evidence/protocol/tcp/checks/flow-control.md#flow-control; the program steps below map one
@@ -12,7 +12,7 @@ to one onto its expected observations. Mapping of the mockup: host A = host1, ho
 host2, link L = host1-host2.
 
 checks.md's scenario constants for this check: host B's receive window is 300 octets
-(smaller than a 536-octet segment and smaller than any initial congestion window), its
+(smaller than a full-sized segment and smaller than any initial congestion window), its
 acknowledgment is delayed, and host A's data block is 3000 octets (ten times the window).
 Write ISS_A for host A's initial sequence number and W (= 300) for host B's advertised
 window: before any data is acknowledged, host A may send octets ISS_A + 1 to ISS_A + W and
@@ -20,12 +20,29 @@ no further; after host B acknowledges ISS_A + W + 1 with the window reopened, ho
 continue from ISS_A + W + 1.
 
 Parameters (src/inet/transportlayer/tcp/Tcp.ned), set on host B only: advertisedWindow = 300
-(default 14 * mss, i.e. 7504 -- a plain byte count, no unit annotation) and
-delayedAcksEnabled = true (default false). The delay itself is not separately configurable:
-it is the fixed DELAYED_ACK_TIMEOUT constant in
-src/inet/transportlayer/tcp/flavours/TcpBaseAlg.cc, 0.2 s -- exactly checks.md's constant
-(permitted, since RFC9293-ACKD-1 only requires less than 0.5 s), so nothing further is set
-for the delay itself.
+(default 65535, Tcp.ned:501) and delayedAcksEnabled = true (the default, Tcp.ned:514). The
+delay is delayedAckTimeout, "the longest delay of an ACK", 200 ms by default (Tcp.ned:515), the
+constant of checks.md (permitted, since RFC9293-ACKD-1 only requires less than 0.5 s), so
+nothing further is set for the delay itself.
+
+Deviation on the SHLD-15 rule and the segment size: checks.md checks RFC9293-WND-2 "with
+the SHLD-15 rule", but that rule covers only a window that shrank ("A TCP receiver SHOULD
+NOT shrink the window ... If this happens, the sender SHOULD NOT send new data (SHLD-15)",
+rfc9293.txt:2150-2155), and host B never shrinks its window, so this test does not check
+it. checks.md also names a 536-octet segment, but both hosts keep mss = -1, "1460 for
+IPv4" (Tcp.ned:485), and announce it. Both also keep timestampSupport = true (Tcp.ned:490),
+so every segment carries the timestamp option, 10 octets (rfc7323.txt:641) padded to 12, as
+the options fill whole 32-bit words (rfc9293.txt:469-471). The effective send MSS takes "the
+size of the fixed TCP header and any options" (rfc9293.txt:1751, 1762), so a full-sized
+segment of host A has 1448 octets, 1460 less the 12 octets of the timestamp option.
+
+Deviation on observation 4: checks.md forbids new data for 0.15 s after the first segment,
+because its acknowledgment comes 0.2 s after it. But RFC 9293 bounds the delay of an ACK only
+from above, "the delay MUST be less than 0.5 seconds" (MUST-40, rfc9293.txt:2327-2328), and
+Tcp.ned:515 makes 200 ms the longest delay, so host B may acknowledge earlier, and host A may
+then send at once. The test therefore forbids new data beyond ISS_A + W until host A receives
+an acknowledgment that moves the right edge of the window, SEG.ACK + SEG.WND, beyond
+ISS_A + W + 1, whenever host B sends it.
 
 Deviation on tClose: the common mockup's close time (0.4 s) is dropped. Draining the
 3000-octet block through a 300-octet window with a 0.2 s delayed ack takes about ten rounds
@@ -35,18 +52,18 @@ still in progress; the check's own procedure has no close step at all, so tClose
 
 Deviation on observations 3, 4 and 6: as in Rfc9293DataTransfer.test, the data-length
 comparison needs ipv4.totalLengthField and ipv4.headerLength, not dissectable at host1.tcp's
-own outbound signal, so these observe at host1.eth[0].mac instead. Observations 1, 2 and 5
-need no ipv4 field and stay at host1.tcp.
+own outbound signal, so these observe at host1.eth[0].mac instead. Observations 1, 2 and 5,
+and the count of acknowledgments of observation 4, need no ipv4 field and stay at host1.tcp.
 
 Deviation on host2's app: TcpSinkApp, not TcpEchoApp (the other tests in this suite's own
 receiver). TcpEchoApp writes back whatever it receives as soon as it receives it, so its
 reply segment always has fresh data to piggyback an immediate acknowledgment on -- it never
 lets the delayed-ACK timer fire at all, defeating this check's whole premise (confirmed
 empirically: with TcpEchoApp, host A's second 300-octet segment left within
-0.00003s of the first, well inside observation 4's 0.15s "never" window, because host B's
-echoed reply carried ack = ISS_A + 301 immediately). TcpSinkApp only ever receives, so host
-B has nothing of its own to send and must fall back to the delayed, standalone ACK checks.md
-requires.
+0.00003s of the first, because host B's echoed reply carried ack = ISS_A + 301 immediately,
+so no time remained in which observation 4 could see new data before the window opened).
+TcpSinkApp only ever receives, so host B has nothing of its own to send and falls back to the
+delayed, standalone ACK that checks.md describes.
 
 %includes:
 #include "ProtocolTest.h"
@@ -92,17 +109,22 @@ Define_ProtocolTestProgram()
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
                   .filterPacket("tcp.sequenceNo == {issA} + 1")
                   .filterEvent([](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) == 300; })
-                  .describe("host A's first data segment, bounded to the 300-octet window, not the 536-octet segment size")
+                  .describe("host A's first data segment, bounded to the 300-octet window, not the 1448-octet segment size")
                   .within(1.0))
-        // Observation 4: for 0.15 s after that segment, host A sends no segment that
-        // carries new data beyond ISS_A + W (RFC9293-WND-2). The acknowledgment that would
-        // open the window is still 0.05 s away (the 0.2 s delayed-ack timer started when
-        // observation 3's segment arrived at host B).
-        .never(on("host1.eth[0].mac").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo > {issA} + 300")
-                  .filterEvent([](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) > 0; })
-                  .describe("any new data beyond the window edge, ISS_A + 300")
-                  .within(0.15))
+        // Observation 4: host A sends no segment that carries new data beyond ISS_A + W
+        // (RFC9293-WND-2) until it receives an acknowledgment that moves the right edge of
+        // the window, SEG.ACK + SEG.WND, beyond ISS_A + W + 1 (see the deviation note). The
+        // first guard counts such acknowledgments at host A; the second forbids new data
+        // beyond the edge while the count is 0. With Tcp on host B, the acknowledgment comes
+        // when its delayed-ack timer of 0.2 s expires.
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("packetReceivedFromLower")
+                                        .filterPacket("tcp.ackBit == true && tcp.ackNo + tcp.window > {issA} + 301")
+                                        .captureCount("openings")
+                                        .describe("an acknowledgment that moves the right edge of the window beyond ISS_A + W + 1")))
+        .meanwhile(never(on("host1.eth[0].mac").signal("packetSentToLower")
+                             .filterPacket("tcp.sequenceNo > {issA} + 300")
+                             .filterEvent([](const MatchContext& c) { return tcpSegmentDataLength(c.event.packet) > 0 && c.get("openings").intValue() == 0; })
+                             .describe("new data beyond the window edge, ISS_A + 300, before an acknowledgment opens the window")))
         // Observation 5: host A receives an acknowledgment of ISS_A + W + 1 with a window
         // field of at least W: the receiver accepted the octets and reopened the window.
         .once(on("host1.tcp").signal("packetReceivedFromLower")

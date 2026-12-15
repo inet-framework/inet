@@ -1,6 +1,6 @@
 %description:
 
-Tcp.stopOperationTimeout:waits -- host1 sends a FIN at the stop, and the stage ends when its ACK arrives at 1.4 s.
+Tcp.stopOperationTimeout:waits -- host1 sends a FIN at the stop, and the stage ends when its ACK arrives.
 
 The claim (Tcp.ned): "the stop of the node: the longest wait for the connections; each
 connection that its application left open gets the CLOSE call of RFC 9293 (a FIN), and the stage
@@ -22,10 +22,16 @@ Host under test: host1; host1 has a TcpTestApp, which connects to host2 at 0.1 s
 not at the stop: TcpTestApp takes no part in the lifecycle. The link delay is 100 ms, so the
 round trip is 400 ms. host2 sends a ping to host1 every 50 ms from 0.525 s on, so the ping n
 leaves at 0.525 s + n * 50 ms and reaches host1 200 ms later. The tester stops host1 at 1.0 s;
-the network layer of host1 goes down, and stops to answer pings, when the stage of TCP ends. Observation: level 1, host1 sends a FIN at the stop, and the stage ends when its ACK arrives at 1.4 s; host2 sees the FIN 200 ms after it
-leaves, because the stop sends it inside the action of the tester. The last reply that host2
-gets is the reply to the ping 13 (1.175 s), whose request reached host1 before the end of the
-stage at 1.4 s.
+the network layer of host1 goes down, and stops to answer pings, when the stage of TCP ends. Observation: level 1, host1 sends a FIN at the stop, which the test sees at host2 200 ms after it
+leaves, because the stop sends it inside the action of the tester. The stage ends when the
+first segment that acknowledges the FIN arrives at host1. Tcp acknowledges a FIN at once, so
+with Tcp on host2 that is one round trip after the stop, at 1.4 s. host2 may also delay the
+ACK, by less than 0.5 s (MUST-40, rfc9293.txt:2327-2328), or send it with its own FIN, as Linux
+does: its receiver of a FIN schedules the ACK and enters the pingpong mode, in which the ACK
+waits for the delayed-ACK timer (tcp_fin(), tcp_input.c:4898, 4905-4908). So the test takes that
+segment at host1, whenever it comes in that time, and not a fixed time. host1 answers the
+ping 13 (1.175 s), whose request reaches it at 1.375 s, before the earliest ACK; after the ACK,
+host1 sends no echo reply.
 
 %# parameter: Tcp.stopOperationTimeout
 %# class: waits
@@ -54,16 +60,28 @@ Define_ProtocolTestProgram()
         .act(action().at(1.0).stopNode("host1").describe("stop host1"))
         .once(on("host2.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.finBit == true")
+             .capture("fin", "tcp.sequenceNo")
              .describe("the FIN of the connection that the application left open, at host2")
              .within(0.3))
-        .once(on("host2.app[1]").signal("pingRxSeq")
-             .filterValue(13)
-             .describe("the reply to the ping 13, sent at 1.175 s")
-             .within(0.385))
-        .never(on("host2.app[1]").signal("pingRxSeq")
-              .filterValueAtLeast(14)
-              .describe("a reply after the end of the stage of TCP")
-              .within(3.0));
+        // The request of the ping 13 reaches host1 at 1.375 s, before the earliest ACK of the FIN
+        // (1.4 s, one round trip after the stop), so host1 still answers it; its reply reaches host2
+        // at 1.575 s. A guard, because the ACK of the FIN can reach host1 before or after that.
+        .meanwhile(exactlyTimes(1, on("host2.app[1]").signal("pingRxSeq")
+                                       .filterValue(13)
+                                       .describe("the reply to the ping 13, sent at 1.175 s")
+                                       .within(0.4)))
+        // The stage of TCP ends when the ACK of the FIN arrives. host2 may delay that ACK up to
+        // 0.5 s (MUST-40, rfc9293.txt:2327-2328), and the ACK may come with the FIN of host2, so the
+        // test takes the first segment that acknowledges the FIN, at host1, whenever it comes.
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackBit == true && tcp.ackNo == {fin} + 1")
+             .describe("the first segment of host2 that acknowledges the FIN, at host1")
+             .within(0.75))
+        // From then on, the network layer of host1 is down: host1 sends no echo reply.
+        .never(on("host1.eth[0].mac").signal("packetSentToLower")
+              .filterPacket("icmpv4.type == 0")
+              .describe("an echo reply of host1 after the end of the stage of TCP")
+              .within(1.0));
 }
 
 %activity:

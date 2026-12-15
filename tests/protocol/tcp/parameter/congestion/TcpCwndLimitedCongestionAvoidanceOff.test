@@ -11,10 +11,18 @@ Host A sends 1000 bytes at 0.2 s and 1000 bytes at 0.7 s. Host B answers each se
 delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches
 host A about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the
 application: at most one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes
-(`initialCwnd = 2`, no TCP options). The connection is in congestion avoidance (`initialSsthresh = 2000`, equal to the initial window). The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
+(`initialCwnd = 2`, no TCP options). The connection is in congestion avoidance from the first ACK under each source (`initialSsthresh = 1000`, below the initial window): RFC 5681 uses congestion avoidance when cwnd > ssthresh, and either phase when the two are equal (rfc5681.txt:287-290), and Linux uses slow start while cwnd < ssthresh (include/net/tcp.h:1520-1523). The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
 Observation: cwnd grows to 2500 bytes at the first ACK and to 2900 bytes at the second: SMSS*SMSS/cwnd (500 and 400 bytes)
 for each ACK that cumulatively acknowledges new data, as RFC 5681 section 3.1 says (equation (3)).
+
+The claim of false names this formula, "each ACK that acknowledges new data grows cwnd by about SMSS*SMSS/cwnd", and the
+test checks it. RFC 5681 allows it: equation (3) is a formula "that a TCP MAY use to update cwnd during congestion
+avoidance", "executed on every incoming ACK that acknowledges new data" (rfc5681.txt:347-353). RFC 5681 RECOMMENDS byte
+counting instead (rfc5681.txt:328-333), and Linux counts too (tcp_cong_avoid_ai(), tcp_cong.c:470-486): both would give
+2000 bytes at the first ACK and 3000 at the second, which the claim of false does not describe. The threshold of 1000
+bytes also separates the formula from one that divides by ssthresh in place of cwnd, which would give 3000 at the
+first ACK.
 
 Host under test: host1.
 
@@ -80,7 +88,7 @@ EV << "TcpCwndLimitedCongestionAvoidanceOff compiled\n";
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
 **.tcp.initialCwnd = 2
-**.tcp.initialSsthresh = 2000    # cwnd equals ssthresh: congestion avoidance from the first ACK
+**.tcp.initialSsthresh = 1000    # below cwnd: congestion avoidance from the first ACK under each source
 *.linkDelay = 10ms
 *.host1.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini

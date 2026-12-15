@@ -3,16 +3,20 @@
 RFC 9293 section 3.8.6.3, SHLD-18 -- a segment of 1 byte in an open window gets a delayed ACK.
 
 The rule: "A TCP endpoint SHOULD implement a delayed ACK (SHLD-18)", with a delay of less than 0.5 s
-(MUST-40). The receiver delays the ACK of a data segment that is neither out of order nor a full
-segment, and sends it when the delay timer expires. Only a segment that is not acceptable gets an
-ACK at once, such as a zero-window probe (section 3.10.7.4). The code treated each data segment of
-1 byte as a possible persist probe and sent its ACK at once (BD-32 of the defect list).
+(MUST-40, rfc9293.txt:2326-2328). The receiver delays the ACK of a data segment that is neither out
+of order nor a full segment, at the latest until the delay timer expires. Only a segment that is
+not acceptable gets an ACK at once, such as a zero-window probe (section 3.10.7.4). The code treated
+each data segment of 1 byte as a possible persist probe and sent its ACK at once (BD-32 of the
+defect list).
 
-Host B has delayed ACKs on, with the delay of 200 ms. Host A sends one byte into the open window of
-host B at 0.2 s, and has nothing more to send. Host B sends nothing back.
+Host B has delayed ACKs on, with delayedAckTimeout = 200 ms, "the longest delay of an ACK"
+(Tcp.ned:515). Host A sends one byte into the open window of host B at 0.2 s, and has nothing more
+to send. Host B sends nothing back.
 
-Observation: host B sends no ACK of the byte for 0.19 s after the byte arrives, and sends it in the
-next 0.05 s, when the delay timer has expired. An ACK at once is the fault.
+Observation: host B sends the ACK of the byte later than the byte arrives, not in the same instant,
+and at most 200 ms after it. The RFC gives no shortest delay and Tcp.ned:515 only the longest, so
+the test accepts each delay up to 200 ms; Tcp sends the ACK when the timer expires, 200 ms after
+the byte. An ACK at once is the fault.
 
 Expected result: PASS.
 
@@ -34,6 +38,20 @@ static bool oneByteSegment(const MatchContext& context)
     return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") == 1;
 }
 
+// The time of an event in the units of the simulation time, so that two times compare exactly.
+static cValue captureTime(const PacketEvent& event)
+{
+    return cValue((intval_t)event.time.raw());
+}
+
+// The ACK of the byte leaves later than the byte arrived, not in the same instant, and at most
+// delayedAckTimeout, 200 ms, after it.
+static bool isDelayedAck(const MatchContext& context)
+{
+    simtime_t delay = context.event.time - SimTime::fromRaw(context.get("arrival").intValue());
+    return delay > SIMTIME_ZERO && delay <= SimTime(0.2);
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("Rfc9293OneByteSegmentDelayedAck")
@@ -45,17 +63,17 @@ Define_ProtocolTestProgram()
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterEvent(oneByteSegment)
                   .first()
+                  .capture("arrival", captureTime)
                   .describe("the segment of 1 byte arrives at host B, in an open window")
                   .within(1.0))
-        .never(on("host2.tcp").signal("packetSentToLower")
-                   .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {isn} + 2")
-                   .describe("the ACK of the byte before the delay timer of 200 ms expires")
-                   .within(0.19))
+        // The first ACK of the byte: the assertion judges it, so an ACK at once fails here. The
+        // window is the bound of MUST-40, less than 0.5 s (rfc9293.txt:2327-2328).
         .once(on("host2.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.ackBit == true && tcp.synBit == false && tcp.ackNo == {isn} + 2")
                   .first()
-                  .describe("the delayed ACK of the byte, when the timer has expired")
-                  .within(0.05));
+                  .assertEvent(isDelayedAck)
+                  .describe("the ACK of the byte, later than its arrival and at most 200 ms after it")
+                  .within(0.5));
 }
 
 %activity:

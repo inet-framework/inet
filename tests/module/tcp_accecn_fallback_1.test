@@ -1,9 +1,18 @@
 %description:
 Tests the AccECN fallback of a retransmitted SYN (RFC 9768 section 3.1.4.1).
 The tester removes the SYN and its first retransmission, which both request
-AccECN with (AE,CWR,ECE) = (1,1,1). The client "SHOULD send subsequent
-retransmissions of the SYN with the three TCP-ECN flags cleared", so A003 has
-no ECN flags, and the connection uses no ECN.
+AccECN with (AE,CWR,ECE) = (1,1,1). The client "SHOULD attempt to negotiate
+the use of AccECN at least one more time" on the first retransmitted SYN, and
+"SHOULD send subsequent retransmissions of the SYN with the three TCP-ECN
+flags cleared" (rfc9768.txt:812-821), so A003 has no ECN flags, and the
+connection uses no ECN. RFC 9768 also allows other strategies: "Implementers
+MAY use other fall-back strategies", such as one attempt or more than two
+(rfc9768.txt:829-832). The test follows the strategy of the two SHOULDs,
+which Linux takes: __tcp_retransmit_skb() clears the ECN flags of a SYN that
+requests AccECN from the second retransmission on (icsk_retransmits > 1,
+tcp_output.c:3633-3641; the timer counts the retransmission before it sends
+it, tcp_timer.c:449, 630-631), as tcp_ecn_fallback is on by default
+(tcp_ecn_clear_syn(), include/net/tcp_ecn.h:634-641; tcp_ipv4.c:3431).
 
 %inifile: omnetpp.ini
 [General]

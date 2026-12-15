@@ -3,7 +3,13 @@
 Tcp.initialWindow:rfc2001-restart -- after an idle period longer than the RTO, the next flight has one segment.
 
 The claim (Tcp.ned): "the initial window ... "rfc2001": one segment"; RFC 5681 section
-4.1: after an idle period longer than the RTO, the window restarts at min(IW, cwnd).
+4.1: "a TCP SHOULD set cwnd to no more than RW before beginning transmission if the TCP has
+not sent data in an interval exceeding the retransmission timeout" (rfc5681.txt:585-587), with
+RW = min(IW,cwnd) (rfc5681.txt:575). Linux takes this SHOULD too: with
+net.ipv4.tcp_slow_start_after_idle on, its default (tcp_ipv4.c:3464), a write after an idle
+period longer than the RTO calls tcp_cwnd_restart() (include/net/tcp.h:1707-1719), which halves
+cwnd for each RTO of the idle period, down to min(initial window, cwnd)
+(tcp_output.c:166-182); the idle period of this test, more than 2 s, reaches that floor.
 
 The class rfc2001-restart: TcpAlgorithmBase::sendData() restarts the window after an idle
 period longer than the RTO, at one segment for "rfc2001" and at min(IW, cwnd) for the other
@@ -11,6 +17,16 @@ values. This facet comes from the coverage gap loop: no test reached the code of
 
 Host under test: host1; host1 sends 30000 bytes at 0.2 s and 30000 bytes at 3 s. Observation:
 level 1, host1 sends one data segment after 3 s before the first ACK of the new data.
+
+host2 acknowledges each full-sized segment at once (delayedAckFrameCount = 1): RFC 9293 asks
+for an ACK for "at least every second full-sized segment" (SHLD-19, rfc9293.txt:2328-2332), so
+an ACK for each one is allowed. The value keeps the count apart from the tail loss probe of
+host1. With the delayed ACK of host2, the ACK of the single segment after 3 s would come 200 ms
+after it. The probe timeout is 2 * SRTT, about 80 ms (rfc8985.txt:947), and a sender MAY add
+the delayed ACK of the peer to it when one segment is in flight (rfc8985.txt:959-962), as Linux
+does (tcp_output.c:3127-3128); a sender that does not would send a probe, a second data
+segment, before that ACK. With an ACK at once, the first ACK comes one round trip, 40 ms, after
+the segment, before any probe timeout.
 
 %# parameter: Tcp.initialWindow
 %# class: rfc2001-restart
@@ -58,6 +74,7 @@ EV << "TcpInitialWindowRfc2001Restart compiled\n";
 
 [General]
 *.host1.tcp.initialWindow = "rfc2001"    # the parameter under test
+*.host2.tcp.delayedAckFrameCount = 1    # an ACK for each segment, before any loss probe of host1 (see the description)
 *.linkDelay = 10ms
 *.host1.app[0].sendScript = "0.2 30000; 3 30000"
 *.host1.app[0].sendBytes = 0B
