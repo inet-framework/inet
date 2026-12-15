@@ -1,0 +1,101 @@
+%description:
+Tests the reader of ESRI ASCII grids, readEsriAsciiElevationGrid().
+
+An ASCII grid has a header of keys and values, and then the elevations row by row from
+north to south. A value belongs to the center of its cell. So with the header
+
+    ncols 3, nrows 2, xllcorner 19.0, yllcorner 47.0, cellsize 0.5
+
+the lower-left cell is the square from longitude 19 to 19.5 and from latitude 47 to 47.5,
+and its value is the elevation at longitude 19.25 and latitude 47.25. The three columns
+are at the longitudes 19.25, 19.75 and 20.25, the first (northern) row is at the latitude
+47.75 and the second one at 47.25. The same grid given with xllcenter 19.25 and
+yllcenter 47.25 names the position of the lower-left sample directly.
+
+%includes:
+#include <cmath>
+#include <sstream>
+#include "inet/environment/ground/ElevationGrid.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicalenvironment;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b) { return std::fabs(a - b) <= 1e-9; }
+
+static ElevationGrid read(const char *text)
+{
+    std::istringstream stream(text);
+    return readEsriAsciiElevationGrid(stream);
+}
+
+static bool readThrows(const char *text, const char *message)
+{
+    try {
+        read(text);
+    }
+    catch (cRuntimeError& e) {
+        return std::string(e.what()).find(message) != std::string::npos;
+    }
+    return false;
+}
+
+static bool lookupThrows(const ElevationGrid& grid, double latitude, double longitude, const char *message)
+{
+    try {
+        grid.getElevation(deg(latitude), deg(longitude));
+    }
+    catch (cRuntimeError& e) {
+        return std::string(e.what()).find(message) != std::string::npos;
+    }
+    return false;
+}
+
+static void checkGrid(const ElevationGrid& grid, const char *form)
+{
+    EV << "checking the " << form << " form" << endl;
+    check(grid.getNumRows() == 2 && grid.getNumColumns() == 3, "the grid has 2 rows and 3 columns");
+    check(close(grid.getWestLongitude().get<deg>(), 19.25) && close(grid.getEastLongitude().get<deg>(), 20.25), "the samples are at the longitudes 19.25 to 20.25");
+    check(close(grid.getNorthLatitude().get<deg>(), 47.75) && close(grid.getSouthLatitude().get<deg>(), 47.25), "the samples are at the latitudes 47.75 to 47.25");
+    check(close(grid.getElevation(deg(47.75), deg(19.25)).get<m>(), 1), "the first value is the north-west sample");
+    check(close(grid.getElevation(deg(47.75), deg(20.25)).get<m>(), 3), "the last value of the first row is the north-east sample");
+    check(close(grid.getElevation(deg(47.25), deg(19.75)).get<m>(), 5.5), "the second row is the southern row");
+    check(lookupThrows(grid, 47.25, 20.25, "missing sample"), "the NODATA value is a missing sample");
+}
+
+%activity:
+
+checkGrid(read("ncols 3\nnrows 2\nxllcorner 19.0\nyllcorner 47.0\ncellsize 0.5\nNODATA_value -1\n1 2 3\n4 5.5 -1\n"), "corner");
+checkGrid(read("NCOLS 3\nNROWS 2\nXLLCENTER 19.25\nYLLCENTER 47.25\nCELLSIZE 0.5\nnodata_value -1\n1 2 3 4 5.5 -1"), "center");
+
+// without a NODATA_value key, -9999 is the missing value and -1 is an elevation
+ElevationGrid grid = read("ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n-1 -9999\n7 8\n");
+check(close(grid.getElevation(deg(1.5), deg(0.5)).get<m>(), -1), "without NODATA_value, -1 is an elevation");
+check(lookupThrows(grid, 1.5, 1.5, "missing sample"), "without NODATA_value, -9999 is a missing sample");
+
+// invalid input
+check(readThrows("ncols 3\nnrows 2\nxllcorner 19.0\nyllcorner 47.0\n1 2 3\n4 5 6\n", "no 'cellsize'"), "a missing header key is an error");
+check(readThrows("ncols 3\nnrows 2\nxllcorner 19.0\nyllcorner 47.0\ncellsize 0.5\n1 2 3\n4 5\n", "only 5 could be read"), "too few values are an error");
+check(readThrows("ncols 3\nnrows 2\nxllcorner 19.0\nyllcorner 47.0\ncellsize 0.5\n1 2 3\n4 5 6 7\n", "more data"), "too many values are an error");
+check(readThrows("ncols three\nnrows 2\n", "no numeric value"), "a header value that is not a number is an error");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED
