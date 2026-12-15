@@ -46,6 +46,10 @@ void StreamDecoder::configureMappings()
 {
     auto mappingParameter = check_and_cast<cValueArray *>(par("mapping").objectValue());
     L3AddressResolver addressResolver;
+    // start from empty rules, because a new rule does not have to set all fields
+    for (auto& mapping : mappings)
+        delete mapping.interfaceNameMatcher;
+    mappings.clear();
     mappings.resize(mappingParameter->size());
     for (int i = 0; i < mappingParameter->size(); i++) {
         auto element = check_and_cast<cValueMap *>(mappingParameter->get(i).objectValue());
@@ -67,7 +71,6 @@ void StreamDecoder::configureMappings()
         mapping.stream = element->get("stream").stringValue();
         if (element->containsKey("interface")) {
             auto interfaceNamePattern = element->get("interface").stringValue();
-            delete mapping.interfaceNameMatcher;
             mapping.interfaceNameMatcher = new cPatternMatcher();
             mapping.interfaceNameMatcher->setPattern(interfaceNamePattern, false, false, false);
         }

@@ -1,0 +1,128 @@
+%description:
+
+Checks that a new mapping of the StreamDecoder replaces the old one completely.
+
+The old rule matches a source address, a destination address, a network interface
+and a VLAN ID. The new rule matches only the VLAN ID. A packet with that VLAN ID
+belongs to the stream of the new rule, whatever its addresses and its network
+interface are. The decoder must not combine the new rule with fields of the old
+one.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: Driver.cc
+
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/linklayer/common/InterfaceTag_m.h"
+#include "inet/linklayer/common/MacAddressTag_m.h"
+#include "inet/linklayer/common/VlanTag_m.h"
+#include "inet/networklayer/contract/IInterfaceTable.h"
+#include "inet/networklayer/common/NetworkInterface.h"
+#include "inet/protocolelement/redundancy/StreamDecoder.h"
+#include "inet/protocolelement/redundancy/StreamTag_m.h"
+
+using namespace inet;
+
+namespace StreamDecoder_1 {
+
+class Driver : public cSimpleModule
+{
+  protected:
+    virtual void initialize() override { scheduleAt(1, new cMessage()); }
+
+    void transmit(const char *name, const char *destination, int vlanId) {
+        auto interfaceTable = check_and_cast<IInterfaceTable *>(getParentModule()->getSubmodule("interfaceTable"));
+        auto decoder = check_and_cast<StreamDecoder *>(getParentModule()->getSubmodule("decoder"));
+        auto packet = new Packet(name, makeShared<ByteCountChunk>(B(10)));
+        packet->addTag<MacAddressInd>()->setSrcAddress(MacAddress("0A-00-00-00-00-01"));
+        packet->getTagForUpdate<MacAddressInd>()->setDestAddress(MacAddress(destination));
+        packet->addTag<CVlanInd>()->setVlanId(vlanId);
+        packet->addTag<InterfaceInd>()->setInterfaceId(interfaceTable->findInterfaceByName("lo0")->getInterfaceId());
+        decoder->pushPacket(packet, decoder->gate("in"));
+    }
+
+    virtual void handleMessage(cMessage *msg) override {
+        delete msg;
+        transmit("old-match", "0A-00-00-00-00-02", 1);
+        transmit("old-other-destination", "0A-00-00-00-00-03", 1);
+        getParentModule()->getSubmodule("decoder")->par("mapping").parse("[{stream: \"new\", vlan: 2}]");
+        transmit("new-match", "0A-00-00-00-00-03", 2);
+        transmit("new-other-vlan", "0A-00-00-00-00-02", 1);
+    }
+};
+
+Define_Module(Driver);
+
+class Sink : public cSimpleModule
+{
+  protected:
+    virtual void handleMessage(cMessage *msg) override {
+        auto packet = check_and_cast<Packet *>(msg);
+        auto streamInd = packet->findTag<StreamInd>();
+        std::cout << "Sink: " << packet->getName() << " stream=" << (streamInd != nullptr ? streamInd->getStreamName() : "none") << std::endl;
+        delete packet;
+    }
+};
+
+Define_Module(Sink);
+
+} // namespace StreamDecoder_1
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.networklayer.common.InterfaceTable;
+import inet.linklayer.loopback.LoopbackInterface;
+import inet.protocolelement.redundancy.StreamDecoder;
+
+simple Driver
+{
+    @class(Driver);
+}
+
+simple Sink
+{
+    @class(Sink);
+    gates:
+        input in;
+}
+
+module TestNode
+{
+    parameters:
+        @networkNode;
+        *.interfaceTableModule = default(absPath(".interfaceTable"));
+    submodules:
+        interfaceTable: InterfaceTable;
+        lo0: LoopbackInterface;
+        driver: Driver;
+        decoder: StreamDecoder {
+            mapping = [{stream: "old", source: "0A-00-00-00-00-01", destination: "0A-00-00-00-00-02", interface: "lo0", vlan: 1}];
+        }
+        sink: Sink;
+    connections allowunconnected:
+        decoder.out --> sink.in;
+}
+
+network StreamDecoder_1
+{
+    submodules:
+        node: TestNode;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = StreamDecoder_1
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.cmdenv-log-level = off
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+Sink: old-match stream=old
+Sink: old-other-destination stream=none
+Sink: new-match stream=new
+Sink: new-other-vlan stream=none
+%#--------------------------------------------------------------------------------------------------------------
