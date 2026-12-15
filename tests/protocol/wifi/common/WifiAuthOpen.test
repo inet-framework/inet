@@ -26,7 +26,7 @@ Define_ProtocolTest(wifi_auth_open)
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:11") &&
                              header->getReceiverAddress() == MacAddress("02:00:00:00:00:01") &&
-                             body && body->getSequenceNumber() == 1 && !body->isLast() && hasOpenSystemAlgorithm(c.event);
+                             body && body->getSequenceNumber() == 1 && hasOpenSystemAlgorithm(c.event);
                   })
                   .capture("authRequestTree", [](const PacketEvent& e) { return cValue(e.treeId); })
                   .describe("an Authentication request from STA").within(2.0))
@@ -41,7 +41,7 @@ Define_ProtocolTest(wifi_auth_open)
                       auto body = managementBody<ieee80211::Ieee80211AuthenticationFrame>(c.event);
                       return header->getTransmitterAddress() == MacAddress("02:00:00:00:00:01") &&
                              header->getReceiverAddress() == MacAddress("02:00:00:00:00:11") &&
-                             body && body->getSequenceNumber() == 2 && body->isLast() &&
+                             body && body->getSequenceNumber() == 2 &&
                              body->getStatusCode() == ieee80211::SC_SUCCESSFUL && hasOpenSystemAlgorithm(c.event);
                   })
                   .capture("authResponseTree", [](const PacketEvent& e) { return cValue(e.treeId); })

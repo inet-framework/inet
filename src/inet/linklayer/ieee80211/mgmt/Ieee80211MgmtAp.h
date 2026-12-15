@@ -36,7 +36,6 @@ class INET_API Ieee80211MgmtAp : public Ieee80211MgmtApBase
     /** Describes a STA */
     struct StaInfo {
         MacAddress address;
-        int authSeqExpected; // when NOT_AUTHENTICATED: transaction sequence number of next expected auth frame
         bool pendingAssociationSuccessful = false;
         bool pendingPeerContextReset = false;
         uint64_t pendingAssociationTransactionId = 0;
