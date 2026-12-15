@@ -651,6 +651,8 @@ record-scalar-results = false
 **.wlan[*].mac.hcf.edca.edcaf[*].cwMax = ${scenario} == 12 || ${scenario} == 14 ? 0 : -1
 **.wlan[*].mac.hcf.edca.edcaf[*].txopProcedure.protectionMechanism = ${multiple} ? "multiple" : "single"
 **.wlan[*].mac.hcf.edca.edcaf[2].txopProcedure.txopLimit = ${scenario} == 8 ? 900us : (${scenario} == 10 || ${scenario} == 19) ? 0s : ${scenario} == 11 ? 1160us : ${scenario} == 13 ? 50us : 10ms
+# Keep the competing VO frame intact so the collision cases isolate the BAR.
+**.wlan[*].mac.hcf.edca.edcaf[3].txopProcedure.txopLimit = ${scenario} == 12 || ${scenario} == 14 ? 2ms : -1s
 **.mobility.initFromDisplayString = false
 **.mobility.constraintAreaMinX = 0m
 **.mobility.constraintAreaMinY = 0m

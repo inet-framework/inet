@@ -159,9 +159,51 @@ void Hcf::initialize(int stage)
         lifetimeHandler->setDeadlineChangedCallback([this]() { scheduleDataLifetimeTimer(); });
         check_and_cast<OriginatorQosMacDataService *>(originatorDataService)->setLifetimeHandler(
             lifetimeHandler, [this]() { expireDataFrames(); });
-        check_and_cast<OriginatorQosMacDataService *>(originatorDataService)->setEligibility(
+        auto qosDataService = check_and_cast<OriginatorQosMacDataService *>(originatorDataService);
+        qosDataService->setEligibility(
             [this](const Packet *packet) { return isFrameEligible(packet, false); },
             [this](Packet *packet) { return isAMsduPermitted(packet); });
+        // IEEE Std 802.11-2024, 10.4 and 10.23.2.9: size fragments for the full TXOP.
+        qosDataService->setFragmentationFit([this](Packet *packet) {
+            auto data = packet->peekAtFront<Ieee80211DataHeader>();
+            if (data->getReceiverAddress().isMulticast())
+                return true;
+            auto ac = edca->classifyFrame(data);
+            auto txop = edca->getEdcaf(ac)->getTxopProcedure();
+            auto limit = txop->getFullLimit(ac);
+            if (limit <= SIMTIME_ZERO)
+                return true;
+            auto agreement = originatorBlockAckAgreementHandler && data->getType() == ST_DATA_WITH_QOS ?
+                originatorBlockAckAgreementHandler->getAgreement(data->getReceiverAddress(), data->getTid()) : nullptr;
+            if (agreement && agreement->getIsAddbaResponseReceived() && !data->getAMsduPresent())
+                return true;
+            // Estimate against a full grant. The queued source remains untouched.
+            std::unique_ptr<Packet> forecast(packet->dup());
+            auto header = forecast->removeAtFront<Ieee80211DataHeader>();
+            header->setAckPolicy(NORMAL_ACK);
+            forecast->insertAtFront(header);
+            auto mode = rateSelection->computeMode(forecast.get(), header, txop);
+            setFrameMode(forecast.get(), header, mode);
+            bool useBound = txop->getConfiguredProtectionMechanism(ac) == TxopProcedure::MULTIPLE_PROTECTION &&
+                (!par("isBlockAckSupported").boolValue() ||
+                 (blockAckVariant == BlockAckVariant::COMPRESSED && recipientAckPolicy->isAckNeeded(header)));
+            auto bound = useBound ?
+                std::optional<simtime_t>(par("multipleProtectionResponseAirtimeBound").doubleValue()) : std::nullopt;
+            auto roundTrip = bound ? getMultipleProtectionResponseRoundTripTimeBound() : SIMTIME_ZERO;
+            auto dataDuration = mode->getDuration(forecast->getDataLength());
+            auto cost = estimateDataExchange(forecast.get(), header, dataDuration, bound, roundTrip).completeDuration;
+            if (rtsPolicy->isRtsNeeded(forecast.get(), header)) {
+                Packet request("fragment-RTS", rtsProcedure->buildRtsFrame(header));
+                request.insertAtBack(makeShared<Ieee80211MacTrailer>());
+                auto rts = request.peekAtFront<Ieee80211RtsFrame>();
+                auto rtsMode = rateSelection->computeMode(&request, rts, txop);
+                setFrameMode(&request, rts, rtsMode);
+                auto ctsDuration = estimateCtsAirtime(&request, rts, bound);
+                cost = computeProtectedExchangeTiming(rtsMode->getDuration(request.getDataLength()),
+                    ctsDuration, roundTrip, dataDuration, cost).completeDuration;
+            }
+            return cost <= limit;
+        });
         check_and_cast<IOriginatorQosMacDataService *>(originatorDataService)->setFragmentationPermission([this](Packet *packet) {
             auto data = dynamicPtrCast<const Ieee80211DataHeader>(packet->peekAtFront<Ieee80211MacHeader>());
             if (blockAckVariant != BlockAckVariant::COMPRESSED || !data || data->getType() != ST_DATA_WITH_QOS || !originatorBlockAckAgreementHandler)
