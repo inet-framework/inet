@@ -32,7 +32,8 @@ package inet.physicallayer.wireless.common.pathloss;
 // meet, which is above the terrain.
 //
 // The method accounts for all obstructions, in contrast to
-// ~BullingtonPathLoss. It is known to underestimate the loss when two
+// ~BullingtonPathLoss, and it treats them alike, in contrast to
+// ~DeygoutPathLoss. It is known to underestimate the loss when two
 // obstructions are close to each other, and it has no correction for that
 // here. Each obstruction adds at least 6 dB, so the loss is not continuous
 // in the terrain: a point that rises until it touches the string becomes a

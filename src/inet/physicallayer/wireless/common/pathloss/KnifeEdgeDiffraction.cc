@@ -243,6 +243,35 @@ std::vector<KnifeEdge> computeEpsteinPetersonKnifeEdges(const DiffractionProfile
     return knifeEdges;
 }
 
+std::vector<KnifeEdge> computeDeygoutKnifeEdges(const DiffractionProfile& profile)
+{
+    std::vector<KnifeEdge> knifeEdges;
+    int last = profile.points.size() - 1;
+    auto obstructions = computeObstructions(profile);
+    if (obstructions.empty()) {
+        int index = findDominantKnifeEdge(profile, 0, last);
+        if (index != -1)
+            knifeEdges.push_back(computeKnifeEdge(profile, 0, index, last));
+    }
+    else {
+        // the path from antenna to antenna over the vertices of the obstructions
+        DiffractionProfile path;
+        path.points.push_back(profile.points[0]);
+        path.points.insert(path.points.end(), obstructions.begin(), obstructions.end());
+        path.points.push_back(profile.points[last]);
+        int pathLast = path.points.size() - 1;
+        int mainIndex = findDominantKnifeEdge(path, 0, pathLast);
+        knifeEdges.push_back(computeKnifeEdge(path, 0, mainIndex, pathLast));
+        int beforeIndex = findDominantKnifeEdge(path, 0, mainIndex);
+        if (beforeIndex != -1)
+            knifeEdges.push_back(computeKnifeEdge(path, 0, beforeIndex, mainIndex));
+        int afterIndex = findDominantKnifeEdge(path, mainIndex, pathLast);
+        if (afterIndex != -1)
+            knifeEdges.push_back(computeKnifeEdge(path, mainIndex, afterIndex, pathLast));
+    }
+    return knifeEdges;
+}
+
 } // namespace physicallayer
 
 } // namespace inet

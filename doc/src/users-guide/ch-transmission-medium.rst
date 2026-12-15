@@ -148,6 +148,8 @@ of parameters:
 
 -  :ned:`EpsteinPetersonPathLoss` adds up the knife-edge losses of all obstacles of the terrain, each measured between its two neighbors.
 
+-  :ned:`DeygoutPathLoss` adds the knife-edge losses of the main obstacle of the terrain and of one secondary obstacle on each side of it.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 

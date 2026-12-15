@@ -172,6 +172,19 @@ INET_API std::vector<DiffractionProfile::Point> computeObstructions(const Diffra
  */
 INET_API std::vector<KnifeEdge> computeEpsteinPetersonKnifeEdges(const DiffractionProfile& profile);
 
+/**
+ * Returns the knife edges of the Deygout method, limited to three edges. The first one is
+ * the main edge: the obstruction of the path (see computeObstructions()) with the largest
+ * Fresnel parameter relative to the two antennas. It divides the path into two parts. In
+ * each part, the obstruction with the largest Fresnel parameter relative to the antenna
+ * of that part and the main edge is a secondary edge; a part without an obstruction has
+ * none. The result lists the main edge, then the secondary edge before it, then the one
+ * after it. If the path has no obstruction, the result is the dominant terrain point
+ * relative to the antennas (see findDominantKnifeEdge()), or nothing for a profile
+ * without terrain points.
+ */
+INET_API std::vector<KnifeEdge> computeDeygoutKnifeEdges(const DiffractionProfile& profile);
+
 } // namespace physicallayer
 
 } // namespace inet

@@ -6,9 +6,12 @@ New path loss models take the terrain between the transmitter and the receiver i
   SingleKnifeEdgePathLoss     knife-edge diffraction over the dominant obstacle of the terrain (ITU-R P.526)
   BullingtonPathLoss          one equivalent knife edge for all obstacles, with the correction term of ITU-R P.526-16
   EpsteinPetersonPathLoss     the sum of the knife-edge losses of all obstacles, each between its two neighbors
+  DeygoutPathLoss             the knife-edge losses of the main obstacle and of one secondary obstacle on each side
 
   *.physicalEnvironment.ground.typename = "ElevationMapGround"
   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]
   *.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
+
+The four knife-edge models differ in how they reduce the terrain to knife edges, and they agree on a path over one sharp ridge, except for the correction term of the Bullington model. Which one fits a study depends on the terrain; the NED documentation of each model states its variant of the method and its known weakness.
 
 The models compute with the effective Earth radius, 4/3 of the real one by default (the effectiveEarthRadiusFactor parameter). An antenna below the terrain is an error: nodes are not placed on the terrain automatically, so each node needs an altitude above the ground. The terrain loss is independent of the obstacle loss of physical objects, and both apply.
