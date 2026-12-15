@@ -1,0 +1,96 @@
+%description:
+Tests the multicast entries of MacForwardingTable: an entry can have more than
+one interface, the removal of one interface keeps the other ones, and the removal
+of an interface or an address that the table does not have is an error.
+
+%includes:
+#include "inet/linklayer/ethernet/common/MacForwardingTable.h"
+
+using namespace omnetpp;
+using namespace inet;
+
+%file: TestNetwork.ned
+
+import inet.linklayer.ethernet.common.MacForwardingTable;
+import inet.networklayer.common.InterfaceTable;
+
+module TestNode
+{
+    @networkNode;
+    submodules:
+        interfaceTable: InterfaceTable;
+        macTable: MacForwardingTable {
+            interfaceTableModule = "^.interfaceTable";
+        }
+}
+
+network TestNetwork
+{
+    submodules:
+        test: Test;
+        node: TestNode;
+}
+
+%inifile: omnetpp.ini
+[General]
+ned-path = .;../../../../src;../../lib
+network = TestNetwork
+
+%activity:
+
+auto table = check_and_cast<MacForwardingTable *>(getSimulation()->getSystemModule()->getModuleByPath("node.macTable"));
+
+MacAddress address("01-00-5E-00-00-01");
+MacAddress otherAddress("01-00-5E-00-00-02");
+
+auto print = [&] (const char *label) {
+    // look up first: Enter_Method logs a line in debug builds, which must not split the output line
+    auto interfaceIds = table->getMulticastAddressForwardingInterfaces(address, 0);
+    std::cout << label << ":";
+    for (int interfaceId : interfaceIds)
+        std::cout << " " << interfaceId;
+    std::cout << "." << std::endl;
+};
+
+auto remove = [&] (int interfaceId, const MacAddress& address) {
+    std::string result = "ok";
+    try {
+        table->removeMulticastAddressForwardingInterface(interfaceId, address, 0);
+    }
+    catch (std::exception& e) {
+        result = e.what();
+    }
+    std::cout << "remove " << interfaceId << " from " << address << ": " << result << std::endl;
+};
+
+table->addMulticastAddressForwardingInterface(11, address, 0);
+table->addMulticastAddressForwardingInterface(12, address, 0);
+table->addMulticastAddressForwardingInterface(13, address, 0);
+print("added");
+remove(12, address);
+print("after the removal of 12");
+remove(12, address);
+remove(11, otherAddress);
+print("after two wrong removals");
+remove(11, address);
+remove(13, address);
+print("after the removal of all");
+
+%contains: stdout
+added: 11 12 13.
+%contains: stdout
+remove 12 from 01-00-5E-00-00-01: ok
+%contains: stdout
+after the removal of 12: 11 13.
+%contains: stdout
+remove 12 from 01-00-5E-00-00-01: Cannot find interface
+%contains: stdout
+remove 11 from 01-00-5E-00-00-02: Cannot find entry
+%contains: stdout
+after two wrong removals: 11 13.
+%contains: stdout
+remove 11 from 01-00-5E-00-00-01: ok
+%contains: stdout
+remove 13 from 01-00-5E-00-00-01: ok
+%contains: stdout
+after the removal of all:.
