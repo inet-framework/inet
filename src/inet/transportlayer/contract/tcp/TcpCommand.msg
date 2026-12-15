@@ -427,8 +427,8 @@ class TcpStatusInfo extends TcpCommand
     // retrans_out).
     unsigned int retrans;
     // Linux SK_MEMINFO_RCVBUF (sk->sk_rcvbuf): the live receive-buffer
-    // capacity -- receiveBufferSize as configured, possibly GROWN by
-    // tcp_clamp_window under out-of-order buffer pressure on an
+    // capacity -- receiveBufferSize as configured, grown by windowAutoTuning
+    // (Dynamic Right-Sizing, out-of-order data, tcp_clamp_window) on an
     // application-owned socket. 0 when no buffer size is configured.
     unsigned int skRcvbuf;
     // Cumulative zero-window (persist) probes sent (TcpBaseAlgStateVariables::
