@@ -10,22 +10,36 @@ tcp_is_cwnd_limited() is false (net/ipv4/tcp_cubic.c:321-327). `TcpCubic::slowSt
 had the check, and `TcpCubic::congestionAvoidance()` had none (BD-64 of the defect list), so a flow that never used
 its window grew it by one segment for each `cnt` ACKs.
 
-Host A sends 1000 bytes at 0.2 s, 0.7 s, 1.2 s and 1.7 s. Host B answers each segment with one ACK when its
+Host A sends 1000 bytes every 0.5 s, 24 times, from 0.2 s to 11.7 s. Host B answers each segment with one ACK when its
 delayed-ACK timer expires, 200 ms after the segment arrives (`delayedAckTimeout`, Tcp.ned), so the ACK reaches host A
-about 0.24 s after the segment leaves, long before the next segment. The sender is limited by the application: at most
-one segment is in flight, and cwnd is the initial window, 2 segments of 1000 bytes (`initialCwnd = 2`, no TCP
-options). The threshold is below the initial window (`initialSsthresh = 1000`), so the connection is in congestion
-avoidance from the first ACK: RFC 9438 uses slow start while cwnd is no more than ssthresh (rfc9438.txt:840-841), and
-Linux while cwnd < ssthresh (include/net/tcp.h:1520-1522). With a threshold equal to the window, a CUBIC that follows
-RFC 9438 would be in slow start, and its check of slow start would hold cwnd (include/net/tcp.h:1593-1594) without the
-check under test. RFC 5681 lets a sender that knows its path set the initial threshold with care
-(rfc5681.txt:271-274). The count of ACKs for one segment of growth is 2 (`cntClamp = 2`, no W_max yet, no Reno-friendly
-estimate, and at least 2, as in Linux, net/ipv4/tcp_cubic.c:318). Without the check in congestion avoidance, cwnd grows
-to 3000 bytes at the second ACK and to 4000 bytes at the fourth. The link has a one-way delay of 20 ms: 10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
+about 0.24 s after the segment leaves, long before the next segment. A segment carries 1000 bytes and no TCP options,
+so the initial window of `Tcp` is 4 segments, the largest that RFC 5681 allows (rfc5681.txt:248-249). The sender is
+limited by the application: at most one segment is in flight, and cwnd is the initial window. The threshold is below
+the initial window (`initialSsthresh = 1000`), so the connection is in congestion avoidance from the first ACK: RFC
+9438 uses slow start while cwnd is no more than ssthresh (rfc9438.txt:840-841), and Linux while cwnd < ssthresh
+(include/net/tcp.h:1520-1522). With a threshold equal to the window, a CUBIC that follows RFC 9438 would be in slow
+start, and its check of slow start would hold cwnd (include/net/tcp.h:1593-1594) without the check under test. RFC
+5681 lets a sender that knows its path set the initial threshold with care (rfc5681.txt:271-274). `TcpCubic` runs
+with its defaults: C = 0.4 (rfc9438.txt:982) and the Reno-friendly estimate on. The link has a one-way delay of 20 ms:
+10 ms on each of its two halves (`linkDelay`, TapPairNetwork.ned:28).
 
-Observation: at its first segment, host A has cwnd 2000 and ssthresh 1000 (read from the state of the connection), so
-it is in congestion avoidance. Host A then publishes no value of cwnd other than the initial window, 2000 bytes, until
-the ACK of the fourth segment arrives.
+Without the check in congestion avoidance, each sender that the sources allow grows cwnd before the last ACK:
+ - the Reno-friendly estimate W_est grows by alpha_cubic * segments_acked / cwnd at each ACK, and cwnd SHOULD follow
+   it (rfc9438.txt:558-578); with alpha_cubic 0.53 it passes 5 segments at the 8th ACK, with 1 (rfc9438.txt:580-584)
+   at the 4th;
+ - Linux and `TcpCubic` count the estimate in whole segments: it starts at cwnd, 4 segments, at the first ACK
+   (tcp_cubic.c:233-235) and gains one segment for each (4 * 15) >> 3 = 7 ACKed segments (tcp_cubic.c:299-305), so
+   at the 8th ACK it is 5 segments and the count of ACKs for one segment of growth falls to 4 / (5 - 4) = 4
+   (tcp_cubic.c:307-311); the 7 ACKs before it have been counted (tcp_cong.c:473-483), and cwnd grows to 5 segments
+   at that ACK;
+ - the curve alone, without the estimate: t counts from the first ACK, or, when each send after a time with nothing
+   in flight moves the start of the epoch forward, as Linux does (tcp_cubic.c:142-157), t stays near one round trip
+   and the curve is flat; while no W_max is known, Linux and `TcpCubic` grow cwnd at least by one segment for each 20
+   ACKs (tcp_cubic.c:293-294), so cwnd grows at the 20th ACK at the latest.
+
+Observation: at its first segment, host A has cwnd 4000 and ssthresh 1000 (read from the state of the connection), so
+it is in congestion avoidance. Host A then publishes no value of cwnd other than the initial window, 4000 bytes, until
+the ACK of the 24th segment arrives.
 
 Expected result: PASS.
 
@@ -38,8 +52,8 @@ Expected result: PASS.
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The initial window of the ini: 2 segments of 1000 bytes.
-const double INITIAL_WINDOW = 2000;
+// The initial window of Tcp for segments of 1000 bytes: 4 segments.
+const double INITIAL_WINDOW = 4000;
 
 static bool notInitialWindow(const MatchContext& context)
 {
@@ -48,8 +62,8 @@ static bool notInitialWindow(const MatchContext& context)
 
 Define_ProtocolTestProgram()
 {
-    return ProtocolTest("Rfc9438CongestionAvoidanceApplicationLimited")
-        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+    ProtocolTest test("Rfc9438CongestionAvoidanceApplicationLimited");
+    test.act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
             app.socket().connect(app.addressOf("host2"), 1000);
         }))
         .once(on("host1.tcp").signal("packetSentToLower")
@@ -62,26 +76,23 @@ Define_ProtocolTestProgram()
         }))
         .once(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
-                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd == 2000 && state.ssthresh == 1000")
-                  .describe("the first single segment of host A, with cwnd 2000 above ssthresh 1000: congestion avoidance")
+                  .assertModule("host1.tcp.conn-*", "state.snd_cwnd == 4000 && state.ssthresh == 1000")
+                  .describe("the first single segment of host A, with cwnd 4000 above ssthresh 1000: congestion avoidance")
                   .within(0.5))
         .meanwhile(never(on("host1.tcp").signal("cwnd")
                              .filterEvent(notInitialWindow)
                              .describe("a value of cwnd other than the initial window")
-                             .within(2.0)))
-        .act(action().at(0.7).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+                             .within(12.5)));
+    // 23 more single segments, one every 0.5 s from 0.7 s to 11.7 s
+    for (int i = 1; i < 24; i++)
+        test.act(action().at(0.2 + 0.5 * i).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
             app.sendData(app.socket(), 1000);
-        }))
-        .act(action().at(1.2).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
-            app.sendData(app.socket(), 1000);
-        }))
-        .act(action().at(1.7).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
-            app.sendData(app.socket(), 1000);
-        }))
-        .once(on("host1.tcp").signal("packetReceivedFromLower")
-                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 4000")
-                  .describe("the ACK of the fourth single segment arrives at host A")
-                  .within(2.0));
+        }));
+    test.once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1 + 24000")
+                  .describe("the ACK of the 24th single segment arrives at host A")
+                  .within(1.0));
+    return test;
 }
 
 %activity:
@@ -90,13 +101,11 @@ EV << "Rfc9438CongestionAvoidanceApplicationLimited compiled\n";
 %inifile: omnetpp.ini
 
 [General]
+sim-time-limit = 13s    # the last segment leaves at 11.7 s
 **.tcp.mss = 1000
 **.tcp.timestampSupport = false
-**.tcp.initialCwnd = 2
 **.tcp.initialSsthresh = 1000    # below the initial window: congestion avoidance from the first ACK
 **.tcp.tcpAlgorithmClass = "TcpCubic"
-*.host1.tcp.conn-*.algorithm.cntClamp = 2
-*.host1.tcp.conn-*.algorithm.tcpFriendliness = false
 *.linkDelay = 10ms
 *.host1.app[0].typename = "TcpTestApp"
 include ../../parameter/ini/_bulk.ini

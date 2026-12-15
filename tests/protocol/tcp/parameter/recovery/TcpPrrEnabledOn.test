@@ -2,8 +2,9 @@
 
 Tcp.prrEnabled:on -- in the recovery, the window comes down over the ACKs.
 
-The claim (Tcp.ned): "Proportional Rate Reduction (RFC 9937) during fast recovery instead of
-classic cwnd inflation/halving".
+The claim (Tcp.ned): "Proportional Rate Reduction (RFC 9937) in a SACK recovery: at each ACK
+cwnd is pipe + sndcnt, so the window approaches ssthresh over the ACKs of the recovery, and its
+end sets cwnd = ssthresh [...]; neither inflates cwnd".
 
 The classes: on (true, the default) and off (false, the value of LegacyTcp). The code: at the
 start of a recovery, cwnd and ssthresh become the reduced value
