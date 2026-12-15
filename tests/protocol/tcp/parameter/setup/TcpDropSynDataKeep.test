@@ -14,7 +14,12 @@ only the queue of host2 can hold it. This test separates "keep" from "drop", wit
 host2 has nothing to acknowledge.
 
 Host under test: host2, the server, without Fast Open. Peer: host1 sends 500 bytes on its SYN,
-without a cookie (fastopenClientNoCookieRequired). Observation: level 1, the SYN-ACK of host2
+without a cookie (fastopenClientNoCookieRequired). That value of the peer departs from RFC 7413,
+where a client "MUST have obtained a cookie" before it sends data on a SYN (rfc7413.txt:643-644);
+Linux does the same with the bit 0x4 of its sysctl tcp_fastopen. The test keeps the value on
+purpose (decision R11 of the TCP test repairs): host1 only makes the input, a SYN with text that
+Fast Open does not accept, and RFC 9293 lets a SYN carry text, which the receiver queues for
+processing later (rfc9293.txt:3326-3327). Observation: level 1, the SYN-ACK of host2
 acknowledges only the SYN; the ACK that ends the handshake reaches host2 without data, and no
 segment of host1 with data reaches host2 after the SYN; the first ACK of host2 after the
 handshake acknowledges the 500 bytes, within 0.5 s.

@@ -17,8 +17,13 @@ only the queue of host2 can hold it. This test separates "drop" from "keep", wit
 host2 acknowledges the 500 bytes at once.
 
 Host under test: host2, the server, without Fast Open. Peer: host1 sends 500 bytes on its SYN,
-without a cookie. Observation: level 1, host2 acknowledges the 500 bytes only after host1
-sends them again, after its retransmission timeout of 1 s.
+without a cookie (fastopenClientNoCookieRequired). That value of the peer departs from RFC 7413,
+where a client "MUST have obtained a cookie" before it sends data on a SYN (rfc7413.txt:643-644);
+Linux does the same with the bit 0x4 of its sysctl tcp_fastopen. The test keeps the value on
+purpose (decision R11 of the TCP test repairs): host1 only makes the input, a SYN with text that
+Fast Open does not accept, and RFC 9293 lets a SYN carry text (rfc9293.txt:3326-3327).
+Observation: level 1, host2 acknowledges the 500 bytes only after host1 sends them again, after
+its retransmission timeout of 1 s.
 
 %# parameter: Tcp.dropSynData
 %# class: drop
