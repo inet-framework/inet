@@ -642,8 +642,60 @@ The second session (from 2026-12-09) works on another machine, with other places
     the plan commit `372c96f7df`; `git range-diff` shows each equal to the approved commit. The
     42 commits of failing tests stay on the branch (21 of S3 to S5, and 21 of S6 for items 32 to
     52).
-- [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
+- [x] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
   regex; end blocks earlier. The tests still pass.
+  - Started on 2026-12-15, while the pull request of S6 waits in the merge queue; the S7 commits go
+    on top of the local branch. The 53 tests are 14 MISLABEL (`other-5` to `other-8`) and 39
+    OVERSPEC (`other-23` to `other-28`): 32 module, 13 parameter, 4 RFC and 4 unit tests. The
+    earlier stages changed 36 of them after the review, so each repair first checks whether its
+    point still holds; `tcp_fastopen_exp_1`, `tcp_fastopen_srvdata_2` and `tcp_persist_4` live in
+    local commits of failing tests and get their change there. Six items that S5 and S6 carried to
+    S7: the comment of `prrEnabled`, RFC 8201 in place of RFC 1981, the synRetries wording of Linux
+    in Tcp.ned, `LinuxTcp.ned:53` under MUST-23, two own values of
+    `Rfc9438CongestionAvoidanceApplicationLimited`, and the scope of `seedRttFromHandshake` for a
+    decision of the user.
+  - Brief `s7-agent-brief.md` of the evidence folder (it builds on the briefs of S5 and S6);
+    clusters `s7-clusters/s7-a.md` (MISLABEL, 14), `s7-b.md` (`other-23`, 12), `s7-c.md`
+    (`other-24`, 11), `s7-d.md` (`other-25` to `other-28`, 16, and the carried item RFC 8201, because
+    three of its PMTU tests cite RFC 1981) and `s7-e.md` (the other five carried items). Estimate: about 4 M tokens, about 1.5 M for five repair agents and about 2.5 M for
+    the rounds of the re-review; it waits for the budget of the user.
+  - The user approved about 4 M tokens on 2026-12-15 ("yes"). Five repair agents, one for each
+    cluster, in the worktrees `/var/tmp/projectured-tcp-test-review/wt-s7-a` to `wt-s7-e` (made
+    by `scripts/s3-agent-worktrees.sh` from the head of the branch; remove them at the end of S7).
+  - The five clusters (about 1.8 M tokens; reports `runs/s7-a` to `runs/s7-e`): of the 53 tests,
+    6 were already repaired by S6; the rest pass, except the three that already fail as F-S6-1,
+    F-S6-3 and F-S6-6; no new model finding. Each NED or msg comment changed in place with its
+    line count. Candidates for S9 without a test: no immediate duplicate ACK for an out-of-order
+    segment that carries only a FIN (rfc5681.txt:421-422); LinuxTcp fails an active open after
+    about 11 s, Linux after about 131 s (it adds tcp_syn_linear_timeouts to the count); the default
+    congestion avoidance uses equation (3) of RFC 5681, a MAY, where RFC 5681 recommends byte
+    counting. Committed as one commit for each cluster and fixups of the commits of F-S6-3,
+    F-S6-6 and F-s6c-11; the suites of the merged head `c82b19b05b` keep the failing sets.
+  - Review round 1 (11 packets, 63 tests, about 1.5 M tokens, `runs/s7-rereview.md`): 55 OK; eight
+    points, repaired in round 2 by one agent (`s7r2-clusters/s7r2.md`). The point of
+    `tcp_accecn_option_5` is decided by D2-B: RFC 9768 gives r.cep on the ACK of a second SYN-ACK
+    that does not confirm AccECN, where the model and Linux send the handshake encoding; the test
+    then fails on the model as the new finding F-S7-1.
+  - Decision R12 (section 8): the scenario bases fix `seedRttFromHandshake = false`.
+  - Round 2: one agent repaired the eight points (about 0.35 M tokens, `runs/s7r2/report.md`);
+    review round 2 (2 packets, about 0.27 M tokens): 2 of 8 OK, six new points
+    (`runs/s7-rereview.md`). One of them: RFC 9768 section 3.1.5 lets a client ignore the flags of
+    a SYN-ACK after ESTABLISHED (rfc9768.txt:954-956), so the reading behind F-S7-1 is not the only
+    one; by R10.10 `tcp_accecn_option_5` accepts both encodings, and F-S7-1 is withdrawn. The user
+    approved about 0.6 M more tokens for round 3 on 2026-12-15 ("yes"; S7 about 4.5 M in total).
+  - Round 3: one agent repaired the six points (about 0.32 M tokens, `runs/s7r3/report.md`), and all
+    six tests pass; review round 3 (2 packets, about 0.27 M tokens): 6 of 6 OK. **All 63 tests of
+    the S7 review have the verdict OK** (2026-12-15). Of the 53 S7 tests, 5 landed through S6 and
+    `tcp_fastopen_exp_1`, `tcp_fastopen_srvdata_2` and `tcp_persist_4` fail as F-S6-3, F-S6-6 and
+    F-S6-1; their S7 changes are fixups of those commits. S7 adds no model finding (F-S7-1 is
+    withdrawn).
+  - Landing (prepared on 2026-12-15): the fixups squashed into their commits, whose messages
+    follow the final tests; the commit of `tcp_accecn_option_5` joins the commit of cluster s7-c.
+    The passing part first: the record of the S6 landing, the five cluster commits of S7, the
+    commit of R12 and this record; then the 42 commits of failing tests with their S7 fixups.
+    Only the passing part is pushed, after the user approves the file diffs. Open for later:
+    the procedure documents `doc/project/evidence/protocol/tcp/checks/flow-control.md` and
+    `termination.md` differ from their tests, which name the deviation.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
   13(8), 1995) into `/home/levy/workspace/standards/`. Decide `wrong-6`, `other-29` and
   `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
@@ -867,6 +919,11 @@ The second session (from 2026-12-09) works on another machine, with other places
         tcp_output.c:4271; tcp_ack(), tcp_input.c:6900; tcp_clean_rtx_queue(), tcp_input.c:3698);
         the model completes the SEND at t=0, when the SYN leaves (TcpConnectionUtil.cc:1454-1457);
         `tcp_fastopen_zerocopy_1` (one completion after B001, before A002); small.
+    53. Withdrawn: F-S7-1 (found in S7, withdrawn in round 3 of S7). RFC 9768 asks for the
+        handshake encoding only on the ACK of a SYN-ACK "that confirms that the TCP Server supports
+        AccECN" (rfc9768.txt:1222-1224) and else for r.cep (rfc9768.txt:1331-1334), but section
+        3.1.5 lets a client ignore the flags of a SYN-ACK after ESTABLISHED (rfc9768.txt:954-956);
+        by R10.10 `tcp_accecn_option_5` accepts W, as the model and Linux send it, and r.cep.
     - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
       rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
       over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
@@ -1009,6 +1066,17 @@ Settled by the user on 2026-12-09:
     RFC 6675 is current; a SHOULD allows a departure with a known reason. The defaults of `Tcp`
     keep RACK-TLP on. A check of a subject together with RACK-TLP is a new test with its own
     subject (rule 6 of the S3 brief), not a change of these tests.
+- **R12 The RTT sample of the handshake** (2026-12-15, "I agree with option 1"): the scenario bases
+  fix `seedRttFromHandshake = false`, the default of `Tcp`, with RFC 6298 (2.1) as the source: the
+  initial RTO holds until "a round-trip time (RTT) measurement has been made for a segment"
+  (rfc6298.txt:122-123), so a TCP may take its first sample from the handshake, as Linux does
+  (LinuxTcp.ned:48), or from its first data. Two lines in `tests/module/lib/tcp-scenario.ini` cover
+  the 36 module tests and one line in `tests/protocol/tcp/parameter/ini/_base.ini` the 4 protocol
+  tests whose pinned timer values follow from that choice (the scope of cluster s7-e,
+  `runs/s7-e/seed-on`); no result changes. A test of the parameter sets its own value first; no
+  test that runs LinuxTcp includes a base. The other two options were a regular expression or an
+  own value in each of the 40 tests (about 0.5 M tokens) and the default true, as Linux, which
+  moves the RTO of every TCP connection and so many baselines (a model change for S9).
 
 No decision is open.
 
