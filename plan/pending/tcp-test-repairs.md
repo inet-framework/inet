@@ -704,7 +704,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     record of the S6 landing), `ce29c43b74` to `3045cbca65` (the five cluster commits),
     `e2df25a12d` (R12) and the plan commit `72e1ec7d5e`; `git range-diff` shows each equal to the
     approved commit. The 42 commits of failing tests stay on the branch with their S7 fixups.
-- [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
+- [x] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
   13(8), 1995) into `/home/levy/workspace/standards/`. Decide `wrong-6`, `other-29` and
   `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
   - From S1: `tcp_rcv_space_3` pins the model log line `Window auto-tuning: the receive buffer
@@ -802,6 +802,16 @@ The second session (from 2026-12-09) works on another machine, with other places
     commits of their tests by fixups, with a sentence in each message. `scripts/gates.sh` runs the
     check since then. Tip after the squash: `3ba041231e` (R13), then `ae9980968a` (the catalog);
     the tree equals the tree before the squash. One error stays inside the failing commits (item 51).
+  - Done on 2026-12-15. The passing part landed through #1722 on 2026-12-15 (21:21 UTC, merge
+    queue), after the push gates (`runs/s8-landing`, `runs/s8-gates`, `runs/s8-gates-stat`: at each
+    of the 4 commits that change tests, module 873 PASS and the TCP protocol tests equal to the
+    baseline, 458 PASS and 1 expected FAIL; unit 163 PASS; both builds; 902 fingerprint runs PASS;
+    802 statistical tests PASS and 1 expected SKIP of 803; `check_catalog.py` PASS;
+    check-pull-request.sh PASS after three subjects were reworded, two of which named a file and
+    one had 142 characters) and a green CI. On master the commits of S8 are `d7cac2d4dc` (the record
+    of the S7 landing), `b562b8027d` (R14), `f49bff7a4e` (s8-a), `b1c567f78e` (s8-b), `ce53853b49`
+    (R13), `5e1d17920a` (the catalog) and the plan commit `4effd3650c`; `git range-diff` shows each
+    equal to the approved commit. The 46 commits of failing tests stay on the branch.
 - [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
   and the class "not implemented" or "defect". For each defect, a size estimate of the model
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
