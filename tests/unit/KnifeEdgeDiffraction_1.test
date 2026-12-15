@@ -1,0 +1,185 @@
+%description:
+Tests the basic computations of knife-edge diffraction: the Fresnel parameter of an edge,
+the loss J(v) of a single knife edge, the Earth bulge, and the preparation of a terrain
+profile for diffraction computations.
+
+The loss J(v) that INET computes is the approximation of Recommendation ITU-R P.526-16
+(equation 31). Its reference here is the exact loss of the same recommendation (equation
+30), which is given by the Fresnel integrals. The exact values below were computed outside
+INET, by numerical integration, with
+plan/evidence/terrain-radio-propagation/knife-edge-exact-loss.py:
+
+    v = -0.7:   0.4659 dB
+    v =  0:     6.0206 dB   (the closed form is 20 log10(2))
+    v =  1:    13.8641 dB
+    v =  2.4:  20.6182 dB
+    v =  5:    26.9362 dB
+
+The approximation must be within 0.5 dB of them. For v <= -0.78 the loss is defined as 0.
+
+The Fresnel parameter of an edge 10 m above the line between two points that are 1000 m
+and 3000 m from it, at the wavelength 0.125 m, is
+10 * sqrt(2 * 4000 / (0.125 * 1000 * 3000)) = 10 * sqrt(0.0213333) = 1.460593.
+
+The Earth bulge in the middle of a 20 km path is 10000 * 10000 / (2 * Re). With the Earth
+radius 6371 km and the factor 4/3, Re is 8494.667 km and the bulge is 5.886 m.
+
+%includes:
+#include <cmath>
+#include "inet/physicallayer/wireless/common/pathloss/KnifeEdgeDiffraction.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicallayer;
+using namespace inet::physicalenvironment;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b) <= tolerance; }
+
+static bool close(m a, double b, double tolerance = 1e-9) { return close(a.get<m>(), b, tolerance); }
+
+static TerrainProfile makeProfile(std::vector<TerrainProfile::Sample> samples, double startHeight, double endHeight, double radius)
+{
+    TerrainProfile profile;
+    profile.samples = samples;
+    profile.startHeight = m(startHeight);
+    profile.endHeight = m(endHeight);
+    profile.referenceSurfaceRadius = m(radius);
+    return profile;
+}
+
+static bool profileThrows(const TerrainProfile& profile, const char *message)
+{
+    try {
+        computeDiffractionProfile(profile, 1);
+    }
+    catch (cRuntimeError& e) {
+        return std::string(e.what()).find(message) != std::string::npos;
+    }
+    return false;
+}
+
+%activity:
+
+// the loss of a single knife edge against the exact values
+check(close(computeKnifeEdgeLoss(-0.7), 0.4659, 0.5), "J(-0.7) is within 0.5 dB of the exact loss");
+check(close(computeKnifeEdgeLoss(0), 6.0206, 0.5), "J(0) is within 0.5 dB of the exact loss");
+check(close(computeKnifeEdgeLoss(1), 13.8641, 0.5), "J(1) is within 0.5 dB of the exact loss");
+check(close(computeKnifeEdgeLoss(2.4), 20.6182, 0.5), "J(2.4) is within 0.5 dB of the exact loss");
+check(close(computeKnifeEdgeLoss(5), 26.9362, 0.5), "J(5) is within 0.5 dB of the exact loss");
+// the approximation itself, to the precision of its definition
+check(close(computeKnifeEdgeLoss(0), 6.9 + 20 * std::log10(std::sqrt(1.01) - 0.1)), "J(0) is the value of equation 31");
+check(close(computeKnifeEdgeLoss(1), 6.9 + 20 * std::log10(std::sqrt(1.81) + 0.9)), "J(1) is the value of equation 31");
+// no loss for an edge that is well below the line
+check(computeKnifeEdgeLoss(-0.78) == 0, "J(-0.78) is 0");
+check(computeKnifeEdgeLoss(-1) == 0, "J(-1) is 0");
+check(computeKnifeEdgeLoss(-100) == 0, "J(-100) is 0");
+check(computeKnifeEdgeLoss(-0.77) > 0 && computeKnifeEdgeLoss(-0.77) < 0.1, "J is small and positive just above -0.78");
+check(computeKnifeEdgeLoss(3) > computeKnifeEdgeLoss(2), "J grows with v");
+
+// the Fresnel parameter
+KnifeEdge edge;
+edge.height = m(10);
+edge.distance1 = m(1000);
+edge.distance2 = m(3000);
+check(close(computeFresnelParameter(edge, m(0.125)), 1.460593, 1e-6), "v of the hand-computed geometry");
+check(close(computeFresnelParameter(edge, m(0.125 / 4)), 2 * 1.460593, 2e-6), "v is proportional to the square root of the frequency");
+edge.height = m(-10);
+check(close(computeFresnelParameter(edge, m(0.125)), -1.460593, 1e-6), "v is negative for an edge below the line");
+std::swap(edge.distance1, edge.distance2);
+check(close(computeFresnelParameter(edge, m(0.125)), -1.460593, 1e-6), "v does not depend on the direction of the path");
+
+// the Earth bulge
+check(close(computeEarthBulge(m(10000), m(10000), m(6371000.0 * 4 / 3)), 5.886, 1e-3), "the bulge in the middle of 20 km for k = 4/3");
+check(close(computeEarthBulge(m(10000), m(10000), m(INFINITY)), 0), "no bulge for an infinite radius");
+check(close(computeEarthBulge(m(5000), m(15000), m(6371000.0)), 5000.0 * 15000 / (2 * 6371000.0)), "the bulge off the middle");
+
+// a profile of two samples is divided into 100 sections, with the terrain interpolated linearly
+{
+    auto profile = computeDiffractionProfile(makeProfile({ { m(0), m(100) }, { m(1000), m(200) } }, 20, 40, INFINITY), 4.0 / 3);
+    auto& points = profile.points;
+    check(points.size() == 101, "a two-sample profile gets 99 terrain points between the antennas");
+    check(close(points[0].distance, 0) && close(points[0].height, 120), "the first point is the first antenna");
+    check(close(points[100].distance, 1000) && close(points[100].height, 240), "the last point is the second antenna");
+    bool ok = points.size() == 101;
+    for (size_t i = 1; ok && i < 100; i++)
+        ok = close(points[i].distance, 10.0 * i, 1e-6) && close(points[i].height, 100.0 + i, 1e-6);
+    check(ok, "the inserted points are 10 m apart, on the line between the two samples");
+}
+
+// samples are kept, and the gaps on the two sides of a sample are divided separately
+{
+    auto profile = computeDiffractionProfile(makeProfile({ { m(0), m(100) }, { m(400), m(130) }, { m(1000), m(110) } }, 20, 40, INFINITY), 4.0 / 3);
+    auto& points = profile.points;
+    check(points.size() == 101, "gaps of 400 m and 600 m in a 1 km path get 40 and 60 sections");
+    check(points.size() == 101 && close(points[40].distance, 400) && close(points[40].height, 130), "the middle sample is a point of the profile");
+    check(points.size() == 101 && close(points[20].distance, 200, 1e-6) && close(points[20].height, 115, 1e-6), "a point of the first gap");
+    check(points.size() == 101 && close(points[70].distance, 700, 1e-6) && close(points[70].height, 120, 1e-6), "a point of the second gap");
+    // the line between the antennas, from 120 m to 150 m, is at 132 m above the middle sample
+    auto edge = computeKnifeEdge(profile, 0, 40, 100);
+    check(close(edge.height, -2, 1e-9) && close(edge.distance1, 400) && close(edge.distance2, 600), "the middle sample is 2 m below the line between the antennas");
+    // relative to its neighbors 100 m away on each side, at 122.5 m and 126.667 m
+    edge = computeKnifeEdge(profile, 30, 40, 50);
+    check(close(edge.height, 130 - (122.5 + 130 - 20.0 / 6) / 2, 1e-6) && close(edge.distance1, 100, 1e-6) && close(edge.distance2, 100, 1e-6), "an edge relative to two other terrain points");
+}
+
+// a profile whose gaps are short enough gets no additional point
+{
+    std::vector<TerrainProfile::Sample> samples;
+    for (int i = 0; i <= 200; i++)
+        samples.push_back({ m(5.0 * i), m(100 + (i % 7)) });
+    auto profile = computeDiffractionProfile(makeProfile(samples, 20, 40, INFINITY), 4.0 / 3);
+    auto& points = profile.points;
+    check(points.size() == 201, "a profile of 201 samples 5 m apart has 199 terrain points and the 2 antennas");
+    bool ok = points.size() == 201;
+    for (size_t i = 1; ok && i < 200; i++)
+        ok = points[i].distance == samples[i].distance && points[i].height == samples[i].elevation;
+    check(ok, "the terrain points are the samples, unchanged");
+}
+
+// the Earth bulge raises the terrain points, and not the antennas
+{
+    auto terrain = makeProfile({ { m(0), m(0) }, { m(20000), m(0) } }, 30, 50, 6371000);
+    auto profile = computeDiffractionProfile(terrain, 4.0 / 3);
+    auto& points = profile.points;
+    check(points.size() == 101 && close(points[50].height, 5.886, 1e-3), "the middle of a 20 km path over a sphere is 5.886 m above the chord for k = 4/3");
+    check(points.size() == 101 && close(points[25].height, 5000.0 * 15000 / (2 * 6371000.0 * 4 / 3), 1e-9), "the bulge at a quarter of the path");
+    check(close(points.front().height, 30) && close(points.back().height, 50), "the antennas are not raised");
+    profile = computeDiffractionProfile(terrain, 1);
+    check(profile.points.size() == 101 && close(profile.points[50].height, 1e8 / (2 * 6371000.0), 1e-9), "the bulge for k = 1");
+    profile = computeDiffractionProfile(terrain, INFINITY);
+    check(profile.points.size() == 101 && close(profile.points[50].height, 0), "no bulge for an infinite factor");
+}
+
+// degenerate profiles
+{
+    // the two positions are above each other: there is no terrain between them
+    auto profile = computeDiffractionProfile(makeProfile({ { m(0), m(100) }, { m(0), m(100) } }, 20, 40, INFINITY), 4.0 / 3);
+    check(profile.points.size() == 2, "a path of zero length has the two antennas only");
+    // a vertical step in the terrain: the higher point is the obstacle
+    profile = computeDiffractionProfile(makeProfile({ { m(0), m(100) }, { m(5), m(100) }, { m(5), m(180) }, { m(8), m(150) }, { m(10), m(150) } }, 20, 40, INFINITY), 4.0 / 3);
+    check(profile.points.size() == 101 && close(profile.points[50].distance, 5) && close(profile.points[50].height, 180), "of two samples at the same distance, the higher one remains");
+    check(profile.points.size() == 101 && close(profile.points[49].distance, 4.9, 1e-9) && close(profile.points[51].distance, 5.1, 1e-9), "and it is one point of the profile");
+    check(profileThrows(makeProfile({ { m(0), m(100) } }, 20, 40, INFINITY), "at least 2 samples"), "a profile of one sample is an error");
+    check(profileThrows(makeProfile({ { m(0), m(100) }, { m(50), m(100) }, { m(40), m(100) }, { m(100), m(100) } }, 20, 40, INFINITY), "must not decrease"), "decreasing distances are an error");
+}
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

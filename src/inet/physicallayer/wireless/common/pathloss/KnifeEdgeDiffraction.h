@@ -1,0 +1,122 @@
+//
+// Copyright (C) 2026 OpenSim Ltd.
+//
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+
+
+#ifndef __INET_KNIFEEDGEDIFFRACTION_H
+#define __INET_KNIFEEDGEDIFFRACTION_H
+
+#include <vector>
+
+#include "inet/common/Units.h"
+#include "inet/environment/contract/TerrainProfile.h"
+
+namespace inet {
+
+namespace physicallayer {
+
+using namespace inet::units::values;
+
+/**
+ * @file
+ *
+ * The computations of knife-edge diffraction over a terrain profile, as plain functions.
+ * The formulas are those of Recommendation ITU-R P.526-16, "Propagation by diffraction";
+ * the comments cite its equations and sections by number.
+ *
+ * The geometry of a path does not depend on the frequency, and the frequency enters only
+ * through the wavelength of the Fresnel parameter. So a path is first reduced to a few
+ * knife edges, and the loss of the edges is then evaluated for each frequency.
+ */
+
+/**
+ * A knife edge: an obstacle that is thin along the path and wide across it. It is
+ * described relative to two reference points, one on each side of it, which are the two
+ * antennas or other knife edges.
+ */
+struct INET_API KnifeEdge
+{
+    /** The height of the top of the edge above the straight line between the two reference points; negative if the top is below the line. */
+    m height = m(NaN);
+    /** The distance of the edge from the first reference point, along the ground. */
+    m distance1 = m(NaN);
+    /** The distance of the edge from the second reference point, along the ground. */
+    m distance2 = m(NaN);
+};
+
+/**
+ * A path between two antennas, prepared for diffraction computations: a sequence of points
+ * in a vertical plane where a radio ray is a straight line. The first and the last point
+ * are the two antennas. The points between them are terrain points, in the order of their
+ * distance from the first antenna, and all of them are strictly between the two antennas.
+ */
+struct INET_API DiffractionProfile
+{
+    struct INET_API Point
+    {
+        /** The distance of the point from the first antenna, along the ground. */
+        m distance = m(NaN);
+        /** The height of the point; for a terrain point, the terrain elevation plus the Earth bulge. */
+        m height = m(NaN);
+    };
+
+    std::vector<Point> points;
+};
+
+/**
+ * Returns the Fresnel diffraction parameter of a knife edge (equation 26):
+ * v = h * sqrt(2 * (d1 + d2) / (wavelength * d1 * d2)). It is negative for an edge whose
+ * top is below the line between the reference points. Both distances must be positive.
+ */
+INET_API double computeFresnelParameter(const KnifeEdge& knifeEdge, m wavelength);
+
+/**
+ * Returns the diffraction loss of a single knife edge in dB, for its Fresnel parameter.
+ * This is the approximation J(v) = 6.9 + 20 * log10(sqrt((v - 0.1)^2 + 1) + v - 0.1) of
+ * equation 31, which holds for v > -0.78; the loss is 0 for other values, as section
+ * 4.5.1 prescribes. The loss is about 6 dB for an edge that just touches the line
+ * (v = 0), and it is never negative.
+ */
+INET_API double computeKnifeEdgeLoss(double fresnelParameter);
+
+/**
+ * Returns how much the curved surface of the Earth rises above the chord between two of
+ * its points, at a point that is at the given distances from them: d1 * d2 / (2 * Re).
+ * The effective Earth radius Re is the radius of the Earth multiplied by a factor that
+ * accounts for the bending of radio rays in the atmosphere (section 4.5.1, where the
+ * same term appears as 500 * Ce * d1 * d2 for distances in km). The result is 0 for an
+ * infinite radius.
+ */
+INET_API m computeEarthBulge(m distance1, m distance2, m effectiveEarthRadius);
+
+/**
+ * Prepares the terrain profile of a ground for diffraction computations.
+ *
+ * The antennas become the first and the last point, at their heights above the reference
+ * surface. The terrain samples between them become the points in between, each raised by
+ * the Earth bulge for the radius of the reference surface multiplied by the given factor.
+ * With that, the reference surface is flat and a ray is a straight line. The terrain
+ * under the antennas is not a point of the result.
+ *
+ * The terrain is linear between two samples, and a diffraction model can only take a point
+ * of the profile as an edge. So where two samples are farther apart than 1/100 of the
+ * path, interpolated points are inserted between them at equal steps, so that no gap is
+ * longer than that. Section 4.5 of the recommendation warns of the same effect. No
+ * sample is removed.
+ */
+INET_API DiffractionProfile computeDiffractionProfile(const physicalenvironment::TerrainProfile& terrainProfile, double effectiveEarthRadiusFactor);
+
+/**
+ * Returns the knife edge at one point of a profile, relative to two other points of it
+ * as the reference points, which must be on the two sides of it.
+ */
+INET_API KnifeEdge computeKnifeEdge(const DiffractionProfile& profile, int firstReferenceIndex, int index, int secondReferenceIndex);
+
+} // namespace physicallayer
+
+} // namespace inet
+
+#endif
+
