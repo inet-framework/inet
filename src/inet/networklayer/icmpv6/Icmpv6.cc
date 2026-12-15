@@ -304,7 +304,7 @@ void Icmpv6::sendErrorMessage(Packet *origDatagram, Icmpv6Type type, int code, i
     // error when decapsulating the origDatagram on the receiver side.
     // A workaround is to avoid decapsulation, or to manually set the
     // errorMessage length to be larger than the encapsulated message.
-    b copyLength = B(IPv6_MIN_MTU) - errorMsg->getDataLength();
+    b copyLength = B(IPv6_MIN_MTU) - IPv6_HEADER_BYTES - errorMsg->getDataLength();
     errorMsg->insertAtBack(origDatagram->peekDataAt(b(0), std::min(copyLength, origDatagram->getDataLength())));
 
     // if srcAddr is not filled in, we're still in the src node, so we just
