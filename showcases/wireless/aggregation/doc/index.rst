@@ -53,7 +53,7 @@ acknowledged with a block acknowledgment frame, making
 MPDU aggregation more useful in a high error rate environment
 (the performance gain from using a-MSDUs might be negated by
 the higher error rate in such an environment).
-Because a-MSDUs lack a global FCS, they can only be acknowledged with block ACKs.
+An A-MSDU has one FCS and can be acknowledged with a Normal Ack as one MPDU.
 
 Here is an a-MSDU of three subframes displayed in qtenv's packet view:
 
@@ -81,6 +81,12 @@ and the frames would be sent without aggregation).
 With HCF enabled (``qosStation=true`` in the MAC), the aggregation policy
 can combine queued packets for a peer that has advertised HT capability.
 The aggregated frame must fit the configured size limit.
+
+Run ``AdhocAggregation`` to see the same aggregation policy on a direct link
+between two 20 MHz 802.11n hosts. Both hosts use the same
+``mgmt.ibssBssid``. Their periodic beacons carry the HT Capabilities element
+that enables A-MSDU transmission to the peer. The UDP sink runs on the receiving
+wireless host.
 
 The Model
 ---------

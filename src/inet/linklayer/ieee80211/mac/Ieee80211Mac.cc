@@ -173,7 +173,8 @@ void Ieee80211Mac::handleMgmtPacket(Packet *packet)
     const auto& header = makeShared<Ieee80211MgmtHeader>();
     header->setType((Ieee80211FrameType)packet->getTag<Ieee80211SubtypeReq>()->getSubtype());
     header->setReceiverAddress(packet->getTag<MacAddressReq>()->getDestAddress());
-    if (mib->mode == Ieee80211Mib::INFRASTRUCTURE && mib->bssStationData.stationType == Ieee80211Mib::ACCESS_POINT)
+    if (mib->mode == Ieee80211Mib::INDEPENDENT ||
+            (mib->mode == Ieee80211Mib::INFRASTRUCTURE && mib->bssStationData.stationType == Ieee80211Mib::ACCESS_POINT))
         header->setAddress3(mib->bssData.bssid);
     packet->insertAtFront(header);
     packet->insertAtBack(makeShared<Ieee80211MacTrailer>());
@@ -268,8 +269,10 @@ void Ieee80211Mac::encapsulate(Packet *packet)
     auto destAddress = macAddressReq->getDestAddress();
     const auto& header = makeShared<Ieee80211DataHeader>();
     header->setTransmitterAddress(mib->address);
-    if (mib->mode == Ieee80211Mib::INDEPENDENT)
+    if (mib->mode == Ieee80211Mib::INDEPENDENT) {
         header->setReceiverAddress(destAddress);
+        header->setAddress3(mib->bssData.bssid);
+    }
     else if (mib->mode == Ieee80211Mib::INFRASTRUCTURE) {
         if (mib->bssStationData.stationType == Ieee80211Mib::ACCESS_POINT) {
             header->setFromDS(true);

@@ -49,6 +49,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     std::function<void()> expireFrames;
     std::function<bool(const Packet *)> extractionEligible;
     std::function<bool(Packet *)> aMsduPermitted;
+    std::function<B()> aMsduSizeLimit;
     std::function<bool(Packet *)> fragmentationPermitted;
     std::function<bool(Packet *)> fragmentationFit;
     int64_t nextDataAllocationIndex = 0;
@@ -60,7 +61,8 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     virtual std::vector<Packet *> *fragmentIfNeeded(Packet *frame);
     std::vector<int> computeTxopFragmentSizes(Packet *frame);
     std::vector<Packet *> *fragmentFrame(Packet *frame, const std::vector<int>& fragmentSizes);
-    std::unique_ptr<std::vector<Packet *>> selectAggregate(queueing::IPacketQueue *queue, Packet *selected);
+    std::unique_ptr<std::vector<Packet *>> selectAggregate(queueing::IPacketQueue *queue, Packet *selected,
+            const std::function<bool(b)> *fitsMpdu = nullptr);
     std::unique_ptr<PreparedQosData> prepareFrame(queueing::IPacketQueue *queue, bool allowAggregation, const std::function<bool(b)>& fitsMpdu) override;
     virtual Packet *aMsduAggregateIfNeeded(queueing::IPacketQueue *pendingQueue, Packet *selected);
     virtual Packet *aMpduAggregateIfNeeded(std::vector<Packet *> *fragments);
@@ -69,6 +71,7 @@ class INET_API OriginatorQosMacDataService : public IOriginatorQosMacDataService
     virtual void setFragmentationPermission(std::function<bool(Packet *)> permission) override { fragmentationPermitted = permission; }
     // The predicate borrows a scratch MPDU and tests it against a complete TXOP.
     void setFragmentationFit(std::function<bool(Packet *)> fits) { fragmentationFit = std::move(fits); }
+    void setAMsduSizeLimit(std::function<B()> limit) { aMsduSizeLimit = std::move(limit); }
     void setEligibility(std::function<bool(const Packet *)> eligible, std::function<bool(Packet *)> permission) {
         extractionEligible = eligible;
         aMsduPermitted = permission;

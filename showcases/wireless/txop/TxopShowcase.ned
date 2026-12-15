@@ -20,10 +20,12 @@ network TxopShowcase
             @display("p=50,150");
         }
         host1: WirelessHost {
+            wlan[0].agent.channelsToScan = default("0");
+            wlan[0].agent.startingTime = default(0s);
             @display("p=288,110;i=misc/smartphone");
         }
         host2: WirelessHost {
-            wlan[0].mgmt.typename = "Ieee80211MgmtAp";
+            wlan[0].mgmt.typename = default("Ieee80211MgmtAp");
             wlan[0].agent.typename = "";
             @display("p=480,258;i=device/accesspoint");
         }

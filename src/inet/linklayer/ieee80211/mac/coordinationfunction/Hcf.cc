@@ -154,6 +154,10 @@ void Hcf::initialize(int stage)
         qosDataService->setEligibility(
             [this](const Packet *packet) { return isFrameEligible(packet, false); },
             [this](Packet *packet) { return isAMsduPermitted(packet); });
+        qosDataService->setAMsduSizeLimit([this]() {
+            // IEEE Std 802.11-2024, 10.11: use the smaller HT A-MSDU limit in a preconfigured IBSS.
+            return mib->mode == Ieee80211Mib::INDEPENDENT && !mib->bssData.bssid.isUnspecified() ? B(3839) : B(-1);
+        });
         // IEEE Std 802.11-2024, 10.4 and 10.23.2.9: size fragments for the full TXOP.
         qosDataService->setFragmentationFit([this](Packet *packet) {
             auto data = packet->peekAtFront<Ieee80211DataHeader>();

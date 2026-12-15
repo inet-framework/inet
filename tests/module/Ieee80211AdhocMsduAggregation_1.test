@@ -1,0 +1,136 @@
+%description:
+Check A-MSDU delivery between HT stations in a preconfigured IBSS.
+Require ordinary UDP delivery in every run. Only peers advertising HT in the
+same IBSS may aggregate, and the complete A-MSDU body must fit 3839 octets.
+
+%extraargs: -r 0..3
+
+%file: AdhocMsduAggregationTest.cc
+#include "inet/common/packet/Packet.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+#include "inet/linklayer/ieee80211/mib/Ieee80211Mib.h"
+
+using namespace inet;
+using namespace inet::ieee80211;
+
+class AdhocMsduAggregationTest : public cSimpleModule, public cListener
+{
+  private:
+    const simsignal_t deaggregatedSignal = registerSignal("packetDeaggregated");
+    const simsignal_t receivedSignal = registerSignal("packetReceived");
+    int aggregates = 0;
+    int datagrams = 0;
+
+  protected:
+    using cListener::finish;
+
+    void initialize() override
+    {
+        getModuleByPath("^.host2.wlan[0].mac.hcf.recipientMacDataService")->subscribe(deaggregatedSignal, this);
+        getModuleByPath("^.host2.app[0]")->subscribe(receivedSignal, this);
+    }
+
+    void receiveSignal(cComponent *, simsignal_t signal, cObject *object, cObject *) override
+    {
+        if (signal == receivedSignal)
+            datagrams++;
+        else if (signal == deaggregatedSignal) {
+            auto frame = check_and_cast<Packet *>(object);
+            auto header = frame->peekAtFront<Ieee80211DataHeader>();
+            if (!header->getAMsduPresent() || header->getAddress3() != MacAddress("02:00:00:00:00:fe") ||
+                    frame->getDataLength() - header->getChunkLength() - B(4) > B(3839))
+                throw cRuntimeError("Unexpected received A-MSDU header or length");
+            aggregates++;
+        }
+    }
+
+    void finish() override
+    {
+        int scenario = par("scenario");
+        auto local = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.host1.wlan[0].mib"));
+        auto peer = check_and_cast<Ieee80211Mib *>(getModuleByPath("^.host2.wlan[0].mib"));
+        bool learned = local->findPeerHtState(peer->address) != nullptr;
+        if (datagrams == 0 || learned != (scenario == 0 || scenario == 3) || (aggregates > 0) != (scenario == 0))
+            throw cRuntimeError("Scenario %d: delivered %d datagrams, learned HT = %d, received %d A-MSDUs",
+                    scenario, datagrams, learned, aggregates);
+        EV_INFO << "IBSS A-MSDU scenario " << scenario << " passed\n";
+    }
+};
+
+Define_Module(AdhocMsduAggregationTest);
+
+%file: test.ned
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.AdhocHost;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+simple AdhocMsduAggregationTest
+{
+    parameters:
+        @class(::AdhocMsduAggregationTest);
+        int scenario;
+}
+
+network AdhocMsduAggregationNetwork
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator;
+        radioMedium: Ieee80211ScalarRadioMedium;
+        host1: AdhocHost;
+        host2: AdhocHost;
+        observer: AdhocMsduAggregationTest;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = AdhocMsduAggregationNetwork
+seed-set = 0
+sim-time-limit = 0.4s
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+*.observer.cmdenv-log-level = info
+**.cmdenv-log-level = warn
+*.observer.scenario = ${scenario=0..3}
+**.scalar-recording = false
+**.vector-recording = false
+**.arp.typename = "GlobalArp"
+**.mobility.initFromDisplayString = false
+*.host1.mobility.initialX = 0m
+*.host2.mobility.initialX = 1m
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+**.wlan[0].mac.qosStation = true
+*.host2.wlan[0].opMode = ${scenario} == 2 ? "g(mixed)" : "n(mixed-2.4Ghz)"
+**.wlan[0].opMode = "n(mixed-2.4Ghz)"
+**.wlan[0].bitrate = ${scenario} == 2 ? 11Mbps : 24Mbps
+*.host1.wlan[0].mgmt.ibssBssid = "02:00:00:00:00:fe"
+*.host2.wlan[0].mgmt.ibssBssid = ${scenario} == 1 ? "02:00:00:00:00:fd" : "02:00:00:00:00:fe"
+**.wlan[0].mgmt.beaconInterval = 0.02048s
+**.wlan[0].mac.fcsMode = "computed"
+**.checksumMode = "computed"
+*.host1.wlan[0].classifier.typename = "QosClassifier"
+**.mtu = 4000B
+**.fragmentationThreshold = 4000B
+**.msduAggregationPolicy.maxAMsduSize = 4065
+*.host1.numApps = 1
+*.host1.app[0].typename = "UdpBasicApp"
+*.host1.app[0].destAddresses = "host2"
+*.host1.app[0].destPort = 80
+*.host1.app[0].messageLength = ${scenario} == 3 ? 1900B : 1500B
+*.host1.app[0].sendInterval = 0.1ms
+*.host1.app[0].startTime = 0.2s
+*.host2.numApps = 1
+*.host2.app[0].typename = "UdpSink"
+*.host2.app[0].localPort = 80
+
+%contains: stdout
+IBSS A-MSDU scenario 0 passed
+
+%contains: stdout
+IBSS A-MSDU scenario 1 passed
+
+%contains: stdout
+IBSS A-MSDU scenario 2 passed
+
+%contains: stdout
+IBSS A-MSDU scenario 3 passed
