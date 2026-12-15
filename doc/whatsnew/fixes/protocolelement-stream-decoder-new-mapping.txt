@@ -1,0 +1,3 @@
+A new mapping of StreamDecoder replaces the old one completely
+
+When the mapping parameter of StreamDecoder changed during the simulation, a new rule kept the source address, the destination address and the network interface of the old rule at the same position, if the new rule did not set them. The decoder then did not find the stream of a packet that matched the new rule. Each new rule now has only its own conditions.
