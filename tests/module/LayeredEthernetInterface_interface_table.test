@@ -1,0 +1,101 @@
+%description:
+
+Checks that LayeredEthernetInterface gives its submodules the path of the
+interface table of the network node.
+
+Each source sends 20 packets of 1000 B in 2 ms on a 100 Mbps link. A token bucket
+meter drops the packets that are over the committed information rate. This rate is
+a percentage of the datarate of the interface, so the meter needs the interface
+table to find the datarate. The bucket has tokens for two packets, and 1% of the
+datarate adds only 250 B in 2 ms. So two packets go through the meter.
+
+source1 has the meter in a traffic conditioner layer, and source2 has the meter
+in a DiffservQueue in the MAC layer, where only packets with DSCP EF go through
+the meter.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.common.Module;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.networklayer.diffserv.TokenBucketMeter;
+import inet.node.ethernet.EthernetLink;
+import inet.node.inet.StandardHost;
+import inet.queueing.contract.ITrafficConditioner;
+import inet.queueing.sink.PassivePacketSink;
+
+module MeterConditioner like ITrafficConditioner
+{
+    parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+    gates:
+        input in;
+        output out;
+    submodules:
+        meter: TokenBucketMeter;
+        sink: PassivePacketSink;
+    connections:
+        in --> meter.in;
+        meter.greenOut --> out;
+        meter.redOut --> sink.in;
+}
+
+network LayeredEthernetInterface_interface_table
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator;
+        source1: StandardHost;
+        source2: StandardHost;
+        receiver1: StandardHost;
+        receiver2: StandardHost;
+    connections:
+        source1.ethg++ <--> EthernetLink <--> receiver1.ethg++;
+        source2.ethg++ <--> EthernetLink <--> receiver2.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = LayeredEthernetInterface_interface_table
+ned-path = .;../../../../src
+sim-time-limit = 1.99ms
+cmdenv-express-mode = false
+record-vector-results = false
+
+*.*.ethernet.typename = "EthernetLayer"
+*.*.eth[*].typename = "LayeredEthernetInterface"
+*.*.eth[*].bitrate = 100Mbps
+
+*.source*.numApps = 1
+*.source*.app[0].typename = "UdpSourceApp"
+*.source1.app[0].io.destAddress = "receiver1"
+*.source2.app[0].io.destAddress = "receiver2"
+*.source*.app[0].io.destPort = 1000
+*.source*.app[0].io.dscp = 46
+*.source*.app[0].source.packetLength = 1000B
+*.source*.app[0].source.productionInterval = 0.1ms
+*.receiver*.numApps = 1
+*.receiver*.app[0].typename = "UdpSinkApp"
+*.receiver*.app[0].io.localPort = 1000
+
+*.source1.eth[0].trafficConditionerLayer.typename = "TrafficConditionerLayer"
+*.source1.eth[0].trafficConditionerLayer.*.typename = "MeterConditioner"
+*.source1.eth[0].trafficConditionerLayer.*.meter.cir = "1%"
+*.source1.eth[0].trafficConditionerLayer.*.meter.cbs = 2200B
+
+*.source2.eth[0].macLayer.queue.typename = "DiffservQueue"
+*.source2.eth[0].macLayer.queue.efMeter.cir = "1%"
+*.source2.eth[0].macLayer.queue.efMeter.cbs = 2200B
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: results/General-#0.sca
+scalar LayeredEthernetInterface_interface_table.source1.app[0].io packetSent:count 20
+%contains: results/General-#0.sca
+scalar LayeredEthernetInterface_interface_table.source2.app[0].io packetSent:count 20
+%contains: results/General-#0.sca
+scalar LayeredEthernetInterface_interface_table.receiver1.app[0].io packetReceived:count 2
+%contains: results/General-#0.sca
+scalar LayeredEthernetInterface_interface_table.receiver2.app[0].io packetReceived:count 2
+%#--------------------------------------------------------------------------------------------------------------

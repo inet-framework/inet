@@ -29,6 +29,7 @@ module LayeredEthernetInterface extends NetworkInterface like IEthernetInterface
         int mtu @unit(B) = default(1500B);
         string interfaceTableModule;
         *.bitrate = default(this.bitrate);
+        **.interfaceTableModule = default(absPath(this.interfaceTableModule));
     gates:
         input upperLayerIn;
         output upperLayerOut;
