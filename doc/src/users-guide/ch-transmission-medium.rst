@@ -142,6 +142,8 @@ of parameters:
 
 -  :ned:`TerrainLineOfSightPathLoss` blocks a signal completely when the terrain rises above the line between the two antennas.
 
+-  :ned:`SingleKnifeEdgePathLoss` models diffraction over the terrain as diffraction over its single dominant obstacle.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 
@@ -165,7 +167,10 @@ With :ned:`ElevationMapGround`, the terrain comes from elevation data files:
    *.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
 
 The loss of these models is the free-space path loss and the loss that the
-terrain adds to it. They account for the bending of radio rays in the
+terrain adds to it. The knife-edge models compute that loss from the Fresnel
+diffraction parameter of an obstacle, which depends on the frequency, with
+the formulas of Recommendation ITU-R P.526; they also give the loss of a
+path whose line of sight the terrain comes close to. They account for the bending of radio rays in the
 atmosphere with the usual effective Earth radius, 4/3 of the real one by
 default. An antenna that is below the terrain is an error; note that nodes
 are not placed on the terrain automatically, so the mobility model of each

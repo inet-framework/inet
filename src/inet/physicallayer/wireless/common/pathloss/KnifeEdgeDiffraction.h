@@ -114,6 +114,17 @@ INET_API DiffractionProfile computeDiffractionProfile(const physicalenvironment:
  */
 INET_API KnifeEdge computeKnifeEdge(const DiffractionProfile& profile, int firstReferenceIndex, int index, int secondReferenceIndex);
 
+/**
+ * Returns the index of the dominant knife edge between two points of a profile: the point
+ * between them with the largest Fresnel parameter relative to them. The Fresnel parameters
+ * of all points have the wavelength as a common factor, so the result is the same at every
+ * frequency. If no point is above the line between the two reference points, this is the
+ * point that comes the closest to the line in terms of the Fresnel zones. Of several points
+ * with the same parameter, it is the first one. Returns -1 if there is no point between
+ * the two reference points.
+ */
+INET_API int findDominantKnifeEdge(const DiffractionProfile& profile, int firstReferenceIndex, int secondReferenceIndex);
+
 } // namespace physicallayer
 
 } // namespace inet

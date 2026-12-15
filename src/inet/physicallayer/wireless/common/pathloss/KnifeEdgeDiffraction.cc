@@ -94,6 +94,28 @@ KnifeEdge computeKnifeEdge(const DiffractionProfile& profile, int firstReference
     return knifeEdge;
 }
 
+// The Fresnel parameter of an edge without the factor sqrt(2 / wavelength), which is common to all edges.
+static double computeFresnelParameterFactor(const KnifeEdge& knifeEdge)
+{
+    double distance1 = knifeEdge.distance1.get<m>();
+    double distance2 = knifeEdge.distance2.get<m>();
+    return knifeEdge.height.get<m>() * std::sqrt((distance1 + distance2) / (distance1 * distance2));
+}
+
+int findDominantKnifeEdge(const DiffractionProfile& profile, int firstReferenceIndex, int secondReferenceIndex)
+{
+    int dominantIndex = -1;
+    double dominantFactor = NaN;
+    for (int i = firstReferenceIndex + 1; i < secondReferenceIndex; i++) {
+        double factor = computeFresnelParameterFactor(computeKnifeEdge(profile, firstReferenceIndex, i, secondReferenceIndex));
+        if (dominantIndex == -1 || factor > dominantFactor) {
+            dominantIndex = i;
+            dominantFactor = factor;
+        }
+    }
+    return dominantIndex;
+}
+
 } // namespace physicallayer
 
 } // namespace inet

@@ -16,7 +16,8 @@ package inet.physicallayer.wireless.common.pathloss;
 // This is the simplest terrain model. It ignores diffraction, by which a
 // signal reaches behind an obstacle with a loss, and by which terrain that
 // is close below the line of sight already weakens a signal. So it is too
-// pessimistic behind a hill and too optimistic near its top.
+// pessimistic behind a hill and too optimistic near its top; the knife-edge
+// models, such as ~SingleKnifeEdgePathLoss, compute both effects.
 //
 // The line between the antennas is a straight line over an Earth of the
 // effective radius, so over georeferenced terrain the curvature of the Earth
