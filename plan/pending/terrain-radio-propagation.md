@@ -1,0 +1,329 @@
+# Implementation plan: terrain elevation model and terrain-aware path loss
+
+Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-git`, branch `master`, HEAD `c3f0cce368c7869a51e19a3400a77a9eecd254ae`. That working tree has many local modifications (CI workflows, IEEE 802.11 tests and documents, some model sources), but none under `src/inet/environment`, `src/inet/physicallayer/wireless/common`, `src/inet/common/geometry`, `doc/src/users-guide/ch-environment.rst` or `doc/src/users-guide/ch-transmission-medium.rst`, which are the paths this plan changes. The implementation is on the branch `topic/terrain-radio-propagation`, created from that HEAD in the separate worktree `/home/andras/projects/Simu5G-fork/inet-terrain`, so it does not contain those local modifications.
+
+Plan revision: 3, 2026-12-15. Revision 2 recorded the check of the ITU-R P.526 formulas against the recommendation (section 4.6), which resolved assumption U1, corrected the reasons of D9 to D11, and added D16. Revision 3 records the maintainer's decision on D14 and the approval.
+
+Approval: the maintainer (Andras Varga) approved revision 2 with the decision of D14 on 2026-12-15, in the design discussion, with the instruction to implement the plan in a topic branch in a separate worktree. The approval covers the commit series C1 to C10, the decisions D7 to D16 as section 4.1 states them, and the breaking change of the `IGround` contract. The note of D9, that the correction term of the Bullington model should be confirmed knowingly, was presented before the approval and received no separate answer; it is listed again in section 8. The approval does not cover new fingerprint entries for the example (U4).
+
+## 1. Problem and intended behavior
+
+INET cannot model the effect of terrain on radio propagation. Consider two radios 10 km apart on the two sides of a 300 m ridge. Every path loss model in INET computes the loss from the distance, and at most from the heights of the two antennas above the ground, so the two radios hear each other as if the ridge were not there. The users guide names this exact case as the purpose of the ground model ("vehicles on the opposite sides of a mountain cannot directly communicate with each other", [ch-environment.rst](../../doc/src/users-guide/ch-environment.rst), section "Ground Models"), but no model implements it.
+
+Two things are missing. First, INET has no terrain data that works in an ordinary simulation: the only non-flat ground, `OsgEarthGround`, needs osgEarth and the OSG visualizer, so it cannot run in Cmdenv, and neither the local OMNeT++ build nor the CI builds it. Second, no path loss model asks the ground what lies between the transmitter and the receiver.
+
+After this change, a user loads a terrain elevation grid from freely available data (an SRTM `.hgt` tile or an ESRI ASCII grid) into the physical environment, and selects one of several path loss models that account for the terrain between the two radios. In the scenario above, the simplest model reports no signal because the ridge blocks the line of sight, and the knife-edge diffraction models report the free-space loss plus a diffraction loss that depends on the frequency and on how far the ridge rises above the line between the antennas. The models form a ladder of detail, from a line-of-sight test to three multiple knife-edge methods, so that a study chooses its own trade between accuracy and cost ([AR-MOD-FIDELITY](../../doc/project/rule/architecture.md#ar-mod-fidelity)).
+
+## 2. Current implementation and evidence
+
+**The ground.** The contract [IGround.h](../../src/inet/environment/contract/IGround.h) has two point queries: `computeGroundProjection()` returns the point of the ground under a position, and `computeGroundNormal()` returns the surface normal there. Two modules implement it. [FlatGround](../../src/inet/environment/ground/FlatGround.cc) is a horizontal plane at a configured elevation. [OsgEarthGround](../../src/inet/environment/ground/OsgEarthGround.cc) asks an osgEarth map, and the whole class is compiled only under `WITH_OSGEARTH`. The local OMNeT++ has `WITH_OSGEARTH = no` (`../omnetpp-6.5.0/Makefile.inc` line 19) and so does the CI (`_scripts/github/configure-omnetpp.sh` line 25), so this class is never compiled in either place. The ground is the optional `ground` submodule of [PhysicalEnvironment](../../src/inet/environment/common/PhysicalEnvironment.ned) (line 174), and `getGround()` returns null when it is absent ([PhysicalEnvironment.cc](../../src/inet/environment/common/PhysicalEnvironment.cc) line 48). A note of earlier ideas, [environment/ground/__TODO](../../src/inet/environment/ground/__TODO), already proposes a ground loaded from a height field and the ground as a radio obstacle.
+
+**The consumers of the ground.** Only two production components call the ground. [TwoRayGroundReflection](../../src/inet/physicallayer/wireless/common/pathloss/TwoRayGroundReflection.cc) (lines 59-60) uses the projection to get the height of each antenna above the ground. `VehicleMobility` uses the projection and the normal to keep a vehicle on the surface. `TwoRayInterference` assumes a flat ground and does not call it. Four configurations select `FlatGround` (`examples/mobility/omnetpp.ini`, `showcases/wireless/errorrate`, `showcases/wireless/pathloss`, `tutorials/wireless`); none selects `OsgEarthGround`, and no test configures a ground at all.
+
+**The path loss contract.** The medium analog model multiplies the path loss and the obstacle loss ([ScalarMediumAnalogModel.cc](../../src/inet/physicallayer/wireless/common/analogmodel/scalar/ScalarMediumAnalogModel.cc) lines 55-59). The path loss contract [IPathLoss.h](../../src/inet/physicallayer/wireless/common/contract/packetlevel/IPathLoss.h) is built for models whose geometry is expensive: the medium calls `computeReceptionPathLoss()` once for each reception, and the returned [IReceptionPathLoss](../../src/inet/physicallayer/wireless/common/contract/packetlevel/IReceptionPathLoss.h) object is then evaluated at one or more frequencies. `TwoRayGroundReflection` shows the pattern: it extends `FreeSpacePathLoss`, resolves the two antenna heights in `computeReceptionPathLoss()`, and its nested `ReceptionPathLoss` class applies the frequency. The obstacle loss contract, in contrast, is one stateless call for each frequency and pair of positions, and the medium has one slot for it. The contract also has two distance-only queries: `computeRange()`, which the medium limit cache uses as the largest distance at which a signal can matter ([MediumLimitCache.cc](../../src/inet/physicallayer/wireless/common/medium/MediumLimitCache.cc) line 187), and `computeDistancePathLoss()`, which the medium visualizer uses for power density maps and which may return NaN "if the model cannot tell the loss from the distance alone".
+
+**Coordinates.** A scene is Cartesian. A geographic coordinate system module converts between scene positions and latitude, longitude and altitude ([GeographicCoordinateSystem.cc](../../src/inet/common/geometry/common/GeographicCoordinateSystem.cc)). Three implementations build without osgEarth: `SimpleGeographicCoordinateSystem` (a flat map: the scene plane is the map), `Wgs84AnchoredGeographicCoordinateSystem` (the scene is a tangent plane at an anchor point, so the ground curves away from the scene plane), and `Wgs84EcefGeographicCoordinateSystem` (the scene origin is the centre of the Earth). [Wgs84.h](../../src/inet/common/geometry/common/Wgs84.h) already supplies `MEAN_RADIUS`, `greatCircleDistance()` and `interpolateGreatCircle()`.
+
+**Measured cost of terrain lookups.** A standalone benchmark, [lookup-benchmark.cc](../evidence/terrain-radio-propagation/lookup-benchmark.cc), compared two ways to store a 1 arc-second tile: in its native latitude/longitude grid, or resampled into a grid aligned with the scene. It copies the conversion formulas of `Wgs84.cc`; it is not INET code and answers only this question. Compiled with `g++ -O2` and run once on the development machine, it gave about 3.3 µs for a 334-sample profile on the resampled grid and about 3.0 µs on the native grid when only the two end points go through the coordinate conversion. Converting every sample through the anchored coordinate system took 31.7 µs. The conclusion that the plan uses is narrow: the native grid costs nothing extra provided the ground itself walks the path in grid coordinates, and a helper outside the ground that asks for one point at a time would be ten times slower under the anchored system.
+
+## 3. Scope and acceptance criteria
+
+**Required work.**
+
+1. The ground contract gains a query for the terrain profile between two positions, and both existing grounds implement it.
+2. A new ground module holds elevation grids in their native latitude/longitude layout, loaded from SRTM `.hgt` and ESRI ASCII grid files.
+3. Five path loss models use the profile: a line-of-sight test, the single knife-edge model, and the Bullington, Epstein-Peterson and Deygout multiple knife-edge methods.
+4. Tests, user documentation and release notes for each of the above, and one example with a small real-world elevation grid.
+
+**Acceptance criteria.** Each is observable through a test named in section 6.
+
+- A1. For a grid given in a file, the ground returns the bilinear interpolation of the four surrounding samples at any covered position, and reports an error for a position that no grid covers and for a missing-data sample.
+- A2. The profile between two positions holds samples in order of distance along the ground, with the terrain elevation at each, and the heights of the two end positions above the ground.
+- A3. Over `FlatGround`, each of the four diffraction models gives the same received power as `FreeSpacePathLoss` when both antennas are high enough that the line of sight clears the ground by more than the first Fresnel zone, and the line-of-sight model gives the free-space power whenever both antennas are above the ground.
+- A4. With one ridge between the radios, the single knife-edge model gives the free-space power reduced by the knife-edge loss J(ν) of ITU-R P.526 for the Fresnel parameter ν computed by hand from the geometry.
+- A5. With one ridge, the three multiple knife-edge methods agree with the single knife-edge model, except for the documented correction term of the Bullington method (decision D9). With two ridges, each method gives the value that its published definition gives for that geometry.
+- A6. The line-of-sight model gives the free-space power when no terrain rises above the line between the antennas, and no signal otherwise.
+- A7. The diffraction loss of one reception differs between two frequencies as J(ν) requires, with ν proportional to the square root of the frequency.
+- A8. A terrain model reports a clear error when the physical environment has no ground, and when an antenna is below the terrain.
+- A9. No existing simulation changes: the fingerprints of the configurations that select `FlatGround` do not move.
+
+**Preserved conditions.** The `IPathLoss` contract does not change. `computeRange()` of the new models remains a valid upper bound, so the medium limit cache does not drop a reception that matters. `FlatGround` keeps its existing results for its two existing queries.
+
+**Out of scope, as follow-up work.** Each is independent of this plan and none is needed for the criteria above.
+
+- F1. Placing a node at a height above the terrain. Mobility models take an absolute z coordinate or altitude, and only `VehicleMobility` knows the ground. Until this exists, a user computes the altitude of each node by hand; criterion A8 turns the likely mistake into an error message.
+- F2. Showing the terrain in Qtenv.
+- F3. The delta-Bullington method of ITU-R P.526, which adds diffraction over the spherical Earth.
+- F4. Full terrain models: Longley-Rice (ITM) and ITU-R P.1812.
+- F5. Elevation grids in scene metres without a coordinate system, and procedural grounds.
+- F6. A cache of profiles for pairs of stationary radios.
+- F7. More file formats (ESRI binary grids, DTED).
+- F8. A showcase with a documentation page.
+- F9. Interaction between terrain and physical objects such as buildings. The terrain loss and the obstacle loss stay independent factors that multiply (settled, D4).
+
+## 4. Proposed design and reasons
+
+The design has three parts with one direction of dependency: the path loss models ask the ground for a terrain profile, and the ground reads its elevation grids. Nothing depends on the path loss models.
+
+```mermaid
+flowchart LR
+    M["Terrain path loss models<br/>(pathloss)"] -- "computeTerrainProfile(start, end)" --> G["IGround<br/>(environment contract)"]
+    G --> F["FlatGround"]
+    G --> O["OsgEarthGround"]
+    G --> E["ElevationMapGround"]
+    E --> R["ElevationGrid + file readers"]
+    E -- "scene position to latitude/longitude" --> C["IGeographicCoordinateSystem"]
+```
+
+### 4.1 Decisions
+
+"Settled" marks a decision that the maintainer made in the design discussion. "Proposed" marks a decision that this plan makes and that the approval of the plan would settle.
+
+| | Decision | Status | Reason |
+| --- | --- | --- | --- |
+| D1 | The terrain is a new implementation of `IGround`, in the physical environment. | settled | The ground is the existing owner of the terrain surface, and the existing consumers already find it there. |
+| D2 | The terrain models are `IPathLoss` models, with free space as the base loss. They are not `IObstacleLoss` models. | settled | The per-reception object of `IPathLoss` lets a model extract the profile once and evaluate several frequencies cheaply; the obstacle loss call would extract it for each frequency. The later full terrain models (F4) give a total loss and can only be path loss models. The single obstacle loss slot stays free for buildings. The cost: a knife-edge model cannot be combined with another base path loss model. |
+| D3 | The profile query is a method of `IGround`, not a separate interface and not a helper outside the ground. | settled | A path loss model needs no cast, and a terrain model over `FlatGround` is a valid configuration that serves as a check. A ground without terrain data of its own reports an error (D14). A helper that calls `computeGroundProjection()` for each sample would force a coordinate conversion for each sample (section 2, the benchmark). |
+| D4 | Terrain loss and obstacle loss stay independent factors. | settled | The smallest design; to be revisited only if a study needs the interaction (F9). |
+| D5 | Supported files: SRTM `.hgt` and ESRI ASCII grid. | settled | Both need no library. `.hgt` is the most widely distributed free elevation format; `gdal_translate -of AAIGrid` converts any other source to an ASCII grid. |
+| D6 | The ground keeps each grid in its native latitude/longitude layout; it does not resample into a scene-aligned grid. | settled | Same lookup cost (section 2). It works under every coordinate system, including the Earth-centred one where a scene-aligned plane has no meaning. It keeps the data unchanged; resampling interpolates twice and lowers ridge tops, which diffraction depends on. |
+| D7 | A profile holds distances along the ground and elevations above the reference surface of the ground, plus the radius of that reference surface. It does not hold scene coordinates. | proposed | Diffraction models bend the path by an effective Earth radius (typically 4/3 of the real one) to account for atmospheric refraction. That needs the terrain relative to the Earth's surface, with the curvature applied by the model. Under the anchored coordinate system, scene z already contains the real curvature, and a model would have to remove it first. The radius tells the model whether the reference surface is a sphere (a georeferenced grid: `wgs84::MEAN_RADIUS`) or a plane (`FlatGround`: infinity), so a flat ground stays exactly flat. |
+| D8 | The path of a profile is the ground track of the straight scene line between the two positions. | proposed | This is the line that the rest of the medium uses, under every coordinate system. The ground converts points of the scene line to latitude/longitude at a fixed spacing of 1 km and steps linearly in latitude/longitude between them. For the 1 km spacing, the deviation from the exact track is of the order of centimetres at 45° latitude (d² tan(lat) / 8R); a unit test of C3 bounds it. A straight line in latitude/longitude over the whole path would deviate by about 50 m over 50 km. |
+| D9 | The Bullington model is the Bullington model of ITU-R P.526-16 section 4.5.1, including its correction term (equation 57). | proposed | That text defines the construction for both clear and obstructed paths, and the later delta-Bullington method (F3) builds on exactly this quantity. The correction term is large, and it applies to clear paths too: it adds [1 − exp(−L/6)]·(10 + 0.02·d) dB to a knife-edge loss of L dB on a path of d km, which is 6.4 dB for a grazing path (L = 6 dB) of 10 km. The original Bullington method has no such term. The maintainer should confirm this choice knowingly. |
+| D10 | The Deygout model takes at most three edges (the main edge and one on each side) and applies no empirical correction. | proposed | The unlimited recursion is known to overestimate the loss over many edges. The recommendation in force gives no correction that fits: its section 4.3 treats two edges only (with the correction T_c of equation 41 for a main and a secondary edge), and its section 4.4 treats several obstacles as cylinders. The documentation states the variant. |
+| D11 | For a path with a clear line of sight, the single knife-edge, Epstein-Peterson and Deygout models give J(ν) of the terrain point with the largest ν. | proposed | The definitions of the Epstein-Peterson and Deygout methods start from obstructing edges and say nothing for a clear path. The rule is the one that section 4.5.1 of the recommendation uses for a clear path (equations 51 and 52), so the Bullington model agrees with the other three up to its correction term (D9). It keeps the models continuous when an edge starts to obstruct. J(ν) is 0 for ν ≤ −0.78, so a well-cleared path gives free space. |
+| D12 | `computeRange()` of the new models is the free-space range; `computeDistancePathLoss()` returns NaN. | proposed | A diffraction loss is never a gain, so the free-space range is a valid upper bound for the medium limit cache. The loss cannot be told from the distance alone, and NaN is what the contract prescribes for that; `TwoRayInterference` already does the same. |
+| D13 | A terrain model reports an error when an antenna is below the terrain at its own position. | proposed | The reachable failure: a node keeps the default z = 0 while the terrain under it is at 300 m, because no mobility model places nodes relative to the ground (F1). Without the error, the Fresnel parameter of the first sample divides by a zero distance, and the result is meaningless. |
+| D14 | `OsgEarthGround` does not supply profiles: its `computeTerrainProfile()` reports a "not supported" error. | settled | Neither the local build nor the CI compiles this class (U3), so a real implementation could not be verified. `IGround` stays a pure interface: the maintainer asked about a default method body that throws, and [AR-ORG-CONTRACT-PURITY](../../doc/project/rule/architecture.md#ar-org-contract-purity) forbids a body in an interface, so the override that throws is in the one ground that needs it. The contract states that a ground may not support the query ([AR-ORG-CONTRACTS](../../doc/project/rule/architecture.md#ar-org-contracts)). |
+| D15 | The terrain is linear between two consecutive samples of a profile, and a diffraction model inserts points so that no gap is longer than 1/100 of the path. | proposed | The models take terrain points as candidate edges. `FlatGround` describes its plane exactly with two samples, which would leave no candidate between the antennas, while the same flat terrain in a grid would supply hundreds; two low antennas would then get a grazing loss over one ground and none over the other. With the rule in the models, every ground is treated alike and no ground needs a spacing parameter for the benefit of one consumer. On a 30 m grid the rule only adds interpolated points on paths shorter than 3 km, and it never removes a sample. The recommendation warns of the same effect in section 4.5: its method "performs no interpolation between profile points", and a flat section given by only its first and last point "can lead to significant errors". |
+| D16 | The Epstein-Peterson and Deygout models treat a run of consecutive profile points that the stretched string touches as one obstruction, with one knife edge where the string enters and leaves the run. | proposed | A rounded hilltop sampled every 30 m touches the string at several neighbouring points. Without this rule each of them counts as an edge, and the loss of one hill is added several times. The rule is the one of section 4.4 of the recommendation ("any group of string points which are consecutive profile samples ... should be treated as one obstruction"), which states it for sample spacings of 250 m or less. The single knife-edge and Bullington models are not affected, because they reduce the profile to one edge by construction. The exact position of the edge of a run (the intersection of the two string segments) is fixed in C8 and reused in C9. |
+
+### 4.2 The ground contract (C1)
+
+`IGround` gains one pure virtual method, `TerrainProfile computeTerrainProfile(const Coord& start, const Coord& end) const`. `TerrainProfile` is a plain value type in the contract package, with no methods of its own:
+
+- `samples`: a vector of pairs of the distance from the start along the ground and the terrain elevation above the reference surface. The first sample is at distance 0, the last is under the end position, and the distances do not decrease. The ground chooses the spacing, and the terrain is linear between two consecutive samples (D15).
+- `startHeight` and `endHeight`: the heights of the two positions above the terrain under them. A negative value means that the position is below the terrain; the ground reports it and the caller decides what it means.
+- `referenceSurfaceRadius`: the radius of the surface that the elevations are measured from, infinity for a plane.
+
+`FlatGround` returns two samples at its configured elevation, the horizontal distance between the positions, and an infinite radius. `OsgEarthGround` reports an error (D14); the documentation of the method states that a ground may do so. The header lives in `environment/contract/` because the path loss feature must compile with the `PhysicalEnvironment` feature switched off: `.oppfeatures` lists `inet.environment.ground` and `inet.environment.common` in that feature, but not the contract package, which `TwoRayGroundReflection.h` already includes on the same grounds.
+
+The contract and its two implementations change in one commit, because a pure virtual method without its implementations does not build ([PR-SPLIT-ONE-CHANGE](../../doc/project/rule/pull-request.md#pr-split-one-change)). The method is pure virtual with no default body, as [AR-ORG-CONTRACT-PURITY](../../doc/project/rule/architecture.md#ar-org-contract-purity) requires; a shared base class for grounds is not added, because the grounds share no code ([AR-EXT-REUSE](../../doc/project/rule/architecture.md#ar-ext-reuse)).
+
+### 4.3 The elevation grids and the ground module (C2, C3)
+
+`ElevationGrid` is a plain class: a rectangular array of elevation samples at regular steps of latitude and longitude, with the position of its first sample, its two steps, a bilinear lookup, and a test whether it covers a point. A missing-data sample (`-32768` in `.hgt`, the `NODATA_value` of an ASCII grid) is kept as missing, and a lookup that touches one reports an error. Two reader functions fill it from a stream. The `.hgt` reader takes the tile corner from the file name (`N47E019.hgt`), the resolution from the size (3601² or 1201² samples), and reads 16-bit big-endian values in rows from north to south. The ASCII reader parses the six header lines; its values belong to cell centres, so the first sample is half a cell inside `xllcorner`/`yllcorner`, and the `xllcenter`/`yllcenter` variant gives the sample position directly. The readers take a stream so that a unit test can feed them bytes without a 2.9 MB file.
+
+`ElevationMapGround` is the module. Its parameters are the list of elevation files and the path of the coordinate system module (as `OsgEarthGround` has). It loads every file during initialization, so a simulation performs no file input later and a missing file is an initialization error. The grids of ASCII files are in degrees; a grid in metres is follow-up F5. Its three queries work as follows:
+
+- Projection: convert the position to latitude/longitude, look up the elevation, set it as the altitude, and convert back. This costs two conversions for each call, which is irrelevant at the rate of the existing callers.
+- Normal: from the projections of the position and of two neighbours one cell away, as `OsgEarthGround` does.
+- Profile: as D7 and D8 describe. The sample spacing is the finer of the two cell sizes of the grid under the start position. The distance along the ground comes from `wgs84::greatCircleDistance()` between the 1 km waypoints, divided evenly among the samples between them. Each sample is looked up in the grid that covers it, so a path may cross from one tile into the next.
+
+SRTM elevations are relative to the EGM96 geoid, while a WGS84 coordinate system gives altitudes above the ellipsoid. The ground uses the file values as altitudes unchanged. The difference is nearly constant over a scene and propagation depends only on relative heights; the documentation states it, because it matters to a user who mixes the terrain with GNSS altitudes.
+
+### 4.4 The path loss models (C4 to C9)
+
+All five models share one sequence in `computeReceptionPathLoss()`: take the two positions from the transmission and the arrival, ask the ground for the profile, check D13, insert points into long gaps (D15), raise each terrain point by the Earth bulge d1·d2 / (2·k·R), where d1 and d2 are the distances of the point from the two ends, R is the radius of the reference surface and k is the model's `effectiveEarthRadiusFactor` parameter (default 4/3), and reduce the result to what the model needs. That shared sequence, the free-space term and the two parameters are in an abstract module `TerrainPathLossBase`, which extends `FreeSpacePathLoss` as `TwoRayGroundReflection` does. Five concrete models need it, which is what justifies a base ([AR-EXT-REUSE](../../doc/project/rule/architecture.md#ar-ext-reuse)).
+
+The reduction is where the models differ, and it is separate from the modules: plain functions take a profile and return a short list of knife edges, each with its height above the line between its two reference points and its two distances. The geometry of an edge does not depend on the frequency. The Fresnel parameter of an edge is ν = h·√(2(d1 + d2) / (λ·d1·d2)), so the edge with the largest ν is the same at every frequency, because the wavelength is a common factor. The per-reception object therefore stores only the edges, and `computePathLoss(frequency)` evaluates ν and J(ν) for a handful of edges. Because the functions are plain, a unit test gives them a hand-written profile and checks the edges without a simulation.
+
+| Model | Reduction of the profile | Loss in addition to free space |
+| --- | --- | --- |
+| `TerrainLineOfSightPathLoss` | whether any raised sample is above the line between the antennas | none if clear, complete if blocked |
+| `SingleKnifeEdgePathLoss` | the sample with the largest ν | J(ν) |
+| `BullingtonPathLoss` | the equivalent edge where the two horizon rays meet (D9) | J(ν) of the equivalent edge, with the correction term |
+| `EpsteinPetersonPathLoss` | the terrain points that a string stretched between the antennas touches; each edge is measured from the line between its two neighbours | the sum of J(ν) over the edges |
+| `DeygoutPathLoss` | the main edge of the whole path, then the main edge of each of the two sub-paths (D10) | J(ν) of the main edge plus J(ν) of each sub-edge |
+
+J(ν) is the approximation of ITU-R P.526-16 for the loss of a single knife edge (equation 31): 6.9 + 20·log10(√((ν − 0.1)² + 1) + ν − 0.1) dB for ν > −0.78. Section 4.5.1 of the recommendation sets it to 0 otherwise. The exact loss, which the approximation stands for, is equation 30 of the recommendation, in terms of the Fresnel integrals.
+
+The model names follow the existing ones, which name the method (`SuiPathLoss`, `RicianFading`, `TwoRayGroundReflection`), under [NR-NED-ROLE](../../doc/project/rule/naming.md#nr-ned-role).
+
+### 4.5 Reuse considered
+
+| Proposed addition | Responsibility | Required consumer | Reuse option | Reason for the choice |
+| --- | --- | --- | --- | --- |
+| `IGround::computeTerrainProfile()` | the terrain between two positions | the five path loss models | repeated `computeGroundProjection()` calls | one coordinate conversion for each sample, and the caller would need the coordinate system to recover elevations (D3, D7) |
+| `TerrainProfile` | the result of that query | the same | a vector of `Coord` | scene coordinates are the wrong quantity (D7) |
+| `ElevationGrid` and two readers | one grid and its file formats | `ElevationMapGround`; unit tests | none exists; the osgEarth query cannot be used without osgEarth | the file formats must be testable without a module |
+| `ElevationMapGround` | the terrain surface from files | the path loss models, `VehicleMobility`, `TwoRayGroundReflection` through `IGround` | `OsgEarthGround` | never built locally or in the CI; needs the OSG visualizer |
+| `TerrainPathLossBase` | the shared sequence of section 4.4 | five models | `FreeSpacePathLoss` directly | five copies of the profile handling |
+| Knife-edge functions | ν, J(ν), the Earth bulge, the reductions | the models; unit tests | none exists | a claim about a computation needs a unit test without a network |
+| Great-circle distance | distance along the ground | `ElevationMapGround` | `wgs84::greatCircleDistance()` | reused, nothing added |
+
+### 4.6 The formulas checked against the recommendation
+
+The formulas of this plan were compared on 2026-12-15 with Recommendation ITU-R P.526-16 (11/2025), "Propagation by diffraction", which the ITU lists as the version in force (`https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I!!PDF-E.pdf`). The recommendation is not copied into the repository.
+
+| Item of this plan | Recommendation | Result |
+| --- | --- | --- |
+| ν = h·√(2(d1 + d2) / (λ·d1·d2)), with h above the line between the two ends and negative below it | section 4.1, equation 26: ν = h·√((2/λ)·(1/d1 + 1/d2)) | the same |
+| J(ν) = 6.9 + 20·log10(√((ν − 0.1)² + 1) + ν − 0.1) dB for ν > −0.78 | section 4.1, equation 31 | the same |
+| J(ν) = 0 for ν ≤ −0.78 | section 4.5.1, after equation 52 | the same; section 4.1 itself gives only the range of the approximation |
+| Earth bulge d1·d2 / (2·k·R) | section 4.5.1, the term 500·C_e·d_i·(d − d_i) in metres for distances in km, with C_e = 1/r_e | the same |
+| R = `wgs84::MEAN_RADIUS` | section 4.4: a_e = k × 6371 km | the same to within 9 m |
+| Only points between the two ends are candidate edges | section 4.5.1: the profile index runs from 2 to n − 1 | the same |
+| The Bullington construction and its correction term | section 4.5.1, equations 49 to 57 | as remembered: L_b = L_uc + [1 − exp(−L_uc/6)]·(10 + 0.02·d), d in km |
+| A three-edge knife-edge method with an empirical correction (the reason of D10 in revision 1) | not present | wrong in revision 1; D10 now gives the correct reason |
+
+The check also found two statements of the recommendation that bear on the design and that revision 1 did not have: the warning about long gaps between profile points, which supports D15, and the rule for consecutive string points, which D16 adopts.
+
+## 5. Affected components and compatibility
+
+**Source.** New files under `src/inet/environment/contract/` (`TerrainProfile.h`), `src/inet/environment/ground/` (`ElevationGrid`, `ElevationMapGround`) and `src/inet/physicallayer/wireless/common/pathloss/` (the base, five models, the knife-edge functions). Changed files: `IGround.h`, `FlatGround.h/.cc`, `OsgEarthGround.h/.cc`. No path of the [seal registry](../../doc/project/audit/seal-list.md) is touched; it lists only the packet API.
+
+**Features.** The new ground belongs to the existing `PhysicalEnvironment` feature through its package, and the models to `PhysicalLayerWirelessCommon`. No feature is added or renamed. The models include only contract headers of the environment, so `PhysicalLayerWirelessCommon` still builds with `PhysicalEnvironment` off.
+
+**Compatibility.** One change breaks existing code: a class outside INET that implements `IGround` no longer compiles until it implements `computeTerrainProfile()`. This is a deliberate, loud break of a contract for implementers, and it owes a release note under `doc/whatsnew/incompatible/` and a migration guide section ([RR-BREAK-MIGRATE](../../doc/project/rule/release.md#rr-break-migrate), [RR-MIGRATE-FILE](../../doc/project/rule/release.md#rr-migrate-file)); both are in C1. Everything else is additive: no existing parameter, default or module changes, and no existing configuration selects any new module.
+
+**Documentation.** [ch-environment.rst](../../doc/src/users-guide/ch-environment.rst) (section "Ground Models") and [ch-transmission-medium.rst](../../doc/src/users-guide/ch-transmission-medium.rst) (section "Path Loss Models").
+
+**Recorded expectations.** No existing baseline is expected to move (A9). The example of C10 may owe new fingerprint entries (U4).
+
+## 6. Future commits and dependencies
+
+The group label of every commit is `terrain-radio-propagation`, the stem of this file ([CR-GROUP-LABEL](../../doc/project/rule/classification.md#cr-group-label)). None of the commits repairs or adds a protocol exchange: they add a geometric query, file readers and analog-domain loss computations. Protocol tests and protocol reviewer documents ([TR-PLAN-PROTOCOL](../../doc/project/rule/testing.md#tr-plan-protocol)) therefore do not apply to any of them; each entry names its unit and module tests instead. All test paths below are proposed and do not exist yet.
+
+| Commit and proposed subject | Dependencies |
+| --- | --- |
+| C1: `environment: add: terrain profile query of the ground` | none |
+| C2: `environment: add: elevation grid with SRTM HGT and ESRI ASCII grid readers` | none |
+| C3: `ElevationMapGround: add: ground from elevation grid files` | C1, C2 |
+| C4: `radio: add: knife-edge diffraction computations over a terrain profile` | C1 |
+| C5: `TerrainLineOfSightPathLoss: add: path loss that terrain blocks` | C1, C4 |
+| C6: `SingleKnifeEdgePathLoss: add: diffraction over the dominant terrain edge` | C5 |
+| C7: `BullingtonPathLoss: add: diffraction over the Bullington equivalent edge` | C5 |
+| C8: `EpsteinPetersonPathLoss: add: diffraction over successive terrain edges` | C5 |
+| C9: `DeygoutPathLoss: add: diffraction over the main terrain edge and its sub-edges` | C5, C8 |
+| C10: `examples: add: radio propagation over a real-world terrain` | C3, C6 to C9 |
+
+C6, C7 and C8 are independent of each other; C9 reuses the stretched-string analysis that C8 adds (D16). The series can stop after any of C5 to C9 and still be complete.
+
+### C1: environment: add: terrain profile query of the ground
+
+Purpose and scope: section 4.2. It adds `TerrainProfile.h`, the method in `IGround.h`, its implementation in `FlatGround`, and the override in `OsgEarthGround` that reports the error of D14. It adds the release note `doc/whatsnew/incompatible/environment-ground-terrain-profile.txt` and the migration section `doc/src/migration-guide/development/environment-ground-terrain-profile.rst`, which tell an implementer of `IGround` what to add.
+
+Tests to write: a probe module `tests/unit/lib/TerrainProfileTest.{cc,ned}`, modelled on the existing [ObstacleLossTest](../../tests/unit/lib/ObstacleLossTest.cc): at the last initialization stage it takes the ground of the physical environment, calls `computeTerrainProfile()` for two configured positions, and prints the samples, the two heights and the radius. `tests/unit/TerrainProfile_FlatGround_1.test` uses it over a `FlatGround` at elevation 100 m with positions at z = 110 m and z = 130 m, 3 km and 4 km apart in x and y: it expects two samples at distances 0 and 5000 m with elevation 100 m, heights 10 m and 30 m, and an infinite radius. A second case puts one position at z = 90 m and expects the height −10 m.
+
+Verification: the unit test above (A2 for the flat ground). For A9, the fingerprint entries of the four working directories that configure `FlatGround` (section 2) are expected to pass unchanged; this is regression evidence that the commit is inert, and it cannot show that the new method is right. Limit: the `OsgEarthGround` override is not compiled by any available build (U3).
+
+### C2: environment: add: elevation grid with SRTM HGT and ESRI ASCII grid readers
+
+Purpose and scope: the `ElevationGrid` class and the two reader functions of section 4.3, in `src/inet/environment/ground/`. No module uses them yet; they are a separate commit because they stand alone with their own tests ([PR-SPLIT-PREPARE](../../doc/project/rule/pull-request.md#pr-split-prepare)).
+
+Tests to write, all in `tests/unit/` and without a network:
+
+- `ElevationGrid_Lookup_1.test`: a 3×3 grid built in memory. It checks the value at a sample, at the middle of an edge and at the middle of a cell (the mean of four samples), the coverage test at and beyond each border, and the error for a lookup that touches a missing sample.
+- `ElevationGrid_SrtmHgt_1.test`: a 1201² stream generated in the test, where each sample encodes its own row and column. It checks the big-endian byte order, that the first row is the northern edge, that the corner comes from the name `N47E019` (and `S01W002` for the two negative signs), that the step is 1/1200 degree, and that a stream of another size is an error.
+- `ElevationGrid_AsciiGrid_1.test`: a small grid given as text. It checks the header keys in both the `xllcorner` and the `xllcenter` form, the half-cell offset of the first form, the row order, the `NODATA_value`, and the errors for a missing header key and for too few values.
+
+Verification: these tests establish the lookup and the two formats (A1 at the level of the class). They do not show that a module uses them.
+
+### C3: ElevationMapGround: add: ground from elevation grid files
+
+Purpose and scope: the module of section 4.3, its NED file, the "Ground Models" section of the users guide, and the release note `doc/whatsnew/compatible/environment-elevation-map-ground.txt`.
+
+Tests to write, in `tests/unit/`, with the probe of C1 and a `SimpleGeographicCoordinateSystem` anchored at latitude 0, where one degree is 111320 m in both directions:
+
+- `TerrainProfile_ElevationMapGround_1.test`: an inline ASCII grid that is a plane tilted along the longitude. The profile along the slope has a sample spacing of one cell, elevations that rise linearly, the reference radius `wgs84::MEAN_RADIUS`, and end heights equal to the configured altitudes minus the terrain. A second case crosses the border between two inline grids and expects a continuous profile. A third case ends outside the grids and expects the error of A1.
+- `TerrainProfile_ElevationMapGround_2.test`: the same grid under `Wgs84AnchoredGeographicCoordinateSystem` over a 50 km path at latitude 47°. The probe compares each profile elevation with the elevation at the exactly converted scene point of the same fraction of the line, on a grid whose slope makes a 1 m horizontal error visible. This bounds the waypoint approximation of D8.
+- `ElevationMapGround_Projection_1.test`: `computeGroundProjection()` and `computeGroundNormal()` on the tilted plane give the interpolated elevation and the normal of the plane.
+
+Verification: A1 and A2 through the production module and the production file path for ASCII grids. Limit: no test loads a `.hgt` file through the module, because a valid file is 2.9 MB; the reader is covered by C2, and the choice of the reader from the file name is covered only by the example of C10.
+
+### C4: radio: add: knife-edge diffraction computations over a terrain profile
+
+Purpose and scope: plain functions in `src/inet/physicallayer/wireless/common/pathloss/` for the Fresnel parameter, J(ν), the Earth bulge, and the clearance of a profile relative to the line between the antennas. No module uses them yet.
+
+Tests to write: `tests/unit/KnifeEdgeDiffraction_1.test`. The external reference ([TR-VALIDATE-EXTERNAL](../../doc/project/rule/testing.md#tr-validate-external)) is the exact knife-edge loss from the Fresnel integrals, −20·log10(|F(ν)|), for which J(ν) is an approximation: the test lists exact values for ν = −0.7, 0, 1 and 2.4, computed outside INET (the script and its output go into `plan/evidence/terrain-radio-propagation/`), and requires J(ν) within 0.5 dB of each, and exactly 0 at and below −0.78. The value at ν = 0 has a closed form, 20·log10(2) = 6.02 dB. It also checks ν for one hand-computed geometry, the bulge at the middle of a 20 km path for k = 4/3 (5.88 m for R = 6371 km) and for an infinite radius (0), the clearance of a three-sample profile, and the subdivision of D15: a two-sample profile of 1 km yields points 10 m apart with linearly interpolated elevations, and a profile whose gaps are already shorter is returned unchanged.
+
+Verification: the computation claims behind A4 and A7. The reference is equation 30 of the recommendation (section 4.6).
+
+### C5: TerrainLineOfSightPathLoss: add: path loss that terrain blocks
+
+Purpose and scope: `TerrainPathLossBase` and the first model. The base cannot be tested without a concrete model, and this model is the smallest one, so the two do not divide. It also adds the "Path Loss Models" entry of the users guide and the release note `doc/whatsnew/compatible/radio-terrain-path-loss.txt`, which C6 to C9 extend.
+
+Tests to write, in `tests/module/`, on one fixture: a `ScalarRadioMedium`, a physical environment with an `ElevationMapGround` on an inline ASCII grid, a `SimpleGeographicCoordinateSystem`, and two `WirelessHost` nodes with `ApskScalarRadio`, placed by latitude, longitude and altitude, of which one sends one ping. The observation is the reception power in the log line of the receiver's "Reception started", which the existing [LogNormalShadowing_Correlated_1.test](../../tests/module/LogNormalShadowing_Correlated_1.test) extracts the same way. This path enters through the radio medium and the analog model, so it shows that the model is integrated, which a call to the functions of C4 cannot show.
+
+- `TerrainPathLoss_LineOfSight_1.test`: a grid with one ridge of 300 m between hosts 10 km apart with 10 m masts. Case 1, ridge present: no reception with a non-zero power. Case 2, the same grid without the ridge: the free-space power, given in the test with its formula. Case 3, masts of 400 m over the ridge: the free-space power (A6).
+- `TerrainPathLoss_Errors_1.test`: no `ground` submodule gives the error of A8; a host at altitude 0 over terrain at 100 m gives the error of D13.
+- `TerrainPathLoss_FlatGround_1.test`: `FlatGround`, hosts 1 km apart at 50 m: the same power as a run of the same network with `FreeSpacePathLoss` (A3 for this model; C6 to C9 add their model to this test).
+
+Verification: A6, A8, and A3 for the first model.
+
+### C6: SingleKnifeEdgePathLoss: add: diffraction over the dominant terrain edge
+
+Purpose and scope: the reduction to the sample with the largest ν, the module, its documentation entry.
+
+Tests to write: `tests/unit/TerrainDiffraction_SingleKnifeEdge_1.test` gives the reduction a hand-written profile with two peaks and expects the peak with the larger ν, including a case where the lower peak wins because it is closer to an end. `tests/module/TerrainPathLoss_SingleKnifeEdge_1.test` uses the fixture of C5 with one ridge and `effectiveEarthRadiusFactor = inf`, so that the expected value needs no bulge: the test states the geometry, the hand-computed ν, J(ν) and the expected power (A4). A grazing case over `FlatGround`, with both antennas 1.5 m high and 1 km apart at 2.4 GHz, expects the loss of the midpoint, where the clearance of 1.5 m against a first Fresnel zone radius of 5.59 m gives ν = −0.38; this shows that D15 reaches the production path. A second configuration of the same test uses `DimensionalRadioMedium` at two centre frequencies and expects the two powers to differ by the difference of J(ν) at the two wavelengths (A7).
+
+Verification: A4, A7, and A3 through the extended flat-ground test.
+
+### C7: BullingtonPathLoss: add: diffraction over the Bullington equivalent edge
+
+Purpose and scope: the horizon-ray construction (D9), the module, its documentation entry.
+
+Tests to write: `tests/unit/TerrainDiffraction_Bullington_1.test` with a two-peak profile whose horizon rays intersect at a hand-computed point, and with a clear path, where the construction takes the point with the largest ν. `tests/module/TerrainPathLoss_Bullington_1.test` on a two-ridge grid, with the expected power derived in the test from the equivalent edge and the correction term.
+
+Verification: A5 for this method. The expected values follow equations 49 to 57 of the recommendation (section 4.6), which the source comments cite by number.
+
+### C8: EpsteinPetersonPathLoss: add: diffraction over successive terrain edges
+
+Purpose and scope: the stretched-string reduction, the module, its documentation entry.
+
+Tests to write: `tests/unit/TerrainDiffraction_EpsteinPeterson_1.test`: a profile with three peaks of which the middle one lies under the string between the other two, so it expects two edges, each with its height above the line between its neighbours; a one-peak profile expects the same single edge as C6; a clear path expects the rule of D11; a rounded hill given by five consecutive samples that all touch the string expects one edge (D16). `tests/module/TerrainPathLoss_EpsteinPeterson_1.test` on the two-ridge grid of C7, with the expected power as the sum of the two hand-computed J(ν).
+
+Verification: A5 for this method. The external reference for the two-ridge value is the published definition of the method (U2).
+
+### C9: DeygoutPathLoss: add: diffraction over the main terrain edge and its sub-edges
+
+Purpose and scope: the main-edge reduction limited to three edges (D10), the module, its documentation entry.
+
+Tests to write: `tests/unit/TerrainDiffraction_Deygout_1.test`: a three-peak profile expects the main edge and one sub-edge on each side, with the sub-edge heights measured from the lines between the main edge and the ends; a five-peak profile still expects three edges; a main edge with ν ≤ −0.78 expects no loss; the rounded hill of C8 expects one edge and no sub-edge on the same hilltop (D16). `tests/module/TerrainPathLoss_Deygout_1.test` on the two-ridge grid of C7.
+
+Verification: A5 for this method, with the reference of U2.
+
+### C10: examples: add: radio propagation over a real-world terrain
+
+Purpose and scope: `examples/wireless/terrain/` with a network of a few stationary radios on both sides of a hill, one configuration for each of the five models and one for `FreeSpacePathLoss`, and an ASCII grid of about 10 km × 10 km at 3 arc-second resolution cropped from SRTM data (about 60 KB; the largest map file in the repository today is `examples/openstreetmap/obuda.osm` at 2.7 MB). A README beside the grid states its source, its licence and the `gdal_translate` command that produced it. The proposed area is the Buda hills, next to the area of the existing OpenStreetMap example; the final choice is made at implementation.
+
+Verification: each configuration runs to its time limit, and the reception powers of one link across the hill are ordered as the models predict (free space highest, line of sight none). This is a demonstration, not a validation against measurements. Whether the example owes fingerprint entries is U4.
+
+## 7. Verification methods and expected results
+
+Nothing in this plan has been executed except the benchmark of section 2. All results below are expectations.
+
+Build before any test, from the checkout root, as [run-the-gates.md](../../doc/project/guide/run-the-gates.md) prescribes: `make -j$(nproc) MODE=debug`. The probe module of C1 is part of the unit test library under `tests/unit/lib/`, which the unit test runner builds.
+
+The runner commands have the form that the repository's own documents use (for example `tests/protocol/wifi/5ghz-band-centers.md` line 52); the selectors are proposed, because their targets do not exist yet:
+
+```sh
+opp_run_unit_tests --load . -p inet -m debug -f '(TerrainProfile|ElevationGrid|ElevationMapGround|KnifeEdgeDiffraction|TerrainDiffraction)_.*\.test$'
+opp_run_module_tests --load . -p inet -m debug -f 'TerrainPathLoss_.*\.test$'
+doc/project/enforcement/check-architecture.sh src/inet/environment
+doc/project/enforcement/check-architecture.sh src/inet/physicallayer/wireless/common/pathloss
+doc/project/enforcement/whatsnew.py check
+```
+
+For A9, run the fingerprint entries of `examples/mobility`, `showcases/wireless/pathloss`, `showcases/wireless/errorrate` and `tutorials/wireless` with the working-directory selector of `opp_run_fingerprint_tests` after C1; all are expected to pass unchanged. Each commit must build and pass its own tests ([PR-SERIES-BUILDS](../../doc/project/rule/pull-request.md#pr-series-builds)), and a release build (`make -j$(nproc) MODE=release`) is a compile check before a push.
+
+**What the tests cannot establish.** They show that each model computes what its definition says. They do not show that any of these methods predicts a real path well; that would need measurements or the validation data of a full model (F3, F4). They do not cover `.hgt` loading through the module (C3), the `OsgEarthGround` override (U3), or run time at scale.
+
+## 8. Risks, unresolved decisions, and approval scope
+
+**Unresolved assumptions.**
+
+- U1. Resolved in revision 2. The formulas attributed to ITU-R P.526 were written from memory in revision 1 and are now checked against the recommendation in force; section 4.6 gives the result. Nothing remains blocked by it.
+- U2. The two-ridge reference values of C8 and C9 need a source outside INET. Section 4.3 of the recommendation defines the geometry of both two-edge forms (each edge as the source for the next, and a main edge with a secondary edge on the sub-path), and the tests can cite it for which heights and distances enter each ν. The models do not apply the two-edge correction terms of that section (equations 39 and 41), which are defined for two edges only, so the totals are a hand calculation from that geometry, written out in the test. To strengthen it: a published worked example with more than two edges, if one is found.
+- U3. `OsgEarthGround` is not compiled locally or in the CI, so its override of C1 cannot be verified here. After D14 it is a declaration and one statement that throws. To check: build once with an OMNeT++ that has osgEarth.
+- U4. Whether a new example owes entries in `tests/fingerprint/store.json`. Existing examples under `examples/wireless/` have entries. A new entry is a recorded expectation and needs its own approval under [TR-BASELINE-DELIBERATE](../../doc/project/rule/testing.md#tr-baseline-deliberate). This affects C10 only.
+- U5. C10 needs a download of SRTM data from an outside source and a statement of its licence. SRTM data is published by NASA and the USGS without restrictions on use; the exact source and wording are confirmed at implementation.
+
+**Risks.**
+
+- The cost of a profile for each reception grows with the number of radios in range: about 3 µs for a 10 km path, so about 0.3 ms for a transmission with 100 receivers. This is accepted for the first version; F6 is the remedy if a study needs it.
+- Without F1, placing nodes on the terrain is manual. D13 makes the mistake visible, but the feature is awkward to use until F1 exists.
+- The Bullington and Deygout variants (D9, D10) are choices among published variants. The documentation of each model must state its variant so that a user can compare results with other tools.
+
+**Approval scope.** The header of this plan records the approval and what it covers. Two items remain for the maintainer: the confirmation of the Bullington correction term (D9), which C7 implements as proposed unless the maintainer decides otherwise, and new fingerprint entries for the example (U4), which need a separate decision. No sealed path is involved.
