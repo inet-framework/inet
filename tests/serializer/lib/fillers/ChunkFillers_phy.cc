@@ -122,16 +122,13 @@ void addFillers_phy(std::vector<ChunkFiller>& fillers)
         p->setFragmentNumber(v.uint(2)); // index into fragmentNumberValues[4], 0..3
     }});
 
-    // --- IEEE 802.11 FHSS PHY header: chunkLength is a fixed b(32) (12+4+16 bits, no
-    // padding), matching the .msg default. lengthField is inherited from the
-    // Ieee80211PhyHeader base but Ieee80211FhssPhyHeaderSerializer never reads or
-    // writes it -- filled anyway (harmless: it never reaches the wire either way) so
-    // the coverage gate sees every inherited field touched.
+    // --- IEEE 802.11 FHSS PHY header: the inherited PSDU length and PLW agree.
     fillers.push_back({"inet::physicallayer::Ieee80211FhssPhyHeader", "", [](Chunk *c) {
         auto p = check_and_cast<physicallayer::Ieee80211FhssPhyHeader *>(c);
         FillValues v;
-        p->setLengthField(B(v.u16())); // not on the wire for this subtype; see above
-        p->setPlw(v.uint(12));
+        auto length = 1 + v.uint(12) % 4095;
+        p->setLengthField(B(length));
+        p->setPlw(length);
         p->setPsf(v.uint(4));
         p->setFcs(v.u16());
         // fcsMode: left as set by commonSetup (FCS_COMPUTED)

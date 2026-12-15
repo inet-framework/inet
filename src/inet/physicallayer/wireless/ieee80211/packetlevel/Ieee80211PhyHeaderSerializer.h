@@ -15,12 +15,14 @@ namespace inet {
 namespace physicallayer {
 
 class Ieee80211DsssPhyHeader;
+class Ieee80211FhssPhyHeader;
 
+INET_API uint16_t computeIeee80211FhssPlcpHec(const Ieee80211FhssPhyHeader& header);
 INET_API uint8_t computeIeee80211DsssLengthExtension(uint8_t signal, int64_t psduOctets);
 INET_API uint16_t computeIeee80211DsssPlcpCrc(const Ieee80211DsssPhyHeader& header);
 
 /**
- * Converts between Ieee80211FhssPhyHeader and binary network byte order IEEE 802.11 FHSS PHY header.
+ * Converts between Ieee80211FhssPhyHeader and the IEEE 802.11 FHSS PHY wire format.
  */
 class INET_API Ieee80211FhssPhyHeaderSerializer : public FieldsChunkSerializer
 {

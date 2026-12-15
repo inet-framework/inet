@@ -1,0 +1,103 @@
+%description:
+Check FHSS PLW, PSF and HEC against wire vectors derived from IEEE 802.11-2012,
+14.4.3.3.2 through 14.4.3.3.4. Exercise encapsulation, receive verification
+and both ends of the valid PSDU length range.
+
+%includes:
+#include "inet/common/ProtocolTag_m.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Band.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211Channel.h"
+#include "inet/physicallayer/wireless/ieee80211/mode/Ieee80211FhssMode.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Radio.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Tag_m.h"
+#include "inet/physicallayer/wireless/ieee80211/packetlevel/Ieee80211Transmitter.h"
+
+using namespace inet;
+using namespace inet::physicallayer;
+using namespace inet::units::values;
+
+%global:
+class TestFhssRadio : public Ieee80211Radio {
+  public:
+    using Ieee80211Radio::encapsulate;
+    using Ieee80211Radio::decapsulate;
+    void configure(const ITransmitter *tx) {
+        transmitter = tx;
+        fcsMode = FCS_COMPUTED;
+    }
+};
+
+%activity:
+Ieee80211Transmitter transmitter;
+transmitter.setChannel(new Ieee80211Channel(&Ieee80211CompliantBands::band2_4GHz, 1));
+transmitter.setPower(mW(10));
+TestFhssRadio radio;
+radio.configure(&transmitter);
+auto require = [](bool condition, const char *message) {
+    if (!condition)
+        throw cRuntimeError("%s", message);
+};
+
+struct Sample {
+    int length;
+    const IIeee80211Mode *mode;
+    int psf;
+    std::vector<uint8_t> bytes;
+};
+const Sample samples[] = {
+    {1, &Ieee80211FhssCompliantModes::fhssMode1Mbps, 0, {0x01, 0x00, 0x9F, 0x16}},
+    {0x123, &Ieee80211FhssCompliantModes::fhssMode1Mbps, 0, {0x23, 0x01, 0x95, 0x17}},
+    {0x123, &Ieee80211FhssCompliantModes::fhssMode2Mbps, 4, {0x23, 0x41, 0x91, 0x55}},
+    {4095, &Ieee80211FhssCompliantModes::fhssMode2Mbps, 4, {0xFF, 0x4F, 0x74, 0x4A}},
+};
+for (const auto& sample : samples) {
+    Packet packet("fhss", makeShared<ByteCountChunk>(B(sample.length)));
+    packet.addTag<Ieee80211ModeReq>()->setMode(sample.mode);
+    radio.encapsulate(&packet);
+    auto header = packet.peekAtFront<Ieee80211FhssPhyHeader>();
+    require(header->getPlw() == sample.length && header->getPsf() == sample.psf,
+            "The transmitter must populate FHSS PLW and PSF");
+    require(packet.peekDataAt<BytesChunk>(b(0), B(4))->getBytes() == sample.bytes,
+            "The FHSS wire header differs from the reference vector");
+    for (int octet = -1; octet < 4; octet++) {
+        auto bytes = sample.bytes;
+        if (octet >= 0)
+            bytes[octet] ^= 0x02;
+        Packet received("fhss-received", makeShared<BytesChunk>(bytes));
+        received.insertAtBack(makeShared<ByteCountChunk>(B(sample.length)));
+        received.addTag<PacketProtocolTag>()->setProtocol(&Protocol::ieee80211FhssPhy);
+        received.addTag<Ieee80211ModeInd>()->setMode(sample.mode);
+        if (octet < 0)
+            require(received.peekAtFront<Ieee80211FhssPhyHeader>()->getLengthField() == B(sample.length),
+                    "The receiver must restore the PSDU length from PLW");
+        radio.decapsulate(&received);
+        require(received.hasBitError() == (octet >= 0), "The FHSS HEC must detect each flipped bit");
+    }
+}
+
+for (int length : {0, 4096}) {
+    Packet packet("invalid-fhss");
+    if (length != 0)
+        packet.insertAtBack(makeShared<ByteCountChunk>(B(length)));
+    packet.addTag<Ieee80211ModeReq>()->setMode(samples[0].mode);
+    bool rejected = false;
+    try {
+        radio.encapsulate(&packet);
+    }
+    catch (const cRuntimeError& error) {
+        rejected = std::string(error.what()).find("FHSS PSDU length") != std::string::npos;
+    }
+    require(rejected, "The transmitter must reject PSDU lengths outside 1–4095 octets");
+}
+
+// A correctly checksummed zero PLW is still an invalid wire header.
+const std::vector<uint8_t> zeroPlw = {0x00, 0x00, 0x47, 0x0F};
+Packet invalid("zero-plw", makeShared<BytesChunk>(zeroPlw));
+require(invalid.peekAtFront<Ieee80211FhssPhyHeader>(B(4), Chunk::PF_ALLOW_INCORRECT)->isIncorrect(),
+        "The receiver must reject zero PLW even when the HEC matches");
+EV << "FHSS PLCP header wire format verified.\n";
+
+%contains: stdout
+FHSS PLCP header wire format verified.
