@@ -711,6 +711,97 @@ The second session (from 2026-12-09) works on another machine, with other places
     grows to 241300`. A re-review could not derive 241300 from Linux: the arithmetic of
     tcp_input.c gives 241753 or 240447 with the inferred inputs. Decide the source of the values
     of Dynamic Right-Sizing (D4), then pin them or remove the pin.
+  - Started on 2026-12-15 (the user: "yes"). The Vegas paper (R5): "TCP Vegas: End to End
+    Congestion Avoidance on a Global Internet" (Brakmo and Peterson, IEEE JSAC 13(8), 1995), a
+    22-page public text, probably the preprint of the journal article, from the course page
+    `cs.princeton.edu/courses/archive/fall06/cos561/papers/vegas.pdf`; in `standards/` of the
+    evidence folder as PDF, text and a picture of each page (the text lacks the Greek letters, so
+    a passage with alpha, beta or gamma is read from its page picture), and a copy in
+    `standards/papers/` of the review folder. Page 7: "define two thresholds, α < β", and the
+    window grows when Diff < α and shrinks when Diff > β.
+  - Scope: the 10 tests (`wrong-6`: TcpAlgorithmClassVegas, TcpAlgorithmClassVegasDupack,
+    TcpVegasGammaLinux; `other-29`: TcpVegasAlphaInvalid, TcpVegasBetaInvalid,
+    TcpVegasGammaInvalid; `other-30`: TcpVegasBetaLinux, TcpMaxReorderingLinux, tcp_push_write_2;
+    `other-31`: tcp_persist_1), TcpVegasBetaOther (a CONFLICT that S6 left for the paper),
+    tcp_rcv_space_3 (from S1), and the UNCLEAR parts of tcp_persist_3 and tcp_persist_4 that
+    the answer of `other-31` decides. Two groups ask for a decision of the user: `other-29`
+    (whether the range of the Vegas thresholds is a decision of the model) and `other-31`
+    (whether the ACKs of a zero-window octet probe are duplicate ACKs).
+  - The user approved about 1.5 M tokens for S8 on 2026-12-15 ("yes"). Two repair agents (brief
+    `s8-agent-brief.md`, clusters `s8-clusters/s8-a.md`, the Vegas rules by the paper, and
+    `s8-b.md`, TcpMaxReorderingLinux, tcp_push_write_2 and tcp_rcv_space_3), worktrees
+    `wt-s8-a` and `wt-s8-b` (remove them at the end of S8); the lead applies the two decisions.
+  - The two agents (about 0.73 M tokens; reports `runs/s8-a`, `runs/s8-b`). s8-a: the paper gives
+    neither the window of 2 segments after a timeout nor the rule of three quarters, so `wrong-6`
+    stays WRONG; TcpAlgorithmClassVegas (now separated by the slow start of the paper),
+    TcpVegasBetaLinux and TcpVegasBetaOther pass; TcpAlgorithmClassVegasDupack, TcpVegasGammaLinux
+    and the new Rfc5681TimeoutWindowVegas fail as F-S8-a-2, F-S8-a-3 and F-S8-a-1 (items 54 to
+    56); TcpVegas.ned names the paper, the Diff of the paper and the exit window of INET, in place.
+    s8-b: TcpMaxReorderingLinux, tcp_push_write_2 and tcp_rcv_space_3 check only what a source
+    gives and pass; the comment of skRcvbuf in TcpCommand.msg names the growth by
+    windowAutoTuning. The lead applied R13 (TcpVegas.ned states the range of the thresholds) and
+    R14 (the comment of zeroWindowProbe), and fixed the observation column of TcpMaxReorderingLinux
+    in `doc/project/evidence/model/tcp/parameters.md`. Protocol suite: 447 PASS, 19 failures (the
+    16 of before and the three new findings); module suite: the same 49 failures (both on the tip
+    `b8b47ba1b3`, `runs/s8-tip`).
+  - Review round 1 on the tree of `b8b47ba1b3`: 3 packets `s8r-01` to `s8r-03`, 14 tests (the 8 tests
+    of the clusters, the new Rfc5681TimeoutWindowVegas, the three Invalid tests of R13, and
+    tcp_persist_1 and tcp_persist_3 of R14), one fresh Opus reviewer each; known points
+    `tools/known-s8.md`, notes `runs/s8-notes.tsv`. **12 of 14 OK** (log `runs/s8-rereview.md`).
+    TcpAlgorithmClassVegasDupack is WEAK: the age condition of the paper (p. 4) is not checked, and
+    no ssthresh signal is required. TcpVegasBetaLinux is OVERSPEC: it requires the decrease in one
+    step, as Linux, where the paper (p. 7) and TcpVegas.ned:19 also allow a decrease spread over the
+    round trip. Round 2: one repair agent (cluster `s8r2-clusters/s8r2.md`) in `wt-s8-a` at
+    `ae9980968a`; both points hold. TcpVegasBetaLinux now compares cwnd only at the ends of the
+    round trips, so one step (Linux) and a spread decrease (the paper) both pass.
+    TcpAlgorithmClassVegasDupack requires the ssthresh signal at the retransmission and adds a
+    duplicate ACK for a segment at most 10 ms old, which must not be sent again; the paper gives no
+    formula of the timeout, so the test does not check where between 10 ms and 0.18 s it lies.
+    Merged as two fixups (tip `3e1ca2e1e1`); the protocol suite has the same 19 failures. Review
+    round 2: packet `s8r2-01`, **1 of 2 OK** (TcpAlgorithmClassVegasDupack). TcpVegasBetaLinux is
+    WEAK for a new point: Diff stays far above beta up to 3 s, so the value 4 is never exercised,
+    and beta 3, beta 5 or Diff in bytes also pass. S8 used about 1.45 M tokens of the 1.5 M. The
+    user approved about 0.35 M more for round 3 on 2026-12-15 ("yes"; S8 about 1.85 M): one repair
+    agent (cluster `s8r3-clusters/s8r3.md`) in `wt-s8-a` at `3e1ca2e1e1` runs TcpVegasBetaLinux
+    until the decrease stops and requires the window to settle in a band around path + beta, as
+    narrow as the RTT measures of the paper and of Linux allow. The point held: in the old scenario
+    the decrease of the model stopped at the ssthresh of the exit, because below it the model takes
+    up slow start again (F-S8r3-1, item 57, new failing test TcpAlgorithmClassVegasLinearMode). On a
+    path of 25.91 segments with gamma 10, both measures stop beta 4 at 29 segments, beta 3 at 28 and
+    beta 5 at 30, so the test now requires the stop at 29; it passes. The nearest Diff is 0.05
+    segments from beta, so the path is sensitive to a change of the frame size or the delays. Tip
+    `bd3b4a08f1`; protocol suite: 447 PASS, 20 failures (the 19 of before and the new test). Review
+    round 3: packet `s8r3-01`, **1 of 2 OK** (TcpAlgorithmClassVegasLinearMode). TcpVegasBetaLinux
+    is OVERSPEC: the paper's WindowSize is the congestion window, which the model counts in units of
+    1460 bytes while a segment carries 1448 bytes with the timestamp option; with that reading and a
+    spread decrease, a correct Vegas stops at 28 segments. Proposed repair: timestamps off on host1
+    (RFC 7323 MAY), so that cwnd equals the bytes in flight. S8 used about 1.78 M tokens. The user
+    approved about 0.25 M more for round 4 on 2026-12-15 ("Yes"; S8 about 2.05 M): the agent of
+    round 3 continues in `wt-s8-a` at `bd3b4a08f1`. TcpVegasBetaLinux now turns timestamps off on
+    host1, counts in 1460-byte segments and centres the path at 25.93 segments; a decrease spread
+    over the round trip with per-ACK steps cut to whole bytes leaves cwnd a remainder above its full
+    segments, so the test also accepts the stop at 28 when that observed remainder is above 96
+    bytes, and says that it then does not separate beta 3 or 5. Tip `2d2b629794`; the protocol
+    suite has the same 20 failures. Review round 4: packet `s8r4-01`; the repair holds, and the one
+    false sentence (the ssthresh bound of the description) the lead fixed with the words of the
+    reviewer, text only. **All 15 tests of S8 have the verdict OK.** S8 used about 1.96 M tokens
+    (log `runs/s8-rereview.md`).
+  - Landing (prepared on 2026-12-15, steps in `runs/s8-landing-todo.md`): the fixups squashed into
+    their commits, whose messages follow the final tests. The passing part first: the record of
+    the S7 landing, the commit of R14, the commits of s8-a and s8-b, the commit of R13, the fix of
+    the catalog and this record; then the 46 commits of failing tests: the 42 of S3 to S6 and the
+    4 of S8 (F-S8-a-1, F-S8-a-2, F-S8-a-3, F-S8r3-1). In the passing part tcp_rcv_space_3 cites the
+    lines of TcpCommand.msg of master; S9 item 23 moves them. Only the passing part is pushed,
+    after the user approves the file diffs.
+  - The catalog of the parameter tests (`doc/project/evidence/model/tcp/parameters.md`, checked by
+    `tests/protocol/tcp/parameter/check_catalog.py`, which no CI job runs) had two errors on master:
+    S5 (`32bba8eabc`, #1665) changed TcpCubicBetaOther to 0.3, and its row kept 0.5. A new passing
+    commit fixes the row. The rows of the changed Vegas tests (`Tcp.tcpAlgorithmClass:vegas`,
+    `:vegas-dupack`, `TcpVegas.gamma:linux`) and of two failing commits of S6
+    (`TcpCubic.delta:settling` 1s, and the new `Tcp.adaptiveDelayedAcks:linux-read`) went into the
+    commits of their tests by fixups, with a sentence in each message. `scripts/gates.sh` runs the
+    check since then. Tip after the squash: `3ba041231e` (R13), then `ae9980968a` (the catalog);
+    the tree equals the tree before the squash. One error stays inside the failing commits (item 51).
 - [ ] **S9 Model findings.** The list of all failing repaired tests: test, source line, behavior,
   and the class "not implemented" or "defect". For each defect, a size estimate of the model
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
@@ -792,7 +883,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         The failing commit of `tcp_zerocopy_1` adds 3 lines to TcpCommand.msg after line 308 and
         changes lines of TcpZerocopyTag.msg, so at its landing it must also move the citations of
         the later lines in `tcp_accecn_option_10`, `tcp_reordering_1`, `tcp_sndbuf_limited_1` and
-        `tcp_fastopen_zerocopy_1`, which give the numbers of master (found at the landing of S6).
+        `tcp_fastopen_zerocopy_1`, which give the numbers of master (found at the landing of S6),
+        and in `tcp_rcv_space_3` (skRcvbuf and bytesReceived; found in S8).
     24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
         tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
     25. Item 2 gets the new test `tcp_tlp_7` (no probe before an RTT sample).
@@ -808,8 +900,13 @@ The second session (from 2026-12-09) works on another machine, with other places
     28. F-s5e-1 (found in S5): a long write gets PSH only at its end, where Linux sets the forced
         PSH on every second full skb (tcp.c:687-695, 1388-1393; size goal from the MSS less the option
         bytes, tcp.h:840-848; `TcpPushSegmentsOnWriteBoundaryLongWrite`); the model computes the size
-        goal from an MSS of 1460 and puts the mark where no segment ends; small; `tcp_push_write_2`
-        moves its pinned mark with the repair.
+        goal from an MSS of 1460 and puts the mark where no segment ends; small. Check the expected
+        value again before the repair (found in S8, `runs/s8-b/notes/item-28-tcp-grow-skb.txt`):
+        Linux 7.1.3 also has tcp_grow_skb() in tcp_write_xmit() (tcp_output.c:2923-2947, 3017-3019),
+        which pulls the next skb into a marked head and splits it, and tso_fragment() keeps PSH only
+        on the second part (tcp_output.c:2425-2428), so in the scenario of the test Linux can set
+        PSH on fewer segments than every second. Since S8, `tcp_push_write_2` pins only the PSH
+        marks that Linux sets in every case, so it no longer moves with this repair.
     29. F-s5r1-1 (found in S5): with recover set at each fast retransmit (RFC 6582 step 2,
         rfc6582.txt:243-250), TcpWestwood starts a second fast retransmit at the third duplicate ACK
         below recover, because it sets recover only at a timeout
@@ -921,7 +1018,9 @@ The second session (from 2026-12-09) works on another machine, with other places
     51. F-B1-5 (found in S6): TcpCubic.delta defaults to 10 ms, where Linux discards the delay
         samples for HZ, 1 s, after the start of an epoch (tcp_cubic.c:459-461; rule D4); delay_min
         falls 0.11 s after the start (TcpCubic.ned:22); `TcpCubicDeltaSettling` (passes with delta =
-        1s); small.
+        1s); small. Open point for the repair (found in S8): `check_catalog.py` wants the ini of the
+        test to set `delta = 1s`, but the test keeps delta at its default to pin the default; the
+        repair sets the default and decides how the test meets the check.
     52. F-s6r2-a-1 (found in S6): the zero-copy completion of a SEND whose data goes on a Fast Open
         SYN comes at the ACK that covers the data in Linux (skb_zcopy_set(), tcp_output.c:4247;
         tcp_output.c:4271; tcp_ack(), tcp_input.c:6900; tcp_clean_rtx_queue(), tcp_input.c:3698);
@@ -932,6 +1031,37 @@ The second session (from 2026-12-09) works on another machine, with other places
         AccECN" (rfc9768.txt:1222-1224) and else for r.cep (rfc9768.txt:1331-1334), but section
         3.1.5 lets a client ignore the flags of a SYN-ACK after ESTABLISHED (rfc9768.txt:954-956);
         by R10.10 `tcp_accecn_option_5` accepts W, as the model and Linux send it, and r.cep.
+    54. F-S8-a-1 (found in S8): TcpVegas sets cwnd to two segments after a timeout, where RFC 5681
+        gives the loss window of one segment, a MUST (rfc5681.txt:403-405), and the Vegas paper keeps
+        the timeout of Reno (p. 5, 17; one segment after a loss, p. 10); TcpVegas.cc:95-96;
+        `Rfc5681TimeoutWindowVegas` (new; cwnd 2920 given); small (one line).
+    55. F-S8-a-2 (found in S8): TcpVegas sets no ssthresh at a fast retransmit and cuts the window
+        by a quarter, where RFC 5681 gives ssthresh = max(FlightSize / 2, 2*SMSS) and cwnd =
+        ssthresh + 3*SMSS (rfc5681.txt:379, 483-489), the paper names no amount of its own (p. 4-5,
+        20) and Linux halves (tcp_vegas.c:317); TcpVegas.cc:329-340; `TcpAlgorithmClassVegasDupack`
+        (since round 2 of S8: ssthresh inf, not signalled at the retransmission, where at most 10220
+        and a signal are expected, and cwnd 20440, where at most 14600); small; the class tests of NewReno, Reno, Westwood, Tahoe
+        and Cubic name the old Vegas behavior in their descriptions, so check their separation.
+    56. F-S8-a-3 (found in S8): the slow start of TcpVegas compares the mean RTT of the ACKs of a
+        round trip of growth, which met a passing queue, where the paper measures with a
+        distinguished segment while the window is fixed (p. 7, 12); TcpVegas.cc:131-133, 256-259;
+        `TcpVegasGammaLinux` (exit at 35040 bytes, expected in (50335, 101087]); small in code,
+        moderate in reach (every slow start of Vegas, the Vegas module tests and fingerprints).
+    57. F-S8r3-1 (found in round 3 of S8): after slow start, TcpVegas takes up slow start again
+        when the decrease of the linear mode brings cwnd below the ssthresh of the exit, and grows
+        with about 13 extra segments in the network, where the paper changes from slow-start mode
+        to linear increase/decrease mode without a way back (p. 12) and grows only when Diff <
+        alpha (p. 7), and Linux lowers ssthresh to cwnd at each decrease (tcp_vegas.c:264-266);
+        TcpVegas.cc:168 (with the exit ssthresh of line 181); `TcpAlgorithmClassVegasLinearMode`
+        (new; cwnd grows from 68620 to 70080 at 3.99 s); small (ssthresh = min(ssthresh, cwnd) at a
+        decrease, as Linux), and reaches each Vegas run whose decrease passes half the exit window.
+    - Candidates of S8 without a test: the defaults alpha = 2 and beta = 4 of TcpVegas are the
+      values of Linux (tcp_vegas.c:44-45), where the paper sets 1 and 3 (p. 8; rule D3); the
+      threshold of TcpVegas at a timeout is min(cwnd, send window) / 2 (TcpVegas.cc:80, a FIXME),
+      as the Reno of the paper (p. 11), where RFC 5681 gives FlightSize / 2 (rfc5681.txt:377-379);
+      the receive space and the advmss of STATUS ignore the 12 bytes of the timestamp option
+      (14600 and 1460, where Linux gives 14480 and 1448; tcp_input.c:773-774, 6924, 7224;
+      TcpConnectionUtil.cc:3616; `runs/s8-b/candidates/rcv-space-advmss/`).
     - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
       rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
       over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
@@ -1085,6 +1215,28 @@ Settled by the user on 2026-12-09:
   test that runs LinuxTcp includes a base. The other two options were a regular expression or an
   own value in each of the 40 tests (about 0.5 M tokens) and the default true, as Linux, which
   moves the RTO of every TCP connection and so many baselines (a model change for S9).
+- **R13 The range of the Vegas thresholds** (2026-12-15, "agreed", group `other-29`): the check of
+  the model (0 <= alpha <= beta and 0 <= gamma, else the run stops with an error, TcpVegas.cc:49)
+  is a decision of the model, and TcpVegas.ned states it, in place, with the paper: it defines
+  "two thresholds, α < β" (Vegas paper p. 7) and wants α greater than zero (p. 8), and the model
+  also accepts α = 0 and α = β. TcpVegasAlphaInvalid, TcpVegasBetaInvalid and
+  TcpVegasGammaInvalid stay, and quote the comment. The other options were the strict range of
+  the paper (a model change) and no check, as Linux (a model change, and the three tests go).
+- **R14 The ACK of a zero-window probe** (2026-12-15, "ye", after the question which way is more
+  correct and future-proof; group `other-31`): the ACK of a zero-window octet probe is no
+  duplicate ACK. The five conditions of RFC 5681 section 2 hold for it (rfc5681.txt:178-185), but
+  the probe octet lies beyond a zero window, which the receiver answers with window zero (RFC
+  9293 section 3.8.6.1), so the ACK shows no lost or reordered segment, the event that a
+  duplicate ACK reports (rfc5681.txt:421-424); counting it would retransmit an octet that is not
+  lost and halve ssthresh without congestion. Linux probes without data (tcp_xmit_probe_skb()),
+  so the question does not arise there; FreeBSD resets its count of duplicate ACKs while its
+  retransmission timer does not run (`if (!tcp_timer_active(tp, TT_REXMT)) tp->t_dupacks = 0;`).
+  By R10.10 the generally accepted behavior of the model decides. The comment of zeroWindowProbe
+  (Tcp.ned:524) states it in place; tcp_persist_1 and tcp_persist_3 cite it, and their checks
+  stay; tcp_persist_4 has no such check. The other options were to accept both behaviors (the
+  test then no longer checks the hazard) and the letter of RFC 5681 (a model finding for a
+  behavior that harms and that Linux and FreeBSD do not have). Commit "tests: comment: the ACK of
+  a zero-window probe is no duplicate ACK ...".
 
 No decision is open.
 
