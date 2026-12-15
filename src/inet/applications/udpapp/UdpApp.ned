@@ -20,7 +20,7 @@ module UdpApp like IApp
 {
     parameters:
         string interfaceTableModule;
-        *.interfaceTableModule = default(absPath(".interfaceTable"));
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @application;
         @display("i=block/app");
     gates:
