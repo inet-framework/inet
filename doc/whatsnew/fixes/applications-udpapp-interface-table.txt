@@ -1,0 +1,3 @@
+UdpSourceApp and UdpSinkApp find the interface table of the network node
+
+UdpApp set the path of the interface table to a module inside the application, and no such module exists. A simulation that set multicastInterface or joinLocalMulticastGroups in UdpApp, UdpSourceApp, UdpSinkApp or UdpRequestResponseApp stopped with the error "Module not found on path". UdpApp now passes its own interfaceTableModule parameter down, which the network node sets, as EthernetApp already does. These two parameters now work without a change in the configuration.

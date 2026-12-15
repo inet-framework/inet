@@ -1,0 +1,74 @@
+%description:
+
+Checks that the multicast parameters of UdpSocketIo work in UdpSourceApp and
+UdpSinkApp. UdpSocketIo needs the interface table of the network node for the
+parameters multicastInterface and joinLocalMulticastGroups, and UdpApp gives it
+the path of the interface table.
+
+The source has one link to each receiver. It sends to a multicast address
+through eth1, so only receiver2 and receiver3 can get the packets. receiver1
+joins the multicast group on the link of eth0, and it must get nothing.
+receiver2 joins the multicast group on its interface eth0. receiver3 joins the
+groups that the network configurator gives to its interface.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.ethernet.Eth100M;
+import inet.node.ethernet.EthernetSwitch;
+import inet.node.inet.StandardHost;
+
+network UdpSocketIo_multicast
+{
+    submodules:
+        configurator: Ipv4NetworkConfigurator;
+        source: StandardHost;
+        receiver1: StandardHost;
+        receiver2: StandardHost;
+        receiver3: StandardHost;
+        switch: EthernetSwitch;
+    connections:
+        source.ethg++ <--> Eth100M <--> receiver1.ethg++;
+        source.ethg++ <--> Eth100M <--> switch.ethg++;
+        receiver2.ethg++ <--> Eth100M <--> switch.ethg++;
+        receiver3.ethg++ <--> Eth100M <--> switch.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = UdpSocketIo_multicast
+ned-path = .;../../../../src
+sim-time-limit = 9.9ms
+cmdenv-express-mode = false
+record-vector-results = false
+
+*.configurator.config = xml("<config><interface hosts='**' address='10.x.x.x' netmask='255.x.x.x'/><multicast-group hosts='receiver3' address='224.0.0.42'/></config>")
+
+*.source.numApps = 1
+*.source.app[0].typename = "UdpSourceApp"
+*.source.app[0].io.destAddress = "224.0.0.42"
+*.source.app[0].io.destPort = 1000
+*.source.app[0].io.multicastInterface = "eth1"
+*.source.app[0].source.packetLength = 100B
+*.source.app[0].source.productionInterval = 1ms
+
+*.receiver*.numApps = 1
+*.receiver*.app[0].typename = "UdpSinkApp"
+*.receiver*.app[0].io.localPort = 1000
+*.receiver{1..2}.app[0].io.multicastInterface = "eth0"
+*.receiver{1..2}.app[0].io.multicastAddresses = ["224.0.0.42"]
+*.receiver3.app[0].io.joinLocalMulticastGroups = true
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: results/General-#0.sca
+scalar UdpSocketIo_multicast.source.app[0].io packetSent:count 10
+%contains: results/General-#0.sca
+scalar UdpSocketIo_multicast.receiver1.app[0].io packetReceived:count 0
+%contains: results/General-#0.sca
+scalar UdpSocketIo_multicast.receiver2.app[0].io packetReceived:count 10
+%contains: results/General-#0.sca
+scalar UdpSocketIo_multicast.receiver3.app[0].io packetReceived:count 10
+%#--------------------------------------------------------------------------------------------------------------
