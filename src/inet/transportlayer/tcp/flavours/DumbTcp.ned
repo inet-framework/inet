@@ -7,8 +7,8 @@
 package inet.transportlayer.tcp.flavours;
 
 //
-// A very basic algorithm: a fixed retransmission timeout, no delayed ACKs, no
-// silly window avoidance and no congestion control. For tests and teaching.
+// A very basic algorithm: a fixed retransmission timeout of 2 s, no delayed
+// ACKs, no silly window avoidance and no congestion control. For tests and teaching.
 //
 simple DumbTcp extends TcpAlgorithm
 {

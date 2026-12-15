@@ -5,7 +5,10 @@ within the length and ignore the remainder of the option, treating it as
 padding". The header has a kind-174 option of length 7 (one field and 2
 bytes of padding), a kind-172 option of length 14 (three fields and 3 bytes
 of padding), and NOPs. The parser reads the fields and continues with the
-NOPs. The writer writes the same lengths, with zero bytes as padding.
+NOPs. The writer writes each option with its kind and its fields in their
+order. No source fixes the length or the padding that it writes, so the test
+accepts the received lengths (7 and 14) with any padding bytes, and the
+lengths of Table 5 (5 and 11, rfc9768.txt:1721-1734).
 
 %includes:
 #include <iomanip>
@@ -61,11 +64,13 @@ printHex(out.getData(), 20, 44);
 
 EV << ".\n";
 
-%contains: stdout
+%# the writer: kind 174 with EE1B, then kind 172 with EE0B, ECEB and EE1B; the received length with any
+%# padding, or the length of Table 5; then the NOPs, and NOP or EOL bytes as the padding of the header
+%contains-regex: stdout
 option 0: kind=174 length=7 E0B=0 CEB=0 E1B=1001
 option 1: kind=172 length=14 E0B=5 CEB=3 E1B=7
 option 2: kind=1 length=1
 option 3: kind=1 length=1
 option 4: kind=1 length=1
-options written: ae 07 00 03 e9 00 00 ac 0e 00 00 05 00 00 03 00 00 07 00 00 00 01 01 01
-.
+options written: ae (?:07 00 03 e9 [0-9a-f]{2} [0-9a-f]{2}|05 00 03 e9) ac (?:0e 00 00 05 00 00 03 00 00 07 [0-9a-f]{2} [0-9a-f]{2} [0-9a-f]{2}|0b 00 00 05 00 00 03 00 00 07)(?: 0[01])*
+\.

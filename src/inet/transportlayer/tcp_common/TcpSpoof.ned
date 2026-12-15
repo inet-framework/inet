@@ -21,7 +21,7 @@ simple TcpSpoof extends SimpleModule like ITcp
 {
     parameters:
         @class(TcpSpoof);
-        string srcAddress = default("");  // Local address; may be left empty ("")
+        string srcAddress = default("");  // Local address; may be left empty (""); over IPv4, an address that the node does not have stops the run at the time t, when the IPv4 layer refuses the segment, because a host sends no datagram whose source address is not its own (RFC 1122 section 3.2.1.3: MUST)
         string destAddress; // Destination address: the name or the address of a node; an empty value stops the run at the start
         int srcPort; // Local port number
         int destPort; // Destination port number
