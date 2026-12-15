@@ -170,7 +170,7 @@ sent first.)
 
 The best effort category is prioritized over the background priority; the best effort has lower delay.
 At around 1.3 seconds, the best effort queue runs out of the earliest packets, and the delay starts to
-fluctuate. The same thing happens to the background queue at around 1.6 seconds.
+fluctuate. The same thing happens to the background queue at around 1.9 seconds.
 It takes more time for the background priority curve to start to fluctuate because the background frames
 are sent more sporadically, so that it takes more time for the early packets in the queue to be sent.
 
@@ -181,13 +181,13 @@ The average end-to-end delay for the different access categories are summarized 
    +-------------+------------+-----------+
    |             | non-Qos    | QoS       |
    +=============+============+===========+
-   | background  | 112 ms     | 698 ms    |
+   | background  | 153 ms     | 716 ms    |
    +-------------+------------+-----------+
-   | best effort | 112 ms     | 256 ms    |
+   | best effort | 153 ms     | 361 ms    |
    +-------------+------------+-----------+
-   | video       | 112 ms     | 1.5 ms    |
+   | video       | 153 ms     | 1.4 ms    |
    +-------------+------------+-----------+
-   | voice       | 115 ms     | 0.8 ms    |
+   | voice       | 152 ms     | 0.8 ms    |
    +-------------+------------+-----------+
 
 In the QoS case, the video and voice priority delay is markedly improved compared to the non-QoS case.
@@ -231,31 +231,35 @@ delay variation) for the different access categories (approximately):
    +-------------+------------+-----------+
    |             | non-Qos    | QoS       |
    +=============+============+===========+
-   | background  | 0.77 ms    | 6.7 ms    |
+   | background  | 0.79 ms    | 9.1 ms    |
    +-------------+------------+-----------+
-   | best effort | 0.68 ms    | 1.1 ms    |
+   | best effort | 0.68 ms    | 1.9 ms    |
    +-------------+------------+-----------+
-   | video       | 1.6 ms     | 0.75 ms   |
+   | video       | 1.7 ms     | 0.60 ms   |
    +-------------+------------+-----------+
-   | voice       | 5.9 ms     | 0.45 ms   |
+   | voice       | 6.6 ms     | 0.44 ms   |
    +-------------+------------+-----------+
 
 As with the delay, the jitter is improved in the QoS case for video and voice, and worse
 for background and best effort.
 
 Let us spend a minute on explaining an artifact in the QoS jitter plot, namely
-some data points forming horizontal lines. Here is a relevant part of the plot, zoomed in:
+some data points forming a horizontal line. Here is a relevant part of the plot, zoomed in:
 
  .. figure:: media/jitter_qos_zoomed.png
     :width: 100%
 
-Some jitter data points of best effort, background, and video form horizontal lines:
-best effort at -0.25 ms, background (sparser) at -0.3 ms, and video at -1 ms. The reason
-for these data points is that HCF aggregates consecutive packets of the same access
-category into an A-MSDU, so packets generated about 0.25 ms, 0.3 ms, or 1 ms apart are
-delivered to the receiver at the same simulation time. Their end-to-end delays therefore
-differ by minus their generation interval, producing the -0.25 ms, -0.3 ms, and -1 ms
-jitter bands.
+Some jitter data points of video form a horizontal line at about -0.82 ms. The video
+access category has a transmit opportunity (TXOP) limit of 3.008 ms, so when more than one
+video packet is waiting in the queue, the client sends them back to back in one TXOP.
+Such a packet arrives about 0.18 ms after the previous one: the time of one data frame,
+two short interframe spaces (SIFS) and an acknowledgement (ACK). The two packets were
+generated about 1 ms apart, so their end-to-end delays differ by about
+0.18 ms - 1 ms = -0.82 ms.
+
+There is no horizontal line for best effort and background. Their TXOP limit is 0, so
+each of their frames gets channel access separately, after a random backoff, and the time
+between two consecutive arrivals varies.
 
 There is no horizontal line for voice, because voice packets are generated infrequently
 (every 10 ms) and have the highest priority, so each voice packet is transmitted before
