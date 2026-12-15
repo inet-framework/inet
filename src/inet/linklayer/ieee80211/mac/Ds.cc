@@ -104,6 +104,8 @@ void Ds::distributeDataFrame(Packet *incomingFrame, const Ptr<const Ieee80211Dat
     // adjust toDS/fromDS bits, and shuffle addresses
     outgoingHeader->setToDS(false);
     outgoingHeader->setFromDS(true);
+    // The AP starts a new transmission on the forwarding hop.
+    outgoingHeader->setRetry(false);
 
     // move destination address to address1 (receiver address),
     // and fill address3 with original source address;

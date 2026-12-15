@@ -1,0 +1,128 @@
+%description:
+An infrastructure AP starts a new transmission when it forwards a unicast data
+frame received with Retry set. Check the transmitted header at the distribution
+system's handoff to the AP MAC.
+
+%file: ForwardedRetry.cc
+#include "inet/common/packet/chunk/BytesChunk.h"
+#include "inet/linklayer/ieee80211/mac/Ds.h"
+#include "inet/linklayer/ieee80211/mac/Ieee80211Frame_m.h"
+
+namespace Ieee80211ForwardedRetry_1 {
+
+using namespace inet;
+using namespace inet::ieee80211;
+
+class ForwardedRetryMac : public Ieee80211Mac
+{
+  public:
+    Ptr<const Ieee80211DataOrMgmtHeader> forwardedHeader;
+    std::vector<uint8_t> forwardedPayload;
+
+    void processUpperFrame(Packet *packet, const Ptr<const Ieee80211DataOrMgmtHeader>& header) override
+    {
+        Enter_Method_Silent();
+        if (!packet->isName("forwarding-probe")) {
+            Ieee80211Mac::processUpperFrame(packet, header);
+            return;
+        }
+        take(packet);
+        forwardedHeader = header;
+        forwardedPayload = packet->peekDataAt<BytesChunk>(header->getChunkLength(), B(3))->getBytes();
+        delete packet;
+    }
+};
+
+class ForwardedRetryProbe : public cSimpleModule
+{
+  public:
+    ForwardedRetryProbe() : cSimpleModule(16384) {}
+
+  protected:
+    void activity() override
+    {
+        const MacAddress source("02:00:00:00:00:02");
+        const MacAddress destination("02:00:00:00:00:03");
+        const std::vector<uint8_t> payload = {0x13, 0x37, 0x42};
+        auto wlan = getParentModule()->getSubmodule("ap")->getSubmodule("wlan", 0);
+        auto mac = check_and_cast<ForwardedRetryMac *>(wlan->getSubmodule("mac"));
+        auto ds = check_and_cast<Ds *>(mac->getSubmodule("ds"));
+        auto mib = check_and_cast<Ieee80211Mib *>(wlan->getSubmodule("mib"));
+        mib->bssAccessPointData.stations[destination] = Ieee80211Mib::ASSOCIATED;
+
+        for (auto type : {ST_DATA, ST_DATA_WITH_QOS}) {
+            for (bool retry : {true, false}) {
+                mac->forwardedHeader = nullptr;
+                auto input = makeShared<Ieee80211DataHeader>();
+                input->setType(type);
+                input->setChunkLength(B(type == ST_DATA ? 24 : 26));
+                input->setToDS(true);
+                input->setRetry(retry);
+                input->setTransmitterAddress(source);
+                input->setReceiverAddress(mac->getAddress());
+                input->setAddress3(destination);
+                auto packet = new Packet("forwarding-probe", makeShared<BytesChunk>(payload));
+                ds->processDataFrame(packet, input);
+
+                const auto& output = mac->forwardedHeader;
+                if (!output)
+                    throw cRuntimeError("The AP must forward the frame to its associated destination");
+                if (output->getRetry())
+                    throw cRuntimeError("The first transmission on the forwarding hop has Retry set");
+                if (input->getRetry() != retry || output->getToDS() || !output->getFromDS() ||
+                    output->getReceiverAddress() != destination || output->getAddress3() != source ||
+                    output->getType() != type || mac->forwardedPayload != payload)
+                    throw cRuntimeError("The forwarding hop changed the input header or the forwarded payload");
+            }
+        }
+        std::cout << "The AP starts each forwarding hop with Retry clear.\n";
+        endSimulation();
+    }
+};
+
+Define_Module(ForwardedRetryMac);
+Define_Module(ForwardedRetryProbe);
+
+} // namespace Ieee80211ForwardedRetry_1
+
+%file: test.ned
+import inet.linklayer.ieee80211.mac.Ieee80211Mac;
+import inet.node.wireless.AccessPoint;
+import inet.physicallayer.wireless.ieee80211.packetlevel.Ieee80211ScalarRadioMedium;
+
+module ForwardedRetryMac extends Ieee80211Mac
+{
+    parameters:
+        @class(ForwardedRetryMac);
+}
+
+simple ForwardedRetryProbe
+{
+    parameters:
+        @class(ForwardedRetryProbe);
+}
+
+network ForwardedRetryNetwork
+{
+    submodules:
+        radioMedium: Ieee80211ScalarRadioMedium;
+        ap: AccessPoint;
+        probe: ForwardedRetryProbe;
+}
+
+%inifile: omnetpp.ini
+[General]
+network = ForwardedRetryNetwork
+ned-path = .;../../../../src
+sim-time-limit = 1ms
+seed-set = 0
+*.ap.mobility.initFromDisplayString = false
+*.ap.mobility.initialX = 0m
+*.ap.mobility.initialY = 0m
+*.ap.mobility.initialZ = 0m
+*.ap.wlan[0].mac.typename = "ForwardedRetryMac"
+*.ap.wlan[0].address = "02:00:00:00:00:01"
+*.ap.wlan[0].mgmt.beaconInterval = 10s
+
+%contains: stdout
+The AP starts each forwarding hop with Retry clear.
