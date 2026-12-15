@@ -1,0 +1,3 @@
+LayeredEthernetInterface gives the interface table to its submodules
+
+TsnDevice, and each host that uses LayeredEthernetInterface, could not use a TrafficConditionerLayer or a DiffservQueue in the interface: the simulation did not start, because the interfaceTableModule parameter of these modules had no value. LayeredEthernetInterface and EthernetCutthroughInterface now pass their own interfaceTableModule parameter down to all levels. A configuration that sets this parameter in a submodule still works, and it does not need the setting now.
