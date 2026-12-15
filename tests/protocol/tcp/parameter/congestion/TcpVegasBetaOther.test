@@ -3,21 +3,43 @@
 TcpVegas.beta:other -- with fewer extra segments than the value, the window does not shrink.
 
 The claim (TcpVegas.ned): "in congestion avoidance, above this many extra segments, cwnd shrinks
-by one segment for each RTT".
+by one segment for each RTT". The source of the rule is the Vegas paper (Brakmo and Peterson,
+IEEE JSAC 13(8), 1995; rule D3, as Vegas has no RFC): Vegas computes "Expected = WindowSize /
+BaseRTT" and the Actual rate of a distinguished segment, "Let Diff = Expected - Actual", and
+"Vegas leaves the congestion window unchanged when alpha < Diff < beta" (Vegas paper p. 7); the
+thresholds are "in terms of buffers rather than extra bytes in transit" (p. 8), so Diff times
+the base RTT is the number of extra segments in the network (TcpVegas.ned:17). Linux computes
+diff = cwnd * (rtt - baseRTT) / baseRTT (tcp_vegas.c:232), Diff times the RTT in place of the
+base RTT, which is larger by the factor RTT / base RTT; the paper decides, and this test
+separates the two forms.
 
-The classes: linux (4, the default, the value of Linux tcp_vegas.c), other (a larger value),
-invalid (below alpha). The code: once
-each round trip, TcpVegas::receivedAckForUnackedData() compares the extra segments, diff,
-with the thresholds; TcpVegas::initializeAlgorithm() checks them. This test separates "other" from "linux": about 50 extra segments are below 60 and above
-alpha, so the window stays.
+The classes: linux (4, the default, the value of Linux tcp_vegas.c:45; the paper sets beta to
+three, p. 8), other (a larger value), invalid (below alpha). The code: once each round trip,
+TcpVegas::receivedAckForUnackedData() compares the extra segments, diff, with the thresholds;
+TcpVegas::initializeAlgorithm() checks them. This test separates "other" from "linux": with 4,
+the window shrinks in each round trip (TcpVegasBetaLinux).
 
-Host under test: host1, with TcpVegas and gamma 30 (precondition: slow start ends at about 96
-segments, 62 more than the path holds), which sends to host2; the path
-is host1 -- tap -- router -- host2, with a bottleneck of 10 Mbps from the router to host2 and
-a round trip of 40 ms, so the path holds 34 segments; host2 has no delayed ACK
-(precondition: a delayed ACK makes the round trips longer than the queue does) and a window
-of 1000000 bytes. Observation: level 3, at 3 s, the window is at least 115000 bytes: about 122640, as after
-slow start.
+Host under test: host1, with TcpVegas and gamma 30, which sends to host2; the path is host1 --
+tap -- router -- host2, with a bottleneck of 10 Mbps from the router to host2. A segment of 1448
+bytes of data is a frame of 1538 bytes, 1.2304 ms on the bottleneck; the round trip without a
+queue is 41.54 ms, so the path holds 41.54 / 1.2304 = 33.76 segments, 48886 bytes of data. host2
+acknowledges each segment at once (delayedAckFrameCount 1; RFC 9293 SHLD-19 asks for an ACK for
+at least each second full-sized segment, rfc9293.txt:2328-2332; a delayed ACK makes the round
+trips longer than the queue does), and offers a window of 1000000 bytes.
+
+The known state: the window W right after the end of slow start. With gamma 30 (precondition),
+slow start goes on past the path: it ends at the first fixed window with more than 30 extra
+segments (Vegas paper p. 12), and the exit keeps 7/8 of the window (TcpVegas.ned:20, a choice of
+INET). While W exceeds the path, the bottleneck never idles, so the actual rate is the rate of
+the bottleneck, the RTT is W / 48886 times the base RTT, and the extra data is W - 48886 bytes by
+the paper and W * (W / 48886 - 1) bytes by Linux. The test requires a W for which the paper
+gives between alpha and beta segments, 2 * 1460 <= W - 48886 <= 60 * 1460, and Linux more than
+beta, W * (W / 48886 - 1) > 60 * 1460: 94300 < W <= 136486 bytes (the exit gives 7/8 of 96
+segments, 122640 bytes: 50 extra segments by the paper and 127 by Linux).
+
+Observation: level 3, from the exit to 3 s, cwnd does not change. The form of Linux, which
+shrinks the window by one segment in each round trip down to about 94300 bytes, fails; so does
+a beta of 4.
 
 %# parameter: TcpVegas.beta
 %# class: other
@@ -33,12 +55,58 @@ slow start.
 using namespace inet;
 using namespace inet::protocoltest;
 
+static const double PATH_DATA = 33.76 * 1448; // the data that the path holds without a queue
+static const double SMSS = 1460;              // the MSS of the handshake
+static const double ALPHA = 2, BETA = 60;
+
+static double windowNow = -1;       // the last value of cwnd
+static double exitTime = -1;        // the time of the first finite ssthresh: the end of slow start
+static double windowAfterExit = -1; // cwnd right after the exit
+static int changes = 0;             // the changes of cwnd after the exit
+
+static bool noteThreshold(const MatchContext& context)
+{
+    if (exitTime < 0 && context.event.value < 1e8) {
+        exitTime = context.event.time.dbl();
+        windowAfterExit = windowNow;
+    }
+    return false;
+}
+
+static bool noteWindow(const MatchContext& context)
+{
+    double time = context.event.time.dbl(), value = context.event.value;
+    if (exitTime >= 0 && value != windowNow) {
+        if (time == exitTime)
+            windowAfterExit = value; // the window that the exit sets
+        else
+            changes++;
+    }
+    windowNow = value;
+    return false;
+}
+
+static bool windowStays(const MatchContext& context)
+{
+    double paperDiff = windowAfterExit - PATH_DATA;
+    double linuxDiff = windowAfterExit * (windowAfterExit / PATH_DATA - 1);
+    EV_INFO << "exit at " << exitTime << " to " << windowAfterExit << ": " << paperDiff / SMSS << " extra segments by the paper, "
+            << linuxDiff / SMSS << " by Linux; " << changes << " changes, cwnd " << windowNow << "\n";
+    bool separates = paperDiff >= ALPHA * SMSS && paperDiff <= BETA * SMSS && linuxDiff > BETA * SMSS;
+    return exitTime >= 0 && separates && changes == 0 && windowNow == windowAfterExit;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpVegasBetaOther")
-        .act(action().at(3.0)
-                 .describe("the window at 3 s")
-                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd >= 115000"));
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteThreshold).within(3.5)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteWindow).within(3.5)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .notBefore(3.0)
+                  .first()
+                  .assertEvent(windowStays)
+                  .describe("the first ACK at 3 s: from the exit, cwnd stayed")
+                  .within(3.5));
 }
 
 %activity:
@@ -53,10 +121,12 @@ network = inet.protocoltest.TapRouterNetwork
 *.linkDelay = 5ms
 *.bottleneckDatarate = 10Mbps
 *.bottleneckDelay = 10ms
-*.host2.tcp.delayedAcksEnabled = false
+# an ACK for each segment (RFC 9293 SHLD-19 allows it): a delayed ACK makes the round trips longer than the queue does
+*.host2.tcp.delayedAckFrameCount = 1
 *.host2.tcp.advertisedWindow = 1000000
 *.host1.app[0].sendBytes = 10000000B
 sim-time-limit = 3.5s
+# precondition: slow start goes on past the path, so congestion avoidance starts with about 50 extra segments
 *.host1.tcp.conn-*.algorithm.gamma = 30
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
