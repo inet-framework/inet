@@ -16,7 +16,9 @@ import inet.queueing.contract.IPacketFlow;
 module Ieee8022LlcLayer like IIeee8022LlcLayer
 {
     parameters:
+        string interfaceTableModule;
         bool hasSocketSupport = default(false);
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @display("i=block/layer");
     gates:
         input upperLayerIn;
@@ -33,17 +35,17 @@ module Ieee8022LlcLayer like IIeee8022LlcLayer
         classifier: <default("PacketClassifier")> like IPacketClassifier {
             @display("p=400,200");
         }
-        snapInserter: <default("Ieee8022SnapInserter")> like IIeee8022SnapInserter if typename != "" {
-            @display("p=300,300");
-        }
         m1: PacketMultiplexer {
             @display("p=300,400");
         }
-        llcInserter: <default("Ieee8022LlcInserter")> like IIeee8022LlcInserter if typename != "" {
-            @display("p=300,500");
-        }
         m2: PacketMultiplexer {
             @display("p=400,600");
+        }
+        snapInserter: <default("Ieee8022SnapInserter")> like IIeee8022SnapInserter if typename != "" {
+            @display("p=300,300");
+        }
+        llcInserter: <default("Ieee8022LlcInserter")> like IIeee8022LlcInserter if typename != "" {
+            @display("p=300,500");
         }
         socketPacketProcessor: <default(hasSocketSupport ? "Ieee8022LlcSocketPacketProcessor" : "")> like IPacketFlow {
             @display("p=700,100");

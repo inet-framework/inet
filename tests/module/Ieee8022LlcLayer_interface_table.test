@@ -1,0 +1,50 @@
+%description:
+
+Checks that Ieee8022LlcLayer works in a network node. The MessageDispatcher in
+this layer needs the path of the interface table. If the layer does not give it
+the path, the network cannot start, because the interfaceTableModule parameter of
+the dispatcher has no value.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.common.MessageDispatcher;
+import inet.linklayer.ieee8022.Ieee8022LlcLayer;
+import inet.networklayer.common.InterfaceTable;
+
+module Node
+{
+    parameters:
+        @networkNode;
+        *.interfaceTableModule = default(absPath(".interfaceTable"));
+    submodules:
+        interfaceTable: InterfaceTable;
+        upperLayer: MessageDispatcher;
+        lowerLayer: MessageDispatcher;
+        llc: Ieee8022LlcLayer;
+    connections:
+        upperLayer.out++ --> llc.upperLayerIn;
+        llc.upperLayerOut --> upperLayer.in++;
+        llc.lowerLayerOut --> lowerLayer.in++;
+        lowerLayer.out++ --> llc.lowerLayerIn;
+}
+
+network Ieee8022LlcLayer_interface_table
+{
+    submodules:
+        node: Node;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = Ieee8022LlcLayer_interface_table
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+
+*.node.llc.classifier.classifierClass = "inet::GptpDomainNumberClassifier"
+
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 0
+%#--------------------------------------------------------------------------------------------------------------
