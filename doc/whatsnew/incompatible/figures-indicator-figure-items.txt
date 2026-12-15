@@ -1,0 +1,14 @@
+Indicator figure items
+
+The getNumSeries() method of the IIndicatorFigure C++ interface has been
+renamed to getNumItems(), and the first parameter of setValue() from series to
+index. "Series" only describes what PlotFigure displays, where an item really
+is a sequence of values over time; for a gauge, a counter or a thermometer the
+indexed thing is a single value that happens to have an identity of its own.
+
+getNumSeries() is kept for one release as a deprecated method, and the default
+implementation of getNumItems() calls it, so an indicator figure implemented
+outside INET keeps working unchanged until its author renames the override.
+Overriding a deprecated method is not itself a use of its name, so the compiler
+does not warn at the override; the deprecation is visible in the header and at
+any remaining call site.
