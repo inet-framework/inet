@@ -2,7 +2,8 @@
 
 TcpVegas.gamma:invalid -- a threshold below 0 stops the run with an error.
 
-The claim: the code accepts 0 <= gamma.
+The claim (TcpVegas.ned:20): gamma is "at least 0, else the run stops with an error", a choice of
+INET (decision R13 of the TCP test repairs).
 
 The classes: linux (1, the default, the value of Linux tcp_vegas.c), other (a larger value),
 invalid (below 0). The code: once

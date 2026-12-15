@@ -2,7 +2,9 @@
 
 TcpVegas.beta:invalid -- a threshold below alpha stops the run with an error.
 
-The claim: the code accepts 0 <= alpha <= beta.
+The claim (TcpVegas.ned:18-19): "0 <= alpha <= beta, else the run stops with an error, a choice
+of INET", and beta is "at least alpha, else the run stops with an error"; the paper defines two
+thresholds alpha < beta (Vegas paper p. 7; decision R13 of the TCP test repairs).
 
 The classes: linux (4, the default, the value of Linux tcp_vegas.c), other (a larger value),
 invalid (below alpha). The code: once
