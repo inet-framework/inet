@@ -1,0 +1,96 @@
+%description:
+
+Checks that a redundant stream survives a failed link when another redundant
+stream with a different destination uses the same links.
+
+The switches form a ring, and each stream goes around it in both directions. The
+StreamRedundancyConfigurator counts the VLAN IDs of a node separately for each
+destination, so S1to3 and S2to4 both have VLAN ID 0 on the link from switch2 to
+switch3. The decoder of switch3 must tell them apart by the destination address.
+If it does not, it takes the packets of S2to4 for copies of S1to3, and the merger
+drops them, because it already knows their sequence numbers.
+
+The link from switch1 to switch4 loses all packets. The only way of S2to4 is then
+the link from switch2 to switch3, and device4 must still receive all packets.
+
+See https://github.com/inet-framework/inet/issues/1038 and
+https://github.com/inet-framework/inet/issues/1093.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.networks.base.TsnNetworkBase;
+import inet.node.ethernet.EthernetLink;
+import inet.node.tsn.TsnDevice;
+import inet.node.tsn.TsnSwitch;
+
+network StreamRedundancyConfigurator_1 extends TsnNetworkBase
+{
+    parameters:
+        *.eth[*].bitrate = default(100Mbps);
+    submodules:
+        device1: TsnDevice;
+        device2: TsnDevice;
+        device3: TsnDevice;
+        device4: TsnDevice;
+        switch1: TsnSwitch;
+        switch2: TsnSwitch;
+        switch3: TsnSwitch;
+        switch4: TsnSwitch;
+    connections:
+        device1.ethg++ <--> EthernetLink <--> switch1.ethg++;
+        device2.ethg++ <--> EthernetLink <--> switch2.ethg++;
+        device3.ethg++ <--> EthernetLink <--> switch3.ethg++;
+        device4.ethg++ <--> EthernetLink <--> switch4.ethg++;
+        switch1.ethg++ <--> EthernetLink <--> switch2.ethg++;
+        switch2.ethg++ <--> EthernetLink <--> switch3.ethg++;
+        switch3.ethg++ <--> EthernetLink <--> switch4.ethg++;
+        switch1.ethg++ <--> EthernetLink <--> switch4.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = StreamRedundancyConfigurator_1
+ned-path = .;../../../../src
+sim-time-limit = 9.9ms
+cmdenv-express-mode = false
+record-vector-results = false
+
+*.*.hasStreamRedundancy = true
+*.macForwardingTableConfigurator.typename = ""
+
+*.device1.numApps = 1
+*.device1.app[0].io.destAddress = "device3"
+*.device2.numApps = 1
+*.device2.app[0].io.destAddress = "device4"
+*.device2.app[0].source.initialProductionOffset = 0.5ms
+*.device{1..2}.app[0].typename = "UdpSourceApp"
+*.device{1..2}.app[0].io.destPort = 1000
+*.device{1..2}.app[0].source.packetLength = 100B
+*.device{1..2}.app[0].source.productionInterval = 1ms
+*.device{3..4}.numApps = 1
+*.device{3..4}.app[0].typename = "UdpSinkApp"
+*.device{3..4}.app[0].io.localPort = 1000
+
+# the link from switch1 to switch4 loses all packets
+*.switch1.ethg$o[2].channel.per = 1
+
+*.streamRedundancyConfigurator.typename = "StreamRedundancyConfigurator"
+*.streamRedundancyConfigurator.configuration =
+   [{name: "S1to3", packetFilter: "*", source: "device1", destination: "device3",
+     trees: [[["device1", "switch1", "switch2", "switch3", "device3"]], [["device1", "switch1", "switch4", "switch3", "device3"]]]},
+    {name: "S2to4", packetFilter: "*", source: "device2", destination: "device4",
+     trees: [[["device2", "switch2", "switch3", "switch4", "device4"]], [["device2", "switch2", "switch1", "switch4", "device4"]]]}]
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_1.device1.app[0].io packetSent:count 10
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_1.device2.app[0].io packetSent:count 10
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_1.device3.app[0].io packetReceived:count 10
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_1.device4.app[0].io packetReceived:count 10
+%#--------------------------------------------------------------------------------------------------------------
