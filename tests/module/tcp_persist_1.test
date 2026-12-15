@@ -3,7 +3,12 @@ Tests the zero-window probe of RFC 9293 section 3.8.6.1. The server offers 2000
 bytes and reads nothing until t=20, so its window is zero after two segments.
 Each probe of the client is the first unacknowledged octet, 2001: new data the
 first time, and the same octet again later. The probes start no retransmission
-timer, and their ACKs are no duplicate ACKs. The first probe comes one RTO
+timer, and their ACKs are no duplicate ACKs: the five conditions of RFC 5681
+section 2 hold for them, but the probe octet lies beyond a zero window, so its
+ACK shows no lost or reordered segment, the event that a duplicate ACK reports
+(rfc5681.txt:421-424); Tcp.ned:524 states this choice of the model (decision
+R14 of the TCP test repairs), and Linux probes without data, so the question
+does not arise there (tcp_xmit_probe_skb()). The first probe comes one RTO
 (1 s) after the window closed, and each probe doubles the interval (RFC 9293
 SHLD-29, SHLD-30): 1, 2, 4, 8, 16 s.
 

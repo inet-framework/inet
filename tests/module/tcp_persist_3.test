@@ -67,7 +67,8 @@ The window update opens the window: cancelling the PERSIST timer
 %contains: stdout
 increasing RTO from 1s  to 2s
 %#--------------------------------------------------------------------------------------------------------------
-%# the ACKs of the probes and of the window update are no duplicate ACKs
+%# the ACKs of the probes and of the window update are no duplicate ACKs (the ACK of a probe by Tcp.ned:524,
+%# decision R14 of the TCP test repairs; the ACK of the window update changes the window, rfc5681.txt:184-185)
 %not-contains-regex: stdout
 Duplicate ACK.*\[32\.413 A010\]
 %#--------------------------------------------------------------------------------------------------------------
