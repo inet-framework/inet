@@ -2,9 +2,9 @@
 
 Checkout and revision: the plan was prepared on `/home/andras/projects/Simu5G-fork/inet-git`, branch `master`, HEAD `c3f0cce368c7869a51e19a3400a77a9eecd254ae`. That working tree has many local modifications (CI workflows, IEEE 802.11 tests and documents, some model sources), but none under `src/inet/environment`, `src/inet/physicallayer/wireless/common`, `src/inet/common/geometry`, `doc/src/users-guide/ch-environment.rst` or `doc/src/users-guide/ch-transmission-medium.rst`, which are the paths this plan changes. The implementation is on the branch `topic/terrain-radio-propagation`, created from that HEAD in the separate worktree `/home/andras/projects/Simu5G-fork/inet-terrain`, so it does not contain those local modifications.
 
-Plan revision: 3, 2026-12-15. Revision 2 recorded the check of the ITU-R P.526 formulas against the recommendation (section 4.6), which resolved assumption U1, corrected the reasons of D9 to D11, and added D16. Revision 3 records the maintainer's decision on D14 and the approval.
+Plan revision: 4, 2026-12-15. Revision 4 records the implementation of C1 to C10 in section 9: where the code differs from the text of revision 3, what the checks gave, and what remains for the maintainer. It changes one design statement, the sampling of a profile in section 4.3, for the reason that section 9.1 gives; the maintainer has not yet approved that change. Earlier revisions: Revision 2 recorded the check of the ITU-R P.526 formulas against the recommendation (section 4.6), which resolved assumption U1, corrected the reasons of D9 to D11, and added D16. Revision 3 records the maintainer's decision on D14 and the approval.
 
-Approval: the maintainer (Andras Varga) approved revision 2 with the decision of D14 on 2026-12-15, in the design discussion, with the instruction to implement the plan in a topic branch in a separate worktree. The approval covers the commit series C1 to C10, the decisions D7 to D16 as section 4.1 states them, and the breaking change of the `IGround` contract. The note of D9, that the correction term of the Bullington model should be confirmed knowingly, was presented before the approval and received no separate answer; it is listed again in section 8. The approval does not cover new fingerprint entries for the example (U4).
+Approval: the maintainer (Andras Varga) approved revision 2 with the decision of D14 on 2026-12-15, in the design discussion, with the instruction to implement the plan in a topic branch in a separate worktree. The approval covers the commit series C1 to C10, the decisions D7 to D16 as section 4.1 states them, and the breaking change of the `IGround` contract. The note of D9, that the correction term of the Bullington model should be confirmed knowingly, was presented before the approval and received no separate answer; it is listed again in section 8. The approval does not cover new fingerprint entries for the example (U4). It is an approval of revision 3; the changes of revision 4 have no approval yet (section 9.4).
 
 ## 1. Problem and intended behavior
 
@@ -118,7 +118,7 @@ The contract and its two implementations change in one commit, because a pure vi
 
 - Projection: convert the position to latitude/longitude, look up the elevation, set it as the altitude, and convert back. This costs two conversions for each call, which is irrelevant at the rate of the existing callers.
 - Normal: from the projections of the position and of two neighbours one cell away, as `OsgEarthGround` does.
-- Profile: as D7 and D8 describe. The sample spacing is the finer of the two cell sizes of the grid under the start position. The distance along the ground comes from `wgs84::greatCircleDistance()` between the 1 km waypoints, divided evenly among the samples between them. Each sample is looked up in the grid that covers it, so a path may cross from one tile into the next.
+- Profile: as D7 and D8 describe. Between two 1 km waypoints the path is straight in latitude and longitude, and the profile has a sample at each waypoint and at every point where the path crosses a line of the grid under the start position (a row or a column of samples). The interpolated surface has a break only at those lines, so no ridge top between two samples of the profile is lost; inside one cell the surface is a bilinear patch, which is close to the straight line that a profile assumes between two samples. Two crossings closer than 10^-6 of a segment count as one. The distance along the ground comes from `wgs84::greatCircleDistance()` between the waypoints, divided among the samples in proportion to their place on the segment. Each sample is looked up in the grid that covers it, so a path may cross from one tile into the next. Revision 3 proposed samples at a uniform spacing of one cell; section 9.1 says why that was wrong.
 
 SRTM elevations are relative to the EGM96 geoid, while a WGS84 coordinate system gives altitudes above the ellipsoid. The ground uses the file values as altitudes unchanged. The difference is nearly constant over a scene and propagation depends only on relative heights; the documentation states it, because it matters to a user who mixes the terrain with GNSS altitudes.
 
@@ -286,13 +286,13 @@ Verification: A5 for this method, with the reference of U2.
 
 ### C10: examples: add: radio propagation over a real-world terrain
 
-Purpose and scope: `examples/wireless/terrain/` with a network of a few stationary radios on both sides of a hill, one configuration for each of the five models and one for `FreeSpacePathLoss`, and an ASCII grid of about 10 km × 10 km at 3 arc-second resolution cropped from SRTM data (about 60 KB; the largest map file in the repository today is `examples/openstreetmap/obuda.osm` at 2.7 MB). A README beside the grid states its source, its licence and the `gdal_translate` command that produced it. The proposed area is the Buda hills, next to the area of the existing OpenStreetMap example; the final choice is made at implementation.
+Purpose and scope: `examples/wireless/terrain/` with a network of a few stationary radios on both sides of a hill, one configuration for each of the five models and one for `FreeSpacePathLoss`, and an ASCII grid of about 10 km × 10 km at 3 arc-second resolution cropped from SRTM data (about 60 KB; the largest map file in the repository today is `examples/openstreetmap/obuda.osm` at 2.7 MB). A README beside the grid states its source, its licence and how it was produced (revision 3 expected a `gdal_translate` command; GDAL is not installed on the development machine, so a script cut the grid, section 9.1). The proposed area is the Buda hills, next to the area of the existing OpenStreetMap example; the final choice is made at implementation.
 
 Verification: each configuration runs to its time limit, and the reception powers of one link across the hill are ordered as the models predict (free space highest, line of sight none). This is a demonstration, not a validation against measurements. Whether the example owes fingerprint entries is U4.
 
 ## 7. Verification methods and expected results
 
-Nothing in this plan has been executed except the benchmark of section 2. All results below are expectations.
+This section states the methods as revision 3 planned them, before anything but the benchmark of section 2 was executed. Section 9 gives what was executed and what it gave.
 
 Build before any test, from the checkout root, as [run-the-gates.md](../../doc/project/guide/run-the-gates.md) prescribes: `make -j$(nproc) MODE=debug`. The probe module of C1 is part of the unit test library under `tests/unit/lib/`, which the unit test runner builds.
 
@@ -318,7 +318,9 @@ For A9, run the fingerprint entries of `examples/mobility`, `showcases/wireless/
 - U2. The two-ridge reference values of C8 and C9 need a source outside INET. Section 4.3 of the recommendation defines the geometry of both two-edge forms (each edge as the source for the next, and a main edge with a secondary edge on the sub-path), and the tests can cite it for which heights and distances enter each ν. The models do not apply the two-edge correction terms of that section (equations 39 and 41), which are defined for two edges only, so the totals are a hand calculation from that geometry, written out in the test. To strengthen it: a published worked example with more than two edges, if one is found.
 - U3. `OsgEarthGround` is not compiled locally or in the CI, so its override of C1 cannot be verified here. After D14 it is a declaration and one statement that throws. To check: build once with an OMNeT++ that has osgEarth.
 - U4. Whether a new example owes entries in `tests/fingerprint/store.json`. Existing examples under `examples/wireless/` have entries. A new entry is a recorded expectation and needs its own approval under [TR-BASELINE-DELIBERATE](../../doc/project/rule/testing.md#tr-baseline-deliberate). This affects C10 only.
-- U5. C10 needs a download of SRTM data from an outside source and a statement of its licence. SRTM data is published by NASA and the USGS without restrictions on use; the exact source and wording are confirmed at implementation.
+- U5. C10 needs SRTM data from an outside source and a statement of its licence. As implemented: tile N47E018 of the 3 arc-second SRTM data of NASA (taken to be version 2.1 from the layout and the dates of the distribution), downloaded from the third-party mirror `https://srtm.kurviger.de/SRTM3/Eurasia/N47E018.hgt.zip`, because the NASA servers need a login; the SHA-256 of the extracted tile is in the README of the example. The README states that SRTM data is in the public domain and that NASA and the USGS distribute it without restrictions on use. The maintainer has not confirmed the source and this wording.
+- U6. The example has no entry in `tests/smoke/sim-time-limits.json`, the file of the smoke-test time limits that a tool writes. Like U4, it is a recorded expectation that this change does not add on its own.
+- U7. `ElevationMapGround` takes the grid lines for the samples of a whole profile segment from the grid under the start of the path. Adjoining SRTM tiles of one resolution share their lines, so this is exact for them. For a path that crosses into a grid of another resolution or offset, the samples in the second grid are still correct elevations, but they are not at the lines of that grid, so a ridge top there can be cut as section 9.1 describes. `TerrainProfile_ElevationMapGround_2.test` covers the crossing itself, on a plane, where this cannot show. To resolve: take the lines of the grid that covers each part of the segment.
 
 **Risks.**
 
@@ -326,4 +328,60 @@ For A9, run the fingerprint entries of `examples/mobility`, `showcases/wireless/
 - Without F1, placing nodes on the terrain is manual. D13 makes the mistake visible, but the feature is awkward to use until F1 exists.
 - The Bullington and Deygout variants (D9, D10) are choices among published variants. The documentation of each model must state its variant so that a user can compare results with other tools.
 
-**Approval scope.** The header of this plan records the approval and what it covers. Two items remain for the maintainer: the confirmation of the Bullington correction term (D9), which C7 implements as proposed unless the maintainer decides otherwise, and new fingerprint entries for the example (U4), which need a separate decision. No sealed path is involved.
+**Approval scope.** The header of this plan records the approval and what it covers. Section 9.4 lists what remains for the maintainer after the implementation. No sealed path is involved.
+
+## 9. Implementation record (revision 4)
+
+The series C1 to C10 is on the branch `topic/terrain-radio-propagation`, as ten commits after the commit of this plan, with the subjects of section 6. Nothing is pushed.
+
+### 9.1 Differences from revision 3
+
+**The sampling of a profile (section 4.3, C3). This is a change of the design.** Revision 3 sampled a profile at a uniform spacing of one cell. The first module test of C5 showed the defect: a ridge of 300 m whose top lies on a column of the grid appeared in the profile as 273 m, because the uniform samples fell on the two sides of the column and the interpolated surface between them is lower than the top. A diffraction model depends on exactly that height, and section 4.1 (D6) keeps the native grid for the same reason. The profile now has a sample at every crossing of a grid line, where the interpolated surface has its only breaks, and at the 1 km waypoints of D8. `ElevationGrid::covers()` and the lookup accept a position up to 10^-9 of a cell outside the border, because a computed crossing on the border of a grid can land a rounding error outside it. The number of samples is about the number of rows plus the number of columns that the path crosses, which is at most 1.41 times the count of revision 3, so the cost estimate of section 2 holds in its order. The limit of the implementation with grids of different resolutions is U7.
+
+**One base class with two hooks (section 4.4, C5).** `TerrainPathLossBase` has the hooks `computeKnifeEdges(profile)` and `computeDiffractionLoss(edges, wavelength)`, and its reception object stores the path length and the edges. All five models use it, also the line-of-sight model: its one edge is the highest terrain point relative to the line between the antennas, and its loss is complete if that point is above the line and none otherwise. The table of section 4.4 describes the same behavior; the difference is that there is no second mechanism for the model without diffraction.
+
+**Initialization stages (C5).** A path loss submodule gets one initialization stage unless it overrides `numInitStages()`. `TerrainPathLossBase` overrides it, because it takes the ground at the stage of the physical environment. `TerrainPathLoss_Errors_1.test` found this: without the override the check for a missing ground never ran and the first reception crashed.
+
+**The stretched string (D16, C8).** A terrain point counts as touching the string when it is within 1 mm of it. The knife edge of a run of touching points is at the intersection of the string part that arrives at the run and the part that leaves it, limited to the run. Revision 3 said "where the string enters and leaves the run" without the place of the edge.
+
+**Storage (C2).** The grid stores elevations as `float`, 4 bytes for each sample: 52 MB for a 1 arc-second tile and 5.8 MB for a 3 arc-second tile.
+
+**Distances.** The profile measures along the ground on the mean sphere of WGS84, and the free-space term uses the distance in the scene, as every path loss model does. The two differ by 0.1 % under `SimpleGeographicCoordinateSystem` (111320 m for a degree in the scene, 111195 m on the sphere) and by 0.3 % for the east-west path of the example under `Wgs84AnchoredGeographicCoordinateSystem` (5115.3 m and 5099.7 m). The Fresnel parameter changes by half of that. The tests state both distances where they compute an expected power.
+
+**Tests.** The cases are those of section 6, in more files and with other names:
+
+- C1: `TerrainProfile_FlatGround_2.test` holds the case of the position below the ground. `tests/unit/lib/Makefile`, a generated file that the repository tracks, lists the probe.
+- C3: `TerrainProfile_ElevationMapGround_1.test` (one grid), `_2` (two grids of different cell sizes), `_3` (the error for a path that leaves the data; the error names the first sample without data, not the end of the path), `_4` (the bound of the waypoint approximation under `Wgs84AnchoredGeographicCoordinateSystem`: 2.0 cm measured against a bound of 2.1 cm) and `ElevationMapGround_Projection_1.test`.
+- C5 to C9: a module test with several cases is one file with ini iteration variables, one run for each case, and its expected powers are the lines `run <n> receiver <id> power <value>` that an awk command takes from the log. `TerrainPathLoss_Errors_1.test` (no ground) and `_Errors_2.test` (antenna below the terrain) are separate, because each ends with an error. `TerrainPathLoss_SingleKnifeEdge_1.test` is the ridge at 2.4 GHz and 5 GHz, `_2` the grazing path over `FlatGround`, `_3` the dimensional medium. `TerrainPathLoss_FlatGround_1.test` runs `FreeSpacePathLoss` and the five models.
+- The scripts that compute the expected values outside INET are in `plan/evidence/terrain-radio-propagation/`: `knife-edge-exact-loss.py` (C4), `elevation-map-ground-expected.py` (C3), `terrain-path-loss-expected.py` (C5 to C9) and `example-path-loss-check.py` (C10).
+
+**The example (C10).** The grid `budahills.asc` (145 x 109 samples, 63 KB) was cut from the tile by a script that copies the values, because GDAL is not installed; the README gives the rows and columns of the cut. The radios work at 169 MHz with 500 mW and a sensitivity of -105 dBm, chosen so that the models fall on both sides of the threshold. The source of the data is U5. The release note of the models names the example.
+
+### 9.2 What was executed and what it gave
+
+All runs are debug builds on the development machine, in the worktree of the branch.
+
+- Unit tests `(TerrainProfile|ElevationGrid|ElevationMapGround|KnifeEdgeDiffraction|TerrainDiffraction)_*`: 15 tests, all pass. J(ν) is within 0.13 dB of the exact loss from the Fresnel integrals for ν from -0.7 to 5.
+- Module tests `TerrainPathLoss_*`: 10 tests, all pass. Values that the simulation and the independent script both give: free space 0.0984391 pW at 10018.8 m and 2.4 GHz; behind the ridge 0 W (line of sight), 0.00182239 pW (single knife edge, 17.3253 dB) and 0.000213068 pW at 5 GHz (20.2713 dB); grazing over flat ground 2.8793 dB; Bullington 26.9571 dB over one ridge and 35.2608 dB over two; Epstein-Peterson 33.8579 dB and Deygout 35.2557 dB over the two ridges; all five models 9.88096 pW over flat ground with high antennas, the value of `FreeSpacePathLoss` (A3).
+- A9: the 72 fingerprint entries of `examples/mobility`, `showcases/wireless/pathloss`, `showcases/wireless/errorrate` and `tutorials/wireless` pass unchanged. They were run after C1 only; no later commit changes code that an existing simulation uses.
+- Gates: `check-commits.sh` passes for every commit; `check-interfaces.sh src/inet/environment`, `check-architecture.sh src/inet/physicallayer/wireless/common/pathloss` and `whatsnew.py check` pass. `check-architecture.sh src/inet/environment` fails before and after the change with the same output, for `OsgEarthGround.cc` (AR-ORG-VIS-SPLIT), which this change does not cause.
+- The example: each of the six configurations runs to its time limit. The power of the link across the hill is 380.777 pW with free space, 0 W with line of sight, and reduced by 31.68 dB (single knife edge), 38.39 dB (Epstein-Peterson), 42.06 dB (Bullington) and 45.41 dB (Deygout). `example-path-loss-check.py`, which samples the grid every 2 m along the path and not at the grid lines, gives 31.676 dB and 42.058 dB for the single knife edge and Bullington; it does not compute the other two. The four knife-edge configurations give the same powers with the whole `N47E018.hgt` tile in place of the cropped grid, which is the only run that loads a `.hgt` file through the module.
+- Every commit on its own: after the series was complete, each of the ten commits C1 to C10 was checked out in turn, built (the library and the unit test library), and its feature tests were run. Every build succeeded and every test that exists at the commit passed: 2, 5, 10, 11, 11, 12, 13, 14, 15 and 15 unit tests, and 4, 7, 8, 9, 10 and 10 module tests from C5 on. This matters because C2 and C3 were rewritten after C5 found the sampling defect.
+
+The runner scripts `opp_run_unit_tests`, `opp_run_module_tests` and `opp_run_fingerprint_tests` that are first on the PATH of the development machine fail at start (a Python 3.12 environment with a numpy built for 3.13). The runs used the same scripts from the opp_repl checkout. This is a problem of the machine, not of the change.
+
+### 9.3 What was not verified
+
+- No release build, and no run of the whole unit, module or fingerprint suites; only the tests and the working directories named above.
+- The override in `OsgEarthGround` is not compiled by any available build (U3).
+- No test in the repository loads a `.hgt` file through the module; the run with the whole tile was done by hand (section 9.2).
+- The Epstein-Peterson and Deygout results of the example have no independent computation; their reductions are covered by the unit and module tests on synthetic profiles.
+- Nothing shows how well any of the models predicts a real path (section 7).
+
+### 9.4 For the maintainer
+
+- The change of the profile sampling (section 9.1) replaces a statement of the approved design, so it needs approval ([PLR-REVISION](../../doc/project/rule/planning.md#plr-revision)). It was implemented before that approval, because the approved sampling gave wrong ridge heights and every later commit depends on the profile.
+- D9: the correction term of the Bullington model is implemented as proposed and is still not confirmed. In the example it decides whether the link across the hill works: the term is 10.1 dB of the 42.1 dB, and without it the power would be above the sensitivity of the receiver.
+- U4 and U6: no fingerprint entry and no smoke time limit for the example.
+- U5: the source of the terrain data and the wording of its licence statement.
+- U7: the grid lines of a profile that crosses into a grid of another resolution.
