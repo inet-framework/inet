@@ -26,6 +26,8 @@ struct SingleTransmission {
     bool aggregated;
     long treeId;
     const physicallayer::IIeee80211Mode *mode;
+    int sequence;
+    int fragment;
 };
 class SingleMac : public Ieee80211Mac {
   public:
@@ -36,7 +38,8 @@ class SingleMac : public Ieee80211Mac {
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
         transmissions.push_back({simTime(), mode->getDuration(packet->getDataLength()),
             header->getDurationField(), header->getType(), header->getRetry(), data ? data->getTid() : -1,
-            data && data->getAMsduPresent(), packet->getTreeId(), mode});
+            data && data->getAMsduPresent(), packet->getTreeId(), mode,
+            data ? data->getSequenceNumber().get() : -1, data ? data->getFragmentNumber() : -1});
         Ieee80211Mac::sendDownFrame(packet);
     }
 };
@@ -307,16 +310,29 @@ class SingleTest : public cSimpleModule {
         ASSERT(!mac->transmissions.empty());
         for (auto frame : mac->transmissions) ASSERT(!frame.retry);
         if (s >= 11 && s <= 13) {
-            ASSERT(sender->acknowledgments == (s == 13 ? 5 : 4));
+            ASSERT(sender->acknowledgments == (s == 13 ? 8 : 7));
             ASSERT(sender->grants >= 3);
-            int voice = 0, bestEffort = 0;
+            std::vector<std::pair<int, int>> voice;
+            int bestEffort = 0;
             for (auto frame : mac->transmissions) {
                 if (frame.type == ST_DATA_WITH_QOS) {
-                    if (frame.tid == 6) voice++;
+                    if (frame.tid == 6)
+                        voice.emplace_back(frame.sequence, frame.fragment);
                     if (frame.tid == 0) bestEffort++;
                 }
             }
-            ASSERT(voice == 4 && bestEffort == (s == 13 ? 1 : 0));
+            ASSERT(voice.size() == 7 && bestEffort == (s == 13 ? 1 : 0));
+            for (size_t i = 0; i < 6; i += 2) {
+                ASSERT(voice[i].first == voice[i + 1].first);
+                ASSERT(voice[i].second == 0 && voice[i + 1].second == 1);
+                ASSERT(voice[i].first != voice[i + 2].first);
+            }
+            ASSERT(voice.back().second == 0);
+            for (auto ack : sender->acknowledgmentTimes) {
+                auto grant = std::upper_bound(sender->grantTimes.begin(), sender->grantTimes.end(), ack);
+                ASSERT(grant != sender->grantTimes.begin());
+                ASSERT(ack <= *std::prev(grant) + SimTime(1504, SIMTIME_US));
+            }
         }
         else if (s == 7 || s == 20) {
             ASSERT(sender->acknowledgments == 1);

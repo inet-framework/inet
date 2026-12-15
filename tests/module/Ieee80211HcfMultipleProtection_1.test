@@ -37,6 +37,8 @@ struct Transmission {
     simtime_t duration;
     int type;
     bool retry;
+    int sequence;
+    int fragment;
 };
 
 class ProtectionMac : public Ieee80211Mac {
@@ -47,9 +49,11 @@ class ProtectionMac : public Ieee80211Mac {
     bool suppressed = false;
     void sendDownFrame(Packet *packet) override {
         auto header = packet->peekAtFront<Ieee80211MacHeader>();
+        auto data = dynamicPtrCast<const Ieee80211DataHeader>(header);
         auto mode = packet->getTag<physicallayer::Ieee80211ModeReq>()->getMode();
         transmissions.push_back({simTime(), mode->getDuration(packet->getDataLength()), header->getDurationField(),
-            header->getType(), header->getRetry()});
+            header->getType(), header->getRetry(),
+            data ? data->getSequenceNumber().get() : -1, data ? data->getFragmentNumber() : -1});
         Ieee80211Mac::sendDownFrame(packet);
     }
   protected:
@@ -368,7 +372,7 @@ class ProtectionTest : public cSimpleModule {
         else {
             ASSERT(sender->failures == 0);
             if (scenario != 5)
-                ASSERT(sender->acknowledgments == (scenario == 36 ? 4 : count));
+                ASSERT(sender->acknowledgments == (scenario == 36 ? 4 : scenario == 40 ? 6 : count));
         }
         if (scenario <= 4) {
             for (auto frame : senderMac->transmissions)
@@ -561,23 +565,35 @@ class ProtectionTest : public cSimpleModule {
         }
         if (scenario >= 39 && scenario <= 40) {
             ASSERT(receiver->delivered == 3);
-            ASSERT(sender->burstData == std::vector<int>({1, 1, 1}));
-            ASSERT(senderMac->transmissions.size() == 6);
-            ASSERT(receiverMac->transmissions.size() == 6);
-            ASSERT(sender->cts == 3);
-            for (int i = 0; i < 3; i++) {
+            int exchanges = scenario == 39 ? 3 : 6;
+            ASSERT(sender->burstData == std::vector<int>(exchanges, 1));
+            ASSERT(senderMac->transmissions.size() == 2 * exchanges);
+            ASSERT(receiverMac->transmissions.size() == 2 * exchanges);
+            ASSERT(sender->cts == exchanges);
+            for (int i = 0; i < exchanges; i++) {
                 auto rts = senderMac->transmissions[2 * i];
                 auto data = senderMac->transmissions[2 * i + 1];
                 auto ack = receiverMac->transmissions[2 * i + 1];
                 auto reservation = rts.start + rts.airtime + rts.duration;
                 auto dataReservation = data.start + data.airtime + data.duration;
                 ASSERT(rts.type == ST_RTS && data.type == ST_DATA_WITH_QOS && ack.type == ST_ACK);
-                ASSERT(rts.duration == SimTime(scenario == 39 ? 239 : 238, SIMTIME_US));
-                ASSERT(data.duration == SimTime(scenario == 39 ? 62 : 61, SIMTIME_US));
+                if (scenario == 39) {
+                    ASSERT(rts.duration == SimTime(239, SIMTIME_US));
+                    ASSERT(data.duration == SimTime(62, SIMTIME_US));
+                    ASSERT(data.fragment == 0);
+                }
+                else {
+                    ASSERT(data.fragment == i % 2);
+                    if (data.fragment == 1)
+                        ASSERT(data.sequence == senderMac->transmissions[2 * i - 1].sequence);
+                    else if (i != 0)
+                        ASSERT(data.sequence != senderMac->transmissions[2 * i - 1].sequence);
+                    ASSERT(ack.start + ack.airtime + propagation <= rts.start + SimTime(290, SIMTIME_US));
+                }
                 ASSERT(dataReservation >= reservation && dataReservation - reservation < SimTime(1, SIMTIME_US));
                 ASSERT(ack.start + ack.airtime + propagation <= reservation + SimTime(1, SIMTIME_US));
                 ASSERT(!rts.retry && !data.retry);
-                if (i < 2)
+                if (i + 1 < exchanges)
                     ASSERT(sender->burstStarts[i + 1] > ack.start + ack.airtime + propagation + SimTime(16, SIMTIME_US));
             }
         }
