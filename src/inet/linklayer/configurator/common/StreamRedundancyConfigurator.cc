@@ -195,7 +195,7 @@ void StreamRedundancyConfigurator::computeStreamEncodings(cValueMap *streamConfi
                 });
                 if (it != node->streamEncodings.end())
                     continue;
-                auto jt = nextVlanIds.emplace(std::pair<std::string, std::string>{networkNodeName, destinationAddress}, 0);
+                auto jt = nextVlanIds.emplace(std::pair<std::string, std::string>{networkNodeName, destinationAddress}, minVlanId);
                 int vlanId = jt.first->second++;
                 if (vlanId > maxVlanId)
                     throw cRuntimeError("Cannot assign VLAN ID in the available range");
