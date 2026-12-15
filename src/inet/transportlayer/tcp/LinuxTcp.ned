@@ -50,7 +50,7 @@ simple LinuxTcp extends Tcp
         rtoVarianceFloor = default(true);
         maxRexmitTimeout = default(120s);
         maxRexmitCount = default(15);
-        synRetries = default(6);
+        synRetries = default(6); // an open fails before the 3 minutes of MUST-23 (RFC 9293 section 3.8.3), as in Linux: an active open, with the linear timeouts below, after about 11 s (Linux, which adds them to the count: 131 s), a passive open after about 127 s (Linux, by tcp_synack_retries: 63 s)
         synLinearTimeouts = default(4);
         maxPersistTimeout = default(120s);
         zeroWindowProbe = default("linux");

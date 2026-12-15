@@ -2,8 +2,8 @@
 
 Tcp.prrEnabled:off -- in the recovery, the window is the threshold.
 
-The claim (Tcp.ned): "Proportional Rate Reduction (RFC 9937) during fast recovery instead of
-classic cwnd inflation/halving".
+The claim (Tcp.ned): "false: the recovery of RFC 6675 alone, which sets cwnd = ssthresh at its
+start (step (4.2)) and keeps it, while the pipe limits what it sends; neither inflates cwnd".
 
 The classes: on (true, the default) and off (false, the value of LegacyTcp). The code: at the
 start of a recovery, cwnd and ssthresh become the reduced value
@@ -26,11 +26,13 @@ as in TcpTlpEnabledOnLossResponse; FlightSize is the data outstanding just befor
 It includes the data of Limited Transmit, which the source leaves out (rfc6675.txt:426-429), so the bound is a little
 higher than the source allows, never lower. Observation:
 level 2, the first finite threshold is at most max(FlightSize / 2, 2*SMSS); the window does not change in 30 ms after
-it, which is less than the recovery of about two round trips, except that a sender may publish cwnd = threshold in
-the instant of the threshold, after the signal, because TcpConnection.ned:51-52 sets no order for the two signals;
-and then the window that the connection holds equals the threshold. A sender that keeps its window from before the
-loss, or sets the threshold to its window or to FlightSize, or sets the window to another value in the instant of the
-threshold, before or after the signal, fails.
+it, which is less than the recovery of about one round trip (40 ms), except that a sender may publish cwnd =
+threshold in the instant of the threshold, after the signal, because TcpConnection.ned:51-52 sets no order for the
+two signals; and then the window that the connection holds equals the threshold. The recovery ends with the
+cumulative ACK of RecoveryPoint (rfc6675.txt:417-420), one round trip after the retransmission at its start, because
+every other segment below RecoveryPoint left before that retransmission. A sender that keeps its window from before
+the loss, or sets the threshold to its window or to FlightSize, or sets the window to another value in the instant of
+the threshold, before or after the signal, fails.
 
 %# parameter: Tcp.prrEnabled
 %# class: off
