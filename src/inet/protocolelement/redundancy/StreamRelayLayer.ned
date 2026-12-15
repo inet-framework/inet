@@ -21,7 +21,7 @@ module StreamRelayLayer like IProtocolLayer
 {
     parameters:
         string interfaceTableModule;
-        *.interfaceTableModule = default(this.interfaceTableModule);
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @display("i=block/layer");
     gates:
         input upperLayerIn;
