@@ -22,6 +22,11 @@ namespace {
 
 constexpr uint8_t DSSS_LENGTH_EXTENSION = 0x80;
 
+uint16_t packFhssFields(const Ieee80211FhssPhyHeader& header)
+{
+    return (header.getPlw() & 0x0FFF) | (header.getPsf() << 12);
+}
+
 bool isDsssSignal(uint8_t signal, bool highRate)
 {
     return signal == 10 || signal == 20 || (highRate && (signal == 55 || signal == 110));
@@ -106,6 +111,15 @@ uint8_t computeHtSignalCrc(uint64_t signal)
 
 } // namespace
 
+uint16_t computeIeee80211FhssPlcpHec(const Ieee80211FhssPhyHeader& header)
+{
+    // IEEE Std 802.11-2012, 14.4.3.3: feed PLW and PSF least significant bit first.
+    // The reflected remainder puts the highest conventional coefficient in the first wire bit.
+    auto fields = packFhssFields(header);
+    const uint8_t bytes[] = {static_cast<uint8_t>(fields), static_cast<uint8_t>(fields >> 8)};
+    return crc16_ccitt(bytes, sizeof(bytes), 0xFFFF) ^ 0xFFFF;
+}
+
 uint8_t computeIeee80211DsssLengthExtension(uint8_t signal, int64_t psduOctets)
 {
     return signal == 110 && encodeDsssLength(signal, psduOctets) * signal - psduOctets * 80 >= 80 ?
@@ -136,18 +150,22 @@ Register_Serializer(Ieee80211VhtPhyHeader, Ieee80211VhtPhyHeaderSerializer);
 void Ieee80211FhssPhyHeaderSerializer::serializeFields(MemoryOutputStream& stream, const Ptr<const Chunk>& chunk) const
 {
     auto fhssPhyHeader = dynamicPtrCast<const Ieee80211FhssPhyHeader>(chunk);
-    stream.writeNBitsOfUint64Be(fhssPhyHeader->getPlw(), 12);
-    stream.writeUint4(fhssPhyHeader->getPsf());
-    stream.writeUint16Be(fhssPhyHeader->getFcs());
+    stream.writeUint16Le(packFhssFields(*fhssPhyHeader));
+    stream.writeUint16Le(fhssPhyHeader->getFcs());
 }
 
 const Ptr<Chunk> Ieee80211FhssPhyHeaderSerializer::deserializeFields(MemoryInputStream& stream, const std::type_info&) const
 {
     auto fhssPhyHeader = makeShared<Ieee80211FhssPhyHeader>();
-    fhssPhyHeader->setPlw(stream.readNBitsToUint64Be(12));
-    fhssPhyHeader->setPsf(stream.readUint4());
-    fhssPhyHeader->setFcs(stream.readUint16Be());
+    auto fields = stream.readUint16Le();
+    auto plw = fields & 0x0FFF;
+    fhssPhyHeader->setPlw(plw);
+    fhssPhyHeader->setPsf(fields >> 12);
+    fhssPhyHeader->setLengthField(B(plw));
+    fhssPhyHeader->setFcs(stream.readUint16Le());
     fhssPhyHeader->setFcsMode(FCS_COMPUTED);
+    if (plw == 0)
+        fhssPhyHeader->markIncorrect();
     return fhssPhyHeader;
 }
 

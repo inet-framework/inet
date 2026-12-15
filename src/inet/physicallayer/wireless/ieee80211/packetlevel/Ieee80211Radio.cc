@@ -207,7 +207,7 @@ void Ieee80211Radio::insertFcs(const Ptr<Ieee80211PhyHeader>& phyHeader) const
         header->setFcsMode(fcsMode);
         switch (fcsMode) {
             case FCS_COMPUTED:
-                header->setFcs(0); // TODO calculate FCS
+                header->setFcs(computeIeee80211FhssPlcpHec(*header));
                 break;
             case FCS_DECLARED_CORRECT:
                 header->setFcs(0xC00D);
@@ -258,7 +258,7 @@ bool Ieee80211Radio::verifyFcs(const Ptr<const Ieee80211PhyHeader>& phyHeader) c
     if (auto header = dynamicPtrCast<const Ieee80211FhssPhyHeader>(phyHeader)) {
         switch (header->getFcsMode()) {
             case FCS_COMPUTED:
-                return true; // TODO calculate and check FCS
+                return header->getFcs() == computeIeee80211FhssPlcpHec(*header);
             case FCS_DECLARED_CORRECT:
                 return true;
             case FCS_DECLARED_INCORRECT:
@@ -312,7 +312,18 @@ void Ieee80211Radio::encapsulate(Packet *packet) const
             staticPtrCast<Ieee80211PhyHeader>(makeShared<Ieee80211ErpOfdmPhyHeader>()) : mode->getHeaderMode()->createHeader();
     phyHeader->setChunkLength(b(mode->getHeaderMode()->getLength()));
     phyHeader->setLengthField(B(packet->getDataLength()));
-    if (auto dsssHeader = dynamicPtrCast<Ieee80211DsssPhyHeader>(phyHeader)) {
+    if (auto fhssHeader = dynamicPtrCast<Ieee80211FhssPhyHeader>(phyHeader)) {
+        // IEEE Std 802.11-2012, 14.4.3.3.2 and Table 14-3.
+        auto octets = phyHeader->getLengthField().get<B>();
+        if (octets < 1 || octets > 4095)
+            throw cRuntimeError("FHSS PSDU length must be between 1 and 4095 octets");
+        auto bitrate = mode->getDataMode()->getNetBitrate();
+        if (bitrate != Mbps(1) && bitrate != Mbps(2))
+            throw cRuntimeError("Unsupported FHSS bitrate");
+        fhssHeader->setPlw(octets);
+        fhssHeader->setPsf(bitrate == Mbps(1) ? 0 : 4);
+    }
+    else if (auto dsssHeader = dynamicPtrCast<Ieee80211DsssPhyHeader>(phyHeader)) {
         auto signal = static_cast<uint8_t>(mode->getDataMode()->getNetBitrate().get() / 100000);
         dsssHeader->setSignal(signal);
         dsssHeader->setService(computeIeee80211DsssLengthExtension(signal, phyHeader->getLengthField().get<B>()));
