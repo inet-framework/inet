@@ -101,23 +101,7 @@ std::unique_ptr<PreparedQosData> OriginatorQosMacDataService::prepareFrame(queue
     auto module = dynamic_cast<cModule *>(queue);
     auto head = queue->canPullPacket(module ? module->gate("out") : nullptr);
     if (allowAggregation && selected == head && aMsduAggregationPolicy && (!aMsduPermitted || aMsduPermitted(selected))) {
-        std::unique_ptr<std::vector<Packet *>> proposed;
-        if (!budget.previous)
-            proposed.reset(aMsduAggregationPolicy->computeAggregateFrames(queue));
-        else if (auto sizedPolicy = dynamic_cast<ISizedMsduAggregationPolicy *>(aMsduAggregationPolicy))
-            proposed.reset(sizedPolicy->computeAggregateFrames(queue, *budget.previous));
-        bool valid = proposed && !proposed->empty() && proposed->front() == selected;
-        std::set<Packet *> unique;
-        if (proposed) {
-            for (auto frame : *proposed) {
-                bool present = false;
-                for (int i = 0; !present && i < queue->getNumPackets(); i++)
-                    present = queue->getPacket(i) == frame;
-                valid &= present && unique.insert(frame).second &&
-                    (!extractionEligible || extractionEligible(frame)) && (!aMsduPermitted || aMsduPermitted(frame));
-            }
-        }
-        if (valid) {
+        if (auto proposed = selectAggregate(queue, selected, budget.previous)) {
             sources = *proposed;
             result->aggregate = true;
         }
@@ -253,9 +237,21 @@ Packet *OriginatorQosMacDataService::commitPreparedFrame(PreparedQosData& prepar
 }
 
 std::unique_ptr<std::vector<Packet *>> OriginatorQosMacDataService::selectAggregate(queueing::IPacketQueue *pendingQueue,
-        Packet *selected)
+        Packet *selected, const std::function<bool(b)> *fitsMpdu)
 {
-    std::unique_ptr<std::vector<Packet *>> subframes(aMsduAggregationPolicy->computeAggregateFrames(pendingQueue));
+    auto limit = aMsduSizeLimit ? aMsduSizeLimit() : B(-1);
+    std::unique_ptr<std::vector<Packet *>> subframes;
+    if (limit == B(-1) && fitsMpdu == nullptr)
+        subframes.reset(aMsduAggregationPolicy->computeAggregateFrames(pendingQueue));
+    else if (auto sizedPolicy = dynamic_cast<ISizedMsduAggregationPolicy *>(aMsduAggregationPolicy)) {
+        auto header = dynamicPtrCast<const Ieee80211DataHeader>(selected->peekAtFront<Ieee80211MacHeader>());
+        if (header == nullptr)
+            return nullptr;
+        auto maxMpduSize = limit == B(-1) ? b(-1) : b(limit) + MsduAggregation::computeHeaderLength(header) + B(4);
+        subframes.reset(sizedPolicy->computeAggregateFrames(pendingQueue, [&](b length) {
+            return (maxMpduSize == b(-1) || length <= maxMpduSize) && (!fitsMpdu || (*fitsMpdu)(length));
+        }));
+    }
     if (subframes) {
         bool valid = !subframes->empty() && subframes->front() == selected;
         std::set<Packet *> unique;

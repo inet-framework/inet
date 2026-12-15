@@ -22,9 +22,25 @@ namespace ieee80211 {
 class INET_API Ieee80211MgmtAdhoc : public Ieee80211MgmtBase
 {
   protected:
+    MacAddress ibssBssid;
+    std::string ssid;
+    cMessage *beaconTimer = nullptr;
+    simtime_t beaconInterval;
+    const physicallayer::IIeee80211Band *radioBand = nullptr;
+    std::map<MacAddress, simtime_t> peerBeaconExpiry;
+
     virtual int numInitStages() const override { return NUM_INIT_STAGES; }
     virtual void initialize(int) override;
+    virtual void start() override;
+    virtual void stop() override;
+    virtual void sendBeacon();
 
+  public:
+    virtual ~Ieee80211MgmtAdhoc() override;
+    using Ieee80211MgmtBase::receiveSignal;
+    virtual void receiveSignal(cComponent *source, simsignal_t signalID, intval_t value, cObject *details) override;
+
+  protected:
     /** Implements abstract Ieee80211MgmtBase method */
     virtual void handleTimer(cMessage *msg) override;
 

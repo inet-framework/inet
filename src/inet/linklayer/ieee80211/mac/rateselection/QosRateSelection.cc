@@ -212,6 +212,10 @@ const IIeee80211Mode *QosRateSelection::computeCompressedBlockAckReqMode(Packet 
 
 const IIeee80211Mode *QosRateSelection::computeDataOrMgmtFrameMode(const Ptr<const Ieee80211DataOrMgmtHeader>& dataOrMgmtHeader)
 {
+    // IEEE Std 802.11-2024, 10.6.5.1: use a mandatory non-HT rate for IBSS discovery beacons.
+    if (mib && mib->mode == Ieee80211Mib::INDEPENDENT && !mib->bssData.bssid.isUnspecified() &&
+            dataOrMgmtHeader->getType() == ST_BEACON)
+        return modeSet->getSlowestMandatoryMode();
     // Per-receiver override for originated unicast data frames (see dataFrameBitratePerReceiver).
     // Wins over the interface-wide dataFrameMode / rate control; group-addressed and management
     // frames are left to the existing rules below.

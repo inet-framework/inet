@@ -121,6 +121,10 @@ association supplies the peer HT capabilities required for A-MSDU transmission.
 Both hosts use 2.4 GHz mixed 802.11n, and the UDP applications start after
 the association has had time to complete.
 
+The ``Adhoc`` configuration uses the same traffic and TXOP settings on a direct
+link. The two hosts share a configured IBSS BSSID and learn each other's HT
+capabilities from beacons before aggregating.
+
 The simulation is defined in the ``General`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`.
 There are two UDP applications in ``host1``, sending small (1200B) and large
 (randomly 3400B or 3500B) packets to ``host2``:
