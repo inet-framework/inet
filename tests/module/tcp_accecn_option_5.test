@@ -1,10 +1,59 @@
 %description:
 Tests the SYN-ACK retransmission with AccECN. The tester removes the first
-SYN-ACK, which carries the AccECN option. RFC 9768 section 3.2.3.2.2: "the TCP
-Server SHOULD retransmit the SYN/ACK, but with no AccECN Option", so the
-SYN-ACKs that answer the retransmitted SYN and the timeout have no option. The
-second of them (B003) also has no AccECN flags (the fallback of the same
-section).
+SYN-ACK, which carries the AccECN option: a server that confirms AccECN "SHOULD
+include an AccECN TCP Option on the SYN/ACK" (rfc9768.txt:1806-1808). RFC 9768
+section 3.2.3.2.2: "the TCP Server SHOULD retransmit the SYN/ACK, but with no
+AccECN Option", so the SYN-ACKs that answer the retransmitted SYN and the
+timeout have no option.
+
+The RFC retransmits the SYN-ACK "after the normal TCP timeout or if it
+receives a second SYN", and clears its flags to (0,0,0) only "If this
+retransmission times out" (rfc9768.txt:1823-1833); other fall-back strategies
+are a MAY (rfc9768.txt:1848-1849). Both triggers come at 3.003, so the test
+accepts one SYN-ACK or two, and the second with the flags of B002 or with
+(0,0,0), as the model sends it. The client enters AccECN mode at B002. It
+"SHOULD first send a pure ACK" with the handshake encoding of the ACE field,
+and then its data, though a TCP that does not expect a mangled ECN field may
+put the ACK on its data (rfc9768.txt:1211-1219), as the model does; the test
+accepts both. The pure ACK may carry the AccECN option, which the first ACK
+SHOULD carry (rfc9768.txt:1810-1812), and the first data segment carries one
+("SHOULD also include an AccECN Option on the first data segment",
+rfc9768.txt:1812-1814). The client answers a second SYN-ACK, which is not
+acceptable, with an ACK (rfc9293.txt:3523-3527).
+
+The ACE field of that ACK depends on the flags of the second SYN-ACK, and two
+rules of RFC 9768 point in different directions. The client "MUST also use
+the handshake encoding for the pure ACK of any retransmitted SYN/ACK that
+confirms that the TCP Server supports AccECN" (rfc9768.txt:1222-1224), and a
+SYN-ACK confirms it only with one of the four flag combinations of the top
+block of Table 2 (rfc9768.txt:637-638, 685-688); on any other ACK, "unless the
+handshake encoding in Section 3.2.2.1 applies", the client "MUST encode the
+least significant 3 bits of its r.cep counter" (rfc9768.txt:1331-1334). But
+the second SYN-ACK arrives in ESTABLISHED, and section 3.1.5 says that a host
+"SHOULD ignore the TCP-ECN flags in SYNs or SYN/ACKs that are received after
+the implementation reaches the ESTABLISHED state" (rfc9768.txt:954-956); a
+client that ignores them answers any second SYN-ACK with the handshake
+encoding, as Linux does (it reflects the IP-ECN field of any SYN in AccECN
+mode, tcp_input.c:6401-6424, 4031-4038) and as the model does. By decision
+R10.10 (ambiguous RFC wording: the generally accepted behavior decides, and
+the test accepts each reading), after a second SYN-ACK with the flags of B002
+(W), the ACK carries the handshake encoding of a Not-ECT SYN-ACK, 0b010 (W),
+which both readings give; after a second SYN-ACK with (0,0,0), it carries W,
+or r.cep = 5, 0b101 (E N).
+
+Each AccECN option may use either order ("On each packet, the Data Receiver
+can use whichever order is more efficient", rfc9768.txt:1693-1694), may omit
+unchanged fields from its tail (Table 5, rfc9768.txt:1717-1736; the empty
+option is meant "e.g., on the SYN/ACK", 1739-1741), but not a field that has
+changed (rfc9768.txt:2023-2027), and may have NOP padding before it and NOP
+or EOL padding after it ("An option may begin on any octet boundary",
+rfc9293.txt:475; zero padding after an End of Option List, 486-488). So B001 has
+e0b=1, ceb=0 and e1b=1 or a part of them, with the MSS option on either side,
+and the ACK of the data has e0b=1001. The ACK of a second SYN-ACK may carry an
+option ("Either host MAY include AccECN Options in one or more subsequent
+segments", rfc9768.txt:1883-1884), and so may the ACK of the data: after its
+SYN-ACK without an option, the server "MAY try to send another packet with an
+AccECN Option at a later point during the connection" (rfc9768.txt:1842-1846).
 
 %inifile: omnetpp.ini
 [General]
@@ -36,16 +85,23 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP AccECN0(e0b=1,ceb=0,e1b=1)# deleting
-[3.001 A002] A.1000 > B.2000: S E W N 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[3.003 B002] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-[3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[3.005 A003] A.1000 > B.2000: A P E N 1:1001(1000) ack 501 win 16384 ECT(0)   Option(s): NOP AccECN0(e0b=1,ceb=0,e1b=1)
-[3.005 A004] A.1000 > B.2000: A W 1001:1001(0) ack 501 win 16384 
-srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[3.207 B004] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1001)
+%# one SYN-ACK at 3.003 or two, the second with the flags W or none; a pure ACK before the data or not; and the ACK of
+%# the second SYN-ACK. The named groups "two" and "pure" record them, and the counters follow them; the named group
+%# "w" records the flags W on the second SYN-ACK, and the ACE field of its ACK follows it: the handshake encoding W
+%# after W; W or r.cep = 5 (E N) after (0,0,0). Each AccECN option is AccECN0 or AccECN1 with the fields of Table 5
+%# (a field that changed stays), and NOP padding before or after it; B001 and the data segment carry one, the other
+%# lines may; see the description
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S W 500:500\(0\) ack 1 win 16384   Option\(s\):(?: NOP)*(?: MaxSegSize\(1024\)(?: NOP)* AccECN(?:0\((?:e0b=1(?:,ceb=0(?:,e1b=1)?)?)?|1\((?:e1b=1(?:,ceb=0(?:,e0b=1)?)?)?)\)| AccECN(?:0\((?:e0b=1(?:,ceb=0(?:,e1b=1)?)?)?|1\((?:e1b=1(?:,ceb=0(?:,e0b=1)?)?)?)\)(?: NOP)* MaxSegSize\(1024\))(?: NOP| EOL)*# deleting
+\[3\.001 A002\] A\.1000 > B\.2000: S E W N 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[3\.003 B002\] A\.1000 < B\.2000: A S W 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+(?P<two>\[3\.003 B003\] A\.1000 < B\.2000: A S (?P<w>W )?500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)
+)?cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+(?P<pure>\[3\.005 A003\] A\.1000 > B\.2000: A W 1:1\(0\) ack 501 win 16384(?:   Option\(s\):(?: NOP)* AccECN(?:0\((?:e0b=1(?:,ceb=0(?:,e1b=1)?)?)?|1\((?:e1b=1(?:,ceb=0(?:,e0b=1)?)?)?)\)(?: NOP| EOL)*)?
+)?\[3\.005 A00(?(pure)4|3)\] A\.1000 > B\.2000: A P E N 1:1001\(1000\) ack 501 win 16384 ECT\(0\)   Option\(s\):(?: NOP)* AccECN(?:0\((?:e0b=1(?:,ceb=0(?:,e1b=1)?)?)?|1\((?:e1b=1(?:,ceb=0(?:,e0b=1)?)?)?)\)(?: NOP| EOL)*
+(?(two)\[3\.005 A00(?(pure)5|4)\] A\.1000 > B\.2000: A (?(w)W|(?:W|E N)) 1001:1001\(0\) ack 501 win 16384(?:   Option\(s\):(?: NOP)* AccECN(?:0\((?:e0b=1(?:,ceb=0(?:,e1b=1)?)?)?|1\((?:e1b=1(?:,ceb=0(?:,e0b=1)?)?)?)\)(?: NOP| EOL)*)?
+)srv_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[3\.207 B00(?(two)4|3)\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1001 win 16384(?:   Option\(s\):(?: NOP)* AccECN(?:0\(e0b=1001(?:,ceb=0(?:,e1b=1)?)?|1\(e1b=1,ceb=0,e0b=1001)\)(?: NOP| EOL)*)?\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

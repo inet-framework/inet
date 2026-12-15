@@ -6,6 +6,17 @@ the persist state and sends at once, from the probe octet on, and the ACK is
 no duplicate ACK. The tester removes that segment: its retransmission comes
 after the measured RTO of 1 s, because the persist timer did not change the RTO.
 
+The window update allows one or two segments. The model takes the probe octet
+for no data, so the connection has sent no data for more than an RTO, and it
+sets cwnd to the restart window, one segment (RFC 5681 section 4.1,
+rfc5681.txt:585-587). The probe octet that left at 32.409 is data, though, and
+a TCP that counts it does not restart: its cwnd of two or more segments then
+sends 3001:4001 too, up to the edge 4001 of the offered window. The test
+accepts both. The server answers the second segment, which arrives out of
+order, with a duplicate ACK (rfc5681.txt:421-422), and the retransmission
+counts one more; so the check that the ACK of the probe is no duplicate ACK
+ends at the segment after that ACK.
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -40,14 +51,15 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[32.409 A009] A.1000 > B.2000: A 2001:2002(1) ack 501 win 16384 
-[32.411 B008] A.1000 < B.2000: A 501:501(0) ack 2001 win 2000 
-[32.413 A010] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 # deleting
-[33.413 A011] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 
-[33.615 B009] A.1000 < B.2000: A 501:501(0) ack 3001 win 1000 
-[33.617 A012] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384 
-[33.819 B010] A.1000 < B.2000: A 501:501(0) ack 4001 win 0 
+%# one segment after the window update (the restart window), or two and the duplicate ACK of the second; the named
+%# group "second" records them, and the counter of the retransmission follows it; see the description
+%contains-regex: postrun-command(1).out
+\[32\.409 A009\] A\.1000 > B\.2000: A 2001:2002\(1\) ack 501 win 16384
+\[32\.411 B008\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 2000
+\[32\.413 A010\] A\.1000 > B\.2000: A 2001:3001\(1000\) ack 501 win 16384 # deleting
+(?P<second>\[32\.413 A011\] A\.1000 > B\.2000: A 3001:4001\(1000\) ack 501 win 16384
+\[32\.415 B009\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 2000
+)?\[33\.413 A01(?(second)2|1)\] A\.1000 > B\.2000: A 2001:3001\(1000\) ack 501 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 The window update opens the window: cancelling the PERSIST timer
@@ -55,8 +67,9 @@ The window update opens the window: cancelling the PERSIST timer
 %contains: stdout
 increasing RTO from 1s  to 2s
 %#--------------------------------------------------------------------------------------------------------------
-%not-contains: stdout
-Duplicate ACK
+%# the ACKs of the probes and of the window update are no duplicate ACKs
+%not-contains-regex: stdout
+Duplicate ACK.*\[32\.413 A010\]
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

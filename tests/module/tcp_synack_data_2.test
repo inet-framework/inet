@@ -5,6 +5,18 @@ the client acknowledges the SYN, the text and the FIN (ack 602), the client
 goes from ESTABLISHED on to CLOSE_WAIT, and the application receives the bytes.
 Before, the client ignored the FIN and the text.
 
+The first ACK is free. RFC 9293 sets RCV.NXT to SEG.SEQ+1, enters
+ESTABLISHED, forms an ACK <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> and sends it
+(ack 501), and processes the text and the FIN after it; the same lines allow a
+TCP to suppress that ACK when the segment will be acknowledged anyway
+(rfc9293.txt:3409-3426), as the model does. The ACK of the text and the FIN
+(ack 602 = 500 + 1 + 100 + 1) comes by less than 0.5 s after the segment
+(MUST-40, rfc9293.txt:2326-2328; "send an acknowledgment for the FIN",
+rfc9293.txt:3888-3890). So the test accepts an ACK of 602 before t=0.505, with
+or without an ACK of 501 before it. Linux acknowledges only the SYN and drops
+the text (tcp_input.c:7168-7170), against those lines, so the test does not
+follow it.
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -33,11 +45,15 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S F 500:600(100) ack 1 win 16384   Option(s): MaxSegSize(1024)# adding data
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-cli_tcp: ESTABLISHED --> CLOSE_WAIT  (on RCV_FIN)
-[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 602 win 16284 
+%# the ACK of 501 is free, and the ACK of 602 comes before 0.505 (MUST-40); the named group "syn" records
+%# whether the ACK of 501 came first, and the counter of the ACK of 602 follows it; see the description. Its
+%# window is 16284 while the 100 bytes wait in the receive buffer, and 16384 after the application has read them.
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S F 500:600\(100\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)# adding data
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+cli_tcp: ESTABLISHED --> CLOSE_WAIT  \(on RCV_FIN\)
+(?:(?P<syn>\[0\.005 A002\] A\.1000 > B\.2000: A 1:1\(0\) ack 501 win 16384
+)(?:(?!\[[0-9.]+ A)[^\n]*\n)*)?\[0\.(?:[0-4][0-9][0-9]|50[0-4]) A00(?(syn)3|2)\] A\.1000 > B\.2000: A 1:1\(0\) ack 602 win 16[23]84\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 TcpTestNet1.cli_app: received 100 bytes in 1 packets
