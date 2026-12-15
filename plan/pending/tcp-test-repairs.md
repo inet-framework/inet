@@ -525,7 +525,7 @@ The second session (from 2026-12-09) works on another machine, with other places
     departure (D2-A); S7, Tcp.ned:547 says "off" means "classic cwnd inflation/halving", where
     Tcp.ned:278-282 keeps cwnd at ssthresh; S9 candidate without a test, TcpBasicClientApp does not
     wait at its stop (TcpBasicClientApp.cc:59-66), so its CLOSE reaches a TCP that has stopped.
-- [ ] **S6 CONFLICT.** 90 tests:
+- [x] **S6 CONFLICT.** 90 tests:
   - D2-A (`other-9`, `other-14`, 40 tests): add the departed RFC rule to each NED comment that does
     not name it. The tests stay.
   - D2-B (`other-12`, `other-13`, `other-16` to `other-22`, 33 tests): decide the source of each
@@ -545,6 +545,92 @@ The second session (from 2026-12-09) works on another machine, with other places
     queued data and no PSH (`tcp_fastopen_cookie_len_1`, `tcp_fastopen_nocookie_2`,
     `tcp_fastopen_rexmit_1`, `tcp_fastopen_syn_data_1`, `tcp_syn_text_1`, `tcp_syn_data_drop_1`;
     MUST-61 against tcp_output.c:4229, 4365).
+  - Started on 2026-12-14 (the user: "let's start yes"). The scope is larger than the 90 tests: 44
+    tests carry "also CONFLICT" beside another main verdict (`verdicts.csv`), which the earlier
+    stages left for S6 by rule, and S5 held more points: the factor of the Westwood paper in
+    `TcpAlgorithmClassWestwood` against the MUST of equation (4) of RFC 5681, the default 10 ms of
+    `TcpCubic.delta` against HZ of Linux, the limit 0 of Fast Open pending requests, no departure in
+    Tcp.ned for a maxRexmitCount of 2, the switch of alpha_cubic to 1, the HyStart ACK train of the
+    model, the undo of F-RTO of Linux against RFC 5682, and the immediate ACK of
+    adaptiveDelayedAcks against SHLD-19. About 158 items.
+  - S6a, the classification (brief `s6a-brief.md` of the evidence folder): four fresh Opus agents
+    read and classify, one part each: A the opt-in values (D2-A, 54 items), B1 congestion control
+    and recovery (D2-B, about 37), B2 the connection, the options and ECN (D2-B, about 38), C the
+    Linux claims (D4, about 29). Their tables go into `s6a-classification.md`; the questions that
+    the rules do not decide go to the user one at a time.
+  - S6a done on 2026-12-14 (about 1.49 M tokens; `s6a/part-a.md`, `part-b1.md`, `part-b2.md`,
+    `part-c.md`): 152 rows; 15 new findings with failing tests, more by the questions; 12
+    questions, all decided by R10. Every comment change keeps its line count.
+  - The repairs (brief `s6-agent-brief.md`, which builds on the brief of S5): first one agent for
+    the comments of the `.ned` and `.msg` files of part A and the quoted claims of their tests
+    (only text that is true for the model as it is; the text after a model repair lands with the
+    repair); then three clusters in parallel on top of it: B1 (congestion control and recovery),
+    B2 (connection, options, ECN, and tcp_syn_5, _6, _9 by R10.4) and C (the Linux claims, the clock
+    ISS by R10.6, TcpFrtoEnabledOn). One commit for each review group or cluster of passing tests,
+    one commit for each finding of failing tests; then the rounds of the re-review. Estimate:
+    about 2 M tokens for the repairs and 6 to 8 M for the re-review of about 135 changed tests,
+    about 10 M in total; it waits for the budget of the user.
+  - The user approved about 10 M tokens on 2026-12-14 ("yes"). The repairs are done (about 1.85 M
+    tokens; agents N, B1, B2, C; reports `runs/s6-n`, `runs/s6-b1`, `runs/s6-b2`, `runs/s6-c`):
+    129 tests changed or added, committed as 4 passing commits and 22 commits of findings (F-S6-1
+    to F-S6-6 without F-S6-5, F-B1-1 to F-B1-5, F-s6c-1 to F-s6c-11). Suites at `9024031523`:
+    module 816 of 866 pass (21 old and 29 new failures), protocol 449 of 772 pass (306 skip, 1
+    expected failure, 8 old and 8 new failures).
+  - Re-review round 1 (30 packets, 147 tests: the 129 changed tests and 18 tests that the decisions
+    settle without a change; about 4.0 M tokens; log `runs/s6-rereview.md`): 100 OK. 44 tests
+    have a point that holds and go to round 2. F-s6c-10 is withdrawn: the ACK heuristic of RFC 6582
+    section 4 allows the retransmission at the first segment, so `tcp_newreno_first_segment_1`
+    accepts both times and its commit becomes a passing commit. Left for later stages: the
+    citation of RFC 1981, which RFC 8201 obsoletes (S7); pinned timeout times that assume no RTT
+    sample from the handshake (`seedRttFromHandshake = false`, a cross-cutting item for S7);
+    `tlpEnabled = false` in `TcpMaxRexmitCountLimit`, `TcpMaxRexmitCountZero`,
+    `TcpRetainSackAfterRtoRetain` and `TcpRackReoTimerGranularityTicks` joins the own values that
+    the user decides at the end of S6 (`runs/s5-held-own-values.md`).
+  - Round 2: five repair agents (brief `s6r2-brief.md`, clusters `s6r2-clusters/s6r2-a.md` to
+    `-e.md`, about 1.75 M tokens) changed 62 tests, committed as fixups of the S6 commits and
+    passing commits for the tests that no S6 commit changed. New finding F-s6r2-a-1:
+    `tcp_fastopen_zerocopy_1` expects the zero-copy completion of Fast Open SYN data at the ACK
+    of that data, as Linux (it leaves the PSH finding F-S6-3). `tcp_accecn_10` keeps its bare
+    A005: Linux makes a closed socket a time-wait socket from FIN_WAIT_2 on
+    (tcp_input.c:7302-7314). New candidate without a test: the truesize of a received segment,
+    2280 bytes in INET and 2304 in Linux (Tcp.ned:505 names it). Re-review round 2 (11 packets,
+    about 1.56 M tokens, `runs/s6-rereview-2.md`): 45 of 62 OK.
+  - The user approved about 1.5 M more tokens for round 3 on 2026-12-14 ("yes"). Round 3: two
+    repair agents (`s6r3-clusters/`) and text fixes of the lead, 28 tests; re-review (5 packets,
+    `runs/s6-rereview-3.md`): 26 of 28 OK; the lead fixed the last text points with the values
+    that the reviewers computed, and Tcp.ned:505 now names that the clamp of auto-tuning stays at
+    half the buffer, where Linux moves it to the measured ratio (finding F-s6c-3).
+  - Left for later stages from the rounds: the values of equation (3) of RFC 5681 that
+    `TcpCwndLimitedCongestionAvoidanceOff` pins (S7); the own values tcpFriendliness = false and
+    cntClamp = 2 of `Rfc9438CongestionAvoidanceApplicationLimited`, which its siblings Hold and
+    IdlePeriod dropped in round 2 (S7); `LinuxTcp.ned:53` sets synRetries = 6, an open fails
+    after about 127 s, under the 3 minutes of MUST-23, and names no departure (S7); Tcp.ned:496
+    describes the limit of synRetries of Linux inexactly (S7). The tests that turn RACK-TLP off
+    where it is not their subject (`tlpEnabled = false`, `lossDetectionMode = "dupthresh"`) wait
+    for the decision of the user (`runs/s5-held-own-values.md`). The landing steps that the
+    rounds collected are in `runs/s6-landing-todo.md`.
+  - State on 2026-12-14 (end of the day): the repairs and three rounds of re-review are done,
+    final head `65033d2173` (local, fixups not squashed); 89 of 90 S6 rows re-reviewed. Open: the
+    decision of the user on the held own values (`runs/s5-held-own-values.md`: RACK-TLP off in 14
+    tests, `TcpDropSynDataKeep` without a cookie; recommendation: accept them as exceptions as in
+    R7, each test naming its reason; the other option is a repair of about 15 tests, about
+    1.5 M tokens). Then the landing of S6 as for S5, with the approval of the user before the push.
+  - 2026-12-15: the user accepted the held own values as permanent exceptions (decision R11). The
+    passing commit "TcpDropSynDataKeep and TcpDropSynDataDrop name the RFC 7413 departure of their
+    client" adds the one text that the decision needs. The user asked for the file diffs before the
+    approval of the pull request: the landing range opens as a tab in the editor, the `src/` diff
+    goes into the message, and the other files are listed with their line counts.
+  - Landing (prepared on 2026-12-15): the 49 fixups squashed into their commits, whose messages
+    follow the final tests; F-s6c-10 is withdrawn, so the commit of `tcp_newreno_first_segment_1`
+    is a passing commit, and the commit of F-S6-3 holds ten tests, because
+    `tcp_fastopen_zerocopy_1` is now F-s6r2-a-1. The passing part first: the record of the S5
+    landing, the 14 passing commits of S6 and this record; then the commits of failing tests, 21 of
+    S3 to S5 and 21 of S6. Only the passing part is pushed, after the user approves the file diffs.
+    The passing commit of the comments of the parameters and the failing commit of
+    `tcp_zerocopy_1` both change TcpCommand.msg; the S6 comment changes keep their line counts.
+    The 21 findings of S6 are the items 32 to 52 of the list S9; the commit messages of S6 follow
+    the final tests (a Sonnet check of each squashed message against its diff, then a check of each
+    number and citation by the lead).
 - [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
   regex; end blocks earlier. The tests still pass.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
@@ -632,6 +718,10 @@ The second session (from 2026-12-09) works on another machine, with other places
         `tcp_status_2`); small.
     23. F-s3d-4: the zerocopy completion comes at the transmission, not at the end of the SEND on
         a copying device (Linux tcp.c:1154-1157, 1418-1420; `tcp_zerocopy_1`); small.
+        The failing commit of `tcp_zerocopy_1` adds 3 lines to TcpCommand.msg after line 308 and
+        changes lines of TcpZerocopyTag.msg, so at its landing it must also move the citations of
+        the later lines in `tcp_accecn_option_10`, `tcp_reordering_1`, `tcp_sndbuf_limited_1` and
+        `tcp_fastopen_zerocopy_1`, which give the numbers of master (found at the landing of S6).
     24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
         tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
     25. Item 2 gets the new test `tcp_tlp_7` (no probe before an RTT sample).
@@ -664,6 +754,108 @@ The second session (from 2026-12-09) works on another machine, with other places
         1516-1518, 2922-2933, 3416-3417; Tcp.ned:361, 550; `TcpLossUndoEnabledOnDsack`: 40.1 ms
         late; at the end of a transfer no such ACK comes); small (run the undo check after the SACK
         processing of an ACK with a D-SACK).
+    32. F-S6-1 (found in S6): the first zero-window probe goes one RTO after the data waits, where
+        RFC 9293 says that a sender "SHOULD send the first zero-window probe when a zero window has
+        existed for the retransmission timeout period" (SHLD-29, rfc9293.txt:2189-2190; Linux
+        include/net/tcp.h:1637-1640, 1653-1658); startPersistTimer() always waits one RTO
+        (TcpAlgorithmBase.cc:776-792); `tcp_persist_4` (probe at 10.001, model 11.001); small.
+    33. F-S6-2 (found in S6): TS.Recent is not taken from the segment that a lost ACK made the
+        sender send again (RFC 7323 section 4.3 rule (2), rfc7323.txt:923-927; Linux
+        tcp_input.c:4816, 4092, 4316-4317); the model updates TS.Recent only after the window test
+        (TcpConnectionRcvSegment.cc:193-197); `tcp_ts_recent_1` (echo 4000, model 1000); small.
+    34. F-S6-3 (found in S6): a SYN that carries all the queued data has no PSH, where MUST-61 asks
+        for it (rfc9293.txt:2486-2490; Tcp.ned:523; Linux sets only the SYN flags,
+        tcp_output.c:4229, 4365, so the RFC decides by D2-B); sendSyn() sets no PSH, only
+        sendSegment() applies MUST-61; ten tests: `tcp_fastopen_1`, `tcp_fastopen_cookie_len_1`,
+        `tcp_fastopen_exp_1`, `tcp_fastopen_nocookie_1`, `tcp_fastopen_nocookie_2`,
+        `tcp_fastopen_rexmit_1`, `tcp_fastopen_syn_data_1`, `tcp_fastopen_blackhole_2`,
+        `tcp_syn_data_drop_1`, `tcp_syn_text_1`; small.
+    35. F-S6-4 (found in S6): one timeout of a Fast Open SYN must turn Fast Open off on the path
+        (RFC 7413 section 4.1.3.1, rfc7413.txt:534-537, 544-546; section 7.1, 1043-1047; decision
+        R10.8); the model detects the black hole only at the second timeout and sends the next SYN
+        with cookie and data (TFO_BLACKHOLE_REXMIT_COUNT, TcpConnection.h:46;
+        TcpConnectionRcvSegment.cc:2112-2117); `tcp_fastopen_blackhole_3` (new); small.
+    36. F-S6-6 (found in S6): a SYN repeated in SYN-RECEIVED gets the plain ACK
+        <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> (RFC 9293 section 3.10.7.4, rfc9293.txt:3523-3527;
+        decision R10.4), where the model with its default resendSynAckForRepeatedSyn = true sends
+        the SYN-ACK again, as Linux tcp_check_req() (Tcp.ned:494; tcp_minisocks.c:726-753);
+        `tcp_syn_5`, `tcp_syn_6`, `tcp_syn_9`, `tcp_fastopen_srvdata_2`; small (default false;
+        LinuxTcp.ned:91 keeps true).
+    37. F-s6c-1 (found in S6): with adaptiveDelayedAcks outside the pingpong mode, Linux ACKs a
+        short or pushed segment at the read that empties the receive queue (ICSK_ACK_PUSHED,
+        tcp_input.c:277-278, 303-307; __tcp_cleanup_rbuf(), tcp.c:1552-1573; rule D4, decision
+        R10.11); the model waits for the ATO (TcpAlgorithmBase.cc:906-926);
+        `TcpAdaptiveDelayedAcksLinuxRead` (new); small.
+    38. F-s6c-2 (found in S6): the RACK timer in ticks is (ceil(d/g)+1) ticks, 16 ms at a delay of 9
+        ms, where Linux arms usecs_to_jiffies(delay + 2 ms) and retransmits 12 ms after the second
+        duplicate ACK (tcp_recovery.c:107; include/net/tcp.h:165; rule D4);
+        TcpConnectionBase.cc:645; `TcpRackReoTimerGranularityTicks` (requires 11 to 13 ms); small
+        (one line).
+    39. F-s6c-3 (found in S6): Linux grows the offered window into min(window_clamp, tcp_space()) at
+        the measured payload/truesize ratio (tcp_input.c:239-258, 706; include/net/tcp.h:1764-1768;
+        rule D4); the model keeps the clamp at half the buffer and gives 5000 and 6000 where Linux
+        gives 4751 and 4751 (TcpConnectionUtil.cc:1119; TcpConnectionRcvSegment.cc:739-741);
+        `tcp_rcvbuf_autotune_1`; small.
+    40. F-s6c-4 (found in S6): Linux wakes a writer only when twice the unsent bytes are below
+        TCP_NOTSENT_LOWAT (tcp.c:506-515, 602, 4149; rule D4, decision R10.11); the model wakes at
+        once (TcpConnectionEventProc.cc:293; TcpConnectionUtil.cc:1882); `tcp_notsent_lowat_5` (new:
+        mark 6000 with 5000 B unsent, no TCP_I_SEND_MSG until the unsent bytes fall below 3000);
+        small (three comparisons).
+    41. F-s6c-5 (found in S6): STATUS lost is the Linux lost_out, which Linux also marks without
+        SACK at a timeout (tcp.c:4290; tcp_input.c:2524-2551; TcpCommand.msg:389; rule D4); the
+        model reports 4294967295 without SACK (TcpConnectionEventProc.cc:634-642), though it tracks
+        the count; `tcp_info_fields_1` (lost=0 at 0.5 s, lost=4 at 4.2 s); small (two conditions).
+    42. F-s6c-6 (found in S6): STATUS probes is icsk_probes_out, the count of unanswered probes,
+        which each acceptable ACK resets (tcp.c:4257; tcp_input.c:4364; rule D4); the model counts
+        all probes and gives 1, 1, 2 where Linux gives 1, 0, 0 (TcpAlgorithmBase.cc:529;
+        TcpConnectionEventProc.cc:646); `tcp_info_fields_2`; small.
+    43. F-s6c-7 (found in S6): the automatic window scale of Linux is clamp(ilog2(W)-15, 0, 14),
+        with the offer clamped to 65535 shifted by it (tcp_output.c:262-273; RFC 7323 leaves the
+        choice free, rfc7323.txt:480-482; rules D2-B and D4); the model takes the smallest exact
+        shift, 2 for 131071 where Linux takes 1 (TcpConnectionUtil.cc:3330-3332);
+        `TcpWindowScalingFactorAutoBoundary`, `TcpWindowScalingFactorAutoBoundarySynAck`; small.
+    44. F-s6c-8 (found in S6): a D-SACK block reports only a duplicate contiguous sequence of data
+        (rfc2883.txt:189-190), and a SYN is no data (rule D2-B, against Linux tcp_data_queue(),
+        tcp_input.c:5670); the model reports the SYN of a crossing SYN-ACK in a D-SACK block
+        (TcpConnectionRcvSegment.cc:457-469); `tcp_syn_10`; small.
+    45. F-s6c-9 (found in S6): in SYN-SENT an acceptable SYN-ACK enters ESTABLISHED
+        (rfc9293.txt:3407-3419), and RFC 7323 makes no TSecr check there (rfc7323.txt:2247-2259,
+        1102; rule D2-B, against the PAWS check of Linux, tcp_input.c:6852-6858); the model sends an
+        RST and stays in SYN_SENT (TcpConnectionRcvSegment.cc:1349-1369); `tcp_syn_13`; small.
+    46. F-s6c-11 (found in S6): PMTU discovery does not change the value of the MSS option
+        (rfc1191.txt:771-773; rfc1981.txt:516; rule D2-B, against Linux tcp_advertise_mss(),
+        tcp_output.c:145-159); the model lowers the announced MSS (TcpConnectionUtil.cc:3044-3045);
+        `tcp_icmp_frag_syn_1`, `tcp_icmp_frag_syn_2`, `tcp_icmp6_frag_syn_1`; `tcp_icmp_frag_syn_1`
+        and `tcp_icmp6_frag_syn_1` also need the repair of F-S6-3 (PSH on their first SYN); small.
+    47. F-B1-1 (found in S6): RFC 8985 says that a sender SHOULD use PTO = 2 * SRTT and adds a delay
+        for the delayed ACK only when one segment is in flight (rfc8985.txt:968-975; rule D2-B); the
+        model adds 2 ms, as Linux, and probes at 1.015 where the RFC gives 1.013
+        (TcpAlgorithmBase.cc:30, 340-341); the repair must also cancel a pending timeout at an ACK
+        that leaves SACKed data outstanding (rfc8985.txt:1139-1145); `tcp_tlp_8` (new); small.
+    48. F-B1-2 (found in S6): RFC 8985 takes RACK.rtt from the most recently sent segment that an
+        ACK delivers (rfc8985.txt:565-569, 694-704; rule D2-B); the model takes it from the older,
+        cumulatively acknowledged segment, as Linux, and retransmits about 105 ms late where the RFC
+        gives 4 to 50 ms after the ACK (Rfc6675Recovery.cc:936-945);
+        `Rfc8985RackRttMostRecentlySent` (new); small.
+    49. F-B1-3 (found in S6): CUBIC SHOULD set alpha_cubic to 1 once W_est has grown to cwnd_prior
+        (rfc9438.txt:580-584; decision R10.3); the model keeps the fixed scale of Linux and reaches
+        about 34 segments at 2.2 s where the RFC gives more than W_max + 25 (TcpCubic.cc:327-342);
+        `Rfc9438RenoFriendlyAlphaOne` (new); small.
+    50. F-B1-4 (found in S6): without a W_max, CUBIC starts the curve with K = 0 at the window of
+        the start of congestion avoidance (rfc9438.txt:745-750, 851-858) and grows in the convex
+        region by (target - cwnd)/cwnd (rfc9438.txt:623-630, 564-584; decision R10.3); with the
+        default clamp of 20 the model grows 93 segments in 1 s, where under 30 are allowed
+        (TcpCubic.cc:322-325; TcpCubic.ned:21); `Rfc9438GrowthWithoutWmax` (new); small in code,
+        moderate in reach.
+    51. F-B1-5 (found in S6): TcpCubic.delta defaults to 10 ms, where Linux discards the delay
+        samples for HZ, 1 s, after the start of an epoch (tcp_cubic.c:459-461; rule D4); delay_min
+        falls 0.11 s after the start (TcpCubic.ned:22); `TcpCubicDeltaSettling` (passes with delta =
+        1s); small.
+    52. F-s6r2-a-1 (found in S6): the zero-copy completion of a SEND whose data goes on a Fast Open
+        SYN comes at the ACK that covers the data in Linux (skb_zcopy_set(), tcp_output.c:4247;
+        tcp_output.c:4271; tcp_ack(), tcp_input.c:6900; tcp_clean_rtx_queue(), tcp_input.c:3698);
+        the model completes the SEND at t=0, when the SYN leaves (TcpConnectionUtil.cc:1454-1457);
+        `tcp_fastopen_zerocopy_1` (one completion after B001, before A002); small.
     - Candidates without a test: DcTcp drops a pending CWR at each window end (DcTcp.cc:152;
       rfc3168.txt:1002-1006); no increment-triggered ACK of AccECN (rfc9768.txt:1566-1570); the
       over-window rule of the adaptive delayed ACK is narrower than the free-space rule of Linux.
@@ -759,6 +951,53 @@ Settled by the user on 2026-12-09:
   2*SMSS <= ssthresh <= 5500 with these citations; a new test of the DupThresh mode requires at
   most 4500. The model repair waits in S9 (item 18) with its evidence. The maintainer also
   approved the push of the passing part of S3.
+- **R10 The questions of the classification of S6** (2026-12-14, "I accept": all twelve
+  recommendations of `s6a-classification.md` of the evidence folder):
+  1. TcpWestwood keeps the threshold of its paper (D3), and TcpWestwood.ned names the departed MUST
+     of RFC 5681 equation (4); the paper goes into `standards/`.
+  2. The cwnd-limited gate of Linux stays the default (RFC 5681 allows the more conservative hold;
+     RFC 7661 is Experimental); the NED says precisely that RFC 7661 grows at exactly half.
+  3. The defaults of TcpCubic follow D2-B: the switch of alpha_cubic to 1 and the clamp default 20
+     are model findings.
+  4. `resendSynAckForRepeatedSyn` follows RFC 9293 section 3.10.7.4 (the plain ACK): the default
+     becomes false with its model repair, and tcp_syn_5, _6 and _9 fail until then.
+  5. Each opt-in comment states its departure from the RFC rule itself (C1 to C12 of part A), and
+     the SO_RCVBUF comment of TcpCommand.msg too.
+  6. The ISS without the keyed part F of SHLD-1 is a finding "not implemented"; the clock test
+     checks only M.
+  7. DcTcp is an opt-in class (D2-A): its ECT on SYN, SYN-ACK and RST follows RFC 8257 and Linux,
+     and the NED names the MUST NOTs of RFC 3168.
+  8. The Fast Open black-hole detection follows RFC 7413 (the first negative response); a new test
+     with one timeout fails until the repair.
+  9. tcp_rcvbuf_shrink_3 keeps `duplicateAckWindowRule = "linux"` (D2-A).
+  10. Ambiguous RFC wording (the "idle" restart window, R2 of a passive open) is unanswered, so the
+      generally accepted behavior, the model, decides, as for BD-79.
+  11. Two new tests now, which fail until their repairs (the ACK at the read of a short segment
+      with adaptiveDelayedAcks; the notsentLowat wake at half the mark); the immediate-ACK rule of
+      adaptiveDelayedAcks and HyStart narrowed to Linux come with their model repairs.
+  12. HyStart follows Linux (D4), which TcpCubic.ned names.
+- **R11 The held own values** (2026-12-15, "yes"): the 15 tests of `runs/s5-held-own-values.md`
+  keep their own values as permanent exceptions, because each value keeps the subject of its test
+  apart from a second mechanism, and that reason stays after the repairs of S9. This is different
+  from R7, where the value hides a defect and goes with its repair.
+  - The test reads the RTO timing: `Rfc6298TimeoutAfterLostSyn`, `Rfc6298BackoffDoubling`,
+    `TcpMaxRexmitCountLimit`, `TcpMaxRexmitCountZero`. A correct TLP also moves the RTO: "regardless
+    of whether a loss probe was sent, the sender MUST re-arm the RTO timer" (rfc8985.txt:1037-1039),
+    at now + RTO (rfc8985.txt:1065).
+  - The test needs a timeout, which a correct TLP or RACK prevents by an earlier repair of the
+    loss: `TcpRetainSackAfterRtoClear`, `TcpRetainSackAfterRtoRetain`,
+    `TcpAlgorithmClassNoCongestionControlRto`, `tcp_frto_2`, `tcp_sack_rto_1`, `tcp_sack_rto_2`.
+  - The test checks one loss detection alone: `TcpLossDetectionModeDupthresh` ("TLP requires
+    RACK", rfc8985.txt:499), `TcpLossDetectionModeRack`, `TcpRackReoTimerGranularityTicks`,
+    `TcpBytesInFlightRuleLinuxSack`.
+  - The value makes the input of the host under test: `TcpDropSynDataKeep`, and its twin
+    `TcpDropSynDataDrop`, which has the same value. The MUST of RFC 7413 (rfc7413.txt:643-644)
+    applies to a Fast Open client; host1 only makes a SYN with text, which RFC 9293 allows
+    (rfc9293.txt:3326-3327). Both tests now name the departure and this decision.
+  - RACK-TLP is "RECOMMENDED as an alternative" to DupAck counting (rfc8985.txt:110-112), and
+    RFC 6675 is current; a SHOULD allows a departure with a known reason. The defaults of `Tcp`
+    keep RACK-TLP on. A check of a subject together with RACK-TLP is a new test with its own
+    subject (rule 6 of the S3 brief), not a change of these tests.
 
 No decision is open.
 
