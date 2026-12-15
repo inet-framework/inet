@@ -1,10 +1,29 @@
 %description:
 Tests the retransmission of a SYN-ACK that gives a TCP Fast Open cookie. The
-tester deletes the SYN-ACK of connection 1, which gives the cookie. The
-retransmitted SYN-ACK carries no Fast Open option (RFC 7413 section 4.2.2: "the
-server SHOULD retransmit a SYN-ACK segment with neither data nor Fast Open
-options"), so the client caches no cookie, and the SYN of connection 2 requests
-a cookie again, without data.
+tester deletes the SYN-ACK of connection 1 (B001), which answers the cookie
+request of A001 with a cookie: the server gives cookies (fastopenServerEnabled,
+Tcp.ned:589), and a cookie has 4 to 16 bytes, an even number
+(rfc7413.txt:410-413). The test checks that B001 carries one, so a server that
+answers without a cookie fails. The SYN-ACK timer of the server runs out after
+the initial RTO of 3 s (tcp-scenario.ini), and the server sends the SYN-ACK
+again (B004) with neither data nor a Fast Open option: "If the SYN-ACK timer
+fires, the server SHOULD retransmit a SYN-ACK segment with neither data nor
+Fast Open options" (RFC 7413 section 4.2.2, rfc7413.txt:697-699). The SYN
+timer of the client runs out too, and its SYN (A004) would reach the server at
+t=3.002, when the timer fires; the tester deletes that SYN, so only the timer
+can send a SYN-ACK at 3.003, and a server without the timer fails.
+Connection 2 opens at t=0.5 s, before that retransmission, while the cookie
+request of connection 1 has no answer. So the client has no cookie, and its
+SYN (A002) requests a cookie again, without data, as fastopenClientEnabled
+says ("a cookie request without an answer does not hold back the request of
+the next connect()", Tcp.ned:590); its 200 bytes go after the handshake
+(A003). No source fixes where the NOP padding of an option goes: Linux puts
+it after the Fast Open option (tcp_output.c:818-826), so the test accepts NOPs
+before or after it, and the MSS option on either side of it.
+No connection shows what the client caches from B004: the SYN of
+connection 1 timed out, a negative response after which the client SHOULD
+disable Fast Open on the path (RFC 7413 section 4.1.3.1, rfc7413.txt:533-546),
+so a connection that opens after B004 does not show the cookie cache.
 
 %inifile: omnetpp.ini
 [General]
@@ -27,7 +46,8 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tOpen2=0.5s
 *.srv_app.localPort2=2000
 
-*.tcptester.script="b1 delete"
+# B001: the SYN-ACK with the cookie; a4: the repeated SYN of connection 1 (see the description)
+*.tcptester.script="b1 delete; a4 delete"
 *.cli_tcp.fastopenClientEnabled = true
 *.srv_tcp.fastopenServerEnabled = true
 
@@ -46,14 +66,28 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.501 A002] A.1001 > B.2000: S 125000:125000(0) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=0)
+%# B001, which the tester deletes, gives a cookie of 4 to 16 bytes (rfc7413.txt:410-413); the NOP padding and the order
+%# of the two options are free (see the description)
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\):(?: NOP)*(?: MaxSegSize\(1024\)(?: NOP)* FastOpen\(cookieLen=(?:[468]|1[0246])\)| FastOpen\(cookieLen=(?:[468]|1[0246])\)(?: NOP)* MaxSegSize\(1024\))(?: NOP| EOL)*# deleting\n
+%#--------------------------------------------------------------------------------------------------------------
+%# A002 requests a cookie again (cookieLen=0) and carries no data; the line ends after the padding
+%contains-regex: postrun-command(1).out
+\[0\.501 A002\] A\.1001 > B\.2000: S 125000:125000\(0\) win 16384   Option\(s\):(?: NOP)*(?: MaxSegSize\(1024\)(?: NOP)* FastOpen\(cookieLen=0\)| FastOpen\(cookieLen=0\)(?: NOP)* MaxSegSize\(1024\))(?: NOP| EOL)*\n
 %#--------------------------------------------------------------------------------------------------------------
 %contains: postrun-command(1).out
 [0.505 A003] A.1001 > B.2000: A P 125001:125201(200) ack 125501 win 16384 
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[3.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+%# The SYN timer of the client runs out, and the tester deletes its SYN A004 of connection 1, so the server gets no
+%# repeated SYN. The server sent B001 at t=0.002, and its SYN-ACK timer runs out 3 s later (the initial RTO of
+%# tcp-scenario.ini), so B004 reaches the tester at 3.003. It acknowledges only the SYN and carries only the MSS option,
+%# so the line ends after it (rfc7413.txt:697-699). No segment of the server after t=3 carries a Fast Open option.
+%contains-regex: postrun-command(1).out
+\[\d+\.\d{3} A004\] A\.1000 > B\.2000: S 0:0\(0\) [^\n]*# deleting\n
+%contains-regex: postrun-command(1).out
+\[3\.003 B004\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)\n
+%not-contains-regex: postrun-command(1).out
+^\[[3-9]\.\d{3} B\d{3}\][^\n]*FastOpen
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

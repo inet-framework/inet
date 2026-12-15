@@ -1,30 +1,26 @@
 %description:
-TCP_INFO trio, continued: busyTime/rwndLimited (TcpStatusInfo). INET-native
-cumulative-time bookkeeping (not a port of Linux's tcpi_busy_time/
-tcpi_rwnd_limited chrono state machine) -- see
-TcpConnection::enqueueSendCommandData()/processAckInEstabEtc() (busy) and
-sendData() (rwnd). sndbuf_limited has no INET analog and is not surfaced
-(documented on TcpStatusInfo itself, not asserted here).
+Tests busyTime and rwndLimited of the STATUS reply (TcpStatusInfo, the comment
+of the two fields in TcpCommand.msg): the time in which the connection was
+busy sending data, and the part of it in which the window of the peer, not
+cwnd, held the sender back. Linux reports the same two times as
+tcpi_busy_time and tcpi_rwnd_limited (tcp_get_info_chrono_stats(),
+tcp.c:4198-4208): the busy time runs from the write that puts data into an
+empty write queue (tcp_add_write_queue_tail(), include/net/tcp.h:2309-2316)
+until an ACK empties the retransmission queue (tcp_input.c:3701-3702), and the
+time of the receive window runs while tcp_write_xmit() stops at the window
+test, which comes after the cwnd test (tcp_output.c:3008-3025, 3077-3080).
 
-Client writes 5000B under a 1000B advertised window (mss=500): cwnd grows
-past 1000B in slow start almost immediately, so the peer's window (not
-cwnd) becomes the binding constraint for most of the transfer -- a real,
-not contrived, rwnd-limited condition.
-
-This is a self-consistency check only, not a ground-truth parity check:
-there is no independent oracle in this repository for INET's own busy/
-rwnd-limited definitions (unlike the wire-format-anchored tests elsewhere
-in this series). It confirms the bookkeeping behaves sanely (both start
-at 0, both grow, rwndLimited never exceeds busyTime since rwnd-limited
-periods are by definition a subset of busy time) and stays internally
-consistent across a real run -- not that the specific numbers match any
-independent reference.
-
-Falsification: none needed as a separate run -- the ordering assertions
-below (busyTime and rwndLimited both 0 before any data is sent; both
-strictly positive, and rwndLimited < busyTime, once the transfer is well
-underway) are themselves the falsification of "the counters don't move"
-or "rwndLimited counts something unrelated to busyTime".
+The client writes 5000 bytes at t=1 s, ten segments of 500 bytes, into the
+window of 1000 bytes of the server. The receiver acknowledges each segment at
+once, and a round trip takes 4 ms (four links of 1 ms). The initial window is
+one segment (tcp-scenario.ini), so the client sends one segment at t=1.000. At
+t=1.004 cwnd is 1000 bytes, as large as the window, and the client sends two
+segments until cwnd stops it. From the ACKs of t=1.008 on, cwnd is larger than
+the window, and the window stops the client after each two segments, until
+the last segment leaves at t=1.020. Its ACK arrives at t=1.024. So the STATUS
+reply of t=1.5 gives busyTime=0.024 (from 1.000 to 1.024) and
+rwndLimited=0.012 (from 1.008 to 1.020), and the reply of t=0.5, before the
+write, gives 0 for both.
 
 %inifile: omnetpp.ini
 [General]
@@ -66,27 +62,22 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.sendScript=""
 *.srv_app.tClose=-1s
 
+# a window of two segments, so that the window of the peer, not cwnd, limits the transfer after the first round trips
 *.*_tcp.advertisedWindow = 1000
-*.*_tcp.delayedAcksEnabled = false
-*.*_tcp.nagleEnabled = false
-*.*_tcp.sackSupport = false
-*.*_tcp.windowScalingSupport = false
-*.*_tcp.timestampSupport = false
 *.*_tcp.mss = 500
-*.*_tcp.tcpAlgorithmClass = "TcpReno"
+# an ACK for each full-sized segment at once, which RFC 9293 allows ("at least" each second one, SHLD-19)
+*.*_tcp.delayedAckFrameCount = 1
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
 %#--------------------------------------------------------------------------------------------------------------
-%# t=0.5: idle baseline, before tSend -- both counters still exactly 0.
-%contains: stdout
-STATUS: caState=0 backoff=0 lost=4294967295 probes=0 bytesReceived=0 busyTime=0 rwndLimited=0
-%#--------------------------------------------------------------------------------------------------------------
-%# t=1.5: 0.5s into the transfer, both counters have grown, and rwndLimited stays
-%# below busyTime (window-limited time is a subset of overall busy time).
-%contains: stdout
-busyTime=0.024 rwndLimited=0.012
+%# The STATUS reply of t=0.5 comes before the write of t=1, so both times are 0. The reply of t=1.5 comes after the
+%# transfer: busy from the write at t=1.000 to the ACK of the last byte at t=1.024, and held back by the window from
+%# the ACKs of t=1.008 until the last segment leaves at t=1.020 (see the description). Each value ends before the next
+%# field, so a value such as 0.0245 fails. The other fields of the line are not the subject of the test.
+%contains-regex: stdout
+busyTime=0 rwndLimited=0(?![\d.]).*busyTime=0\.024 rwndLimited=0\.012(?![\d.])
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

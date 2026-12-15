@@ -1,8 +1,9 @@
 %description:
-Tests a hard ICMPv6 error in SYN_RCVD of a forked connection, as
-tcp_icmp_synrcvd_2 for ICMPv4: the tester answers the SYN-ACK of the server with
-Destination Unreachable, Port Unreachable (1/4). The forked connection closes,
-the listener stays in LISTEN, and the application gets no indication.
+Tests a hard ICMPv6 error in SYN_RCVD of a forked IPv6 connection (fd00::1 to
+fd00::2), as tcp_icmp_synrcvd_2 for ICMPv4: the tester answers the SYN-ACK of
+the server with Destination Unreachable, Port Unreachable (1/4), a hard error
+(as in tcp_icmp6_synrcvd_1). The forked connection closes, the listener stays
+in LISTEN, and the application gets no indication.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -15,6 +16,10 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
+*.cli_app.localAddress="fd00::1"
+*.cli_app.connectAddress="fd00::2"
+*.srv_app.localAddress="fd00::2"
+*.srv_app.connectAddress="fd00::1"
 *.tcptester.script="B1 icmp6 1 4"
 *.srv_app.fork=true
 *.srv_app.logIndications=true

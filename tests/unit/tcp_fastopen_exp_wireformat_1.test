@@ -1,6 +1,7 @@
 %description:
 TcpHeaderSerializer serialize/deserialize for the legacy TCP Fast Open
-experimental option (RFC 7413 Appendix A: kind 254 + 0xF989 magic).
+experimental option (RFC 7413 section 9, rfc7413.txt:1189-1193, and RFC 6994:
+kind 254 + 0xF989 magic).
 
 Cases: a serializeOption()/deserializeOption() round-trip for an empty cookie
 (4-byte option, just kind+length+magic) and an 8-byte cookie (12-byte option);

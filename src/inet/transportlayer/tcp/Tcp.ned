@@ -424,7 +424,7 @@ import inet.transportlayer.contract.ITcp;
 //  - RFC 7413 - TCP Fast Open (experimental)
 //    Client and server, by parameter (`fastopenClientEnabled`,
 //    `fastopenServerEnabled`): the cookie request and validation, data on the SYN,
-//    the fallback paths, and the experimental option of Appendix A
+//    the fallback paths, and the experimental option of section 9 and RFC 6994
 //    (`fastopenExpOptionEnabled`). RFC 7413 leaves the cookie to the server: with
 //    `fastopenKey` set, the cookie is that of Linux (SipHash-2-4 over the address
 //    pair); with it empty, the default, the same hash with a key from the RNG.
@@ -597,7 +597,7 @@ simple Tcp extends SimpleModule like ITcp
         int fastopenMaxPendingRequests = default(16); // TCP Fast Open, server: the largest number of Fast Open connections of a listener in SYN_RCVD (PendingFastOpenRequests, RFC 7413 section 4.2; Linux takes it from the TCP_FASTOPEN socket option of the listener); above it, a SYN gets no Fast Open: no cookie, and its data is not acknowledged; RFC 7413 section 4.2 disables Fast Open when the count is "over the system limit", and its Appendix A.2 calls the value "the maximum length of pending SYNs with data payload": this follows the second reading, as Linux (tcp_fastopen_queue_check()), so 0 gives no Fast Open
         // Linux behaviors (no RFC)
         double fastopenBlackholeTimeout @unit(s) = default(3600s); // TCP Fast Open, client: when a SYN with a Fast Open option or data times out the second time, so that it goes the third time (a negative response, RFC 7413 section 4.1.3.1), no connection uses Fast Open for this time, which doubles at each further black hole, up to 64 times; Linux detects the black hole one timeout later; 0s: no detection, the default of Linux (tcp_fastopen_blackhole_timeout_sec), against RFC 7413 section 4.1.3.1 (SHOULD)
-        bool fastopenExpOptionEnabled @mutable = default(false); // TCP Fast Open: also use the experimental option (kind 254 with the magic number 0xF989, RFC 7413 appendix A), as Linux: the server answers it in the same option, and the client tries it once when a cookie request had no answer; false: only kind 34, which RFC 7413 section 9 says implementations SHOULD use
+        bool fastopenExpOptionEnabled @mutable = default(false); // TCP Fast Open: also use the experimental option (kind 254 with the magic number 0xF989, RFC 7413 section 9 and RFC 6994), as Linux: the server answers it in the same option, and the client tries it once when a cookie request had no answer; false: only kind 34, which RFC 7413 section 9 says implementations SHOULD use
 
         // connection close and the checks of arriving segments and ICMP errors
         int msl @unit(s) = default(120s);   // Maximum Segment Lifetime

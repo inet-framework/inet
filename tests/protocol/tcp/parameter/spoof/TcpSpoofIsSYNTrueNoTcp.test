@@ -15,8 +15,8 @@ and no other bit. The facet true-no-tcp: the node of the spoof has no TCP, so it
 listener with an ICMP Destination Unreachable, Protocol Unreachable (3/2), which is a hard
 error (RFC 9293 section 3.9.2.2). The listener of host2 forks a connection for the SYN, and
 that connection closes at the error. Its application has no socket for the connection before
-it accepts it, so it gets no indication (RFC 9293 section 3.10.7.3: "The user need not be
-informed"). This test separates "true" from "false", where the listener sends no SYN-ACK.
+it accepts it, so it gets no indication (RFC 9293 section 3.10.7.4: "The user need not be
+informed", rfc9293.txt:3586-3587). This test separates "true" from "false", where the listener sends no SYN-ACK.
 
 Node under test: host1; host1 has TcpSpoof in place of its TCP and no application; host2
 listens at the port 1000 (TcpEchoApp). The spoof sends one SYN at 1 s from the port 5000 to
