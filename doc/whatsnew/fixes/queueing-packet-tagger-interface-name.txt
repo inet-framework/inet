@@ -1,0 +1,3 @@
+The interfaceName parameter of PacketTagger and ContentBasedTagger works
+
+A simulation that set interfaceName in one of these taggers stopped with the error "Unknown parameter 'interfaceTableModule'", because the taggers read a parameter that their NED types did not have. The taggers now have the parameter interfaceTableModule. An application gives it the path of the interface table of the network node, so interfaceName works there without more configuration. In other places, set interfaceTableModule together with interfaceName.
