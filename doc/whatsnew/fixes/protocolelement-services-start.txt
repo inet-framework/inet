@@ -1,0 +1,3 @@
+A network with ForwardingService or InterfaceService starts
+
+A network with one of these modules could not start. The MessageDispatcher in each service had no value for interfaceTableModule, and InterfaceService named a C++ class that does not exist. Both services now pass the path of the interface table down, and the network node must set it. In ForwardingService, the interface in a route of the forwarding table is now an index into the interface table, and not an interface ID. No network of INET uses these modules.

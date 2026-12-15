@@ -15,6 +15,8 @@ import inet.protocolelement.forwarding.SendWithHopLimit;
 module ForwardingService
 {
     parameters:
+        string interfaceTableModule;
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @display("i=block/routing");
     gates:
         input upperLayerIn @loose;

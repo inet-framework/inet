@@ -1,0 +1,65 @@
+%description:
+
+Checks that ForwardingService and InterfaceService give their submodules the path
+of the interface table of the network node. The MessageDispatcher in each service
+needs this path. If a service does not give it the path, the network cannot start,
+because the interfaceTableModule parameter of the dispatcher has no value.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.common.MessageDispatcher;
+import inet.networklayer.common.InterfaceTable;
+import inet.protocolelement.service.ForwardingService;
+import inet.protocolelement.service.InterfaceService;
+
+module Node
+{
+    parameters:
+        @networkNode;
+        *.interfaceTableModule = default(absPath(".interfaceTable"));
+    gates:
+        inout phys;
+    submodules:
+        interfaceTable: InterfaceTable;
+        upperLayer: MessageDispatcher;
+        lowerLayer: MessageDispatcher;
+        forwardingService: ForwardingService;
+        interface: InterfaceService;
+    connections:
+        upperLayer.out++ --> forwardingService.upperLayerIn;
+        forwardingService.upperLayerOut --> upperLayer.in++;
+        forwardingService.lowerLayerOut --> lowerLayer.in++;
+        lowerLayer.out++ --> forwardingService.lowerLayerIn;
+        lowerLayer.out++ --> interface.upperLayerIn;
+        interface.upperLayerOut --> lowerLayer.in++;
+        interface.phys <--> phys;
+}
+
+network ProtocolElementServices_interface_table
+{
+    submodules:
+        node1: Node;
+        node2: Node;
+    connections:
+        node1.phys <--> { delay = 1us; } <--> node2.phys;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = ProtocolElementServices_interface_table
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+
+*.*.forwardingService.sendWithHopLimit.hopLimit = 1
+*.*.interface.protocol = "ethernetmac"
+*.*.interface.receiveAtMacAddress.address = "0A-AA-00-00-00-01"
+*.*.interface.resending.numRetries = 0
+*.*.interface.sendWithAcknowledge.acknowledgeTimeout = 1s
+*.*.interface.transmitter.datarate = 100Mbps
+
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 0
+%#--------------------------------------------------------------------------------------------------------------
