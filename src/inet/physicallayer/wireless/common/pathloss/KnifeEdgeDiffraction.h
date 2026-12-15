@@ -148,6 +148,30 @@ INET_API KnifeEdge computeBullingtonKnifeEdge(const DiffractionProfile& profile)
  */
 INET_API double computeBullingtonLoss(double knifeEdgeLoss, m pathLength);
 
+/**
+ * Returns the obstructions of a path: what a string that is stretched over the terrain
+ * from one antenna to the other rests on. Each obstruction is returned as one point, its
+ * vertex, in the order of the distance from the first antenna. The result is empty if the
+ * string touches no terrain, that is, if the terrain is below the line between the antennas.
+ *
+ * A run of consecutive points of the profile that the string touches is one obstruction,
+ * as section 4.4 of the recommendation prescribes. Its vertex is where the straight part
+ * of the string that arrives at the run and the straight part that leaves it would meet;
+ * for a run of one point, that is the point. So a rounded hilltop, or a plateau, is one
+ * obstruction whose vertex is above the terrain, and not one obstruction for each of its
+ * samples. A point counts as touching the string if it is less than a millimeter below it.
+ */
+INET_API std::vector<DiffractionProfile::Point> computeObstructions(const DiffractionProfile& profile);
+
+/**
+ * Returns the knife edges of the Epstein-Peterson method: one for each obstruction of the
+ * path, where the reference points of an edge are the vertices of the obstructions before
+ * and after it, or an antenna at the two ends. If the path has no obstruction, the result
+ * is the dominant terrain point relative to the antennas (see findDominantKnifeEdge()),
+ * or nothing for a profile without terrain points.
+ */
+INET_API std::vector<KnifeEdge> computeEpsteinPetersonKnifeEdges(const DiffractionProfile& profile);
+
 } // namespace physicallayer
 
 } // namespace inet

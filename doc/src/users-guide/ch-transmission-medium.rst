@@ -146,6 +146,8 @@ of parameters:
 
 -  :ned:`BullingtonPathLoss` replaces all obstacles of the terrain by one equivalent knife edge, with the Bullington method of ITU-R P.526.
 
+-  :ned:`EpsteinPetersonPathLoss` adds up the knife-edge losses of all obstacles of the terrain, each measured between its two neighbors.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 

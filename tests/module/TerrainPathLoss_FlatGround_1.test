@@ -41,7 +41,7 @@ cmdenv-express-mode = false
 cmdenv-event-banners = false
 **.arp.typename = "GlobalArp"
 
-*.radioMedium.pathLoss.typename = ${model = "FreeSpacePathLoss", "TerrainLineOfSightPathLoss", "SingleKnifeEdgePathLoss", "BullingtonPathLoss"}
+*.radioMedium.pathLoss.typename = ${model = "FreeSpacePathLoss", "TerrainLineOfSightPathLoss", "SingleKnifeEdgePathLoss", "BullingtonPathLoss", "EpsteinPetersonPathLoss"}
 
 *.physicalEnvironment.ground.typename = "FlatGround"
 *.physicalEnvironment.ground.elevation = 0m
@@ -86,6 +86,8 @@ run 2 receiver 0 power 9.88096 pW
 run 2 receiver 1 power 9.88096 pW
 run 3 receiver 0 power 9.88096 pW
 run 3 receiver 1 power 9.88096 pW
+run 4 receiver 0 power 9.88096 pW
+run 4 receiver 1 power 9.88096 pW
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

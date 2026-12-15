@@ -157,6 +157,92 @@ double computeBullingtonLoss(double knifeEdgeLoss, m pathLength)
     return knifeEdgeLoss + (1 - std::exp(-knifeEdgeLoss / 6)) * (10 + 0.02 * pathLength.get<km>());
 }
 
+// a terrain point that is less than this below the stretched string touches it
+static const double STRING_TOUCH_TOLERANCE = 1e-3; // in meters
+
+// Returns how much point b is above the straight line from point a to point c, multiplied by
+// the positive distance of a and c; the sign is exact where the height itself would be rounded.
+static double computeTurn(const DiffractionProfile::Point& a, const DiffractionProfile::Point& b, const DiffractionProfile::Point& c)
+{
+    return ((b.height - a.height).get<m>() * (c.distance - a.distance).get<m>()) - ((c.height - a.height).get<m>() * (b.distance - a.distance).get<m>());
+}
+
+std::vector<DiffractionProfile::Point> computeObstructions(const DiffractionProfile& profile)
+{
+    auto& points = profile.points;
+    int numPoints = points.size();
+    // the stretched string is the upper convex hull of the points: its corners
+    std::vector<int> corners;
+    for (int i = 0; i < numPoints; i++) {
+        while (corners.size() >= 2 && computeTurn(points[corners[corners.size() - 2]], points[corners.back()], points[i]) <= 0)
+            corners.pop_back();
+        corners.push_back(i);
+    }
+    // the points that the string touches: its corners, and the points that are on a straight part of it
+    std::vector<int> stringPoints;
+    for (size_t k = 0; k + 1 < corners.size(); k++) {
+        auto& first = points[corners[k]];
+        auto& second = points[corners[k + 1]];
+        if (k > 0)
+            stringPoints.push_back(corners[k]);
+        for (int i = corners[k] + 1; i < corners[k + 1]; i++)
+            if (computeTurn(first, points[i], second) > -STRING_TOUCH_TOLERANCE * (second.distance - first.distance).get<m>())
+                stringPoints.push_back(i);
+    }
+    // a run of consecutive points is one obstruction (section 4.4)
+    std::vector<DiffractionProfile::Point> obstructions;
+    for (size_t runStart = 0; runStart < stringPoints.size(); ) {
+        size_t runEnd = runStart;
+        while (runEnd + 1 < stringPoints.size() && stringPoints[runEnd + 1] == stringPoints[runEnd] + 1)
+            runEnd++;
+        auto& first = points[stringPoints[runStart]];
+        auto& last = points[stringPoints[runEnd]];
+        if (runStart == runEnd)
+            obstructions.push_back(first);
+        else {
+            // the string arrives from the point that it touches before the run, and leaves to the one after it
+            auto& before = points[runStart == 0 ? 0 : stringPoints[runStart - 1]];
+            auto& after = points[runEnd + 1 == stringPoints.size() ? numPoints - 1 : stringPoints[runEnd + 1]];
+            double arrivingSlope = (first.height - before.height).get<m>() / (first.distance - before.distance).get<m>();
+            double leavingSlope = (after.height - last.height).get<m>() / (after.distance - last.distance).get<m>();
+            if (arrivingSlope > leavingSlope) {
+                // first.height + arrivingSlope * (d - first.distance) = last.height + leavingSlope * (d - last.distance);
+                // the solution is between the two ends of the run, where rounding errors may put it just outside
+                double distance = ((last.height - first.height).get<m>() + arrivingSlope * first.distance.get<m>() - leavingSlope * last.distance.get<m>()) / (arrivingSlope - leavingSlope);
+                distance = std::min(std::max(distance, first.distance.get<m>()), last.distance.get<m>());
+                obstructions.push_back({ m(distance), first.height + m(arrivingSlope * (distance - first.distance.get<m>())) });
+            }
+            else
+                // the string does not bend over the run (it is straight to within the tolerance): any point of the run will do
+                obstructions.push_back({ (first.distance + last.distance) / 2, (first.height + last.height) / 2 });
+        }
+        runStart = runEnd + 1;
+    }
+    return obstructions;
+}
+
+std::vector<KnifeEdge> computeEpsteinPetersonKnifeEdges(const DiffractionProfile& profile)
+{
+    std::vector<KnifeEdge> knifeEdges;
+    int last = profile.points.size() - 1;
+    auto obstructions = computeObstructions(profile);
+    if (obstructions.empty()) {
+        int index = findDominantKnifeEdge(profile, 0, last);
+        if (index != -1)
+            knifeEdges.push_back(computeKnifeEdge(profile, 0, index, last));
+    }
+    else {
+        // the path from antenna to antenna over the vertices of the obstructions
+        DiffractionProfile path;
+        path.points.push_back(profile.points[0]);
+        path.points.insert(path.points.end(), obstructions.begin(), obstructions.end());
+        path.points.push_back(profile.points[last]);
+        for (int i = 1; i + 1 < (int)path.points.size(); i++)
+            knifeEdges.push_back(computeKnifeEdge(path, i - 1, i, i + 1));
+    }
+    return knifeEdges;
+}
+
 } // namespace physicallayer
 
 } // namespace inet

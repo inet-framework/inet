@@ -81,3 +81,16 @@ v = nu(h_bp, d_bp, D - d_bp, wavelength)
 print("  run 1, two ridges: slopes %.7f and %.7f, Bullington point at %.3f m, %.4f m above the line" % (s_tx, s_rx, d_bp, h_bp))
 print("  v = %.4f, Luc = %.4f dB, correction = %.4f dB" % (v, J(v), bullington(J(v), D) - J(v)))
 show("Bullington, two ridges", fs, bullington(J(v), D))
+
+print("== TerrainPathLoss_EpsteinPeterson_1")
+v = nu(20, d1, d2, wavelength)
+print("  run 0, one ridge: v = %.4f, J = %.4f dB" % (v, J(v)))
+show("Epstein-Peterson, one ridge", fs, J(v))
+# ridge 1 between host1 (at 0 m, 0 m above the line) and ridge 2; ridge 2 between ridge 1 and host2
+e1 = h1 - h2 * a1 / a2
+e2 = h2 - h1 * (D - a2) / (D - a1)
+v1 = nu(e1, a1, a2 - a1, wavelength)
+v2 = nu(e2, a2 - a1, D - a2, wavelength)
+print("  run 1, two ridges: ridge 1 is %.4f m above the line from host1 to ridge 2, v = %.4f, J = %.4f dB" % (e1, v1, J(v1)))
+print("                     ridge 2 is %.4f m above the line from ridge 1 to host2, v = %.4f, J = %.4f dB" % (e2, v2, J(v2)))
+show("Epstein-Peterson, two ridges", fs, J(v1) + J(v2))
