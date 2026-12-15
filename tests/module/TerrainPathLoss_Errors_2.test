@@ -1,0 +1,76 @@
+%description:
+
+A terrain path loss model reports an antenna that is below the terrain at its own position.
+
+The ground is a plane at the elevation 100 m, and the two hosts are at z = 0, which is what
+a node gets when nothing sets its altitude: no mobility model places a node on the
+terrain. Both antennas are 100 m under the ground. A loss computed for that would be
+meaningless, so the first transmission stops the simulation with an error that names the
+antenna, its position and how far below the terrain it is.
+
+%file: test.ned
+
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
+
+*.physicalEnvironment.ground.typename = "FlatGround"
+*.physicalEnvironment.ground.elevation = 100m
+
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 0m
+*.host1.mobility.initialX = 0m
+*.host2.mobility.initialX = 1000m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%exitcode: 1
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "<!>" test.err > filtered.err || true
+%#--------------------------------------------------------------------------------------------------------------
+%contains-regex: filtered.err
+The transmitter antenna at \(0, 0, 0\) m is 100 m below the terrain

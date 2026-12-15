@@ -1,0 +1,89 @@
+%description:
+
+Over a flat ground and with antennas that are high above it, a terrain path loss model
+gives the same received power as FreeSpacePathLoss.
+
+The ground is a plane at the elevation 0 (FlatGround), and the two hosts are 1000 m apart,
+both 50 m above it. The first Fresnel zone of this path at 2.4 GHz is at most
+sqrt(lambda * d) / 2 = sqrt(0.124914 * 1000) / 2 = 5.6 m wide in the middle, so the ground is
+far outside it, and the terrain causes no loss in any of the models.
+
+Each run uses another path loss model, and the first one is FreeSpacePathLoss. host1 sends
+one ping request, host2 receives it and replies, so each run has two receptions. All of
+them must have the power Pt * lambda^2 / (16 pi^2 d^2) with Pt = 100 mW, lambda = c / 2.4 GHz
+= 0.124914 m and d = 1000 m, which is 9.88096e-12 W = 9.88096 pW.
+
+%file: test.ned
+
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.radioMedium.pathLoss.typename = ${model = "FreeSpacePathLoss", "TerrainLineOfSightPathLoss"}
+
+*.physicalEnvironment.ground.typename = "FlatGround"
+*.physicalEnvironment.ground.elevation = 0m
+
+**.mobility.initFromDisplayString = false
+**.mobility.initialY = 0m
+**.mobility.initialZ = 50m
+*.host1.mobility.initialX = 0m
+*.host2.mobility.initialX = 1000m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: awk '/^Preparing for running configuration/ { run = $NF; sub(/#/, "", run); sub(/\.\.\./, "", run) } /Reception started.*WHOLE as Reception/ { r = $0; sub(/.*receiverdRadioId = /, "", r); sub(/,.*/, "", r); p = $0; sub(/.*ScalarSignalAnalogModel, power = /, "", p); sub(/,.*/, "", p); print "run " run " receiver " r " power " p }' test.out | sort -u > powers.out
+%contains: powers.out
+run 0 receiver 0 power 9.88096 pW
+run 0 receiver 1 power 9.88096 pW
+run 1 receiver 0 power 9.88096 pW
+run 1 receiver 1 power 9.88096 pW
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

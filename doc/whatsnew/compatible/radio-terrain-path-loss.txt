@@ -1,0 +1,11 @@
+Path loss models account for the terrain between the radios
+
+New path loss models take the terrain between the transmitter and the receiver into account. They ask the ground model of the physical environment for the terrain profile along the path, so they work with any ground model that supplies one, such as the new ElevationMapGround. The loss is the free-space path loss and the loss that the terrain adds.
+
+  TerrainLineOfSightPathLoss  terrain above the line between the two antennas blocks the signal completely
+
+  *.physicalEnvironment.ground.typename = "ElevationMapGround"
+  *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]
+  *.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
+
+The models compute with the effective Earth radius, 4/3 of the real one by default (the effectiveEarthRadiusFactor parameter). An antenna below the terrain is an error: nodes are not placed on the terrain automatically, so each node needs an altitude above the ground. The terrain loss is independent of the obstacle loss of physical objects, and both apply.

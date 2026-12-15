@@ -140,6 +140,8 @@ of parameters:
 
 -  :ned:`NakagamiFading` further refines the above two models for cellular systems.
 
+-  :ned:`TerrainLineOfSightPathLoss` blocks a signal completely when the terrain rises above the line between the two antennas.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 
@@ -149,6 +151,27 @@ The following example replaces the default free-space path loss model with log n
    :start-after: !PathLossConfigurationExample
    :end-before: !End
    :name: Path loss configuration example
+
+The terrain-aware path loss models take the terrain between the transmitter
+and the receiver from the ground model of the physical environment (see
+:ref:`ug:sec:environment:ground-models`). For each reception, the ground
+supplies the profile of the terrain along the path between the two antennas.
+With :ned:`ElevationMapGround`, the terrain comes from elevation data files:
+
+.. code-block:: ini
+
+   *.physicalEnvironment.ground.typename = "ElevationMapGround"
+   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]
+   *.radioMedium.pathLoss.typename = "TerrainLineOfSightPathLoss"
+
+The loss of these models is the free-space path loss and the loss that the
+terrain adds to it. They account for the bending of radio rays in the
+atmosphere with the usual effective Earth radius, 4/3 of the real one by
+default. An antenna that is below the terrain is an error; note that nodes
+are not placed on the terrain automatically, so the mobility model of each
+node must give it an altitude above the ground. The terrain and the physical
+objects of the environment are independent: the loss that an obstacle loss
+model computes for buildings applies in addition to the terrain loss.
 
 .. _ug:sec:medium:obstacle-loss-models:
 
