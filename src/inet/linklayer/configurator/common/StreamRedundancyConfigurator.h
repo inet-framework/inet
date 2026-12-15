@@ -110,6 +110,7 @@ class INET_API StreamRedundancyConfigurator : public NetworkConfiguratorBase
     std::map<std::string, Stream> streams;
     std::map<std::pair<std::string, std::string>, int> nextVlanIds; // maps network node name and destination node name to next available VLAN ID
     std::map<std::tuple<std::string, std::string, std::string, std::string>, int> assignedVlanIds; // maps network node name, receiver network node name, destination network node name and stream name to VLAN ID
+    std::vector<std::pair<int, std::string>> configuredParameters; // the parameters that the current configuration has set, each as the ID of the module that has the parameter and the name of the parameter
 
   protected:
     virtual void initialize(int stage) override;
@@ -129,6 +130,7 @@ class INET_API StreamRedundancyConfigurator : public NetworkConfiguratorBase
 
     virtual void configureStreams();
     virtual void configureStreams(Node *node);
+    virtual void configureParameter(cModule *module, const char *name, cValueContainer *value);
 
   public:
     virtual std::vector<std::string> getStreamNames();

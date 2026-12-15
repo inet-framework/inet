@@ -37,6 +37,17 @@ void StreamRedundancyConfigurator::handleParameterChange(const char *name)
 
 void StreamRedundancyConfigurator::clearConfiguration()
 {
+    for (auto& [moduleId, name] : configuredParameters) {
+        auto module = getSimulation()->getModule(moduleId);
+        if (module != nullptr) {
+            auto& parameter = module->par(name.c_str());
+            if (dynamic_cast<cValueMap *>(parameter.objectValue()) != nullptr)
+                parameter = new cValueMap();
+            else
+                parameter = new cValueArray();
+        }
+    }
+    configuredParameters.clear();
     streams.clear();
     nextVlanIds.clear();
     assignedVlanIds.clear();
@@ -275,6 +286,12 @@ void StreamRedundancyConfigurator::configureStreams()
     }
 }
 
+void StreamRedundancyConfigurator::configureParameter(cModule *module, const char *name, cValueContainer *value)
+{
+    module->par(name) = value;
+    configuredParameters.push_back({module->getId(), name});
+}
+
 void StreamRedundancyConfigurator::configureStreams(Node *node)
 {
     auto networkNode = node->module;
@@ -304,7 +321,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
             parameterValue->add(value);
         }
         EV_INFO << "Configuring stream merging" << EV_FIELD(networkNode) << EV_FIELD(streamIdentifier) << EV_FIELD(parameterValue) << EV_ENDL;
-        streamIdentifier->par("mapping") = parameterValue;
+        configureParameter(streamIdentifier, "mapping", parameterValue);
     }
     if (streamDecoder != nullptr && !node->streamDecodings.empty()) {
         cValueArray *parameterValue = new cValueArray();
@@ -317,7 +334,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
             parameterValue->add(value);
         }
         EV_INFO << "Configuring stream decoding" << EV_FIELD(networkNode) << EV_FIELD(streamDecoder) << EV_FIELD(parameterValue) << EV_ENDL;
-        streamDecoder->par("mapping") = parameterValue;
+        configureParameter(streamDecoder, "mapping", parameterValue);
     }
     if (streamMerger != nullptr && !node->streamMergings.empty()) {
         cValueMap *parameterValue = new cValueMap();
@@ -326,7 +343,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
                 parameterValue->set(inputStream.c_str(), streamMerging.outputStream.c_str());
         }
         EV_INFO << "Configuring stream merging" << EV_FIELD(networkNode) << EV_FIELD(streamMerger) << EV_FIELD(parameterValue) << EV_ENDL;
-        streamMerger->par("mapping") = parameterValue;
+        configureParameter(streamMerger, "mapping", parameterValue);
     }
     if (streamSplitter != nullptr && !node->streamSplittings.empty()) {
         cValueMap *parameterValue = new cValueMap();
@@ -337,7 +354,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
             parameterValue->set(streamSplitting.inputStream.c_str(), value);
         }
         EV_INFO << "Configuring stream splitting" << EV_FIELD(networkNode) << EV_FIELD(streamSplitter) << EV_FIELD(parameterValue) << EV_ENDL;
-        streamSplitter->par("mapping") = parameterValue;
+        configureParameter(streamSplitter, "mapping", parameterValue);
     }
     if (streamEncoder != nullptr && !node->streamEncodings.empty()) {
         cValueArray *parameterValue = new cValueArray();
@@ -359,7 +376,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
             parameterValue->add(value);
         }
         EV_INFO << "Configuring stream encoding" << EV_FIELD(networkNode) << EV_FIELD(streamEncoder) << EV_FIELD(parameterValue) << EV_ENDL;
-        streamEncoder->par("mapping") = parameterValue;
+        configureParameter(streamEncoder, "mapping", parameterValue);
     }
     if (macForwardingTable != nullptr && !node->streamEncodings.empty()) {
         cValueArray *parameterValue = new cValueArray();
@@ -371,7 +388,7 @@ void StreamRedundancyConfigurator::configureStreams(Node *node)
             parameterValue->add(value);
         }
         EV_INFO << "Configuring MAC address table" << EV_FIELD(networkNode) << EV_FIELD(macForwardingTable) << EV_FIELD(parameterValue) << EV_ENDL;
-        macForwardingTable->par("forwardingTable") = parameterValue;
+        configureParameter(macForwardingTable, "forwardingTable", parameterValue);
     }
     if (ieee8021qTagHeaderChecker != nullptr) {
         std::set<int> vlanIds;
