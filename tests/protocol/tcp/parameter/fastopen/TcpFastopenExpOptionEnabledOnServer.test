@@ -3,7 +3,7 @@
 Tcp.fastopenExpOptionEnabled:on-server -- the server answers a request in the experimental option with a cookie in it.
 
 The claim (Tcp.ned): "TCP Fast Open: also use the experimental option (kind 254 with the magic
-number 0xF989, RFC 7413 appendix A), as Linux: the server answers it in the same option, and the
+number 0xF989, RFC 7413 section 9 and RFC 6994), as Linux: the server answers it in the same option, and the
 client tries it once when a cookie request had no answer".
 
 The classes: off (false, the default) and on (true, the value of LinuxTcp), with the facets

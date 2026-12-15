@@ -76,7 +76,7 @@ enum TcpOptionNumbers
     TCPOPTION_ACCECN1 = 174;                            // RFC 9768, LENGTH: 2, 5, 8 or 11 (EE1B, ECEB, EE0B; 24-bit fields)
 //    TCPOPTION kinds 175-252 Unassigned
 //  TCPOPTION_RFC3692_STYLE_EXPERIMENT_1 = 253;         // RFC 4727, LENGTH: N
-    TCPOPTION_RFC3692_STYLE_EXPERIMENT_2 = 254;         // RFC 4727, LENGTH: N; also carries the pre-standardization TCP Fast Open experimental option (RFC 7413 Appendix A), identified by the 0xF989 magic sub-type
+    TCPOPTION_RFC3692_STYLE_EXPERIMENT_2 = 254;         // RFC 4727, LENGTH: N; also carries the pre-standardization TCP Fast Open experimental option (RFC 7413 section 9, RFC 6994), identified by the 0xF989 magic sub-type
 };
 
 //
@@ -165,11 +165,11 @@ class TcpOptionTcpFastOpen extends TcpOption
     uint8_t cookie[];
 }
 
-// Pre-standardization TCP Fast Open experimental option (RFC 7413 Appendix A):
-// kind 254 (RFC 4727 experimental) followed by the 0xF989 magic sub-type, then
-// the cookie bytes. Receive-only in INET (see readHeaderOptions()) -- kind 34
-// (TcpOptionTcpFastOpen above) is the modern standard and the only form INET
-// ever emits.
+// Pre-standardization TCP Fast Open experimental option (RFC 7413 section 9,
+// RFC 6994): kind 254 (RFC 4727 experimental) followed by the 0xF989 magic
+// sub-type, then the cookie bytes. INET sends it only with
+// fastopenExpOptionEnabled (Tcp.ned); kind 34 (TcpOptionTcpFastOpen above) is
+// the option that RFC 7413 section 9 says implementations SHOULD use.
 class TcpOptionTcpFastOpenExp extends TcpOption
 {
     kind = TCPOPTION_RFC3692_STYLE_EXPERIMENT_2;

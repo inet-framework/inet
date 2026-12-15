@@ -3,9 +3,11 @@ Tests a hard ICMPv4 error in SYN_RCVD of a forked connection (RFC 9293 section
 3.9.2.2, SHLD-26). The tester answers the SYN-ACK of the server with
 Destination Unreachable, Protocol Unreachable (3/2). The forked connection
 closes, and the listener stays in LISTEN. The application has no socket for a
-forked connection before TCP_I_AVAILABLE, so it gets no indication (RFC 9293
-section 3.10.7.3: "The user need not be informed"). The retransmitted SYN of the
-client at t=3 s forks a new connection, which the application accepts.
+forked connection before TCP_I_AVAILABLE, so it gets no indication, as for a
+connection of a passive OPEN that an RST ends in SYN-RECEIVED (RFC 9293 section
+3.10.7.4: "The user need not be informed", rfc9293.txt:3584-3587). The
+retransmitted SYN of the client at t=3 s forks a new connection, which the
+application accepts.
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false

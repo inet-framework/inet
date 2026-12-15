@@ -1,8 +1,15 @@
 %description:
-Tests that LinuxTcp drops the data of a SYN without Fast Open (dropSynData),
-as Linux tcp_conn_request() does, and that Tcp keeps it (RFC 9293 section
-3.10.7.2). The client has Tcp and the server LinuxTcp; the scalar file records
-the parameter of both modules.
+Tests the defaults of dropSynData: false in Tcp (Tcp.ned:498), and true in
+LinuxTcp (LinuxTcp.ned:88-89). With false, the data of a SYN that Fast Open
+does not accept waits until the handshake ends, as RFC 9293 section 3.10.7.2
+says ("any other control or text should be queued for processing later",
+rfc9293.txt:3326-3327); with true, the TCP drops it, as Linux
+tcp_conn_request() keeps no data of a SYN without Fast Open
+(tcp_input.c:7737-7748). The client has Tcp and the server LinuxTcp; the
+scalar file records the parameter of both modules. The test checks only the
+two values: the client sends its 30000 bytes at t=1 s, after the handshake, so
+no SYN carries data. The protocol tests TcpDropSynDataKeep and
+TcpDropSynDataDrop check what each value does.
 
 %inifile: omnetpp.ini
 [General]

@@ -1,6 +1,16 @@
 %description:
-Test slow-start algorithm: every acked segment increases window by 1 segment,
-that is, cwnd=1,2,4,8,...
+Tests the growth of cwnd in slow start: each ACK that acknowledges new data
+grows cwnd by at most one SMSS, "cwnd += min (N, SMSS)" (RFC 5681 section 3.1,
+equation (2), rfc5681.txt:292-293, 297-300). The client sends 16384 bytes,
+sixteen segments, with an initial window of one segment (tcp-scenario.ini).
+The receiver acknowledges each second full-sized segment at once, and a single
+segment after the delayed ACK timeout of 200 ms (rfc5681.txt:593-596;
+Tcp.ned:515-516). So most ACKs cover two segments, and cwnd grows by one
+segment for each ACK, not for each acknowledged segment: the client sends one
+segment, then two after B002, three after B003, three after B004 (one is still
+in flight), and six after B005 and B006. A growth for each acknowledged
+segment, which RFC 3465 allows only as an experiment (rfc5681.txt:323-326),
+sends four segments after B003, and the test fails.
 
 %inifile: omnetpp.ini
 [General]

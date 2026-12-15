@@ -28,13 +28,13 @@ sim-time-limit = 10s
 *.cli_app.sendScript="1.0 4000"
 *.*_tcp.mss = 1000
 *.*_tcp.sackSupport = true
+# the four segments go in one flight: for an SMSS of 1000 bytes the initial window may be 4 segments (rfc5681.txt:248-249)
 *.cli_tcp.initialWindow = "rfc3390"
 # The subject is the timeout: with the DupThresh loss detection of RFC 6675, two duplicate ACKs start no fast
 # retransmit. RACK (RFC 8985, the default) would repair the loss after a reordering window. TLP is off, because "TLP
 # requires RACK" (RFC 8985 section 4, rfc8985.txt:499).
 *.cli_tcp.lossDetectionMode = "dupthresh"
 *.cli_tcp.tlpEnabled = false
-*.cli_tcp.retainSackAfterRto = false
 *.tcptester.script="a3 delete; a5 delete; b4 strip 5"
 
 include ../../lib/defaults.ini

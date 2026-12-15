@@ -3,14 +3,19 @@ Tests that the undo of a spurious retransmission timeout also ends its
 go-back-N (Linux tcp_try_undo_loss(), lossUndoEnabled=true). At t=10 the
 sender sends four segments. The receiver sends one ACK for each two
 segments (RFC 5681 section 4.2), and the tester delays both ACKs by
-1.5 s. At t=10.41, two SRTTs and 2 ms later, the sender sends a loss
-probe (RFC 8985 section 7), a retransmission of 2001:2501, and the tester
-drops it. The probe re-arms the timer, so the timeout at t=11.41
-retransmits 501:1001, and the tester drops this retransmission too. At
-t=11.504 the first delayed ACK echoes the timestamp of the original
-segments (Eifel), so the sender restores cwnd 2000. All four segments
+1.5 s. About two SRTTs later, at t=10.41, the sender sends a loss probe
+(RFC 8985 section 7), a retransmission of 2001:2501, and the tester drops
+it. The probe re-arms the timer, so the timeout at t=11.41 retransmits
+501:1001, and the tester drops this retransmission too. No retransmission
+reaches the receiver, so no ACK carries a D-SACK. At t=11.504 the first
+delayed ACK echoes the timestamp of the original segments, which is older
+than the first retransmission, so the sender finds the timeout spurious by
+this timestamp test (Eifel, RFC 3522 section 3.2 steps (2) and (4),
+rfc3522.txt:308-321; Linux tcp_packet_delayed() and tcp_may_undo(),
+tcp_input.c:2742-2748, 2872-2875), and restores cwnd 2000. All four segments
 arrived, so the sender does not retransmit 1501:2501, and the next ACK
-acknowledges it.
+acknowledges it. A STATUS request at t=12 reads cwnd: at least 2000 with the
+undo, at most 1500 without it.
 
 %inifile: omnetpp.ini
 [General]
@@ -37,6 +42,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tSend=-1s
 *.cli_app.sendBytes=0B
 *.cli_app.sendScript="1 500;10 2000"
+*.cli_app.statusRequestScript="12" # after the two delayed ACKs of t=11.504
 *.cli_app.tClose=-1s
 
 *.srv_app.active=false
@@ -51,25 +57,35 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tClose=-1s
 
 *.*_tcp.advertisedWindow = 5000
-*.*_tcp.sackSupport = true
 *.*_tcp.mss = 512 # 500 bytes of data with the TS option
-*.*_tcp.tcpAlgorithmClass = "TcpReno"
+# the subject: the undo of Linux, which needs SACK (Tcp.ned:550), with the timestamps of its Eifel test; both ends
+# negotiate SACK and timestamps (RFC 2018 section 2, RFC 7323 section 3.2)
 *.*_tcp.lossUndoEnabled = true
 *.*_tcp.timestampSupport = true
+*.*_tcp.sackSupport = true
+# the four segments of t=10 go in one flight: for an SMSS of 500 bytes the initial window may be 4 segments
+# (rfc5681.txt:248-249)
 *.*_tcp.initialWindow = "rfc3390"
 
 # the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
 include ../../lib/tcp-scenario.ini
 
-%# the D-SACK of the second timeout's retransmission...
-%contains: stdout
-Undoing spurious cwnd reduction (D-SACK): cwnd=2000
+%# The undo restores at least the window of before the timeout, 2000: Linux takes max(cwnd, prior_cwnd)
+%# (tcp_undo_cwnd_reduction(), tcp_input.c:2843-2869; tcp_reno_undo_cwnd(), tcp_cong.c:523-528), and RFC 4015 gives
+%# FlightSize + min(bytes_acked, IW) = 1000 + 1000 at the first ACK (rfc4015.txt:205-212), after SND.NXT <- SND.MAX
+%# (rfc4015.txt:200-203). The ACKs may then grow it in slow start, so the check accepts each value from 2000. Without
+%# the undo, the timeout sets cwnd to one segment (rfc5681.txt:403-405), and each of the two ACKs adds at most one SMSS
+%# (rfc5681.txt:292-293): at most 1500.
+%contains-regex: stdout
+^\[\]: STATUS: cwnd=(?:[2-9]\d{3}|[1-9]\d{4,}) ssthresh=\d+$
 
-%# no retransmission after the undo. A sends the SYN, the ACK, 1:501, the four segments, the probe and the
+%# No retransmission after the undo. A sends the SYN, the ACK, 1:501, the four segments, the probe and the
 %# retransmission of the timeout; B sends the SYN-ACK, the ACK of 1:501 and one ACK for each two segments (RFC 5681
 %# section 4.2, rfc5681.txt:593-594). The probe goes 2*SRTT + 2 ms after the four segments (RFC 8985 TLP_calc_PTO(),
 %# rfc8985.txt:971-973; the 2 ms of Linux tcp_output.c:3125-3130), with the SRTT of 204 ms of the first RTT sample
 %# (RFC 6298 (2.2); the ACK of 1:501 waits 200 ms, Tcp.ned:515). The timer then runs again from the probe
-%# (rfc8985.txt:1064-1065; Linux tcp_output.c:3224-3227), with the RTO of 1 s (RFC 6298 (2.4)).
+%# (rfc8985.txt:1064-1065; Linux tcp_output.c:3224-3227), with the RTO of 1 s (RFC 6298 (2.4)). Without the undo, the
+%# go-back-N of the timeout sends 1501:2501 again at the first ACK, and A counts more than 9. The run ends at the STATUS
+%# request of t=12.
 %contains: stdout
-[11.504] tcpdump finished, A:9 B:4 segments
+[12.000] tcpdump finished, A:9 B:4 segments
