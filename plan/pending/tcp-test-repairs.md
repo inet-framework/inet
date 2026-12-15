@@ -696,6 +696,14 @@ The second session (from 2026-12-09) works on another machine, with other places
     Only the passing part is pushed, after the user approves the file diffs. Open for later:
     the procedure documents `doc/project/evidence/protocol/tcp/checks/flow-control.md` and
     `termination.md` differ from their tests, which name the deviation.
+  - Done on 2026-12-15. The passing part landed through #1714 on 2026-12-15 (14:48 UTC, merge
+    queue), after the push gates (`runs/s7-landing`, `runs/s7-gates`, `runs/s7-gates-stat`: at each
+    of the 6 commits that change tests, module 864 PASS and the TCP protocol tests equal to the
+    baseline; unit 163 PASS; both builds; 910 fingerprint runs PASS; 807 statistical tests PASS and
+    1 expected SKIP of 808) and a green CI. On master the commits of S7 are `986b71d87c` (the
+    record of the S6 landing), `ce29c43b74` to `3045cbca65` (the five cluster commits),
+    `e2df25a12d` (R12) and the plan commit `72e1ec7d5e`; `git range-diff` shows each equal to the
+    approved commit. The 42 commits of failing tests stay on the branch with their S7 fixups.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
   13(8), 1995) into `/home/levy/workspace/standards/`. Decide `wrong-6`, `other-29` and
   `TcpVegasBetaOther` by D3. Close `other-30` and `other-31` with the missing source.
