@@ -1,22 +1,100 @@
 %description:
 
-TcpVegas.beta:linux -- with more than 4 extra segments, the window shrinks by one segment for each round trip.
+TcpVegas.beta:linux -- with more than 4 extra segments, the window shrinks by one segment for each round trip, and it
+stops at the first window with at most 4.
 
 The claim (TcpVegas.ned): "in congestion avoidance, above this many extra segments, cwnd shrinks
-by one segment for each RTT".
+by one segment for each RTT". The source of the rule is the Vegas paper (Brakmo and Peterson,
+IEEE JSAC 13(8), 1995; rule D3): "when Diff > beta, Vegas decreases the congestion window
+linearly during the next RTT", and "Vegas leaves the congestion window unchanged when alpha <
+Diff < beta", where Diff = Expected - Actual, Expected = WindowSize / BaseRTT, with WindowSize
+"equal to the number of bytes in transit", Actual is the bytes sent in the RTT of a
+distinguished segment divided by that RTT, and "This calculation is done once per round-trip
+time" (Vegas paper p. 7); the paper expresses the thresholds "in terms of buffers rather than
+extra bytes in transit" (p. 8), so Diff times the base RTT is the number of extra segments in
+the network (TcpVegas.ned:17).
 
-The classes: linux (4, the default, the value of Linux tcp_vegas.c), other (a larger value),
-invalid (below alpha). The code: once
-each round trip, TcpVegas::receivedAckForUnackedData() compares the extra segments, diff,
-with the thresholds; TcpVegas::initializeAlgorithm() checks them. This test separates "linux" from "other".
+The classes: linux (4, the default, the value of Linux tcp_vegas.c:45; the paper sets beta to
+three, p. 8), other (a larger value), invalid (below alpha). The code: once each round trip,
+TcpVegas::receivedAckForUnackedData() compares the extra segments, diff, with the thresholds;
+TcpVegas::initializeAlgorithm() checks them. This test separates "linux" from "other": with 60,
+the window stays (TcpVegasBetaOther).
 
-Host under test: host1, with TcpVegas and gamma 30 (precondition: slow start ends at about 96
-segments, 62 more than the path holds), which sends to host2; the path
-is host1 -- tap -- router -- host2, with a bottleneck of 10 Mbps from the router to host2 and
-a round trip of 40 ms, so the path holds 34 segments; host2 has no delayed ACK
-(precondition: a delayed ACK makes the round trips longer than the queue does) and a window
-of 1000000 bytes. Observation: level 3, at 3 s, the window is 75000 to 100000 bytes: after slow start it was
-about 122640, and it lost one segment in each round trip of about 100 ms.
+Host under test: host1, with TcpVegas and gamma 10, which sends to host2; the path is host1 --
+tap -- router -- host2, with a bottleneck of 10 Mbps and 5.185 ms from the router to host2.
+host1 sends no timestamp option (timestampSupport false; RFC 7323 makes the option a MAY), so a
+segment carries 1460 bytes of data, the MSS of the handshake and the unit in which the model
+counts cwnd: cwnd is then the data in flight, and the WindowSize of the paper is the same whether
+read as cwnd or as the bytes in transit (see below). A segment is a frame of 1538 bytes, 1.2304 ms
+on the bottleneck; the round trip without a queue is 31.90 ms, so the path holds 31.90 / 1.2304 =
+25.93 segments, 37858 bytes of data. host2 acknowledges each segment at once
+(delayedAckFrameCount 1; RFC 9293 SHLD-19 asks for an ACK for at least each second full-sized
+segment, rfc9293.txt:2328-2332; a delayed ACK makes the round trips longer than the queue does),
+and offers a window of 1000000 bytes.
+
+The known state: the window at the end of slow start. With gamma 10 (precondition), slow start
+ends at the first fixed window with more than 10 extra segments (Vegas paper p. 12), here 48
+segments of 1460 bytes (70080 bytes, 22.5 extra segments; the fixed window before it holds
+none), and the exit keeps 7/8 of the window and sets ssthresh to half of it (TcpVegas.ned:20, a
+choice of INET). The test takes the window right after the exit as it is, and requires that it
+holds more than the path plus beta segments (37858 + 4 * 1460 = 43698 bytes), and that ssthresh
+lies below the stop (below 40880 bytes, the lowest stop that the test accepts, see below): the
+model takes up slow start again when cwnd falls below ssthresh, which is not the subject of this
+test.
+
+The round trips: the paper measures a round trip from the send of a distinguished segment to
+its ACK, once per round trip (p. 7). As Linux does (beg_snd_nxt = snd_nxt, and the next round
+trip at an ACK beyond it, tcp_vegas.c:180, 186), the test takes the first segment that host1
+sends after the end of a round trip as the next distinguished segment; the first round trip
+starts at the ACK at which slow start ends. Neither the paper ("linearly during the next RTT")
+nor TcpVegas.ned:19 says whether the decrease comes in one step or over the ACKs of the round
+trip; Linux takes one step at the ACK that ends the round trip (tcp_vegas.c:260-264). So the
+test compares cwnd only at the ends of the round trips, where both give one segment for each
+round trip. The first round trip ends with the first decision of congestion avoidance, so in it
+cwnd falls by one step at its end, or not at all when the decrease spreads over the next one.
+
+The stop: host1 sends full segments only, so a window of cwnd bytes keeps n = floor(cwnd / 1460)
+segments in flight. With m segments in flight, the RTT is m * 1.2304 ms, and Diff = n * (1 -
+25.93 / m). The paper defines WindowSize as "the size of the current congestion window", which it
+assumes "to be equal to the number of bytes in transit" (p. 7), and Linux uses cwnd (tcp_vegas.c:225,
+232); here the two are the same n segments at each decision, because cwnd counts whole segments,
+the step at the end of a round trip takes one segment, and a step spread over a round trip that
+ends one segment lower ("shrinks by one segment for each RTT", TcpVegas.ned:19) too. The
+sources measure m in two ways. The distinguished segment of the paper and the minimum RTT of the
+round of Linux (tcp_vegas.c:129, 217; its last sample is that of the distinguished segment) give
+m = n when the step comes at the end of the round trip, and m = n + 1
+when the step spreads over the round trip (the distinguished segment and the samples go out before
+the step is complete). With m = n, the decrease stops at the largest n with n - 25.93 <= 4:
+n = 29 (at 30, Diff is 4.07). With m = n + 1, at the largest n with n * (1 - 25.93 / (n + 1)) <=
+4: n = 29 too (at 30, 4.91; at 29, 3.93). So the window stops at 29 full segments, 42340 to 43799
+bytes, and stays there: Diff is then 29 - 25.93 = 3.07, between alpha (2) and beta (p. 7). The
+path of 25.93 segments is chosen for this: both measures stop at one window while the fraction
+of the path lies between 0.862 and 1, and 0.93 is near the middle (a path of 25.63 segments stops
+at 28 or 29). Beta 3 stops at 28 (at 29, Diff is 3.07 or 3.93; at 28, 2.07 or 2.96) and beta 5 at
+30 (at 31, 5.07 or 5.88; at 30, 4.07 or 4.91) with either measure. For beta 4, the nearest Diff
+is 0.07 segments from beta. A measure that lags by more than one segment, which no source gives,
+stops lower and fails.
+
+A spread may also fall short of one segment: the paper names no amount ("linearly during the next
+RTT"), and steps of 1460 * 1460 / cwnd at each ACK, cut to whole bytes, take 1397 to 1409 bytes
+in a round trip here. cwnd then lies above its n full segments by the sum of the shortfalls, r
+bytes, and Diff with WindowSize read as cwnd is higher by r / 1460. With m = n + 1, the window
+then stops at 28 when 29 * (1 - 25.93 / 30) + r / 1460 > 4, that is, when cwnd lies more than 96
+bytes above 29 full segments at the end of a round trip (about 615 bytes with those steps). So the
+test reads r at the ends of the round trips and then also accepts 28. r is 0 for a step at the
+end of a round trip, as in the model, and for a spread that ends one segment lower. After a spread
+that falls short, the test does not separate beta 4 from beta 3 with WindowSize read as the data
+in flight (28), or from beta 5 with WindowSize read as cwnd (29).
+
+Observation: level 3, from the exit to the first ACK at 2 s, cwnd never grows; over the first
+round trip it falls by at most 1825 bytes (1.25 * 1460); then over each whole round trip it falls
+by one segment, 1095 to 1825 bytes (0.75 * 1460 to 1.25 * 1460: a decrease spread over the ACKs
+may differ by its rounding and by an ACK at each end), in at least 10 round trips; then it does
+not change in each whole round trip up to the check, at least 5; and it ends at 29 full segments
+(or 28 after a spread that fell short). Beta 3 (28), beta 5 (30), Diff counted in bytes (the
+window falls to the path and then grows), a decrease that never stops, a decrease by two
+segments in a round trip (at least 2920 bytes), a round trip without a decrease amid the
+decrease, or an increase fails.
 
 %# parameter: TcpVegas.beta
 %# class: linux
@@ -25,19 +103,173 @@ about 122640, and it lost one segment in each round trip of about 100 ms.
 %# expected-result: PASS
 
 %includes:
+#include <vector>
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
+static const double SEGMENT_DATA = 1460;          // the data of a full-sized segment, without the timestamp option
+static const double PATH_SEGMENTS = 25.93;        // the segments that the path holds without a queue
+static const double PATH_DATA = PATH_SEGMENTS * SEGMENT_DATA;
+static const double SMSS = 1460;                  // the MSS of the handshake
+static const double BETA = 4;
+static const double CHECK_TIME = 2.0;             // the model stops before 1.2 s
+static const int STOPPED_ROUND_TRIPS = 5;         // the whole round trips without a change before the check
+
+struct Ack { double time, ackNo, highestSent; };
+
+static uint32_t isn = 0;                 // the sequence number of the SYN of host1
+static double highestSent = 0;           // one past the highest octet of data host1 has sent, from the ISN
+static std::vector<Ack> acks;            // each ACK at host1: its time, its number and highestSent at its arrival
+static std::vector<std::pair<double, double>> windows; // the time and the value of each cwnd signal
+static double exitTime = -1;             // the time of the first finite ssthresh: the end of slow start
+static double thresholdAtExit = -1;      // that ssthresh
+
+static double sequenceFromIsn(const Packet *packet, const char *field)
+{
+    return (double)(uint32_t)((uint32_t)evalPacketField(packet, field).intValue() - isn);
+}
+
+static bool noteSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (evalPacketField(packet, "tcp.synBit").boolValue())
+        isn = (uint32_t)evalPacketField(packet, "tcp.sequenceNo").intValue();
+    double length = packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    if (length > 0)
+        highestSent = std::max(highestSent, sequenceFromIsn(packet, "tcp.sequenceNo") + length);
+    return false;
+}
+
+static bool noteAck(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (evalPacketField(packet, "tcp.ackBit").boolValue())
+        acks.push_back({context.event.time.dbl(), sequenceFromIsn(packet, "tcp.ackNo"), highestSent});
+    return false;
+}
+
+static bool noteThreshold(const MatchContext& context)
+{
+    if (exitTime < 0 && context.event.value < 1e8) {
+        exitTime = context.event.time.dbl();
+        thresholdAtExit = context.event.value;
+    }
+    return false;
+}
+
+static bool noteWindow(const MatchContext& context)
+{
+    windows.push_back({context.event.time.dbl(), context.event.value});
+    return false;
+}
+
+// cwnd after the events of a time: the last value that host1 signalled up to it
+static double windowAt(double time)
+{
+    double value = -1;
+    for (auto& [t, window] : windows)
+        if (t <= time)
+            value = window;
+    return value;
+}
+
+// The window, in full segments in flight, at which the decrease stops: the first window from above at which
+// Diff = (WindowSize - n * BaseRTT / RTT * SEGMENT_DATA) / SEGMENT_DATA is at most beta, where the RTT is that
+// of n + behind segments in flight (RTT / BaseRTT = (n + behind) / PATH_SEGMENTS). behind 0: a measure of the
+// window in flight; behind 1: a measure one segment behind the window. WindowSize is the n segments in flight,
+// or, when windowsAtEnds is not empty, cwnd: the first cwnd at the end of a round trip with n full segments,
+// which lies above them by what a decrease spread over the round trip left of its segment.
+static int computeStopSegments(int behind, const std::vector<double>& windowsAtEnds)
+{
+    for (int n = 1000;; n--) {
+        double remainder = 0;
+        for (double window : windowsAtEnds)
+            if ((int)(window / SEGMENT_DATA) == n) {
+                remainder = window - n * SEGMENT_DATA;
+                break;
+            }
+        if (n * (1 - PATH_SEGMENTS / (n + behind)) + remainder / SEGMENT_DATA <= BETA)
+            return n;
+    }
+}
+
+static bool shrinksThenStops(const MatchContext& context)
+{
+    double now = context.event.time.dbl();
+    size_t exitAck = 0;
+    while (exitAck < acks.size() && acks[exitAck].time != exitTime)
+        exitAck++;
+    if (exitTime < 0 || exitAck == acks.size())
+        return false; // slow start must end at an ACK
+    double windowBefore = -1;
+    for (auto& [t, window] : windows)
+        if (t < exitTime)
+            windowBefore = window;
+    double windowAfterExit = windowAt(exitTime), windowNow = windowAt(now);
+    EV_INFO << "exit at " << exitTime << " from " << windowBefore << " to " << windowAfterExit << ", cwnd " << windowNow << " at " << now << "\n";
+    EV_INFO << "ssthresh at the exit " << thresholdAtExit << "\n";
+    // the known state: Diff above beta at the exit, and ssthresh below the stop
+    bool holds = windowAfterExit > PATH_DATA + BETA * SMSS && thresholdAtExit < (computeStopSegments(1, {}) - 1) * SEGMENT_DATA; // a remainder lowers the stop by one segment at most
+    double previous = windowBefore;
+    for (auto& [t, window] : windows) {
+        if (t >= exitTime && window > previous) {
+            EV_INFO << "cwnd grew at " << t << " from " << previous << " to " << window << "\n";
+            holds = false;
+        }
+        previous = window;
+    }
+    // the ends of the round trips: the ACK of the exit, then each first ACK beyond the data sent before the last end
+    std::vector<size_t> ends = {exitAck};
+    double distinguished = acks[exitAck].highestSent;
+    for (size_t i = exitAck + 1; i < acks.size() && acks[i].time < now; i++)
+        if (acks[i].ackNo > distinguished) {
+            ends.push_back(i);
+            distinguished = acks[i].highestSent;
+        }
+    // the first round trip, then whole round trips down one segment each, then whole round trips without a change
+    int decreasing = 0, stopped = 0;
+    std::vector<double> windowsAtEnds;
+    for (size_t k = 1; k < ends.size(); k++) {
+        double start = acks[ends[k - 1]].time, end = acks[ends[k]].time;
+        windowsAtEnds.push_back(windowAt(end));
+        double decrease = windowAt(start) - windowAt(end);
+        EV_INFO << "round trip " << k << " to " << end << " (" << (end - start) * 1000 << " ms): cwnd " << windowAt(end) << ", down " << decrease << "\n";
+        if (k == 1) {
+            if (decrease > 1.25 * SMSS)
+                holds = false;
+        }
+        else if (stopped == 0 && decrease >= 0.75 * SEGMENT_DATA && decrease <= 1.25 * SMSS)
+            decreasing++;
+        else if (decrease == 0)
+            stopped++;
+        else
+            holds = false;
+    }
+    int stopSegments = (int)(windowNow / SEGMENT_DATA);
+    // the stop of a measure of the window in flight, and that of a measure one segment behind with WindowSize = cwnd
+    int highest = computeStopSegments(0, {}), lowest = computeStopSegments(1, windowsAtEnds);
+    EV_INFO << decreasing << " round trips down, then " << stopped << " unchanged, at " << stopSegments << " full segments, expected " << lowest << " to " << highest << "\n";
+    return holds && decreasing >= 10 && stopped >= STOPPED_ROUND_TRIPS && stopSegments >= lowest && stopSegments <= highest;
+}
+
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpVegasBetaLinux")
-        .act(action().at(3.0)
-                 .describe("the window at 3 s")
-                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd >= 75000 && state.snd_cwnd <= 100000"));
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower").filterEvent(noteSent).within(CHECK_TIME + 0.5)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower").filterEvent(noteAck).within(CHECK_TIME + 0.5)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteThreshold).within(CHECK_TIME + 0.5)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteWindow).within(CHECK_TIME + 0.5)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .notBefore(CHECK_TIME)
+                  .first()
+                  .assertEvent(shrinksThenStops)
+                  .describe("the first ACK at 2 s: from the exit, cwnd shrank by one segment in each round trip, then stopped in the band")
+                  .within(CHECK_TIME + 0.5));
 }
 
 %activity:
@@ -51,12 +283,18 @@ EV << "TcpVegasBetaLinux compiled\n";
 network = inet.protocoltest.TapRouterNetwork
 *.linkDelay = 5ms
 *.bottleneckDatarate = 10Mbps
-*.bottleneckDelay = 10ms
-*.host2.tcp.delayedAcksEnabled = false
+# the path holds 25.93 segments: at this fraction both measures of the RTT stop beta 4 at 29 segments
+*.bottleneckDelay = 5.185ms
+# an ACK for each segment (RFC 9293 SHLD-19 allows it): a delayed ACK makes the round trips longer than the queue does
+*.host2.tcp.delayedAckFrameCount = 1
 *.host2.tcp.advertisedWindow = 1000000
+# no timestamps (RFC 7323 makes them a MAY): a segment carries 1460 bytes, the unit of cwnd, so cwnd is the data in flight
+*.host1.tcp.timestampSupport = false
 *.host1.app[0].sendBytes = 10000000B
-sim-time-limit = 3.5s
-*.host1.tcp.conn-*.algorithm.gamma = 30
+sim-time-limit = 2.5s
+# precondition: slow start ends at 48 segments, so congestion avoidance starts with more than beta extra segments,
+# and ssthresh, half of that, lies below the stop
+*.host1.tcp.conn-*.algorithm.gamma = 10
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
