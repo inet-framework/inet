@@ -234,7 +234,7 @@ void MacForwardingTable::removeMulticastAddressForwardingInterface(int interface
     auto it = multicastForwardingTable.find(key);
     if (it == multicastForwardingTable.end())
         throw cRuntimeError("Cannot find entry");
-    if (contains(it->second.interfaceIds, interfaceId))
+    if (!contains(it->second.interfaceIds, interfaceId))
         throw cRuntimeError("Cannot find interface");
     remove(it->second.interfaceIds, interfaceId);
 }
