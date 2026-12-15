@@ -1,0 +1,141 @@
+%description:
+
+BullingtonPathLoss: the received power is the free-space power reduced by the Bullington
+diffraction loss of Recommendation ITU-R P.526-16 (section 4.5.1): the knife-edge loss of
+the equivalent edge, and the correction term of the method.
+
+The scene is a flat map (SimpleGeographicCoordinateSystem at latitude 0, longitude 0, where
+one degree is 111320 m). The two hosts are on the equator at the longitudes 0.01 and 0.1,
+0.09 * 111320 = 10018.8 m apart in the scene, and 10007.557 m along the ground (on a
+sphere of the mean Earth radius, 111194.927 m for a degree). Both antennas are at the
+altitude 280 m, so the line between them is level. The terrain comes from ESRI ASCII grids
+with cells of 0.01 degrees, which are at the elevation 0 except for ridges across the
+path. effectiveEarthRadiusFactor is inf, so that the Earth bulge does not enter the
+numbers. The carrier frequency is 2.4 GHz (lambda = 0.124914 m), and the free-space power
+Pt * lambda^2 / (16 pi^2 d^2) for Pt = 100 mW and d = 10018.8 m is 98.4391 fW.
+
+- run 0, one ridge: 300 m at the longitude 0.05, which is 20 m above the line, 4447.803 m
+  from host1 and 5559.754 m from host2.
+- run 1, two ridges: 300 m at the longitude 0.03 (20 m above the line, 2223.902 m from
+  host1) and 320 m at the longitude 0.07 (40 m above the line, 6671.705 m from host1 and
+  3335.852 m from host2).
+
+host1 sends one ping request, and the test reads the power of its reception at host2 from
+the log of the radio.
+
+Run 0. With one ridge, the steepest lines from both antennas go over its top, so the
+equivalent edge is the ridge: v = 20 * sqrt(2 * 10007.557 / (lambda * 4447.803 * 5559.754))
+= 1.6099 and Luc = J(v) = 17.3253 dB, the loss of SingleKnifeEdgePathLoss for this path.
+The correction is (1 - exp(-17.3253 / 6)) * (10 + 0.02 * 10.008) = 9.6319 dB, so the loss
+is 26.9571 dB and the power is 0.19836 fW = 0.00019836 pW.
+
+Run 1. The steepest line from host1 goes over the first ridge, with the slope
+20 / 2223.902 = 0.0089932 (to the second ridge it is 40 / 6671.705 = 0.0059955). The
+steepest line from host2 goes over the second ridge, with the slope 40 / 3335.852 =
+0.0119909. They meet at 0.0119909 * 10007.557 / (0.0089932 + 0.0119909) = 5718.604 m from
+host1, at 0.0089932 * 5718.604 = 51.4286 m above the line between the antennas. That
+point, above both ridges, is the equivalent edge: v = 4.1568, Luc = 25.2133 dB. The
+correction is (1 - exp(-25.2133 / 6)) * 10.2002 = 10.0475 dB, so the loss is 35.2608 dB and
+the power is 0.0293147 fW = 2.93147e-05 pW.
+
+The expected values were computed outside INET with
+plan/evidence/terrain-radio-propagation/terrain-path-loss-expected.py.
+
+%file: test.ned
+
+import inet.common.geometry.common.SimpleGeographicCoordinateSystem;
+import inet.environment.common.PhysicalEnvironment;
+import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
+import inet.node.inet.WirelessHost;
+import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+
+network Test
+{
+    submodules:
+        coordinateSystem: SimpleGeographicCoordinateSystem;
+        physicalEnvironment: PhysicalEnvironment;
+        radioMedium: ScalarRadioMedium;
+        configurator: Ipv4NetworkConfigurator;
+        host1: WirelessHost;
+        host2: WirelessHost;
+}
+
+%file: ridge.asc
+ncols 12
+nrows 3
+xllcenter 0
+yllcenter -0.01
+cellsize 0.01
+0 0 0 0 0 300 0 0 0 0 0 0
+0 0 0 0 0 300 0 0 0 0 0 0
+0 0 0 0 0 300 0 0 0 0 0 0
+
+%file: ridges.asc
+ncols 12
+nrows 3
+xllcenter 0
+yllcenter -0.01
+cellsize 0.01
+0 0 0 300 0 0 0 320 0 0 0 0
+0 0 0 300 0 0 0 320 0 0 0 0
+0 0 0 300 0 0 0 320 0 0 0 0
+
+%inifile: omnetpp.ini
+
+[General]
+record-vector-results = false
+network = Test
+sim-time-limit = 1s
+ned-path = .;../../../../src
+cmdenv-express-mode = false
+cmdenv-event-banners = false
+**.arp.typename = "GlobalArp"
+
+*.coordinateSystem.sceneLatitude = 0deg
+*.coordinateSystem.sceneLongitude = 0deg
+*.physicalEnvironment.ground.typename = "ElevationMapGround"
+
+**.mobility.initFromDisplayString = false
+**.mobility.coordinateSystemModule = "coordinateSystem"
+**.mobility.initialLatitude = 0deg
+*.host1.mobility.initialLongitude = 0.01deg
+*.host2.mobility.initialLongitude = 0.1deg
+
+*.radioMedium.pathLoss.typename = "BullingtonPathLoss"
+*.radioMedium.pathLoss.effectiveEarthRadiusFactor = inf
+*.physicalEnvironment.ground.elevationFiles = ${files = ["ridge.asc"], ["ridges.asc"]}
+**.mobility.initialAltitude = 280m
+
+*.radioMedium.backgroundNoise.power = -110dBm
+*.host*.wlan[*].typename = "AckingWirelessInterface"
+*.host*.wlan[*].bitrate = 2Mbps
+*.host*.wlan[*].mac.headerLength = 10B
+*.host*.wlan[*].radio.typename = "ApskScalarRadio"
+*.host*.wlan[*].radio.centerFrequency = 2.4GHz
+*.host*.wlan[*].radio.bandwidth = 2MHz
+*.host*.wlan[*].radio.transmitter.power = 100mW
+*.host*.wlan[*].radio.transmitter.preambleDuration = 0s
+*.host*.wlan[*].radio.transmitter.headerLength = 96b
+*.host*.wlan[*].radio.receiver.energyDetection = -95dBm
+*.host*.wlan[*].radio.receiver.sensitivity = -95dBm
+*.host*.wlan[*].radio.receiver.snirThreshold = 4dB
+
+*.host1.numApps = 1
+*.host1.app[0].typename = "PingApp"
+*.host1.app[0].destAddr = "host2"
+*.host1.app[0].count = 1
+*.host1.app[0].startTime = 0.5s
+
+%#--------------------------------------------------------------------------------------------------------------
+%# remove colorizing
+%subst: /\x1B\[[0-9;]*m//
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: awk '/^Preparing for running configuration/ { run = $NF; sub(/#/, "", run); sub(/\.\.\./, "", run) } /Reception started.*WHOLE as Reception/ { r = $0; sub(/.*receiverdRadioId = /, "", r); sub(/,.*/, "", r); p = $0; sub(/.*ScalarSignalAnalogModel, power = /, "", p); sub(/,.*/, "", p); print "run " run " receiver " r " power " p }' test.out | sort -u > powers.out
+%contains: powers.out
+run 0 receiver 1 power 0.00019836 pW
+run 1 receiver 1 power 2.93147e-05 pW
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

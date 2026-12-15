@@ -4,6 +4,7 @@ New path loss models take the terrain between the transmitter and the receiver i
 
   TerrainLineOfSightPathLoss  terrain above the line between the two antennas blocks the signal completely
   SingleKnifeEdgePathLoss     knife-edge diffraction over the dominant obstacle of the terrain (ITU-R P.526)
+  BullingtonPathLoss          one equivalent knife edge for all obstacles, with the correction term of ITU-R P.526-16
 
   *.physicalEnvironment.ground.typename = "ElevationMapGround"
   *.physicalEnvironment.ground.elevationFiles = ["N47E018.hgt"]

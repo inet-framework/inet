@@ -144,6 +144,8 @@ of parameters:
 
 -  :ned:`SingleKnifeEdgePathLoss` models diffraction over the terrain as diffraction over its single dominant obstacle.
 
+-  :ned:`BullingtonPathLoss` replaces all obstacles of the terrain by one equivalent knife edge, with the Bullington method of ITU-R P.526.
+
 The following example replaces the default free-space path loss model with log normal shadowing:
 
 

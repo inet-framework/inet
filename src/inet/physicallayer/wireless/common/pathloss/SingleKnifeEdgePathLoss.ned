@@ -29,7 +29,8 @@ package inet.physicallayer.wireless.common.pathloss;
 //
 // The model is accurate for a path with one sharp obstacle. It ignores all
 // other obstacles, so it underestimates the loss of a path over several
-// hills; ~TerrainLineOfSightPathLoss is the simpler model.
+// hills, for which ~BullingtonPathLoss is a better choice;
+// ~TerrainLineOfSightPathLoss is the simpler model.
 //
 // @see ~TerrainPathLossBase, ~ElevationMapGround
 //

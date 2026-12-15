@@ -125,6 +125,29 @@ INET_API KnifeEdge computeKnifeEdge(const DiffractionProfile& profile, int first
  */
 INET_API int findDominantKnifeEdge(const DiffractionProfile& profile, int firstReferenceIndex, int secondReferenceIndex);
 
+/**
+ * Returns the single knife edge that stands for all the terrain of a path in the
+ * Bullington construction (section 4.5.1, equations 49 to 55). The profile must have at
+ * least one terrain point.
+ *
+ * If terrain is on or above the line between the antennas, the edge is the point where
+ * two rays meet: the steepest ray from the first antenna to a terrain point, and the
+ * steepest ray from the second antenna to a terrain point. This point is above the
+ * terrain, and it is usually not a point of the profile. Otherwise the edge is the
+ * terrain point with the largest Fresnel parameter, as findDominantKnifeEdge() returns it.
+ */
+INET_API KnifeEdge computeBullingtonKnifeEdge(const DiffractionProfile& profile);
+
+/**
+ * Returns the Bullington diffraction loss in dB (equation 57) for the knife-edge loss of
+ * the Bullington edge in dB and the length of the path:
+ * L = Luc + (1 - exp(-Luc / 6)) * (10 + 0.02 * d), with d in km. The recommendation calls
+ * the second term a tapered correction that gives a smooth transition between
+ * line-of-sight and trans-horizon paths. It is 0 for a path without knife-edge loss and
+ * approaches 10 + 0.02 * d dB for a large loss.
+ */
+INET_API double computeBullingtonLoss(double knifeEdgeLoss, m pathLength);
+
 } // namespace physicallayer
 
 } // namespace inet

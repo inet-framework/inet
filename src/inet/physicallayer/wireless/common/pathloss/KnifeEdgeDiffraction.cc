@@ -116,6 +116,47 @@ int findDominantKnifeEdge(const DiffractionProfile& profile, int firstReferenceI
     return dominantIndex;
 }
 
+KnifeEdge computeBullingtonKnifeEdge(const DiffractionProfile& profile)
+{
+    auto& points = profile.points;
+    int last = points.size() - 1;
+    ASSERT(last >= 2);
+    double length = points[last].distance.get<m>();
+    double firstHeight = points[0].height.get<m>();
+    double lastHeight = points[last].height.get<m>();
+    // the steepest lines from the two antennas to a terrain point (equations 49 and 53)
+    double firstSlope = -INFINITY;
+    double lastSlope = -INFINITY;
+    for (int i = 1; i < last; i++) {
+        double distance = points[i].distance.get<m>();
+        double height = points[i].height.get<m>();
+        firstSlope = std::max(firstSlope, (height - firstHeight) / distance);
+        lastSlope = std::max(lastSlope, (height - lastHeight) / (length - distance));
+    }
+    // the line from the first antenna to the second one (equation 50)
+    double lineSlope = (lastHeight - firstHeight) / length;
+    if (firstSlope >= lineSlope) {
+        // the two steepest lines meet at the Bullington point (equation 54)
+        double bullingtonDistance = (lastHeight - firstHeight + lastSlope * length) / (firstSlope + lastSlope);
+        // Terrain that only touches the line between the antennas makes the two lines one, and they
+        // meet nowhere. The loss is then that of the touching point, which the other case gives.
+        if (0 < bullingtonDistance && bullingtonDistance < length) {
+            KnifeEdge knifeEdge;
+            knifeEdge.distance1 = m(bullingtonDistance);
+            knifeEdge.distance2 = m(length - bullingtonDistance);
+            knifeEdge.height = m(firstHeight + firstSlope * bullingtonDistance - (firstHeight + lineSlope * bullingtonDistance));
+            return knifeEdge;
+        }
+    }
+    // no terrain is above the line: the terrain point with the largest Fresnel parameter (equation 51)
+    return computeKnifeEdge(profile, 0, findDominantKnifeEdge(profile, 0, last), last);
+}
+
+double computeBullingtonLoss(double knifeEdgeLoss, m pathLength)
+{
+    return knifeEdgeLoss + (1 - std::exp(-knifeEdgeLoss / 6)) * (10 + 0.02 * pathLength.get<km>());
+}
+
 } // namespace physicallayer
 
 } // namespace inet

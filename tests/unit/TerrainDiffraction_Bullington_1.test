@@ -1,0 +1,114 @@
+%description:
+Tests the Bullington construction, computeBullingtonKnifeEdge(), and the Bullington loss,
+computeBullingtonLoss(), which follow section 4.5.1 of Recommendation ITU-R P.526-16.
+
+The construction replaces the terrain of a path by one knife edge. It takes the steepest
+line from each antenna to a terrain point, and the edge is the point where the two lines
+meet. The profiles of the test are 10 km long, with terrain at 50 m and a few peaks.
+
+Two peaks, antennas both at 100 m. Peak 1 is at 2000 m with the height 140 m, peak 2 at
+7000 m with 160 m. From the first antenna, the slope to peak 1 is 40 / 2000 = 0.02 and to
+peak 2 it is 60 / 7000 = 0.0086, so the steepest line goes over peak 1. From the second
+antenna, the slope to peak 2 is 60 / 3000 = 0.02 and to peak 1 it is 40 / 8000 = 0.005, so
+the steepest line goes over peak 2. Both lines rise by 0.02, so they meet in the middle, at
+5000 m, at the height 100 + 0.02 * 5000 = 200 m: the edge is 100 m above the line between
+the antennas, 5000 m from each. It is higher than both peaks.
+
+Two peaks, antennas at 100 m and 150 m, so the line between them rises by 0.005. Peak 1 at
+2000 m with 140 m, peak 2 at 8000 m with 190 m. The steepest line from the first antenna
+goes over peak 1 (slope 0.02; to peak 2 it is 90 / 8000 = 0.01125), the one from the second
+antenna over peak 2 (slope 40 / 2000 = 0.02). They meet at
+(150 - 100 + 0.02 * 10000) / (0.02 + 0.02) = 6250 m, at the height 100 + 0.02 * 6250 = 225 m,
+where the line between the antennas is at 100 + 0.005 * 6250 = 131.25 m: the edge is
+93.75 m above the line, 6250 m and 3750 m from the antennas.
+
+One peak above the line: both steepest lines go over it, and they meet at its top. The
+edge is the peak itself.
+
+No terrain above the line: the edge is the terrain point with the largest Fresnel
+parameter, as for the single knife-edge model.
+
+The loss, equation 57: L = Luc + (1 - exp(-Luc / 6)) * (10 + 0.02 d), with d in km. For
+Luc = 6 dB and d = 10 km: 6 + (1 - exp(-1)) * 10.2 = 6 + 0.632121 * 10.2 = 12.447630 dB. For
+Luc = 30 dB and d = 50 km: 30 + (1 - exp(-5)) * 11 = 30 + 0.993262 * 11 = 40.925883 dB.
+
+%includes:
+#include <cmath>
+#include "inet/physicallayer/wireless/common/pathloss/KnifeEdgeDiffraction.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::physicallayer;
+
+static int failures = 0;
+
+static void check(bool ok, const char *what)
+{
+    if (!ok) {
+        EV << "FAILED: " << what << endl;
+        failures++;
+    }
+}
+
+static bool close(double a, double b, double tolerance = 1e-9) { return std::fabs(a - b) <= tolerance; }
+
+static bool isEdge(const KnifeEdge& edge, double height, double distance1, double distance2)
+{
+    return close(edge.height.get<m>(), height, 1e-9) && close(edge.distance1.get<m>(), distance1, 1e-9) && close(edge.distance2.get<m>(), distance2, 1e-9);
+}
+
+// antennas at the given heights 10 km apart, terrain points every 500 m at 50 m, except for the given peaks
+static DiffractionProfile makeProfile(double firstHeight, double lastHeight, std::vector<std::pair<int, double>> peaks)
+{
+    DiffractionProfile profile;
+    profile.points.push_back({ m(0), m(firstHeight) });
+    for (int i = 1; i < 20; i++)
+        profile.points.push_back({ m(500.0 * i), m(50) });
+    profile.points.push_back({ m(10000), m(lastHeight) });
+    for (auto& peak : peaks)
+        profile.points[peak.first].height = m(peak.second);
+    return profile;
+}
+
+%activity:
+
+// the two steepest lines meet between two peaks
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 100, { { 4, 140 }, { 14, 160 } })), 100, 5000, 5000), "two peaks, level line of sight: the edge is 100 m above the line in the middle");
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 150, { { 4, 140 }, { 16, 190 } })), 93.75, 6250, 3750), "two peaks, rising line of sight: the edge is 93.75 m above the line at 6250 m");
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(150, 100, { { 4, 190 }, { 16, 140 } })), 93.75, 3750, 6250), "the same path in the other direction gives the same edge");
+
+// one peak: the edge is the peak
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 100, { { 8, 120 } })), 20, 4000, 6000), "one peak above the line: the edge is the peak");
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 150, { { 8, 160 } })), 40, 4000, 6000), "one peak above a rising line: the edge is the peak");
+
+// no terrain above the line: the terrain point with the largest Fresnel parameter
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 100, { { 1, 90 }, { 10, 90 } })), -10, 5000, 5000), "no terrain above the line: the point closest to the line in Fresnel zones");
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 100, {})), -50, 5000, 5000), "level terrain below a level line: the middle point");
+
+// terrain that only touches the line: the touching point, with the height 0
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 100, { { 8, 100 } })), 0, 4000, 6000), "a peak that touches the line is the edge, at the height 0");
+check(isEdge(computeBullingtonKnifeEdge(makeProfile(100, 150, { { 8, 120 } })), 0, 4000, 6000), "a peak that touches a rising line is the edge, at the height 0");
+
+// the edge moves continuously when a peak rises through the line
+{
+    auto below = computeBullingtonKnifeEdge(makeProfile(100, 100, { { 8, 99.999 } }));
+    auto above = computeBullingtonKnifeEdge(makeProfile(100, 100, { { 8, 100.001 } }));
+    check(isEdge(below, -0.001, 4000, 6000) && close(above.height.get<m>(), 0.001, 1e-9) && close(above.distance1.get<m>(), 4000, 1e-6), "a peak just below and just above the line gives nearly the same edge");
+}
+
+// the loss
+check(close(computeBullingtonLoss(6, km(10)), 12.447630, 1e-6), "Luc = 6 dB over 10 km gives 12.447630 dB");
+check(close(computeBullingtonLoss(30, km(50)), 40.925883, 1e-6), "Luc = 30 dB over 50 km gives 40.925883 dB");
+check(computeBullingtonLoss(0, km(50)) == 0, "no knife-edge loss gives no loss");
+check(close(computeBullingtonLoss(100, km(10)) - 100, 10.2, 1e-6), "the correction approaches 10 + 0.02 d for a large loss");
+
+EV << "failures=" << failures << endl;
+EV << "done" << endl;
+
+%contains: stdout
+failures=0
+done
+
+%not-contains: stdout
+FAILED

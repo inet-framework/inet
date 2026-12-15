@@ -55,3 +55,29 @@ v = nu(-1.5, 500, 500, wavelength)
 print("  radius of the first Fresnel zone in the middle = %.3f m, v = %.4f, J = %.4f dB" % (math.sqrt(wavelength * 500 * 500 / 1000), v, J(v)))
 show("free space", free_space(0.1, 2.4e9, 1000), 0)
 show("single knife edge", free_space(0.1, 2.4e9, 1000), J(v))
+
+
+def bullington(luc, d):
+    return luc + (1 - math.exp(-luc / 6)) * (10 + 0.02 * d / 1000)
+
+
+print("== The path of the tests with two ridges: 300 m at the longitude 0.03 and 320 m at 0.07, antennas at 280 m")
+D = 0.09 * GROUND_METERS_PER_DEGREE
+a1, a2 = 0.02 * GROUND_METERS_PER_DEGREE, 0.06 * GROUND_METERS_PER_DEGREE     # distances of the ridges from host1
+h1, h2 = 300 - 280, 320 - 280                                               # heights above the level line of sight
+print("  path = %.3f m, ridge 1 at %.3f m (%d m above the line), ridge 2 at %.3f m (%d m above the line)" % (D, a1, h1, a2, h2))
+wavelength = C / 2.4e9
+fs = free_space(0.1, 2.4e9, d_scene)
+
+print("== TerrainPathLoss_Bullington_1")
+v = nu(20, d1, d2, wavelength)
+print("  run 0, one ridge: v = %.4f, Luc = %.4f dB, correction = %.4f dB" % (v, J(v), bullington(J(v), d1 + d2) - J(v)))
+show("Bullington, one ridge", fs, bullington(J(v), d1 + d2))
+s_tx = max(h1 / a1, h2 / a2)
+s_rx = max(h1 / (D - a1), h2 / (D - a2))
+d_bp = s_rx * D / (s_tx + s_rx)
+h_bp = s_tx * d_bp
+v = nu(h_bp, d_bp, D - d_bp, wavelength)
+print("  run 1, two ridges: slopes %.7f and %.7f, Bullington point at %.3f m, %.4f m above the line" % (s_tx, s_rx, d_bp, h_bp))
+print("  v = %.4f, Luc = %.4f dB, correction = %.4f dB" % (v, J(v), bullington(J(v), D) - J(v)))
+show("Bullington, two ridges", fs, bullington(J(v), D))
