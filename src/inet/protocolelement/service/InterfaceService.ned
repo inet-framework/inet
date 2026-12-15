@@ -26,13 +26,23 @@ module InterfaceService extends NetworkInterface
     parameters:
         string interfaceTableModule;
         string protocol;
-        @class(inet::NetworkInterface);
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
+        @class(NetworkInterface);
         @display("i=block/ifcard");
     gates:
         input upperLayerIn @loose;
         output upperLayerOut @loose;
         inout phys;
     submodules:
+        sendWithProtocol: SendWithProtocol {
+            @display("p=300,500");
+        }
+        m1: PacketMultiplexer {
+            @display("p=300,400");
+        }
+        d1: MessageDispatcher {
+            @display("p=600,300");
+        }
         sendToMacAddress: SendToMacAddress {
             @display("p=300,100");
         }
@@ -41,12 +51,6 @@ module InterfaceService extends NetworkInterface
         }
         sendWithAcknowledge: SendWithAcknowledge {
             @display("p=300,300");
-        }
-        m1: PacketMultiplexer {
-            @display("p=300,400");
-        }
-        sendWithProtocol: SendWithProtocol {
-            @display("p=300,500");
         }
         crcInserter: EthernetFcsHeaderInserter {
             @display("p=300,600");
@@ -59,9 +63,6 @@ module InterfaceService extends NetworkInterface
         }
         receiveWithAcknowledge: ReceiveWithAcknowledge {
             @display("p=600,200");
-        }
-        d1: MessageDispatcher {
-            @display("p=600,300");
         }
         receiveWithProtocol: ReceiveWithProtocol {
             @display("p=600,400");
