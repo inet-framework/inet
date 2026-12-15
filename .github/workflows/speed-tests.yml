@@ -5,8 +5,8 @@ name: "Test: speed"
 # The runners of GitHub have no instruction counter, so the job runs on a self-hosted runner of fw, whose administrator
 # permits perf_event_open in the containers (speed-tests-on-fw.md in plan). Only the code of master and of a
 # branch that a person with the role write selects runs there, never the code of a pull request, so this is not a
-# required check. A failed run names each simulation with its measured and its stored number; opp_update_speed_test_results
-# changes the stored numbers (tests/speed/README.txt).
+# required check. The summary page of the run has the change of the complete suite, and each failed test with its change,
+# its measured and its stored number; opp_update_speed_test_results changes the stored numbers (tests/speed/README.txt).
 
 on:
   schedule:
@@ -61,6 +61,9 @@ jobs:
           PYTHONUNBUFFERED=1 opp_run_speed_tests --load $INET_ROOT -p inet -m $MODE -l INFO \
             --result-file $RUNNER_TEMP/speed-test-results.json
           echo "::endgroup::"
+      - name: Write the summary of the run
+        if: always() # even if the test failed, of course
+        run: python3 $GITHUB_WORKSPACE/inet/_scripts/github/write-speed-test-summary.py $RUNNER_TEMP/speed-test-results.json >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
         if: always() # even if the test failed, of course
         with:
