@@ -321,12 +321,16 @@ the largest gain, but it changes figures of the documentation.
     (`vectorrecovery` [Wraparound], statistical). 14 of the 19 entries are showcases, and 13 of them have one chart,
     one fingerprint and one statistical run.
   - The groups of the merge queue in which all kinds ran, from the creation of the group to the end of its last
-    required job (the jobs of the map workflows and of the review are not counted):
+    required job (the jobs of the map workflows and of the review are not counted). The runner minutes also contain the
+    `Test map` jobs of the test workflows, about 7 to 8 min for each group, which no group waits for:
 
     | Groups | Number | Length | Runner minutes | Longest test job | Longest fingerprint job | Longest chart job |
     |---|---|---|---|---|---|---|
-    | 2026-12-04 and 2026-12-05, all on the runners of GitHub | 14 | 18.1 to 28.0 min (median 23.2) | 216 to 261 (median 236) | 11.0 to 15.6 min | 8.9 to 15.6 min | 8.4 to 15.2 min |
-    | 2026-12-09 to 2026-12-11, #1629 to #1641 | 7 | 9.6 to 12.8 min (median 11.3) | 127 to 155 (median 139) | 7.1 to 9.3 min | 4.7 to 7.4 min | 5.1 to 9.3 min |
+    | 2026-12-04 and 2026-12-05, all on the runners of GitHub | 14 | 16.8 to 26.9 min (median 21.9) | 216 to 261 (median 236) | 11.0 to 15.6 min | 8.9 to 15.6 min | 8.4 to 15.2 min |
+    | 2026-12-09 to 2026-12-11, #1629 to #1641 | 7 | 8.5 to 11.4 min (median 9.8) | 127 to 155 (median 139) | 7.1 to 9.3 min | 4.7 to 7.4 min | 5.1 to 9.3 min |
+
+    Corrected on 2026-12-15: the first version of this table gave 23.2 and 11.3 min as the medians of the length,
+    because it also counted the `Test map` jobs, which end after the last required job.
 
     This plan is not the only cause: since 2026-12-07, a group also uses the runners of fw (MERGE_QUEUE_RUNNER=both,
     3.26 of `plan/done/ci-turnaround.md`), and the coverage build uses `-O1`.
