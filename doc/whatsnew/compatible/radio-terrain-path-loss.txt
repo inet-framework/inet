@@ -15,3 +15,5 @@ New path loss models take the terrain between the transmitter and the receiver i
 The four knife-edge models differ in how they reduce the terrain to knife edges, and they agree on a path over one sharp ridge, except for the correction term of the Bullington model. Which one fits a study depends on the terrain; the NED documentation of each model states its variant of the method and its known weakness.
 
 The models compute with the effective Earth radius, 4/3 of the real one by default (the effectiveEarthRadiusFactor parameter). An antenna below the terrain is an error: nodes are not placed on the terrain automatically, so each node needs an altitude above the ground. The terrain loss is independent of the obstacle loss of physical objects, and both apply.
+
+The example examples/wireless/terrain runs the five models and FreeSpacePathLoss on a link across a hill of real terrain, and its README compares the results.
