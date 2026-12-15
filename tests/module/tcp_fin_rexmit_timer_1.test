@@ -6,6 +6,16 @@ goes while the data is in flight. The retransmission comes 3 s (the initial
 RTO) after the data segment, at t=4; when the FIN restarted the timer, it came
 at t=4.5.
 
+The segments around the retransmission are free, and the test checks nothing
+after it. The timer retransmits "the earliest segment that has not been
+acknowledged" (rfc6298.txt:258-259), 1:1001, with the FIN in it (the model) or
+without it. The server gets the FIN out of order, and may answer it with an
+immediate duplicate ACK at 1.503 (rfc5681.txt:421-422), as Linux does without
+SACK (tcp_data_queue_ofo(), tcp_input.c:5348; __tcp_ack_snd_check(),
+tcp_input.c:6115-6121). It holds the FIN for later (SHLD-31,
+rfc9293.txt:3546-3547), or drops it; so its ACK of the retransmission is ack
+1002 or ack 1001.
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -36,13 +46,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 # deleting
-cli_tcp: ESTABLISHED --> FIN_WAIT_1  (on CLOSE)
-[1.501 A004] A.1000 > B.2000: A F 1001:1001(0) ack 501 win 16384 
-[4.001 A005] A.1000 > B.2000: A P F 1:1001(1000) ack 501 win 16384 
-srv_tcp: ESTABLISHED --> CLOSE_WAIT  (on RCV_FIN)
-[4.003 B002] A.1000 < B.2000: A 501:501(0) ack 1002 win 16384 
+%# the duplicate ACK B002 at 1.503 and the FIN in A005 are free; see the description
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1000 > B\.2000: A P 1:1001\(1000\) ack 501 win 16384 # deleting
+cli_tcp: ESTABLISHED --> FIN_WAIT_1  \(on CLOSE\)
+\[1\.501 A004\] A\.1000 > B\.2000: A F 1001:1001\(0\) ack 501 win 16384
+(?:\[1\.503 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1 win 16384
+)?\[4\.001 A005\] A\.1000 > B\.2000: A P (?:F )?1:1001\(1000\) ack 501 win 16384\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

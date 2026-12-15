@@ -6,6 +6,20 @@ sends 100 bytes at t=1.6 s: that data segment carries the open window, and the
 client sends its last 1000 bytes at once. Master took the window only from a
 segment without data, so the client waited for its zero-window probe.
 
+The ACK of the 100 bytes is free. The client may send A005 before it takes the
+text of B004 (ack 501), and acknowledge 601 later with a delayed ACK, or put
+ack 601 on A005: "This acknowledgment should be piggybacked on a segment being
+transmitted if possible" (RFC 9293 section 3.10.7.4, rfc9293.txt:3868-3869),
+as Linux does, which queues the text before it sends (tcp_rcv_established(),
+tcp_input.c:6645-6659). The test accepts both.
+
+The window of the ACK of 601 is free too. It is 16284 while the 100 bytes wait
+in the receive buffer, as in that order of Linux, or when the client keeps the
+right edge RCV.NXT+RCV.WND fixed for a step of less than one MSS, as the
+receiver SWS avoidance of RFC 9293 suggests (rfc9293.txt:2301-2308); it is
+16384 when the client offers its whole free buffer after the application has
+read them. The test accepts both.
+
 %inifile: omnetpp.ini
 [General]
 record-vector-results = false
@@ -40,15 +54,17 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 1000 
-[1.205 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384 
-[1.407 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 0 
-[1.601 B004] A.1000 < B.2000: A P 501:601(100) ack 2001 win 2000 
-[1.603 A005] A.1000 > B.2000: A P 2001:3001(1000) ack 501 win 16384 
-[1.803 A006] A.1000 > B.2000: A 3001:3001(0) ack 601 win 16384 
-[1.805 B005] A.1000 < B.2000: A 601:601(0) ack 3001 win 1000 
+%# A005 carries ack 501 and a delayed ACK A006 acknowledges 601 (the model), or A005 carries ack 601 (Linux); the
+%# window of the ACK of 601 is 16284 or 16384; see the description
+%contains-regex: postrun-command(1).out
+\[1\.001 A003\] A\.1000 > B\.2000: A 1:1001\(1000\) ack 501 win 16384
+\[1\.203 B002\] A\.1000 < B\.2000: A 501:501\(0\) ack 1001 win 1000
+\[1\.205 A004\] A\.1000 > B\.2000: A 1001:2001\(1000\) ack 501 win 16384
+\[1\.407 B003\] A\.1000 < B\.2000: A 501:501\(0\) ack 2001 win 0
+\[1\.601 B004\] A\.1000 < B\.2000: A P 501:601\(100\) ack 2001 win 2000
+\[1\.603 A005\] A\.1000 > B\.2000: A P 2001:3001\(1000\) ack (?:501 win 16384
+\[1\.803 A006\] A\.1000 > B\.2000: A 3001:3001\(0\) ack 601 win 16[23]84|601 win 16[23]84)
+\[1\.805 B005\] A\.1000 < B\.2000: A 601:601\(0\) ack 3001 win 1000
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
