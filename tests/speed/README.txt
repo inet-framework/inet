@@ -22,6 +22,14 @@ A test fails if the number of CPU instructions differs from the stored number by
 more than 3 % (max_relative_error in inet.opp). The update changes only the
 numbers that differ by more than this limit.
 
+The report gives the difference of each test as a percentage, where a positive
+number means more instructions. The line with the number of passed tests also
+gives the change of the complete suite: the geometric mean, in which each test
+has the same weight, and the total, which the long simulations decide. The
+summary page of a run of the workflow speed-tests.yml shows the same numbers.
+Look at the geometric mean also when all tests pass: it shows a change of many
+simulations that is below the limit of each test.
+
 Update the stored numbers with the following command:
 
 $ opp_update_speed_test_results
