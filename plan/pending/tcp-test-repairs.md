@@ -631,6 +631,17 @@ The second session (from 2026-12-09) works on another machine, with other places
     The 21 findings of S6 are the items 32 to 52 of the list S9; the commit messages of S6 follow
     the final tests (a Sonnet check of each squashed message against its diff, then a check of each
     number and citation by the lead).
+  - Done on 2026-12-15. The passing part landed through #1706 on 2026-12-15, after the push gates
+    (`runs/s6-landing`, `runs/s6-gates`, `runs/s6-gates-stat`: at each of the 14 commits that change
+    tests, module 856 PASS and the TCP protocol tests equal to the baseline; unit 162 PASS; both
+    builds; 902 fingerprint runs PASS; 799 statistical tests PASS and 1 expected SKIP of 800) and a
+    green CI. origin/master moved by three Wi-Fi commits after the gates, with no common file, so
+    the approved commits went unchanged into the merge queue. On master the commits of S6 are
+    `b21aabf0dc` (the record of the S5 landing), `e3832f68c4` to `09c8348bb5` (the 14 commits of
+    108 test files, 7 test documents, the comments of 5 NED and msg files and TcpTestClient) and
+    the plan commit `372c96f7df`; `git range-diff` shows each equal to the approved commit. The
+    42 commits of failing tests stay on the branch (21 of S3 to S5, and 21 of S6 for items 32 to
+    52).
 - [ ] **S7 MISLABEL and OVERSPEC.** 53 tests: correct the descriptions; match free values with a
   regex; end blocks earlier. The tests still pass.
 - [ ] **S8 UNCLEAR and Vegas.** Get the text of the Vegas paper (Brakmo and Peterson, IEEE JSAC
