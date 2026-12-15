@@ -26,6 +26,7 @@ module MultiDomainGptp like IGptp
         string interfaceTableModule; // Relative module path of the interface table
         int numDomains; // Number of time synchronization domains
         string gptpNodeType; // @enum("GptpNodeType"): MASTER_NODE, BRIDGE_NODE, SLAVE_NODE
+        *.interfaceTableModule = default(absPath(this.interfaceTableModule));
         @display("i=block/app");
     gates:
         input socketIn;
@@ -34,7 +35,6 @@ module MultiDomainGptp like IGptp
         domain[numDomains]: <default("Gptp")> like IGptp {
             gptpNodeType = default(parent.gptpNodeType);
             clockModule = default(absPath(parent.clockModule) + ".clock[" + string(this.index) + "]");
-            interfaceTableModule = default(absPath(parent.interfaceTableModule));
             domainNumber = default(this.index);
             @display("p=150,150,row,150");
         }

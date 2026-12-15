@@ -1,0 +1,58 @@
+%description:
+
+Checks that MultiDomainGptp accepts a relative path in its interfaceTableModule
+parameter. The path is relative to MultiDomainGptp, so the module must make it
+absolute for its Gptp submodules. If it does not, each Gptp module looks for the
+interface table one level too low, and the simulation stops with the error
+"Module not found".
+
+The master has two time domains. In each domain it sends 7 Sync and 7 FollowUp
+messages in 1 s, and it answers one delay request with 2 messages. So the slave
+must get 32 messages.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.networks.base.TsnNetworkBase;
+import inet.node.ethernet.EthernetLink;
+import inet.node.tsn.TsnDevice;
+
+network MultiDomainGptp_relative_path extends TsnNetworkBase
+{
+    submodules:
+        master: TsnDevice;
+        slave: TsnDevice;
+    connections:
+        master.ethg++ <--> EthernetLink <--> slave.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = MultiDomainGptp_relative_path
+ned-path = .;../../../../src
+sim-time-limit = 1s
+cmdenv-express-mode = true
+record-vector-results = false
+
+*.*.eth[*].bitrate = 100Mbps
+*.*.hasTimeSynchronization = true
+*.*.clock.typename = "MultiClock"
+*.*.clock.numClocks = 2
+**.oscillator.nominalTickLength = 10ns
+
+*.*.gptp.typename = "MultiDomainGptp"
+*.*.gptp.numDomains = 2
+*.*.gptp.interfaceTableModule = "^.interfaceTable"
+*.master.gptp.clockModule = "master.clock"
+*.master.gptp.gptpNodeType = "MASTER_NODE"
+*.master.gptp.domain[*].masterPorts = ["eth0"]
+*.slave.gptp.clockModule = "slave.clock"
+*.slave.gptp.gptpNodeType = "SLAVE_NODE"
+*.slave.gptp.domain[*].slavePort = "eth0"
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: results/General-#0.sca
+scalar MultiDomainGptp_relative_path.slave.gptp.classifier packets:count 32
+%#--------------------------------------------------------------------------------------------------------------
