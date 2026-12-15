@@ -2,8 +2,9 @@
 
 Tcp.pmtudEnabled:on-ipv6 -- over IPv6, a Packet Too Big of the route reduces the MSS.
 
-The claim (Tcp.ned): "Path MTU Discovery (RFC 1191, RFC 1981) enabled/disabled"; RFC
-1981 is the PMTUD of IPv6, where a router sends a Packet Too Big and never fragments.
+The claim (Tcp.ned): "Path MTU Discovery (RFC 1191, RFC 8201) enabled/disabled"; RFC
+8201 is the PMTUD of IPv6, where a node discards a packet that is too large and sends a Packet
+Too Big (rfc8201.txt:311-315).
 
 The class on-ipv6: Tcp::processIcmpv6Error() finds the connection, and
 TcpConnection::processIcmpv6Error() reduces the MSS to the MTU of the Packet Too Big. This facet comes from the coverage gap loop: no test reached the code of this part. This
@@ -12,7 +13,16 @@ test separates "on" from "off", where the segments that are too large never pass
 Host under test: host1, on IPv6 nodes (precondition); the network is TapRouterNetwork, and the
 interface of the router to host2 has an MTU of 1280 bytes. The application of host1 opens at
 3 s, after the address configuration, and sends 10000 bytes at 3.1 s. Observation: level 1, a
-data frame reaches host2, and its IPv6 payload is at most 1240 bytes.
+data frame reaches host2, and its IPv6 payload is at most 1240 bytes and is a whole TCP
+segment, not a fragment. A source that fragments for the PMTU, as RFC 8201 allows ("the source
+creates fragments, each limited by PMTU", rfc8201.txt:475-477), would also bring fragments of
+at most 1240 bytes from a TCP that keeps its MSS of 1440. So the frame must carry no Fragment
+header, which every fragment packet carries (RFC 8200 section 4.5, rfc8200.txt:988-996,
+1025-1033; the chunk Ipv6FragmentHeader, Ipv6ExtensionHeaders.msg:100-104), and the TCP header
+of the connection, port 1000 (the "Destination Port" of TcpHeader.msg:223-224), which a filter
+reads only in a whole segment: the dissector of IPv6 leaves the payload of a fragment as raw
+data (Ipv6ProtocolDissector.cc:45-46). The payload length is "the size of the payload in
+octets, including any extension headers" (Ipv6Header.msg:36).
 
 %# parameter: Tcp.pmtudEnabled
 %# class: on-ipv6
@@ -34,8 +44,8 @@ Define_ProtocolTestProgram()
         .once(on("host2.eth[0].mac").signal("packetReceivedFromLower")
              .filterPacket("ipv6.payloadLength > 100B")
              .first()
-                  .assertPacket("ipv6.payloadLength <= 1240B")
-             .describe("the first data frame at host2")
+                  .assertPacket("ipv6.payloadLength <= 1240B && Ipv6FragmentHeader == nullptr && tcp.destPort == 1000")
+             .describe("the first data frame at host2, a whole TCP segment of at most 1240 bytes of IPv6 payload")
              .within(4.5));
 }
 

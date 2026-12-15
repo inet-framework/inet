@@ -2,7 +2,7 @@
 
 Tcp.pmtudEnabled:off -- without DF, the router fragments the segments.
 
-The claim (Tcp.ned): "Path MTU Discovery (RFC 1191, RFC 1981) enabled/disabled".
+The claim (Tcp.ned): "Path MTU Discovery (RFC 1191, RFC 8201) enabled/disabled".
 
 The classes: on (true, the default) and off (false, the value of LegacyTcp). The code:
 TcpConnection::sendToIP() sets DF on each IPv4 segment with true;

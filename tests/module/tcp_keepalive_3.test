@@ -2,9 +2,21 @@
 Tests TcpSocket::setKeepAlive() on an open connection (SO_KEEPALIVE; RFC 9293
 MUST-24: the application turns keepalive on or off for each connection). The
 keepAliveEnabled parameter is off. The client application turns keepalive on
-at t=10, so the idle time of 30 s ends at t=40 and the client sends a probe.
-The application turns keepalive off at t=50, so no probe follows up to t=100
-(the client sends three segments in all).
+at t=10, and the client counts the idle time of 30 s from there, so it ends
+at t=40 and the client sends a probe. The application turns keepalive off at
+t=50, so no probe follows up to t=100 (the client sends three segments in
+all).
+
+RFC 9293 sends a probe only when no segment has been received "within an
+interval" (MUST-26, rfc9293.txt:2046-2048); it does not say when the interval
+starts for a connection that turns keepalive on later. The client has received
+nothing since the SYN-ACK at t=0.004, so a TCP that counts from the last
+received segment may probe from t=30.004 on. As the RFC leaves the start free,
+the test follows Linux: tcp_set_keepalive() arms the keepalive timer for the
+whole idle time at the enable (tcp_timer.c:773-774), and at its expiry the
+connection has been idle for 40 s (keepalive_time_elapsed(),
+include/net/tcp.h:1870-1876), more than the 30 s, so the probe goes
+(tcp_timer.c:824-826, 842).
 
 %inifile: omnetpp.ini
 [General]
@@ -37,6 +49,8 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The probe goes 30 s after the enable at t=10, as Linux tcp_set_keepalive() (tcp_timer.c:773-774), without data and
+%# with SEG.SEQ = SND.NXT-1 = 0 (rfc9293.txt:2040-2041, SHLD-12, rfc9293.txt:2057-2058); the server acknowledges it.
 %contains: postrun-command(1).out
 [40.001 A003] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 
 [40.003 B002] A.1000 < B.2000: A 501:501(0) ack 1 win 16384 

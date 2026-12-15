@@ -16,6 +16,15 @@ of 1000 bytes: 10000 bytes at 0.2 s, which reduce the MSS, and then 20000 bytes 
 burst has the MSS of the handshake. The test looks for 0.5 s at each part. Observation: level 1, the data of 300 s leave host1 in frames of at most 1000 bytes of IP; the
 data of 601 s include a frame above 1000 bytes.
 
+RFC 1191 allows two times for the retransmission of the segment that the router dropped: host1
+may "wait until the retransmission timer expires" (rfc1191.txt:714-718), or retransmit "in
+immediate response" (rfc1191.txt:722-726). The timer runs one RTO of 1 s (RFC 6298 (2.1) and
+(2.4), rfc6298.txt:122-124, 157-158) from the data at 0.2 s, so the test waits for the first
+frame at the reduced MSS until 1.5 s. Tcp, like Linux (tcp_v4_mtu_reduced(),
+tcp_ipv4.c:370-400; tcp_simple_retransmit(), tcp_input.c:3135), retransmits at once. The
+reduction is at about 0.2 s in both, so the restore comes at the first send after about
+600.2 s.
+
 %# parameter: Tcp.pmtudTimeout
 %# class: rfc1191
 %# value: 600s
@@ -36,7 +45,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
              .filterPacket("ipv4.totalLengthField > 100B && ipv4.totalLengthField <= 1000B")
              .describe("the first frame of data at the reduced MSS")
-             .within(1.0))
+             .within(1.5))
         .act(action().at(299.95).describe("before the restore"))
         .never(on("host1.eth[0].mac").signal("packetSentToLower")
               .filterPacket("ipv4.totalLengthField > 100B && ipv4.totalLengthField > 1000B")

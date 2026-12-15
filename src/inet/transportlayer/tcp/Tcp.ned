@@ -103,7 +103,7 @@ import inet.transportlayer.contract.ITcp;
 //      estimating the congestion level (RFC 8257).
 //
 //   -# The `pmtudEnabled` parameter enables Path MTU Discovery (RFC 1191,
-//      RFC 1981). When enabled, IPv4 segments are sent with the DF bit set.
+//      RFC 8201). When enabled, IPv4 segments are sent with the DF bit set.
 //      The `pmtudTimeout` parameter controls how long the reduced MSS is
 //      kept before probing with the original MSS again.
 //
@@ -396,7 +396,7 @@ import inet.transportlayer.contract.ITcp;
 // <b>6. Path MTU discovery</b>
 //
 //  - RFC 1191 - Path MTU Discovery
-//  - RFC 1981 - Path MTU Discovery for IP version 6
+//  - RFC 8201 - Path MTU Discovery for IP version 6 (obsoletes RFC 1981)
 //    On by default (`pmtudEnabled`), as RFC 9293 section 3.7.2 strongly
 //    recommends: TCP sets DF in each IPv4 segment, and an ICMPv4 Fragmentation
 //    Needed or an ICMPv6 Packet Too Big lowers the MSS and sends the segment
@@ -573,8 +573,8 @@ simple Tcp extends SimpleModule like ITcp
         bool ecnMarkAll = default(false); // ECN: ECT also on the pure ACKs, FINs, retransmissions and window probes of an AccECN connection (RFC 9768) and of a DCTCP connection, as Linux does (tcp_ecn_send()), against the MUST NOTs of RFC 3168 sections 6.1.4 to 6.1.6; RFC 8257 section 4.1 recommends such a knob for DCTCP. false: ECT only on new data, as RFC 3168 sections 6.1.4 to 6.1.6 ask, which RFC 9768 section 4 keeps. With either value, DcTcp sets ECT on an ECN-setup SYN, and on the SYN-ACK and each RST of an ECN connection (RFC 8257 section 3.6, SHOULD; Linux does it for the SYN, the SYN-ACK and the RST of an abort, not for the RST that answers a segment), against RFC 3168 sections 5.2 and 6.1.1 (MUST NOT), which RFC 8311 section 4.3 lifts only for an Experimental RFC
 
         // path MTU
-        bool pmtudEnabled = default(true); // Path MTU Discovery (RFC 1191, RFC 1981) enabled/disabled
-        double pmtudTimeout @unit(s) = default(600s); // Time after which the original MSS is restored to probe for increased path MTU (RFC 1191, Section 6.3); 600 s is the 10 minutes that RFC 1191 section 3 and RFC 1981 section 4 recommend; a value below 5 minutes departs from their MUST NOT (no attempt to detect an increase less than 5 minutes after a Datagram Too Big or Packet Too Big message), as a simulation choice
+        bool pmtudEnabled = default(true); // Path MTU Discovery (RFC 1191, RFC 8201) enabled/disabled
+        double pmtudTimeout @unit(s) = default(600s); // Time after which the original MSS is restored to probe for increased path MTU (RFC 1191, Section 6.3); 600 s is the 10 minutes that RFC 1191 section 3 and RFC 8201 section 4 recommend; a value below 5 minutes departs from their rule, a MUST NOT in RFC 1191 and a "must not" in RFC 8201 (no attempt to detect an increase less than 5 minutes after a Datagram Too Big or Packet Too Big message), as a simulation choice
         int mtuProbing = default(0); // the path MTU search of RFC 4821, as Linux tcp_mtu_probing: 2 = from the start of each connection, the sender sends single segments larger than its MSS and raises the MSS when the peer acknowledges them; 0 and 1 = no search (1, the search after a black hole, needs a detector that INET does not have); the probes need DF, so on IPv4 the search needs pmtudEnabled
         int baseMss = default(1024); // with mtuProbing: the lower end of the path MTU search, the payload of a segment that the path surely carries (Linux tcp_base_mss); an active opener starts at it, as Linux; at least 88; search_low rises only at the ACK of a probe, as Linux: an acknowledged segment larger than search_low is no implicit probe, where RFC 4821 section 7.1 asks to raise search_low to it (SHOULD); the MSS is not capped at search_low during the search (a passive opener keeps the negotiated MSS, and an ICMP error caps it at the MSS of the reported MTU), where Linux caps it at search_low at each tcp_sync_mss()
         int pathMtu = default(0); // with mtuProbing: the MTU of the route, the largest MTU that the search can give the connection (Linux dst_mtu()); 0 = the MTU of the negotiated MSS

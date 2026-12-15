@@ -15,6 +15,16 @@ Host under test: host1, which sends 30000 bytes. Observation: level 1, the data 
 back: the links have a delay of 10 ms, so the round trip is 40 ms, and a full-sized segment
 has 1448 bytes.
 
+host2 acknowledges each full-sized segment at once (delayedAckFrameCount = 1): RFC 9293 asks
+for an ACK for "at least every second full-sized segment" (SHLD-19, rfc9293.txt:2328-2332), so
+an ACK for each one is allowed. The value keeps the count apart from the tail loss probe of
+host1. With the delayed ACK of host2, the ACK of the single segment would come 200 ms after it.
+With an RTT sample of the handshake, as Linux takes, the probe timeout is 2 * SRTT, about 80 ms
+(rfc8985.txt:947), and a sender MAY add the delayed ACK of the peer to it when one segment is
+in flight (rfc8985.txt:959-962), as Linux does (tcp_output.c:3127-3128); a sender that does
+not would send a probe, a second data segment, before that ACK. With an ACK at once, the first
+ACK comes one round trip, 40 ms, after the segment, before any probe timeout.
+
 %# parameter: Tcp.initialWindow
 %# class: rfc2001
 %# value: "rfc2001"
@@ -57,6 +67,7 @@ EV << "TcpInitialWindowRfc2001 compiled\n";
 
 [General]
 *.host1.tcp.initialWindow = "rfc2001"    # the parameter under test
+*.host2.tcp.delayedAckFrameCount = 1    # an ACK for each segment, before any loss probe of host1 (see the description)
 *.linkDelay = 10ms
 *.host1.app[0].sendBytes = 30000B
 include ../../parameter/ini/_bulk.ini

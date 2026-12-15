@@ -3,7 +3,7 @@
 Plan and commit: [baseline-catch-up-defect-repairs.md](../../../plan/done/baseline-catch-up-defect-repairs.md), change R10, commit C17, subject "tcp: fix: a data segment of 1 byte in an open window gets a delayed ACK (RFC 9293 SHLD-18)". The fault is BD-32 of [baseline-catch-up-defects.md](../../../plan/pending/baseline-catch-up-defects.md).
 Included tests:
 
-- [Rfc9293OneByteSegmentDelayedAck.test](rfc/Rfc9293OneByteSegmentDelayedAck.test), program `rfc9293_one_byte_segment_delayed_ack`
+- [Rfc9293OneByteSegmentDelayedAck.test](rfc/Rfc9293OneByteSegmentDelayedAck.test), program `Rfc9293OneByteSegmentDelayedAck`
 - [Rfc9293ZeroWindowProbeAckAtOnce.test](rfc/Rfc9293ZeroWindowProbeAckAtOnce.test), program `rfc9293_zero_window_probe_ack_at_once`
 
 ## Protocol requirement and current gap
@@ -20,7 +20,7 @@ The three lines of the special case are deleted. A data segment of 1 byte in an 
 
 ## Test scenarios and assertions
 
-**Rfc9293OneByteSegmentDelayedAck.** Host B has delayed ACKs with a delay of 200 ms. Host A sends one byte into the open window of host B and has nothing more to send; host B sends nothing back. Assertions: host B sends no ACK of the byte in the 0.19 s after the byte arrives, and sends it in the next 0.05 s. Before the commit, host B sends the ACK at once, at 0.20001264 s, and the test fails there.
+**Rfc9293OneByteSegmentDelayedAck.** Host B has delayed ACKs with a delay of 200 ms. Host A sends one byte into the open window of host B and has nothing more to send; host B sends nothing back. Assertions: host B sends no ACK of the byte in the 0.19 s after the byte arrives, and sends it in the next 0.05 s. Before the commit, host B sends the ACK at once, at 0.20001264 s, and the test fails there. Since step S7 of the TCP test repairs, the first ACK of the byte must leave later than the byte arrives and at most 200 ms after it, because RFC 9293 gives no shortest delay and `delayedAckTimeout` is the longest delay (Tcp.ned:515).
 
 **Rfc9293ZeroWindowProbeAckAtOnce** (the guard). Host A sends 5000 bytes with an MSS of 1000 bytes; host B advertises 3952 bytes, has delayed ACKs, and reads nothing. After four segments its window is zero, and host A sends a probe of 1 byte when its persist timer expires. Assertion: host B sends the ACK of the probe in the 0.05 s after the probe arrives, before the delay timer can expire. It passes before and after the commit.
 
