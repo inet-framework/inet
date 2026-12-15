@@ -110,8 +110,38 @@ requests works with them.
     headers of these functions (`Checksum.h`, `CanvasProjection.h`, `PcapngWriter.h`, `Ieee80211ModeSet.h`) and in
     the date of the header;
   - actionlint 1.7.12 (without shellcheck) and the 626 enforcement tests pass.
-- [ ] 2. The measurement in the first full groups: the length of the required jobs, of the groups and of the
+- [x] 2. The measurement in the first full groups: the length of the required jobs, of the groups and of the
   `Test map` jobs, and the build tables of the new maps.
+  Done 2026-12-15 (BTM-5), with the 7 full groups before the landing (#1629 to #1641) and the first 11 full groups after
+  it (2026-12-11 to 2026-12-14). A full group is a group whose chart tests ran longer than 3 min. The scripts and the
+  data are in `/var/tmp/claude-speed/mcc/`, outside git.
+
+  | Median in minutes | Before | After |
+  |---|---|---|
+  | `unit-tests` | 6.9 | 4.9 |
+  | `module-tests`, split 0 | 7.6 | 4.7 |
+  | `module-tests`, the slowest split | 7.6 | 5.8 |
+  | `protocol-tests`, split 0 | 4.8 | 4.1 |
+  | `packet-tests` | 2.8 | 1.1 |
+  | `queueing-tests` | 2.2 | 1.7 |
+  | `fingerprint-tests`, coverage split 0 | 6.2 | 4.0 |
+  | The group, from its creation to the end of its last required job | 9.8 | 9.0 |
+  | The `Test map` jobs of the six workflows together | 7.7 | 18.4 |
+
+  - The groups after the landing take 7.4 to 14.0 min. In the three longest (#1660, #1581 and #1584, 12.2 to 14.0 min),
+    all test jobs ran on fw.
+  - The group gets shorter by less than its jobs. In 9 of the 11 groups (3 of 7 before), the last test job started 4 to
+    9 min after the creation of the group, in 8 of them on one of the 8 runners of fw. The wait for a runner is the new
+    limit of a group.
+  - The maps: all 78 `Test map` jobs of the 14 groups since the landing that ran passed, and all maps of one commit
+    have the same number of functions (76099, 76157 or 76182).
+  - In 13 of the 78 maps, the functions of one generated `_m.cc` file differ from the other maps of the same commit. The
+    cause is not this change: `opp_msgtool` reads a value that it never set (`ClassInfo::isEditable` of an enum), so
+    0.3 to 0.4 % of its runs on a message file with an enum field give another output. The repair is
+    omnetpp #1553, which waits for a decision of the OMNeT++ project.
+
+The plan closed on 2026-12-15, after step 2. Its one open point is omnetpp #1553: until an omnetpp with a repair comes
+into the CI, the map of a kind can have another function list for one `_m.cc` file now and then.
 
 ## 5. Commits
 
@@ -124,3 +154,11 @@ None of these commits changes a test, a model or a baseline.
   `queueing-tests.yml` and `fingerprint-tests.yml`. Check: actionlint, the local check of 3, and the enforcement tests.
 - **BTM-3** `plan: change: step 1 of the build tables in the map jobs is done`. Files:
   `plan/pending/build-tables-in-map-jobs.md`: step 1, the facts of the local check, and the empty profile.
+- **BTM-4** `plan: fix: the lengths of the groups in the plan of the shorter outlier runs`. Files:
+  `plan/done/test-run-outliers.md`: the first version of the table of its step 7 also counted the `Test map` jobs.
+- **BTM-5** `plan: change: the measurement of the build tables in the map jobs`. Files:
+  `plan/pending/build-tables-in-map-jobs.md`: step 2.
+- **BTM-6** `plan: location: move the plan of the build tables in the map jobs to done`. Files:
+  `plan/done/build-tables-in-map-jobs.md`, with no change of its text.
+- **BTM-7** `build: change: the comments of the Test map jobs name the plan in plan/done`. Files: the six workflows of
+  BTM-2, only comments.
