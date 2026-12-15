@@ -155,7 +155,7 @@ randomly roam within predefined borders.
    :width: 60%
 
 The routing protocol is AODV, a reactive (on-demand) MANET routing
-protocol. AODV operates with RREQ and RRES messages, but these messages
+protocol. AODV operates with RREQ and RREP messages, but these messages
 do not appear in the visualization because they do not pass through the
 network layer. (You can watch a video about the AODV route searching
 process in the ``Data Link Activity`` showcase, in the
