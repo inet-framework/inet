@@ -1,0 +1,3 @@
+A new configuration of StreamRedundancyConfigurator replaces the old one in all network nodes
+
+When the configuration parameter of StreamRedundancyConfigurator changed during the simulation, a network node kept the old rules for each function that it did not have in the new configuration, for example stream splitting. A switch that no longer splits a stream then still sent two copies of each packet, and the destination received both. The configurator now removes the rules of its earlier configuration. A parameter that the configurator never set keeps the value that the user configured.

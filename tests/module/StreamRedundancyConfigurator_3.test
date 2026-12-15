@@ -1,0 +1,165 @@
+%description:
+
+Checks that a new configuration of the StreamRedundancyConfigurator replaces the
+old one in all network nodes, also in the nodes that the new one does not use.
+
+The stream first goes through s2a and s2b. At 5.5 ms the configuration changes,
+and the stream goes only through s2b. Then s1 must not split the stream any more,
+and s2a must get no more packets. The destination receives each packet once.
+
+A second change at 10.5 ms removes all streams, and the parameters that the
+configurator set must be empty again in all nodes. The stream identifier of the
+destination, which has a mapping from the ini file, must keep it all the time.
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: Observer.cc
+
+#include "inet/common/INETDefs.h"
+
+using namespace inet;
+
+namespace StreamRedundancyConfigurator_3 {
+
+class Observer : public cSimpleModule
+{
+  protected:
+    virtual void initialize() override {
+        for (int64_t time : {5400, 10400, 10600})
+            scheduleAt(SimTime(time, SIMTIME_US), new cMessage());
+    }
+
+    virtual void handleMessage(cMessage *msg) override {
+        delete msg;
+        for (const char *path : {"source.bridging.streamIdentifier.identifier.mapping", "s1.bridging.streamCoder.decoder.mapping", "s1.bridging.streamRelay.splitter.mapping", "s1.bridging.streamCoder.encoder.mapping",
+                                 "s2a.bridging.streamCoder.decoder.mapping", "s2a.bridging.streamCoder.encoder.mapping", "s2a.macTable.forwardingTable", "s3.bridging.streamRelay.merger.mapping", "destination.bridging.streamIdentifier.identifier.mapping"}) {
+            std::string s = path;
+            auto pos = s.rfind('.');
+            auto& parameter = getParentModule()->getModuleByPath(("." + s.substr(0, pos)).c_str())->par(s.substr(pos + 1).c_str());
+            auto value = parameter.objectValue();
+            int size = dynamic_cast<cValueMap *>(value) ? check_and_cast<cValueMap *>(value)->size() : check_and_cast<cValueArray *>(value)->size();
+            std::cout << simTime().ustr(SIMTIME_US) << " " << path << ": " << size << std::endl;
+        }
+    }
+};
+
+Define_Module(Observer);
+
+} // namespace StreamRedundancyConfigurator_3
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: test.ned
+
+import inet.common.scenario.ScenarioManager;
+import inet.networks.base.TsnNetworkBase;
+import inet.node.ethernet.EthernetLink;
+import inet.node.tsn.TsnDevice;
+import inet.node.tsn.TsnSwitch;
+
+simple Observer
+{
+    @class(Observer);
+}
+
+network StreamRedundancyConfigurator_3 extends TsnNetworkBase
+{
+    parameters:
+        *.eth[*].bitrate = default(100Mbps);
+    submodules:
+        scenarioManager: ScenarioManager;
+        observer: Observer;
+        source: TsnDevice;
+        destination: TsnDevice;
+        s1: TsnSwitch;
+        s2a: TsnSwitch;
+        s2b: TsnSwitch;
+        s3: TsnSwitch;
+    connections:
+        source.ethg++ <--> EthernetLink <--> s1.ethg++;
+        s1.ethg++ <--> EthernetLink <--> s2a.ethg++;
+        s1.ethg++ <--> EthernetLink <--> s2b.ethg++;
+        s2a.ethg++ <--> EthernetLink <--> s3.ethg++;
+        s2b.ethg++ <--> EthernetLink <--> s3.ethg++;
+        s3.ethg++ <--> EthernetLink <--> destination.ethg++;
+}
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: scenario.xml
+<scenario>
+    <set-param t="5.5ms" module="streamRedundancyConfigurator" par="configuration"
+               value='[{name: "S1", packetFilter: "*", source: "source", destination: "destination", trees: [[["source", "s1", "s2b", "s3", "destination"]]]}]'/>
+    <set-param t="10.5ms" module="streamRedundancyConfigurator" par="configuration" value="[]"/>
+</scenario>
+
+%#--------------------------------------------------------------------------------------------------------------
+%inifile: omnetpp.ini
+
+[General]
+network = StreamRedundancyConfigurator_3
+ned-path = .;../../../../src
+# without streams the switches flood, so stop before the packet that is sent at 11 ms
+sim-time-limit = 10.9ms
+cmdenv-express-mode = false
+record-vector-results = false
+
+*.*.hasStreamRedundancy = true
+*.macForwardingTableConfigurator.typename = ""
+*.scenarioManager.script = xmldoc("scenario.xml")
+
+*.source.numApps = 1
+*.source.app[0].typename = "UdpSourceApp"
+*.source.app[0].io.destAddress = "destination"
+*.source.app[0].io.destPort = 1000
+*.source.app[0].source.packetLength = 100B
+*.source.app[0].source.productionInterval = 1ms
+*.destination.numApps = 1
+*.destination.app[0].typename = "UdpSinkApp"
+*.destination.app[0].io.localPort = 1000
+
+# the configurator must not change this parameter
+*.destination.bridging.streamIdentifier.identifier.mapping = [{stream: "user", packetFilter: "user*"}]
+
+*.streamRedundancyConfigurator.typename = "StreamRedundancyConfigurator"
+*.streamRedundancyConfigurator.configuration =
+   [{name: "S1", packetFilter: "*", source: "source", destination: "destination",
+     trees: [[["source", "s1", "s2a", "s3", "destination"]], [["source", "s1", "s2b", "s3", "destination"]]]}]
+
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+5400us source.bridging.streamIdentifier.identifier.mapping: 1
+5400us s1.bridging.streamCoder.decoder.mapping: 1
+5400us s1.bridging.streamRelay.splitter.mapping: 1
+5400us s1.bridging.streamCoder.encoder.mapping: 2
+5400us s2a.bridging.streamCoder.decoder.mapping: 1
+5400us s2a.bridging.streamCoder.encoder.mapping: 1
+5400us s2a.macTable.forwardingTable: 1
+5400us s3.bridging.streamRelay.merger.mapping: 2
+5400us destination.bridging.streamIdentifier.identifier.mapping: 1
+%contains: stdout
+10400us source.bridging.streamIdentifier.identifier.mapping: 1
+10400us s1.bridging.streamCoder.decoder.mapping: 1
+10400us s1.bridging.streamRelay.splitter.mapping: 0
+10400us s1.bridging.streamCoder.encoder.mapping: 1
+10400us s2a.bridging.streamCoder.decoder.mapping: 0
+10400us s2a.bridging.streamCoder.encoder.mapping: 0
+10400us s2a.macTable.forwardingTable: 0
+10400us s3.bridging.streamRelay.merger.mapping: 0
+10400us destination.bridging.streamIdentifier.identifier.mapping: 1
+%contains: stdout
+10600us source.bridging.streamIdentifier.identifier.mapping: 0
+10600us s1.bridging.streamCoder.decoder.mapping: 0
+10600us s1.bridging.streamRelay.splitter.mapping: 0
+10600us s1.bridging.streamCoder.encoder.mapping: 0
+10600us s2a.bridging.streamCoder.decoder.mapping: 0
+10600us s2a.bridging.streamCoder.encoder.mapping: 0
+10600us s2a.macTable.forwardingTable: 0
+10600us s3.bridging.streamRelay.merger.mapping: 0
+10600us destination.bridging.streamIdentifier.identifier.mapping: 1
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_3.source.app[0].io packetSent:count 11
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_3.destination.app[0].io packetReceived:count 11
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_3.s2a.bridging.streamRelay.merger incomingPackets:count 6
+%contains: results/General-#0.sca
+scalar StreamRedundancyConfigurator_3.s2b.bridging.streamRelay.merger incomingPackets:count 11
+%#--------------------------------------------------------------------------------------------------------------
