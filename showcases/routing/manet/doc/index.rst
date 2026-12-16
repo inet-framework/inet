@@ -334,7 +334,7 @@ moved out of range of ``destination``. The ping packet gets to
 ``node6``, but can't get to ``destination`` (``node6`` tries to transmit
 the packet a few times, but it doesn't get an ACK). So ``node6``
 broadcasts an ``AodvRerr`` message, indicating that the link no longer
-works. When the RERR gets back to ``node1``, it initiates route discovery
+works. When the RERR gets back to ``source``, it initiates route discovery
 by broadcasting an RREQ message. When a new route is discovered
 (``source``->``node1``->``destination``), the ping traffic can continue.
 
