@@ -817,6 +817,41 @@ The second session (from 2026-12-09) works on another machine, with other places
   repair. Each item carries its evidence (R4): the data of the runs, plots of the effect, and the
   diffs of the test and of the proposed repair. Report the list to the user and wait for the
   user's choice. Then each ordered repair lands with its tests (3.4).
+  - Started on 2026-12-15. The view of S9 in the editor: the tab "S9 findings" (`s9-findings.pred`
+    of the evidence folder, made by `scripts/make_s9_table.py` from this list and the commits of the
+    branch: the group, the state, the size, the tests and the commit of each item) and two S9 cards
+    in the tab "Progress". The proposed order (`s9-order.md`, the user: "yes"): nine groups, one
+    landing each, so that one landing records the moved results once: 1 TcpVegas (items 54 to 58,
+    the pilot), 2 the loss recovery of Tcp (2, 18, 24, 31, 38, 47, 48; items 3 to 10 need a test
+    first), 3 TcpCubic, 4 handshake and Fast Open, 5 sender, persist and close, 6 receive window and
+    ACKs, 7 ECN, AccECN and DCTCP, 8 reports to the application, 9 TcpWestwood.
+  - Group 1, TcpVegas. A preview of the four repairs of items 54 to 57 (`runs/s9-a`, tab "S9 group
+    1: TcpVegas" with the plots before and after, evidence page `s9-group1-evidence.md`) found that
+    TcpVegas never deflates cwnd at the end of a fast recovery; the user added it as item 58 on
+    2026-12-16 ("Yes"). The preview of the five repairs changes `TcpVegas.cc` and one field of
+    `TcpVegasState.msg`; a new test for 58; `tcp_vegas_steps_1` starts congestion avoidance at a
+    known window, because the slow-start exit of the paper leaves it too few changes;
+    `TcpAlgorithmClassNewReno` gets a slow-start check that separates the repaired TcpVegas again;
+    four class tests describe the new Vegas behavior. Three black-box rounds checked the new and
+    changed tests (packets `s9r-01`, `s9r2-01`, `s9r3-01`); `tcp_vegas_steps_1` compares cwnd over
+    whole round trips, as TcpVegasBetaLinux, drops a round trip only for a duplicate ACK or a
+    timeout (Linux raises ssthresh at each round trip, tcp_vegas.c:284), and requires no decrease
+    (on its fixed path a correct Vegas can settle with Diff at most beta, the goal of the paper,
+    p. 8); S10 reviews it again. Reach: 6 fingerprint runs of `examples/inet/tcpclientserver -c
+    inet-vegas`; no statistical test. The user approved the design and the diff (gate A) on
+    2026-12-16 ("Yes"). The landing series has one commit for each finding, each with its repair,
+    its tests, its release note and the fingerprints that it moves (the form "commit" of
+    TR-BASELINE-ATTRIBUTION).
+  - Landing of group 1 (prepared on 2026-12-16, `runs/s9-land`, brief `s9a-landing-brief.md`): the
+    record of the S8 landing; five commits `tcp: fix: TcpVegas ...`, in the order of items 54, 55,
+    56, 57 and 58, each under 30 changed lines of model source, each with its test, its release
+    note in `doc/whatsnew/fixes/tcp-vegas-*.txt` and the fingerprint runs that it moves (runs 5
+    and 6 at 54; runs 1 to 6 at 55; runs 5 and 6 at 56; none at 57; runs 1 to 6 at 58), and this
+    record. At each commit the module tests pass (873) and the TCP protocol tests give their
+    passes and the one expected failure; the change-based fingerprint selection at the end runs 9
+    tests, which pass. The four commits of failing Vegas tests join their repair commits; the 42
+    commits of failing tests of the other groups stay on the branch. Only the series is pushed,
+    after the user approves the file diffs (gate B).
   - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
     evidence of each):
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
@@ -1065,6 +1100,13 @@ The second session (from 2026-12-09) works on another machine, with other places
         TcpVegas.cc:168 (with the exit ssthresh of line 181); `TcpAlgorithmClassVegasLinearMode`
         (new; cwnd grows from 68620 to 70080 at 3.99 s); small (ssthresh = min(ssthresh, cwnd) at a
         decrease, as Linux), and reaches each Vegas run whose decrease passes half the exit window.
+    58. F-S9a-1 (found in S9, in the preview of group 1): TcpVegas does not deflate cwnd at the end
+        of a fast recovery, where RFC 5681 step 6 says "When the next ACK arrives that acknowledges
+        previously unacknowledged data, a TCP MUST set cwnd to ssthresh" (rfc5681.txt:525-527) and
+        the Reno of the Vegas paper does the same (p. 20); with the repair of item 55 the inflation
+        of one SMSS for each further duplicate ACK stays, and cwnd ends at 21104 in the scenario of
+        `TcpAlgorithmClassVegasDupack` (ssthresh 7964, cwnd 20440 before the loss); a new test;
+        small. The user added it to group 1 on 2026-12-16 ("Yes").
     - Candidates of S8 without a test: the defaults alpha = 2 and beta = 4 of TcpVegas are the
       values of Linux (tcp_vegas.c:44-45), where the paper sets 1 and 3 (p. 8; rule D3); the
       threshold of TcpVegas at a timeout is min(cwnd, send window) / 2 (TcpVegas.cc:80, a FIXME),
