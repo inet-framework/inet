@@ -240,8 +240,8 @@ Here is the configuration for the switches:
 We configure the switches to have two clocks and two :ned:`Gptp` modules (one
 for each domain). We then specify the spanning tree by setting the ports (the
 :par:`gptpNodeType` is ``BRIDGE_NODE`` by default in :ned:`TsnSwitch`, so we
-don't need to specify that). In both domains, the interface connecting to the
-clock node is the slave port, and the others are master ports. The only
+don't need to specify that). In each domain, the slave port is the interface
+toward the master clock of that domain, and the others are master ports. The only
 exception is that ``tsnSwitch1`` shouldn't send sync messages to ``tsnClock1``
 (as we don't want it getting synchronized to anything), so the ``eth0``
 interface isn't set as a master port.
