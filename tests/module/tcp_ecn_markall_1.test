@@ -8,7 +8,7 @@ TOS of such a listener (tcp_cong.c:230-231; tcp_ipv4.c:1182). This departs from
 RFC 3168, "A host MUST NOT set ECT on SYN or SYN-ACK packets"
 (rfc3168.txt:872), which RFC 8311 section 4.3 lifts only for an Experimental
 RFC (rfc8311.txt:722-726); DcTcp is an opt-in algorithm, and the comment of
-ecnMarkAll names the departure (Tcp.ned:573). The other control segments (the
+ecnMarkAll names the departure (Tcp.ned:574). The other control segments (the
 pure ACKs and the FINs) are Not-ECT, as RFC 3168 asks.
 
 %inifile: omnetpp.ini

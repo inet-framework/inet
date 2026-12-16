@@ -14,7 +14,7 @@ separates the facet from "rfc": with false, the lone segment waits 200 ms.
 Host under test: host2, the receiver. Peer: host1 sends 30000 bytes at 0.2 s, which use up
 the quickack budget, and one segment of 100 bytes at 0.3 s, about 100 ms after the last
 segment of the bulk. That pause is shorter than the RTO of host2, at least 200 ms in Linux
-(TCP_RTO_MIN, tcp.h:162) and at least 1 s in the model (minRexmitTimeout, Tcp.ned:559), so
+(TCP_RTO_MIN, tcp.h:162) and at least 1 s in the model (minRexmitTimeout, Tcp.ned:560), so
 neither grants a new quickack budget, which Linux gives only after a pause longer than the RTO
 (tcp_event_data_recv(), tcp_input.c:1045-1049). The application of host2 reads explicitly: it
 reads the 30000 bytes at 0.25 s and nothing after, so the lone segment stays unread. Linux

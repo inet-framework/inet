@@ -75,7 +75,7 @@ include ../../lib/tcp-scenario.ini
 %# segments in ascending order of their end (rfc8985.txt:721-728). A detection against the highest SACK of this ACK,
 %# 8501, would give 8501 - 6001 = 2500 bytes, more than the degree of 3 segments, and the degree 5
 %# (tcp_input.c:1282-1298). The recovery of the four lost segments that follows sees no reordering either: its
-%# retransmissions do not count (tcp_input.c:3641-3652). adaptiveReorderingEnabled turns the degree on (Tcp.ned:553).
+%# retransmissions do not count (tcp_input.c:3641-3652). adaptiveReorderingEnabled turns the degree on (Tcp.ned:554).
 %contains-regex: stdout
 \] 2\.5: STATUS: reordering=3\n.*\] 4: STATUS: reordering=3\n
 %#--------------------------------------------------------------------------------------------------------------

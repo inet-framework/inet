@@ -1,11 +1,11 @@
 %description:
 Tests the range check of the Tcp parameter baseMss at its bound. With
 mtuProbing = 2, the base MSS is the lower end of the path MTU search, and it
-must be at least 88 (Tcp.ned:579 "at least 88"), the smallest MSS of mss
+must be at least 88 (Tcp.ned:580 "at least 88"), the smallest MSS of mss
 (Tcp.ned:485), because a smaller base MSS leaves no room for the options.
 The test has two runs:
 - run 0, baseMss = 88, the bound itself: no error; the client, an active
-  opener, starts at the base MSS (Tcp.ned:579 "an active opener starts at it,
+  opener, starts at the base MSS (Tcp.ned:580 "an active opener starts at it,
   as Linux"; Linux ip-sysctl.rst:410-413, 712), so its first data segment has
   88 bytes;
 - run 1, baseMss = 87, one below the bound: the run stops with the error of

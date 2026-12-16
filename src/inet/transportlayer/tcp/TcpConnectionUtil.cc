@@ -1232,6 +1232,7 @@ void TcpConnection::configureStateVariables()
     state->lossUndoEnabled = tcpMain->par("lossUndoEnabled");
     state->frtoEnabled = tcpMain->par("frtoEnabled");
     state->tlpEnabled = tcpMain->par("tlpEnabled");
+    state->linuxTlpRule = !strcmp(tcpMain->par("tlpRule").stringValue(), "linux");
     state->adaptiveReorderingEnabled = tcpMain->par("adaptiveReorderingEnabled");
     state->dsack_enabled = tcpMain->par("dsackEnabled");
     int maxReordering = tcpMain->par("maxReordering");

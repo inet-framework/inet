@@ -112,7 +112,7 @@ include ../../parameter/ini/_base.ini
 %# not a fixed key.
 %contains-regex: stdout
 run #0\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is ([0-9a-f]{16})\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n(?:(?!run #)[\s\S])*Preparing for running configuration General, run #1\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is (?!\1)[0-9a-f]{16}\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n
-%# Run 2 (seed set 0 again) gives the cookie of run 0: a key from the RNG of the simulation (Tcp.ned:596), not from
+%# Run 2 (seed set 0 again) gives the cookie of run 0: a key from the RNG of the simulation (Tcp.ned:597), not from
 %# a source outside it.
 %contains-regex: stdout
 run #0\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is ([0-9a-f]{16})\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n[\s\S]*Preparing for running configuration General, run #2\.\.\.\n(?:(?!run #)[\s\S])*the cookie of host2 is \1\nPROTOCOLTEST TcpFastopenKeyRandom: PASS\n

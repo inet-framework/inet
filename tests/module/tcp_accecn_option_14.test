@@ -5,7 +5,7 @@ contribute to the ECN counters" (rfc9768.txt:2307-2308), and a duplicate is
 not acceptable (RFC 9293 section 3.10.7.4). The tester removes the ACK B002
 and marks the retransmission A004 ECT(0); no count changes, so B003, the ACK
 with the D-SACK block, has no AccECN option: the "rfc" policy sends the option
-only after a byte count changed (Tcp.ned:571; RFC 9768 section 3.2.3.3,
+only after a byte count changed (Tcp.ned:572; RFC 9768 section 3.2.3.3,
 rfc9768.txt:2003-2005). Its dump line ends after the SACK block.
 
 %inifile: omnetpp.ini
@@ -39,13 +39,15 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A004 is the retransmission of the RTO at t=5: B002 was the only ACK, so the sender has no RTT sample, skips the
+%# loss probe at t=2 and re-arms the RTO to now + 3 s (rfc8985.txt:995-1003, 1064-1065; tcp-scenario.ini:25).
 %contains: postrun-command(1).out
 [1.203 B002] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP NOP AccECN0(e0b=1001)# deleting
-[4.001 A004] A.1000 > B.2000: A P E N 1:1001(1000) ack 501 win 16384 ECT(0) # marking ECT(0)
-[4.003 B003] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP SACK[1,1001)
+[5.001 A004] A.1000 > B.2000: A P E N 1:1001(1000) ack 501 win 16384 ECT(0) # marking ECT(0)
+[5.003 B003] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384   Option(s): NOP NOP SACK[1,1001)
 %# B003 ends after the SACK block, without an AccECN option; the last line of a %contains block matches as a prefix
 %contains-regex: postrun-command(1).out
-\[4\.003 B003\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1001 win 16384   Option\(s\): NOP NOP SACK\[1,1001\)\n
+\[5\.003 B003\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1001 win 16384   Option\(s\): NOP NOP SACK\[1,1001\)\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

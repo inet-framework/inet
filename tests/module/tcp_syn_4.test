@@ -4,7 +4,7 @@ lost.
 Test that:
 - initial RTO is 3s
 - it doubles with each retransmission (rfc6298.txt:261, (5.5)), as the
-  maximum RTO of 240 s (Tcp.ned:560) does not cut it: the SYNs go at 0, 3, 9,
+  maximum RTO of 240 s (Tcp.ned:561) does not cut it: the SYNs go at 0, 3, 9,
   21, 45, 93 and 189 s
 - the open goes on after 3 minutes, as RFC 9293 section 3.8.3 asks: "R2 for a
   SYN segment MUST be set large enough to provide retransmission of the

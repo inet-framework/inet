@@ -23,7 +23,7 @@ therefore left unset (their defaults are never reached).
 
 The attempt ends at the reset: host A's connection enters CLOSED (rfc9293.txt:3383-3385), and
 for 1.5 s host A sends nothing more to port 7000. A host A that ignored the reset would send
-its SYN again after initialRto, 1 s (Tcp.ned:558), at about 1.1 s, inside that watch.
+its SYN again after initialRto, 1 s (Tcp.ned:559), at about 1.1 s, inside that watch.
 
 %includes:
 #include "ProtocolTest.h"
@@ -58,7 +58,7 @@ Define_ProtocolTestProgram()
         // Observation 4: for 1.5 s after the reset, host A sends nothing more to port 7000 --
         // the attempt is abandoned, and no acknowledgment, data or SYN follows. The window
         // covers the first SYN retransmission of a host A that ignored the reset: the SYN
-        // timeout is initialRto, 1 s (Tcp.ned:558), so it would come at about 1.1 s.
+        // timeout is initialRto, 1 s (Tcp.ned:559), so it would come at about 1.1 s.
         .never(on("host1.tcp").signal("packetSentToLower")
                   .filterPacket("tcp.destPort == 7000")
                   .describe("anything more from host A to port 7000")

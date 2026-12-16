@@ -18,7 +18,7 @@ window of Tcp (Tcp.ned:534), 4 segments of 1000 bytes, the upper bound of RFC 56
 so the 3 segments of the last write leave together after the idle time, in the restart window
 min(IW, cwnd) (rfc5681.txt:571-574). The last write comes
 more than 300 s after the samples of 20 ms (at 0.2 s) and after the last samples of 200 ms (at 14 s),
-so a window of 300 s, the default (Tcp.ned:549), has forgotten the samples of 20 ms by then: its
+so a window of 300 s, the default (Tcp.ned:550), has forgotten the samples of 20 ms by then: its
 minimum RTT is 200 ms, the reordering window a quarter of it, 50 ms (rfc8985.txt:815-820), longer
 than the reordering of 30 ms, and the segment is not sent again. Observation: the reordering reaches
 host1, as an ACK that SACKs the second segment of the last write while the first one is missing;

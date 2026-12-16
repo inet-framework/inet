@@ -39,7 +39,7 @@ repair, because the FIN may go before the repair or after it; the step of the du
 watches what host A receives, so it does not depend on the FIN. The repair comes within 0.1 s of that
 duplicate acknowledgment, in the loss recovery (the connection of host A is in it when it sends the
 repair), and no retransmission timeout of host A expires in the whole run: the timeout is at least 1 s
-(minRexmitTimeout, Tcp.ned:559), so a repair by the timer would come about 1 s after the first data segment,
+(minRexmitTimeout, Tcp.ned:560), so a repair by the timer would come about 1 s after the first data segment,
 and the SACK recovery is the only way to the repair in time. At the end the connection of host A has seen the
 acknowledgment of its FIN, holds no data in flight, and is no longer in the loss recovery: "An incoming
 cumulative ACK for a sequence number greater than RecoveryPoint signals the end of loss recovery, and the loss
@@ -112,7 +112,7 @@ Define_ProtocolTestProgram()
                   .describe("the first duplicate acknowledgment of host B, with a SACK block of the second data segment")
                   .within(0.1))
         // The SACK recovery finds the loss and sends the first segment again, in the loss
-        // recovery, and well before a timeout of at least 1 s (Tcp.ned:559). The FIN may go
+        // recovery, and well before a timeout of at least 1 s (Tcp.ned:560). The FIN may go
         // before this repair or after it, so no step of host A stands between the first data
         // segment and the repair.
         .once(on("host1.tcp").signal("packetSentToLower")

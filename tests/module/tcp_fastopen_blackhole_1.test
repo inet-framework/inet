@@ -17,7 +17,7 @@ section 4.2.2 names as the sign of a path that drops Fast Open SYNs
 SYN A003 carries the cookie and the data, so connection 2 uses Fast Open.
 
 The subject of this test is the length of the pause: "no connection uses Fast
-Open for this time" (Tcp.ned:599), 3600 s by default. The test observes it on
+Open for this time" (Tcp.ned:600), 3600 s by default. The test observes it on
 the wire. Connections 3 and 4 ask for Fast Open from the same client address
 to the same server address and port (the path, whose cache "should include
 remote port numbers", rfc7413.txt:544-548). The test accepts a detection at
@@ -100,7 +100,7 @@ while($sor = <FILE>)
 \[4\.001 A004\] A\.1001 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
 \[10\.001 A005\] A\.1001 > B\.2000: S 250000:250000\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n
 %#--------------------------------------------------------------------------------------------------------------
-%# The pause ends 3600 s after the detection (Tcp.ned:599). The detection comes at a negative response: from the first
+%# The pause ends 3600 s after the detection (Tcp.ned:600). The detection comes at a negative response: from the first
 %# timeout of the SYN (t=4 s, section 4.1.3.1) to the SYN-ACK that acknowledges only the SYN (t=10.004 s, section
 %# 4.2.2), so the pause ends from t=3604 to t=3610.004. The window holds the second timeout of the SYN too (t=10 s); the
 %# count of the timeouts is not the subject of this test. Connection 3 opens at t=3603.9 s, before that range: its SYN

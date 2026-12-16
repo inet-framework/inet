@@ -5,7 +5,7 @@ retransmissions of the SYN keep the initial timeout of 1 s, and then it
 doubles, so the timeouts are 1, 1, 1, 2, 4 s, as Linux gives them (with 4:
 1, 1, 1, 1, 1, 2, 4 s, ip-sysctl.rst:1148-1156). The tester removes the first
 five SYNs: they go at 0, 1, 2, 3 and 5 s, and the sixth at 9 s opens the
-connection. maxRexmitTimeout keeps its default, 240 s (Tcp.ned:560), above
+connection. maxRexmitTimeout keeps its default, 240 s (Tcp.ned:561), above
 the 60 s that RFC 6298 (2.5) asks of an upper limit (rfc6298.txt:179-180), so
 it limits none of these timeouts. Without the parameter, the timeout doubles
 at each expiry (RFC 6298 (5.5), rfc6298.txt:261); a value above 0 departs

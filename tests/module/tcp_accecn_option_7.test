@@ -2,13 +2,13 @@
 Tests the order of the AccECN option fields with accEcnOptionPolicy="rfc"
 (RFC 9768 section 3.2.3.3, Table 5). The option carries each field that
 ever changed (rfc9768.txt:2005-2007), in the order that needs fewer fields,
-and in order 0 when both orders need the same number (Tcp.ned:571). The
+and in order 0 when both orders need the same number (Tcp.ned:572). The
 tester marks A003 and A004 ECT(1), so only EE1B changed: order 1 needs one
 field, order 0 all three (Table 5, rfc9768.txt:1724-1734), and the server
 sends an AccECN1 option with EE1B alone. After the ECT(0) segment A005, EE0B
 changed too, so both orders need all three fields. RFC 9768 leaves the order
 free then ("the Data Receiver can use whichever order is more efficient",
-rfc9768.txt:1693-1694), and the policy "rfc" takes order 0 (Tcp.ned:571).
+rfc9768.txt:1693-1694), and the policy "rfc" takes order 0 (Tcp.ned:572).
 
 %inifile: omnetpp.ini
 [General]

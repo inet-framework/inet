@@ -2,7 +2,7 @@
 Tests that F-RTO (RFC 5682, frtoEnabled=true) does not take data that
 the receiver SACKed before the timeout as new evidence. The tester deletes
 the first of three segments, and the receiver SACKs the other two (B002 and
-B003 carry their SACK blocks; F-RTO requires SACK, Tcp.ned:548). Two
+B003 carry their SACK blocks; F-RTO requires SACK, Tcp.ned:549). Two
 duplicate ACKs start no fast retransmit (DupThresh 3, RFC 6675), so the
 timeout comes. It clears the SACK marks (RFC 2018 sections 5 and 5.1). The ACK of
 the retransmission acknowledges 1501, and the data above 501 was sent once.
