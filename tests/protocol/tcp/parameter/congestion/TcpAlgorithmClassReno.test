@@ -12,8 +12,8 @@ qualified NED type name), unknown (a name without a NED type: an error) and sock
 behavior that none of the other eight algorithms shows. The code:
 TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates TcpReno: TcpNewReno, TcpCubic and TcpTahoe retransmit the second hole at
 the partial ACK, DcTcp sends its SYN with ECT, TcpCubic reduces to 0.7 of the window,
-TcpVegas sets no threshold at a fast retransmit, and TcpNoCongestionControl and DumbTcp have
-no fast retransmit.
+TcpVegas retransmits the second hole at the partial ACK by its own timeout check (Vegas paper
+p. 5), and TcpNoCongestionControl and DumbTcp have no fast retransmit.
 
 Host under test: host1, without SACK and with tcpEcnMode "rfc3168" (preconditions: ECN shows
 DcTcp, which is TcpReno without ECN), which sends 100000 bytes; the round trip is 40 ms, and

@@ -320,7 +320,6 @@ void TcpVegas::receivedDuplicateAck()
 
     // rtx if Vegas timeout || 3 dupacks
     if (expired || state->dupacks == state->dupthresh) {
-        uint32_t win = std::min(state->snd_cwnd, state->snd_wnd);
         state->v_worried = std::min((uint32_t)2 * state->snd_mss, state->snd_nxt - state->snd_una);
 
         if (found) {
@@ -329,17 +328,17 @@ void TcpVegas::receivedDuplicateAck()
             else
                 state->v_rtt_timeout += (state->v_rtt_timeout / 8.0);
 
-            // Vegas reduces cwnd if retransmitted segment rtx. was sent after last cwnd reduction
+            // Vegas "only decreases the congestion window if the retransmitted segment was previously
+            // sent after the last decrease" (Vegas paper p. 5)
             if (state->v_cwnd_changed < tSent) {
-                win = win / state->snd_mss;
-                if (win <= 3)
-                    win = 2;
-                else if (num_transmits > 1)
-                    win = win / 2; // win <<= 1
-                else
-                    win -= win / 4; // win -= (win >>2)
-
-                state->snd_cwnd = win * state->snd_mss + 3 * state->snd_mss;
+                // The decrease is Reno's: Vegas extends the retransmission of Reno (p. 4) and names no
+                // amount of its own; Reno sets the threshold "to half the value that the congestion
+                // window had before the losses" (p. 20). RFC 5681: ssthresh = max(FlightSize / 2,
+                // 2*SMSS), without the data of Limited Transmit, and cwnd = ssthresh + 3*SMSS
+                // (rfc5681.txt:379, 483-489).
+                state->ssthresh = calculateSsthreshForFastRecovery();
+                conn->emitSsthresh(state->ssthresh);
+                state->snd_cwnd = state->ssthresh + 3 * state->snd_mss;
                 state->v_cwnd_changed = currentTime;
 
                 conn->emit(cwndSignal, state->snd_cwnd);

@@ -11,8 +11,8 @@ qualified NED type name), unknown (a name without a NED type: an error) and sock
 (the open command of a socket selects another algorithm). Each test of an algorithm checks a
 behavior that none of the other eight algorithms shows. The code:
 TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates TcpCubic: TcpNewReno, TcpReno, DcTcp and TcpTahoe set the threshold to
-half the window or less, TcpWestwood to its estimate of the bandwidth, TcpVegas sets none at a
-fast retransmit, and TcpNoCongestionControl and DumbTcp have no window.
+half the window or less, TcpWestwood to its estimate of the bandwidth, TcpVegas to half the data
+in flight, and TcpNoCongestionControl and DumbTcp have no window.
 
 Host under test: host1, without SACK, which sends 100000 bytes; the round trip is 40 ms, and
 the tap drops the 15th data segment once. Observation: level 2, the first slow-start threshold
