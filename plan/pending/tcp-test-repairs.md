@@ -852,6 +852,18 @@ The second session (from 2026-12-09) works on another machine, with other places
     tests, which pass. The four commits of failing Vegas tests join their repair commits; the 42
     commits of failing tests of the other groups stay on the branch. Only the series is pushed,
     after the user approves the file diffs (gate B).
+  - Group 1 done on 2026-12-16. The user approved the pull request (gate B, "yes"); it landed
+    through #1724 on 2026-12-16 (09:16 UTC, merge queue), after the push gates (`runs/s9a-landing`,
+    `runs/s9a-gates`, `runs/s9a-gates-stat`: at each of the five repair commits the 873 module tests
+    pass and the TCP protocol tests give only the expected failure; 163 unit tests pass; both
+    builds; 9 fingerprint runs and 3 statistical tests of the selection pass; check-catalog and
+    check-pull-request pass) and a green CI. Before the push the lead moved the sentence of
+    `tcp_vegas_steps_1` on the lowering of ssthresh to the commit of item 57, where it becomes true,
+    and named the new state field `recoveryCwnd` (NR-MSG-FIELD). On master the commits are
+    `20a45125b2` (the record of S8), `0d28208349` (54), `c9c3b7b415` (55), `23a41dd2fe` (56),
+    `cd73afb78c` (57), `f426e0487a` (58) and the plan commit `eb1b1fb7bf`; `git range-diff` shows
+    each equal to the approved commit. Group 1 used about 1.05 M tokens. Next: group 2 waits for
+    the choice of the user.
   - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
     evidence of each):
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
@@ -1079,7 +1091,8 @@ The second session (from 2026-12-09) works on another machine, with other places
     54. F-S8-a-1 (found in S8): TcpVegas sets cwnd to two segments after a timeout, where RFC 5681
         gives the loss window of one segment, a MUST (rfc5681.txt:403-405), and the Vegas paper keeps
         the timeout of Reno (p. 5, 17; one segment after a loss, p. 10); TcpVegas.cc:95-96;
-        `Rfc5681TimeoutWindowVegas` (new; cwnd 2920 given); small (one line).
+        `Rfc5681TimeoutWindowVegas` (new; cwnd 2920 given); small (one line). **Repaired** in group 1 of
+        S9: cwnd is one segment after a timeout. Landed through #1724 as `0d28208349`.
     55. F-S8-a-2 (found in S8): TcpVegas sets no ssthresh at a fast retransmit and cuts the window
         by a quarter, where RFC 5681 gives ssthresh = max(FlightSize / 2, 2*SMSS) and cwnd =
         ssthresh + 3*SMSS (rfc5681.txt:379, 483-489), the paper names no amount of its own (p. 4-5,
@@ -1087,11 +1100,17 @@ The second session (from 2026-12-09) works on another machine, with other places
         (since round 2 of S8: ssthresh inf, not signalled at the retransmission, where at most 10220
         and a signal are expected, and cwnd 20440, where at most 14600); small; the class tests of NewReno, Reno, Westwood, Tahoe
         and Cubic name the old Vegas behavior in their descriptions, so check their separation.
+        **Repaired** in group 1 of S9: ssthresh = max(FlightSize / 2, 2*SMSS), signalled, and cwnd =
+        ssthresh + 3*SMSS, once for each loss; TcpAlgorithmClassNewReno got a slow-start check that
+        separates TcpVegas again. Landed through #1724 as `c9c3b7b415`.
     56. F-S8-a-3 (found in S8): the slow start of TcpVegas compares the mean RTT of the ACKs of a
         round trip of growth, which met a passing queue, where the paper measures with a
         distinguished segment while the window is fixed (p. 7, 12); TcpVegas.cc:131-133, 256-259;
         `TcpVegasGammaLinux` (exit at 35040 bytes, expected in (50335, 101087]); small in code,
         moderate in reach (every slow start of Vegas, the Vegas module tests and fingerprints).
+        **Repaired** in group 1 of S9: the RTT of the distinguished segment in slow start;
+        `tcp_vegas_steps_1` starts congestion avoidance at a known window. Landed through #1724 as
+        `23a41dd2fe`.
     57. F-S8r3-1 (found in round 3 of S8): after slow start, TcpVegas takes up slow start again
         when the decrease of the linear mode brings cwnd below the ssthresh of the exit, and grows
         with about 13 extra segments in the network, where the paper changes from slow-start mode
@@ -1100,13 +1119,18 @@ The second session (from 2026-12-09) works on another machine, with other places
         TcpVegas.cc:168 (with the exit ssthresh of line 181); `TcpAlgorithmClassVegasLinearMode`
         (new; cwnd grows from 68620 to 70080 at 3.99 s); small (ssthresh = min(ssthresh, cwnd) at a
         decrease, as Linux), and reaches each Vegas run whose decrease passes half the exit window.
+        **Repaired** in group 1 of S9: ssthresh follows cwnd at a linear decrease. Landed through
+        #1724 as `cd73afb78c`.
     58. F-S9a-1 (found in S9, in the preview of group 1): TcpVegas does not deflate cwnd at the end
         of a fast recovery, where RFC 5681 step 6 says "When the next ACK arrives that acknowledges
         previously unacknowledged data, a TCP MUST set cwnd to ssthresh" (rfc5681.txt:525-527) and
         the Reno of the Vegas paper does the same (p. 20); with the repair of item 55 the inflation
         of one SMSS for each further duplicate ACK stays, and cwnd ends at 21104 in the scenario of
         `TcpAlgorithmClassVegasDupack` (ssthresh 7964, cwnd 20440 before the loss); a new test;
-        small. The user added it to group 1 on 2026-12-16 ("Yes").
+        small. The user added it to group 1 on 2026-12-16 ("Yes"). **Repaired** in group 1 of S9: the
+        first ACK of new data after a fast retransmit sets cwnd to ssthresh (the state field
+        recoveryCwnd), and the new test `Rfc5681FastRecoveryDeflationVegas` shows it. Landed through
+        #1724 as `f426e0487a`.
     - Candidates of S8 without a test: the defaults alpha = 2 and beta = 4 of TcpVegas are the
       values of Linux (tcp_vegas.c:44-45), where the paper sets 1 and 3 (p. 8; rule D3); the
       threshold of TcpVegas at a timeout is min(cwnd, send window) / 2 (TcpVegas.cc:80, a FIXME),
