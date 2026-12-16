@@ -2,22 +2,24 @@
 
 TcpCubic.beta:other -- at a loss, the window goes down to 0.3 of its size.
 
-The claim (TcpCubic.ned): "multiplicative-decrease factor applied to cwnd on loss (RFC 9438
-section 4.6)".
+The claim (TcpCubic.ned): "multiplicative-decrease factor (RFC 9438 section 4.6): at a
+congestion event, ssthresh = beta * FlightSize (Figure 5), or beta * cwnd in whole segments with
+ssthreshRule "linux"".
 
 The classes: rfc9438 (0.7, the default, the value of RFC 9438), other (another value between 0
 and 1), invalid (0 and less, 1 and more). The code: TcpCubic::calculateSsthresh() returns
-max(floor(segCwnd * beta), 2) segments; TcpCubic::initializeAlgorithm() checks the value. This test separates "other" from the other value.
+max(FlightSize * beta, 2 * SMSS); TcpCubic::initializeAlgorithm() checks the value. This test separates "other" from the other value.
 
 Host under test: host1, with TcpCubic and without SACK, which sends 100000 bytes; the round trip
 is 40 ms, and the tap drops the 15th data segment once. Observation: level 2, the first
 slow-start threshold is 0.3 of the largest window before the loss, from 0.25 to 0.34: RFC 9438
 sets "ssthresh = flight_size * beta_cubic" (rfc9438.txt:678). About 17 segments are in flight at
-the loss, so 0.3 of them is 5.1 segments, a ratio of 0.30, and the code, which rounds down to
-whole segments as Linux does (tcp_cubic.c:352), gives 5 segments, 0.294. One segment more or
-less gives 0.352 or 0.235, outside the range. The value 0.3 is away from the default 0.7 and
+the loss, so 0.3 of them is 5.1 segments, a ratio of 0.30, which the code gives; Linux rounds
+down to whole segments (tcp_cubic.c:352), 5 segments, 0.294. One segment more or less gives
+0.352 or 0.235, outside the range. The value 0.3 is away from the default 0.7 and
 from the halving of Reno, max(FlightSize / 2, 2*SMSS) (rfc5681.txt:379), so a TcpCubic that
-ignores the parameter and uses 0.7 or 0.5 gives a ratio of about 0.65 or 0.47.
+ignores the parameter and uses 0.7 or 0.5 gives a ratio of about 0.70 or 0.50 (0.65 or 0.47 in
+whole segments, as Linux rounds).
 
 %# parameter: TcpCubic.beta
 %# class: other

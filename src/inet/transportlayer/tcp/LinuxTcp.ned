@@ -33,6 +33,8 @@ simple LinuxTcp extends Tcp
         // the lost data, plus the retransmitted data; without SACK, tcp_add_reno_sack() counts each duplicate ACK
         bytesInFlightRule = default("linux");
         conn*.algorithm.hystartEnabled = default(true);
+        // cubictcp_recalc_ssthresh(): CUBIC takes ssthresh from cwnd in whole segments
+        conn*.algorithm.ssthreshRule = default("linux");
         initialWindow = default("rfc6928");
         // loss recovery: tcp_recovery=1, tcp_frto=2, tcp_reordering=3
         adaptiveReorderingEnabled = default(true);

@@ -66,6 +66,7 @@ struct TcpCubicStateVariables extends TcpClassicAlgorithmBaseStateVariables
     bool cubic_tcp_friendliness = true; ///< never grow slower than Reno would
     simtime_t cubic_delta = 0.01; ///< settling time after a window reduction, during which RTT samples are ignored
     uint32_t cubic_cnt_clamp = 20; ///< cap on cubic_cnt while W_max is still unknown
+    bool linuxSsthreshRule = false; ///< ssthreshRule "linux": ssthresh from cwnd in whole segments, not from FlightSize
     bool hystart_enabled = true; ///< look for a slow-start exit point
     int hystart_detect = 3; ///< bitmask of HystartDetect: 1 = ACK train, 2 = delay increase
     uint32_t hystart_low_window = 16; ///< smallest window (segments) at which HyStart acts

@@ -12,10 +12,12 @@ follows the cubic curve, which stays below W_max until K. This test separates "o
 
 Host under test: host1, with TcpCubic and without SACK, which sends 5000000 bytes to host2,
 whose window is 1000000 bytes; the round trip is 40 ms, and the tap drops the 15th data
-segment once, at a window of 17 segments, W_max. The epoch after the loss starts at ssthresh,
-0.7 * 17 = 11.9 segments, 11 in whole segments (tcp_cubic.c:352), so K = cbrt((17 - 11) / 0.4) =
-2.47 s. Observation: level 3, at 2.6 s, about 2.2 s after the loss, the window is not above
-W_max: the cubic curve before K.
+segment once, at a window of 17 segments, W_max. ssthresh is 0.7 * FlightSize = 11.9 segments
+(rfc9438.txt:678), and the slow start after the recovery passes it by the two segments of one ACK,
+so the epoch starts at about 0.40 s at 13 segments, and K = cbrt((17 - 13) / 0.4) = 2.15 s
+(2.34 s from 11.9 segments). Observation: level 3, at 2.6 s, about 2.2 s after the loss and just
+after K, the window is not above W_max: the cubic curve is flat around W_max, where it adds
+C * (t - K)^3, much less than a segment, in the first 0.1 s after K.
 
 %# parameter: TcpCubic.tcpFriendliness
 %# class: off
