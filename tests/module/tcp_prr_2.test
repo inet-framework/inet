@@ -1,0 +1,129 @@
+%description:
+Tests that an ACK of Proportional Rate Reduction (RFC 9937; prrEnabled=true)
+in its Conservative Reduction Bound that delivers one segment shorter than
+the SMSS sends one segment, so that a recovery whose retransmission was lost
+does not wait for its retransmission timeout. Both hosts send data. The
+tester delays the first data segment of B by 0.501 s and deletes the
+retransmission that RACK of B sends for it, so A holds out-of-order data at
+t=1, when it sends its flight of 3416 bytes. While it holds it, each segment
+of A carries a SACK block (rfc2018.txt:241-243), and the 12 bytes of the
+option shorten its data to 488 bytes (rfc6691.txt:87-89; Linux
+tcp_current_mss(), tcp_output.c:2121-2127): seven segments. The delayed
+segment arrives at t=1.003 and fills the hole, so A sends no SACK option any
+more; the SMSS is 500 bytes, and the segments that the recovery retransmits
+keep their 488 bytes. The tester deletes the first three segments of the
+flight and the first retransmission, and delays the fourth duplicate ACK by
+10 ms. RACK starts the recovery before that ACK: at the third duplicate ACK,
+as three SACKed segments make the reordering window 0 (rfc8985.txt:554-556,
+818-819; Linux tcp_rack_reo_wnd()), or at the reordering timer of the model
+1 ms later. ssthresh is 1708, half the FlightSize (rfc5681.txt:379), and the
+pipe of 488 bytes is below it, so PRR uses its Conservative Reduction Bound
+(rfc9937.txt:519-526); the recovery sends the first retransmission
+(rfc6675.txt:431-432; rfc9937.txt:530-533). The delayed ACK is then the only
+ACK of the recovery that delivers data: one segment of 488 bytes, and it
+does not move SND.UNA. The bound is "strictly packet conserving"
+(rfc9937.txt:146-147): N delivered segments let the sender send N segments
+(rfc9937.txt:88-91). Counted in whole segments, as Linux counts
+DeliveredData and SndCnt in packets (tcp_newly_delivered(),
+tcp_input.c:4183; tcp_cwnd_reduction(), tcp_input.c:3002-3010) and as
+section 13 of RFC 9937 allows (rfc9937.txt:863-866), SndCnt is one segment.
+Counted in bytes, prr_delivered is 976 and prr_out 488 there, so SndCnt =
+MIN(1708 - 488, MAX(976 - 488, 488)) = 488 (rfc9937.txt:520, 526), "exactly
+how many bytes should be sent" (rfc9937.txt:499-500). Either count sends the
+next segment, the retransmission of 4489:4977 of 488 bytes, at t=1.014, and
+no other segment: a PRR that adds an SMSS although the ACK is no SafeACK
+(rfc9937.txt:511, 521-523) would also send 4977:5465, and the test requires
+that no segment of A follows before the next segment of B. A byte count
+that sends only when cwnd - pipe is at least one SMSS, as step (C) of RFC
+6675 does (rfc6675.txt:477), sends nothing at this ACK, as 488 is less than
+500; no ACK follows, because the first retransmission was lost, and only
+the retransmission timeout of 1 s is left (rfc6298.txt:157-158). RFC 6675
+without PRR sets cwnd to ssthresh at the start of the recovery
+(rfc6675.txt:422) and sends 4489:4977 at once with the first
+retransmission; the test requires that no segment of A leaves between the
+first retransmission and the delayed ACK. With the retransmission of
+4489:4977, B SACKs it above the hole at 4001; RACK finds the retransmission
+of 4001:4489 lost, as it was sent before (rfc8985.txt:237-241), and sends it
+again, and the recovery ends with the ACK of all data before the timeout.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+# b6 is the first data segment of B, b8 its retransmission by RACK; a12 to a14 are the first three segments of the
+# flight of A at t=1, b12 the fourth duplicate ACK of B, a20 the first retransmission of A
+*.tcptester.script="b6 delay 0.501; b8 delete; a12 delete; a13 delete; a14 delete; b12 delay 0.01; a20 delete"
+
+*.cli_app.active=true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+# 4000 bytes grow cwnd to 4000 (slow start, rfc5681.txt:296-300); the flight of 3416 bytes is seven segments of 488
+# bytes, and A has no other data, so the recovery sends only retransmissions
+*.cli_app.sendScript="0.1 4000; 1 3416"
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript="0.5 1000"
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 10000
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+*.*_tcp.prrEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%# The flight of A at t=1 holds segments of 488 bytes with the SACK block of the out-of-order data of B
+%# (rfc2018.txt:241-243; rfc6691.txt:87-89); the last one:
+%contains-regex: stdout
+\[1\.001 A018\] A\.1000 > B\.2000: A P 6929:7417\(488\) ack 501 win 10000   Option\(s\): NOP NOP SACK\[1001,1501\)
+
+%# The delayed segment of B fills the hole, and the ACK of A carries no SACK option any more: the segments that follow
+%# hold 500 bytes
+%contains-regex: stdout
+\[1\.004 A019\] A\.1000 > B\.2000: A 7417:7417\(0\) ack 1501 win 10000\n
+
+%# The first retransmission, at the third duplicate ACK (t=1.005 at the tester) or at the reordering timer (t=1.006);
+%# then no segment of A until the delayed fourth duplicate ACK, which delivers the segment 6929:7417 of 488 bytes and
+%# sends one segment at once (rfc9937.txt:88-91, 146-147, 499-500, 863-866; Linux tcp_input.c:3002-3010): the
+%# retransmission of 4489:4977 of 488 bytes, and no other segment of A before the next segment of B (rfc9937.txt:511,
+%# 521-523)
+%contains-regex: stdout
+\[1\.00[56] A020\] A\.1000 > B\.2000: A 4001:4489\(488\) ack 1501 win 10000 # deleting\n(?:(?!\[testing\]: \[[0-9.]+ A)[^\n]*\n)*?\[testing\]: \[1\.013 B012\] A\.1000 < B\.2000: A 1501:1501\(0\) ack 4001 win 10000   Option\(s\): NOP NOP SACK\[5465,7417\)# introducing copy\n(?:(?!\[testing\]: \[[0-9.]+ A)[^\n]*\n)*?\[testing\]: \[1\.015 A021\] A\.1000 > B\.2000: A 4489:4977\(488\) ack 1501[^\n]*\n(?:(?!\[testing\]: \[[0-9.]+ [AB])[^\n]*\n)*?\[testing\]: \[[0-9.]+ B\d{3}\]
+
+%# RACK finds the lost retransmission (rfc8985.txt:237-241), and the recovery ends with the ACK of all data before the
+%# retransmission timeout, which would come 1 s after the first retransmission
+%contains-regex: stdout
+\[1\.0\d\d B\d{3}\] A\.1000 < B\.2000: A 1501:1501\(0\) ack 7417 win 10000
+
+%contains: stdout
+received 7416 bytes
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

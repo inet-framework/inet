@@ -347,10 +347,10 @@ import inet.transportlayer.contract.ITcp;
 //
 //  - RFC 9937 - Proportional Rate Reduction (PRR) (obsoletes RFC 6937)
 //    On by default (`prrEnabled`), as RFC 8985 recommends: the window comes down
-//    over the recovery instead of at once. It needs SACK. The proportional part
-//    counts its quota in whole segments, as Linux counts it in packets and as
-//    section 13 of the RFC allows (section 6.2 writes it in bytes): a quota of a
-//    part of a segment sends one whole segment.
+//    over the recovery instead of at once. It needs SACK. The proportional quota
+//    and the delivered data of the reduction bound count in whole segments, as
+//    Linux counts packets and as section 13 of the RFC allows (section 6.2 writes
+//    bytes): a part of a segment sends one whole segment.
 //
 //  - RFC 5682 - Forward RTO-Recovery (F-RTO): An Algorithm for Detecting
 //    Spurious Retransmission Timeouts with TCP

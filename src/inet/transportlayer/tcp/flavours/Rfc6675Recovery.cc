@@ -1043,6 +1043,8 @@ void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool
 
     state->prrDelivered += newlyAckedSacked;
 
+    // the segment that step (C) sends
+    uint32_t segmentSize = state->snd_effmss > 0 ? state->snd_effmss : state->snd_mss;
     int sndcnt;
     if (delta < 0) {
         // proportional phase: bound sending to the reduction slope. The quota
@@ -1053,8 +1055,7 @@ void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool
         // of RFC 6937 allows. In bytes the quota beyond prr_out can be a part of a
         // segment, which step (C) cannot send: the ACK then sends nothing, and when it
         // is the last ACK of the flight the connection waits for its retransmission
-        // timeout (BD-78). The segment is the one that step (C) sends.
-        uint32_t segmentSize = state->snd_effmss > 0 ? state->snd_effmss : state->snd_mss;
+        // timeout (BD-78).
         uint64_t dividend = (uint64_t)state->ssthresh * state->prrDelivered + state->priorCwnd - 1;
         uint64_t quota = dividend / state->priorCwnd;
         if (segmentSize > 0)
@@ -1067,7 +1068,16 @@ void Rfc6675Recovery::prrCwndReduction(int newlyAckedSacked, int newlyLost, bool
         // indicated", as Linux tcp_cwnd_reduction() does with FLAG_SND_UNA_ADVANCED and no
         // newly_lost (rs->losses). An ACK that marks a loss sends by the conservative bound
         // alone (PRR-CRB). The callers passed no newly lost data before (BD-83).
-        sndcnt = std::max((int)state->prrDelivered - (int)state->prrOut, newlyAckedSacked);
+        // DeliveredData counts in whole segments, as Linux counts newly_acked_sacked in
+        // packets and as section 13 of RFC 9937 allows: a delivered segment allows one
+        // segment. A segment of this host is shorter than the segment of step (C) when the
+        // SACK blocks that it carried took its room (BD-90); in bytes its delivery allows
+        // less than one segment of step (C), the ACK sends nothing, and when it is the last
+        // ACK of the flight the connection waits for its retransmission timeout.
+        int deliveredSegments = newlyAckedSacked;
+        if (segmentSize > 0)
+            deliveredSegments = (newlyAckedSacked + segmentSize - 1) / segmentSize * segmentSize;
+        sndcnt = std::max((int)state->prrDelivered - (int)state->prrOut, deliveredSegments);
         if (sndUnaAdvanced && newlyLost == 0)
             sndcnt += (int)state->snd_mss;
         sndcnt = std::min(delta, sndcnt);
