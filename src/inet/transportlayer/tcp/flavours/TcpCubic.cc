@@ -65,7 +65,7 @@ void TcpCubic::initializeAlgorithm()
     state->cubic_c = par("c");
     state->cubic_fast_convergence = par("fastConvergence");
     state->cubic_tcp_friendliness = par("tcpFriendliness");
-    state->cubic_delta = par("delta");
+    state->cubicDelta = par("delta");
     state->cubicCntClamp = par("cntClamp");
     state->hystart_enabled = par("hystartEnabled");
     state->hystart_detect = par("hystartDetect");
@@ -385,7 +385,7 @@ void TcpCubic::processRttSample(const simtime_t& rtt)
 {
     // Right after a window reduction the samples still describe the old, larger
     // window, so let the connection settle before trusting them.
-    if (state->cubic_epoch_start != -1 && simTime() - state->cubic_epoch_start < state->cubic_delta)
+    if (state->cubic_epoch_start != -1 && simTime() - state->cubic_epoch_start < state->cubicDelta)
         return;
 
     if (state->cubic_delay_min == -1 || state->cubic_delay_min > rtt)

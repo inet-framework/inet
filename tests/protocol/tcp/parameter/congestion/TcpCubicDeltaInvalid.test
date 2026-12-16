@@ -4,7 +4,7 @@ TcpCubic.delta:invalid -- a negative time stops the run with an error.
 
 The claim: the code accepts 0 and more.
 
-The classes: settling (10ms, the default) and long (a time longer than the run), invalid
+The classes: settling (1s, the default) and long (a time longer than the run), invalid
 (below 0). The code: the RTT samples of the first delta of an epoch are ignored
 (TcpCubic::processRttSample()); the smallest sample is cubic_delay_min.
 
