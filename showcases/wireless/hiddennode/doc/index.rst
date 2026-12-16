@@ -104,8 +104,8 @@ transmission is over. As neither packet can be received correctly by
 Host B (and thus they are not ACKed), Hosts A and C retry transmitting
 the same packet multiple times after the backoff period. The
 retransmitted packets also collide, because the packets are long
-compared to the backoff period. Finally, Host C manages to send its
-packet without interference.
+compared to the backoff period. Eventually, one of the hosts manages to
+send its packet without interference.
 
 .. video:: media/WallOnRtsOff2.mp4
    :width: 560
