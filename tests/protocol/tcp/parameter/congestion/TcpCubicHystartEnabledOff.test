@@ -6,7 +6,7 @@ The claim (TcpCubic.ned): "HyStart: leave slow start when the path appears full,
 overshooting into loss".
 
 The classes: off (false, the default), on (true, the value of LinuxTcp and LegacyTcp). The code: HyStart acts in slow start when the window is at least hystartLowWindow segments
-(TcpCubic::processRttSample()). TcpCubic::hystartUpdate() looks for the exit: detector 1, the
+(TcpCubic::hystartUpdate(), whose rounds also run below it). It looks for the exit: detector 1, the
 ACK train, and detector 2, the delay increase, whose threshold is the minimum RTT / 8, clamped
 to hystartDelayMin and hystartDelayMax (TcpCubic::hystartDelayThresh()). At the exit, ssthresh
 becomes the window. TcpCubic::initializeAlgorithm() checks the values. This test separates "off" from "on".
