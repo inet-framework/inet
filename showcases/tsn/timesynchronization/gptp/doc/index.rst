@@ -243,7 +243,7 @@ for each domain). We then specify the spanning tree by setting the ports (the
 don't need to specify that). In both domains, the interface connecting to the
 clock node is the slave port, and the others are master ports. The only
 exception is that ``tsnSwitch1`` shouldn't send sync messages to ``tsnClock1``
-(as we don't want it getting synchronized to anything), so the ``eth1``
+(as we don't want it getting synchronized to anything), so the ``eth0``
 interface isn't set as a master port.
 
 Finally, here is the configuration for the devices:
