@@ -946,6 +946,17 @@ The second session (from 2026-12-09) works on another machine, with other places
     and 51, each with its tests and release note; the five commits of failing tests of the group
     join their repairs. No fingerprint run and no statistical test moves. Then this record. The
     30 commits of failing tests of the other groups stay on the branch for their repairs.
+  - Group 3 done on 2026-12-16. The user approved the pull request (gate B, "I approve"); it landed
+    through #1729 on 2026-12-16 (22:52 UTC, merge queue), after the push gates (`runs/s9c-gates`:
+    both builds; the three project-wide scans as on master, after the commits of items 50 and 51
+    renamed the two state fields whose lines they change to `cubicCntClamp` and `cubicDelta`;
+    check-source-seals, check-catalog and check-pull-request; the 306 packetdrill wrappers in the
+    image of the CI, 303 PASS and the 3 expected failures; the fingerprint selection, 3 PASS) and a
+    green CI. No baseline moved. On master the commits are `f3feb020e2` (the record of group 2),
+    `062ec3be10` (the comment commit), `f17730cc61` (19), `e9944a73d8` (30), `534c714d29` (49),
+    `fa5dd5dc14` (50), `f538bf3f77` (51) and the plan commit `72251ab51d`; `git range-diff` shows
+    each equal to the approved commit. Group 3 used about 2.0 M tokens. Next: group 4 waits for the
+    choice of the user.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1020,6 +1031,9 @@ The second session (from 2026-12-09) works on another machine, with other places
         round 1). Landed through #1728 as `bceee47590`.
     19. F-s3b-3: CUBIC computes ssthresh from a cwnd that grew above the flight (MUST,
         rfc9438.txt:663-668; new `tcp_cubic_flight_size_1`); small in code, large in reach.
+        **Repaired** in group 3 of S9: ssthresh = max(FlightSize x beta, 2 x SMSS) at a loss, at ECE and
+        at a timeout; LinuxTcp keeps the Linux rule by `ssthreshRule` (R16). Landed through #1729 as
+        `f17730cc61`.
     20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
         tcp.c:3833; `tcp_maxseg_1`); small.
     21. F-s3d-2: the sndbuf-limited time starts at the block and misses a transmission after it
@@ -1068,6 +1082,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         so a fresh round starts at 16 segments and slow start ends early; Linux resets the round before
         it checks the low window (tcp_cubic.c:389-394, 432-443; `TcpCubicHystartLowWindowLinux`:
         ssthresh 34788 against 46372); small; HyStart-on configurations may move their fingerprints.
+        **Repaired** in group 3 of S9: the low-window check after the round reset, in
+        `hystartUpdate()`. Landed through #1729 as `e9944a73d8`.
     31. F-s5i-1 (found in S5): the undo of a spurious reduction by D-SACK waits for the next ACK
         that moves SND.UNA, where Linux undoes at the ACK that brings the D-SACK (tcp_input.c:111,
         1516-1518, 2922-2933, 3416-3417; Tcp.ned:361, 550; `TcpLossUndoEnabledOnDsack`: 40.1 ms
@@ -1169,18 +1185,24 @@ The second session (from 2026-12-09) works on another machine, with other places
         (rfc9438.txt:580-584; decision R10.3); the model keeps the fixed scale of Linux and reaches
         about 34 segments at 2.2 s where the RFC gives more than W_max + 25 (TcpCubic.cc:327-342);
         `Rfc9438RenoFriendlyAlphaOne` (new); small.
+        **Repaired** in group 3 of S9: cwnd_prior (section 4.10 included) and alpha 1 once W_est reaches
+        it; LinuxTcp keeps the fixed alpha by `alphaRule` (R16). Landed through #1729 as `534c714d29`.
     50. F-B1-4 (found in S6): without a W_max, CUBIC starts the curve with K = 0 at the window of
         the start of congestion avoidance (rfc9438.txt:745-750, 851-858) and grows in the convex
         region by (target - cwnd)/cwnd (rfc9438.txt:623-630, 564-584; decision R10.3); with the
         default clamp of 20 the model grows 93 segments in 1 s, where under 30 are allowed
         (TcpCubic.cc:322-325; TcpCubic.ned:21); `Rfc9438GrowthWithoutWmax` (new); small in code,
         moderate in reach.
+        **Repaired** in group 3 of S9: `cntClamp` 0, no cap, by default; LinuxTcp sets 20. Landed
+        through #1729 as `fa5dd5dc14`.
     51. F-B1-5 (found in S6): TcpCubic.delta defaults to 10 ms, where Linux discards the delay
         samples for HZ, 1 s, after the start of an epoch (tcp_cubic.c:459-461; rule D4); delay_min
         falls 0.11 s after the start (TcpCubic.ned:22); `TcpCubicDeltaSettling` (passes with delta =
         1s); small. Open point for the repair (found in S8): `check_catalog.py` wants the ini of the
         test to set `delta = 1s`, but the test keeps delta at its default to pin the default; the
         repair sets the default and decides how the test meets the check.
+        **Repaired** in group 3 of S9: `delta` 1 s by default; the test sets `delta = default`
+        (R16.5). Landed through #1729 as `f538bf3f77`.
     52. F-s6r2-a-1 (found in S6): the zero-copy completion of a SEND whose data goes on a Fast Open
         SYN comes at the ACK that covers the data in Linux (skb_zcopy_set(), tcp_output.c:4247;
         tcp_output.c:4271; tcp_ack(), tcp_input.c:6900; tcp_clean_rtx_queue(), tcp_input.c:3698);
