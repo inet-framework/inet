@@ -380,10 +380,9 @@ void TcpCubic::processRttSample(const simtime_t& rtt)
     if (state->cubic_delay_min == -1 || state->cubic_delay_min > rtt)
         state->cubic_delay_min = rtt;
 
-    // HyStart only acts in slow start, and only once the window is large enough
-    // for the detectors to be meaningful.
-    if (state->hystart_enabled && state->snd_cwnd <= state->ssthresh
-        && state->snd_cwnd >= state->hystart_low_window * state->snd_effmss)
+    // HyStart only acts in slow start; hystartUpdate() keeps its rounds at every window
+    // and looks for the exit only from the low window on.
+    if (state->hystart_enabled && state->snd_cwnd <= state->ssthresh)
         hystartUpdate(rtt);
 }
 
@@ -400,6 +399,12 @@ void TcpCubic::hystartUpdate(const simtime_t& delay)
     // sample away and delay every delay check by one ACK.
     if (seqGreater(state->snd_una, state->hystart_end_seq))
         hystartReset();
+
+    // Only once the window is large enough for the detectors to be meaningful. Linux
+    // checks the low window after the start of a new round (tcp_cubic.c:389-394), so the
+    // rounds also start and end below it.
+    if (state->snd_cwnd < state->hystart_low_window * state->snd_effmss)
+        return;
 
     simtime_t now = simTime();
 
