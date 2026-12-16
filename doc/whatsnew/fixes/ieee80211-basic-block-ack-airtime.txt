@@ -1,0 +1,3 @@
+Shorter reservations for Basic Block Ack in legacy Wi-Fi
+
+With multiple protection, a positive-duration TXOP now budgets the immediate Basic Block Ack at the rate dictated by the non-HT request. Previously, INET could reserve time for a slower rate the reply could not use. The unused reservation delayed new contention even while the channel was idle.

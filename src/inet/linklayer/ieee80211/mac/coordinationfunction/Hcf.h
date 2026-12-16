@@ -77,6 +77,7 @@ class INET_API Hcf : public ICoordinationFunction, public IFrameSequenceHandler:
     ExchangeTiming computeProtectedExchangeTiming(simtime_t rtsDuration, simtime_t ctsDuration, simtime_t ctsRoundTripTime,
             simtime_t dataDuration, simtime_t dataExchangeDuration) const;
     simtime_t getMultipleProtectionResponseRoundTripTimeBound() const;
+    simtime_t getBasicFallbackAckRoundTripTime(const TxopProcedure *txop) const;
 
   public:
     static simsignal_t edcaCollisionDetectedSignal;

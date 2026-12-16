@@ -343,7 +343,8 @@ class MultipleProtectionSuccessorTest : public cSimpleModule {
             const auto feedbackArrivalEnd = blockAck.end + propagation;
             const auto barAndFeedback = feedbackArrivalEnd - bar.start;
             const auto sameGrantFeedbackEnd = ackArrivalEnd + sifs + barAndFeedback;
-            ASSERT(normalAckData.reservationEnd >= ack.end);
+            if (normalAckData.reservationEnd < ackArrivalEnd)
+                throw cRuntimeError("The Normal Ack arrives after the DATA reservation ends");
             if (ack.start != normalAckData.end + propagation + sifs || blockAck.start != bar.end + propagation + sifs ||
                     sameGrantFeedbackEnd <= grantStart + limit || barGrantStart <= ackArrivalEnd ||
                     bar.start != barGrantStart || feedbackArrivalEnd > barGrantStart + limit ||
