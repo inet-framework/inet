@@ -6,7 +6,7 @@ The claim: the code accepts a constant above 0.
 
 The classes: rfc9438 (0.4, the default, the value of RFC 9438), other (another value above 0),
 invalid (0 and less). The code: at the start of an epoch, K = cbrt((W_max - cwnd) / C)
-(TcpCubic::update()).
+(TcpCubic::cubicUpdate()).
 
 Host under test: host1, with TcpCubic. Observation: the error, and the exit code of the run.
 

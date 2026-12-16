@@ -11,7 +11,7 @@ window at the start of congestion avoidance after a timeout or while W_max is un
 
 The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
 (below 0). The code: while no W_max is known, the ACK count of one increment is at most the
-value (TcpCubic::update()). This test separates "tight" from the other value.
+value (TcpCubic::cubicUpdate()). This test separates "tight" from the other value.
 
 Host under test: host1, with TcpCubic and an initial threshold of 8000 bytes, which sends without
 a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms.
