@@ -1,0 +1,93 @@
+%description:
+
+TcpCubic.cntClamp:rfc9438 -- before the first loss, no cap: the window grows no faster than the curve with K = 0
+and the Reno-friendly estimate.
+
+The claim (TcpCubic.ned): "cap on the per-increment ACK count while no W_max is known: before
+the first loss, and after each RTO, which clears W_max; 0: no cap, as RFC 9438, which grows cwnd
+in the convex region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and
+W_max at the window at the start of congestion avoidance after a timeout or while W_max is
+undefined (sections 4.8 and 4.10); 20 as Linux (tcp_cubic.c:293-294), which ~LinuxTcp sets; a
+cap below the count of the curve grows cwnd faster than RFC 9438 allows".
+
+The classes: rfc9438 (0, the default: no cap), linux (20, the value of Linux, which LinuxTcp
+sets) and tight (a smaller value), invalid (below 0). The code: while no W_max is known, the ACK
+count of one increment is at most the value, and 0 sets no cap (TcpCubic::cubicUpdate()). This
+test separates "rfc9438" from the other values.
+
+RFC 9438: when slow start ends without a loss, W_max is undefined, and congestion avoidance
+follows the curve of Figure 1 "where t is the elapsed time since the beginning of the current
+congestion avoidance stage, K is set to 0, and W_max is set to the congestion window size at the
+beginning of the current congestion avoidance stage" (rfc9438.txt:851-858); in the convex region
+"cwnd MUST be incremented by (target - cwnd)/cwnd for each received new ACK"
+(rfc9438.txt:623-630), and in the Reno-friendly region cwnd SHOULD be set to W_est
+(rfc9438.txt:558-562), which grows by at most one segment per round trip (alpha_cubic at most 1,
+rfc9438.txt:564-584).
+
+Host under test: host1, with TcpCubic and an initial threshold of 40 segments, 57920 bytes, which
+sends 50000000 bytes to host2, whose window is 1000000 bytes, over links of 100 Mbps with a delay
+of 10 ms each: the round trip is about 40.3 ms, the window stays far below the 500000 bytes of
+the path, and no segment is lost. Congestion avoidance starts at about 41 segments without a
+W_max. Within the next second, about 25 round trips, the estimate adds at most 25 segments, and
+the curve with K = 0 adds C * (1 s + RTT)^3 = 0.4 * 1.04^3 = 0.45 segments: cwnd stays below
+about 67 segments. A cap of 20 acknowledged segments per increment grows the window by 5 % per
+round trip, to about 41 * 1.05^25 = 139 segments, and a cap of 2 by up to 1.5 times per round
+trip. Observation: level 3, no congestion event; 1 s after the window reaches the threshold, the
+window is less than that window plus 30 segments.
+
+%# parameter: TcpCubic.cntClamp
+%# class: rfc9438
+%# value: 0
+%# key: *.host1.tcp.conn-*.algorithm.cntClamp
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static const double SSTHRESH = 57920;     // the initial threshold of host1: 40 segments
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpCubicCntClampRfc9438")
+        // No loss: W_max stays undefined.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent([](const MatchContext& context) { return context.event.value != SSTHRESH; })
+                             .describe("a congestion event of host1: a value of ssthresh other than 57920")
+                             .within(3.0)))
+        .once(on("host1.tcp").signal("cwnd")
+                  .filterValueAtLeast(SSTHRESH)
+                  .first()
+                  .capture("cwndAtStart", [](const PacketEvent& event) { return cValue(event.value); })
+                  .describe("the window reaches the threshold: congestion avoidance starts, with no W_max")
+                  .within(2.0))
+        // At most one segment per round trip from W_est and 0.45 segments from the curve with
+        // K = 0 in 1 s: about 26 segments; a cap of 20 gives about 98. The description gives the
+        // computation.
+        .act(action().after(1.0)
+                 .describe("1 s later: the window grew by less than 30 segments")
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd < {cwndAtStart} + 30 * 1448"));
+}
+
+%activity:
+EV << "TcpCubicCntClampRfc9438 compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.conn-*.algorithm.cntClamp = 0    # the parameter under test
+*.host1.tcp.tcpAlgorithmClass = "TcpCubic"
+*.linkDelay = 10ms
+*.host1.tcp.initialSsthresh = 57920
+*.host2.tcp.advertisedWindow = 1000000
+*.host1.app[0].sendBytes = 50000000B
+sim-time-limit = 3s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpCubicCntClampRfc9438: PASS

@@ -4,9 +4,9 @@ TcpCubic.cntClamp:invalid -- a negative clamp stops the run with an error.
 
 The claim: the code accepts 0 and more.
 
-The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
-(below 0). The code: while no W_max is known, the ACK count of one increment is at most the
-value (TcpCubic::cubicUpdate()).
+The classes: rfc9438 (0, the default: no cap), linux (20, the value of Linux, which LinuxTcp
+sets) and tight (a smaller value), invalid (below 0). The code: while no W_max is known, the ACK
+count of one increment is at most the value, and 0 sets no cap (TcpCubic::cubicUpdate()).
 
 Host under test: host1, with TcpCubic. Observation: the error, and the exit code of the run.
 

@@ -1,0 +1,88 @@
+%description:
+
+RFC 9438 sections 4.3, 4.5 and 4.10 -- while no W_max is known, TcpCubic with its defaults grows cwnd
+in congestion avoidance no faster than the curve with K = 0 and the Reno-friendly estimate allow.
+
+When the first slow start ends without a loss, W_max is undefined; RFC 9438 section 4.10 then sets
+cwnd_prior = cwnd, and congestion avoidance follows the curve of Figure 1 "where t is the elapsed
+time since the beginning of the current congestion avoidance stage, K is set to 0, and W_max is set
+to the congestion window size at the beginning of the current congestion avoidance stage"
+(rfc9438.txt:851-858; section 4.8 says the same for the first congestion avoidance after a timeout,
+rfc9438.txt:745-750). In the convex region "cwnd MUST be incremented by (target - cwnd)/cwnd for each
+received new ACK" (rfc9438.txt:623-630), with target = W_cubic(t + RTT) (rfc9438.txt:475-488); in the
+Reno-friendly region cwnd SHOULD be set to W_est (rfc9438.txt:558-562), which starts at the window of
+the start and grows by alpha_cubic * segments_acked / cwnd at each new ACK (rfc9438.txt:564-578),
+alpha_cubic at most 1 (rfc9438.txt:580-584). So cwnd grows by at most about one segment per round
+trip plus the growth of the curve. Linux bounds the count of acknowledged segments of one increment
+by 20 while no W_max is known (tcp_cubic.c:293-294), so cwnd grows by at least one segment per 20
+acknowledged segments, 5 % per round trip, and INET does the same with cntClamp = 20, which
+LinuxTcp sets (TcpCubic.ned:21; TcpCubic::cubicUpdate()). The defaults of TcpCubic follow the RFC
+(rule D2-B; decision R10.3 of the TCP test repairs): cntClamp = 0, no cap.
+
+Host A (host1, TcpCubic with its defaults, an initial threshold of 40 segments, 57920 bytes) sends
+50000000 bytes to host2, whose window is 1000000 bytes, over links of 100 Mbps with a delay of 10 ms
+each: the round trip is about 40.3 ms, and the window stays far below the 500000 bytes of the path,
+so no queue builds and no segment is lost. The window reaches the threshold in slow start, about
+41 segments, and congestion avoidance starts without a W_max. Within the next second, about 25 round
+trips, the estimate W_est adds at most 25 segments, and the curve with K = 0 adds
+C * (1 s + RTT)^3 = 0.4 * 1.04^3 = 0.45 segments: cwnd stays below about 67 segments. With the bound
+of 20, cwnd grows by 5 % per round trip, to about 41 * 1.05^25 = 139 segments.
+
+Observation: level 3, no congestion event; 1 s after the window reaches the threshold, the window is
+less than that window plus 30 segments. The bound lies 4 segments above the growth that RFC 9438
+allows and far below the growth with the bound of 20 acknowledged segments.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static const double SSTHRESH = 57920;     // the initial threshold of host1: 40 segments
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9438GrowthWithoutWmax")
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        // No loss: W_max stays undefined.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .filterEvent([](const MatchContext& context) { return context.event.value != SSTHRESH; })
+                             .describe("a congestion event of host1: a value of ssthresh other than 57920")
+                             .within(3.0)))
+        .once(on("host1.tcp").signal("cwnd")
+                  .filterValueAtLeast(SSTHRESH)
+                  .first()
+                  .capture("cwndAtStart", [](const PacketEvent& event) { return cValue(event.value); })
+                  .describe("the window reaches the threshold: congestion avoidance starts, with no W_max")
+                  .within(2.0))
+        // At most one segment per round trip from W_est (alpha_cubic <= 1) and 0.45 segments from
+        // the curve with K = 0 in 1 s: about 26 segments; the bound of 20 acknowledged segments
+        // per increment gives about 98. The description gives the computation.
+        .act(action().after(1.0)
+                 .describe("1 s later: the window grew by less than 30 segments")
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd < {cwndAtStart} + 30 * 1448"));
+}
+
+%activity:
+EV << "Rfc9438GrowthWithoutWmax compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "TcpCubic"
+*.linkDelay = 10ms
+*.host1.tcp.initialSsthresh = 57920
+*.host2.tcp.advertisedWindow = 1000000
+*.host1.app[0].sendBytes = 50000000B
+sim-time-limit = 3s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9438GrowthWithoutWmax: PASS

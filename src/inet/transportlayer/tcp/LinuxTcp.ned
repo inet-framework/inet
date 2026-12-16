@@ -33,6 +33,8 @@ simple LinuxTcp extends Tcp
         // the lost data, plus the retransmitted data; without SACK, tcp_add_reno_sack() counts each duplicate ACK
         bytesInFlightRule = default("linux");
         conn*.algorithm.hystartEnabled = default(true);
+        // bictcp_update(): while no W_max is known, CUBIC grows cwnd by at least one segment for each 20 acknowledged
+        conn*.algorithm.cntClamp = default(20);
         // cubictcp_recalc_ssthresh(): CUBIC takes ssthresh from cwnd in whole segments
         conn*.algorithm.ssthreshRule = default("linux");
         // bictcp_update(): the Reno-friendly estimate of CUBIC grows by the fixed 0.53 segments per round trip
