@@ -514,6 +514,7 @@ void Rfc6675Recovery::receivedDuplicateAck()
 
 bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, const TcpOptionSack& option)
 {
+    rackAdvancedBySackOption = false;
     if (option.getLength() % 8 != 2) {
         EV_ERROR << "ERROR: option length incorrect\n";
         return false;
@@ -761,7 +762,7 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
             continue;
         simtime_t xmit = region.lastSentTime;
         simtime_t rtt = simTime() - xmit;
-        if (region.transmitCount > 1 && state->minRtt > 0 && rtt < state->minRtt)
+        if (region.transmitCount > 1 && isRackRttAmbiguous(rtt))
             continue;
         if (xmit > state->rackXmitTime
             || (xmit == state->rackXmitTime && seqGreater(region.endSeqNum, state->rackEndSeq)))
@@ -769,6 +770,8 @@ uint32_t Rfc6675Recovery::rackDetectAndMarkLost(bool fromReoTimer)
             state->rackXmitTime = xmit;
             state->rackEndSeq = region.endSeqNum;
             state->rackRtt = rtt;
+            if (!fromReoTimer)
+                rackAdvancedBySackOption = true;
         }
     }
 
@@ -931,7 +934,7 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
         // minimum RTT is ambiguous (RFC 8985 step 2, second condition)
         simtime_t xmit = region.lastSentTime;
         simtime_t rtt = simTime() - xmit;
-        if (retransmitted && state->minRtt > 0 && rtt < state->minRtt)
+        if (retransmitted && isRackRttAmbiguous(rtt))
             continue;
         // RACK.rtt takes the RTT of the last segment processed, in the order of Linux
         // 7.1.3: tcp_ack() tags the SACKed segments (tcp_sacktag_write_queue(), here
@@ -950,6 +953,17 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
             state->rackEndSeq = region.endSeqNum;
         }
     }
+}
+
+bool Rfc6675Recovery::isRackRttAmbiguous(simtime_t rtt) const
+{
+    // "The segment was last retransmitted less than RACK.min_rtt ago" (rfc8985.txt:670,
+    // 701). Before the first RTT sample (minRtt 0) the RFC gives no value, so a
+    // retransmission counts as ambiguous, as in Linux, whose minimum starts at ~0U
+    // (tcp_init_sock(), tcp.c:442; tcp_rack_advance(), tcp_input.c:1589): else the
+    // segment that RFC 8985 takes last, the most recently sent one, gives RACK.rtt the
+    // RTT of a spurious retransmission, which "could be vastly underestimated".
+    return state->minRtt == SIMTIME_ZERO || rtt < state->minRtt;
 }
 
 void Rfc6675Recovery::rackDetectAfterCumulativeAck()
