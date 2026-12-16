@@ -7,13 +7,15 @@ The claim (TcpCubic.ned): "never grow slower than the Reno-friendly estimate of 
 estimate".
 
 The classes: on (true, the default) and off (false). The code: with the estimate, the window
-grows at least as fast as the Reno-friendly estimate (TcpCubic::update()); without it, it
+grows at least as fast as the Reno-friendly estimate (TcpCubic::cubicUpdate()); without it, it
 follows the cubic curve, which stays below W_max until K. This test separates "off" from the other value.
 
 Host under test: host1, with TcpCubic and without SACK, which sends 5000000 bytes to host2,
 whose window is 1000000 bytes; the round trip is 40 ms, and the tap drops the 15th data
-segment once. K is about 3 s. Observation: level 3, at 2.6 s, about 2.2 s after the loss,
-the window is not above W_max: the cubic curve before K.
+segment once, at a window of 17 segments, W_max. The epoch after the loss starts at ssthresh,
+0.7 * 17 = 11.9 segments, 11 in whole segments (tcp_cubic.c:352), so K = cbrt((17 - 11) / 0.4) =
+2.47 s. Observation: level 3, at 2.6 s, about 2.2 s after the loss, the window is not above
+W_max: the cubic curve before K.
 
 %# parameter: TcpCubic.tcpFriendliness
 %# class: off

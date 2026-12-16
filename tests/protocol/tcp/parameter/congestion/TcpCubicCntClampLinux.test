@@ -14,7 +14,7 @@ each time the acknowledged segments reach cnt (tcp_cong.c:478-483).
 
 The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
 (below 0). The code: while no W_max is known, the count of acknowledged segments of one
-increment is at most the value (TcpCubic::update()). This test separates "linux" from the other value.
+increment is at most the value (TcpCubic::cubicUpdate()). This test separates "linux" from the other value.
 
 Host under test: host1, with TcpCubic and an initial threshold of 30000 bytes, which sends
 without a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms, and a segment
