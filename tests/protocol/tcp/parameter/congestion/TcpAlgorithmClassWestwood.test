@@ -10,16 +10,16 @@ the default, TcpReno the value of LegacyTcp, TcpCubic of LinuxTcp), qualified-al
 qualified NED type name), unknown (a name without a NED type: an error) and socket-override
 (the open command of a socket selects another algorithm). Each test of an algorithm checks a
 behavior that none of the other eight algorithms shows. The code:
-TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates TcpWestwood: TcpVegas inflates the window too but sets no threshold at
-a fast retransmit, TcpNewReno, TcpReno, DcTcp and TcpCubic keep the window flat during the
+TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates TcpWestwood: TcpVegas inflates the window too but sets the threshold to
+half the data in flight, TcpNewReno, TcpReno, DcTcp and TcpCubic keep the window flat during the
 recovery, TcpTahoe drops it to one segment, and TcpNoCongestionControl and DumbTcp have no
 window.
 
 Host under test: host1, without SACK, which sends 100000 bytes; the round trip is 40 ms, and
 the tap drops the 7th data segment once. Observation: level 2, a slow-start threshold at the
 loss, then a window of at least two segments, and then a larger window: the next duplicate
-ACK adds a segment. The threshold comes in the same instant as the fast retransmission, which
-separates it from the threshold that TcpVegas sets when it leaves slow start.
+ACK adds a segment. The threshold comes in the same instant as the fast retransmission;
+TcpVegas sets one there too, half the data in flight, which the value of level 3 separates.
 
 Level 3, the value of the threshold. The source is the paper of TcpWestwood (rule D3 of the
 plan: an algorithm without an RFC follows its paper), "TCP Westwood: congestion control with

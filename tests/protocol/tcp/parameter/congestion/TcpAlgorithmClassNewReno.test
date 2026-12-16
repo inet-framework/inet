@@ -12,8 +12,8 @@ qualified NED type name), unknown (a name without a NED type: an error) and sock
 behavior that none of the other eight algorithms shows. The code:
 TcpConnection::createTcpAlgorithm() and the classes of the algorithms. This test separates TcpNewReno: TcpCubic reduces to 0.7 of the window, TcpTahoe drops the
 window to one segment, TcpReno, DcTcp and TcpWestwood leave the recovery at a partial ACK,
-TcpVegas sets no threshold at a fast retransmit, and TcpNoCongestionControl and DumbTcp have
-no fast retransmit.
+TcpVegas holds the window in every other round trip of slow start, and TcpNoCongestionControl
+and DumbTcp grow no window and have no fast retransmit.
 
 Host under test: host1, without SACK (a precondition: with SACK, the recovery of RFC 6675 is
 the same for TcpNewReno, TcpReno and DcTcp), which sends 100000 bytes; the round trip is 40
@@ -21,6 +21,15 @@ ms, and the tap drops the 15th and the 17th data segment once. Observation: leve
 first slow-start threshold is about half the window before the loss, and the window never
 falls below two segments without a timeout; level 1, the partial ACK that comes after the
 retransmission of the 15th segment makes host1 retransmit the 17th at once.
+
+Level 2, slow start: up to the first slow-start threshold, each ACK of new data grows cwnd in
+its instant. RFC 5681 recommends "cwnd += min (N, SMSS)" for each ACK, "where N is the number of
+previously unacknowledged bytes acknowledged in the incoming ACK" (rfc5681.txt:297-303), and
+host1 uses its window here (a precondition of cwndLimitedSlowStart, Tcp.ned:538: 100000 bytes
+wait in the send buffer). The slow start of Vegas "allows exponential growth only every other
+RTT. In between, the congestion window stays fixed" (Vegas paper p. 12, Brakmo and Peterson,
+IEEE JSAC 13(8), 1995), so an ACK of the round trip in between leaves cwnd unchanged, and
+TcpVegas fails.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: newreno
@@ -30,11 +39,53 @@ retransmission of the 15th segment makes host1 retransmit the 17th at once.
 
 %includes:
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
+
+// Slow start, from the signals of host1: an ACK of new data whose instant shows no larger cwnd.
+static double lastWindow = -1;       // the last value of cwnd
+static bool inSlowStart = true;      // up to the first finite ssthresh
+static bool growthPending = false;   // the last ACK of new data in slow start has not grown cwnd yet
+static bool hasAck = false;
+static uint32_t highestAcked = 0;    // the highest ACK number that host1 has received
+
+static bool noteGrowth(const MatchContext& context)
+{
+    if (context.event.value > lastWindow)
+        growthPending = false;
+    lastWindow = context.event.value;
+    return false;
+}
+
+static bool noteSlowStartEnd(const MatchContext& context)
+{
+    if (context.event.value < 1e8)
+        inSlowStart = false;
+    return false;
+}
+
+// Each packet that host1 receives comes after the processing of the one before it, so the ACK
+// of new data before it must have grown cwnd by now.
+static bool isAckHeldInSlowStart(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    bool held = inSlowStart && growthPending;
+    if (held)
+        EV_INFO << "an ACK of new data in slow start left cwnd at " << lastWindow << "\n";
+    if (!evalPacketField(packet, "tcp.synBit").boolValue() && evalPacketField(packet, "tcp.ackBit").boolValue()) {
+        uint32_t ackNo = (uint32_t)evalPacketField(packet, "tcp.ackNo").intValue();
+        if (!hasAck || (int32_t)(ackNo - highestAcked) > 0) {
+            hasAck = true;
+            highestAcked = ackNo;
+            growthPending = inSlowStart;
+        }
+    }
+    return held;
+}
 
 Define_ProtocolTestProgram()
 {
@@ -53,6 +104,11 @@ Define_ProtocolTestProgram()
                                         .captureMin("smallestCwnd", "value")
                                         .within(4.0)))
         .meanwhile(never(on("host1.tcp").signal("numRtos").describe("a retransmission timeout").within(4.0)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteSlowStartEnd).within(4.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteGrowth).within(4.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower").filterEvent(isAckHeldInSlowStart)
+                             .describe("an ACK of new data in slow start that leaves cwnd unchanged")
+                             .within(4.0)))
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
                   .first()

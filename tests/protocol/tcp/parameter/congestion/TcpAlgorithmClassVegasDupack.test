@@ -1,20 +1,71 @@
 %description:
 
-Tcp.tcpAlgorithmClass:vegas-dupack -- a fast retransmission of Vegas keeps 3/4 of the window plus three segments.
+Tcp.tcpAlgorithmClass:vegas-dupack -- Vegas retransmits at the first duplicate ACK when the segment is older than its timeout, and then halves the threshold.
 
-The claim (Tcp.ned): "the NED type of the algorithm of each connection"; the comment of
-each algorithm module names its behavior. The claim of TcpVegas (its NED comment, after Linux): at a fast retransmission,
-the window becomes 3/4 of the window in segments plus three segments.
+The claim (Tcp.ned): "the NED type of the algorithm of each connection"; TcpVegas is the
+algorithm of Brakmo and Peterson ("TCP Vegas: End to End Congestion Avoidance on a Global
+Internet", IEEE JSAC 13(8), 1995, the Vegas paper below; by rule D3 its paper decides the rules
+of Vegas, and RFC 5681 decides what the paper does not give).
 
-The class vegas-dupack: TcpVegas::receivedDuplicateAck() retransmits the segment at the third
-duplicate ACK, or earlier when its fine-grained timer has expired, and sets the window to
-(w - w/4 + 3) segments, where w is min(cwnd, snd_wnd) in segments. This facet comes from the coverage gap loop: no test reached the code of this part. This test separates
-"vegas" from the algorithms that halve the window and from TcpCubic.
+The rule of the retransmission is the paper: "When a duplicate ACK is received, Vegas checks to
+see if the difference between the current time and the timestamp recorded for the relevant
+segment is greater than the timeout value. If it is, then Vegas retransmits the segment without
+having to wait for n (3) duplicate ACKs" (Vegas paper p. 4). The paper gives no formula of the
+timeout value. Vegas computes it from its "more accurate RTT estimate" (p. 4), as the timeout of
+Reno "is based on round trip time (RTT) and variance estimates" (p. 4), and such a timeout is at
+least the smoothed RTT (RTO = SRTT + max (G, K*RTTVAR), rfc6298.txt:155). On this path each RTT
+sample is at least the round trip of 40 ms, and the timeout stays near it. So a segment of at
+most 10 ms is young, and a segment of about 0.18 s is old. The test checks one young and one old
+segment; it does not check where between them the timeout lies.
 
-Host under test: host1, with TcpVegas, without SACK (precondition); host1 sends 100000 bytes at
-0.2 s, and the tap drops the 15th data segment the first time. Observation: level 2, the window
-that host1 sets before the retransmission is (w - w/4 + 3) segments, where w is the window
-just before it.
+The response is Reno's: Vegas "extends Reno's retransmission mechanisms" (p. 4), "only decreases
+the congestion window if the retransmitted segment was previously sent after the last decrease"
+(p. 5), and names no amount of its own. The paper gives the response of Reno: "The threshold
+window (1) is set to half the value that the congestion window had before the losses" (p. 20).
+RFC 5681: "a TCP MUST set ssthresh to no more than the value given in equation (4)", ssthresh =
+max(FlightSize / 2, 2*SMSS), and cwnd becomes ssthresh plus 3*SMSS (rfc5681.txt:379, 483-489).
+So host1 sets ssthresh in the instant of the retransmission, and after it ssthresh is at most
+max(cwnd / 2, FlightSize / 2, 2*SMSS), and cwnd at most that plus 3*SMSS, where cwnd and
+FlightSize are the values at the arrival of the duplicate ACK (FlightSize without the data that
+Limited Transmit sends at it, rfc5681.txt:484-486) and SMSS is 1460 bytes, the MSS of the
+handshake (a segment carries 1448 bytes of data with the timestamp option; the larger value
+gives the larger bound). Neither source gives the rule of 3/4 of the window that
+TcpVegas::receivedDuplicateAck() applies, and Linux halves too (`.ssthresh = tcp_reno_ssthresh`,
+tcp_vegas.c:317).
+
+The classes: the nine algorithms of the package inet.transportlayer.tcp.flavours (TcpNewReno is
+the default, TcpReno the value of LegacyTcp, TcpCubic of LinuxTcp), qualified-alias (a
+qualified NED type name), unknown (a name without a NED type: an error) and socket-override
+(the open command of a socket selects another algorithm). Each test of an algorithm checks a
+behavior that none of the other eight algorithms shows. The code:
+TcpConnection::createTcpAlgorithm() and TcpVegas::receivedDuplicateAck(). This test separates
+"vegas-dupack" by the retransmission at the first duplicate ACK: without SACK there is no RACK
+(Tcp.ned:543), so TcpNewReno, TcpReno, TcpTahoe, TcpWestwood, DcTcp and TcpCubic retransmit at
+the third duplicate ACK, and TcpNoCongestionControl and DumbTcp only at a timeout.
+
+Host under test: host1, with TcpVegas, without SACK (precondition); the round trip is 40 ms;
+host1 writes 1 segment (1448 bytes) at 0.15 s, 20 segments (28960 bytes) at 0.2 s and 10
+segments (14480 bytes) at 0.5 s. host2 acknowledges each segment at once (delayedAckFrameCount
+1; RFC 9293 SHLD-19 asks for an ACK for at least each second full-sized segment,
+rfc9293.txt:2328-2332), so each RTT sample is a round trip of the path, not the time of a
+delayed ACK.
+
+The young segment: the tap repeats the ACK of the write at 0.15 s 15 ms after it, about 5 ms
+after host1 sends the first segment of the write at 0.2 s. The copy is a duplicate ACK
+(rfc5681.txt:178-185): host1 has data outstanding, the copy carries no data, and its number and
+its window are those of the last ACK. Its relevant segment, the first of the write at 0.2 s, is
+at most 10 ms old, a quarter of the round trip, so Vegas does not retransmit it.
+
+The old segment: the tap drops the last segment of the write at 0.2 s, the first time. The first
+segment of the write at 0.5 s brings the first duplicate ACK of that loss at about 0.54 s, when
+the dropped segment is about 0.18 s old, more than four round trips; the retransmission timer
+(1 s) has not expired.
+
+Observation: level 2, the copy arrives at most 10 ms after the young segment, with data
+outstanding and no higher ACK before it, and host1 does not send the young segment again in the
+30 ms after the copy; host1 sends the dropped segment again in the instant of the first
+duplicate ACK of the loss, and signals ssthresh in that instant; at the second duplicate ACK,
+ssthresh and cwnd are within the bounds above.
 
 %# parameter: Tcp.tcpAlgorithmClass
 %# class: vegas-dupack
@@ -23,48 +74,144 @@ just before it.
 %# expected-result: PASS
 
 %includes:
+#include <algorithm>
 #include "ProtocolTest.h"
+#include "PacketField.h"
 
 %global:
 
 using namespace inet;
 using namespace inet::protocoltest;
 
-// The window before the last change and after it: the reduction of Vegas changes the window
-// just before the retransmission.
-static double windowBefore = 0, windowLast = 0;
+static const double SMSS = 1460; // the MSS of the handshake; a segment carries 1448 bytes of data
 
-static bool noteWindow(const MatchContext& context)
+// The values of host1 from its signals, and its data from the wire.
+static double windowNow = -1;     // the last value of cwnd
+static double thresholdNow = -1;  // the last value of ssthresh
+static double thresholdAt = -1;   // the time of the last ssthresh signal
+static double highestSent = -1;   // one past the highest octet of data host1 has sent
+static double highestAcked = -1;  // the highest ACK number that host1 has received
+static double windowAtDupAck = -1, flightAtDupAck = -1; // at the arrival of the first duplicate ACK of the loss
+
+static bool noteWindow(const MatchContext& context) { windowNow = context.event.value; return false; }
+
+static bool noteThreshold(const MatchContext& context)
 {
-    windowBefore = windowLast;
-    windowLast = context.event.value;
+    thresholdNow = context.event.value;
+    thresholdAt = context.event.time.dbl();
+    return false;
+}
+
+static bool noteSent(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    double length = packet->getByteLength() - evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B");
+    if (length > 0)
+        highestSent = std::max(highestSent, (double)evalPacketField(packet, "tcp.sequenceNo").intValue() + length);
+    return false;
+}
+
+static bool noteAck(const MatchContext& context)
+{
+    highestAcked = std::max(highestAcked, (double)evalPacketField(context.event.packet, "tcp.ackNo").intValue());
+    return false;
+}
+
+static cValue timeOfEvent(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+// The copy of the ACK: a duplicate ACK (rfc5681.txt:178-185) whose relevant segment is at most 10 ms old.
+static bool isYoungDuplicateAck(const MatchContext& context)
+{
+    double ackNo = (double)evalPacketField(context.event.packet, "tcp.ackNo").intValue();
+    double age = context.event.time.dbl() - context.get("youngSentAt").doubleValue();
+    EV_INFO << "the copy: the relevant segment is " << age * 1000 << " ms old, " << highestSent - ackNo << " bytes outstanding\n";
+    return age > 0 && age <= 0.01 && highestSent > ackNo && highestAcked <= ackNo;
+}
+
+// The first duplicate ACK of the loss: cwnd and FlightSize before host1 processes it.
+static bool noteDupAck(const MatchContext& context)
+{
+    windowAtDupAck = windowNow;
+    flightAtDupAck = highestSent - (double)evalPacketField(context.event.packet, "tcp.ackNo").intValue();
     return true;
+}
+
+// RFC 5681 equation (4) and step 3 (rfc5681.txt:379, 483-489), with the half window of Reno in the
+// Vegas paper (p. 20): ssthresh set in the instant of the retransmission, at most max(cwnd / 2,
+// FlightSize / 2, 2*SMSS), and cwnd at most that plus 3*SMSS.
+static bool withinTheBounds(const MatchContext& context)
+{
+    double bound = std::max({windowAtDupAck / 2, flightAtDupAck / 2, 2 * SMSS});
+    double retransmittedAt = context.get("firstDupAckAt").doubleValue();
+    EV_INFO << "cwnd before " << windowAtDupAck << ", FlightSize " << flightAtDupAck << ": ssthresh " << thresholdNow
+            << " signalled at " << thresholdAt << " (the retransmission at " << retransmittedAt << "; at most " << bound
+            << "), cwnd " << windowNow << " (at most " << bound + 3 * SMSS << ")\n";
+    return windowAtDupAck > 0 && flightAtDupAck > 0 && thresholdAt == retransmittedAt && thresholdNow <= bound && windowNow <= bound + 3 * SMSS;
 }
 
 Define_ProtocolTestProgram()
 {
     return ProtocolTest("TcpAlgorithmClassVegasDupack")
-        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
-                     .describe("the 15th data segment of host1, the first time"))
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 20 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the last segment of the write at 0.2 s, the first time"))
+        .intercept(tap("tap").from("host2").filterPacket("tcp.ackNo == {isn} + 1 + 1448").nth(1).duplicate(0.015)
+                     .describe("the ACK of the write at 0.15 s, and a copy of it 15 ms later"))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .capture("isn", "tcp.sequenceNo")
              .describe("the SYN of host1")
              .within(0.5))
-        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
-                                        .filterEvent(noteWindow)
-                                        .within(4.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteWindow).within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteThreshold).within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower").filterEvent(noteSent).within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("packetReceivedFromLower").filterEvent(noteAck).within(2.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 1448")
+                  .first()
+                  .describe("the ACK of the write at 0.15 s")
+                  .within(1.0))
         .once(on("host1.tcp").signal("packetSentToLower")
-                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && pk.dataLength > tcp.headerLength")
-                  .nth(2)
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1448 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .capture("youngSentAt", timeOfEvent)
+                  .describe("the young segment: the first segment of the write at 0.2 s")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 1448")
+                  .first()
+                  .assertEvent(isYoungDuplicateAck)
+                  .describe("the copy of the ACK: a duplicate ACK for the young segment")
+                  .within(1.0))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1448 && pk.dataLength > tcp.headerLength")
+                  .describe("host1 sends the young segment again")
+                  .within(0.03)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 20 * 1448")
+                  .first()
+                  .describe("the ACK of the 20 segments before the dropped one")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 20 * 1448")
+                  .filterEvent(noteDupAck)
+                  .first()
+                  .capture("firstDupAckAt", timeOfEvent)
+                  .describe("the first duplicate ACK of the loss, which the first segment of the write at 0.5 s brings")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 20 * 1448 && pk.dataLength > tcp.headerLength")
+                  .first()
                   .assertEvent([](const MatchContext& context) {
-                      double before = windowBefore, last = windowLast;
-                      double mss = 1460; // snd_mss: the MSS of the handshake
-                      double w = std::floor(before / mss);
-                      return std::fabs(last - (w - std::floor(w / 4) + 3) * mss) < 1;
+                      return context.event.time.dbl() == context.get("firstDupAckAt").doubleValue();
                   })
-                  .describe("the retransmission of the 15th segment")
-                  .within(2.0));
+                  .describe("the retransmission of the dropped segment, in the instant of the first duplicate ACK of the loss")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 20 * 1448")
+                  .first()
+                  .assertEvent(withinTheBounds)
+                  .describe("the second duplicate ACK: ssthresh set at the retransmission, and ssthresh and cwnd within the bounds")
+                  .within(1.0));
 }
 
 %activity:
@@ -75,8 +222,11 @@ EV << "TcpAlgorithmClassVegasDupack compiled\n";
 [General]
 *.host1.tcp.tcpAlgorithmClass = "TcpVegas"    # the parameter under test
 *.linkDelay = 10ms
-*.host1.app[0].sendBytes = 100000B
+*.host1.app[0].sendScript = "0.15 1448; 0.2 28960; 0.5 14480"
+*.host1.app[0].sendBytes = 0B
 *.host1.tcp.sackSupport = false
+# an ACK for each segment (RFC 9293 SHLD-19 allows it), so each RTT sample is a round trip of the path
+*.host2.tcp.delayedAckFrameCount = 1
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
