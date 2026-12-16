@@ -82,7 +82,7 @@ print "$key x$count\n" if $count;
 %# after it carries the MSS of 986 (tcp_input.c:3102). As in tcp_mtu_probe_1,
 %# search_low rises only at the ACK of a probe, as Linux (tcp_input.c:3100): the acknowledged segments of 600 bytes
 %# (MTU 640) are no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
-%# rfc4821.txt:826-829); Tcp.ned:580 names this departure.
+%# rfc4821.txt:826-829); Tcp.ned:581 names this departure.
 %contains: postrun-command(1).out
 [1.021 B040] A.1000 < B.2000: A 23687:24910(1223) ack 1 win 16384 # dropping, larger than the path MTU
 [1.021 B041] A.1000 < B.2000: A 24910:25896(986) ack 1 win 16384 

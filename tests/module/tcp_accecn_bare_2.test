@@ -2,7 +2,7 @@
 Tests that with accEcnBareTimeWaitAck=true the ACK of a time-wait socket
 carries neither the ACE field nor the AccECN option, as the ACK of Linux
 tcp_v4_send_ack(), which sets only the ACK bit and writes only the timestamp
-option (tcp_ipv4.c:925-945); Tcp.ned:573 says both, and Tcp.ned:572 leaves
+option (tcp_ipv4.c:925-945); Tcp.ned:574 says both, and Tcp.ned:573 leaves
 these ACKs out of the option of accEcnOptionPolicy "linux". RFC 9768 asks for
 the ACE field on each ACK with SYN=0 (section 3.2.2.2: MUST,
 rfc9768.txt:1331-1334), so the value true departs from that MUST. The

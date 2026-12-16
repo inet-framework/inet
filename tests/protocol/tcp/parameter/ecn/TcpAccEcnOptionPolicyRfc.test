@@ -2,7 +2,7 @@
 
 Tcp.accEcnOptionPolicy:rfc -- the SYN-ACK carries the AccECN option of kind 172.
 
-The claim (Tcp.ned:572): "AccECN: when the option goes out and which fields it has. "rfc": the
+The claim (Tcp.ned:573): "AccECN: when the option goes out and which fields it has. "rfc": the
 recommended scheme of RFC 9768 section 3.2.3.3: ... in the order that needs fewer fields, and in
 order 0 (kind 172) when both orders need the same number, which RFC 9768 leaves free (section
 3.2.3: "whichever order is more efficient"), and with each field, in order 0, on the SYN-ACK and
@@ -23,7 +23,7 @@ preconditions). Observation: level 1, the SYN-ACK of host2 has an option of kind
 kind 174. The SYN-ACK carries each field, so both orders need the same number of fields (Table 5
 of RFC 9768). RFC 9768 then allows either kind ("the Data Receiver can use whichever order is
 more efficient", rfc9768.txt:1693-1694; the kind follows the order, 1708-1709), and the NED
-fixes order 0, kind 172, for "rfc" (Tcp.ned:572).
+fixes order 0, kind 172, for "rfc" (Tcp.ned:573).
 
 %# parameter: Tcp.accEcnOptionPolicy
 %# class: rfc

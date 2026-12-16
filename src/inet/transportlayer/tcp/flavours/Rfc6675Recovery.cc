@@ -918,6 +918,14 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
     auto rexmitQueue = conn->getRexmitQueue();
     if (rexmitQueue == nullptr)
         return;
+    // the most recently sent segment that this ACK has delivered so far: the reference, if
+    // the SACK option of this ACK advanced it
+    simtime_t newestXmit = -1;
+    uint32_t newestEndSeq = 0;
+    if (rackAdvancedBySackOption && state->newSackInSegment) {
+        newestXmit = state->rackXmitTime;
+        newestEndSeq = state->rackEndSeq;
+    }
     for (const auto& region : rexmitQueue->rexmitQueue) {
         if (!seqLE(region.endSeqNum, toSeq))
             break; // a part of a segment is not acknowledged (Linux tcp_tso_acked())
@@ -936,15 +944,21 @@ void Rfc6675Recovery::rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSe
         simtime_t rtt = simTime() - xmit;
         if (retransmitted && isRackRttAmbiguous(rtt))
             continue;
-        // RACK.rtt takes the RTT of the last segment processed, in the order of Linux
-        // 7.1.3: tcp_ack() tags the SACKed segments (tcp_sacktag_write_queue(), here
-        // rackDetectAndMarkLost() at the SACK option) before tcp_clean_rtx_queue() takes
-        // the cumulatively acknowledged ones in sequence order. RFC 8985 step 2 takes the
-        // segments in ascending order of Segment.xmit_ts, so its RACK.rtt is that of the
-        // most recently sent one. The two differ when the segment processed last was sent
-        // before another segment of this ACK, for example a segment whose ACK the receiver
-        // delayed: then RACK.rtt is longer here, and RACK waits longer before it marks.
-        state->rackRtt = rtt;
+        // RFC 8985 step 2 takes the segments that the ACK newly acknowledges "in ascending
+        // order of Segment.xmit_ts" and sets RACK.rtt for each, so RACK.rtt is the RTT of
+        // the most recently sent one (rfc8985.txt:565-569, 694-704; rule D2-B). Linux 7.1.3
+        // keeps the RTT of the segment that it processes last: tcp_ack() tags the SACKed
+        // segments before tcp_clean_rtx_queue() takes the cumulatively acknowledged ones in
+        // sequence order (tcp_rack_advance(), tcp_input.c:1603), so an older segment whose
+        // ACK the receiver delayed gives a longer RACK.rtt there, and RACK marks later.
+        // rackRttOrder "linux" keeps that order.
+        if (state->linuxRackRttOrder || newestXmit < 0 || xmit > newestXmit
+            || (xmit == newestXmit && seqGreater(region.endSeqNum, newestEndSeq)))
+        {
+            newestXmit = xmit;
+            newestEndSeq = region.endSeqNum;
+            state->rackRtt = rtt;
+        }
         rackAdvancedByCumulativeAck = true;
         if (xmit > state->rackXmitTime
             || (xmit == state->rackXmitTime && seqGreater(region.endSeqNum, state->rackEndSeq)))

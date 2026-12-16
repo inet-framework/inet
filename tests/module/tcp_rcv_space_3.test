@@ -2,7 +2,7 @@
 Tests the receive buffer of LinuxTcp, the tcp_rmem[1] of Linux, 131072 bytes.
 The transfer is the one of tcp_rcv_space_1, but no parameter sets a receive
 buffer: with the defaults of LinuxTcp, auto-tuning acts (windowAutoTuning,
-LinuxTcp.ned:66; Linux tcp_moderate_rcvbuf = 1, tcp_ipv4.c:3471), both hosts
+LinuxTcp.ned:67; Linux tcp_moderate_rcvbuf = 1, tcp_ipv4.c:3471), both hosts
 announce the window scale of receiveBufferMax, 10, and Dynamic Right-Sizing
 grows the buffer of the server above 131072 bytes: tcp_rcvbuf_grow() sets the
 buffer of a window of at least twice the bytes that the application read in one

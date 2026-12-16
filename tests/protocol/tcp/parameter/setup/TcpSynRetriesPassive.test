@@ -13,7 +13,7 @@ SYN-ACK goes only once.
 
 Host under test: host2, the passive opener; until 7.5 s the tap drops each segment of host1
 after the SYN, so the handshake never completes at host2. host2 sends its SYN-ACK at 0.1 s and
-again after timeouts of 1 s and 2 s (the initial RTO of 1 s, doubled, Tcp.ned:559;
+again after timeouts of 1 s and 2 s (the initial RTO of 1 s, doubled, Tcp.ned:560;
 rfc6298.txt:261-263), at 1.1 s and 3.1 s; after the second retransmission the next timeout, at
 7.1 s, ends the open, as the timer of a Linux request socket drops the request at the expiry
 after its last retransmission (inet_connection_sock.c:836). Observation: level 1, three SYN-ACKs of host2 within 9 s; and the open has

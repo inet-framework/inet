@@ -88,7 +88,7 @@ print "$key x$count\n" if $count;
 %# value indicated in the message", rfc4821.txt:1071-1073). The server sends the probe range again (in pieces of at
 %# most 960 bytes, see the next check) and then new data. The retransmission ends the probe as inconclusive
 %# (tcp_output.c:3557-3559), so search_low stays 552, and the next probe carries tcp_mtu_to_mss((552 + 1000) / 2) =
-%# 736 bytes (tcp_output.c:2712-2713) among the segments of 600. They keep 600 bytes by the rule of INET (Tcp.ned:580):
+%# 736 bytes (tcp_output.c:2712-2713) among the segments of 600. They keep 600 bytes by the rule of INET (Tcp.ned:581):
 %# the error caps the MSS at 960, the MSS of the reported MTU, and only the probe range goes again;
 %# Linux caps the MSS at search_low, 512 bytes, at the tcp_sync_mss() of the error (tcp_ipv4.c:393) and sends each
 %# segment in flight again (tcp_simple_retransmit()). Its ACK raises the MSS to 736 (tcp_input.c:3100-3102;

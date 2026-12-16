@@ -62,7 +62,7 @@ Define_ProtocolTestProgram()
              .capture("port1", "tcp.srcPort")
              .describe("the SYN to peer[0]: a cookie request")
              .within(0.5))
-        // The precondition: peer[0] gives a cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:595),
+        // The precondition: peer[0] gives a cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:596),
         // which the client "MUST cache" (rfc7413.txt:491-492).
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {port1}")
@@ -81,7 +81,7 @@ Define_ProtocolTestProgram()
              .describe("the SYN to peer[1]: a cookie request")
              .within(0.5))
         // The two servers have keys of their own (fastopenKey "": a key from the RNG,
-        // Tcp.ned:597), so the cookie of peer[1] differs from that of peer[0], and connection 3
+        // Tcp.ned:598), so the cookie of peer[1] differs from that of peer[0], and connection 3
         // can tell them apart.
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {port2}")

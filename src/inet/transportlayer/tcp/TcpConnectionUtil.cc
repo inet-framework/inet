@@ -1149,6 +1149,7 @@ void TcpConnection::configureStateVariables()
     state->cwndLimitedCongestionAvoidance = tcpMain->par("cwndLimitedCongestionAvoidance");
     state->linuxZeroWindowProbe = !strcmp(tcpMain->par("zeroWindowProbe").stringValue(), "linux");
     state->linuxDuplicateAckWindowRule = !strcmp(tcpMain->par("duplicateAckWindowRule").stringValue(), "linux");
+    state->linuxRackRttOrder = !strcmp(tcpMain->par("rackRttOrder").stringValue(), "linux");
     state->linuxBytesInFlight = !strcmp(tcpMain->par("bytesInFlightRule").stringValue(), "linux");
     state->nagle_enabled = tcpMain->par("nagleEnabled"); // Nagle's algorithm (RFC 896) enabled/disabled
     if (corkSockopt >= 0)

@@ -70,7 +70,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# The handshake gives no RTT sample (seedRttFromHandshake = false, the default, Tcp.ned:565). The first two segments
+%# The handshake gives no RTT sample (seedRttFromHandshake = false, the default, Tcp.ned:566). The first two segments
 %# leave at t=1, and the ACK of 1001 reaches the client at t=1.004, over the two 1 ms links each way: the first RTT
 %# sample, 4 ms, so SRTT is 4 ms (rfc6298.txt:133-135). The probe timeout restarts at this ACK (rfc8985.txt:935-938),
 %# with two segments in flight, to 2*SRTT = 8 ms (rfc8985.txt:968-975): it expires at t=1.012, long before the RTO,

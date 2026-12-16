@@ -18,7 +18,7 @@ algorithms, whose RST is Not-ECT.
 
 Host under test: host1, with DcTcp and classic ECN (tcpEcnMode "rfc3168", a precondition), whose
 TcpTestApp connects to host2 at 0.1 s and aborts the
-connection at 0.5 s. host2 answers ECN by its default "passive" (Tcp.ned:568). The test observes
+connection at 0.5 s. host2 answers ECN by its default "passive" (Tcp.ned:569). The test observes
 the precondition: host1 gets an ECN-setup SYN-ACK, a SYN-ACK with ECE set and CWR not set
 (rfc3168.txt:801-802), so the connection is an ECN connection before the abort. Observation:
 level 1, the RST of host1 carries ECT(0) in its IPv4 header.

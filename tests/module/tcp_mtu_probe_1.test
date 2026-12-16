@@ -79,7 +79,7 @@ print "$key x$count\n" if $count;
 %# (basic-v4.pkt:37-44 of inet-gpl): Linux raises the MSS only at the ACK of the probe.
 %# It raises search_low only at that ACK too (tcp_input.c:3100): the acknowledged segments of 600 bytes (MTU 640) are
 %# no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
-%# rfc4821.txt:826-829), which would give a first probe of tcp_mtu_to_mss((640 + 1500) / 2) = 1030 bytes; Tcp.ned:580
+%# rfc4821.txt:826-829), which would give a first probe of tcp_mtu_to_mss((640 + 1500) / 2) = 1030 bytes; Tcp.ned:581
 %# names this departure.
 %contains: postrun-command(1).out
 [1.017 B020] A.1000 < B.2000: A 11301:11901(600) ack 1 win 16384 

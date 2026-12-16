@@ -44,7 +44,7 @@ Define_ProtocolTestProgram()
                                         .captureMax("largest", "ipv4.totalLengthField")
                                         .within(2.0)))
         // The precondition: the search runs. An active opener starts at the base MSS, 1024
-        // bytes of data (Tcp.ned:580): 1076 bytes of IP; without the search, 1500.
+        // bytes of data (Tcp.ned:581): 1076 bytes of IP; without the search, 1500.
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
              .filterPacket("ipv4.totalLengthField > 100B")
              .first()

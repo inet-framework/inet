@@ -36,7 +36,7 @@ a cookie request, "a SYN packet with a Fast Open option with a Length field of 0
 (rfc7413.txt:595-596): it is the SYN with a Fast Open option that times out. host1 still has no
 cookie at connection 4, so the Fast Open option of its SYN is a cookie request again: as Linux, a
 cookie request without an answer does not hold back the request of the next connect()
-(fastopenClientEnabled, Tcp.ned:591), where RFC 7413 section 4.2.1 RECOMMENDs another request only
+(fastopenClientEnabled, Tcp.ned:592), where RFC 7413 section 4.2.1 RECOMMENDs another request only
 "after a certain period" (rfc7413.txt:631-633). Observation: level 1, the first SYN of connection 1
 requests a cookie, the SYNs of connections 2 and 3 have no Fast Open option and no data, and the SYN
 of connection 4 has a Fast Open option.

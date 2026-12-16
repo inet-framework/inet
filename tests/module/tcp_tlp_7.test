@@ -1,7 +1,7 @@
 %description:
 Tests that a tail loss probe (RFC 8985 section 7, tlpEnabled=true) waits for
 an RTT sample. The handshake gives no sample (seedRttFromHandshake = false,
-Tcp.ned:565), and the receiver delays its ACKs (RFC 5681 section 4.2), so the
+Tcp.ned:566), and the receiver delays its ACKs (RFC 5681 section 4.2), so the
 first flight of four segments gets two ACKs, and the tester deletes both. So
 the sender has no SRTT, and its probe timeout is 1 s (rfc8985.txt:955-957),
 earlier than the RTO of 3 s (initialRto of tcp-scenario.ini). At t=2 the

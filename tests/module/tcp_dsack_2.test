@@ -28,7 +28,7 @@ cmdenv-express-mode=false
 *.*_tcp.initialWindow = "rfc3390"
 # The retransmission of this test is the RTO of RFC 6298 section 5, which starts at the earliest unacknowledged byte
 # (rfc6298.txt:258-259), and no RTT sample comes before it: Tcp takes its first sample from data
-# (seedRttFromHandshake, Tcp.ned:565). Without an RTT sample, RFC 8985 section 7.3 skips the loss probe and re-arms
+# (seedRttFromHandshake, Tcp.ned:566). Without an RTT sample, RFC 8985 section 7.3 skips the loss probe and re-arms
 # the timer to now + RTO (rfc8985.txt:995-1003, 1064-1065), so the timeout would move, and a probe after a sample
 # would send the last segment 301:601, which is not a duplicate. So the test turns the probe off and keeps its
 # subject, the receiver (rfc8985.txt:110-112).

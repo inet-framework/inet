@@ -6,7 +6,7 @@ The claim (Tcp.ned): "TCP Fast Open: also use the experimental option (kind 254 
 number 0xF989, RFC 7413 section 9 and RFC 6994), as Linux: the server answers it in the same option, and the
 client tries it once when a cookie request had no answer". The request of the next connect() after a
 request without an answer belongs to the client of Fast Open, whose comment names its departure
-(Tcp.ned:591): "as Linux, a cookie request without an answer does not hold back the request of the
+(Tcp.ned:592): "as Linux, a cookie request without an answer does not hold back the request of the
 next connect(), where RFC 7413 section 4.2.1 RECOMMENDs another request only after a certain
 period".
 

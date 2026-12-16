@@ -11,7 +11,7 @@ path removes the SACK option from the ACK of the retransmission (B004). The
 client keeps the SACKed mark of 3001:4001 across the timeout, as Linux does, a
 departure from the MUST of RFC 2018 section 5.1 to ignore them
 (rfc2018.txt:360-363), which RFC 6675 section 5.1 discusses but does not change
-(rfc6675.txt:524-531; Tcp.ned:556), so after 2001:3001 (A008) it sends nothing
+(rfc6675.txt:524-531; Tcp.ned:557), so after 2001:3001 (A008) it sends nothing
 more: the server holds the rest, and B005 acknowledges 4001. A client that
 clears the marks also resends 3001:4001 at B004. tcp_sack_rto_2 shows the
 default, with six segments.

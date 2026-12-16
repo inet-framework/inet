@@ -3,7 +3,7 @@ Tests rfc5961AckCheck, the ACK check of RFC 5961 section 5.2: "The ACK value is
 considered acceptable only if it is in the range of ((SND.UNA - MAX.SND.WND) <=
 SEG.ACK <= SND.NXT). All incoming segments whose ACK value doesn't satisfy the
 above condition MUST be discarded and an ACK sent back" (rfc5961.txt:597-600;
-Tcp.ned:606). MAX.SND.WND is "the largest window that the local sender has
+Tcp.ned:607). MAX.SND.WND is "the largest window that the local sender has
 ever received from its peer" (rfc5961.txt:611-612), not the current window
 SND.WND. The server offers 1500 bytes in its SYN-ACK, so MAX.SND.WND of the
 client is 1500 (Linux takes it from the SYN-ACK too: tcp_ack() of the SYN-ACK,

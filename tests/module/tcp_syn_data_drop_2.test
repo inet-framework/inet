@@ -1,6 +1,6 @@
 %description:
 Tests the defaults of dropSynData: false in Tcp (Tcp.ned:498), and true in
-LinuxTcp (LinuxTcp.ned:89-90). With false, the data of a SYN that Fast Open
+LinuxTcp (LinuxTcp.ned:90-91). With false, the data of a SYN that Fast Open
 does not accept waits until the handshake ends, as RFC 9293 section 3.10.7.2
 says ("any other control or text should be queued for processing later",
 rfc9293.txt:3326-3327); with true, the TCP drops it, as Linux

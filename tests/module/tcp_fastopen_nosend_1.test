@@ -5,7 +5,7 @@ SYN waits for the first SEND, but no SEND comes. 75 s after the open, the SYN
 goes out without data, with the cookie, and the handshake completes; before
 that, no SYN goes out. RFC 7413 lets a SYN carry the cookie without data
 (rfc7413.txt:651-653), but no RFC says when a SYN that waits for a SEND goes
-out: the 75 s are the documented rule of INET (Tcp.ned:591), where Linux waits
+out: the 75 s are the documented rule of INET (Tcp.ned:592), where Linux waits
 for the first write() with no time limit (tcp_fastopen.c:531-548).
 
 %inifile: omnetpp.ini
@@ -47,7 +47,7 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %# no SYN of connection 2 before 75 s after its open at 0.5 s; then the SYN without data, with the cookie
-%# (Tcp.ned:591), and the handshake completes
+%# (Tcp.ned:592), and the handshake completes
 %contains-regex: postrun-command(1).out
 cli_tcp: INIT --> SYN_SENT  \(on OPEN_ACTIVE\)
 srv_tcp: INIT --> LISTEN  \(on OPEN_PASSIVE\)

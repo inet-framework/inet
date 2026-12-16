@@ -1,0 +1,92 @@
+%description:
+
+RFC 8985 section 6.2, step 2 -- RACK.rtt is the RTT of the most recently sent segment that an ACK
+acknowledges, cumulatively or selectively, so a segment sent with it is marked lost one reordering
+window after the ACK.
+
+RFC 8985 defines RACK.rtt as "The RTT of the most recently delivered segment on the connection
+(either cumulatively acknowledged or selectively acknowledged)" (rfc8985.txt:565-569), and step 2
+takes the segments that an ACK newly acknowledges "in ascending order of Segment.xmit_ts" and sets
+RACK.rtt for each (rfc8985.txt:694-704), so the RTT of the last sent one stays. Step 5 marks a
+segment lost when Segment.xmit_ts + RACK.rtt + RACK.reo_wnd - Now() <= 0, and the reordering timer
+fires when that time comes (rfc8985.txt:858, 876-889). Linux processes the SACKed segments first
+(tcp_sacktag_one(), tcp_input.c:1635) and the cumulatively acknowledged ones last
+(tcp_clean_rtx_queue(), tcp_input.c:3665), and tcp_rack_advance() sets RACK.rtt at each
+(tcp_input.c:1603), so the RTT of a cumulatively acknowledged older segment stays. INET follows the
+RFC by default (rackRttOrder "rfc"; Rfc6675Recovery::rackAdvanceOnCumulativeAck()); LinuxTcp follows Linux.
+
+Host A (TcpNewReno with SACK, RACK and PRR, the defaults; mss 1000, no timestamps) sends 1000 bytes at
+0.2 s and 2000 bytes at 0.3 s over a link with a round trip of 20 ms; host B delays its ACKs. The
+relay removes the second segment once. Host B holds the ACK of the first segment; the third segment
+arrives out of order, and host B answers at once with an ACK that acknowledges the first segment and
+SACKs the third. The first segment was sent at 0.2 s and the third at 0.3 s, so in the order of RFC
+8985 RACK.rtt is the RTT of the third segment, about 20 ms, and in the order of Linux the RTT of the
+first, about 120 ms. The second segment was sent at 0.3 s with the third. No reordering was seen,
+fewer than three segments are SACKed, and no D-SACK came, so the reordering window is min_RTT/4
+(rfc8985.txt:797-820): 5 ms with the minimum RTT of 20 ms that the third segment shows, or 30 ms for
+a sender whose only RTT sample is the 120 ms of the first segment. So RFC 8985 marks the second
+segment lost 5 to 30 ms after the ACK, and the order of Linux 100 ms plus the reordering window after
+it, at least 105 ms.
+
+Observation: host A does not send the second segment again within 4 ms after the ACK, and sends it
+again within 50 ms after the ACK, which leaves room for the 2 ms that Linux adds to its reordering
+timer (tcp_recovery.c:107). The retransmission at least 105 ms after the ACK, which the order of
+Linux gives, fails. The last step requires that all 3000 bytes are acknowledged.
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc8985RackRttMostRecentlySent")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.synBit == false && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .assertPacket("tcp.headerLength > 20B")
+                  .describe("the ACK of the first segment with the SACK block of the third, at about 0.32 s")
+                  .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .describe("the second segment sent again within 4 ms after the ACK, before its reordering window of 5 ms passes")
+                  .within(0.004)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the retransmission of the second segment within 50 ms after the ACK: RACK.rtt of the third segment (5 to 30 ms after the ACK), not of the first (at least 105 ms)")
+                  .within(0.05))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 3000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(2.0));
+}
+
+%activity:
+EV << "Rfc8985RackRttMostRecentlySent compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 0B
+*.host1.app[0].sendScript = "0.2 1000;0.3 2000"
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc8985RackRttMostRecentlySent: PASS

@@ -76,7 +76,7 @@ Define_ProtocolTestProgram()
                   .within(0.5))
         // The stimulus: the SYN of connection 2 reaches host2 with its data and a forged cookie,
         // of a valid length but not the cookie that host2 gave the address of host1. A strict
-        // server accepts only the cookie that it gives (Tcp.ned:594; IsCookieValid(),
+        // server accepts only the cookie that it gives (Tcp.ned:595; IsCookieValid(),
         // rfc7413.txt:679-687), so only the lenient one acknowledges the data.
         .once(on("host2.tcp").signal("packetReceivedFromLower")
                   .filterPacket("tcp.synBit == true && tcp.ackBit == false && tcp.sequenceNo == {isn2}")

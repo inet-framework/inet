@@ -5,7 +5,7 @@ tcp_replace_ts_recent() on its slow path (tcp_input.c:4280-4285, 4312-4317);
 on its fast path Linux updates TS.Recent before tcp_ack()
 (tcp_input.c:6507-6509, 6588-6592), so the test follows the slow path. RFC 7323
 takes TS.Recent before the ACK test (R3, section 5.3), a departure that the
-comment of the parameter names (Tcp.ned:611). The scenario is that of
+comment of the parameter names (Tcp.ned:612). The scenario is that of
 tcp_rfc5961_ack_1 with timestamps: the tester subtracts 20000 from the ACK
 field of a data segment of the server, and the client drops it. The ACK of the
 client in reply echoes the TSval of the segment before, not the TSval of the
