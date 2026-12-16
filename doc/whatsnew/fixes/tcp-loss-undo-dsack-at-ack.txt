@@ -1,0 +1,3 @@
+The undo by D-SACK comes at the acknowledgment that brings the D-SACK
+
+With lossUndoEnabled (the default of LinuxTcp), the D-SACK that showed every retransmission of a recovery to be spurious undid the reduction of the window only at the next acknowledgment that moved SND.UNA, and never when the transfer ended first. Linux undoes at the acknowledgment that brings the D-SACK (tcp_try_undo_dsack()), also when it moves no SND.UNA. Now the undo comes at that acknowledgment, as in Linux; in the recovery of a retransmission timeout the undo still waits for an acknowledgment that moves SND.UNA, as in Linux. Simulations with lossUndoEnabled and spurious fast retransmissions change.
