@@ -2794,8 +2794,10 @@ simtime_t Hcf::forecastMultipleProtectionSuccessor(const FrameSequenceContext *c
         }
         // Only the first MPDU of a queued datagram needs to fit this continuation.
         if (auto service = dynamic_cast<IBasicBlockAckDataPreparation *>(originatorDataService)) {
-            if (auto fragment = service->previewBasicFirstMpdu(forecast.get()))
+            if (auto fragment = service->previewBasicFirstMpdu(forecast.get())) {
+                take(fragment.get());
                 forecast = std::move(fragment);
+            }
         }
     }
     return reserveIfEncodable(estimatePendingExchange(std::move(forecast), txop, agreement));
