@@ -762,11 +762,11 @@ bool TcpAlgorithmBase::sendData(bool sendCommandInvoked)
         }
     }
 
-    //
-    // Send window is effectively the minimum of the congestion window (cwnd)
-    // and the advertised window (snd_wnd).
-    //
+    // Send window is effectively the minimum of the congestion window (cwnd) and the
+    // advertised window (snd_wnd); data that a count of the bytes in flight sends beyond
+    uint32_t oldSndMax = state->snd_max; // SND.UNA + cwnd is Limited Transmit data
     bool sent = conn->sendData(state->snd_cwnd);
+    conn->countLimitedTransmitData(oldSndMax, state->snd_cwnd);
 
     // Data that a zero window stops, with nothing in flight, starts the persist timer,
     // as Linux tcp_check_probe_timer(): also after a zero window of the SYN-ACK, or when

@@ -252,10 +252,8 @@ void Rfc6675Recovery::limitedTransmitByPipe()
     // Transmit of RFC 6675 (rfc6675.txt:399-401), so in the DupThresh mode each byte that
     // it sends counts, also the bytes that cwnd less pipe allows. With RACK, RFC 6675 does
     // not apply (RFC 8985 section 9.2, rfc8985.txt:1240-1242), and only the bytes beyond
-    // what the window itself allows count: cwnd less the bytes in flight of the sending
-    // by the window (BD-74, reading (b)).
-    uint32_t bytesInFlight = conn->getTcpAlgorithm()->getBytesInFlight();
-    uint32_t windowBytes = state->snd_cwnd > bytesInFlight ? state->snd_cwnd - bytesInFlight : 0;
+    // SND.UNA + cwnd count (RFC 3042 section 2, countLimitedTransmitData()).
+    uint32_t highData = state->snd_max;
     uint32_t newBytes = 0;
     while (state->limited_transmit_enabled
            && (int32_t)state->snd_cwnd - (int32_t)state->pipe >= (int32_t)state->snd_mss) {
@@ -280,8 +278,8 @@ void Rfc6675Recovery::limitedTransmitByPipe()
     }
     if (state->lossDetectionMode != 1)
         state->limitedTransmitBytes += newBytes;
-    else if (newBytes > windowBytes)
-        state->limitedTransmitBytes += newBytes - windowBytes;
+    else
+        conn->countLimitedTransmitData(highData, state->snd_cwnd);
 }
 
 void Rfc6675Recovery::receivedAckForUnackedDataOutsideRecovery()
