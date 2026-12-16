@@ -3989,7 +3989,10 @@ void TcpConnection::resetDupAcksAfterAckOfNewData(uint32_t oldLimitedTransmitByt
         state->dupacks = 1; // the limitedTransmitBytes of step (3) of this ACK stay
     else {
         state->dupacks = 0;
-        state->limitedTransmitBytes = 0;
+        // the data that this ACK sent beyond SND.UNA + cwnd stays out of FlightSize, as an
+        // ACK with SACK information can lead to the recovery (RFC 3042 section 2); the data
+        // of the ACKs before it goes
+        state->limitedTransmitBytes = state->limitedTransmitBytes > oldLimitedTransmitBytes ? state->limitedTransmitBytes - oldLimitedTransmitBytes : 0;
     }
     state->duplicateAckOfNewData = false;
 }

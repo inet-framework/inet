@@ -635,7 +635,8 @@ class INET_API TcpConnection : public SimpleModule
      * section 5: "If the incoming ACK is a cumulative acknowledgment, the TCP MUST reset
      * DupAcks to zero"). When the recovery counted the ACK as a duplicate ACK too (an ACK
      * with new SACK information, section 2), DupAcks is 1, and the data that step (3)
-     * sent at it beyond the sending by the window stays out of FlightSize.
+     * sent at it stays out of FlightSize. Otherwise only the Limited Transmit data that
+     * this ACK sent stays: the count less oldLimitedTransmitBytes, the count before it.
      */
     virtual void resetDupAcksAfterAckOfNewData(uint32_t oldLimitedTransmitBytes);
 
