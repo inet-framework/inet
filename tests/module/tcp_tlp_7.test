@@ -1,0 +1,79 @@
+%description:
+Tests that a tail loss probe (RFC 8985 section 7, tlpEnabled=true) waits for
+an RTT sample. The handshake gives no sample (seedRttFromHandshake = false,
+Tcp.ned:565), and the receiver delays its ACKs (RFC 5681 section 4.2), so the
+first flight of four segments gets two ACKs, and the tester deletes both. So
+the sender has no SRTT, and its probe timeout is 1 s (rfc8985.txt:955-957),
+earlier than the RTO of 3 s (initialRto of tcp-scenario.ini). At t=2 the
+sender has no RTT measurement since the start of the connection, so it MUST
+skip the probe and re-arm the RTO timer (rfc8985.txt:995-1003), to now + RTO
+(rfc8985.txt:1064-1065), t=5. At t=5 the RTO retransmits the earliest
+unacknowledged segment, 1:501 (rfc6298.txt:258-259), and no segment leaves
+before it.
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+*.tcptester.script="b2 delete; b3 delete"  # the ACK of 1001 and the ACK of 2001
+
+*.cli_app.active=true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+*.cli_app.sendScript="1 2500"
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+*.*_tcp.tlpEnabled = true
+*.*_tcp.initialWindow = "rfc3390"
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%# The flight of four segments (rfc3390.txt:66) and the two ACKs that the tester deletes; 2001:2501 waits for cwnd.
+%contains: stdout
+[testing]: [1.001 A006] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000
+%contains: stdout
+[testing]: [1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 5000 # deleting
+[testing]: [1.003 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 5000 # deleting
+
+%# The next segment of A is the retransmission of the RTO at t=5 (rfc8985.txt:995-1003, 1064-1065; rfc6298.txt:258-259):
+%# no probe left before it. After the RTO, cwnd is one segment (rfc5681.txt:403-405), and 1:501 is not the last buffered
+%# segment, so it has no PSH (rfc9293.txt:2486-2490).
+%contains: stdout
+[testing]: [5.001 A007] A.1000 > B.2000: A 1:501(500) ack 501 win 5000
+
+%not-contains: stdout
+TLP: probing
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

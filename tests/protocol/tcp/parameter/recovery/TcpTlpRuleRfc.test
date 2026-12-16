@@ -1,0 +1,81 @@
+%description:
+
+Tcp.tlpRule:rfc -- without an RTT sample the probe is skipped, and the timer is re-armed to now + RTO.
+
+The claim (Tcp.ned): "the probe of tlpEnabled. "rfc": RFC 8985 section 7: no probe without an RTT
+sample since the last probe or the start of the connection (section 7.3, condition 2), the RTO
+re-armed to now + RTO after each attempt, a sent or a skipped probe (section 7.3)"; "linux": "no
+condition 2, the RTO keeps its time when no probe goes out (tcp_rearm_rto())". The comment names the
+departure of "linux": ""linux" departs from two MUSTs of section 7.3: condition 2, and the re-arm of
+the RTO after a skipped probe".
+
+The classes: rfc (the default) and linux (LinuxTcp). The code: TcpAlgorithmBase::processPtoTimer().
+This test separates "rfc" from "linux".
+
+Host A (TcpNewReno with SACK, RACK and TLP, the defaults; mss 1000; no RTT sample from the handshake,
+as _base.ini sets) sends one segment of 1000 bytes at 0.2 s, with an initial RTO of 3 s (initialRto).
+The tap removes the segment once, so no ACK and no RTT sample come. Without an SRTT the PTO is 1 s
+(rfc8985.txt:955-957), sooner than the RTO. When it expires, the sender has no RTT sample, so it "MUST
+skip sending a loss probe and MUST proceed to re-arm the RTO timer" (rfc8985.txt:995-1003), and the
+RTO is re-armed to now + RTO (rfc8985.txt:1037-1039, 1064-1065): the segment goes again 1 s + 3 s
+after its first transmission. "linux" sends the probe when the PTO expires, 1 s after it; a sender
+that skips the probe and keeps the time of the RTO sends the segment again 3 s after it.
+
+Observation: level 1, host A does not send the segment again within 3.5 s after its first
+transmission, and sends it again within 4.5 s after it.
+
+Host under test: host1.
+
+%# parameter: Tcp.tlpRule
+%# class: rfc
+%# value: "rfc"
+%# key: *.host1.tcp.tlpRule
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpTlpRuleRfc")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the data segment of host1, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+             .describe("the data segment of host1, at 0.2 s")
+             .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+             .describe("the segment again within 3.5 s: a probe without an RTT sample at 1 s, or the RTO at its time before the skipped probe, 3 s")
+             .within(3.5)))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
+             .describe("the segment again: the RTO re-armed to now + RTO at the skipped probe, 1 s + 3 s after the first transmission")
+             .within(4.5));
+}
+
+%activity:
+EV << "TcpTlpRuleRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tlpRule = "rfc"    # the parameter under test
+**.tcp.mss = 1000
+*.host1.tcp.initialRto = 3s
+*.host1.app[0].sendBytes = 1000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpTlpRuleRfc: PASS

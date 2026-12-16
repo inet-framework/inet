@@ -21,8 +21,8 @@ host1 is a Fast Open client (preconditions). host1 has the address 10.248.0.2 an
 this key, Linux gives the client 10.248.0.2 at the server 192.168.0.2 the cookie
 00abaaabe8e954c2, and it accepts the data of a SYN with this cookie (the packetdrill script
 fastopen/server/opt34/simple1.pkt of inet-gpl, lines 25 and 41-42). With fastopenKey set, the
-cookie of host2 is that of Linux (Tcp.ned:596), and host2 accepts the cookie that it gives the
-address of the client (Tcp.ned:593), so this cookie is valid at host2. At 0.1 s host1 opens
+cookie of host2 is that of Linux (Tcp.ned:597), and host2 accepts the cookie that it gives the
+address of the client (Tcp.ned:594), so this cookie is valid at host2. At 0.1 s host1 opens
 connection 1 with Fast Open, which requests a cookie, and host2 gives none. With 0, host2 never
 gives a cookie, and a client "MUST have obtained a cookie" before it sends data on a SYN (RFC
 7413 section 4.2.2), so no SYN could carry data. The test therefore uses the white box once: at
@@ -95,7 +95,7 @@ Define_ProtocolTestProgram()
         // Fast Open option with the cookie of the server. Include any data up to the cached server
         // MSS or default 536 bytes" (rfc7413.txt:651-653). The cookie is the one that Linux
         // accepts with this key from this client (opt34/simple1.pkt:41-42), so it is valid at
-        // host2 (Tcp.ned:593, 596): IsCookieValid() holds (rfc7413.txt:679).
+        // host2 (Tcp.ned:594, 597): IsCookieValid() holds (rfc7413.txt:679).
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")
              .first()
@@ -109,7 +109,7 @@ Define_ProtocolTestProgram()
         // With 0, every SYN is above the limit: "If PendingFastOpenRequests is over the system
         // limit, go to step 5", where the SYN-ACK "acknowledges only the SYN sequence"
         // (rfc7413.txt:669, 685-687); Linux gives no Fast Open when the limit is 0
-        // (tcp_fastopen.c:403-405, 452-456). The SYN-ACK carries no cookie (Tcp.ned:597). A
+        // (tcp_fastopen.c:403-405, 452-456). The SYN-ACK carries no cookie (Tcp.ned:598). A
         // server that let the valid cookie pass would acknowledge the SYN and the 500 bytes.
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portA}")

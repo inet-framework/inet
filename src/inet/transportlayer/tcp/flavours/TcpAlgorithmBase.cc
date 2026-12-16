@@ -27,6 +27,7 @@ namespace tcp {
 #define TCP_PINGPONG_THRESH    1
 
 #define TLP_MAX_ACK_DELAY      0.2   // 200ms: RFC 8985 TLP.max_ack_delay, as Linux (TCP_RTO_MIN)
+#define TLP_INITIAL_PTO        1.0   // 1s: RFC 8985 section 7.2, the PTO without an SRTT (rfc8985.txt:955-957), as Linux (TCP_TIMEOUT_INIT)
 #define TLP_MIN_TIMEOUT        0.002 // 2ms: Linux TCP_TIMEOUT_MIN, the PTO margin when more than one segment is in flight
 
 std::string TcpAlgorithmBaseStateVariables::str() const
@@ -330,8 +331,8 @@ void TcpAlgorithmBase::schedulePto()
             || state->snd_una == state->snd_max)
         return;
 
-    // TLP_calc_PTO(): 2*SRTT, plus the delayed ACK of the peer when one segment is
-    // in flight; without an RTT sample, the RTO. Never later than the RTO.
+    // TLP_calc_PTO() (rfc8985.txt:971-980): 2*SRTT, plus the delayed ACK of the peer when
+    // one segment is in flight; without an RTT sample, 1 s. Never later than the RTO.
     simtime_t pto;
     if (state->srtt > 0) {
         pto = state->srtt * 2;
@@ -341,7 +342,7 @@ void TcpAlgorithmBase::schedulePto()
             pto += TLP_MIN_TIMEOUT; // the probe must not come between the ACKs of one flight
     }
     else
-        pto = state->rexmit_timeout;
+        pto = TLP_INITIAL_PTO;
     if (rexmitTimer->isScheduled()) {
         simtime_t rtoRemaining = rexmitTimer->getArrivalTime() - simTime();
         if (rtoRemaining < pto)
@@ -364,12 +365,26 @@ void TcpAlgorithmBase::processPtoTimer(TcpEventCode& event)
     if (!state->tlpEnabled || state->tlpHighSeq != 0 || state->lossRecovery
             || state->snd_una == state->snd_max)
         return;
-    if (conn->sendTlpProbe()) {
+    // Condition 2 of section 7.3: the sender "has obtained an RTT measurement since the
+    // last loss probe transmission or the start of the connection", else it "MUST skip
+    // sending a loss probe" (rfc8985.txt:995-1003), so that the probes do not keep the
+    // RTT samples away. Linux has no such check (tcp_send_loss_probe(),
+    // tcp_output.c:3169-3228), nor has tlpRule "linux"; Linux takes its first sample
+    // from the handshake.
+    if (!state->tlpRttMeasured && !state->linuxTlpRule)
+        EV_INFO << "TLP: no RTT sample since the last probe or the start of the connection, no probe\n";
+    else if (conn->sendTlpProbe()) {
         state->tlpHighSeq = state->snd_max;
-        // the probe takes the place of the RTO: restart the RTO from now
-        cancelTimer(rexmitTimer);
-        conn->scheduleAfter(state->rexmit_timeout, rexmitTimer);
+        state->tlpRttMeasured = false;
     }
+    else if (state->linuxTlpRule)
+        return; // without a probe the RTO keeps its time, as Linux tcp_rearm_rto() (tcp_input.c:3540-3548)
+    // "After attempting to send a loss probe, regardless of whether a loss probe was sent,
+    // the sender MUST re-arm the RTO timer" (rfc8985.txt:1037-1039), to now + RTO
+    // (rfc8985.txt:1064-1065): the probe, or the probe that it skips, takes the place of
+    // the RTO
+    cancelTimer(rexmitTimer);
+    conn->scheduleAfter(state->rexmit_timeout, rexmitTimer);
 }
 
 void TcpAlgorithmBase::processTlpAck(const TcpHeader *tcpHeader, uint32_t payloadLength)
@@ -653,6 +668,8 @@ void TcpAlgorithmBase::updateRttEstimate(simtime_t newRTT)
         srtt += g * err;
         rttvar += g * (fabs(err) - rttvar);
     }
+    // RFC 8985 section 7.3, condition 2: this sample allows the next loss probe
+    state->tlpRttMeasured = true;
 
     // RFC 6298 sections 2.3 and 2.4: RTO = SRTT + 4*RTTVAR, rounded up to the
     // minimum. With rtoVarianceFloor, Linux tcp_set_rto() instead: the minimum

@@ -7,7 +7,7 @@ MTU, so the search needs the larger MTU. Then the server sends the probe of 986
 bytes (MTU 1026), as in tcp_mtu_probe_1, and its ACK raises the MSS to 986:
 the next probe has 1223 bytes, and the other segments 986. The larger route MTU
 does not raise the MSS by itself: the segments before the ACK of the probe stay
-at 600, the rule of INET that Tcp.ned:579 names.
+at 600, the rule of INET that Tcp.ned:580 names.
 
 %inifile: omnetpp.ini
 [General]
@@ -73,7 +73,7 @@ print "$key x$count\n" if $count;
 %#--------------------------------------------------------------------------------------------------------------
 %# The probe of 986 bytes, tcp_mtu_to_mss((552 + 1500) / 2) (tcp_output.c:2712-2713), as in tcp_mtu_probe_1. Its MTU
 %# of 1026 is above the route MTU of the start (640), so it shows that the route MTU of 1500 holds. The segments around
-%# it keep the MSS of 600, the rule of INET (Tcp.ned:579): the MSS is not capped at search_low during the search. Linux
+%# it keep the MSS of 600, the rule of INET (Tcp.ned:580): the MSS is not capped at search_low during the search. Linux
 %# caps it at search_low, 512 bytes, at each tcp_sync_mss() (tcp_output.c:2092-2093), which runs when its socket sees
 %# the new route MTU (tcp_output.c:2113-2116), so the sizes of Linux here depend on the refresh of its route entry.
 %contains: postrun-command(1).out

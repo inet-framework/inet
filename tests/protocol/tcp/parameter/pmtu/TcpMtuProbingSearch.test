@@ -94,7 +94,7 @@ Define_ProtocolTestProgram()
                   .assertPacket("ipv4.totalLengthField == 1076B")
              .describe("the first frame of data of host1")
              .within(0.5))
-        // The stimulus of the raise: a single segment larger than the MSS (Tcp.ned:578), the
+        // The stimulus of the raise: a single segment larger than the MSS (Tcp.ned:579), the
         // middle of 1076 and 1500 (tcp_output.c:2712-2713).
         .once(on("host1.eth[0].mac").signal("packetSentToLower")
              .filterPacket("ipv4.totalLengthField > 1076B")

@@ -77,7 +77,7 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 Ignoring the ICMP error: it quotes sequence number 100000, outside SND.UNA=0 to SND.MAX=1
 %#--------------------------------------------------------------------------------------------------------------
 %# Each run, with the lines of the tester only (a line of the tester dump starts with "["): in runs 0 to 2 the
-%# SYN goes again at 3 s, the initial RTO of the client (initialRto, Tcp.ned:558, which lib/tcp-scenario.ini:25
+%# SYN goes again at 3 s, the initial RTO of the client (initialRto, Tcp.ned:559, which lib/tcp-scenario.ini:25
 %# sets to 3 s); in run 3 no segment follows the SYN until the end of the run.
 %contains-regex: postrun-command(1).out
 run #0\n(?:[^\[\n][^\n]*\n)*\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)# answering with an ICMP error\n(?:[^\[\n][^\n]*\n)*\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)\n

@@ -90,7 +90,7 @@ while($sor = <FILE>)
 %# The tester dumps them at 1.021, before the ACK of the probe arrives at the server. As in tcp_mtu_probe_1,
 %# search_low rises only at the ACK of a probe, as Linux (tcp_input.c:3100): the acknowledged segments of 600 bytes
 %# (MTU 640) are no implicit probes, where RFC 4821 section 7.1 asks to raise search_low to each of them (SHOULD,
-%# rfc4821.txt:826-829); Tcp.ned:579 names this departure.
+%# rfc4821.txt:826-829); Tcp.ned:580 names this departure.
 %contains: postrun-command(1).out
 [1.021 B029] A.1000 < B.2000: A 17087:17687(600) ack 1 win 16384
 [1.021 B030] A.1000 < B.2000: A 17687:18287(600) ack 1 win 16384

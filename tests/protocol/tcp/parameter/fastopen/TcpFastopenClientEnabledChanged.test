@@ -16,7 +16,7 @@ of host2. At 0.3 s, the test sets fastopenClientEnabled of host1 to false. Obser
 of connection 1 requests a cookie, and the SYN-ACK of host2 gives host1 a cookie, which host1
 caches (rfc7413.txt:266-273), so host1 holds a cookie of host2 before connection 2; the SYN of
 connection 2 has no Fast Open option and no data, as an ordinary SYN. The data on the SYN is
-part of Fast Open (Tcp.ned:590: "with a cached cookie it sends its first data on the SYN";
+part of Fast Open (Tcp.ned:591: "with a cached cookie it sends its first data on the SYN";
 rfc7413.txt:289-290); without it, a SEND in SYN-SENT queues the data until the connection is
 established (rfc9293.txt:3034-3038). A host1 that leaves out the option but still sends the 500
 bytes on the SYN of connection 2 fails.

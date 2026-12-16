@@ -29,8 +29,8 @@ cmdenv-express-mode=false
 *.*_tcp.nagleEnabled = false
 *.*_tcp.initialWindow = "rfc3390"
 # no Tail Loss Probe: the loss is repaired at the retransmission timeout (RFC 6298 section 5, rfc6298.txt:256-266).
-# The client has no RTT sample, so RFC 8985 skips the probe (rfc8985.txt:987-1003); the model sends one in place of
-# the retransmission (finding A6 of tcp_tlp_3, stage S3)
+# The client has no RTT sample, so RFC 8985 skips the probe (rfc8985.txt:987-1003) and re-arms the timer to now + RTO
+# (rfc8985.txt:1064-1065), which would move the timeout; RACK-TLP is RECOMMENDED only (rfc8985.txt:110-112)
 *.*_tcp.tlpEnabled = false
 
 include ../../lib/defaults.ini

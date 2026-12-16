@@ -18,7 +18,7 @@ mode: Linux requires ECN for DCTCP (TCP_CONG_NEEDS_ECN, tcp_dctcp.c:265) and
 turns a DCTCP without ECN into Reno (tcp_dctcp.c:110-114), and its DCTCP grows
 cwnd by tcp_reno_cong_avoid() (tcp_dctcp.c:261), which has the gate. The data segments carry ECT(0), which a host sets only after the
 exchange of an ECN-setup SYN and SYN-ACK (rfc3168.txt:847-850), and the pure
-ACKs are Not-ECT (rfc3168.txt:1089-1091; ecnMarkAll false, Tcp.ned:573).
+ACKs are Not-ECT (rfc3168.txt:1089-1091; ecnMarkAll false, Tcp.ned:574).
 
 %inifile: omnetpp.ini
 [General]

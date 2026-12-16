@@ -37,6 +37,7 @@ simple LinuxTcp extends Tcp
         // loss recovery: tcp_recovery=1, tcp_frto=2, tcp_reordering=3
         adaptiveReorderingEnabled = default(true);
         frtoEnabled = default(true);
+        tlpRule = default("linux");
         lossUndoEnabled = default(true);
         retainSackAfterRto = default(true);
         // the duplicate ACK: tcp_may_update_window() takes the window of an ACK at snd_una only

@@ -4,7 +4,7 @@ field, as in Linux; the other segments carry the ACE field, 5 (E N: AE 1, CWR
 0, ECE 1), because no packet was CE-marked. RFC 9768 says that the Data
 Receiver MUST encode r.cep into the ACE field of each ACK with SYN=0
 (rfc9768.txt:1331-1334); the value true departs from that MUST, as its comment
-says (Tcp.ned:572).
+says (Tcp.ned:573).
 
 The client closes fully (a CLOSE without halfClose, as Linux close()), so at
 the ACK B003 of its FIN, Linux keeps only a time-wait socket in FIN_WAIT_2

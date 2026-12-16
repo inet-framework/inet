@@ -75,9 +75,9 @@ while($sor = <FILE>)
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
 %# Connections 2 and 3 send their SYNs at t=0.5 s, each with the 200 bytes and without a Fast Open option
-%# (fastopenClientNoCookieRequired, Tcp.ned:592): A001 and A002. The flags of these SYNs are not the subject here, so
+%# (fastopenClientNoCookieRequired, Tcp.ned:593): A001 and A002. The flags of these SYNs are not the subject here, so
 %# each line accepts each PSH. The listener admits the first SYN, whose SYN-ACK B001 acknowledges the data (ack
-%# 125201). With the limit of 1 (Tcp.ned:597; rfc7413.txt:580-583; Linux tcp_fastopen_queue_check(),
+%# 125201). With the limit of 1 (Tcp.ned:598; rfc7413.txt:580-583; Linux tcp_fastopen_queue_check(),
 %# tcp_fastopen.c:402-407), the SYN of connection 3, which has data too, gets no Fast Open at the other address: its
 %# SYN-ACK B002 acknowledges only the SYN (ack 125001). Connection 4 sends its SYN A003 at the same time to port 2001,
 %# with the 200 bytes too. Its listener has no Fast Open connection in SYN_RCVD, while the first listener is at its

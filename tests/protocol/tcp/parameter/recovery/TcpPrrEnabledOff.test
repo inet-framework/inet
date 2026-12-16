@@ -12,7 +12,7 @@ pipe + sndcnt at each ACK, so the window comes down over the recovery; without P
 stays at ssthresh. PRR needs SACK; without SACK, the class is the same as off. This test separates "off" from "on".
 
 Host under test: host1, which sends 200000 bytes; the round trip is 40 ms, and the tap drops the 30th data segment
-once. PRR needs SACK ("Requires sackSupport", Tcp.ned:547), and without SACK the recorded cwnd of a fast recovery
+once. PRR needs SACK ("Requires sackSupport", Tcp.ned:548), and without SACK the recorded cwnd of a fast recovery
 stays at ssthresh also with PRR (Tcp.ned:278-282), so the test first observes that SACK is in use: the SYN of host1
 and the SYN-ACK of host2 carry SACK-Permitted (rfc2018.txt:105-110, 233-239; sackSupport, Tcp.ned:491), and before
 the threshold a duplicate ACK of host2 at the hole, the start of the 30th segment, carries a SACK block of the 31st

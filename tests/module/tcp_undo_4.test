@@ -58,7 +58,7 @@ cmdenv-log-prefix="[%c]: "
 
 *.*_tcp.advertisedWindow = 5000
 *.*_tcp.mss = 512 # 500 bytes of data with the TS option
-# the subject: the undo of Linux, which needs SACK (Tcp.ned:550), with the timestamps of its Eifel test; both ends
+# the subject: the undo of Linux, which needs SACK (Tcp.ned:551), with the timestamps of its Eifel test; both ends
 # negotiate SACK and timestamps (RFC 2018 section 2, RFC 7323 section 3.2)
 *.*_tcp.lossUndoEnabled = true
 *.*_tcp.timestampSupport = true

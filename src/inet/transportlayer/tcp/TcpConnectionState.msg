@@ -409,6 +409,8 @@ struct TcpStateVariables
     bool tlpEnabled = false;       // set from the tlpEnabled parameter
     uint32_t tlpHighSeq = 0;       // snd_max after the probe (RFC 8985 TLP.end_seq); 0 = no probe outstanding
     bool tlpRetrans = false;       // the outstanding probe retransmitted data (RFC 8985 TLP.is_retrans)
+    bool tlpRttMeasured = false;   // an RTT was measured since the last probe or the start of the connection (RFC 8985 section 7.3, condition 2)
+    bool linuxTlpRule = false;     // the probe of Linux tcp_schedule_loss_probe() and tcp_send_loss_probe() (tlpRule parameter)
 
     // TCP_INFO time counters (busy_time/rwnd_limited): cumulative time bookkeeping, read-only
     // with respect to every send/receive decision -- consulted only by TcpStatusInfo.

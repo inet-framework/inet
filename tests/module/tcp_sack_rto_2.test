@@ -10,7 +10,7 @@ the receiver may renege (sections 5.1 and 8, rfc2018.txt:324-325, 358-363,
 535-539), and as step 1 of RFC 5682 says (rfc5682.txt:509-512). The path
 removes the SACK option from the ACK of the retransmission (B004). So the
 client sends the SACKed 3001:4001 again (A009), which the server already holds
-and reports as a duplicate (B006). With retainSackAfterRto = true (Tcp.ned:555)
+and reports as a duplicate (B006). With retainSackAfterRto = true (Tcp.ned:556)
 the client skips 3001:4001, and the test fails.
 
 %inifile: omnetpp.ini

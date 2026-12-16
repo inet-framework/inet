@@ -24,7 +24,7 @@ For the nine features of this pass it costs nothing: RFC 9293 collects RFC 793 a
 
 ### PSH follows a parameter, not the SEND call
 
-RFC 9293 MUST-61 binds a sender whose SEND call offers no PUSH flag to set PSH on the last buffered segment. The SEND call of this model offers no such flag. The parameter `pushLastBufferedSegment` sets PSH on the segment after which no queued data waits ([TcpConnectionUtil.cc:1721-1726](../../../../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc#L1721-L1726)), and it is on by default. `pushSegmentsOnWriteBoundary` replaces that rule with the rule of Linux, and with both parameters off the model sets PSH on no segment of a plain stream. The receiver ignores the bit: [TcpConnectionRcvSegment.cc:759](../../../../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc#L759) `// FIXME observe PSH bit`. Urgent data is unsupported, and is a level 5 candidate.
+RFC 9293 MUST-61 binds a sender whose SEND call offers no PUSH flag to set PSH on the last buffered segment. The SEND call of this model offers no such flag. The parameter `pushLastBufferedSegment` sets PSH on the segment after which no queued data waits ([TcpConnectionUtil.cc:1722-1727](../../../../../src/inet/transportlayer/tcp/TcpConnectionUtil.cc#L1721-L1726)), and it is on by default. `pushSegmentsOnWriteBoundary` replaces that rule with the rule of Linux, and with both parameters off the model sets PSH on no segment of a plain stream. The receiver ignores the bit: [TcpConnectionRcvSegment.cc:759](../../../../../src/inet/transportlayer/tcp/TcpConnectionRcvSegment.cc#L759) `// FIXME observe PSH bit`. Urgent data is unsupported, and is a level 5 candidate.
 
 ### The checksum is inserted one layer down
 
@@ -36,7 +36,7 @@ With `checksumMode = "computed"`, the TCP checksum is written by a hook that the
 
 ### The initial congestion window is the bound of RFC 5681
 
-[TcpAlgorithmBase.cc:108-121](../../../../../src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc#L108-L121): by default min(4·SMSS, max(2·SMSS, 4380 octets)), which is 4380 octets for a 1460-octet SMSS. This is what lets a 300-octet receiver window be the binding limit in the flow-control check: it is smaller than a segment and smaller than the congestion window, so neither of the other two limits can be mistaken for it.
+[TcpAlgorithmBase.cc:109-122](../../../../../src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc#L108-L121): by default min(4·SMSS, max(2·SMSS, 4380 octets)), which is 4380 octets for a 1460-octet SMSS. This is what lets a 300-octet receiver window be the binding limit in the flow-control check: it is smaller than a segment and smaller than the congestion window, so neither of the other two limits can be mistaken for it.
 
 ## Scenario and tooling quirks
 
