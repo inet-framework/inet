@@ -39,7 +39,7 @@ of a segment that is sent only once to the first ACK that acknowledges it, the S
 ACK can acknowledge several segments; the oldest one gives the largest RTT, the newest one the
 smallest, and the test accepts each. The clock of the RTT and the unit of the threshold are
 free: Linux keeps the RTT of Westwood in jiffies, rounded up (tcp_westwood.c:109), and the test
-accepts a clock of up to 4 ms, the jiffy of a kernel with HZ 250 (Tcp.ned:553); Linux and the
+accepts a clock of up to 4 ms, the jiffy of a kernel with HZ 250 (Tcp.ned:554); Linux and the
 paper set the threshold in whole segments (tcp_westwood.c:222; "ssthresh = 2", p. 7). Observation:
 level 3, the threshold that host1 signals at the timeout lies between the estimate times the
 smallest RTT of the wire divided by 2, rounded down to whole segments of 1448 bytes, and the
@@ -92,7 +92,7 @@ static std::vector<AckSample> ackSamples;
 static double accountedFor = 0;
 static const double smss = 1448;      // 1500 - 20 - 20 - 12: the timestamp option is on
 static const double reduction = 2;    // a = 1 + 1 at the first timeout, in slow start (p. 7)
-static const double coarsestClock = 0.004; // a jiffy at HZ 250 (tcp_westwood.c:109; Tcp.ned:553)
+static const double coarsestClock = 0.004; // a jiffy at HZ 250 (tcp_westwood.c:109; Tcp.ned:554)
 
 static long fieldOf(const Packet *packet, const char *path)
 {

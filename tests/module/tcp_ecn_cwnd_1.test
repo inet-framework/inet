@@ -49,13 +49,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# The initial window of the scenario is one segment (rfc5681.txt:241-242, an upper bound), so A003 goes alone, and
 %# cwnd is one segment when B002 brings ECE (rfc3168.txt:1044-1046). B002 acknowledges all data and opens the window,
-%# but the client sends nothing until its timer expires (rfc3168.txt:997-1000; Tcp.ned:569, eceAtOneSegment "rfc").
+%# but the client sends nothing until its timer expires (rfc3168.txt:997-1000; Tcp.ned:570, eceAtOneSegment "rfc").
 %# The timer restarts at t=1.004 with the RTO of the RTT sample of A003, 4 ms: SRTT + 4 * RTTVAR = 12 ms
 %# (rfc6298.txt:133-139), rounded up to 1 s (rfc6298.txt:157-158). At t=2.004 it expires with nothing in flight: the
 %# client retransmits nothing and sends A004, the first new data after the reduction, with CWR (rfc3168.txt:1002-1006),
 %# ECT(0) (rfc3168.txt:961-964) and P on the last buffered segment (RFC 9293 MUST-61, rfc9293.txt:2488-2490). The ACK
 %# of A004 has no ECE, as the server saw CWR (rfc3168.txt:1071-1073). A sender that sends at once after B002, as Linux
-%# does (Tcp.ned:569, eceAtOneSegment "linux"), sends A004 at t=1.005.
+%# does (Tcp.ned:570, eceAtOneSegment "linux"), sends A004 at t=1.005.
 %contains: postrun-command(1).out
 [1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 CE # marking CE
 [1.003 B002] A.1000 < B.2000: A E 501:501(0) ack 1001 win 16384

@@ -74,7 +74,7 @@ Define_ProtocolTestProgram()
                         .describe("a segment at host1")
                         .within(2.4)))
         // "Keep-alive packets MUST only be sent when no sent data is outstanding" (MUST-26,
-        // rfc9293.txt:2046-2048); the probe has no data (Tcp.ned:584; SHLD-12,
+        // rfc9293.txt:2046-2048); the probe has no data (Tcp.ned:585; SHLD-12,
         // rfc9293.txt:2057-2058). Host2 sends no data, so host1 has nothing else to send without
         // data in this time; a retransmission by the timer carries data. A probe that ignored the
         // data in flight would go at the first check of the timer at least 1 s after the last
@@ -91,7 +91,7 @@ Define_ProtocolTestProgram()
              .describe("the ACK of all data of host1")
              .within(15.0))
         // After the ACK of all data no data is outstanding, and the probe goes after the idle
-        // time of 1 s without a received segment: SEG.SEQ = SND.UNA - 1 (Tcp.ned:584).
+        // time of 1 s without a received segment: SEG.SEQ = SND.UNA - 1 (Tcp.ned:585).
         .never(on("host1.tcp").signal("packetSentToLower")
               .filterPacket("tcp.synBit == false && tcp.sequenceNo == {isn} + 5000000 && pk.dataLength <= tcp.headerLength")
               .describe("an early keepalive probe")

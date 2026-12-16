@@ -2,7 +2,7 @@
 Tests the retransmission of a SYN-ACK that gives a TCP Fast Open cookie. The
 tester deletes the SYN-ACK of connection 1 (B001), which answers the cookie
 request of A001 with a cookie: the server gives cookies (fastopenServerEnabled,
-Tcp.ned:590), and a cookie has 4 to 16 bytes, an even number
+Tcp.ned:591), and a cookie has 4 to 16 bytes, an even number
 (rfc7413.txt:410-413). The test checks that B001 carries one, so a server that
 answers without a cookie fails. The SYN-ACK timer of the server runs out after
 the initial RTO of 3 s (tcp-scenario.ini), and the server sends the SYN-ACK
@@ -16,7 +16,7 @@ Connection 2 opens at t=0.5 s, before that retransmission, while the cookie
 request of connection 1 has no answer. So the client has no cookie, and its
 SYN (A002) requests a cookie again, without data, as fastopenClientEnabled
 says ("a cookie request without an answer does not hold back the request of
-the next connect()", Tcp.ned:591); its 200 bytes go after the handshake
+the next connect()", Tcp.ned:592); its 200 bytes go after the handshake
 (A003). No source fixes where the NOP padding of an option goes: Linux puts
 it after the Fast Open option (tcp_output.c:818-826), so the test accepts NOPs
 before or after it, and the MSS option on either side of it.

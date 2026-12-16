@@ -24,7 +24,7 @@ Each interval must also be at least the timeout in force (EARLY-1). The handshak
 an RTT of some microseconds at most; without a measurement the timeout is 1 s (rule 2.1,
 rfc6298.txt:122-124), and a timeout computed from a measurement "SHOULD be rounded up to 1
 second" (rule 2.4, rfc6298.txt:156-157). Tcp follows both rules by default (initialRto and
-minRexmitTimeout of 1 s, Tcp.ned:559-560). So the first timeout in force is 1 s, and the
+minRexmitTimeout of 1 s, Tcp.ned:560-561). So the first timeout in force is 1 s, and the
 doubling makes the next ones 2 s and 4 s: the intervals must be at least 1, 2 and 4 s. A later
 expiry is allowed, so the bound has no upper side; the ratio of BACK-1 still ties each interval
 to the one before it. A sender that retransmits at half the timeout in force (0.5, 1 and 2 s)

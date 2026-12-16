@@ -44,7 +44,7 @@ Define_ProtocolTestProgram()
                      .describe("each SYN of host1 in the first 2.5 s"))
         .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) { app.socket().connect(app.addressOf("host2"), 1000, true); })
                  .describe("host1 opens connection 1 with Fast Open"))
-        // The stimulus of the claim is "a SYN with a Fast Open option or data" (Tcp.ned:600).
+        // The stimulus of the claim is "a SYN with a Fast Open option or data" (Tcp.ned:601).
         // Connection 1 sends no data, and host1 has no cookie yet, so its first SYN must be a
         // cookie request: "a SYN packet with a Fast Open option with a Length field of 0"
         // (rfc7413.txt:592-596). The second and the third SYN show that the first two time out.

@@ -7,7 +7,7 @@ Checks RFC6298-INIT-1 (should).
 RFC 6298 section 2.1: until a round-trip time has been measured, the sender "SHOULD set RTO <-
 1 second" (rfc6298.txt:122-124). The text permits a larger value, because the document it
 replaced used three seconds (rfc6298.txt:126-128), but the default of `initialRto` of Tcp is
-the value of the SHOULD, 1 s (Tcp.ned:559), and Linux uses 1 s too (TCP_TIMEOUT_INIT,
+the value of the SHOULD, 1 s (Tcp.ned:560), and Linux uses 1 s too (TCP_TIMEOUT_INIT,
 include/net/tcp.h:167). So the check requires the first retransmission 1 s after the first
 transmission, with up to 10 ms for the granularity of a timer. A model that ignores
 `initialRto` and keeps the 3 s of RFC 2988 fails, and so does one with a shorter timeout.
@@ -59,7 +59,7 @@ static bool dataSegment(const MatchContext& context)
 }
 
 // RFC 6298 section 2.1: 1 second (rfc6298.txt:122-124), the default of initialRto
-// (Tcp.ned:559), with up to 10 ms for the granularity of a timer. The repeat is a timeout:
+// (Tcp.ned:560), with up to 10 ms for the granularity of a timer. The repeat is a timeout:
 // it leaves at the moment of the first numRtos publication of host A (TcpConnection.ned:57),
 // so a tail loss probe (rfc8985.txt:955-956) before the timeout fails.
 static bool theInitialTimeoutLater(const MatchContext& context)

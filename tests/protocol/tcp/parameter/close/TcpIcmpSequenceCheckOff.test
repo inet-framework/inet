@@ -64,7 +64,7 @@ Define_ProtocolTestProgram()
              .assertEvent(quotesTheStaleSyn)
              .describe("the Time Exceeded of the router at host1, which quotes the SYN with the sequence number ISN + 100")
              .within(0.5))
-        // The error counts (Tcp.ned:607), and a soft error aborts the setup (Tcp.ned:608).
+        // The error counts (Tcp.ned:608), and a soft error aborts the setup (Tcp.ned:609).
         .once(on("host1.tcp").signal("state")
              .filterValue(1)
              .describe("the abort: the connection of host1 enters CLOSED at the error")

@@ -2,7 +2,7 @@
 
 Tcp.softIcmpErrorsAbortSetup:linux-ipv6 -- over IPv6, a Time Exceeded aborts SYN_SENT.
 
-The claim (Tcp.ned:608): "true: a soft ICMP error (... the IPv6 codes 0 and 3, a Time Exceeded,
+The claim (Tcp.ned:609): "true: a soft ICMP error (... the IPv6 codes 0 and 3, a Time Exceeded,
 ...) aborts a connection in SYN_SENT or SYN_RCVD, as Linux (tcp_v4_err(), tcp_v6_err()) ...".
 
 The class linux-ipv6: TcpConnection::processIcmpv6Error() counts an ICMPv6 Time Exceeded, a
@@ -64,7 +64,7 @@ Define_ProtocolTestProgram()
              .assertEvent(quotesTheSyn)
              .describe("the Time Exceeded of the router at host1, which quotes the SYN")
              .within(0.5))
-        // With true, a soft error aborts a connection in SYN_SENT (Tcp.ned:608). Linux aborts it in
+        // With true, a soft error aborts a connection in SYN_SENT (Tcp.ned:609). Linux aborts it in
         // the handler of the error: tcp_done_with_error() in SYN_SENT (tcp_ipv6.c:502-517).
         .once(on("host1.tcp").signal("state")
              .filterValue(1)

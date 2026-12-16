@@ -33,7 +33,7 @@ include ../../lib/defaults.ini
 %postrun-command: grep "^\[testing\] [0-9.]*: \(\[\|cli_app:\)" test.out > test_1.out || true
 %#--------------------------------------------------------------------------------------------------------------
 %# A receives the SYN-ACK at 0.004 and nothing after it, so the first probe goes 30 s later (keepAliveIdleTime,
-%# Tcp.ned:585; rfc9293.txt:2046-2048), and two more at the interval of 5 s (keepAliveInterval, Tcp.ned:586). Each
+%# Tcp.ned:586; rfc9293.txt:2046-2048), and two more at the interval of 5 s (keepAliveInterval, Tcp.ned:587). Each
 %# probe has SEG.SEQ = SND.NXT - 1 and no data (rfc9293.txt:2040-2041, 2057-2058).
 %contains: test_1.out
 [testing] 30.005: [30.005 A003] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 # deleting
@@ -41,7 +41,7 @@ include ../../lib/defaults.ini
 [testing] 40.005: [40.005 A005] A.1000 > B.2000: A 0:0(0) ack 501 win 16384 # deleting
 %# The connection aborts at the expiry after the third probe, 45.004: Linux sends a probe at each expiry while
 %# fewer than keepalive_probes are out, and aborts at the first expiry with that many out (tcp_timer.c:826-846;
-%# keepAliveProbeCount, Tcp.ned:587); it tells the application by ETIMEDOUT (tcp_timer.c:77-79). So no fourth probe
+%# keepAliveProbeCount, Tcp.ned:588); it tells the application by ETIMEDOUT (tcp_timer.c:77-79). So no fourth probe
 %# follows. Linux also sends an RST at this abort (tcp_timer.c:837-838), and RFC 9293 says nothing of it, so the test
 %# accepts the abort with or without the RST. The run goes on to the time limit of 60 s.
 %contains-regex: test_1.out

@@ -375,8 +375,9 @@ struct TcpStateVariables
     int lossDetectionMode = 0;    // 0 = classic DupThresh (RFC 6675), 1 = RACK time-based
     simtime_t rackXmitTime = 0;   // send time of the most recently delivered (SACKed/ACKed) segment
     uint32_t rackEndSeq = 0;      // end sequence number of that segment
-    simtime_t rackRtt = 0;        // RTT of the ACK that last advanced the RACK point
+    simtime_t rackRtt = 0;        // RTT of the most recently sent segment that the last ACK delivered (RFC 8985 RACK.rtt), or of the segment that the order of Linux selects (rackRttOrder)
     bool rackReordSeen = false;   // whether reordering has been observed (widens the reordering window)
+    bool linuxRackRttOrder = false; // RACK.rtt from the cumulatively acknowledged segment with the highest sequence number, as Linux (rackRttOrder parameter)
     uint32_t priorFack = 0;       // the highest SACKed sequence number before the options of the current segment (Linux prior_fack)
     bool adaptiveReorderingEnabled = false; // set from the adaptiveReorderingEnabled parameter
     bool dsack_enabled = false;    // report duplicate segments by D-SACK blocks (RFC 2883), set from the dsackEnabled parameter

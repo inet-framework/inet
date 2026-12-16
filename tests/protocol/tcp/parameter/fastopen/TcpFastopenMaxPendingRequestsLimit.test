@@ -148,7 +148,7 @@ Define_ProtocolTestProgram()
                         .within(0.9)))
         // "If PendingFastOpenRequests is over the system limit, go to step 5", where the SYN-ACK
         // "acknowledges only the SYN sequence" (rfc7413.txt:669, 685-687). The SYN-ACK carries no
-        // cookie (Tcp.ned:598), as Linux, which sets foc->len = -1 when the queue check fails
+        // cookie (Tcp.ned:599), as Linux, which sets foc->len = -1 when the queue check fails
         // (tcp_fastopen.c:407-415, 452-456).
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == true && tcp.destPort == {portB}")

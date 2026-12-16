@@ -68,7 +68,7 @@ Define_ProtocolTestProgram()
              .assertEvent(quotesTheSyn)
              .describe("the Time Exceeded of the router at host1, which quotes the SYN")
              .within(0.5))
-        // The SYN goes again at the timer of the SYN, after the initial RTO of 1 s (Tcp.ned:559;
+        // The SYN goes again at the timer of the SYN, after the initial RTO of 1 s (Tcp.ned:560;
         // rfc6298.txt:122-125), counted from the first SYN, which the error follows within 1 ms.
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == true && tcp.ackBit == false")

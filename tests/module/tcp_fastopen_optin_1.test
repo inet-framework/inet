@@ -60,7 +60,7 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# The SYN-ACK of connection 1 brings the cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:595) to the cookie
+%# The SYN-ACK of connection 1 brings the cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:596) to the cookie
 %# request of the client (rfc7413.txt:266-270). Only the Fast Open option is required among its options: no RFC
 %# fixes the order of the options or where the padding goes, and Linux puts NOP NOP after a cookie of 8 bytes
 %# (tcp_output.c:824-826; "FO 00abaaabe8e954c2,nop,nop", packetdrill fastopen/server/opt34/simple1.pkt:25).
@@ -78,7 +78,7 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 %#--------------------------------------------------------------------------------------------------------------
 %# Connection 3 opens with Fast Open: "include the Fast Open option with the cookie of the server. Include any data
 %# up to the cached server MSS or default 536 bytes" (rfc7413.txt:651-653), so the SYN (ISN 250000) carries the
-%# cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:595) and all 100 bytes. The PSH flag of the SYN is free here.
+%# cookie of 8 bytes (fastopenCookieBytes, Tcp.ned:596) and all 100 bytes. The PSH flag of the SYN is free here.
 %# The counter of A is free: the 100 bytes of connection 2 may ride on the ACK of its handshake ("Data or controls
 %# that were queued for transmission MAY be included", rfc9293.txt:3419-3420), so this SYN is A005, or follow a pure
 %# ACK, so it is A006. The options after the Fast Open option are free too: no RFC fixes the order of the options,

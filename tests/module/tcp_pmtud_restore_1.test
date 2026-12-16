@@ -7,12 +7,12 @@ segment, B002 (501:1001), and answers it with an error for an MTU of 400,
 which reaches the server at t=1.002. The TCP "should not send datagrams that
 would be larger than" the path MTU (rfc1191.txt:698-699), and its segment size
 is "PMTU - 40" (rfc1191.txt:768), so the MSS of the server falls to 360. After
-pmtudTimeout the original MSS comes back (Tcp.ned:578): with pmtudTimeout =
+pmtudTimeout the original MSS comes back (Tcp.ned:579): with pmtudTimeout =
 5s, at t=6.002. So the write of t=5 goes in segments of at most 360 bytes, and
 the first segment of the write of t=7 carries 500 bytes (the send restores the
 MSS before it sizes a segment, BD-89), where the MSS of 360 gives 360 bytes.
 The value of 5 s is below the 5 minutes of RFC 1191, a departure that
-Tcp.ned:578 names as a simulation choice; the test checks that claim of the
+Tcp.ned:579 names as a simulation choice; the test checks that claim of the
 NED.
 
 RFC 1191 lets the server wait for the retransmission timer to send the dropped
@@ -81,7 +81,7 @@ while($sor = <FILE>)
 ^\[[1-5]\.\d{3} B\d{3}\] A\.1000 < B\.2000: A (?:P )?\d+:\d+\(360\)
 %#--------------------------------------------------------------------------------------------------------------
 %# The MSS stays at 360 until pmtudTimeout (5 s) has passed after the error, which reaches the server at t=1.002
-%# (Tcp.ned:578): no segment of the server after B002, the segment that the error answers, and before t=6 carries more
+%# (Tcp.ned:579): no segment of the server after B002, the segment that the error answers, and before t=6 carries more
 %# than 360 bytes; the write of t=5 shows the MSS one second before the restore.
 %not-contains-regex: postrun-command(1).out
 ^\[[1-5]\.\d{3} B(?!002\])\d{3}\] A\.1000 < B\.2000: [^\n]*\d+:\d+\((?:36[1-9]|3[7-9]\d|[4-9]\d\d|\d{4,})\)

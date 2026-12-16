@@ -7,7 +7,7 @@ A004 ECT(0), so B003 reports EE0B=2001, as Linux does. RFC 9768 counts only
 Acceptable packets (MUST, rfc9768.txt:1117-1118, 2306-2310), and this segment
 is not acceptable by the test of RFC 9293 section 3.10.7.4
 (rfc9293.txt:3505-3511): the value "linux" departs from that MUST, as its
-comment says (Tcp.ned:572).
+comment says (Tcp.ned:573).
 
 %inifile: omnetpp.ini
 [General]

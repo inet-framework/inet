@@ -1,6 +1,6 @@
 %description:
 Tests rtoVarianceFloor=true, the RTO of Linux (tcp_set_rto()): RTO = SRTT +
-max(4*RTTVAR, minRexmitTimeout) (Tcp.ned:564). The first RTT sample R gives
+max(4*RTTVAR, minRexmitTimeout) (Tcp.ned:565). The first RTT sample R gives
 SRTT = R and RTTVAR = R/2 (rfc6298.txt:135-136). The client writes
 full-sized segments of 1024 bytes, the MSS of the scenario. The server keeps
 the delayed ACK, and it ACKs each full-sized segment at once

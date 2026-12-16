@@ -64,7 +64,7 @@ Define_ProtocolTestProgram()
              .assertEvent(quotesTheSyn)
              .describe("the Time Exceeded of the router at host1, which quotes the SYN")
              .within(0.5))
-        // With true, a soft error aborts a connection in SYN_SENT (Tcp.ned:608). Linux aborts it in
+        // With true, a soft error aborts a connection in SYN_SENT (Tcp.ned:609). Linux aborts it in
         // the handler of the error: tcp_done_with_error() for a Time Exceeded in SYN_SENT
         // (tcp_ipv4.c:603-605, 610-622).
         .once(on("host1.tcp").signal("state")

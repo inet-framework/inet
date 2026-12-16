@@ -5,7 +5,7 @@ contribute to the ECN counters" (rfc9768.txt:2307-2308), and a duplicate is
 not acceptable (RFC 9293 section 3.10.7.4). The tester removes the ACK B002
 and marks the retransmission A004 ECT(0); no count changes, so B003, the ACK
 with the D-SACK block, has no AccECN option: the "rfc" policy sends the option
-only after a byte count changed (Tcp.ned:572; RFC 9768 section 3.2.3.3,
+only after a byte count changed (Tcp.ned:573; RFC 9768 section 3.2.3.3,
 rfc9768.txt:2003-2005). Its dump line ends after the SACK block.
 
 %inifile: omnetpp.ini

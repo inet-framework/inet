@@ -334,9 +334,9 @@ import inet.transportlayer.contract.ITcp;
 //    The default (`lossDetectionMode = "rack"`, `tlpEnabled`): time-based loss
 //    detection and tail loss probes. It needs SACK. The minimum RTT of RACK is
 //    windowed, as section 6.2 recommends, with the window of Linux, 300 s
-//    (`rackMinRttWindow`). Linux, by parameter: the probe of Linux (`tlpRule`)
-//    and the ticks of the reordering timer of a kernel
-//    (`rackReoTimerGranularity`).
+//    (`rackMinRttWindow`). Linux, by parameter: the probe of Linux (`tlpRule`),
+//    the order of Linux for RACK.rtt (`rackRttOrder`), and the ticks of the
+//    reordering timer of a kernel (`rackReoTimerGranularity`).
 //
 //  - RFC 6675 - A Conservative Loss Recovery Algorithm Based on Selective
 //    Acknowledgment (SACK) for TCP (obsoletes RFC 3517)
@@ -548,6 +548,7 @@ simple Tcp extends SimpleModule like ITcp
         bool prrEnabled = default(true); // Proportional Rate Reduction (RFC 9937) in a SACK recovery: at each ACK cwnd is pipe + sndcnt, so the window approaches ssthresh over the ACKs of the recovery, and its end sets cwnd = ssthresh; false: the recovery of RFC 6675 alone, which sets cwnd = ssthresh at its start (step (4.2)) and keeps it, while the pipe limits what it sends; neither inflates cwnd. Requires sackSupport: a fast recovery without SACK keeps the recorded cwnd at ssthresh in both (see the documentation above)
         bool frtoEnabled = default(false); // F-RTO spurious-RTO detection (RFC 5682, SACK-enhanced; Linux tcp_frto=2). Requires sackSupport. F-RTO decides at the first ACK after the timeout: the steps 2.b and 3 of RFC 5682 (new data, then the decision at the second ACK) are not modeled, so a delay spike with an ACK for each segment is not detected. As Linux (tcp_process_loss()), that ACK shows a spurious timeout when it acknowledges or SACKs data that was sent only once, also when it covers all the data sent (RecoveryPoint), where step 2a of RFC 5682 section 3.1 reverts to the conventional RTO recovery
         double rackMinRttWindow @unit(s) = default(300s); // the window of the minimum RTT of RACK (RFC 8985 section 6.2 step 1: the sender "SHOULD track a windowed min-filtered estimate of recent RTT measurements", without a length): the minimum of the RTT samples of the last window, by the filter of Linux tcp_update_rtt_min() (win_minmax); 300 s as the default of Linux tcp_min_rtt_wlen; -1s: no window, the minimum of all samples of the connection, as INET 4.7. Another value that is not positive stops the run with an error
+        string rackRttOrder @enum("rfc","linux") = default("rfc"); // which of the segments that one ACK delivers gives RACK.rtt (RFC 8985 section 6.2 step 2), with lossDetectionMode "rack". "rfc": the most recently sent one, as RACK_update() takes them "in ascending order of Segment.xmit_ts" (rfc8985.txt:565-569, 694-704); "linux": the cumulatively acknowledged one with the highest sequence number, also when the ACK SACKs a segment that was sent later, as Linux tags the SACKed segments first, then calls tcp_rack_advance() for the cumulatively acknowledged ones in sequence order and keeps the RTT of the last one (tcp_input.c:1603, 3665), so an older segment whose ACK the receiver delayed gives a longer RACK.rtt, and RACK marks a lost segment later; "linux" departs from that order of RACK_update()
         bool lossUndoEnabled = default(false); // Undo a spurious cwnd/ssthresh reduction when D-SACK (RFC 2883) or timestamps (RFC 3522 Eifel) reveal the retransmission was unnecessary. Requires sackSupport.
         // Linux behaviors (no RFC)
         double rackReoTimerGranularity @unit(s) = default(0s); // model the kernel's jiffy-quantized REO timeout arming (Linux usecs_to_jiffies(timeout)+1: delay rounded UP to this granularity plus one extra tick, e.g. 4ms for an HZ=250 kernel); a sub-tick RACK deadline then fires whole ticks later, letting a dupthresh-timed SACK enter recovery first, as real kernels do. 0 = exact (default INET behavior)
