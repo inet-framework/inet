@@ -1,0 +1,3 @@
+The RACK timer in kernel ticks adds 2 ms before it rounds, as Linux
+
+With rackReoTimerGranularity above 0 s (4 ms in LinuxTcp), the reordering timer of RACK waited the delay rounded up to whole ticks, plus one more tick. Linux arms the timer with usecs_to_jiffies(timeout + TCP_TIMEOUT_MIN_US) in tcp_rack_mark_lost(): the delay plus 2 ms, rounded up to whole ticks. Now the model rounds the delay plus 2 ms up to whole ticks, so with ticks of 4 ms the timer fires one tick earlier when the delay lies at most 2 ms above a whole tick. Simulations with LinuxTcp, or with rackReoTimerGranularity set, in which the reordering timer fires change; Tcp keeps its exact timer (0 s).

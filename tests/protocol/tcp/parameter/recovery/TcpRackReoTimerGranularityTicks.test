@@ -1,21 +1,40 @@
 %description:
 
-Tcp.rackReoTimerGranularity:ticks -- the timer of RACK expires at whole ticks, one tick late.
+Tcp.rackReoTimerGranularity:ticks -- the timer of RACK expires at whole ticks, as Linux: the delay plus 2 ms, rounded up.
 
 The claim (Tcp.ned): "model the kernel's jiffy-quantized REO timeout arming (Linux
-usecs_to_jiffies(timeout)+1: delay rounded UP to this granularity plus one extra tick, e.g.
-4ms for an HZ=250 kernel) ... 0 = exact".
+usecs_to_jiffies(timeout + TCP_TIMEOUT_MIN_US), tcp_recovery.c:107: the delay plus 2 ms, rounded
+UP to this granularity, e.g. 4ms for an HZ=250 kernel) ... 0 = exact".
+
+The claim names Linux, and Linux arms the timer with usecs_to_jiffies(timeout +
+TCP_TIMEOUT_MIN_US) (tcp_recovery.c:107), where TCP_TIMEOUT_MIN_US is 2 ms (tcp.h:165): the delay
+plus 2 ms, rounded up to whole ticks, ceil((d + 2 ms) / g) * g, not one tick more than the
+rounded delay. The timer of a kernel fires at a tick boundary, (n - 1) * g to n * g after the
+arming; the model counts the n ticks from the arming, the latest of these times.
 
 The classes: exact (0 s, the default) and ticks (4 ms, the value of LinuxTcp). The code:
-TcpConnection::rescheduleRackReoTimer() rounds a positive delay of the timer of the
-reordering window up to the granularity and adds one tick, (ceil(delay / g) + 1) * g, when
-the granularity is above 0. A value below 0 acts as 0; the NED names no such value. This test separates "ticks" from "exact": the delay of about 10 ms becomes 16 ms.
+TcpConnection::rescheduleRackReoTimer() adds 2 ms to a positive delay of the timer of the
+reordering window and rounds the sum up to the granularity, ceil((delay + 2 ms) / g) * g, when
+the granularity is above 0 (TcpConnectionBase.cc:642-646). A value below 0 acts as 0; the NED
+names no such value. This test separates "ticks" from "exact", from the rule of one more tick
+and from a rounding without the 2 ms, with two runs. In run 0 (link delay 9 ms), the delay of
+about 9.1 ms, 1.1 ms above a whole tick, becomes ceil((9.1 + 2) / 4) * 4 = 12 ms, where one
+more tick gives 16 ms and the exact timer 9.1 ms; a rounding without the 2 ms gives 12 ms there
+too. In run 1 (link delay 7 ms), the delay of about 7.1 ms, 3.1 ms above a whole tick, becomes
+ceil((7.1 + 2) / 4) * 4 = 12 ms, where a rounding without the 2 ms gives 8 ms and the exact
+timer 7.1 ms; one more tick gives 12 ms there too.
 
 Host under test: host1, with RACK and without the tail loss probe (precondition), which sends
-three segments; the round trip is 40 ms, and the tap drops the first segment once. At the first duplicate ACK, the
-reordering window is a quarter of the round trip, about 10 ms, and the timer of the
-reordering window waits for it. Observation: level 1, the retransmission of the first segment comes 15 to 17 ms after the
-first duplicate ACK.
+three segments; the round trip is 36 ms in run 0 and 28 ms in run 1, and the tap drops the
+first segment once. Each duplicate ACK SACKs one more segment and arms the timer of the
+reordering window again, from its arrival (Linux tcp_rack_mark_lost(), tcp_recovery.c:95-111).
+The reordering window is a quarter of the minimum round trip (RFC 8985 section 6.2 step 4,
+rfc8985.txt:820), about 9 ms in run 0 and 7 ms in run 1; all three segments left at one time,
+so the first segment waits that long after the second duplicate ACK: in run 0, 9.0 ms in
+Linux, whose minimum round trip comes from the handshake, and 9.1 ms in the model, which takes
+the round trip of the SACKed segment on the first flight; in run 1, 7.0 ms and 7.1 ms. Each of
+these delays gives 12 ms. Observation: level 1, in each run, the retransmission of the first
+segment comes 11 to 13 ms after the second duplicate ACK.
 
 %# parameter: Tcp.rackReoTimerGranularity
 %# class: ticks
@@ -45,10 +64,14 @@ Define_ProtocolTestProgram()
              .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1")
              .describe("the first duplicate ACK, which SACKs the second segment")
              .within(0.5))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.synBit == false && tcp.ackNo == {isn} + 1")
+             .describe("the second duplicate ACK, which SACKs the third segment and arms the timer again")
+             .within(0.01))
         .never(on("host1.tcp").signal("packetSentToLower")
               .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
               .describe("an early retransmission of the first segment, by the timer of RACK")
-              .within(0.015))
+              .within(0.011))
         .once(on("host1.tcp").signal("packetSentToLower")
              .filterPacket("tcp.sequenceNo == {isn} + 1 && pk.dataLength > tcp.headerLength")
              .describe("retransmission of the first segment, by the timer of RACK")
@@ -62,11 +85,16 @@ EV << "TcpRackReoTimerGranularityTicks compiled\n";
 
 [General]
 *.host1.tcp.rackReoTimerGranularity = 4ms    # the parameter under test
-*.linkDelay = 10ms
+*.linkDelay = ${linkDelay=9ms,7ms}    # run 0: 1.1 ms above a whole tick; run 1: 3.1 ms above
 *.host1.app[0].sendBytes = 4344B
 *.host1.tcp.tlpEnabled = false
 include ../../parameter/ini/_bulk.ini
 include ../../parameter/ini/_base.ini
 
-%contains: stdout
-PROTOCOLTEST TcpRackReoTimerGranularityTicks: PASS
+%extraargs: -r 0..1
+
+%# Both runs pass.
+%contains-regex: stdout
+run #0\.\.\.\n(?:(?!run #)[\s\S])*PROTOCOLTEST TcpRackReoTimerGranularityTicks: PASS\n(?:(?!run #)[\s\S])*Preparing for running configuration General, run #1\.\.\.\n(?:(?!run #)[\s\S])*PROTOCOLTEST TcpRackReoTimerGranularityTicks: PASS\n
+%not-contains: stdout
+PROTOCOLTEST TcpRackReoTimerGranularityTicks: FAIL
