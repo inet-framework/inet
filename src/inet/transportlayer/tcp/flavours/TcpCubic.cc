@@ -74,6 +74,7 @@ void TcpCubic::initializeAlgorithm()
     state->hystart_delay_min = par("hystartDelayMin");
     state->hystart_delay_max = par("hystartDelayMax");
     state->linuxSsthreshRule = !strcmp(par("ssthreshRule").stringValue(), "linux");
+    state->linuxAlphaRule = !strcmp(par("alphaRule").stringValue(), "linux");
 
     cubicReset();
 }
@@ -289,6 +290,10 @@ uint32_t TcpCubic::cubicUpdate(uint32_t segmentsAcked)
         state->cubic_epoch_start = simTime();
         state->cubic_ack_cnt = segmentsAcked;
         state->cubic_tcp_cwnd = segCwnd;
+        // RFC 9438 section 4.10: a slow start that ends without a congestion event leaves
+        // W_max undefined and sets cwnd_prior = cwnd (rfc9438.txt:851-854).
+        if (state->cwndPrior == 0)
+            state->cwndPrior = segCwnd;
 
         if (state->cubic_last_max_cwnd <= segCwnd) {
             // Already at or above the last known W_max: the curve starts here
@@ -326,11 +331,17 @@ uint32_t TcpCubic::cubicUpdate(uint32_t segmentsAcked)
         cnt = state->cubic_cnt_clamp;
 
     if (state->cubic_tcp_friendliness) {
-        // Track the window an AIMD(1, beta) Reno flow would have reached and
-        // never grow slower than it. This is the binding term just after an RTO,
-        // where W_max was cleared and the curve alone would crawl.
-        delta = (segCwnd * BETA_SCALE) >> 3;
-        while (delta > 0 && state->cubic_ack_cnt > delta) {
+        // Track the window W_est that a Reno flow would have reached and never grow
+        // slower than it. This is the binding term just after an RTO, where W_max was
+        // cleared and the curve alone would crawl. W_est grows by alpha_cubic for each
+        // cwnd of acknowledged segments: the fixed 0.53 of Linux, and 1 once W_est has
+        // reached cwnd_prior (RFC 9438 section 4.3, rfc9438.txt:580-584), unless alphaRule
+        // is "linux".
+        while (true) {
+            bool alphaOne = !state->linuxAlphaRule && state->cubic_tcp_cwnd >= state->cwndPrior;
+            delta = alphaOne ? segCwnd : (segCwnd * BETA_SCALE) >> 3;
+            if (delta == 0 || state->cubic_ack_cnt <= delta)
+                break;
             state->cubic_ack_cnt -= delta;
             state->cubic_tcp_cwnd++;
         }
@@ -466,6 +477,8 @@ uint32_t TcpCubic::calculateSsthresh(uint32_t flightSize)
         state->cubic_last_max_cwnd = (segCwnd * (1 + state->cubic_beta)) / 2;
     else
         state->cubic_last_max_cwnd = segCwnd;
+
+    state->cwndPrior = segCwnd; // RFC 9438 section 4.6, Figure 5: cwnd_prior = cwnd
 
     state->cubic_epoch_start = -1; // the epoch ends with the reduction, and a hold in it
     state->cubic_hold_start = -1;

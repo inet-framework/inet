@@ -24,17 +24,20 @@ C * t^3 = 0.4 * 1.2^3 < 1 segment until 1.5 s, while the window grows by about 5
 trip, so the window stays above the target, cnt is 100 * cwnd (tcp_cubic.c:283-286), and the
 clamp gives the count, 20. The Reno-friendly estimate, on by default, starts at the window at the
 start of the epoch and grows by one segment for each (cwnd * 15) >> 3 acknowledged segments
-(tcp_cubic.c:235, 296-312), about 0.53 segments each round trip (rfc9438.txt:541-548, 564-578). The
-threshold puts the start of congestion avoidance at 21 segments, 30444 bytes, where that count is
-39, about twice the 20 of the clamp, so the estimate stays below the window and does not lower
-the count. Below 11 segments the estimate would grow faster than the clamp and hide it. RFC 5681
+(tcp_cubic.c:235, 296-312), about 0.53 segments each round trip (rfc9438.txt:541-548, 564-578),
+until it reaches cwnd_prior, and then by one segment for each cwnd acknowledged segments
+(rfc9438.txt:580-584); after a slow start without a congestion event, cwnd_prior is the window at
+its end (rfc9438.txt:851-854), so here the estimate grows by one segment for each window from the
+start. The threshold puts the start of congestion avoidance at 21 segments, 30444 bytes, where
+that count is 21, more than the 20 of the clamp, so the estimate stays below the window and does
+not lower the count. Below 20 segments the estimate would grow faster than the clamp and hide it. RFC 5681
 lets a sender that knows its path set the initial threshold with care (rfc5681.txt:271-274).
 Observation: level 2, the signal cwnd of host1 and the ACKs that host1 receives: in congestion
 avoidance (cwnd at or above 30000 bytes), each increment adds one segment, 1448 bytes, and the
 k-th increment after the first comes after 20 * k acknowledged segments, give or take 2
 segments for the segments that one ACK acknowledges; until 1.5 s, at least 10 increments
 come. No clamp, or a clamp of 50, leaves the count to the Reno-friendly estimate, one increment
-for about 40 segments; a clamp of 15 gives one for 15, and a count of ACKs one for 40 segments
+for 21 segments and more as the window grows; a clamp of 15 gives one for 15, and a count of ACKs one for 40 segments
 with an ACK for each second segment.
 
 %# parameter: TcpCubic.cntClamp

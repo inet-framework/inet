@@ -1,0 +1,109 @@
+%description:
+
+RFC 9438 section 4.3 -- once the Reno-friendly estimate W_est reaches cwnd_prior, TcpCubic with its
+defaults grows it by one segment per round trip, as Reno does.
+
+RFC 9438 section 4.3: "Once W_est has grown to reach the cwnd at the time of most recently setting
+ssthresh -- that is, W_est >= cwnd_prior -- the sender SHOULD set alpha_cubic to 1 to ensure that it
+can achieve the same congestion window increment rate as Reno" (rfc9438.txt:580-584). Before that,
+W_est grows by alpha_cubic * segments_acked / cwnd at each new ACK, with alpha_cubic = 3 * (1 - 0.7)
+/ (1 + 0.7) = 0.53 (rfc9438.txt:541-548, 564-578), and in the Reno-friendly region cwnd SHOULD be set
+to W_est at each new ACK (rfc9438.txt:558-562). tcpFriendliness = true is the default of TcpCubic
+(TcpCubic.ned:19), so the RFC gives the expected behavior (rule D2-B; decision R10.3 of the TCP test
+repairs). Linux keeps the fixed scale of 0.53 (tcp_cubic.c:298-311), and so does alphaRule
+"linux", which LinuxTcp sets.
+
+Host A (host1, TcpCubic with its defaults, without SACK) sends 50000000 bytes to host2, whose
+window is 1000000 bytes; the round trip is about 40.5 ms (four links of 10 ms and the transmission
+times), and the tap drops the 15th data segment once. The loss comes in slow start, at a window of
+17 segments, so cwnd_prior and W_max are 17 segments (rfc9438.txt:391-399; fast convergence keeps
+W_max at a first loss, rfc9438.txt:714-724), and congestion avoidance starts at the end of the
+recovery, at about 0.40 s, from 0.7 * 17 = 11.9 segments (rfc9438.txt:678-685; 11 in whole
+segments, as Linux, tcp_cubic.c:352), where W_est starts (rfc9438.txt:564-565). K is
+cbrt((17 - 11.9) / 0.4) = 2.34 s, or 2.47 s from 11 segments (rfc9438.txt:458-473), so until about
+2.7 s W_cubic stays below W_max, and W_est sets cwnd.
+
+At 0.53 segments per round trip W_est reaches 17 segments after 9.6 round trips, at about 0.79 s,
+or after 11.3 from 11 segments, at about 0.86 s. From there to 2.2 s, about 33 round trips, it grows
+by one segment per round trip, to about 50 segments at 2.2 s. Without the switch it grows by 0.53
+segments per round trip all the time: 11 + 0.53 * 44 = 34 segments at 2.2 s.
+
+Before W_est reaches cwnd_prior, alpha_cubic is 0.53. About 8 round trips after the end of the
+recovery, at 0.72 s, W_est is at most 11.9 + 8 * 0.53 = 16.1 segments, below cwnd_prior. A sender
+that sets alpha_cubic to 1 from the start of congestion avoidance (a switch that ignores its
+condition, or that compares W_est with cwnd or ssthresh, which W_est always reaches) grows by
+about one segment per round trip and has 18 to 19 segments there.
+
+Observation: level 3, host1 sends the 15th segment again, and W_max is then the window before the
+loss, in whole segments; no other congestion event follows; at 0.72 s the window is below W_max,
+17 segments: about 1 segment above the window of the RFC and 1 to 2 below the one with
+alpha_cubic = 1 from the start; at 2.2 s the window is more than W_max + 25 = 42 segments. The
+bound lies about 8 segments below the window of the RFC and about 8 above the one without the
+switch.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc9438RenoFriendlyAlphaOne")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 15th data segment of host1, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
+                                        .captureMax("cwndBeforeLoss", "value")
+                                        .within(3.0)))
+        // The stimulus: host1 sends the dropped segment again. W_max and cwnd_prior are the
+        // window just before the reduction (rfc9438.txt:391-399); until the reduction, the largest
+        // window so far is the window before it; any rounding to whole segments passes.
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && pk.dataLength > tcp.headerLength")
+             .nth(2)
+             .assertModule("host1.tcp.conn-*", "state.cubic_last_max_cwnd * 1448 > {cwndBeforeLoss} - 1448 && "
+                                               "state.cubic_last_max_cwnd * 1448 < {cwndBeforeLoss} + 1448")
+             .describe("the retransmission of the 15th data segment: W_max is the window before the loss")
+             .within(1.0))
+        // No other congestion event, so cwnd_prior stays that of the loss until the check.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .describe("a second congestion event of host1")))
+        // Before W_est reaches cwnd_prior, alpha_cubic is 0.53 (rfc9438.txt:580-584): at 0.72 s,
+        // about 8 round trips after the end of the recovery at 0.40 s, W_est is at most
+        // 11.9 + 8 * 0.53 = 16.1 segments, below W_max = cwnd_prior = 17. With alpha_cubic = 1 from
+        // the start of congestion avoidance, the window is 18 to 19 segments.
+        .act(action().at(0.72)
+                 .describe("the window at 0.72 s, before W_est can reach cwnd_prior")
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd < state.cubic_last_max_cwnd * 1448"))
+        // W_est reaches cwnd_prior at about 0.8 s and then grows by one segment per round trip
+        // (rfc9438.txt:580-584): about 50 segments at 2.2 s; at 0.53 segments per round trip it is
+        // about 34. The description gives the computation.
+        .act(action().at(2.2)
+                 .describe("the window at 2.2 s")
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd > (state.cubic_last_max_cwnd + 25) * 1448"));
+}
+
+%activity:
+EV << "Rfc9438RenoFriendlyAlphaOne compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "TcpCubic"
+*.linkDelay = 10ms
+*.host1.tcp.sackSupport = false
+*.host2.tcp.advertisedWindow = 1000000
+*.host1.app[0].sendBytes = 50000000B
+sim-time-limit = 3s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc9438RenoFriendlyAlphaOne: PASS

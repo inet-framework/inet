@@ -3,8 +3,9 @@
 TcpCubic.tcpFriendliness:on -- the window never grows slower than the Reno-friendly estimate.
 
 The claim (TcpCubic.ned): "never grow slower than the Reno-friendly estimate of RFC 9438 section
-4.3, which grows by about 0.53 segments per RTT (alpha_cubic for beta = 0.7); false: no
-estimate".
+4.3, which grows by about 0.53 segments per RTT (alpha_cubic for beta = 0.7) until it reaches
+cwnd_prior, the window before the last reduction or at the end of a slow start without one
+(section 4.10), and then by 1 segment per RTT (section 4.3, SHOULD; alphaRule); false: no estimate".
 
 The classes: on (true, the default) and off (false). The code: with the estimate, the window
 grows at least as fast as the Reno-friendly estimate (TcpCubic::cubicUpdate()); without it, it

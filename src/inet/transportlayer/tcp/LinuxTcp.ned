@@ -35,6 +35,8 @@ simple LinuxTcp extends Tcp
         conn*.algorithm.hystartEnabled = default(true);
         // cubictcp_recalc_ssthresh(): CUBIC takes ssthresh from cwnd in whole segments
         conn*.algorithm.ssthreshRule = default("linux");
+        // bictcp_update(): the Reno-friendly estimate of CUBIC grows by the fixed 0.53 segments per round trip
+        conn*.algorithm.alphaRule = default("linux");
         initialWindow = default("rfc6928");
         // loss recovery: tcp_recovery=1, tcp_frto=2, tcp_reordering=3
         adaptiveReorderingEnabled = default(true);
