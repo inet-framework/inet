@@ -633,16 +633,16 @@ void TcpConnection::rescheduleRackReoTimer(simtime_t delay)
         return;
     if (rackReoTimer->isScheduled())
         cancelEvent(rackReoTimer);
-    // Jiffy quantization (Linux tcp_rack_mark_lost: usecs_to_jiffies(timeout)+1):
-    // a positive sub-tick deadline fires whole ticks later on a real kernel --
-    // which is what lets a dupthresh-worth of further SACKs enter recovery
-    // inline before the timer, instead of the timer marking a burst's holes a
-    // fraction of a millisecond after the first SACK. The zero-delay act-now
-    // defer (ACK-path marks) is left untouched.
+    // Jiffy quantization: Linux tcp_rack_mark_lost() arms the timer with
+    // usecs_to_jiffies(timeout + TCP_TIMEOUT_MIN_US) (tcp_recovery.c:107), the delay plus
+    // 2 ms (include/net/tcp.h:165) rounded up to whole ticks, so a sub-tick deadline
+    // fires whole ticks later on a real kernel -- which lets a dupthresh-worth of further
+    // SACKs enter recovery inline before the timer. The zero-delay act-now defer
+    // (ACK-path marks) is left untouched.
     if (delay > SIMTIME_ZERO) {
         simtime_t granularity = tcpMain->par("rackReoTimerGranularity");
         if (granularity > SIMTIME_ZERO)
-            delay = (std::ceil(delay / granularity) + 1) * granularity;
+            delay = std::ceil((delay + SimTime(2, SIMTIME_MS)) / granularity) * granularity;
     }
     if (delay >= SIMTIME_ZERO)
         scheduleAfter(delay, rackReoTimer);

@@ -3,12 +3,12 @@
 Tcp.rackReoTimerGranularity:exact -- RACK retransmits when the reordering window ends.
 
 The claim (Tcp.ned): "model the kernel's jiffy-quantized REO timeout arming (Linux
-usecs_to_jiffies(timeout)+1: delay rounded UP to this granularity plus one extra tick, e.g.
-4ms for an HZ=250 kernel) ... 0 = exact".
+usecs_to_jiffies(timeout + TCP_TIMEOUT_MIN_US), tcp_recovery.c:107: the delay plus 2 ms, rounded
+UP to this granularity, e.g. 4ms for an HZ=250 kernel) ... 0 = exact".
 
 The classes: exact (0 s, the default) and ticks (4 ms, the value of LinuxTcp). The code:
-TcpConnection::rescheduleRackReoTimer() rounds a positive delay of the timer of the
-reordering window up to the granularity and adds one tick, (ceil(delay / g) + 1) * g, when
+TcpConnection::rescheduleRackReoTimer() adds 2 ms to a positive delay of the timer of the
+reordering window and rounds the sum up to the granularity, ceil((delay + 2 ms) / g) * g, when
 the granularity is above 0. A value below 0 acts as 0; the NED names no such value. This test separates "exact" from "ticks".
 
 Host under test: host1, with RACK and without the tail loss probe (precondition), which sends
