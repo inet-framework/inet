@@ -2,12 +2,13 @@
 
 TcpCubic.beta:rfc9438 -- at a loss, the window goes down to 0.7 of its size.
 
-The claim (TcpCubic.ned): "multiplicative-decrease factor applied to cwnd on loss (RFC 9438
-section 4.6)".
+The claim (TcpCubic.ned): "multiplicative-decrease factor (RFC 9438 section 4.6): at a
+congestion event, ssthresh = beta * FlightSize (Figure 5), or beta * cwnd in whole segments with
+ssthreshRule "linux"".
 
 The classes: rfc9438 (0.7, the default, the value of RFC 9438), other (another value between 0
 and 1), invalid (0 and less, 1 and more). The code: TcpCubic::calculateSsthresh() returns
-max(floor(segCwnd * beta), 2) segments; TcpCubic::initializeAlgorithm() checks the value. This test separates "rfc9438" from the other value.
+max(FlightSize * beta, 2 * SMSS); TcpCubic::initializeAlgorithm() checks the value. This test separates "rfc9438" from the other value.
 
 Host under test: host1, with TcpCubic and without SACK, which sends 100000 bytes; the round
 trip is 40 ms, and the tap drops the 15th data segment once. Observation: level 2, the first

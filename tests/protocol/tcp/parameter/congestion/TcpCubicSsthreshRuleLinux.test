@@ -1,0 +1,87 @@
+%description:
+
+TcpCubic.ssthreshRule:linux -- at a congestion event, ssthresh is 0.7 of cwnd in whole segments, as Linux.
+
+The claim (TcpCubic.ned): "the base of ssthresh at a congestion event (a loss, an ECN-Echo or a
+timeout). "rfc": beta * FlightSize (RFC 9438 sections 4.6 and 4.8, Figure 5); "linux": beta * cwnd
+in whole segments, as Linux cubictcp_recalc_ssthresh() (tcp_cubic.c:352), which ~LinuxTcp sets;
+the slow start of TcpCubic grows cwnd up to twice the flight (tcp_is_cwnd_limited()), so "linux"
+breaks the MUST of RFC 9438 section 4.6 that an implementation that uses cwnd keeps cwnd from
+growing while less is in flight".
+
+The classes: rfc (the default) and linux (the value of LinuxTcp). The code:
+TcpCubic::calculateSsthresh() returns max(FlightSize * beta, 2 * SMSS) with "rfc", and
+max(floor(segCwnd * beta), 2) segments with "linux".
+
+Host under test: host1, with TcpCubic and the default initial window of Tcp, 4380 bytes (the
+bound of RFC 3390, min(4 * MSS, max(2 * MSS, 4380)), that Tcp.ned names). It writes 12 segments, 17376 bytes, at 0.2 s, which the window limits, so
+slow start grows cwnd (rfc5681.txt:287-293) to well above six segments. It writes six segments,
+8688 bytes, at 1 s; the tap drops the first of the six once. 0.8 s without data is less than the
+RTO, so no restart lowers cwnd; the test captures cwnd before the loss (the largest value of the
+signal cwnd until the reduction). At the loss FlightSize is six segments, 8688 bytes
+(rfc5681.txt:175-176), less than cwnd; the SACKs of the other five segments start the recovery. This test separates "linux" from the other value.
+
+Observation: level 2, the first finite slow-start threshold of host1 is floor(W * 717 / 1024)
+segments, at least 2, where W is cwnd before the loss in whole segments (tcp_cubic.c:352); in the
+run cwnd is 21756 bytes, 4380 + 12 * 1448, which gives 15 segments and 10 segments, 14480 bytes.
+The test also requires this value to be below 0.7 of cwnd in bytes (15229 bytes in the run),
+which a rule without the rounding to whole segments gives, so a cwnd whose 0.7 is a whole number
+of segments fails the precondition. "rfc" gives
+0.7 * 8688 = 6081 bytes.
+
+%# parameter: TcpCubic.ssthreshRule
+%# class: linux
+%# value: "linux"
+%# key: *.host1.tcp.conn-*.algorithm.ssthreshRule
+%# expected-result: PASS
+
+%includes:
+#include <cmath>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpCubicSsthreshRuleLinux")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 12 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 13th data segment of host1, the first of the six of 1 s, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
+                                        .captureMax("cwndBefore", "value")
+                                        .within(2.0)))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e8)
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      double cwnd = context.get("cwndBefore").doubleValue();
+                      double expected = std::max(std::floor(std::floor(cwnd / 1448) * 717 / 1024), 2.0) * 1448;
+                      return context.event.value == expected && expected < 0.7 * cwnd - 1;
+                  })
+                  .describe("the first finite threshold: floor(cwnd segments * 717 / 1024) segments, below 0.7 of cwnd in bytes")
+                  .within(2.0));
+}
+
+%activity:
+EV << "TcpCubicSsthreshRuleLinux compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.conn-*.algorithm.ssthreshRule = "linux"    # the parameter under test
+*.host1.tcp.tcpAlgorithmClass = "TcpCubic"
+*.linkDelay = 10ms
+*.host1.app[0].sendScript = "0.2 17376; 1 8688"
+*.host1.app[0].sendBytes = 0B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpCubicSsthreshRuleLinux: PASS

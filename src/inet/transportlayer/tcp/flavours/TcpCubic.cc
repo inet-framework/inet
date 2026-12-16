@@ -73,6 +73,7 @@ void TcpCubic::initializeAlgorithm()
     state->hystart_ack_delta = par("hystartAckDelta");
     state->hystart_delay_min = par("hystartDelayMin");
     state->hystart_delay_max = par("hystartDelayMax");
+    state->linuxSsthreshRule = !strcmp(par("ssthreshRule").stringValue(), "linux");
 
     cubicReset();
 }
@@ -446,12 +447,12 @@ simtime_t TcpCubic::hystartDelayThresh(const simtime_t& t) const
     return t;
 }
 
-uint32_t TcpCubic::calculateSsthresh(uint32_t bytesInFlight)
+uint32_t TcpCubic::calculateSsthresh(uint32_t flightSize)
 {
     uint32_t segCwnd = state->snd_cwnd / state->snd_effmss;
 
     EV_DETAIL << "Loss at cwnd=" << segCwnd << " segments, in flight="
-              << bytesInFlight / state->snd_effmss << " segments\n";
+              << flightSize / state->snd_effmss << " segments\n";
 
     // Fast convergence (RFC 9438 section 4.7): a flow that lost before reaching
     // the previous W_max is facing a new competitor, so it gives up a little
@@ -465,7 +466,14 @@ uint32_t TcpCubic::calculateSsthresh(uint32_t bytesInFlight)
     state->cubic_hold_start = -1;
     state->cubic_last_time = -1; // every window reduction forces a cnt recomputation
 
-    return std::max(static_cast<uint32_t>(segCwnd * state->cubic_beta), 2u) * state->snd_effmss;
+    // RFC 9438 section 4.6, Figure 5: ssthresh = max(flight_size * beta_cubic, 2*SMSS)
+    // (rfc9438.txt:646-647, 678-685). Linux takes cwnd in whole segments (tcp_cubic.c:352),
+    // which grows in slow start up to twice the flight (tcp_is_cwnd_limited()); RFC 9438
+    // allows cwnd only with a measure that keeps cwnd from growing while less is in flight
+    // (MUST, rfc9438.txt:663-668), so only ssthreshRule "linux" takes it.
+    if (state->linuxSsthreshRule)
+        return std::max(static_cast<uint32_t>(segCwnd * state->cubic_beta), 2u) * state->snd_effmss;
+    return std::max(static_cast<uint32_t>(flightSize * state->cubic_beta), 2 * state->snd_effmss);
 }
 
 } // namespace tcp

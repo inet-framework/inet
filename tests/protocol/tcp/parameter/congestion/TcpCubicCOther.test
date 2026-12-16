@@ -11,10 +11,13 @@ invalid (0 and less). The code: at the start of an epoch, K = cbrt((W_max - cwnd
 
 Host under test: host1, with TcpCubic and without SACK, which sends 100000 bytes; the round
 trip is 40 ms, and the tap drops the 15th data segment once, at a window of 17 segments, which
-is W_max. The epoch after the loss starts at ssthresh, 0.7 * 17 = 11.9 segments, 11 in whole
-segments (tcp_cubic.c:352), so K = cbrt((17 - 11) / 4) = 1.14 s. Observation: level 3, the
-time K of the epoch after the loss is from 1.0 s to 2.0 s; the curve itself needs seconds to show
-on the wire. The value 0.4 of the class rfc9438 gives 2.47 s.
+is W_max. ssthresh is 0.7 * FlightSize, 11.9 segments (rfc9438.txt:678), and the epoch after
+the loss starts at the window of the start of congestion avoidance (rfc9438.txt:458-473): from
+11.9 segments up to 13 segments, when the slow start after the recovery passes ssthresh by the
+two segments of one ACK, so K = cbrt((17 - 13) / 4) = 1.0 s to cbrt((17 - 11.9) / 4) = 1.08 s,
+and 1.14 s from the 11 whole segments of Linux (tcp_cubic.c:352). Observation: level 3, the
+time K of the epoch after the loss is from 0.9 s to 2.0 s; the curve itself needs seconds to show
+on the wire. The value 0.4 of the class rfc9438 gives 2.15 s or more.
 
 %# parameter: TcpCubic.c
 %# class: other
@@ -43,7 +46,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("packetReceivedFromLower")
              .filterPacket("tcp.ackNo == {isn} + 1 + 100000")
              .first()
-                  .assertModule("host1.tcp.conn-*", "state.cubic_K >= 1.0 && state.cubic_K <= 2.0")
+                  .assertModule("host1.tcp.conn-*", "state.cubic_K >= 0.9 && state.cubic_K <= 2.0")
              .describe("the ACK of the last byte, with K of the epoch after the loss")
              .within(6.0));
 }

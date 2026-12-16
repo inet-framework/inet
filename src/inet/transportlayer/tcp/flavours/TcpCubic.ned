@@ -13,7 +13,7 @@ simple TcpCubic extends TcpAlgorithm
 {
     parameters:
         @class(TcpCubic);
-        double beta = default(0.7); // multiplicative-decrease factor applied to cwnd on loss (RFC 9438 section 4.6). Note that the TCP-friendliness estimator keeps the kernel's fixed scale (derived from beta=717/1024), so changing this only alters the decrease itself
+        double beta = default(0.7); // multiplicative-decrease factor (RFC 9438 section 4.6): at a congestion event, ssthresh = beta * FlightSize (Figure 5), or beta * cwnd in whole segments with ssthreshRule "linux". Note that the TCP-friendliness estimator keeps the kernel's fixed scale (derived from beta=717/1024), so changing this only alters the decrease itself
         double c = default(0.4); // scaling constant C of the cubic window-growth curve (RFC 9438 section 4.2)
         bool fastConvergence = default(true); // on a loss below the previous W_max, release extra window so a newly arrived competing flow can grow (RFC 9438 section 4.7)
         bool tcpFriendliness = default(true); // never grow slower than the Reno-friendly estimate of RFC 9438 section 4.3, which grows by about 0.53 segments per RTT (alpha_cubic for beta = 0.7); false: no estimate, against the SHOULD of RFC 9438 section 4.3 that cwnd is set to W_est in the Reno-friendly region
@@ -26,4 +26,5 @@ simple TcpCubic extends TcpAlgorithm
         double hystartDelayMax @unit(s) = default(16ms); // upper clamp on the same threshold (Linux HYSTART_DELAY_MAX)
         int hystartDetect = default(3); // HyStart detectors, as a bitmask: 1 = ACK train, 2 = delay increase, 3 = both
         int hystartLowWindow = default(16); // smallest cwnd (in segments) at which HyStart starts looking for the exit point
+        string ssthreshRule @enum("rfc","linux") = default("rfc"); // the base of ssthresh at a congestion event (a loss, an ECN-Echo or a timeout). "rfc": beta * FlightSize (RFC 9438 sections 4.6 and 4.8, Figure 5); "linux": beta * cwnd in whole segments, as Linux cubictcp_recalc_ssthresh() (tcp_cubic.c:352), which ~LinuxTcp sets; the slow start of TcpCubic grows cwnd up to twice the flight (tcp_is_cwnd_limited()), so "linux" breaks the MUST of RFC 9438 section 4.6 that an implementation that uses cwnd keeps cwnd from growing while less is in flight
 }

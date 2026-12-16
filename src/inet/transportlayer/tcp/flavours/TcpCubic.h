@@ -49,9 +49,6 @@ class INET_API TcpCubic : public TcpClassicAlgorithmBase
     /** Picks the loss-recovery strategy matching the negotiated SACK support. */
     virtual ITcpRecovery *createRecovery() override;
 
-    /** CUBIC collapses to beta*cwnd on a timeout, not to FlightSize/2. */
-    virtual uint32_t calculateSsthreshForRto() override { return calculateSsthresh(getBytesInFlight()); }
-
     virtual uint32_t calculateCwndForRto() override { return state->snd_effmss; }
 
     /** Forgets the epoch and the W_max memory (Linux bictcp_reset). */
@@ -117,17 +114,17 @@ class INET_API TcpCubic : public TcpClassicAlgorithmBase
 
     /**
      * The CUBIC multiplicative decrease: remembers the window as the new W_max
-     * (applying fast convergence), ends the epoch, and returns beta * cwnd.
-     * bytesInFlight is reported only; the reduction is taken from cwnd, as in
-     * Linux cubictcp_recalc_ssthresh.
+     * (applying fast convergence), ends the epoch, and returns beta * flightSize,
+     * at least 2*SMSS (RFC 9438 section 4.6), or beta * cwnd in whole segments
+     * with ssthreshRule "linux".
      */
-    virtual uint32_t calculateSsthresh(uint32_t bytesInFlight) override;
+    virtual uint32_t calculateSsthresh(uint32_t flightSize) override;
 
-    /** CUBIC reduces to cwnd*beta on fast-recovery entry, not to FlightSize/2. */
-    virtual uint32_t calculateSsthreshForFastRecovery() override { return calculateSsthresh(state->snd_cwnd); }
+    /** CUBIC reduces to FlightSize*beta on fast-recovery entry, not to FlightSize/2. */
+    virtual uint32_t calculateSsthreshForFastRecovery() override { return calculateSsthresh(conn->getFlightSize()); }
 
     /** CUBIC reacts to an ECN-Echo with its decrease, as to a loss (RFC 9438 section 4.6). */
-    virtual uint32_t calculateSsthreshForEce() override { return calculateSsthresh(state->snd_cwnd); }
+    virtual uint32_t calculateSsthreshForEce() override { return calculateSsthresh(conn->getFlightSize()); }
 };
 
 } // namespace tcp
