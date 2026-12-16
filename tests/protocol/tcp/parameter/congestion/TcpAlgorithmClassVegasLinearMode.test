@@ -1,0 +1,132 @@
+%description:
+
+Tcp.tcpAlgorithmClass:vegas-linear-mode -- after slow start, TcpVegas stays in its linear increase/decrease mode: with
+more than beta extra segments, the window keeps shrinking, also below ssthresh.
+
+The source is the Vegas paper (Brakmo and Peterson, IEEE JSAC 13(8), 1995; rule D3). Vegas has
+two modes, and its slow start ends with a change of mode: "When the actual rate falls below the
+expected rate by the equivalent of one router buffer, Vegas changes from slow-start mode to
+linear increase/decrease mode" (Vegas paper p. 12). The paper names no way back to slow start
+without a loss. In the linear mode, "when Diff > beta, Vegas decreases the congestion window
+linearly during the next RTT", it increases the window only "When Diff < alpha", and it "leaves
+the congestion window unchanged when alpha < Diff < beta" (p. 7). Diff times the base RTT is the
+number of extra segments in the network (p. 8, TcpVegas.ned:17). Linux stays in the linear mode
+too: at each decrease it lowers ssthresh to cwnd (tcp_vegas.c:264-266), so cwnd never falls below
+ssthresh there.
+
+Host under test: host1, with TcpVegas (alpha 2, beta 4, the defaults) and gamma 30, which sends
+to host2; the path is host1 -- tap -- router -- host2, with a bottleneck of 10 Mbps and 10 ms
+from the router to host2. A segment of 1448 bytes of data is a frame of 1538 bytes, 1.2304 ms on
+the bottleneck; the round trip without a queue is 41.54 ms, so the path holds 41.54 / 1.2304 =
+33.76 segments, 48886 bytes of data. host2 acknowledges each segment at once
+(delayedAckFrameCount 1; RFC 9293 SHLD-19 allows it, rfc9293.txt:2328-2332), and offers a window
+of 1000000 bytes.
+
+The known state: with gamma 30 (precondition), slow start ends at the first fixed window with
+more than 30 extra segments (p. 12), and the exit keeps 7/8 of the window and sets ssthresh to
+half of it (TcpVegas.ned:20, a choice of INET). The test takes the window and ssthresh right
+after the exit as they are, and requires that ssthresh holds more than the path plus beta plus
+two segments (48886 + 6 * 1460 = 57646 bytes). The stimulus: the window falls below that
+ssthresh. Up to then it shrinks with more than beta extra segments, so in the linear mode it may
+not grow while it holds more than the path plus alpha segments; below ssthresh it still holds
+more than path + beta + 1 segments, and a measure of the RTT that lags behind a shrinking window
+sees more extra segments, not fewer.
+
+Observation: level 3, host1 signals cwnd and ssthresh. At the first ACK at 4.2 s: cwnd fell below
+the ssthresh of the exit, and from the exit on it never grew. A TCP that takes up slow start
+again when cwnd falls below ssthresh grows there and fails.
+
+%# parameter: Tcp.tcpAlgorithmClass
+%# class: vegas-linear-mode
+%# value: "TcpVegas"
+%# key: *.host1.tcp.tcpAlgorithmClass
+%# expected-result: PASS
+
+%includes:
+#include <vector>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static const double PATH_DATA = 33.76 * 1448;   // the data that the path holds without a queue
+static const double SMSS = 1460;                // the MSS of the handshake
+static const double ALPHA = 2, BETA = 4;
+
+static std::vector<std::pair<double, double>> windows; // the time and the value of each cwnd signal
+static double exitTime = -1;            // the time of the first finite ssthresh: the end of slow start
+static double thresholdAtExit = -1;     // that ssthresh
+
+static bool noteThreshold(const MatchContext& context)
+{
+    if (exitTime < 0 && context.event.value < 1e8) {
+        exitTime = context.event.time.dbl();
+        thresholdAtExit = context.event.value;
+    }
+    return false;
+}
+
+static bool noteWindow(const MatchContext& context)
+{
+    windows.push_back({context.event.time.dbl(), context.event.value});
+    return false;
+}
+
+static bool staysInLinearMode(const MatchContext& context)
+{
+    if (exitTime < 0)
+        return false; // slow start must end
+    double previous = -1, lowest = 1e18;
+    bool holds = thresholdAtExit > PATH_DATA + (BETA + 2) * SMSS;
+    for (auto& [t, window] : windows) {
+        if (t >= exitTime) {
+            lowest = std::min(lowest, window);
+            if (window > previous) {
+                EV_INFO << "cwnd grew at " << t << " from " << previous << " to " << window << " (ssthresh of the exit " << thresholdAtExit << ")\n";
+                holds = false;
+            }
+        }
+        previous = window;
+    }
+    EV_INFO << "exit at " << exitTime << ", ssthresh " << thresholdAtExit << ", lowest cwnd " << lowest << ", above path + alpha " << (lowest > PATH_DATA + ALPHA * SMSS) << "\n";
+    return holds && lowest < thresholdAtExit;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpAlgorithmClassVegasLinearMode")
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteThreshold).within(4.5)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteWindow).within(4.5)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .notBefore(4.2)
+                  .first()
+                  .assertEvent(staysInLinearMode)
+                  .describe("the first ACK at 4.2 s: cwnd fell below the ssthresh of the exit, and it never grew")
+                  .within(4.5));
+}
+
+%activity:
+EV << "TcpAlgorithmClassVegasLinearMode compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "TcpVegas"    # the value under test
+network = inet.protocoltest.TapRouterNetwork
+*.linkDelay = 5ms
+*.bottleneckDatarate = 10Mbps
+*.bottleneckDelay = 10ms
+# an ACK for each segment (RFC 9293 SHLD-19 allows it): a delayed ACK makes the round trips longer than the queue does
+*.host2.tcp.delayedAckFrameCount = 1
+*.host2.tcp.advertisedWindow = 1000000
+*.host1.app[0].sendBytes = 10000000B
+sim-time-limit = 4.5s
+# precondition: slow start goes on past the path, so ssthresh, half of the window at the exit, lies far above the path
+*.host1.tcp.conn-*.algorithm.gamma = 30
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpAlgorithmClassVegasLinearMode: PASS

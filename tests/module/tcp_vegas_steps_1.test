@@ -21,8 +21,9 @@ fixed path a correct Vegas can settle with Diff at most beta and never decrease;
 TcpVegasBetaLinux (protocol) checks the decrease, from a window above the path
 plus beta. A change of ssthresh alone keeps the RTT: Linux sets ssthresh to
 max(ssthresh, 3/4 cwnd) at the end of each RTT of Vegas (tcp_vegas.c:284,
-include/net/tcp.h:1540-1550). A Vegas that steps at each ACK, or that changes
-cwnd by two segments in one RTT, fails.
+include/net/tcp.h:1540-1550), and TcpVegas lowers it with cwnd at a decrease
+(as tcp_vegas.c:264-266). A Vegas that steps at each ACK, or that changes cwnd
+by two segments in one RTT, fails.
 The run starts in congestion avoidance (initialSsthresh 2920, below the initial
 window), so that the window grows by one segment for each RTT over about twenty
 RTTs: the slow start of Vegas ends near the window that the path holds (Brakmo
