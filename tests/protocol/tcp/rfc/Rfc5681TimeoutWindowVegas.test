@@ -1,0 +1,69 @@
+%description:
+
+RFC 5681 and the Vegas paper -- after a timeout, Vegas restarts with a window of one segment.
+
+TcpVegas is the algorithm of Brakmo and Peterson ("TCP Vegas: End to End Congestion Avoidance on
+a Global Internet", IEEE JSAC 13(8), 1995, the Vegas paper below). By rule D3 its paper decides
+the rules of Vegas, and RFC 5681 decides what the paper does not give. The paper keeps the
+timeout of Reno: "Vegas still contains Reno's coarse-grain timeout code in case the new
+mechanisms fail to recognize a lost segment" (Vegas paper p. 5), and "Vegas uses exactly the
+same coarse-grain mechanism as Reno" (p. 17). After a timeout, slow start sends one segment:
+"When there are no segments in transit, such as at the beginning of a connection or after a
+retransmit timeout, there will be no ACKs to serve as a strobe. [...] The basic idea is to send
+only one segment when starting or restarting after a loss" (p. 10). RFC 5681: "upon a timeout
+(as specified in [RFC2988]) cwnd MUST be set to no more than the loss window, LW, which equals 1
+full-sized segment (regardless of the value of IW)" (rfc5681.txt:403-405). Neither source gives
+the window of two segments that TcpVegas::processRexmitTimer() sets, and Linux Vegas does "not
+change the loss detection or recovery mechanisms of Linux in any way" (tcp_vegas.c:15-16).
+
+Host under test: host1, with TcpVegas, which sends 100 bytes; the tap drops the segment once, so
+only the timer can repair it: TcpVegas has no SACK recovery and turns SACK off (Tcp.ned:491), and
+the tail loss probe requires SACK (Tcp.ned:546). A full-sized segment carries 1448 bytes of data with the timestamp
+option of the default, from the MSS of 1460 bytes of the handshake; the bound takes the larger
+value, 1460 bytes. Observation: level 2, a timeout, and the smallest cwnd until the ACK of the
+100 bytes is at most 1460 bytes (cwnd starts at the initial window of 4380 bytes); two segments,
+2920 bytes, fail.
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681TimeoutWindowVegas")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the data segment of host1, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
+                                        .captureMin("smallestCwnd", "value")
+                                        .within(4.0)))
+        .once(on("host1.tcp").signal("numRtos").describe("the timeout").within(2.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+             .filterPacket("tcp.ackNo == {isn} + 1 + 100")
+             .first()
+                  .assertPacket("{smallestCwnd} > 0 && {smallestCwnd} <= 1460")
+             .describe("the ACK of the 100 bytes; the window after the timeout was at most one segment")
+             .within(6.0));
+}
+
+%activity:
+EV << "Rfc5681TimeoutWindowVegas compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "TcpVegas"
+*.host1.app[0].sendBytes = 100B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681TimeoutWindowVegas: PASS
