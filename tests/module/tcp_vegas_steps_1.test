@@ -1,13 +1,32 @@
 %description:
-Tests that TcpVegas changes cwnd by at most one segment for each RTT in
-congestion avoidance (alpha and beta, as Linux tcp_vegas_cong_avoid()). The
-client sends 1 MB over a path of 10 Mbps and 10 ms with a queue of 10 packets,
-so that an RTT holds up to about ten ACKs. Vegas decides once per RTT: a new
-RTT starts at the first ACK above the snd_nxt of the start of the RTT before.
-A script finds these RTTs in the signals of the client (rcvAck, sndNxt, cwnd,
-ssthresh), and counts the changes of cwnd in each RTT of congestion avoidance
-without a change of ssthresh, a duplicate ACK or a timeout: the largest count
-is 1, each change is one segment, and it comes at the ACK that starts its RTT.
+Tests that TcpVegas changes cwnd by at most one segment over each RTT in
+congestion avoidance (alpha and beta). Vegas decides once per RTT, by a
+distinguished segment, and "When Diff < alpha, Vegas increases the congestion
+window linearly during the next RTT, and when Diff > beta, Vegas decreases the
+congestion window linearly during the next RTT" (Brakmo and Peterson, p. 7);
+Linux makes the change in one step at the ACK that starts the RTT
+(tcp_vegas.c:180, 255-275). Both forms change cwnd by at most one segment over
+the RTT, so the test compares cwnd only at the ends of the RTTs, as
+TcpVegasBetaLinux does, and both pass. The client sends 1 MB over a path of
+10 Mbps and 10 ms with a queue of 10 packets, so that an RTT holds up to about
+ten ACKs. An RTT starts at the first ACK above the snd_nxt of the start of the
+RTT before: the ACK of the distinguished segment, the first segment sent after
+that start (tcp_vegas.c:180, 186). A script finds these RTTs in the signals of
+the client (rcvAck, sndNxt, cwnd, ssthresh), and sums the changes of cwnd over
+each RTT of congestion avoidance without a loss response, a duplicate ACK or a
+timeout: no sum is larger than one segment, up or down, and at least ten RTTs
+have a sum other than zero. The test requires no decrease: the goal of Vegas is
+"to keep between alpha and beta extra bytes in the network" (p. 8), so on this
+fixed path a correct Vegas can settle with Diff at most beta and never decrease;
+TcpVegasBetaLinux (protocol) checks the decrease, from a window above the path
+plus beta. A change of ssthresh alone keeps the RTT: Linux sets ssthresh to
+max(ssthresh, 3/4 cwnd) at the end of each RTT of Vegas (tcp_vegas.c:284,
+include/net/tcp.h:1540-1550). A Vegas that steps at each ACK, or that changes
+cwnd by two segments in one RTT, fails.
+The run starts in congestion avoidance (initialSsthresh 2920, below the initial
+window), so that the window grows by one segment for each RTT over about twenty
+RTTs: the slow start of Vegas ends near the window that the path holds (Brakmo
+and Peterson, p. 12), and from there the window changes in only a few RTTs.
 
 %#--------------------------------------------------------------------------------------------------------------
 %# ClientServer (lib/ClientServer.ned) with a propagation delay of 10 ms in place of 0.1 us: with 0.1 us, an RTT of
@@ -57,6 +76,10 @@ total-stack = 7MiB
 *.server*.tcpType = "Tcp"
 *.client*.tcpType = "Tcp"
 **.tcp.tcpAlgorithmClass = "TcpVegas"
+# a known start of congestion avoidance: the first threshold (initialSsthresh, Tcp.ned:536) lies below the initial
+# window of 3 segments (4380 bytes), so the run has about twenty RTTs of growth by one segment, where a slow start that
+# ends near the window of the path leaves only a few RTTs with a change
+**.client.tcp.initialSsthresh = 2920
 
 ## tcp apps
 **.client.numApps = 1
@@ -125,39 +148,44 @@ for my $e (sort { $a <=> $b } keys %events) {
             my $previous = $cwnd;
             for my $v (@{$ev->{cwnd}}) { push @{$round->{changes}}, [$e, $v - $previous]; $previous = $v; }
         }
-        $round->{other} = 1 if exists $ev->{ssthresh} || exists $ev->{numRtos} || grep { $_ > 0 } @{$ev->{dupAcks} || []};
+        # a loss response: a duplicate ACK or a timeout (a change of ssthresh alone is no loss response)
+        $round->{other} = 1 if exists $ev->{numRtos} || grep { $_ > 0 } @{$ev->{dupAcks} || []};
     }
     $cwnd = $ev->{cwnd}[-1] if exists $ev->{cwnd};
     $ssthresh = $ev->{ssthresh}[-1] if exists $ev->{ssthresh};
 }
 push @rounds, $round if $round;
 my @ca = grep { $_->{ca} && !$_->{other} } @rounds;
-my ($withChange, $maxChanges, $maxStep, $late) = (0, 0, 0, 0);
+# the net change of cwnd over each whole RTT, from the value before the ACK that starts it to the value before the ACK
+# that starts the next one: a change in one step at the start and a change spread over the ACKs of the RTT both count
+# once
+my ($withChange, $decreases, $maxNet, $tooLarge) = (0, 0, 0, 0);
 for my $r (@ca) {
-    my $n = scalar @{$r->{changes}};
-    $withChange++ if $n > 0;
-    $maxChanges = $n if $n > $maxChanges;
-    for my $c (@{$r->{changes}}) {
-        $maxStep = abs($c->[1]) if abs($c->[1]) > $maxStep;
-        $late++ if $c->[0] != $r->{start};
-    }
+    my $net = 0;
+    $net += $_->[1] for @{$r->{changes}};
+    $withChange++ if $net != 0;
+    $decreases++ if $net < 0;
+    $maxNet = abs($net) if abs($net) > $maxNet;
+    $tooLarge++ if abs($net) > 1460;
 }
-print "RTTs of congestion avoidance without a change of ssthresh, a duplicate ACK or a timeout: " . scalar(@ca) . "\n";
-print "RTTs among them with a change of cwnd: $withChange\n";
-print "largest number of changes of cwnd in one RTT: $maxChanges\n";
-print "largest change of cwnd: $maxStep bytes\n";
-print "changes of cwnd after the ACK that starts their RTT: $late\n";
+print "RTTs of congestion avoidance without a duplicate ACK or a timeout: " . scalar(@ca) . "\n";
+print "RTTs among them with a net change of cwnd: $withChange\n";
+print "RTTs among them with a net decrease of cwnd: $decreases\n";
+print "RTTs among them with a net change of more than one segment (1460 bytes): $tooLarge\n";
+print "largest net change of cwnd over one RTT: $maxNet bytes\n";
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: perl ./steps.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# Vegas adjusts cwnd once per RTT, at the first ACK above the snd_nxt that it saved at the start of the RTT before
-%# (Linux tcp_vegas.c:180-186), and in congestion avoidance by one segment up or down, or not at all
-%# (tcp_vegas.c:255-275). The run has more than ten such RTTs with a change, and an RTT of congestion avoidance holds
-%# up to about ten ACKs, so a Vegas that stepped at each ACK, or by more than one segment, fails. One segment is the
-%# MSS of 1460 bytes, or the 1448 bytes of data of a segment with the timestamp option, which Tcp sends by default
-%# (Tcp.ned:490); SMSS does not count the options (rfc5681.txt:131-136).
+%# Vegas decides once per RTT, at the ACK of the distinguished segment (Vegas paper p. 7; Linux tcp_vegas.c:180-186),
+%# and in congestion avoidance changes cwnd by one segment up or down, or not at all, during the next RTT: linearly
+%# over its ACKs (paper p. 7) or in one step at its first ACK (tcp_vegas.c:255-275). So the net change over each whole
+%# RTT is at most one segment, the MSS of 1460 bytes (the 1448 bytes of data of a segment with the timestamp option,
+%# which Tcp sends by default, Tcp.ned:490, are less; SMSS does not count the options, rfc5681.txt:131-136). The run
+%# has at least ten such RTTs with a change (no decrease is required: a correct Vegas can settle with Diff at most beta
+%# on this fixed path, p. 8), and an RTT of congestion avoidance holds up to about ten ACKs, so a Vegas that stepped at
+%# each ACK, or by two segments in one RTT, up or down, fails.
 %contains-regex: postrun-command(1).out
-RTTs of congestion avoidance without a change of ssthresh, a duplicate ACK or a timeout: [1-9][0-9]+\nRTTs among them with a change of cwnd: [1-9][0-9]+\nlargest number of changes of cwnd in one RTT: 1\nlargest change of cwnd: (1448|1460) bytes\nchanges of cwnd after the ACK that starts their RTT: 0\n
+RTTs of congestion avoidance without a duplicate ACK or a timeout: [1-9][0-9]+\nRTTs among them with a net change of cwnd: [1-9][0-9]+\nRTTs among them with a net decrease of cwnd: [0-9]+\nRTTs among them with a net change of more than one segment \(1460 bytes\): 0\nlargest net change of cwnd over one RTT: [0-9]+ bytes\n
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

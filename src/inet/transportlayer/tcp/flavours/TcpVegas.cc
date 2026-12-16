@@ -131,7 +131,20 @@ void TcpVegas::receivedAckForUnackedData(uint32_t firstSeqAcked)
         // Once per RTT
         if (seqGreater(state->snd_una, state->v_begseq)) {
             simtime_t newRTT;
-            if (state->v_cntRTT > 0) {
+            // In slow start, Vegas compares the rates of a fixed window (Vegas paper p. 12) by the RTT of
+            // the distinguished segment, the first segment sent in the round trip (p. 7): the mean of the
+            // ACKs of the round trip would measure the segments of the round trip of growth before it, and
+            // the queue that their burst passes.
+            const TcpSegmentTransmitInfoList::Item *distinguished = state->snd_cwnd < state->ssthresh ? state->sentInfo.get(state->v_begseq) : nullptr;
+            if (distinguished && distinguished->getTransmitCount() == 1) {
+                newRTT = currentTime - distinguished->getFirstSentTime();
+                // "Diff is positive or zero by definition, since Actual > Expected implies that we need
+                // to change BaseRTT to the latest sampled RTT" (p. 7)
+                if (newRTT < state->v_baseRTT)
+                    state->v_baseRTT = newRTT;
+                EV_DETAIL << "Vegas: newRTT of the distinguished segment: " << newRTT << "\n";
+            }
+            else if (state->v_cntRTT > 0) {
                 newRTT = state->v_sumRTT / state->v_cntRTT;
                 EV_DETAIL << "Vegas: newRTT (state->v_sumRTT / state->v_cntRTT) calculated: " << state->v_sumRTT / state->v_cntRTT << "\n";
             }

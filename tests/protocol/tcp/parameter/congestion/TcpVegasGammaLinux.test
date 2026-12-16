@@ -1,22 +1,50 @@
 %description:
 
-TcpVegas.gamma:linux -- slow start ends before the window is larger than the path.
+TcpVegas.gamma:linux -- slow start ends at the first fixed window that holds more than one extra segment: the doubling of the last window that the path holds.
 
 The claim (TcpVegas.ned): "in slow start, above this many extra segments, Vegas leaves slow
-start".
+start". The source of the rule is the Vegas paper (Brakmo and Peterson, IEEE JSAC 13(8), 1995;
+rule D3): "To be able to detect and avoid congestion during slow-start, Vegas allows exponential
+growth only every other RTT. In between, the congestion window stays fixed so a valid comparison
+of the expected and actual rates can be made. When the actual rate falls below the expected rate
+by the equivalent of one router buffer, Vegas changes from slow-start mode to linear
+increase/decrease mode" (Vegas paper p. 12). Vegas measures the actual rate with "a
+distinguished segment, recording how many bytes are transmitted between the time that segment
+is sent and its acknowledgement is received, computing the RTT for the distinguished segment
+when its acknowledgement arrives, and dividing the number of bytes transmitted by the sample
+RTT" (p. 7). So the comparison sees the queue of the fixed window, not the passing queue of the
+round trip of growth before it, when Vegas sends two segments for each ACK: "if the connection
+can handle a particular window size, then Vegas will double that window size [...] At some point
+the available bandwidth will be exceeded" (p. 12).
 
-The classes: linux (1, the default, the value of Linux tcp_vegas.c), other (a larger value),
-invalid (below 0). The code: once
-each round trip, TcpVegas::receivedAckForUnackedData() compares the extra segments, diff,
-with the thresholds; TcpVegas::initializeAlgorithm() checks them. In slow start, the window grows only in each second round
-trip. This test separates "linux" from "other".
+The classes: linux (1, the default, the value of Linux tcp_vegas.c:46 and the "one router buffer"
+of the paper), other (a larger value), invalid (below 0). The code: once each round trip,
+TcpVegas::receivedAckForUnackedData() compares the extra segments, diff, with the thresholds;
+TcpVegas::initializeAlgorithm() checks them. This test separates "linux" from "other": with
+gamma 30, slow start goes on to the window of 96 segments (TcpVegasGammaOther).
 
-Host under test: host1, with TcpVegas, which sends to host2 in slow start; the path
-is host1 -- tap -- router -- host2, with a bottleneck of 10 Mbps from the router to host2 and
-a round trip of 40 ms, so the path holds 34 segments; host2 has no delayed ACK
-(precondition: a delayed ACK makes the round trips longer than the queue does) and a window
-of 1000000 bytes. Observation: level 2, at the first slow-start threshold, the largest window was at most
-50000 bytes (about 24 segments).
+Host under test: host1, with TcpVegas, which sends to host2 in slow start; the path is host1 --
+tap -- router -- host2, with a bottleneck of 10 Mbps from the router to host2. A segment of 1448
+bytes of data is a frame of 1538 bytes (52 bytes of TCP and IP headers with the timestamp option,
+38 bytes of Ethernet framing), 1.2304 ms on the bottleneck; the round trip without a queue is
+41.54 ms (40 ms of propagation), so the path holds 41.54 / 1.2304 = 33.76 segments. host2
+acknowledges each segment at once (delayedAckFrameCount 1; RFC 9293 SHLD-19 asks for an ACK for
+at least each second full-sized segment, rfc9293.txt:2328-2332; a delayed ACK makes the round
+trips longer than the queue does), and offers a window of 1000000 bytes.
+
+The bounds: a fixed window of W segments holds W - 33.76 extra segments in the network when W is
+larger than the path, and none when it is not. So Vegas leaves slow start at the first check of
+a fixed window with more than 33.76 + 1 = 34.76 segments: more than 34.76 * 1448 = 50335 bytes of
+cwnd. The check before saw at most 50335 bytes, and between two checks slow start grows cwnd by
+at most one SMSS (1460 bytes) for each ACK of one segment (rfc5681.txt:292-293), so at most to
+50335 * (1 + 1460 / 1448) = 101087 bytes. From the initial window of 3 segments the fixed windows
+are 3, 6, 12, 24 and 48 segments, so the paper gives 48 segments, 70080 bytes. Linux, which takes
+the smallest RTT of the round trip (tcp_vegas.c:211-217), does not see the passing queue either.
+
+Observation: level 2, at the first slow-start threshold, the largest window was more than 50335
+and at most 101087 bytes. An exit at the fixed window of 24 segments (35040 bytes), which only
+the passing queue of the round trip of growth gives, fails; so does the exit of "other" at 96
+segments (140160 bytes).
 
 %# parameter: TcpVegas.gamma
 %# class: linux
@@ -41,7 +69,7 @@ Define_ProtocolTestProgram()
         .once(on("host1.tcp").signal("ssthresh")
                   .filterValueAtMost(1e8)
                   .first()
-                  .assertModule("host1.tcp.conn-*", "{cwndMax} <= 50000")
+                  .assertModule("host1.tcp.conn-*", "{cwndMax} > 50335 && {cwndMax} <= 101087")
                   .describe("the slow-start threshold at the end of slow start")
                   .within(2.0));
 }
@@ -58,7 +86,8 @@ network = inet.protocoltest.TapRouterNetwork
 *.linkDelay = 5ms
 *.bottleneckDatarate = 10Mbps
 *.bottleneckDelay = 10ms
-*.host2.tcp.delayedAcksEnabled = false
+# an ACK for each segment (RFC 9293 SHLD-19 allows it): a delayed ACK makes the round trips longer than the queue does
+*.host2.tcp.delayedAckFrameCount = 1
 *.host2.tcp.advertisedWindow = 1000000
 *.host1.app[0].sendBytes = 10000000B
 sim-time-limit = 3.5s
