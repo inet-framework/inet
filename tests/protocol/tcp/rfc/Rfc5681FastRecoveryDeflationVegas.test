@@ -1,0 +1,131 @@
+%description:
+
+RFC 5681 and the Vegas paper -- at the first ACK of new data after a fast retransmission, Vegas sets the window back to
+the threshold.
+
+TcpVegas is the algorithm of Brakmo and Peterson ("TCP Vegas: End to End Congestion Avoidance on
+a Global Internet", IEEE JSAC 13(8), 1995, the Vegas paper below). By rule D3 its paper decides
+the rules of Vegas, and RFC 5681 decides what the paper does not give. Vegas retransmits by its
+own check: "When a duplicate ACK is received, Vegas checks to see if the difference between the
+current time and the timestamp recorded for the relevant segment is greater than the timeout
+value. If it is, then Vegas retransmits the segment without having to wait for n (3) duplicate
+ACKs" (Vegas paper p. 4); it "only decreases the congestion window if the retransmitted segment
+was previously sent after the last decrease" (p. 5), and it keeps the rest of the fast recovery
+of Reno, which the paper describes: the window is set to the threshold after the retransmission,
+"but it increases with each duplicate ACK", and "When a nonduplicate ACK is received, the
+congestion window is reset to half the value it had when losses occurred" (p. 20), the
+threshold. RFC 5681 step 6: "When the next ACK arrives that acknowledges previously
+unacknowledged data, a TCP MUST set cwnd to ssthresh (the value set in step 2)"
+(rfc5681.txt:525-527), after step 2, ssthresh = max(FlightSize / 2, 2*SMSS), step 3, cwnd =
+ssthresh + 3*SMSS, and step 4, one SMSS more for each further duplicate ACK
+(rfc5681.txt:483-496). The inflation keeps the data flowing while the duplicate ACKs come; the
+ACK of new data ends it.
+
+Host under test: host1, with TcpVegas, without SACK (precondition: no RACK and no recovery of
+RFC 6675); the round trip is 40 ms; host1 writes 20 segments (28960 bytes) at 0.2 s and 10
+segments (14480 bytes) at 0.5 s. host2 acknowledges each segment at once (delayedAckFrameCount
+1; RFC 9293 SHLD-19 allows it, rfc9293.txt:2328-2332), so each segment after the hole brings a
+duplicate ACK. The tap drops the last segment of the write at 0.2 s, the first time. The first
+segment of the write at 0.5 s brings the first duplicate ACK at about 0.54 s, when the dropped
+segment is about 0.18 s old, so Vegas retransmits it at once by its own check (p. 4); the other
+nine segments bring nine more duplicate ACKs, which inflate the window; the ACK of the
+retransmission acknowledges all the data.
+
+Observation: level 2, host1 sends the dropped segment again after the first duplicate ACK, with
+no timeout, and signals ssthresh in that instant (step 2); at the first ACK of new data after the
+retransmission, the first cwnd that host1 signals, in the instant of that ACK, is at most the
+last ssthresh. A TCP that keeps the inflated window signals no smaller window there, and fails.
+
+%includes:
+#include <algorithm>
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+static double thresholdNow = -1;  // the last value of ssthresh
+static double thresholdAt = -1;   // the time of the last ssthresh signal
+static double windowNow = -1;     // the last value of cwnd
+
+static bool noteThreshold(const MatchContext& context)
+{
+    thresholdNow = context.event.value;
+    thresholdAt = context.event.time.dbl();
+    return false;
+}
+
+static bool noteWindow(const MatchContext& context) { windowNow = context.event.value; return false; }
+
+static cValue timeOfEvent(const PacketEvent& event) { return cValue(event.time.dbl()); }
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc5681FastRecoveryDeflationVegas")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 19 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the last segment of the write at 0.2 s, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .meanwhile(never(on("host1.tcp").signal("ssthresh").filterEvent(noteThreshold).within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("cwnd").filterEvent(noteWindow).within(2.0)))
+        .meanwhile(never(on("host1.tcp").signal("numRtos").describe("a retransmission timeout").within(2.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 19 * 1448")
+                  .first()
+                  .describe("the ACK of the 19 segments before the dropped one")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo == {isn} + 1 + 19 * 1448")
+                  .first()
+                  .describe("the first duplicate ACK, which the first segment of the write at 0.5 s brings")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.sequenceNo == {isn} + 1 + 19 * 1448 && pk.dataLength > tcp.headerLength")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      return thresholdAt == context.event.time.dbl() && thresholdNow > 0 && thresholdNow < 1e8;
+                  })
+                  .describe("the retransmission of the dropped segment, with ssthresh signalled in its instant (step 2)")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.ackNo > {isn} + 1 + 19 * 1448")
+                  .first()
+                  .capture("newAckAt", timeOfEvent)
+                  .assertEvent([](const MatchContext& context) {
+                      EV_INFO << "the first ACK of new data: cwnd " << windowNow << ", ssthresh " << thresholdNow << "\n";
+                      return true;
+                  })
+                  .describe("the first ACK of previously unacknowledged data after the retransmission")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("cwnd")
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      EV_INFO << "the window in the instant of that ACK: cwnd " << context.event.value << ", ssthresh " << thresholdNow << "\n";
+                      return context.event.time.dbl() == context.get("newAckAt").doubleValue() && context.event.value <= thresholdNow;
+                  })
+                  .describe("the window in the instant of the ACK of new data: at most ssthresh (step 6)")
+                  .within(0.001));
+}
+
+%activity:
+EV << "Rfc5681FastRecoveryDeflationVegas compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.tcpAlgorithmClass = "TcpVegas"
+*.linkDelay = 10ms
+*.host1.app[0].sendScript = "0.2 28960; 0.5 14480"
+*.host1.app[0].sendBytes = 0B
+*.host1.tcp.sackSupport = false
+# an ACK for each segment (RFC 9293 SHLD-19 allows it), so each segment after the hole brings a duplicate ACK
+*.host2.tcp.delayedAckFrameCount = 1
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc5681FastRecoveryDeflationVegas: PASS

@@ -103,6 +103,7 @@ void TcpVegas::processRexmitTimer(TcpEventCode& event)
               << ", ssthresh=" << state->ssthresh << "\n";
 
     state->v_cwnd_changed = simTime(); // Save time when cwnd changes due to rtx
+    state->recoveryCwnd = 0; // a timeout ends the fast recovery
 
     state->afterRto = true;
 
@@ -112,6 +113,20 @@ void TcpVegas::processRexmitTimer(TcpEventCode& event)
 void TcpVegas::receivedAckForUnackedData(uint32_t firstSeqAcked)
 {
     TcpAlgorithmBase::receivedAckForUnackedData(firstSeqAcked);
+
+    // The end of a fast recovery: "When the next ACK arrives that acknowledges previously
+    // unacknowledged data, a TCP MUST set cwnd to ssthresh" (RFC 5681 step 6,
+    // rfc5681.txt:525-527); in the Reno of the Vegas paper, "When a nonduplicate ACK is received,
+    // the congestion window is reset to half the value it had when losses occurred" (p. 20).
+    // After a retransmission without a decrease (p. 5), only the inflation goes.
+    if (state->recoveryCwnd != 0) {
+        if (state->snd_cwnd > state->recoveryCwnd) {
+            state->snd_cwnd = state->recoveryCwnd;
+            conn->emit(cwndSignal, state->snd_cwnd);
+            EV_DETAIL << "Vegas: end of the fast recovery, cwnd deflated to " << state->snd_cwnd << "\n";
+        }
+        state->recoveryCwnd = 0;
+    }
 
     const TcpSegmentTransmitInfoList::Item *found = state->sentInfo.get(firstSeqAcked);
     if (found) {
@@ -360,6 +375,7 @@ void TcpVegas::receivedDuplicateAck()
                 state->ssthresh = calculateSsthreshForFastRecovery();
                 conn->emitSsthresh(state->ssthresh);
                 state->snd_cwnd = state->ssthresh + 3 * state->snd_mss;
+                state->recoveryCwnd = state->ssthresh; // step 6 sets cwnd to it
                 state->v_cwnd_changed = currentTime;
 
                 conn->emit(cwndSignal, state->snd_cwnd);
@@ -375,8 +391,11 @@ void TcpVegas::receivedDuplicateAck()
         if (found && num_transmits == 1)
             state->dupacks = state->dupthresh;
     }
-    // else if dupacks > duphtresh, cwnd+1
+    // else if dupacks > duphtresh, cwnd+1: the inflation of RFC 5681 step 4 (rfc5681.txt:493-496),
+    // which the first ACK of new data takes back
     else if (state->dupacks > state->dupthresh) {
+        if (state->recoveryCwnd == 0)
+            state->recoveryCwnd = state->snd_cwnd;
         state->snd_cwnd += state->snd_mss;
         conn->emit(cwndSignal, state->snd_cwnd);
     }
