@@ -32,6 +32,9 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
     // a segment that only the cumulative ACK in hand acknowledges advanced the reference
     // of RACK (Linux tp->rack.advanced), so the detection runs again after SND.UNA moved
     bool rackAdvancedByCumulativeAck = false;
+    // the SACK option of the ACK in hand advanced the reference of RACK, so the reference is
+    // the most recently sent segment that this ACK SACKs (RFC 8985 section 6.2 step 2)
+    bool rackAdvancedBySackOption = false;
 
     virtual void stepA();
     virtual void stepB();
@@ -84,6 +87,12 @@ class INET_API Rfc6675Recovery : public ITcpRecovery
      * range is intact.
      */
     virtual void rackAdvanceOnCumulativeAck(uint32_t fromSeq, uint32_t toSeq);
+
+    /**
+     * RFC 8985 section 6.2 step 2, second condition: whether the RTT of a retransmitted
+     * segment is ambiguous, below the minimum RTT, or no minimum RTT is known yet.
+     */
+    virtual bool isRackRttAmbiguous(simtime_t rtt) const;
 
     /**
      * RFC 8985 section 6.2 step 5 after SND.UNA moved, when the cumulative ACK advanced
