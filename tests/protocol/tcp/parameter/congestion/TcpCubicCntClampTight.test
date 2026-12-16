@@ -24,8 +24,10 @@ each round trip from 4380 bytes at 0.2 s, above 30000 bytes at 0.33 s. At 0.6 s,
 above 100000 bytes. One segment for each 2 ACKed segments grows the window by up to 1.5
 times each round trip (tcp_cubic.c:315-318), so it passes 100000 bytes after about six round
 trips, before 0.6 s; the value 20 of linux gives one segment for each 20 (tcp_cubic.c:293-294),
-about 1.05 times each round trip, or the Reno-friendly estimate, about half a segment each round
-trip (tcp_cubic.c:296-312), whichever is faster, and about 14500 bytes at 0.6 s. The clamp of 2
+about 1.05 times each round trip, or the Reno-friendly estimate, one segment each round trip
+after a slow start without a congestion event (cwnd_prior is the window at its end;
+rfc9438.txt:580-584, 851-854), whichever is faster; a run of this scenario with cntClamp = 20
+has 17412 bytes at 0.6 s. The clamp of 2
 is the floor of the count (tcp_cubic.c:318), and the estimate can only lower the count, so it
 changes nothing here. The window stays far below the receive window at that time: RFC 9438 does
 not let cwnd grow while less data is in flight (rfc9438.txt:663-668), so a check after the window

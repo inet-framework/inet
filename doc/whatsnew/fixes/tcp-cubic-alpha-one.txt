@@ -1,0 +1,3 @@
+TcpCubic grows its Reno-friendly window as Reno once it reaches the window before the last reduction
+
+The Reno-friendly estimate of TcpCubic grew by about 0.53 segments per round trip for the whole epoch, as in Linux. RFC 9438 section 4.3 says that once the estimate reaches the window at the time of the last reduction, the sender should grow it by one segment per round trip, as Reno does. TcpCubic now remembers that window, cwnd_prior of the RFC, and grows the estimate by one segment per round trip from there. The new parameter alphaRule = "linux", the default of LinuxTcp, keeps the growth of Linux. Simulations with TcpCubic in which the Reno-friendly estimate sets the window change.

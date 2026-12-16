@@ -117,6 +117,7 @@ class INET_API TcpCubic : public TcpClassicAlgorithmBase
      * (applying fast convergence), ends the epoch, and returns beta * flightSize,
      * at least 2*SMSS (RFC 9438 section 4.6), or beta * cwnd in whole segments
      * with ssthreshRule "linux".
+     * It also remembers the window as cwnd_prior (RFC 9438 section 4.6).
      */
     virtual uint32_t calculateSsthresh(uint32_t flightSize) override;
 

@@ -1,0 +1,83 @@
+%description:
+
+TcpCubic.alphaRule:linux -- W_est grows by 0.53 segments per round trip, also above cwnd_prior.
+
+The claim (TcpCubic.ned): "alpha_cubic of the Reno-friendly estimate (tcpFriendliness). "rfc":
+about 0.53 (3 * (1 - 0.7) / (1 + 0.7)) until W_est reaches cwnd_prior, then 1 (RFC 9438 section
+4.3, SHOULD); "linux": the fixed 0.53 of Linux bictcp_update() (tcp_cubic.c:298-311), which
+~LinuxTcp sets, against that SHOULD".
+
+The classes: rfc (the default) and linux (the value of LinuxTcp). The code: TcpCubic::cubicUpdate()
+adds one segment to W_est for each cwnd acknowledged segments once W_est has reached cwndPrior
+with "rfc", and for each (cwnd * 15) >> 3 acknowledged segments otherwise.
+
+Host under test: host1, with TcpCubic and without SACK, which sends 50000000 bytes to host2,
+whose window is 1000000 bytes; the round trip is about 40.5 ms, and the tap drops the 15th data
+segment once. The loss comes in slow start at a window of 17 segments, which is W_max and
+cwnd_prior (rfc9438.txt:678-685). The recovery ends at ssthresh = 0.7 * FlightSize = 11.9
+segments, and the slow start after it passes ssthresh by the two segments of one ACK, so
+congestion avoidance starts at about 0.40 s at 13 segments, where W_est starts
+(rfc9438.txt:564-565). K is cbrt((17 - 13) / 0.4) = 2.15 s (2.34 s from 11.9 segments,
+rfc9438.txt:464-468), so until about 2.55 s the cubic curve stays below W_max, and W_est sets the
+window. This test separates "linux" from the other value.
+
+W_est grows by 0.53 segments per round trip all the time, from 13 segments to about 35 at 2.2 s
+(13 + 0.53 * 44 = 36). Observation: level 3, no other congestion event; at 2.2 s the window is more than
+W_max + 10 = 27 segments (the estimate grows) and less than W_max + 20 = 37 segments; "rfc"
+gives about 50.
+
+%# parameter: TcpCubic.alphaRule
+%# class: linux
+%# value: "linux"
+%# key: *.host1.tcp.conn-*.algorithm.alphaRule
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpCubicAlphaRuleLinux")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 14 * 1448 && ipv4.totalLengthField > 100B").nth(1).drop()
+                     .describe("the 15th data segment of host1, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+             .capture("isn", "tcp.sequenceNo")
+             .describe("the SYN of host1")
+             .within(0.5))
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterValueAtMost(1e8)
+                  .first()
+                  .describe("the reduction at the loss")
+                  .within(1.0))
+        // No other congestion event, so cwnd_prior and W_max stay those of the loss.
+        .meanwhile(never(on("host1.tcp").signal("ssthresh")
+                             .describe("a second congestion event of host1")))
+        .act(action().at(2.2)
+                 .describe("the window at 2.2 s: more than W_max + 10 and less than W_max + 20 segments")
+                 .assertModule("host1.tcp.conn-*", "state.snd_cwnd > (state.cubic_last_max_cwnd + 10) * 1448 && state.snd_cwnd < (state.cubic_last_max_cwnd + 20) * 1448"));
+}
+
+%activity:
+EV << "TcpCubicAlphaRuleLinux compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.conn-*.algorithm.alphaRule = "linux"    # the parameter under test
+*.host1.tcp.tcpAlgorithmClass = "TcpCubic"
+*.linkDelay = 10ms
+*.host1.tcp.sackSupport = false
+*.host2.tcp.advertisedWindow = 1000000
+*.host1.app[0].sendBytes = 50000000B
+sim-time-limit = 3s
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpCubicAlphaRuleLinux: PASS
