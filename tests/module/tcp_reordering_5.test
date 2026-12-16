@@ -1,0 +1,101 @@
+%description:
+Tests that a D-SACK of a segment that the cumulative ACK already covers does
+not raise the reordering degree (lossDetectionMode = "dupthresh",
+adaptiveReorderingEnabled = true, the reordering degree of Linux,
+Tcp.ned:366-369, 555). The write at t=1 grows cwnd from the initial window of
+four segments to eight. The tester delays the first segment of the burst of
+six segments at t=2 by 0.3 ms, so the third duplicate ACK starts a spurious
+fast retransmission of 2001:2501. The delayed original then fills the gap,
+and the ACK of 5001 covers all data. This ACK shows no reordering in Linux,
+because 2001:2501 was retransmitted and 2501:5001 was SACKed
+(tcp_clean_rtx_queue(), tcp_input.c:3642-3655, 3754-3756). The D-SACK of the
+retransmission comes when no data is outstanding: Linux only counts it for
+the undo (tcp_input.c:1514-1518) and skips the SACK walk that finds
+reordering (tcp_input.c:2252-2253). So the degree stays 3. In the burst of six
+segments at t=3, the tester delays the first segment by 5 ms and the third to
+sixth by 1, 2, 3 and 4 ms, so the five duplicate ACKs reach the sender 1 ms
+apart, and the third one starts a fast retransmission (rfc5681.txt:438-441).
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+network = inet.test.moduletest.lib.TcpTestNet1
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+cmdenv-log-prefix="[%c]: "
+
+*.testing=false
+
+# t=2: the first segment of the burst arrives 0.3 ms late; t=3: the duplicate ACKs leave 1 ms apart, and the first
+# segment arrives after them
+*.tcptester.script="A7 delay 0.0003; A15 delay 0.005; A17 delay 0.001; A18 delay 0.002; A19 delay 0.003; A20 delay 0.004"
+
+*.cli_app.active=true
+*.cli_app.localAddress="10.0.0.1"
+*.cli_app.localPort=1000
+*.cli_app.connectAddress="10.0.0.2"
+*.cli_app.connectPort=2000
+*.cli_app.tOpen=0s
+*.cli_app.tSend=-1s
+*.cli_app.sendBytes=0B
+*.cli_app.sendScript="1 2000;2 3000;2.5 500;3 3000"
+*.cli_app.tClose=-1s
+
+*.srv_app.active=false
+*.srv_app.localAddress="10.0.0.2"
+*.srv_app.localPort=2000
+*.srv_app.connectAddress="10.0.0.1"
+*.srv_app.connectPort=1000
+*.srv_app.tOpen=0s
+*.srv_app.tSend=-1s
+*.srv_app.sendBytes=0B
+*.srv_app.sendScript=""
+*.srv_app.tClose=-1s
+
+*.*_tcp.advertisedWindow = 5000
+*.*_tcp.sackSupport = true
+*.*_tcp.mss = 500
+*.*_tcp.tcpAlgorithmClass = "TcpReno"
+*.*_tcp.lossDetectionMode = "dupthresh"
+*.*_tcp.adaptiveReorderingEnabled = true
+# the upper bound of RFC 5681 section 3.1 for the initial window: four segments of 500 bytes (rfc5681.txt:241-249)
+*.cli_tcp.initialWindow = "rfc3390"
+# Not the subject: an ACK for each segment, which every source allows (RFC 9293 SHLD-19 asks for at least each second
+# full-sized segment, rfc9293.txt:2328-2331). Each ACK of slow start then grows cwnd by one segment in each source
+# (RFC 5681 equation (2), rfc5681.txt:292-300; Linux tcp_slow_start(), tcp_cong.c:456-465).
+*.srv_tcp.delayedAckFrameCount = 1
+*.*_tcp.lossUndoEnabled = true
+
+# the scenario base of the TCP module tests (Tcp with its defaults, and the scenario values of the tests)
+include ../../lib/tcp-scenario.ini
+
+%# t=1: four segments give four ACKs, and cwnd grows from 4 to 8 segments, twice the peak in flight (cwndLimitedSlowStart,
+%# Tcp.ned:538; include/net/tcp.h:1592-1594). t=2: the spurious retransmission, the ACK of all data, and the D-SACK of
+%# the retransmission after it (rfc2883.txt:39-42).
+%contains: stdout
+[testing]: [2.005 A013] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
+%contains: stdout
+[testing]: [2.007 B012] A.1000 < B.2000: A 501:501(0) ack 5001 win 5000   Option(s): NOP NOP SACK[2001,2501)
+
+%# the D-SACK changes no degree (tcp_input.c:2252-2253)...
+%not-contains: stdout
+reordering degree updated
+
+%# ...so at t=3 the duplicate ACKs, which the receiver sends at once (rfc5681.txt:421-422), come 1 ms apart...
+%contains: stdout
+[testing]: [3.003 B014] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000   Option(s): NOP NOP SACK[6001,6501)
+%contains: stdout
+[testing]: [3.004 B015] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000   Option(s): NOP NOP SACK[6001,7001)
+%contains: stdout
+[testing]: [3.005 B016] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000   Option(s): NOP NOP SACK[6001,7501)
+%contains: stdout
+[testing]: [3.006 B017] A.1000 < B.2000: A 501:501(0) ack 5501 win 5000   Option(s): NOP NOP SACK[6001,8001)
+
+%# ...and the third, B016, reaches the sender at t=3.006 and starts the fast retransmission of 5501:6001
+%# (rfc5681.txt:438-441; rfc6675.txt:431-432), which the tester dumps 1 ms after it leaves. At a degree of 4 or 5 it
+%# would leave at the fourth or the fifth duplicate ACK, at t=3.007 or later.
+%contains: stdout
+[testing]: [3.007 A021] A.1000 > B.2000: A 5501:6001(500) ack 501 win 5000

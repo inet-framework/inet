@@ -578,8 +578,11 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
                 // the action unspecified).
                 noteDsack(tmp.getStart(), tmp.getEnd());
                 // a D-SACK also reveals reordering of the (spuriously retransmitted)
-                // segment: grow the reordering degree so it stops recurring.
-                if (state->adaptiveReorderingEnabled)
+                // segment: grow the reordering degree so it stops recurring. Not when no
+                // data was outstanding before this ACK: Linux counts such a D-SACK only for
+                // the undo (tcp_input.c:1514-1518) and skips the SACK walk that finds
+                // reordering (tcp_input.c:2252-2253).
+                if (state->adaptiveReorderingEnabled && state->snd_una != state->snd_max)
                     checkSackReordering(tmp.getStart());
                 // Note: RFC 2883 does not specify what should be done in this case.
                 // RFC 2883, page 9:
