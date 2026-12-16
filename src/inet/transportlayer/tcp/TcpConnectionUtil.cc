@@ -3902,6 +3902,27 @@ uint32_t TcpConnection::getFlightSize() const
     return outstanding > state->limitedTransmitBytes ? outstanding - state->limitedTransmitBytes : 0;
 }
 
+void TcpConnection::countLimitedTransmitData(uint32_t oldSndMax, uint32_t congestionWindow)
+{
+    // RFC 5681 section 3.2 step 2 leaves out of FlightSize the "additional data sent in
+    // limited transmit" (rfc5681.txt:483-486), the data beyond the congestion window:
+    // "the sender can only send two segments beyond the congestion window" (RFC 3042
+    // section 2, rfc3042.txt:137-140). So with RACK, where RFC 6675 does not apply (RFC
+    // 8985 section 9.2), the new data that a send outside a recovery takes beyond
+    // SND.UNA + cwnd counts, by the outstanding data and whatever the count of the bytes
+    // in flight is; data that lies beyond cwnd only because cwnd fell was sent inside
+    // the window and stays in FlightSize. With SACK in the DupThresh mode, RFC 6675
+    // governs, and its step (3) counts its data itself (limitedTransmitByPipe()); without
+    // SACK, each segment of Limited Transmit counts whole (receivedDuplicateAck()).
+    bool rtoRecovery = state->afterRto
+            || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint));
+    bool rfc6675 = state->sack_enabled && state->lossDetectionMode != 1;
+    uint32_t windowEnd = state->snd_una + congestionWindow;
+    uint32_t from = seqGreater(oldSndMax, windowEnd) ? oldSndMax : windowEnd;
+    if (!state->lossRecovery && !rtoRecovery && !rfc6675 && seqGreater(state->snd_max, from))
+        state->limitedTransmitBytes += state->snd_max - from;
+}
+
 void TcpConnection::updateMinRtt(simtime_t rtt)
 {
     if (rtt <= SIMTIME_ZERO)
@@ -3962,7 +3983,7 @@ void TcpConnection::updateMinRtt(simtime_t rtt)
     state->minRtt = v[0];
 }
 
-void TcpConnection::resetDupAcksAfterAckOfNewData()
+void TcpConnection::resetDupAcksAfterAckOfNewData(uint32_t oldLimitedTransmitBytes)
 {
     if (state->duplicateAckOfNewData)
         state->dupacks = 1; // the limitedTransmitBytes of step (3) of this ACK stay

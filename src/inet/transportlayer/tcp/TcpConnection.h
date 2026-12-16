@@ -611,9 +611,17 @@ class INET_API TcpConnection : public SimpleModule
     /**
      * FlightSize for the ssthresh of fast retransmit (RFC 5681 equation (4)): the data
      * that was sent but is not cumulatively acknowledged. Step 2 of RFC 5681 section
-     * 3.2 leaves out the data that Limited Transmit sent on the duplicate ACKs.
+     * 3.2 leaves out the data of Limited Transmit (limitedTransmitBytes).
      */
     virtual uint32_t getFlightSize() const;
+
+    /**
+     * Adds to limitedTransmitBytes the new data beyond SND.UNA + congestionWindow that
+     * a send outside a recovery took, from oldSndMax, the SND.MAX before it (RFC 3042
+     * section 2, for RACK); not with SACK in the DupThresh mode, where RFC 6675 step (3)
+     * counts.
+     */
+    virtual void countLimitedTransmitData(uint32_t oldSndMax, uint32_t congestionWindow);
 
     /**
      * Takes an RTT that was measured from a send time into the minimum RTT of the
@@ -629,7 +637,7 @@ class INET_API TcpConnection : public SimpleModule
      * with new SACK information, section 2), DupAcks is 1, and the data that step (3)
      * sent at it beyond the sending by the window stays out of FlightSize.
      */
-    virtual void resetDupAcksAfterAckOfNewData();
+    virtual void resetDupAcksAfterAckOfNewData(uint32_t oldLimitedTransmitBytes);
 
     /**
      * Records the slow-start threshold in the signal ssthresh, as a double. The threshold

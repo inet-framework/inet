@@ -776,11 +776,11 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                     // just initialized the algorithm. A TCP Fast Open server can have sent data
                     // in SYN_RCVD: an ACK beyond the SYN-ACK acknowledges data.
                     bool acksFastOpenData = state->fastopenAccelerated && seqGreater(tcpHeader->getAckNo(), state->iss + 1);
+                    uint32_t oldLimitedTransmitBytes = state->limitedTransmitBytes;
                     if (fsm.getState() != TCP_S_SYN_RCVD || acksFastOpenData)
                         tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
-
                     // in the receivedAckForUnackedData we need the old value
-                    resetDupAcksAfterAckOfNewData();
+                    resetDupAcksAfterAckOfNewData(oldLimitedTransmitBytes);
 
                     emit(dupAcksSignal, state->dupacks);
                 }
@@ -1893,10 +1893,10 @@ bool TcpConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const Tcp
         bool acksFastOpenData = state->fastopenAccelerated && seqGreater(tcpHeader->getAckNo(), state->iss + 1);
         if (payloadLength == 0 && (fsm.getState() != TCP_S_SYN_RCVD || acksFastOpenData)) {
             // notify
+            uint32_t oldLimitedTransmitBytes = state->limitedTransmitBytes;
             tcpAlgorithm->receivedAckForUnackedData(old_snd_una);
-
             // in the receivedAckForUnackedData we need the old value
-            resetDupAcksAfterAckOfNewData();
+            resetDupAcksAfterAckOfNewData(oldLimitedTransmitBytes);
 
             emit(dupAcksSignal, state->dupacks);
         }
