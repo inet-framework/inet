@@ -864,6 +864,48 @@ The second session (from 2026-12-09) works on another machine, with other places
     `cd73afb78c` (57), `f426e0487a` (58) and the plan commit `eb1b1fb7bf`; `git range-diff` shows
     each equal to the approved commit. Group 1 used about 1.05 M tokens. Next: group 2 waits for
     the choice of the user.
+  - Group 2, the loss recovery of Tcp: the user chose it on 2026-12-16 ("yes"; about 2 M tokens
+    from the preview to the landing). Items 2 (with its test of item 25), 18, 24, 31, 38, 47 and 48;
+    items 3 to 10, which have no failing test yet, are its second part. Three agents make previews
+    in parallel (brief `s9b-agent-brief.md`, clusters `s9b-clusters/`): a, TLP (2, 47); b, RACK (48,
+    38); c, Limited Transmit and D-SACK (18, 24, 31). Then the previews are merged and the combined
+    reach is measured, with the packetdrill wrappers in the image of the CI. On 2026-12-16 the
+    editor deadlocked during the first builds, and the three agents stopped with their previews
+    written but not built or measured (`s9b-status.md`, 0.66 M tokens spent). Three new agents
+    continue from that state; one run of the suites on the unchanged tip (`s9-b0/before`) serves
+    the three parts. The three previews are done (`runs/s9-ba`, `s9-bb`, `s9-bc`, each with its
+    `report.md`): all nine failing tests of the group pass, no other outcome changes; reach alone:
+    a 32 fingerprint runs and 32 statistical tests (mostly the PTO without the 2 ms of Linux), b 7
+    and 6 (the RFC order of RACK.rtt), c none. Part a moved two module tests by 1 s
+    (tcp_accecn_option_13 and 14). With the RFC re-arm of the RTO at a skipped probe, the eight
+    tests of R7 still need TLP off. The trace of an extra RTO in the reach of part a found item 59
+    (a PRR stall), which the user added to group 2. The decisions for gate A are in the three
+    reports. Do not let parallel agents use `git stash`: the stash is shared by all worktrees, and
+    the previews of parts a and c swapped for six minutes (part a repaired it). The packetdrill
+    run in the image of the CI found three failures of LinuxTcp scripts (the PTO cancel of part a,
+    the RACK.rtt order of part b), which led to decision R15. The completed preview (`wt-s9-bm`,
+    `runs/s9-bn`): all gates as on the tip apart from the repaired and the new tests, packetdrill
+    303 PASS and the 3 expected failures, 34 fingerprint runs and 33 statistical tests moved (31
+    and 29 in examples, the rest in showcases). Three black-box rounds checked the 22 new and
+    changed tests (packets `s9br-01`, `s9br-02`, `s9br2-01`, `s9br3-01`): all OK;
+    `Rfc5681LimitedTransmitBeyondWindow` accepts ssthresh up to 6000 (both readings of a
+    duplicate ACK), and `tcp_prr_2` accepts a byte count that sends a segment that fits SndCnt
+    (RFC 9937 counts bytes) and fails the stall of a byte count gated by one whole SMSS. The user
+    approved the design and the diff (gate A) on 2026-12-16 ("I approve"), with about 0.5 M tokens
+    more (group 2 about 3.7 M in total). The landing series: brief `s9b-landing-brief.md`.
+  - Landing of group 2 (prepared on 2026-12-16, `runs/s9-land2`): on origin/master `306a359e31`, the
+    record of group 1; eleven commits `tcp: ...`, one for each finding, in the order of items 2,
+    47 (with R15.3), 48 (a commit that prepares, then the order of RACK.rtt), 38, 18 (a commit
+    that prepares, then the DupThresh rule, then the RACK rule), 24, 31 and 59, each with its
+    tests and release note (item 18 changes the note of BD-74, which is not released yet); the
+    seven commits of failing tests of the group join their repairs. The commits of items 47, 48
+    and 59 record the 32, 5 and 11 fingerprint runs that they move, and pin the statistical
+    baselines of 32, 4 and 11 tests in three commits of the repository `statistics` (the user
+    approved the re-record on 2026-12-16, "I approve", with about 0.3 M tokens more; group 2
+    about 4.1 M in total). At each commit the module, TCP protocol and unit tests pass and the
+    parameter catalog passes; the change-based selection of the series moves no other
+    fingerprint or statistical result. Then this record. The 35 commits of failing tests of the
+    other groups stay on the branch for their repairs.
   - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
     evidence of each):
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
@@ -1131,6 +1173,26 @@ The second session (from 2026-12-09) works on another machine, with other places
         first ACK of new data after a fast retransmit sets cwnd to ssthresh (the state field
         recoveryCwnd), and the new test `Rfc5681FastRecoveryDeflationVegas` shows it. Landed through
         #1724 as `f426e0487a`.
+    59. F-S9b-1 (found in S9, in the preview of group 2): in the conservative phase of PRR, the
+        DeliveredData of an ACK counts in bytes (Rfc6675Recovery.cc:1022), and step (C) of RFC 6675
+        sends only a whole current segment (BD-90); when SACK blocks shortened the delivered
+        segments, each ACK allows less than one segment, nothing is sent, and the connection waits
+        for its retransmission timeout, the mechanism of BD-78 that was repaired only in the
+        proportional phase. Linux counts packets (`tcp_cwnd_reduction()`), and RFC 9937 section 13
+        allows a count in segments. Seen in `examples/inet/tcpclientserver` default_tcp and
+        tcp_ppp_reconnect with the preview of item 47 (an RTO at 1.48 s); evidence
+        `runs/s9-ba/rto-trace/` of the evidence folder; a new test; small (DeliveredData rounded up
+        to whole segments in the conservative phase too). The user added it to group 2 on
+        2026-12-16 ("Yes, I agree"). New test `tcp_prr_2` (`runs/s9-bd`): on the tip the last
+        duplicate ACK sends nothing and the RTO resends at 2.004; with the repair the
+        retransmission goes at 1.005 and the full ACK comes at 1.015.
+    - Candidates of group 2 of S9 without a test: newly SACKed segments that are older than the
+      reference of RACK do not set RACK.rtt, where RFC 8985 and Linux set it (`runs/s9-bb`); the
+      model lacks the Eifel undo at a partial ACK (Linux `tcp_try_undo_partial()`,
+      tcp_input.c:3269-3276), so the full Linux form of item 24 can not come yet (R15.5,
+      `runs/s9-bc`); the log line "Sending:" prints the length of a segment before the header is
+      inserted, so it shows 32 bytes less (TcpConnectionUtil.cc:477 and 625, cosmetic,
+      `runs/s9-ba/rto-trace`).
     - Candidates of S8 without a test: the defaults alpha = 2 and beta = 4 of TcpVegas are the
       values of Linux (tcp_vegas.c:44-45), where the paper sets 1 and 3 (p. 8; rule D3); the
       threshold of TcpVegas at a timeout is min(cwnd, send window) / 2 (TcpVegas.cc:80, a FIXME),
@@ -1232,7 +1294,11 @@ Settled by the user on 2026-12-09:
   (rfc6675.txt:399-401, 422-429). `Rfc5681LimitedTransmitBeyondWindow` (RACK) requires
   2*SMSS <= ssthresh <= 5500 with these citations; a new test of the DupThresh mode requires at
   most 4500. The model repair waits in S9 (item 18) with its evidence. The maintainer also
-  approved the push of the passing part of S3.
+  approved the push of the passing part of S3. Review round 1 of group 2 of S9 (2026-12-16)
+  widened the bound of `Rfc5681LimitedTransmitBeyondWindow` to 2*SMSS <= ssthresh <= 6000: by
+  the duplicate-ACK definition of RFC 5681 (rfc5681.txt:178-185, 473-474) the segment sent at
+  the first ACK, which moves SND.UNA, is no Limited Transmit data, so FlightSize is 12000; the
+  model counts the data beyond SND.UNA + cwnd and gives 5500; both comply, and 6500 still fails.
 - **R10 The questions of the classification of S6** (2026-12-14, "I accept": all twelve
   recommendations of `s6a-classification.md` of the evidence folder):
   1. TcpWestwood keeps the threshold of its paper (D3), and TcpWestwood.ned names the departed MUST
@@ -1313,6 +1379,26 @@ Settled by the user on 2026-12-09:
   test then no longer checks the hazard) and the letter of RFC 5681 (a model finding for a
   behavior that harms and that Linux and FreeBSD do not have). Commit "tests: comment: the ACK of
   a zero-window probe is no duplicate ACK ...".
+- **R15 The design of group 2 of S9** (2026-12-16, "yes", with about 0.95 M tokens more for the
+  rest of group 2): five recommendations from the previews (`runs/s9-ba`, `s9-bb`, `s9-bc`,
+  `s9-pd` of the evidence folder).
+  1. LinuxTcp follows Linux in TLP and in the order of RACK.rtt, by two parameters of Tcp,
+     `tlpRule` and `rackRttOrder` ("rfc", the default, and "linux", which LinuxTcp sets), each
+     with two parameter tests and its rows in the catalog (rule D4). Without them three
+     packetdrill scripts of Linux fail (fr-4pkt-fack-last-byte, prr-ss-ack-below-snd_una-cubic
+     in its two wrappers).
+  2. At a skipped probe, Tcp re-arms the RTO to now + RTO (RFC 8985, a MUST; rule D2-B). So the
+     eight tests of R7 that turn TLP off keep it off for good, for the reason of R11 (a correct
+     TLP also moves the RTO); the expectation of R7 that the repair turns TLP on again does not
+     hold.
+  3. The new cancel of a pending PTO and the existing guard before a PTO count whole SACKed
+     segments, as RACK.segs_sacked of RFC 8985 (rfc8985.txt:554-556, 933-942) and as the
+     sacked_out of Linux, not SACKed bytes.
+  4. Item 18 without SACK keeps the count of the preview: each Limited Transmit segment counts
+     whole (R9 gives an upper bound; the reviewed `Rfc5681FastRetransmit` pins it).
+  5. Item 24 repairs only its finding; the full Linux form (no D-SACK reordering at or below the
+     old SND.UNA) needs the Eifel undo at a partial ACK, which the model lacks, and stays a
+     candidate.
 
 No decision is open.
 
