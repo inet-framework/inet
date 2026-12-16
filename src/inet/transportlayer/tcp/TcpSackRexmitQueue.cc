@@ -518,6 +518,31 @@ uint32_t TcpSackRexmitQueue::getNumOfDiscontiguousSacks(uint32_t fromSeqNum) con
     return counter;
 }
 
+uint32_t TcpSackRexmitQueue::getNumOfSackedSegments() const
+{
+    // the regions are contiguous from begin to end (checkQueue()), and a SACK block can split
+    // a segment into several regions, or a region can hold several segments
+    uint32_t count = 0;
+    auto nextStart = xmitSegmentStarts.upper_bound(begin);
+    bool segmentSacked = true;
+    for (const auto& region : rexmitQueue) {
+        uint32_t seqNum = region.beginSeqNum;
+        while (seqNum != region.endSeqNum) {
+            uint32_t segmentEnd = nextStart != xmitSegmentStarts.end() ? *nextStart : end;
+            seqNum = seqLess(segmentEnd, region.endSeqNum) ? segmentEnd : region.endSeqNum;
+            segmentSacked = segmentSacked && region.sacked;
+            if (seqNum == segmentEnd) {
+                if (segmentSacked)
+                    count++;
+                segmentSacked = true;
+                if (nextStart != xmitSegmentStarts.end())
+                    ++nextStart;
+            }
+        }
+    }
+    return count;
+}
+
 void TcpSackRexmitQueue::checkSackBlock(uint32_t fromSeqNum, uint32_t& length, bool& sacked, bool& rexmitted) const
 {
     ASSERT(seqLE(begin, fromSeqNum) && seqLess(fromSeqNum, end));

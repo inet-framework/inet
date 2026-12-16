@@ -35,7 +35,7 @@ BACK-1. The comparison allows 1 ns for the rounding of the times to seconds as d
 from both sides: from the link, as the interval, and from the estimator, as the timeout
 variable after each expiry. The model publishes no signal on expiry. `TcpAlgorithmBase` emits
 `rto` only from `updateRttEstimate()`, and the doubling happens in the expiry path
-(src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc:449), which emits nothing. So only the
+(src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc:460), which emits nothing. So only the
 link side is checked here. The note in `checks.md` is right that keeping both would be
 better: a model that doubled the variable but not the interval would pass one and fail the
 other. Until the expiry publishes the value, this check cannot tell those two apart.

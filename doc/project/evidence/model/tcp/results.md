@@ -168,7 +168,7 @@ Other scripts exercise interfaces of Linux that no standard defines: `MSG_ZEROCO
 
 ## Gap 5 (pass 4): the first round-trip measurement is smoothed — defect
 
-RFC 6298 section 2.2 gives the first measurement a case of its own: the smoothed value becomes R and the variance becomes R/2. The model has no such case. `TcpBaseAlg::receivedDataAck` applies the smoothing formula of section 2.3 to every measurement, the first one included ([TcpAlgorithmBase.cc:591-606](../../../../../src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc#L576-L591), the code after the repair). The run states it in one line:
+RFC 6298 section 2.2 gives the first measurement a case of its own: the smoothed value becomes R and the variance becomes R/2. The model has no such case. `TcpBaseAlg::receivedDataAck` applies the smoothing formula of section 2.3 to every measurement, the first one included ([TcpAlgorithmBase.cc:602-617](../../../../../src/inet/transportlayer/tcp/flavours/TcpAlgorithmBase.cc#L576-L591), the code after the repair). The run states it in one line:
 
     Measured RTT=400.05104ms, updated SRTT=50.00638ms, new RTO=2875.0319ms
 

@@ -65,6 +65,12 @@ class INET_API TcpAlgorithmBase : public TcpAlgorithm
     /** RFC 8985 section 7.2, Linux tcp_schedule_loss_probe(): arm the probe timeout if the connection can probe. */
     virtual void schedulePto();
 
+    /**
+     * RFC 8985 section 7.2: a segment is SACKed (RACK.segs_sacked is not zero), as Linux sacked_out
+     * counts: a segment that is SACKed only in part does not count. Then no probe timeout runs.
+     */
+    virtual bool hasSackedSegment() const;
+
     /** The congestion response to a loss that a tail loss probe repaired (RFC 8985 section 7.4.2). */
     virtual void tlpLossResponse() {}
 

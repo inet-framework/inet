@@ -28,7 +28,7 @@ namespace tcp {
 
 #define TLP_MAX_ACK_DELAY      0.2   // 200ms: RFC 8985 TLP.max_ack_delay, as Linux (TCP_RTO_MIN)
 #define TLP_INITIAL_PTO        1.0   // 1s: RFC 8985 section 7.2, the PTO without an SRTT (rfc8985.txt:955-957), as Linux (TCP_TIMEOUT_INIT)
-#define TLP_MIN_TIMEOUT        0.002 // 2ms: Linux TCP_TIMEOUT_MIN, the PTO margin when more than one segment is in flight
+#define TLP_MIN_TIMEOUT        0.002 // 2ms: Linux TCP_TIMEOUT_MIN, the PTO margin when more than one segment is in flight (tlpRule "linux")
 
 std::string TcpAlgorithmBaseStateVariables::str() const
 {
@@ -323,23 +323,25 @@ void TcpAlgorithmBase::processTimer(cMessage *timer, TcpEventCode& event)
 
 void TcpAlgorithmBase::schedulePto()
 {
-    // RFC 8985 section 7.2: not in a fast recovery or in an RTO recovery, not with
-    // SACKed data, and not with a probe outstanding (Linux sends no second probe).
+    // RFC 8985 section 7.2: not in a fast recovery or in an RTO recovery, not with a
+    // SACKed segment, and not with a probe outstanding (Linux sends no second probe).
     if (!state->tlpEnabled || !state->sack_enabled || state->lossRecovery
             || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint))
-            || state->sackedBytes != 0 || state->tlpHighSeq != 0
+            || hasSackedSegment() || state->tlpHighSeq != 0
             || state->snd_una == state->snd_max)
         return;
 
     // TLP_calc_PTO() (rfc8985.txt:971-980): 2*SRTT, plus the delayed ACK of the peer when
     // one segment is in flight; without an RTT sample, 1 s. Never later than the RTO.
+    // Linux adds 2 ms when more than one segment is in flight (TCP_TIMEOUT_MIN_US,
+    // tcp_output.c:3129-3130), and so does tlpRule "linux"; RFC 8985 adds nothing then.
     simtime_t pto;
     if (state->srtt > 0) {
         pto = state->srtt * 2;
         if (state->snd_max - state->snd_una <= state->snd_mss)
             pto += TLP_MAX_ACK_DELAY;
-        else
-            pto += TLP_MIN_TIMEOUT; // the probe must not come between the ACKs of one flight
+        else if (state->linuxTlpRule)
+            pto += TLP_MIN_TIMEOUT;
     }
     else
         pto = TLP_INITIAL_PTO;
@@ -354,6 +356,15 @@ void TcpAlgorithmBase::schedulePto()
     cancelTimer(tlpTimer);
     conn->scheduleAfter(pto, tlpTimer);
     EV_DETAIL << "TLP: probe timeout armed for " << pto << "s\n";
+}
+
+bool TcpAlgorithmBase::hasSackedSegment() const
+{
+    // "segments have been SACKed (i.e., RACK.segs_sacked is not zero)" (rfc8985.txt:933-942),
+    // the "total number of segments selectively acknowledged" (rfc8985.txt:554-556). Without
+    // SACKed bytes no segment is SACKed, so only then the queue is walked.
+    auto rexmitQueue = conn->getRexmitQueue();
+    return state->sackedBytes != 0 && rexmitQueue != nullptr && rexmitQueue->getNumOfSackedSegments() != 0;
 }
 
 void TcpAlgorithmBase::processPtoTimer(TcpEventCode& event)
@@ -1103,6 +1114,17 @@ void TcpAlgorithmBase::restartOverrideTimerAsProbe()
 
 void TcpAlgorithmBase::receivedAckForAlreadyAckedData(const TcpHeader *tcpHeader, uint32_t payloadLength)
 {
+    // RFC 8985 section 7.2: no probe timeout while segments are SACKed, where RACK and
+    // Limited Transmit act (rfc8985.txt:935-942), and section 8: the timers are mutually
+    // exclusive (rfc8985.txt:1140-1145). An ACK that leaves a SACKed segment outstanding
+    // cancels a pending probe timeout, and the RTO stays; a segment that is SACKed only in
+    // part does not count (hasSackedSegment()). An ACK of new data restarts the RTO,
+    // which cancels it (startRexmitTimer()). With tlpRule "linux" the probe timeout stays,
+    // as in Linux, where only an ACK that sets FLAG_SET_XMIT_TIMER re-arms the timer
+    // (tcp_set_xmit_timer(), tcp_input.c:3553-3557, 4399-4400)
+    if (!state->linuxTlpRule && hasSackedSegment())
+        cancelTimer(tlpTimer);
+
     // a window update is no duplicate ACK (RFC 5681 section 2, condition (e))
     if (processWindowUpdate())
         return;
