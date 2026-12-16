@@ -906,6 +906,18 @@ The second session (from 2026-12-09) works on another machine, with other places
     parameter catalog passes; the change-based selection of the series moves no other
     fingerprint or statistical result. Then this record. The 35 commits of failing tests of the
     other groups stay on the branch for their repairs.
+  - Group 2 done on 2026-12-16. The user approved the pull request (gate B, "I approve"); the
+    statistics branch `topic/tcp-test-repairs` (three commits, `9fec388f55`) was pushed first,
+    then the INET branch; it landed through #1728 on 2026-12-16 (16:48 UTC, merge queue), after
+    the push gates (`runs/s9b-gates`: both builds; the three project-wide scans as on master;
+    check-source-seals, check-catalog, check-pull-request with the pins found; the 306 packetdrill
+    wrappers in the image of the CI, 303 PASS and the 3 expected failures; the fingerprint
+    selection, 860 PASS and 0 FAIL) and a green CI. On master the commits are `c7637050f2` (the
+    record of group 1), `daf2123dc9` (2), `ad354d6df1` (47), `7b8aade172` and `409e6990ee` (48),
+    `fc1dc2aef4` (38), `ffd41a9332`, `a5b898ff62` and `bceee47590` (18), `9131e0e72a` (24),
+    `d32c7a143d` (31), `5dbc3616b8` (59) and the plan commit `545bcfabbb`; `git range-diff` shows
+    each equal to the approved commit. Group 2 used about 4.1 M tokens, 0.66 M of them lost in the
+    deadlock of the editor. Next: group 3 waits for the choice of the user.
   - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
     evidence of each):
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
@@ -921,6 +933,9 @@ The second session (from 2026-12-09) works on another machine, with other places
     2. TLP probes before any RTT sample, and its PTO without SRTT is the RTO (RFC 8985: "MUST skip
        sending a loss probe", rfc8985.txt:995-1003; the PTO SHOULD be 1 s, rfc8985.txt:955-957).
        The finding of `tcp_tlp_3` (A6, S3); eight tests turn TLP off for it.
+       **Repaired** in group 2 of S9: no probe without a new RTT sample, the RTO re-armed to now +
+       RTO, a PTO of 1 s without SRTT; LinuxTcp keeps the Linux probe by `tlpRule` (R15); the
+       eight tests keep TLP off for good (R15.2). Landed through #1728 as `daf2123dc9`.
     3. TLP acts in the DupThresh mode (RFC 8985: TLP requires RACK, rfc8985.txt:499).
     4. No PTO is armed on an ACK of new data while a probe is out (RFC 8985 restarts it,
        rfc8985.txt:935-938, 987-993).
@@ -968,6 +983,10 @@ The second session (from 2026-12-09) works on another machine, with other places
         pins it; `Rfc6937PrrQuotaInSegments` needs a new scenario with the repair, because
         with 5500 its quota shows no rounding (its description already gives 6000 where the
         model gives 6500 since BD-74). The list: `runs/s3-lt/findings/` of the evidence folder.
+        **Repaired** in group 2 of S9 in three commits (`ffd41a9332` prepares, `a5b898ff62` the
+        DupThresh rule, then the RACK rule); `Rfc6937PrrQuotaInSegments` needed no new scenario
+        (S6 had replaced it), and `Rfc5681LimitedTransmitBeyondWindow` accepts up to 6000 (review
+        round 1). Landed through #1728 as `bceee47590`.
     19. F-s3b-3: CUBIC computes ssthresh from a cwnd that grew above the flight (MUST,
         rfc9438.txt:663-668; new `tcp_cubic_flight_size_1`); small in code, large in reach.
     20. F-s3d-1: TCP_MAXSEG on an open connection changes the MSS (TcpCommand.msg:223-226; Linux
@@ -986,6 +1005,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         and in `tcp_rcv_space_3` (skRcvbuf and bytesReceived; found in S8).
     24. F-s3d-5: a D-SACK without outstanding data raises the reordering degree (Linux
         tcp_input.c:1514-1518, 2252-2253; new `tcp_reordering_5`); small.
+        **Repaired** in group 2 of S9: no raise when no data was outstanding before the ACK.
+        Landed through #1728 as `9131e0e72a`.
     25. Item 2 gets the new test `tcp_tlp_7` (no probe before an RTT sample).
     26. F-s4c-1 (found in S4, added by the user's decision): with alignOptions on, a SYN-ACK with
         SACK-Permitted and no timestamp gets no NOPs before SACK-Permitted (Tcp.ned:487; Linux
@@ -1021,6 +1042,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         1516-1518, 2922-2933, 3416-3417; Tcp.ned:361, 550; `TcpLossUndoEnabledOnDsack`: 40.1 ms
         late; at the end of a transfer no such ACK comes); small (run the undo check after the SACK
         processing of an ACK with a D-SACK).
+        **Repaired** in group 2 of S9: the undo at the ACK that brings the D-SACK. Landed through
+        #1728 as `d32c7a143d`.
     32. F-S6-1 (found in S6): the first zero-window probe goes one RTO after the data waits, where
         RFC 9293 says that a sender "SHOULD send the first zero-window probe when a zero window has
         existed for the retransmission timeout period" (SHLD-29, rfc9293.txt:2189-2190; Linux
@@ -1057,7 +1080,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         ms, where Linux arms usecs_to_jiffies(delay + 2 ms) and retransmits 12 ms after the second
         duplicate ACK (tcp_recovery.c:107; include/net/tcp.h:165; rule D4);
         TcpConnectionBase.cc:645; `TcpRackReoTimerGranularityTicks` (requires 11 to 13 ms); small
-        (one line).
+        (one line). **Repaired** in group 2 of S9: ceil((d + 2 ms)/g) ticks. Landed through #1728
+        as `fc1dc2aef4`.
     39. F-s6c-3 (found in S6): Linux grows the offered window into min(window_clamp, tcp_space()) at
         the measured payload/truesize ratio (tcp_input.c:239-258, 706; include/net/tcp.h:1764-1768;
         rule D4); the model keeps the clamp at half the buffer and gives 5000 and 6000 where Linux
@@ -1099,11 +1123,17 @@ The second session (from 2026-12-09) works on another machine, with other places
         model adds 2 ms, as Linux, and probes at 1.015 where the RFC gives 1.013
         (TcpAlgorithmBase.cc:30, 340-341); the repair must also cancel a pending timeout at an ACK
         that leaves SACKed data outstanding (rfc8985.txt:1139-1145); `tcp_tlp_8` (new); small.
+        **Repaired** in group 2 of S9: PTO = 2 * SRTT, and a pending PTO is cancelled while a whole
+        segment is SACKed (R15.3); LinuxTcp keeps both Linux rules by `tlpRule`. Landed through
+        #1728 as `ad354d6df1`.
     48. F-B1-2 (found in S6): RFC 8985 takes RACK.rtt from the most recently sent segment that an
         ACK delivers (rfc8985.txt:565-569, 694-704; rule D2-B); the model takes it from the older,
         cumulatively acknowledged segment, as Linux, and retransmits about 105 ms late where the RFC
         gives 4 to 50 ms after the ACK (Rfc6675Recovery.cc:936-945);
         `Rfc8985RackRttMostRecentlySent` (new); small.
+        **Repaired** in group 2 of S9 in two commits (`7b8aade172`: a retransmission is ambiguous
+        while no minimum RTT is known, as Linux; then the RFC order); LinuxTcp keeps the Linux
+        order by `rackRttOrder` (R15). Landed through #1728 as `409e6990ee`.
     49. F-B1-3 (found in S6): CUBIC SHOULD set alpha_cubic to 1 once W_est has grown to cwnd_prior
         (rfc9438.txt:580-584; decision R10.3); the model keeps the fixed scale of Linux and reaches
         about 34 segments at 2.2 s where the RFC gives more than W_max + 25 (TcpCubic.cc:327-342);
@@ -1185,7 +1215,10 @@ The second session (from 2026-12-09) works on another machine, with other places
         to whole segments in the conservative phase too). The user added it to group 2 on
         2026-12-16 ("Yes, I agree"). New test `tcp_prr_2` (`runs/s9-bd`): on the tip the last
         duplicate ACK sends nothing and the RTO resends at 2.004; with the repair the
-        retransmission goes at 1.005 and the full ACK comes at 1.015.
+        retransmission goes at 1.005 and the full ACK comes at 1.015. **Repaired** in group 2 of
+        S9: DeliveredData in whole segments in the conservative phase; `tcp_prr_2` was rebuilt in
+        review rounds 1 and 2 (a flight of seven segments, a delayed duplicate ACK). Landed
+        through #1728 as `5dbc3616b8`.
     - Candidates of group 2 of S9 without a test: newly SACKed segments that are older than the
       reference of RACK do not set RACK.rtt, where RFC 8985 and Linux set it (`runs/s9-bb`); the
       model lacks the Eifel undo at a partial ACK (Linux `tcp_try_undo_partial()`,
