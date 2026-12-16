@@ -1,0 +1,161 @@
+%description:
+
+RFC 6675 section 5 steps (3) and (4.2) -- in the DupThresh mode, every byte that step (3) sends at a
+duplicate ACK is Limited Transmit and stays out of FlightSize when step (4.2) sets ssthresh, also the
+data that cwnd less pipe allows.
+
+RFC 6675 section 5 step (3): "The TCP MAY transmit previously unsent data segments as per Limited
+Transmit [RFC5681], except that the number of octets which may be sent is governed by pipe and cwnd"
+(rfc6675.txt:399-401). Step (4.2) sets "ssthresh = cwnd = (FlightSize / 2)", and "[RFC5681] requires
+that any segments sent as part of the Limited Transmit mechanism not be counted in FlightSize for the
+purpose of the above equation" (rfc6675.txt:422-429; rfc5681.txt:483-486). Step (3) is the only step
+that sends new data at a duplicate ACK outside a recovery, and it ends the processing of the ACK
+("Terminate processing of this ACK", rfc6675.txt:413), so each byte that it sends is Limited
+Transmit. A duplicate ACK of RFC 6675 is any ACK with new SACK information, "even if it carries new
+data, changes the advertised window, or moves the cumulative acknowledgment point" (section 2,
+rfc6675.txt:162-177); section 5 resets DupAcks at a cumulative ACK and then counts it
+(rfc6675.txt:372-378).
+
+Host A (TcpNewReno with SACK and PRR, the defaults, and lossDetectionMode = "dupthresh"; mss 1000, no
+timestamps, an initial window of ten segments) sends 30000 bytes at 0.2 s over a link with a round
+trip of 20 ms. It counts the bytes in flight as Linux does (bytesInFlightRule = "linux"), as in
+Rfc5681LimitedTransmitBeyondWindow, so that the two tests differ only in the loss detection; step (3)
+sends by the pipe of RFC 6675 with either count. The relay removes the second segment once.
+- The ACK of the first segment SACKs the third. It moves SND.UNA to 1000, so 9000 bytes are
+  outstanding, and slow start makes cwnd 11000 ("cwnd += min (N, SMSS)", rfc5681.txt:292-300). It is
+  the first duplicate ACK. IsLost (SND.UNA) does not hold with one SACKed segment
+  (rfc6675.txt:245-252), so step (3) runs: pipe is 8000, and step (3) sends three segments, up to
+  13000.
+- The next ACK moves nothing and SACKs the fourth segment: the second duplicate ACK. Two SACKed
+  segments are not "more than (DupThresh - 1) * SMSS bytes", so IsLost (SND.UNA) does not hold, and
+  step (3) sends the segment at 13000 (pipe 10000).
+- The ACK after it SACKs the fifth segment: the third duplicate ACK. Step (1) goes to step (4)
+  (rfc6675.txt:380), and IsLost (SND.UNA) holds too (step (2), rfc6675.txt:387-390). The recovery
+  starts with 13000 bytes outstanding, 4000 of them sent by step (3).
+
+Observation: step (3) sends the segments at 10000, 11000 and 12000 at the first duplicate ACK and the
+segment at 13000 at the second, and the recovery starts at the third (the precondition). The
+threshold at the start of the recovery is at most 4500 bytes: half of the 9000 bytes outstanding
+without the data of step (3). The bound does not depend on cwnd: whatever step (3) sends, FlightSize
+without it is the 9000 bytes outstanding at the first duplicate ACK. RFC 5681 bounds ssthresh only
+from above ("no more than the value given in equation (4)", rfc5681.txt:483-484), and step (4.2)
+reduces it "per [RFC5681]" (rfc6675.txt:424-425), so the only lower bound is the floor of equation
+(4), 2*SMSS = 2000 bytes (rfc5681.txt:376-379). The last step requires that all 30000 bytes are
+acknowledged.
+
+A TCP that counts as Limited Transmit only the data beyond what its count of the bytes in flight
+allows (BD-74 of the defect list, the reading (b) of its gate) fails: under bytesInFlightRule =
+"linux" that count allows all the data that step (3) sends, so nothing counts, and it sets 6500, half
+of 13000 (the model before the repair of item 18 of the list S9 of the TCP test repairs, decision
+R9).
+
+%includes:
+#include "ProtocolTest.h"
+#include "PacketField.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+// At the TCP of a host a segment starts with its TCP header, so the data is what follows it.
+static bool carriesData(const MatchContext& context)
+{
+    const Packet *packet = context.event.packet;
+    if (packet == nullptr)
+        return false;
+    return packet->getByteLength() - (long)evalPacketField(packet, "tcp.headerLength").doubleValueInUnit("B") > 0;
+}
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("Rfc6675LimitedTransmitFlightSize")
+        .intercept(tap("tap").from("host1").filterPacket("tcp.sequenceNo == {isn} + 1 + 1000 && ipv4.totalLengthField > 100B").nth(1).drop()
+                       .describe("the second segment of host A, the first time"))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterPacket("tcp.synBit == true && tcp.ackBit == false")
+                  .capture("isn", "tcp.sequenceNo")
+                  .describe("the SYN of host A")
+                  .within(0.5))
+        .meanwhile(anyNumberOfTimes(on("host1.tcp").signal("cwnd")
+                                        .captureMax("cwndBefore", "value")
+                                        .describe("cwnd, which only grows before the recovery")
+                                        .within(1.0)))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the ACK of the first segment, which SACKs the third: the first duplicate ACK")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 10000")
+                  .describe("the first segment that step (3) sends at this duplicate ACK, at 10000: 9000 bytes were outstanding before it")
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 11000")
+                  .describe("the second segment of step (3), at 11000")
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 12000")
+                  .describe("the third segment of step (3), at 12000")
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the next ACK, which moves nothing: the second duplicate ACK")
+                  .within(1.0))
+        .once(on("host1.tcp").signal("packetSentToLower")
+                  .filterEvent(carriesData)
+                  .first()
+                  .assertPacket("tcp.sequenceNo == {isn} + 1 + 13000")
+                  .describe("the segment at 13000, which step (3) sends at this duplicate ACK")
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo == {isn} + 1 + 1000")
+                  .first()
+                  .describe("the ACK after it, which moves nothing: the third duplicate ACK, at which step (4) starts the recovery")
+                  .within(1.0))
+        // RFC 6675 step (4.2) without the data of step (3) (rfc6675.txt:399-401, 422-429; rfc5681.txt:483-486):
+        // FlightSize = 13000 - 4000 = 9000, the data outstanding at the first duplicate ACK, so
+        // ssthresh <= 4500; the floor of equation (4) is 2*SMSS (rfc5681.txt:376-379).
+        .once(on("host1.tcp").signal("ssthresh")
+                  .filterEvent([](const MatchContext& context) { return context.event.value < 1e9; })
+                  .first()
+                  .assertEvent([](const MatchContext& context) {
+                      double ssthresh = context.event.value;
+                      double cwnd = context.get("cwndBefore").doubleValue();
+                      EV_INFO << "ssthresh at the start of the recovery: " << ssthresh << ", cwnd before it: " << cwnd << "\n";
+                      return ssthresh >= 2000 && ssthresh <= 4500;
+                  })
+                  .describe("the threshold at the start of the recovery: at most half of FlightSize without the data of step (3), 2000 to 4500")
+                  .within(0.000001))
+        .once(on("host1.tcp").signal("packetReceivedFromLower")
+                  .filterPacket("tcp.srcPort == 1000 && tcp.ackNo >= {isn} + 1 + 30000")
+                  .first()
+                  .describe("the ACK of the last byte")
+                  .within(5.0));
+}
+
+%activity:
+EV << "Rfc6675LimitedTransmitFlightSize compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+**.tcp.mss = 1000
+**.tcp.timestampSupport = false
+**.tcp.initialWindow = "rfc6928"
+**.tcp.lossDetectionMode = "dupthresh"
+**.tcp.bytesInFlightRule = "linux"
+*.linkDelay = 5ms
+*.host1.app[0].sendBytes = 30000B
+include ../../parameter/ini/_bulk.ini
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST Rfc6675LimitedTransmitFlightSize: PASS

@@ -247,11 +247,13 @@ void Rfc6675Recovery::limitedTransmitByPipe()
     //       update HighData to reflect this transmission, then return
     //       to (3.2).
     //"
-    // RFC 5681 section 3.2 leaves out of FlightSize the "additional data sent in limited
-    // transmit", the data beyond the congestion window (RFC 3042 section 2: up to cwnd plus
-    // 2*SMSS). So of the data that this step sends, only the bytes beyond what the window
-    // itself allows (cwnd less the bytes in flight of the sending by the window) count as
-    // Limited Transmit; RFC 6675 step (4.2) refers to that rule (BD-74, reading (b)).
+    // RFC 6675 step (4.2) leaves out of FlightSize "any segments sent as part of the
+    // Limited Transmit mechanism" (rfc6675.txt:426-429), and this step is the Limited
+    // Transmit of RFC 6675 (rfc6675.txt:399-401), so in the DupThresh mode each byte that
+    // it sends counts, also the bytes that cwnd less pipe allows. With RACK, RFC 6675 does
+    // not apply (RFC 8985 section 9.2, rfc8985.txt:1240-1242), and only the bytes beyond
+    // what the window itself allows count: cwnd less the bytes in flight of the sending
+    // by the window (BD-74, reading (b)).
     uint32_t bytesInFlight = conn->getTcpAlgorithm()->getBytesInFlight();
     uint32_t windowBytes = state->snd_cwnd > bytesInFlight ? state->snd_cwnd - bytesInFlight : 0;
     uint32_t newBytes = 0;
@@ -276,7 +278,9 @@ void Rfc6675Recovery::limitedTransmitByPipe()
         else
             break;
     }
-    if (newBytes > windowBytes)
+    if (state->lossDetectionMode != 1)
+        state->limitedTransmitBytes += newBytes;
+    else if (newBytes > windowBytes)
         state->limitedTransmitBytes += newBytes - windowBytes;
 }
 
