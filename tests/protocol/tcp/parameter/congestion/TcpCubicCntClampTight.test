@@ -3,15 +3,15 @@
 TcpCubic.cntClamp:tight -- before the first loss, the window grows by one segment for each 2 ACKed segments or faster.
 
 The claim (TcpCubic.ned): "cap on the per-increment ACK count while no W_max is known: before
-the first loss, and after each RTO, which clears W_max; 20 as Linux (tcp_cubic.c); a cap below
-the count of the curve grows cwnd faster than RFC 9438 allows, which grows cwnd in the convex
-region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and W_max at the
-window at the start of congestion avoidance after a timeout or while W_max is undefined (sections
-4.8 and 4.10)".
+the first loss, and after each RTO, which clears W_max; 0: no cap, as RFC 9438, which grows cwnd
+in the convex region by (target - cwnd)/cwnd for each ACK (section 4.5, MUST), with K = 0 and
+W_max at the window at the start of congestion avoidance after a timeout or while W_max is
+undefined (sections 4.8 and 4.10); 20 as Linux (tcp_cubic.c:293-294), which ~LinuxTcp sets; a
+cap below the count of the curve grows cwnd faster than RFC 9438 allows".
 
-The classes: linux (20, the default, the value of Linux) and tight (a smaller value), invalid
-(below 0). The code: while no W_max is known, the ACK count of one increment is at most the
-value (TcpCubic::cubicUpdate()). This test separates "tight" from the other value.
+The classes: rfc9438 (0, the default: no cap), linux (20, the value of Linux, which LinuxTcp
+sets) and tight (a smaller value), invalid (below 0). The code: while no W_max is known, the ACK
+count of one increment is at most the value, and 0 sets no cap (TcpCubic::cubicUpdate()). This test separates "tight" from the other values.
 
 Host under test: host1, with TcpCubic and an initial threshold of 8000 bytes, which sends without
 a loss to host2, whose window is 1000000 bytes; the round trip is 40 ms.

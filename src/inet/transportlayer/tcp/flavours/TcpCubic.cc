@@ -66,7 +66,7 @@ void TcpCubic::initializeAlgorithm()
     state->cubic_fast_convergence = par("fastConvergence");
     state->cubic_tcp_friendliness = par("tcpFriendliness");
     state->cubic_delta = par("delta");
-    state->cubic_cnt_clamp = par("cntClamp");
+    state->cubicCntClamp = par("cntClamp");
     state->hystart_enabled = par("hystartEnabled");
     state->hystart_detect = par("hystartDetect");
     state->hystart_low_window = par("hystartLowWindow");
@@ -325,10 +325,10 @@ uint32_t TcpCubic::cubicUpdate(uint32_t segmentsAcked)
     else
         cnt = 100 * segCwnd; // beyond the target: grow only marginally
 
-    // Before the first loss there is no W_max to aim at, so cap the count to
-    // keep the window moving.
-    if (state->cubic_last_max_cwnd == 0 && cnt > state->cubic_cnt_clamp)
-        cnt = state->cubic_cnt_clamp;
+    // Linux caps the count while no W_max is known (tcp_cubic.c:293-294); RFC 9438 has no
+    // cap, and a cntClamp of 0 gives none (sections 4.5, 4.8 and 4.10).
+    if (state->cubicCntClamp > 0 && state->cubic_last_max_cwnd == 0 && cnt > state->cubicCntClamp)
+        cnt = state->cubicCntClamp;
 
     if (state->cubic_tcp_friendliness) {
         // Track the window W_est that a Reno flow would have reached and never grow
