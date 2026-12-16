@@ -92,8 +92,11 @@ void TcpVegas::processRexmitTimer(TcpEventCode& event)
         return;
 
     recalculateSlowStartThreshold();
-    // Vegas: when rtx timeout: cwnd = 2*smss, instead of 1*smss (Reno)
-    state->snd_cwnd = 2 * state->snd_mss;
+    // The timeout of Reno: "Vegas uses exactly the same coarse-grain mechanism as Reno" (Vegas paper
+    // p. 17, also p. 5), and slow start sends "only one segment when starting or restarting after a
+    // loss" (p. 10). RFC 5681: "upon a timeout cwnd MUST be set to no more than the loss window, LW,
+    // which equals 1 full-sized segment" (rfc5681.txt:403-405).
+    state->snd_cwnd = state->snd_mss;
 
     conn->emit(cwndSignal, state->snd_cwnd);
     EV_DETAIL << "RXT Timeout in Vegas: resetting cwnd to " << state->snd_cwnd << "\n"
