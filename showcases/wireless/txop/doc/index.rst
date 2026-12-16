@@ -89,20 +89,20 @@ such as the transmission of QoS data frames, aggregate frames, RTS and CTS frame
 acks, and block acks.
 
 In the example simulation, one host is configured to send voice priority UDP packets
-to the other. The host sends 1200B, 3400B, and 3500B packets. The RTS, aggregation,
+to the other. The host sends 400B, 1000B, and 1100B packets. The RTS, aggregation,
 and block ack thresholds are configured appropriately so that we get the following frame exchanges
 for demonstration:
 
-- The 1200B packets are block acked
-- Two of the 1200B packets can be aggregated; the aggregate frames are block acked
-- The 3500B packets are sent after an RTS/CTS exchange, the 3400B ones are not, both are normal acked
+- The 400B packets are block acked
+- Two of the 400B packets can be aggregated; the aggregate frames are block acked
+- The 1100B packets are sent after an RTS/CTS exchange, the 1000B ones are not, both are normal acked
 
 Thus, the list of all alternative frame sequences that can repeat during the TXOP is the following:
 
-- 1200B
-- (1200B + 1200B) aggregated
-- 3400B + ACK
-- RTS + CTS + 3500B + ACK
+- 400B
+- (400B + 400B) aggregated
+- 1000B + ACK
+- RTS + CTS + 1100B + ACK
 - BlockAckReq + BlockAck
 - ADDBA Request + ACK
 - ADDBA Response + ACK
@@ -132,8 +132,8 @@ BSSID. The UDP applications start at 0.2 s, after both hosts have received a
 beacon from the other.
 
 The simulation is defined in the ``General`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`.
-There are two UDP applications in ``host1``, sending small (1200B) and large
-(randomly 3400B or 3500B) packets to ``host2``:
+There are two UDP applications in ``host1``, sending small (400B) and large
+(randomly 1000B or 1100B) packets to ``host2``:
 
 .. literalinclude:: ../omnetpp.ini
    :start-at: host1.numApps
@@ -162,6 +162,20 @@ Block acks are enabled:
    :end-at: blockAckVariant
    :language: ini
 
+We set the TXOP protection mechanism to multiple. With the default single protection, INET puts
+only the block acked small frames together in a TXOP, and a large frame gets a TXOP of its own.
+In multiple protection mode, each frame exchange reserves the channel only for itself, so small
+and large frames can share a TXOP.
+
+By default, INET starts a TXOP that begins with a block acked data frame with an RTS/CTS exchange,
+as the standard requires. To focus on the frame exchanges inside a TXOP, not on protection, we
+turn this off with the :par:`requireRtsCtsForBasicBlockAckOpening` parameter:
+
+.. literalinclude:: ../omnetpp.ini
+   :start-at: protectionMechanism
+   :end-at: requireRtsCtsForBasicBlockAckOpening
+   :language: ini
+
 The aggregation, RTS, and block ack thresholds are also set appropriately to produce the desired frame sequences:
 
 .. literalinclude:: ../omnetpp.ini
@@ -172,11 +186,38 @@ The aggregation, RTS, and block ack thresholds are also set appropriately to pro
 Results
 -------
 
-Run 0 shows both normal ACK and Basic Block Ack traffic. For example, a 3500 B
-UDP payload is carried in a QoS Data frame after RTS/CTS and receives a normal
-ACK. A QoS Data frame carrying two 1200 B UDP payloads uses the Block Ack policy.
-The sender later transmits a Block Ack Request and the receiver replies with a
-Basic Block Ack.
+The following image shows frame exchanges during a TXOP, displayed on a linear-scale
+sequence chart:
+
+.. figure:: media/elog2.png
+   :align: center
+   :width: 100%
+
+..
+   FIGURE RECIPE (redo via the "omnetpp-ide-mcp" skill)
+   type:     Sequence Chart screenshot
+   config:   General   # ../omnetpp.ini, run with --record-eventlog=true --sim-time-limit=0.26s
+   seed:     default (run 0)
+   shows:    one voice TXOP of about 1.19 ms: BasicBlockAckReq, BasicBlockAck, RTS, CTS, large-161,
+             WlanAck, small-269, RTS, CTS, large-162, WlanAck, small-270+small-273, small-275, then
+             contention and the start of the next TXOP (RTS)
+   source:   results/General-#0.elog
+   axes:     host1 · host2   (MANUAL order), display mode NETWORK_COMMUNICATION
+   anchor:   BasicBlockAckReq starts at 0.253642 s, small-275 at 0.254730 s, the next RTS at
+             0.255199 s. If these move, the run changed: pick a TXOP again (a multi-exchange TXOP
+             with small frames and an RTS/CTS-protected large frame) and rewrite this recipe.
+   capture:  SIMULATION_TIME timeline, zoom_to_simulation_time_range 0.25359 .. 0.25525,
+             IDE window 2150x900, mouse off the chart; crop 24 px of module tree on the
+             left and the top ruler (crop box 24,238 to the bottom right); 1761x292
+   stamp:    captured 2026-12-16, INET master 306a359e31
+
+The gap between the frames is a SIFS;
+the TXOP frame exchange is preceded and followed by a much longer contention period.
+This frame exchange sequence was recorded with a 65 Mbps PHY rate. When using higher rates,
+more frames could fit in a TXOP, as the TXOP duration is independent of the PHY rate.
+
+This frame sequence is just an example. Various combinations of frames can be sent during
+a TXOP. Observe the simulation for other combinations.
 
 Sources: :download:`omnetpp.ini <../omnetpp.ini>`, :download:`TxopShowcase.ned <../TxopShowcase.ned>`
 
