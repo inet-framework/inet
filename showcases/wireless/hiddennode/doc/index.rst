@@ -119,7 +119,7 @@ Here is what a collision looks like in the log:
    :width: 60%
    :align: center
 
-The number of packets received by Host B (RTS/CTS off): **1470**
+The number of packets received by Host B (RTS/CTS off): **1425**
 
 RTS/CTS enabled
 ~~~~~~~~~~~~~~~
