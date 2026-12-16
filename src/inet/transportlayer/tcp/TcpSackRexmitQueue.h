@@ -212,6 +212,15 @@ class INET_API TcpSackRexmitQueue
      */
     virtual uint32_t getNumOfDiscontiguousSacks(uint32_t seqNum) const;
 
+    /**
+     * Returns the number of segments that are SACKed whole: the original transmissions (the
+     * boundaries of xmitSegmentStarts; the first segment starts at the start of the queue)
+     * each byte of which is SACKed. RFC 8985 RACK.segs_sacked and Linux sacked_out count
+     * segments, and Linux tags a segment only when a SACK block covers it whole
+     * (tcp_match_skb_to_sack()), so a segment that is SACKed only in part does not count.
+     */
+    virtual uint32_t getNumOfSackedSegments() const;
+
     /*
      * Returns nothing but checks length, sacked bit and rexmitted bit of a given
      * SACK block starting at seqNum.

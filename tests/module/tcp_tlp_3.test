@@ -73,17 +73,17 @@ include ../../lib/tcp-scenario.ini
 [testing]: [2.001 A006] A.1000 > B.2000: A 1501:2001(500) ack 501 win 5000
 [testing]: [2.001 A007] A.1000 > B.2000: A 2001:2501(500) ack 501 win 5000
 
-%# The probe timeout is 2*SRTT = 0.408 s (rfc8985.txt:971-973), plus 2 ms, which Linux adds when more than one segment
-%# is in flight (tcp_output.c:3125-3130; include/net/tcp.h:165). It ends before the RTO at t=3, so the RTO does not
-%# shorten it (rfc8985.txt:979-980). The probe at t=2.410 sends the unsent segment (rfc8985.txt:1005-1008), with PSH
+%# The probe timeout is 2*SRTT = 0.408 s with more than one segment in flight (rfc8985.txt:971-975); Linux adds 2 ms
+%# there (tcp_output.c:3125-3130; include/net/tcp.h:165). It ends before the RTO at t=3, so the RTO does not
+%# shorten it (rfc8985.txt:979-980). The probe at t=2.408 sends the unsent segment (rfc8985.txt:1005-1008), with PSH
 %# on the last buffered segment (rfc9293.txt:2486-2490).
 %contains: stdout
-[testing]: [2.411 A008] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000
+[testing]: [2.409 A008] A.1000 > B.2000: A P 2501:3001(500) ack 501 win 5000
 
 %# The probe is one segment, so the receiver delays its ACK by 200 ms (delayedAckTimeout, Tcp.ned:515;
 %# rfc5681.txt:591-596). The ACK comes before the RTO that the probe started again (rfc8985.txt:1037-1039, 1064-1065).
 %contains: stdout
-[testing]: [2.613 B005] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
+[testing]: [2.611 B005] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000
 
 %not-contains: stdout
 Performing retransmission
