@@ -193,9 +193,6 @@ progress accurately.
 As the rate control changes the wifi bit rate, the application level
 throughput changes accordingly. The packet error rate fluctuates as the
 rate control switches between higher and lower bit rates back and forth.
-The following picture (a zoomed in view of the ``plot1`` figure) clearly
-shows these fluctuations. It also shows packet error rate as a function
-of distance (due to constant speed).
 
 Sources: :download:`omnetpp.ini <../omnetpp.ini>`, :download:`InstrumentShowcase.ned <../InstrumentShowcase.ned>`
 
