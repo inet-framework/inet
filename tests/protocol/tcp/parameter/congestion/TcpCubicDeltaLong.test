@@ -5,7 +5,7 @@ TcpCubic.delta:long -- the RTT samples of an epoch longer than the run are ignor
 The claim (TcpCubic.ned): "settling time from the start of each epoch of congestion avoidance
 (its first ACK), during which RTT samples are ignored".
 
-The classes: settling (10ms, the default) and long (a time longer than the run), invalid
+The classes: settling (1s, the default) and long (a time longer than the run), invalid
 (below 0). The code: the RTT samples of the first delta of an epoch are ignored
 (TcpCubic::processRttSample()); the smallest sample is cubic_delay_min. This test separates "long" from the other value.
 

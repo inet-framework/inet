@@ -65,7 +65,7 @@ struct TcpCubicStateVariables extends TcpClassicAlgorithmBaseStateVariables
     double cubic_c = 0.4; ///< scaling constant of the cubic curve
     bool cubic_fast_convergence = true; ///< release more window when W_max shrinks
     bool cubic_tcp_friendliness = true; ///< never grow slower than Reno would
-    simtime_t cubic_delta = 0.01; ///< settling time after a window reduction, during which RTT samples are ignored
+    simtime_t cubicDelta = 1; ///< settling time after a window reduction, during which RTT samples are ignored
     uint32_t cubicCntClamp = 0; ///< cap on cubic_cnt while W_max is still unknown; 0 = no cap
     bool linuxSsthreshRule = false; ///< ssthreshRule "linux": ssthresh from cwnd in whole segments, not from FlightSize
     bool linuxAlphaRule = false; ///< alphaRule "linux": alpha_cubic stays 0.53, also when W_est reaches cwndPrior
