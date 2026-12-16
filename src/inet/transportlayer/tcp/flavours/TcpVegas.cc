@@ -257,6 +257,14 @@ void TcpVegas::receivedAckForUnackedData(uint32_t firstSeqAcked)
             state->snd_cwnd += state->v_incr;
             if (state->snd_cwnd < 2 * state->snd_mss)
                 state->snd_cwnd = 2 * state->snd_mss;
+            // Vegas stays in its linear mode: after slow start it "changes from slow-start mode to linear
+            // increase/decrease mode" (Vegas paper p. 12), where it grows only "when Diff < alpha" (p. 7).
+            // ssthresh follows the decrease, as Linux (tcp_vegas.c:264-266), so cwnd does not fall below
+            // it and take up slow start again.
+            if (state->snd_cwnd < state->ssthresh) {
+                state->ssthresh = state->snd_cwnd;
+                conn->emitSsthresh(state->ssthresh);
+            }
 
             conn->emit(cwndSignal, state->snd_cwnd);
             EV_DETAIL << "Vegas: decr cwnd linearly, to " << state->snd_cwnd << "\n";
