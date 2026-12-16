@@ -918,6 +918,37 @@ The second session (from 2026-12-09) works on another machine, with other places
     `d32c7a143d` (31), `5dbc3616b8` (59) and the plan commit `545bcfabbb`; `git range-diff` shows
     each equal to the approved commit. Group 2 used about 4.1 M tokens, 0.66 M of them lost in the
     deadlock of the editor. Next: group 3 waits for the choice of the user.
+  - Group 3, TcpCubic, the congestion control of LinuxTcp: the user chose it on 2026-12-16
+    ("yes"; about 1.5 M tokens estimated from the preview to the landing). Items 19, 30, 49, 50
+    and 51. One agent makes the preview, because the five repairs are in `TcpCubic.cc` and
+    `TcpCubic.ned` (brief `s9c-agent-brief.md`, `runs/s9-c`); the packetdrill wrappers run
+    LinuxTcp with TcpCubic, so the preview runs them in the image of the CI before gate A.
+    The preview (`runs/s9-c/report.md`): the five failing tests pass, no other outcome changes;
+    the RFC ssthresh of item 19 broke two packetdrill scripts of Linux, and the parameter
+    `ssthreshRule` ("linux" in LinuxTcp) restores them; no fingerprint run and no statistical
+    test moves (no example, showcase or tutorial uses TcpCubic or LinuxTcp). The user accepted
+    the seven recommendations of the preview (R16). Candidates of group 3 without a test: the
+    slow start of TcpCubic passes ssthresh (Linux stops at it); a Fast Open server that sends
+    data before its SYN-ACK is acknowledged counts the sequence number of the SYN as Limited
+    Transmit data (`countLimitedTransmitData`). Three black-box rounds checked the 18 new and
+    changed tests whose checks or claims changed (packets `s9cr-01`, `s9cr-02`, `s9cr2-01`,
+    `s9cr3-01`); 25 tests that changed only a function name in a sentence or a line citation wait
+    for S10. The rounds found own values that broke a MUST (an initial window of 9 segments) and
+    preconditions that only the growth of Linux met; the tests now build a larger window with an
+    earlier flight that the window limits, and `tcp_cubic_flight_size_1` accepts ssthresh up to
+    2450 (a sender that grows cwnd only while it limits the flight). The user approved the design
+    and the diff (gate A) on 2026-12-16 ("yes, I approve"), with about 0.5 M tokens more (group 3
+    about 2.0 M in total).
+  - Landing of group 3 (prepared on 2026-12-16, brief `s9c-landing-brief.md`, `runs/s9-land3`): on
+    origin/master, the record of group 2; a commit `tests: comment:` for texts that were false
+    before the group (the name `cubicUpdate()`, the window and K of the C tests, catalog rows);
+    five commits `tcp: fix: ...`, one for each item in the order 19, 30, 49 (with `alphaRule`), 50
+    and 51, each with its tests and release note; the five commits of failing tests of the group
+    join their repairs. No fingerprint run and no statistical test moves. Then this record. The
+    30 commits of failing tests of the other groups stay on the branch for their repairs.
+  - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
+    "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
+    timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
   - Collected in S2c (the reports `runs/s2c-g1` to `runs/s2c-g5` of the evidence folder give the
     evidence of each):
     1. F-g5-1, a failing test (`tcp_pmtud_restore_1`): a segment that fills a gap and covers all
@@ -1432,6 +1463,26 @@ Settled by the user on 2026-12-09:
   5. Item 24 repairs only its finding; the full Linux form (no D-SACK reordering at or below the
      old SND.UNA) needs the Eifel undo at a partial ACK, which the model lacks, and stays a
      candidate.
+- **R16 The design of group 3 of S9** (2026-12-16, "yes"): seven recommendations from the preview
+  of the TcpCubic repairs (`runs/s9-c/report.md` of the evidence folder).
+  1. Item 19: ssthresh = max(FlightSize × β, 2 × SMSS) in bytes at a loss, at ECE and at a
+     timeout (RFC 9438 section 4.6, a MUST; rule D2-B); whole segments of the flight would make
+     `tcp_cubic_ecn_1` fail.
+  2. Item 19 for LinuxTcp: the parameter `ssthreshRule` of TcpCubic ("rfc", the default;
+     "linux" in LinuxTcp: ssthresh from cwnd, as Linux); without it two packetdrill scripts of
+     Linux fail.
+  3. Item 49: cwnd_prior as RFC 9438 gives it (the cwnd before each reduction, kept across a
+     timeout, and the window at the end of a slow start without a reduction, section 4.10);
+     LinuxTcp keeps the fixed alpha of Linux by a parameter with two tests (rule D4).
+  4. Item 50: `cntClamp` 0 means no cap and is the default, with a new catalog class and test;
+     LinuxTcp sets 20.
+  5. Item 51: `TcpCubicDeltaSettling` sets `delta = default`, so the parameter catalog passes and
+     the test still pins the default.
+  6. `TcpCubicCRfc9438` accepts K from 2.0 s; the slow start of TcpCubic passes ssthresh by the
+     segments of one ACK, where Linux `tcp_slow_start()` stops at it, which stays a candidate.
+  7. A text that a repair makes false is corrected in the commit that makes it false: the 16
+     HyStart tests that name `processRttSample()` for the low-window check, the numbers of
+     `TcpCubicCOther`, and the name `update()` in the catalog (the function is `cubicUpdate()`).
 
 No decision is open.
 
