@@ -699,6 +699,21 @@ bool Rfc6675Recovery::processSACKOption(const Ptr<const TcpHeader>& tcpHeader, c
         // tcp_sacktag_one() and then tcp_ack_update_rtt() (BD-81)
         if (latestSendTime >= SIMTIME_ZERO)
             conn->updateMinRtt(simTime() - latestSendTime);
+
+        // The undo by D-SACK at an ACK that moves no SND.UNA (segmentsAcked() undoes at the
+        // others): Linux makes an ACK with a D-SACK "dubious" (FLAG_DSACKING_ACK,
+        // tcp_input.c:111), and tcp_fastretrans_alert() calls tcp_try_undo_dsack() in the
+        // states Open, Disorder and Recovery, which undoes when every retransmission of the
+        // episode has its D-SACK (tcp_input.c:2922-2933, 3386, 3416-3417). In the recovery
+        // of a timeout Linux undoes only when SND.UNA moves (tcp_process_loss()).
+        bool rtoRecovery = state->afterRto
+                || (state->rtoRecoveryPoint != 0 && seqLess(state->snd_una, state->rtoRecoveryPoint));
+        if (state->dsackSeen && state->lossUndoEnabled && !seqGreater(tcpHeader->getAckNo(), state->snd_una)
+                && state->undoMarker != 0 && state->undoRetrans == 0 && !rtoRecovery)
+        {
+            undoCwndReduction();
+            state->lossRecovery = false;
+        }
     }
     return true;
 }
@@ -1389,6 +1404,7 @@ void Rfc6675Recovery::segmentsAcked(uint32_t fromSeq, uint32_t toSeq)
     // proves a retransmission spurious usually arrives only after the delayed original
     // has been delivered, by which time the recovery episode has already ended. Linux
     // likewise checks undo from the ACK path independently of the congestion state.
+    // An ACK with a D-SACK that moves no SND.UNA undoes in processSACKOption().
     if (mayUndo()) {
         // every retransmission of this episode was D-SACKed: the reduction was
         // needless, so restore cwnd/ssthresh (and leave recovery if still in it).

@@ -9,7 +9,7 @@ Included tests:
 - [Rfc5681InfiniteSsthreshRecordedAsInfWestwood.test](rfc/Rfc5681InfiniteSsthreshRecordedAsInfWestwood.test), program `Rfc5681InfiniteSsthreshRecordedAsInfWestwood`
 - [Rfc5681InfiniteSsthreshRecordedAsInfVegas.test](rfc/Rfc5681InfiniteSsthreshRecordedAsInfVegas.test), program `Rfc5681InfiniteSsthreshRecordedAsInfVegas`
 - [Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss.test](rfc/Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss.test), program `Rfc5681InfiniteSsthreshRecordedAsInfFirstLoss` (the default algorithm; a transfer with one loss)
-- [Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.test](rfc/Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.test), program `Rfc5681InfiniteSsthreshRecordedAsInfOnUndo` (the scenario of `TcpLossUndoEnabledOnDsack`, with `lossUndoEnabled`; the undo of a spurious reduction)
+- [Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.test](rfc/Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.test), program `Rfc5681InfiniteSsthreshRecordedAsInfOnUndo` (the first scenario of `TcpLossUndoEnabledOnDsack`, before step S5 of the TCP test repairs added a real loss to it, with `lossUndoEnabled`; the undo of a spurious reduction)
 - [Rfc5681SsthreshRecordedAtHystartExit.test](rfc/Rfc5681SsthreshRecordedAtHystartExit.test), program `Rfc5681SsthreshRecordedAtHystartExit` (`TcpCubic` with HyStart; BD-70)
 - [Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor.test](rfc/Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor.test), program `Rfc5681SsthreshRecordedAtWestwoodTimeoutFloor` (`TcpWestwood`, a timeout whose computed threshold is below 2*SMSS; BD-70)
 
@@ -44,7 +44,7 @@ Every assignment of `state->ssthresh` in `src/inet/transportlayer/tcp` is now fo
 - Before the change, it fails at the first sample (4294967295, not inf).
 - After the change, it passes.
 
-**Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.** The scenario of `TcpLossUndoEnabledOnDsack`: the tap delays the 30th data segment by 5 ms, RACK retransmits it, and the D-SACK undoes the reduction. The steps: the first sample is `inf`; the reduction is a sample at most 1e8; the undo is a sample at least 1e8 and its value is `inf` (`Rfc6675Recovery::undoCwndReduction()` restores 4294967295 and records it through the same function).
+**Rfc5681InfiniteSsthreshRecordedAsInfOnUndo.** The first scenario of `TcpLossUndoEnabledOnDsack`: the tap delays the 30th data segment by 5 ms, RACK retransmits it, and the D-SACK undoes the reduction. The steps: the first sample is `inf`; the reduction is a sample at most 1e8; the undo is a sample at least 1e8 and its value is `inf` (`Rfc6675Recovery::undoCwndReduction()` restores 4294967295 and records it through the same function).
 
 - Before the change, it fails at the first sample, and the undo, if it got there, records 4294967295.
 - After the change, it passes.
