@@ -115,15 +115,21 @@ Thus, the list of all alternative frame sequences that can repeat during the TXO
    :cpp:`TxOpFs` class. Other classes include :cpp:`RtsCtsFs`, :cpp:`DataFs`,
    :cpp:`AckFs`, etc.
 
-The simulation uses two :ned:`WirelessHost` modules. The sender associates with
-the receiver, which runs access point management and hosts the UDP sinks. The
-association supplies the peer HT capabilities required for A-MSDU transmission.
-Both hosts use 2.4 GHz mixed 802.11n, and the UDP applications start after
-the association has had time to complete.
+The simulation uses the following network:
 
-The ``Adhoc`` configuration uses the same traffic and TXOP settings on a direct
-link. The two hosts share a configured IBSS BSSID and learn each other's HT
-capabilities from beacons before aggregating.
+.. figure:: media/network.png
+   :width: 60%
+   :align: center
+
+It contains two :ned:`AdhocHost` modules, an :ned:`Ipv4NetworkConfigurator`,
+an :ned:`Ieee80211RadioMedium` and an :ned:`IntegratedCanvasVisualizer` module.
+
+Both hosts use 2.4 GHz mixed 802.11n. The MAC sends an A-MSDU only to a peer
+that has advertised its HT capabilities; in ad hoc mode, the hosts learn them
+from each other's beacons. :ned:`Ieee80211MgmtAdhoc` sends beacons only if the
+:par:`ibssBssid` parameter is set, so both hosts are configured with the same
+BSSID. The UDP applications start at 0.2 s, after both hosts have received a
+beacon from the other.
 
 The simulation is defined in the ``General`` configuration in :download:`omnetpp.ini <../omnetpp.ini>`.
 There are two UDP applications in ``host1``, sending small (1200B) and large
