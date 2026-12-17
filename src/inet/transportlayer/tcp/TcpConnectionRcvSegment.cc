@@ -725,8 +725,18 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                 // drops it, and a partial duplicate adds its new part
                 uint32_t addedBytes = receiveQueue->getAmountOfBufferedBytes() - oldBufferedBytes;
                 // in-order data (Linux tcp_event_data_recv() in tcp_data_queue())
-                if (!seqGreater(tcpHeader->getSequenceNo(), oldRcvNxt) && seqGreater(state->rcv_nxt, oldRcvNxt))
+                if (!seqGreater(tcpHeader->getSequenceNo(), oldRcvNxt) && seqGreater(state->rcv_nxt, oldRcvNxt)) {
                     measureRcvRtt();
+                    // adaptiveDelayedAcks, as Linux tcp_measure_rcv_mss() (tcp_input.c:266-278, 305-307): a
+                    // segment shorter than the received MSS, or one of that size with PSH, likely ends a write
+                    // of the peer, so a read that empties the receive queue sends its ACK (dataReadByApp())
+                    bool shortSegment = (uint32_t)payloadLength < rcvMssEstimate;
+                    if (state->adaptiveDelayedAcks && (shortSegment || tcpHeader->getPshBit())) {
+                        if (shortSegment && state->ackPushed)
+                            state->ackPushedTwice = true;
+                        state->ackPushed = true;
+                    }
+                }
                 if (payloadLength > 0) {
                     // rcv_mwnd_seq is still the highest edge before this arrival: a
                     // segment beyond it came in by acceptBeyondBufferAtEmptyQueue

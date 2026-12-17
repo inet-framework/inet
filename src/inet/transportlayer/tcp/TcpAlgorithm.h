@@ -221,6 +221,13 @@ class INET_API TcpAlgorithm : public SimpleModule
     virtual void ackSent() = 0;
 
     /**
+     * Called after a READ of the application took data from the receive queue;
+     * receiveQueueEmpty tells whether data still waits there. The delayed ACK of Linux
+     * (adaptiveDelayedAcks) may send its ACK now (__tcp_cleanup_rbuf()).
+     */
+    virtual void dataReadByApp(bool receiveQueueEmpty) {}
+
+    /**
      * Called when a Fast Open server retransmits its SYN-ACK: it set its initial
      * window at the SYN, before it knew that the SYN-ACK arrived.
      */

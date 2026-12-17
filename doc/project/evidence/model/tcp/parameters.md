@@ -85,6 +85,7 @@ Run on 2026-10-29, worktree `inet-tcp-parameter-tests`, debug mode: 14 PASS.
 | `Tcp.adaptiveDelayedAcks:linux-quickack` | `true` | LinuxTcp | the quickack mode acknowledges the first data of a connection at once | NED; code: `dataArrivedAtoUpdate()` | W | P | [TcpAdaptiveDelayedAcksLinuxQuickack](../../../../../tests/protocol/tcp/parameter/ack/TcpAdaptiveDelayedAcksLinuxQuickack.test) | PASS |
 | `Tcp.adaptiveDelayedAcks:linux-ato` | `true` | LinuxTcp | after the quickack budget, a lone segment waits for the ATO (40 ms), not for `delayedAckTimeout` | NED; code: `scheduleDelayedAck()` | W | P | [TcpAdaptiveDelayedAcksLinuxAto](../../../../../tests/protocol/tcp/parameter/ack/TcpAdaptiveDelayedAcksLinuxAto.test) | PASS |
 | `Tcp.adaptiveDelayedAcks:linux-pingpong` | `true` | LinuxTcp | after a reply, the ACK of the next request goes with the next reply | NED; code: `dataSent()`, `inQuickackMode()` | W | P | [TcpAdaptiveDelayedAcksLinuxPingpong](../../../../../tests/protocol/tcp/parameter/ack/TcpAdaptiveDelayedAcksLinuxPingpong.test) | PASS |
+| `Tcp.adaptiveDelayedAcks:linux-read` | `true` | LinuxTcp | a read that empties the receive queue after a short segment sends its ACK at once | NED | W | P, K | [TcpAdaptiveDelayedAcksLinuxRead](../../../../../tests/protocol/tcp/parameter/ack/TcpAdaptiveDelayedAcksLinuxRead.test) | PASS |
 
 ### setup — connection setup and header options
 

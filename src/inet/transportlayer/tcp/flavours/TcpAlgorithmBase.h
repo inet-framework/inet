@@ -219,6 +219,8 @@ class INET_API TcpAlgorithmBase : public TcpAlgorithm
 
     virtual void ackSent() override;
 
+    virtual void dataReadByApp(bool receiveQueueEmpty) override;
+
     virtual void dataSent(uint32_t fromseq) override;
 
     virtual void segmentRetransmitted(uint32_t fromseq, uint32_t toseq) override;
