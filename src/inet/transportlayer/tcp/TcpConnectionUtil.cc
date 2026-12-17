@@ -3645,6 +3645,14 @@ void TcpConnection::growRcvBufferForOutOfOrderData(uint32_t endSeq)
 
 void TcpConnection::initRcvSpace()
 {
+    // windowAutoTuning: the clamp is at most the largest window that the shift count in
+    // effect represents, 65535 << shift (Linux tcp_select_initial_window(),
+    // tcp_output.c:271-273, and 65535 without window scaling, tcp_input.c:6916-6917)
+    if (state->window_clamp > 0) {
+        uint64_t maxWin = (uint64_t)TCP_MAX_WIN << (state->ws_enabled ? state->rcv_wnd_scale : 0);
+        state->window_clamp = (uint32_t)std::min<uint64_t>(state->window_clamp, maxWin);
+        state->rcv_ssthresh = std::min(state->rcv_ssthresh, state->window_clamp);
+    }
     // Linux tcp_init_buffer_space(): the receive space starts at the smallest of the
     // offer, the window and the initial window of 10 MSS, and the measurement of DRS
     // starts now, at the first unread byte
@@ -3816,25 +3824,50 @@ uint32_t TcpConnection::selectRcvWnd()
     // the offer: the advertised window less the in-order data that the application did
     // not read. The out-of-order data uses only the buffer.
     // With windowAutoTuning, the window that auto-tuning reached takes the place of the
-    // advertised window. A locked buffer counts the unread data below, at their
+    // advertised window. windowAutoTuning counts the unread data below, at their
     // truesize; there, as Linux (__tcp_select_window()), they do not count against the
     // auto-tuned window too.
     if (state->rcvBufferSize > 0) {
         uint32_t window = state->rcv_ssthresh > 0 ? std::min(state->rcv_ssthresh, state->window_clamp) : state->maxRcvBuffer;
-        uint32_t unread = state->rcv_ssthresh > 0 && state->rcvbufLocked ? 0 : receiveQueue->getAcknowledgedDataLength();
+        uint32_t unread = state->rcv_ssthresh > 0 ? 0 : receiveQueue->getAcknowledgedDataLength();
         win = std::min(win, window > unread ? window - unread : 0);
     }
 
     // a buffer that SO_RCVBUF locked does not grow, so the offer may promise only its
-    // free space, charged at the truesize of the Linux skbs (tcp_space())
+    // free space, charged at the truesize of the Linux skbs (tcp_space()), and so does
+    // windowAutoTuning, as Linux; each with the receiver SWS avoidance of Linux
+    // __tcp_select_window() (tcp_output.c:3348-3399): zero
+    // when less than half the full space is free and less than one MSS of the peer or
+    // 1/16 of the buffer; without a window scale, the window still open when it is
+    // within one MSS of the free space, else the free space rounded down to the MSS, so
+    // the right edge moves by whole segments (RFC 9293 MUST-39, rfc9293.txt:2274-2276)
+    if ((state->rcvbufLocked || state->rcv_ssthresh > 0) && state->rcvBufferSize > 0) {
+        int64_t freeSpace = rcvBufOccupancy < state->rcvBufferSize ? (((uint64_t)state->rcvBufferSize - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
+        int64_t allowedSpace = ((uint64_t)state->rcvBufferSize * rcvScalingRatio) >> 8;
+        int64_t fullSpace = std::min<int64_t>(state->rcv_ssthresh > 0 ? state->window_clamp : state->maxRcvBuffer, allowedSpace);
+        int64_t mss = std::min<int64_t>(rcvMssEstimate, fullSpace);
+        int64_t scaleUnit = (state->ws_enabled && state->rcv_wnd_scale) ? (1 << state->rcv_wnd_scale) : 1;
+        if (mss <= 0)
+            return 0;
+        if (freeSpace < fullSpace / 2) {
+            freeSpace = freeSpace / scaleUnit * scaleUnit;
+            if (freeSpace < allowedSpace / 16 || freeSpace < mss)
+                return 0;
+        }
+        freeSpace = std::min<int64_t>(freeSpace, win);
+        if (scaleUnit > 1)
+            return (uint32_t)((freeSpace + scaleUnit - 1) / scaleUnit * scaleUnit);
+        int64_t window = state->rcv_wnd;
+        if (window <= freeSpace - mss || window > freeSpace)
+            window = freeSpace / mss * mss;
+        else if (mss == fullSpace && freeSpace > window + fullSpace / 2)
+            window = freeSpace;
+        return (uint32_t)window;
+    }
+
     // (the full space of the SWS rule is the receive buffer, RCV.BUFF of RFC 9293
     // section 3.8.6.2.2, when there is one)
     uint32_t fullSpace = state->rcvBufferSize > 0 ? std::min(state->maxRcvBuffer, state->rcvBufferSize) : state->maxRcvBuffer;
-    if (state->rcvbufLocked && state->rcvBufferSize > 0) {
-        uint64_t freeSpace = rcvBufOccupancy < state->rcvBufferSize ? (((uint64_t)state->rcvBufferSize - rcvBufOccupancy) * rcvScalingRatio) >> 8 : 0;
-        win = (uint32_t)std::min<uint64_t>(win, freeSpace);
-        fullSpace = (uint32_t)std::min<uint64_t>(fullSpace, ((uint64_t)state->rcvBufferSize * rcvScalingRatio) >> 8);
-    }
 
     // Following lines are based on [Stevens, W.R.: TCP/IP Illustrated, Volume 2, chapter 26.7, pages 878-879]:
     // Don't advertise less than one full-sized segment to avoid SWS

@@ -10,7 +10,12 @@ SACK permitted with the timestamps, then NOP and window scale
 from its largest receive buffer, tcp_rmem[2], 32 MiB on a usual host
 (tcp.c:5368, 5376; ilog2(2^25) - 15 = 10, tcp_output.c:264-268), and
 LinuxTcp from receiveBufferMax, 32 MiB (Tcp.ned:489, 507). So the windows
-after the handshake are in units of 1024 bytes.
+after the handshake are in units of 1024 bytes. LinuxTcp itself offers the
+advertisedWindow of Tcp, 65535 (finding 60 of S9 of the TCP test repairs), so
+the test sets the first window of Linux for a buffer of 131072 bytes:
+tcp_full_space() = 65536 rounded down to the MSS of the offer
+(tcp_output.c:243-245, 4142-4151), 64240 for the client (1460) and 65160 for
+the server, whose SYN-ACK leaves room for the timestamps (1448).
 
 %inifile: omnetpp.ini
 [General]
@@ -50,6 +55,8 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tClose=-1s
 
 *.*_tcp.typename = "LinuxTcp"
+*.cli_tcp.advertisedWindow = 64240  # the first window of Linux, see the description
+*.srv_tcp.advertisedWindow = 65160
 
 %#--------------------------------------------------------------------------------------------------------------
 %file: postrun.pl
@@ -66,8 +73,11 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# the SYN carries the four options of Linux, in any order (rfc9293.txt:475), with any NOP or EOL padding
 %contains-regex: postrun-command(1).out
-\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 65535   Option\(s\):(?=[^\n]* MaxSegSize\(1460\))(?=[^\n]* WinScale\(10\))(?=[^\n]* SackPermitted)(?=[^\n]* TS\(0,0\))(?: (?:NOP|EOL|MaxSegSize\(1460\)|WinScale\(10\)|SackPermitted|TS\(0,0\)))+\n
-%# the tenth data segment leaves before the first ACK arrives
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 64240   Option\(s\):(?=[^\n]* MaxSegSize\(1460\))(?=[^\n]* WinScale\(10\))(?=[^\n]* SackPermitted)(?=[^\n]* TS\(0,0\))(?: (?:NOP|EOL|MaxSegSize\(1460\)|WinScale\(10\)|SackPermitted|TS\(0,0\)))+\n
+%# the tenth data segment leaves before the first ACK arrives; the window of the client is its first offer, 64240,
+%# at most the free space 65536 (tcp_output.c:3370; Linux caps rcv_ssthresh at 65536 - 1448 = 64088 at the start,
+%# the advmss less the timestamp option, tcp_input.c:6924, 764-771), aligned up to the unit of its scale, 64512, the field 63 (tcp_output.c:3383); the first ACK
+%# of the server offers 65536, its first offer 65160 grown up to the clamp of half the buffer, the field 64
 %contains: postrun-command(1).out
 [1.001 A012] A.1000 > B.2000: A 13033:14481(1448) ack 501 win 63   Option(s): NOP NOP TS(1000,2)
 [1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1449 win 64   Option(s): NOP NOP TS(1002,1000)

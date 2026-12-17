@@ -5,9 +5,14 @@ application sets a window of 3000 bytes and a buffer of 6000 bytes on its first
 socket (TcpSocket::setAdvertisedWindow(), setReceiveBufferSize()), which the
 open command carries. The first connection offers 3000 in its SYN-ACK, and
 STATUS reports the buffer of 6000 (skRcvbuf). The socket call locks the buffer,
-as Linux SO_RCVBUF, and a locked buffer offers only its free space at the
-truesize ratio of the received segments (112/256): the ACK B002 offers 2625.
-The second connection of the same Tcp module offers the window of the module
+as Linux SO_RCVBUF, and a locked buffer offers at most its free space at the
+truesize ratio of the received segments (112/256): 2625 bytes, after the
+application read the first segment. The connection has no window scaling, so
+the receiver offers a multiple of the MSS of the peer, 1000 bytes, as Linux
+(__tcp_select_window()): the ACK B002 offers 2000, and the right edge stays at
+3001. An offer of 2625 would move the edge by 625 bytes, less than one MSS,
+which the receiver SWS avoidance of RFC 9293 (MUST-39) does not allow. The
+second connection of the same Tcp module offers the window of the module
 parameters (16384).
 
 %inifile: omnetpp.ini
@@ -48,6 +53,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# B002: the free space of the locked buffer at the ratio is 6000 * 112/256 = 2625 (Tcp.ned:467-470; Linux
+%# tcp_space(), include/net/tcp.h:1764-1768). Without window scaling, Linux keeps the current window when it is
+%# within one MSS of the free space, else it rounds the free space down to a multiple of the MSS of the peer
+%# (tcp_output.c:3384-3395; rcv_mss = 1000, the length of A003, tcp_input.c:261-262): rounddown(2625, 1000) = 2000;
+%# and it never moves the right edge back (tcp_output.c:309-313). RFC 9293 gives 2000 too: the right edge 3001 stays
+%# until the receiver can move it by min(Fr * RCV.BUFF, Eff.snd.MSS) = 1024 bytes (rfc9293.txt:2265-2266, 2274-2276,
+%# 2301-2311), and 2625 moves it by 625.
 %contains: postrun-command(1).out
 [0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
@@ -56,7 +68,7 @@ cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
 [1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 
-[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 2625 
+[1.203 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 2000
 srv_tcp: INIT --> LISTEN  (on OPEN_PASSIVE)
 cli_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
 [2.001 A004] A.1001 > B.2000: S 500000:500000(0) win 16384   Option(s): MaxSegSize(1024)

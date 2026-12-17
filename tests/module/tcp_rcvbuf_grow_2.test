@@ -1,9 +1,12 @@
 %description:
 Tests that the receive buffer of a connection that the application does not own
 does not grow, as Linux keeps the buffer of a connection that waits for
-accept(). The scenario is that of tcp_rcvbuf_grow_1, but the server application
-tells TCP that it does not own the connection (TcpSocket::setOwned(false)), so
-skRcvbuf stays 8000.
+accept(). The server has a receive buffer of 8000 bytes and windowAutoTuning;
+the client sends 20000 bytes, and the tester removes A012, so the segments
+after it wait as out-of-order data, which grow the buffer of a connection that
+the application owns (tcp_rcvbuf_grow_1). The server application tells TCP
+that it does not own the connection (TcpSocket::setOwned(false)), so skRcvbuf
+stays 8000.
 
 %inifile: omnetpp.ini
 [General]
@@ -42,27 +45,28 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The connection has no window scaling, so the offers are the free space of the buffer at the ratio 112/256, rounded
+%# down to the MSS: from B006 on, 8000 * 112 / 256 = 3500 gives 3000 (tcp_output.c:3384-3395; include/net/tcp.h:
+%# 1764-1768). A013 and A014 wait as out-of-order data; without ownership the buffer does not grow for them.
 %contains: postrun-command(1).out
 [1.013 A012] A.1000 > B.2000: A 9001:10001(1000) ack 501 win 16384 # deleting
-[1.013 A013] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 16384 
-[1.013 A014] A.1000 > B.2000: A 11001:12001(1000) ack 501 win 16384 
-[1.013 A015] A.1000 > B.2000: A 12001:13001(1000) ack 501 win 16384 
-[1.013 A016] A.1000 > B.2000: A 13001:14001(1000) ack 501 win 16384 
-[1.013 A017] A.1000 > B.2000: A 14001:15001(1000) ack 501 win 16384 
-[1.015 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 8000 
-[1.015 B010] A.1000 < B.2000: A 501:501(0) ack 9001 win 8000 
-[1.015 B011] A.1000 < B.2000: A 501:501(0) ack 9001 win 8000   Option(s): NOP NOP SACK[10001,11001)
-[1.015 B012] A.1000 < B.2000: A 501:501(0) ack 9001 win 8000   Option(s): NOP NOP SACK[10001,12001)
-[1.015 B013] A.1000 < B.2000: A 501:501(0) ack 9001 win 8000   Option(s): NOP NOP SACK[10001,13001)
+[1.015 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 3000
+[1.015 B010] A.1000 < B.2000: A 501:501(0) ack 9001 win 3000
+[1.017 A013] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 16384
+[1.017 A014] A.1000 > B.2000: A 11001:12001(1000) ack 501 win 16384
+[1.019 B011] A.1000 < B.2000: A 501:501(0) ack 9001 win 3000   Option(s): NOP NOP SACK[10001,11001)
+[1.019 B012] A.1000 < B.2000: A 501:501(0) ack 9001 win 3000   Option(s): NOP NOP SACK[10001,12001)
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 The application does not own the connection
 %#--------------------------------------------------------------------------------------------------------------
-%contains: stdout
-STATUS: skRcvbuf=8000
+%# Both STATUS requests, at 0.5 s and at 3 s after the out-of-order data, report the buffer of 8000 bytes; a buffer
+%# that grows for the out-of-order data of a connection that the application does not own reports more at 3 s.
+%contains-regex: stdout
+STATUS: skRcvbuf=8000 [\s\S]*STATUS: skRcvbuf=8000 
 %#--------------------------------------------------------------------------------------------------------------
-%not-contains: stdout
-STATUS: skRcvbuf=18240
+%not-contains-regex: stdout
+STATUS: skRcvbuf=(?!8000 )
 %#--------------------------------------------------------------------------------------------------------------
 %not-contains: stdout
 receive buffer grows
