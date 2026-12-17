@@ -8,6 +8,7 @@
 #include "inet/emulation/transportlayer/udp/ExtLowerUdp.h"
 
 #include <omnetpp/platdep/sockets.h>
+#include <unistd.h>
 
 #include "inet/common/IProtocolRegistrationListener.h"
 #include "inet/common/NetworkNamespaceContext.h"
@@ -26,9 +27,14 @@ Define_Module(ExtLowerUdp);
 
 ExtLowerUdp::~ExtLowerUdp()
 {
-    for (auto& it : socketIdToSocketMap) {
-        close(it.second->socketId);
-    }
+    while (!socketIdToSocketMap.empty())
+        close(socketIdToSocketMap.begin()->first);
+}
+
+ExtLowerUdp::Socket::~Socket()
+{
+    if (fd >= 0)
+        ::close(fd);
 }
 
 void ExtLowerUdp::initialize(int stage)
@@ -174,10 +180,11 @@ bool ExtLowerUdp::notify(int fd)
 ExtLowerUdp::Socket *ExtLowerUdp::open(int socketId)
 {
     NetworkNamespaceContext context(par("namespace"));
-    auto socket = new Socket(socketId);
+    auto socket = std::make_unique<Socket>(socketId);
     int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0)
         throw cRuntimeError("Cannot create socket: %d", fd);
+    socket->fd = fd;
 
     // Setting this option makes it possible to kill the simulations
     // and restart them right away using the same port numbers.
@@ -185,11 +192,19 @@ ExtLowerUdp::Socket *ExtLowerUdp::open(int socketId)
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&enable, sizeof(int)) < 0)
         throw cRuntimeError("ExtLowerUdp: cannot set socket option");
 
-    socket->fd = fd;
-    socketIdToSocketMap[socketId] = socket;
-    fdToSocketMap[fd] = socket;
-    rtScheduler->addCallback(fd, this);
-    return socket;
+    auto rawSocket = socket.get();
+    socketIdToSocketMap.emplace(socketId, std::move(socket));
+    try {
+        fdToSocketMap.emplace(fd, rawSocket);
+        rtScheduler->addCallback(fd, this);
+    }
+    catch (...) {
+        rtScheduler->removeCallback(fd, this);
+        fdToSocketMap.erase(fd);
+        socketIdToSocketMap.erase(socketId);
+        throw;
+    }
+    return rawSocket;
 }
 
 void ExtLowerUdp::bind(int socketId, const L3Address& localAddress, int localPort)
@@ -199,7 +214,7 @@ void ExtLowerUdp::bind(int socketId, const L3Address& localAddress, int localPor
     if (it == socketIdToSocketMap.end())
         socket = open(socketId);
     else
-        socket = it->second;
+        socket = it->second.get();
     struct sockaddr_in sockaddr;
     sockaddr.sin_family = PF_INET;
     sockaddr.sin_port = htons(localPort);
@@ -219,7 +234,7 @@ void ExtLowerUdp::connect(int socketId, const L3Address& remoteAddress, int remo
     if (it == socketIdToSocketMap.end())
         socket = open(socketId);
     else
-        socket = it->second;
+        socket = it->second.get();
     struct sockaddr_in sockaddr;
     sockaddr.sin_family = PF_INET;
     sockaddr.sin_port = htons(remotePort);
@@ -238,11 +253,10 @@ void ExtLowerUdp::close(int socketId)
     if (it == socketIdToSocketMap.end())
         throw cRuntimeError("Unknown socket");
     else {
-        auto socket = it->second;
-        socketIdToSocketMap.erase(it);
+        auto socket = it->second.get();
         fdToSocketMap.erase(socket->fd);
         rtScheduler->removeCallback(socket->fd, this);
-        delete socket;
+        socketIdToSocketMap.erase(it);
     }
 }
 
@@ -254,7 +268,7 @@ void ExtLowerUdp::processPacketFromUpper(Packet *packet)
     if (it == socketIdToSocketMap.end())
         throw cRuntimeError("Unknown socket");
     else {
-        auto socket = it->second;
+        auto socket = it->second.get();
         auto bytesChunk = packet->peekAllAsBytes();
         uint8_t *buffer = new uint8_t[packet->getByteLength()];
         size_t packetLength = bytesChunk->copyToBuffer(buffer, packet->getByteLength());
