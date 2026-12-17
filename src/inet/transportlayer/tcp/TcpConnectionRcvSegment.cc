@@ -742,6 +742,11 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                     // segment beyond it came in by acceptBeyondBufferAtEmptyQueue
                     if (seqGreater(tcpHeader->getSequenceNo() + payloadLength, state->rcv_mwnd_seq))
                         overWindowAcceptPending = true;
+                    // windowAutoTuning, as Linux tcp_data_queue_ofo() (tcp_input.c:5485-5497):
+                    // out-of-order data grow the offer before their charge and the growth of the
+                    // buffer, and only with SACK, so that the duplicate ACKs keep their window
+                    if (seqGreater(tcpHeader->getSequenceNo(), oldRcvNxt) && state->sack_enabled)
+                        growRcvSsthresh(payloadLength);
                     if (addedBytes > 0)
                         chargeRcvBuffer(addedBytes);
                     // windowAutoTuning, as Linux (tcp_clamp_window()): when the charged
@@ -761,14 +766,10 @@ TcpEventCode TcpConnection::processSegment1stThru8th(Packet *tcpSegment, const P
                         growRcvBufferForOutOfOrderData(tcpHeader->getSequenceNo() + payloadLength);
                 }
 
-                // windowAutoTuning, as Linux (tcp_grow_window(), also for out-of-order
-                // data): each data segment grows the offer by max(2 * MSS, 2 * its
-                // length), up to the clamp
-                if (state->rcv_ssthresh > 0 && state->rcv_ssthresh < state->window_clamp && payloadLength > 0) {
-                    uint32_t increase = std::max<uint32_t>(2 * state->snd_mss, 2 * payloadLength);
-                    state->rcv_ssthresh += std::min(state->window_clamp - state->rcv_ssthresh, increase);
-                    EV_DETAIL << "Window auto-tuning: the offer grows to " << state->rcv_ssthresh << "\n";
-                }
+                // windowAutoTuning, as Linux tcp_event_data_recv() (tcp_input.c:1058): in-order
+                // data grow the offer after their charge
+                if (payloadLength > 0 && !seqGreater(tcpHeader->getSequenceNo(), oldRcvNxt))
+                    growRcvSsthresh(payloadLength);
 
                 // RFC 5681, page 8:
                 // "3.2 Fast Retransmit/Fast Recovery

@@ -3,13 +3,15 @@
 Tcp.windowAutoTuning:off -- the offer stays at the advertised window.
 
 The claim (Tcp.ned): "receive window auto-tuning, as Linux (tcp_grow_window()): the offered
-window starts at advertisedWindow and grows with each received data segment toward a clamp of
-half the receive buffer; needs receiveBufferSize, else an error; ...".
+window starts at advertisedWindow and grows with each received data segment toward a clamp and
+only into the free buffer at the measured ratio of payload to truesize (tcp_space()); the clamp
+starts at half the receive buffer and moves to the buffer at that ratio at the first full-sized
+segment (tcp_measure_rcv_mss()); needs receiveBufferSize, else an error; ...".
 
 The classes: off (false, the default), on (true, the value of LinuxTcp), no-buffer (true
 without receiveBufferSize: an error). The code: TcpConnection::configureStateVariables() sets
 the offer and the clamp, half the buffer, and checks the buffer; each data segment grows the
-offer by max(2 * MSS, 2 * its length) up to the clamp (TcpConnection::processSegment1stThru8th()). This test separates "off" from "on".
+offer by max(2 * MSS, 2 * its length) up to the clamp and the free buffer at the ratio (TcpConnection::processSegment1stThru8th()). This test separates "off" from "on".
 
 Host under test: host2, with an advertised window of 16384 bytes and a receive buffer of 131072
 bytes (preconditions), whose application reads at once; host1 sends 1000000 bytes. Observation: level 2, until 2 s, the send window of host1 (the signal sndWnd) is at most

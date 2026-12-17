@@ -1,0 +1,3 @@
+windowAutoTuning clamps the window at the measured payload ratio and grows it only into the free buffer, as Linux
+
+With windowAutoTuning, the window clamp stayed at half the receive buffer, and the offered window grew up to it whatever space was free. Linux moves the clamp to the window that the buffer gives at the ratio of payload to buffer use that it measures, and grows the offer only into the free buffer at that ratio. Now the model does the same. Simulations with windowAutoTuning change in their offered windows and receive buffer growth.

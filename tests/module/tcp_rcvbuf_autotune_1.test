@@ -1,8 +1,21 @@
 %description:
-Tests windowAutoTuning, as Linux (tcp_grow_window()). The server offers 4000
-bytes first and has a receive buffer of 24000 bytes. Each data segment grows
-the offer by max(2 * MSS, 2 * its length) = 2000 bytes, up to the clamp of half
-the buffer, 12000 bytes.
+Tests windowAutoTuning, as Linux (tcp_grow_window(), tcp_input.c:700-730). The
+server offers 4000 bytes first and has a receive buffer of 24000 bytes, which
+SO_RCVBUF does not lock. The client writes one full-sized segment of 1000 bytes
+at t=1.0, 1.1, 1.2 and 1.3, so each segment arrives alone, and the application
+of the server reads it before the next one comes. Each data segment grows the
+offer by max(2 * MSS, 2 * its length) = 2000 bytes, up to the room that the
+buffer leaves, min(window_clamp, tcp_space()) (tcp_input.c:706, 725-726). Both
+count the buffer at the measured ratio of payload to truesize, not at half
+the buffer: the first full-sized segment sets the ratio and the clamp
+(tcp_measure_rcv_mss(), tcp_input.c:239-258), and tcp_space() counts the free
+buffer, less the segment that is queued then. With the truesize that INET
+gives a 1000-byte segment, 2280 bytes (Tcp.ned:505), the offer grows to 6000,
+8000 and 9502 bytes, and stays at 9502.
+
+The model does the same: the first full-sized segment moves the clamp
+(TcpConnection::moveWindowClampToRatio()), and each segment grows the offer up
+to the clamp and the free buffer at the ratio.
 
 %inifile: omnetpp.ini
 [General]
@@ -15,9 +28,15 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 30000"
+*.cli_app.sendScript="1.0 1000; 1.1 1000; 1.2 1000; 1.3 1000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
+# an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.*_tcp.delayedAckFrameCount = 1
+# a window scale of 1 at the server: Linux rounds the offer down to whole segments without a scale
+# (__tcp_select_window(), tcp_output.c:3384-3398), and only aligns it to the scale with one (tcp_output.c:3376-3383);
+# a shift count is a free value (rfc7323.txt:480-482)
+*.*_tcp.windowScalingSupport = true
+*.srv_tcp.windowScalingFactor = 1
 *.srv_tcp.advertisedWindow = 4000
 *.srv_tcp.receiveBufferSize = 24000B
 *.srv_tcp.windowAutoTuning = true
@@ -37,25 +56,40 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The window field of the server's ACKs is the offer halved (the scale of B001, rfc7323.txt:498-502). The offers:
+%# - Before the data, the server offers 4000 (rcv_ssthresh) and its clamp is half the buffer, 12000, the default ratio
+%#   of 128/256 (TCP_DEFAULT_SCALING_RATIO, tcp.h:1756-1761).
+%# - A003, the first full-sized segment, is longer than the first estimate of the received MSS, 536 bytes
+%#   (tcp_initialize_rcv_mss(), tcp_input.c:806-816), so it sets the ratio of payload to truesize: 1000 * 256 / 2280 =
+%#   112, where 2280 is the truesize that INET gives a 1000-byte segment: the skb of a Linux tun device, as packetdrill
+%#   uses, with 232 bytes for struct sk_buff (Tcp.ned:505). Linux aligns struct sk_buff to the cache line, 256 bytes
+%#   (SKB_TRUESIZE(), include/linux/skbuff.h:273-275), and counts 2304: ratio 111, tcp_space() 9407, aligned up to 9408
+%#   (tcp_output.c:3383), B004 and B005 win 4704; Tcp.ned:505 names that difference, and the test follows the documented
+%#   truesize. The clamp falls to tcp_win_from_space(24000) = 24000 * 112 / 256 = 10500 (tcp_input.c:244-258;
+%#   tcp.c:3792-3820), which leaves rcv_ssthresh 4000. The room is min(10500, tcp_space()) - 4000, where tcp_space()
+%#   counts A003, queued before the growth (tcp_input.c:5637-5639): (24000 - 2280) * 112 / 256 = 9502
+%#   (tcp.h:1764-1768). The growth is 2 * advmss = 2000, as tcp_win_from_space(2280) = 997 is not above 1000
+%#   (tcp_input.c:716-726): the offer becomes 6000, and the ACK offers min(tcp_space(), rcv_ssthresh) = 6000
+%#   (tcp_output.c:3370-3383): B002 win 3000.
+%# - A004: room 9502 - 6000 = 3502, the offer becomes 8000: B003 win 4000.
+%# - A005: room 9502 - 8000 = 1502, the offer becomes 9502: B004 win 4751.
+%# - A006: room 0, the offer stays 9502: B005 win 4751.
+%# Half the buffer as the clamp gives 10000 and 12000 (win 5000, 6000); the clamp at the ratio without tcp_space() gives
+%# 10000 and 10500 (win 5000, 5250); tcp_space() at the default ratio gives 10000 and 10860 (win 5000, 5430).
 %contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 4000   Option(s): MaxSegSize(1000)
+[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 4000   Option(s): MaxSegSize(1000) NOP WinScale(1)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
+[0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384 
-[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 6000 
-[1.005 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384 
-[1.005 A005] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 
-[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 8000 
-[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 3001 win 10000 
-[1.009 A006] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384 
-[1.009 A007] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
-[1.009 A008] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384 
-[1.009 A009] A.1000 > B.2000: A 6001:7001(1000) ack 501 win 16384 
-%# B005: a buffer of windowAutoTuning offers by the receiver SWS avoidance of Linux (__tcp_select_window(),
-%# tcp_output.c:3348-3399): without a window scale the window stays while it lies within one MSS below the free space
-[1.011 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 10000 
-[1.011 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 12000 
+[1.001 A003] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 3000
+[1.101 A004] A.1000 > B.2000: A P 1001:2001(1000) ack 501 win 16384
+[1.103 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 4000
+[1.201 A005] A.1000 > B.2000: A P 2001:3001(1000) ack 501 win 16384
+[1.203 B004] A.1000 < B.2000: A 501:501(0) ack 3001 win 4751
+[1.301 A006] A.1000 > B.2000: A P 3001:4001(1000) ack 501 win 16384
+[1.303 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 4751
+[1.304] tcpdump finished, A:6 B:5 segments
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

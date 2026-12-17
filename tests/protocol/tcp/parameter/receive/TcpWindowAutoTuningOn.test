@@ -3,13 +3,16 @@
 Tcp.windowAutoTuning:on -- the offer grows above the advertised window.
 
 The claim (Tcp.ned): "receive window auto-tuning, as Linux (tcp_grow_window()): the offered
-window starts at advertisedWindow and grows with each received data segment toward a clamp of
-half the receive buffer; needs receiveBufferSize, else an error; ...".
+window starts at advertisedWindow and grows with each received data segment toward a clamp and
+only into the free buffer at the measured ratio of payload to truesize (tcp_space()); the clamp
+starts at half the receive buffer and moves to the buffer at that ratio at the first full-sized
+segment (tcp_measure_rcv_mss()); needs receiveBufferSize, else an error; ...".
 
 The classes: off (false, the default), on (true, the value of LinuxTcp), no-buffer (true
 without receiveBufferSize: an error). The code: TcpConnection::configureStateVariables() sets
-the offer and the clamp, half the buffer, and checks the buffer; each data segment grows the
-offer by max(2 * MSS, 2 * its length) up to the clamp (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
+the offer and the clamp, half the buffer, and checks the buffer; the first full-sized segment
+moves the clamp (TcpConnection::moveWindowClampToRatio()); each data segment grows the
+offer by max(2 * MSS, 2 * its length) up to the clamp and the free buffer at the ratio (TcpConnection::processSegment1stThru8th()). This test separates "on" from "off".
 
 Host under test: host2, with an advertised window of 16384 bytes and a receive buffer of 163840
 bytes (preconditions), whose application reads at once; host1 sends 1000000 bytes in segments
@@ -18,36 +21,42 @@ of 1448 bytes. Observation: level 1, the windows that host2 sends:
   the smallest that represents receiveBufferMax, 32 MiB (Tcp.ned:489), so the window field of
   a later segment counts units of 1024 bytes;
 - each ACK of host2 that acknowledges N segments, from 1 to 22, offers the start plus the growth
-  of N segments: Linux grows the offer by max(2 * advmss, 2 * the length) = 2920 bytes or by
-  max(2 * rcv_mss, 2 * the length) = 2896 bytes for each segment (tcp_input.c:663-679,
-  719-726), so 16384 + N * 2896 to 16384 + N * 2920 bytes, at most 80624, below the clamp; its
+  of N segments: Linux grows the offer by max(2 * advmss, 2 * the length) or by
+  max(2 * rcv_mss, 2 * the length), with timestamps 2896 bytes for each segment (advmss 1448,
+  tcp_input.c:663-679, 719-726, 7224); the test also accepts 2920 (2 * 1460, an advmss that
+  keeps the bytes of the timestamp option), so 16384 + N * 2896 to 16384 + N * 2920 bytes, at most 80624, below the clamp; its
   field is the offer shifted down (rfc7323.txt:502) or first rounded up to the unit of the scale,
   as Linux does (tcp_output.c:3376-3383), so the field times 1024 is less than 1024 bytes from
   that range. The test reads N from the acknowledgment number of each ACK. With the delayed ACK
   of Tcp (Tcp.ned:516), the first ACK of data acknowledges 2 segments: 22176 to 22224 bytes, the
   field 21 or 22;
-- the first ACK that acknowledges 34 segments or more offers the clamp, and host2 still has its
-  buffer of 163840 bytes. The claim gives a clamp of half the buffer: 81920 bytes, the field 80
-  (a multiple of 1024, so both ways of rounding give 80). Linux 7.1.3 moves the clamp at the
-  first full-sized segment to the measured ratio of payload to truesize, 1448 * 256 / 2304 = 160
-  in units of 1/256 (tcp_measure_rcv_mss(), tcp_input.c:239-255), and grows the offer only into
+- the first ACK that acknowledges 34 segments or more offers the free buffer at the measured
+  ratio, tcp_space(), and host2 still has its buffer of 163840 bytes. As the claim says, Linux
+  7.1.3 moves the clamp at the first full-sized segment to the buffer at the measured ratio of
+  payload to truesize, 1448 * 256 / 2304 = 160 in units of 1/256 (tcp_measure_rcv_mss(),
+  tcp_input.c:239-255), 102400 bytes (163840 * 162/256 = 103680 with the truesize of
+  Tcp.ned:505, the field 101 or 102), and grows the offer only into
   the free buffer at that ratio (tcp_grow_window(), tcp_input.c:706, 726; tcp_space(),
   include/net/tcp.h:1764-1768), and the offer is at most the grown value (tcp_output.c:3370).
   The application reads at once, so the buffer holds one segment at each growth and at each
   ACK: the offer stops at (163840 - 2304) * 160 / 256 = 100960 bytes, the field 98 or 99; with
   the truesize that Tcp.ned:505 gives a segment, 2280 bytes (232 for struct sk_buff, where Linux
   counts 256), the ratio is 162 and the offer stops at (163840 - 2280) * 162 / 256 = 102237
-  bytes, the field 99 or 100. Tcp.ned:505 names that difference: the clamp of INET stays at half
-  the buffer. So the test accepts the field 80 and the fields 98 to 100. Each
-  clamp holds from 30 segments on (16384 + 30 * 2896 = 103264 lies above each of them), where
-  34 segments without a clamp give at least 16384 + 34 * 2896 = 114848 bytes, the field 112 or
-  more. Dynamic Right-Sizing grows the buffer, and the clamp with it, only later.
+  bytes, the field 99 or 100. Tcp.ned:505 names that difference of the truesize. The free buffer
+  lies below the clamp, so it is the bound that holds, from 30 segments on (16384 + 30 * 2896 =
+  103264 lies above it). So the test accepts the fields 98 to 100, the free buffer, and rejects
+  the clamp of half the buffer, 81920 bytes (the field 80), and a growth without the bound of the
+  free buffer: up to the clamp at the ratio, the field 101 or 102, or without any bound, at least
+  16384 + 34 * 2896 = 114848 bytes, the field 112 or more. Dynamic Right-Sizing grows the buffer
+  only later.
 A host2 that offers 81920 or its whole free buffer from its first ACK, or that does not grow the
 offer, fails the second check; a host2 that grows the offer once for each ACK (19304 bytes, the
 field 18 or 19, after 2 segments) or by one length for each segment (19280 bytes) fails it too;
-a host2 without the clamp, or with the clamp at the whole buffer of 163840 bytes, fails the third
-check, and so does a host2 that caps the offer at 65535, the largest window without scaling (the
-field 63, or 64 when rounded up), or at any other value whose field is not 80 or 98 to 100.
+a host2 without the bound of the free buffer fails the third check, and so does a host2 that caps
+the offer at 65535, the largest window without scaling (the field 63, or 64 when rounded up), or
+at half the buffer (the field 80), or at any other value whose field is not 98 to 100. A clamp at
+the whole buffer of 163840 bytes gives the same offer, because the free buffer binds, so the
+check does not separate it.
 
 %# parameter: Tcp.windowAutoTuning
 %# class: on
@@ -77,7 +86,8 @@ Define_ProtocolTestProgram()
              .capture("start", "tcp.ackNo")
              .describe("the SYN-ACK of host2: 16384 and the shift count 10; its acknowledgment number is the first byte of data")
              .within(0.5))
-        // "grows with each received data segment": 2896 or 2920 bytes for each segment that the
+        // "grows with each received data segment": 2896 bytes (Linux) or 2920 (the tolerance of the
+        // description) for each segment that the
         // ACK acknowledges, (ackNo - start) / 1448 segments (tcp_input.c:663-679, 719-726),
         // shifted down (rfc7323.txt:502) or first rounded up to 1024 (tcp_output.c:3376-3383).
         .meanwhile(never(on("host2.tcp").signal("packetSentToLower")
@@ -93,19 +103,20 @@ Define_ProtocolTestProgram()
                                 "tcp.window * 1024 < 16384 + (tcp.ackNo - {start}) / 1448 * 2920 + 1024")
              .describe("the first ACK of data of host2: the start and the growth of the segments that it acknowledges")
              .within(1.0))
-        // "toward a clamp of half the receive buffer": 163840 / 2 = 81920, the field 80. Linux
-        // 7.1.3: the clamp at the measured ratio, and the offer only into the free buffer with
-        // the one unread segment (tcp_input.c:239-255, 706, 726; include/net/tcp.h:1764-1768):
-        // (163840 - 2304) * 160 / 256 = 100960, the field 98 or 99; with the truesize 2280 of
-        // Tcp.ned:505, (163840 - 2280) * 162 / 256 = 102237, the field 99 or 100. Without a
-        // clamp, 34 segments give at least 114848 bytes, the field 112 or more; 65535, the
+        // The claim, as Linux 7.1.3: the offer only into the free buffer at the measured ratio,
+        // tcp_space(), below the clamp, with the one unread segment (tcp_input.c:239-255, 706, 726;
+        // include/net/tcp.h:1764-1768): (163840 - 2304) * 160 / 256 = 100960, the field 98 or 99;
+        // with the truesize 2280 of Tcp.ned:505, (163840 - 2280) * 162 / 256 = 102237, the field 99
+        // or 100. Half the buffer gives 81920, the field 80; the clamp at the ratio without the
+        // free buffer, the field 101 or 102. Without any bound,
+        // 34 segments give at least 114848 bytes, the field 112 or more; 65535, the
         // largest window without scaling, gives 63 or 64.
         .once(on("host2.tcp").signal("packetSentToLower")
              .filterPacket("tcp.synBit == false && tcp.ackBit == true && tcp.ackNo >= {start} + 34 * 1448")
              .first()
-                  .assertPacket("tcp.window == 80 || (tcp.window >= 98 && tcp.window <= 100)")
+                  .assertPacket("tcp.window >= 98 && tcp.window <= 100")
                   .assertModule("host2.tcp.conn-*", "state.rcvBufferSize == 163840")
-             .describe("the first ACK of host2 for 34 segments or more: the clamp, with the first buffer")
+             .describe("the first ACK of host2 for 34 segments or more: the free buffer at the ratio, with the first buffer")
              .within(1.0));
 }
 

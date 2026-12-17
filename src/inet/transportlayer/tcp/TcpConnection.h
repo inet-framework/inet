@@ -573,6 +573,10 @@ class INET_API TcpConnection : public SimpleModule
     virtual void updateSndbufLimitedChrono();
     /** Charges the receive buffer with a received data segment (rcvSkbChain). */
     virtual void chargeRcvBuffer(uint32_t payloadBytes);
+    /** windowAutoTuning: the clamp at a new ratio of payload to truesize (tcp_set_window_clamp()) */
+    virtual void moveWindowClampToRatio();
+    /** windowAutoTuning: the growth of the offer by a data segment (tcp_grow_window()) */
+    virtual void growRcvSsthresh(uint32_t payloadLength);
     /** Releases the receive buffer for the data that the application read. */
     virtual void releaseRcvBuffer(uint64_t readBytes);
     /** windowAutoTuning: the growth of the receive buffer with out-of-order data that end at endSeq */
