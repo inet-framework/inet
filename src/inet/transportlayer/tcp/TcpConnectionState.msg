@@ -142,6 +142,7 @@ struct TcpStateVariables
     uint32_t snd_una = 0;           // send unacknowledged
     uint32_t snd_nxt = 0;           // send next (drops back on retransmission)
     uint32_t snd_max = 0;           // max seq number sent (needed because snd_nxt is re-set on retransmission)
+                                    // a zero-window probe octet that the receiver did not accept counts as not sent: the next probe or the data after the window opens send it again as its first transmission, and snd_max falls back to snd_una then (unsendWindowProbe())
     uint32_t snd_wnd = 0;           // send window
     uint32_t snd_sml = 0;           // the end of the last small segment of new data (Linux tp->snd_sml), for minshallNagle
     uint32_t max_window = 0;        // the largest send window so far, Max(SND.WND) of the sender SWS avoidance (RFC 9293 section 3.8.6.2.1; Linux tp->max_window)

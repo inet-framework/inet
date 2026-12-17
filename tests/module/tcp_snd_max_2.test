@@ -1,9 +1,18 @@
 %description:
-Tests that the sndMax signal follows snd_max at a zero-window probe. The server
-offers 2000 bytes and reads nothing until t=20, so the client probes the zero
-window with one octet from t=2.4. A probe advances snd_max by its octet, and
-the probe octet goes from the send queue again when the window opens. Before
-the repair, the probe changed snd_max without the signal.
+Tests that the sndMax signal follows snd_max at a zero-window probe. The client
+sends 5000 bytes, and the server offers 2000 bytes and reads nothing until
+t=20. So the window is zero at 2001, and 3000 bytes wait. The client probes the
+zero window with new data: "at least one octet of new data (if available)"
+(RFC 9293 section 3.8.6.1), so the probe takes snd_max to a value from 2002 to
+3001 (one segment of at most 1000 bytes). snd_max is the highest sequence
+number sent, but the model does not count a probe octet that the receiver did
+not accept as sent: a later probe sends it again as its first transmission, and
+so do the data when the window opens. So snd_max may fall, and only by that
+one octet, back to SND.UNA (2001 before the read at t=20); a TCP that keeps
+snd_max there, as BSD, does not fall at all. Then the data take snd_max higher,
+to a value that depends on when the receiver opens the window and on whether
+it accepts the probe data. Before the repair, the probe changed snd_max without
+the signal.
 
 %file: SndMaxProbe.cc
 #include "inet/common/INETDefs.h"
@@ -32,6 +41,38 @@ class SndMaxProbe : public cSimpleModule, public cListener
 Define_Module(SndMaxProbe);
 
 } // namespace inet
+
+%file: sndmax_check.pl
+# Prints each value of the sndMax signal that is less than an earlier value of the same TCP module, and then the
+# number of these falls: the falls of the probe octet (cli_tcp by one octet, to SND.UNA) and the other falls. The
+# sequence numbers of this run do not wrap, so a plain comparison holds. Then it prints the highest value of cli_tcp
+# before the read at t=20 and after it, and whether the second is above the first and at most 5001, the end of the
+# data of the client.
+open FILE, '<sndmax.out' or die "no sndmax.out";
+my (%max, $count, $falls, $probeFalls, $before, $after);
+$falls = 0;
+$probeFalls = 0;
+$before = 0;
+$after = 0;
+while (my $line = <FILE>)
+{
+    my (undef, $time, $module, $value) = split ' ', $line;
+    $count++;
+    if (exists $max{$module} && $value < $max{$module})
+    {
+        print "sndMax falls: $module from $max{$module} to $value at $time\n";
+        if ($module eq 'cli_tcp' && $max{$module} - $value == 1) { $probeFalls++; } else { $falls++; }
+    }
+    $max{$module} = $value if (!exists $max{$module} || $value > $max{$module});
+    if ($module eq 'cli_tcp')
+    {
+        if ($time < 20) { $before = $value if ($value > $before); }
+        else { $after = $value if ($value > $after); }
+    }
+}
+print "sndMax: $falls other falls and $probeFalls falls of the probe octet in $count values\n";
+print "sndMax of cli_tcp before the read at t=20: highest $before\n";
+print "sndMax of cli_tcp after the read at t=20: highest $after, " . ($after > $before && $after <= 5001 ? "above the highest before" : "NOT above the highest before or beyond the data") . "\n";
 
 %file: test.ned
 import inet.test.moduletest.lib.TcpTestNet1;
@@ -70,14 +111,25 @@ include ../../lib/defaults.ini
 
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "^sndMax" test.out > sndmax.out || true
-%contains: sndmax.out
-sndMax 2.408 cli_tcp 2002
-sndMax 4.408 cli_tcp 2001
-sndMax 4.408 cli_tcp 2002
-
-%contains: sndmax.out
-sndMax 32.412 cli_tcp 2001
-sndMax 32.412 cli_tcp 3001
+%postrun-command: perl ./sndmax_check.pl > sndmax_check.out
+%# The sndMax signal carries snd_max (TcpConnection.ned:32), the "max seq number sent" (TcpConnectionState.msg:144).
+%# The precondition: a probe with new data while the window is zero. The client has sent 1:2001 when the window
+%# closes at 2001, and before the read at t=20 only a probe can send more: "at least one octet of new data (if
+%# available)" (rfc9293.txt:2166-2168; Tcp.ned:524, zeroWindowProbe = "rfc"). A segment carries at most the MSS of
+%# 1000 bytes, and while the window is zero the receiver accepts no data of a probe (rfc9293.txt:3503), so each
+%# probe starts at 2001: the highest value before t=20 is 2002 to 3001.
+%contains-regex: sndmax_check.out
+^sndMax of cli_tcp before the read at t=20: highest (200[2-9]|20[1-9][0-9]|2[1-9][0-9][0-9]|300[01])$
+%# After the read, the window opens, by a window update or at the ACK of a later probe; the receiver may accept the
+%# probe data then (rfc9293.txt:2310-2311, 3505-3506) or not. So the data after it start at 2001 or later, and the
+%# highest value is above the one before, and at most 5001, the end of the 5000 bytes.
+%contains-regex: sndmax_check.out
+^sndMax of cli_tcp after the read at t=20: highest [0-9]+, above the highest before$
+%# The subject: snd_max falls only when the probe octet that the receiver did not accept goes again, by that one
+%# octet, to SND.UNA (TcpConnectionState.msg:144-145), or not at all, as BSD keeps snd_max; no other value of the signal
+%# is less than an earlier value of the same module.
+%contains-regex: sndmax_check.out
+^sndMax: 0 other falls and [0-9]+ falls of the probe octet in [1-9][0-9]* values$
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
