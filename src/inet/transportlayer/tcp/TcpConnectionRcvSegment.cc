@@ -2109,9 +2109,9 @@ void TcpConnection::process_TIMEOUT_SYN_REXMIT(TcpEventCode& event)
         return;
     }
 
-    // TCP Fast Open: the third transmission of a SYN with a Fast Open option or
-    // data suggests a path that drops them (RFC 7413 section 4.1.3.1); Linux
-    // tcp_fastopen_active_detect_blackhole() detects it one timeout later
+    // TCP Fast Open: the first timeout of a SYN with a Fast Open option or data is a
+    // negative response (RFC 7413 section 4.1.3.1, rfc7413.txt:534-537, 544-546); Linux
+    // tcp_fastopen_active_detect_blackhole() detects the black hole at the third timeout
     if (fsm.getState() == TCP_S_SYN_SENT && (state->fastopenSynCarriedOption || state->fastopenSynDataLen > 0)
         && state->syn_rexmit_count == TFO_BLACKHOLE_REXMIT_COUNT)
         tcpMain->recordFastOpenBlackhole();
