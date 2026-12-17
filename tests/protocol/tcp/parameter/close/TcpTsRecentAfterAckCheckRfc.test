@@ -2,8 +2,9 @@
 
 Tcp.tsRecentAfterAckCheck:rfc -- TS.Recent takes the TSval of a segment that acknowledges unsent data, and PAWS then drops the ACKs of the peer.
 
-The claim (Tcp.ned): "false: TS.Recent takes the TSval of each acceptable segment before its ACK
-is processed (RFC 7323 section 5.3, R3); true: not from a segment whose ACK fails the check, an
+The claim (Tcp.ned): "false: TS.Recent takes the TSval of each segment that passes PAWS with
+SEG.SEQ <= Last.ACK.sent before its ACK is processed (RFC 7323 section 5.3, R3), also of a copy
+that the window test rejects (appendix D); true: not from a segment whose ACK fails the check, an
 ACK of data that was not sent or, with rfc5961AckCheck, an ACK below SND.UNA - MAX.SND.WND, as
 Linux".
 
