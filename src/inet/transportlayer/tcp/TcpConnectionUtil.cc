@@ -1888,10 +1888,11 @@ uint32_t TcpConnection::sendSegment(uint32_t bytes)
         state->queueUpdate = true;
     }
 
-    // TCP_NOTSENT_LOWAT: the unsent bytes are at the mark again
+    // TCP_NOTSENT_LOWAT: twice the unsent bytes are below the mark, where Linux wakes the
+    // writer (tcp_stream_memory_free() with wake = 1, tcp.c:506-515)
     if (state->notsentLowat != (uint32_t)-1 && !state->notsentLowatUpdate) {
         uint32_t notsentBytes = sendQueue->getBytesAvailable(state->snd_nxt);
-        if (notsentBytes <= state->notsentLowat) {
+        if (2 * (uint64_t)notsentBytes < state->notsentLowat) {
             sendIndicationToApp(TCP_I_SEND_MSG, notsentBytes);
             state->notsentLowatUpdate = true;
         }

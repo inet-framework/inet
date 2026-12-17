@@ -210,9 +210,10 @@ void TcpConnection::process_SEND(TcpEventCode& event, TcpCommand *tcpCommand, cM
     if ((state->sendQueueLimit > 0) && (sendQueue->getBytesAvailable(state->snd_una) > state->sendQueueLimit))
         state->queueUpdate = false;
 
-    // TCP_NOTSENT_LOWAT: the unsent bytes (from snd_nxt) exceed the mark, so the next
-    // TCP_I_SEND_MSG waits until the sending brings them to the mark
-    if (state->notsentLowat != (uint32_t)-1 && sendQueue->getBytesAvailable(state->snd_nxt) > state->notsentLowat)
+    // TCP_NOTSENT_LOWAT: the unsent bytes (from snd_nxt) reach the mark, where Linux stops a
+    // write (tcp_stream_memory_free(), tcp.c:506-515), so the next TCP_I_SEND_MSG waits
+    // until the sending brings them below half the mark
+    if (state->notsentLowat != (uint32_t)-1 && sendQueue->getBytesAvailable(state->snd_nxt) >= state->notsentLowat)
         state->notsentLowatUpdate = false;
 }
 
@@ -286,11 +287,11 @@ void TcpConnection::process_OPTIONS(TcpEventCode& event, TcpCommand *tcpCommand,
         notsentLowatSockopt = cmd->getValue();
         if (state != nullptr) {
             state->notsentLowat = notsentLowatSockopt < 0 ? (uint32_t)-1 : (uint32_t)notsentLowatSockopt;
-            // a writer that waits for the old mark is told at once when the unsent bytes
-            // are at the new one, or when the mark is off (Linux calls sk_write_space()
-            // in the setsockopt)
+            // a writer that waits for the old mark is told at once when twice the unsent
+            // bytes are below the new one, or when the mark is off (Linux calls sk_write_space()
+            // in the setsockopt, tcp.c:4147-4149, which wakes at half the mark, tcp.c:506-515)
             uint32_t notsentBytes = sendQueue->getBytesAvailable(state->snd_nxt);
-            if (!state->notsentLowatUpdate && (state->notsentLowat == (uint32_t)-1 || notsentBytes <= state->notsentLowat)) {
+            if (!state->notsentLowatUpdate && (state->notsentLowat == (uint32_t)-1 || 2 * (uint64_t)notsentBytes < state->notsentLowat)) {
                 sendIndicationToApp(TCP_I_SEND_MSG, notsentBytes);
                 state->notsentLowatUpdate = true;
             }

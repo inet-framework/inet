@@ -6,7 +6,7 @@ The claim (Tcp.ned): "TcpSocket::setNotsentLowat() sets it for one connection".
 
 The classes: off (-1B, the default), mark (0B and more), and socket-override: a
 TCP_NOTSENT_LOWAT of the socket takes the place of the parameter. The code: the indication
-TCP_I_SEND_MSG when the unsent bytes fall to the mark (TcpConnection::sendData()), and the
+TCP_I_SEND_MSG when the unsent bytes fall below half the mark (TcpConnection::sendSegment()), and the
 socket option in initConnection(). The test passes with each value of the parameter by
 design, so the cross-class check does not run it.
 

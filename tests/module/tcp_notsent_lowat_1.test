@@ -1,8 +1,14 @@
 %description:
-Tests TCP_NOTSENT_LOWAT from the module parameter notsentLowat (2000 bytes). The
-client application queues 6000 bytes, so the unsent bytes exceed the mark, and
-TCP sends TCP_I_SEND_MSG when the sending brings them to the mark: after A006,
-2000 bytes are unsent.
+Tests TCP_NOTSENT_LOWAT from the module parameter notsentLowat (2000 bytes):
+this test checks only that the mark of the parameter takes effect, and
+tcp_notsent_lowat_5 checks the wake rule. The client application queues 6000
+bytes, so the unsent bytes exceed the mark, and TCP sends TCP_I_SEND_MSG when
+the sending brings twice of them below the mark, as Linux
+(tcp_stream_memory_free(), tcp.c:506-515): after A008, which goes at B004, no
+byte is unsent (after A007, which goes with A006 at B003, 1000 bytes: twice
+1000 is not below 2000). A wake at the mark, when fewer bytes than the mark are
+unsent (tcp.c:513), after A007, prints the same output here, because B003 and
+B004 arrive together.
 
 %inifile: omnetpp.ini
 [General]
@@ -17,7 +23,8 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 6000"
 *.*_tcp.mss = 1000
-*.*_tcp.delayedAcksEnabled = false
+# an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.*_tcp.delayedAckFrameCount = 1
 *.cli_tcp.notsentLowat = 2000B
 *.cli_app.logIndications = true
 

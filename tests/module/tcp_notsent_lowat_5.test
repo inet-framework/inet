@@ -1,0 +1,70 @@
+%description:
+Tests the wake of a writer that waits for TCP_NOTSENT_LOWAT, as Linux: the
+writer is woken only when twice the unsent bytes are below the mark
+(tcp_stream_memory_free() with wake = 1, tcp.c:506-515; sk_write_space() calls
+it in the setsockopt, tcp.c:4147-4149, and after the ACKs that free sent data,
+tcp_new_space() and tcp_data_snd_check(), tcp_input.c:6042-6075). The
+scenario is that of tcp_notsent_lowat_3: the mark is 2000 bytes, and the write
+of 6000 bytes at t=1 leaves 5000 bytes unsent after A003. At t=1.002 the client
+raises the mark to 8000: twice 5000 is not below 8000, so no TCP_I_SEND_MSG
+comes, where a wake at the mark would come at once. After B002, A004 and A005
+leave 3000 bytes unsent, and twice 3000 is below 8000: the wake comes, at
+t=1.004, where the mark of 2000 without the raise would wake the writer only at
+t=1.008. The model does the same, and it checks the mark also when the mark
+changes, as Linux (Tcp.ned:530); the test fails a wake at the mark through that
+check at 1.002, where 5000 bytes are below 8000.
+
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+cmdenv-log-prefix="[%c]: "
+
+*.cli_app.sendScript="1.0 6000"
+*.*_tcp.mss = 1000
+# an ACK for each full-sized segment (RFC 9293 SHLD-19 allows it)
+*.*_tcp.delayedAckFrameCount = 1
+*.cli_app.notsentLowat = 2000
+*.cli_app.notsentLowatScript="1.002 8000"
+*.cli_app.logIndications = true
+
+include ../../lib/defaults.ini
+
+%#--------------------------------------------------------------------------------------------------------------
+%file: postrun.pl
+open FILE, '<test.out';
+while($sor = <FILE>)
+{
+    if ($sor =~ /^\[testing\]: (.*)$/)
+    {
+        print "$1\n";
+    }
+}
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command:  perl ./postrun.pl
+%#--------------------------------------------------------------------------------------------------------------
+%# The congestion window is one segment at first (the initial window of the scenario, rfc5681.txt:241-242) and grows
+%# by one segment for each ACK of new data in slow start (rfc5681.txt:296-300). At the raise, t=1.002, 5000 bytes are
+%# unsent: 2 * 5000 = 10000 is not below 8000, so no indication comes; a wake at the mark would stand between A003 and
+%# B002. The client reaches B002 at t=1.004 and sends A004 and A005: 3000 bytes unsent, 2 * 3000 < 8000, and
+%# TCP_I_SEND_MSG comes at t=1.004. The tester writes B002 at t=1.003 and A004 and A005 at t=1.005, so the indication
+%# stands between B002 and A004; without the raise, the mark of 2000 would wake the writer only at t=1.008, after B004.
+%contains: postrun-command(1).out
+[1.001 A003] A.1000 > B.2000: A 1:1001(1000) ack 501 win 16384
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 16384
+cli_app: TCP_I_SEND_MSG
+[1.005 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384
+[1.005 A005] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384
+[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 16384
+[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 3001 win 16384
+[1.009 A006] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------
