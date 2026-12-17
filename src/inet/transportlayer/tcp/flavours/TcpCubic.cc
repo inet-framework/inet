@@ -153,7 +153,7 @@ void TcpCubic::receivedAckForUnackedData(uint32_t firstSeqAcked)
     else if (state->lossRecovery)
         recovery->receivedAckForUnackedData(numBytesAcked);
     else if (processEce(numBytesAcked))
-        ; // an ECN-Echo reaction replaces this ACK's window growth (RFC 3168)
+        ; // an ECN-Echo ACK, with or without the reaction, does not grow the window (RFC 3168)
     else if (state->snd_cwnd < state->ssthresh)
         slowStart(numSegmentsAcked);
     else if (numSegmentsAcked > 0)

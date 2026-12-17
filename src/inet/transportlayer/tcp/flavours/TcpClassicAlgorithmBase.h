@@ -42,7 +42,8 @@ class INET_API TcpClassicAlgorithmBase : public TcpAlgorithmBase
 
     /**
      * The ECN-Echo reaction on an ACK of new data (RFC 3168): halve cwnd once per
-     * round trip. Returns true if it took the place of the window growth.
+     * round trip. Returns true if it took the place of the window growth: for
+     * each ECN-Echo ACK, which does not grow cwnd (section 6.1.2).
      * numBytesAcked is for a flavour that weighs its reaction by the acknowledged
      * bytes (DCTCP); RFC 3168 does not use it.
      */
