@@ -1,0 +1,44 @@
+%description:
+Tests alignOptions=true (the default) on segments that carry SACK-Permitted and
+no timestamp. Both sides support SACK; the server supports timestamps and the
+client does not, so the SYN carries no timestamp, and the SYN-ACK carries none
+either. alignOptions aligns each TCP option with NOP options before it, so the
+two-byte SACK-Permitted option follows two NOPs in the SYN and in the SYN-ACK,
+as Linux sends it when no timestamp shares its 32-bit word.
+%inifile: omnetpp.ini
+[General]
+record-vector-results = false
+ned-path = .;../../../../src;../../lib
+
+cmdenv-event-banners=false
+cmdenv-express-mode=false
+
+*.testing=true
+
+*.tcptester.cmdenv-log-level=DEBUG
+**.cmdenv-log-level=OFF
+
+*.cli_app.sendScript="1.0 100"
+*.*_tcp.sackSupport = true  # the subject: SACK-Permitted in the SYN and the SYN-ACK
+*.cli_tcp.timestampSupport = false  # no timestamp in the SYN, so none in the SYN-ACK
+*.srv_tcp.timestampSupport = true  # the server supports timestamps, but this connection has none
+
+include ../../lib/defaults.ini
+
+%# alignOptions (default true): "align each TCP option with NOP options before it" (Tcp.ned:487). The SYN-ACK
+%# carries a timestamp only if the SYN carried one ("MAY send a TSopt in <SYN,ACK> only if it received a TSopt in
+%# the initial <SYN> segment", rfc7323.txt:661-664), so neither segment has a timestamp that could share the 32-bit
+%# word of SACK-Permitted (2 bytes). Linux then writes NOP NOP SACK_PERM in one word (tcp_options_write():
+%# leftover_highbyte and leftover_lowbyte start as TCPOPT_NOP, tcp_output.c:663-664, and fill the word before
+%# SACK_PERM, tcp_output.c:750-756). The window is 16384 and the MSS 1024 (defaults.ini); the base keeps window
+%# scaling off.
+%contains-regex: stdout
+^\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted$
+%contains-regex: stdout
+^\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) NOP NOP SackPermitted$
+
+%#--------------------------------------------------------------------------------------------------------------
+%postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
+%not-contains: test_undisposed.out
+undisposed object: (
+%#--------------------------------------------------------------------------------------------------------------

@@ -3342,11 +3342,18 @@ TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
             tcpHeader->appendHeaderOption(option);
         }
 
+        // alignOptions: SACK-Permitted and the timestamp share one 32-bit word when this
+        // segment carries both; else two NOPs come before the one it carries, as Linux
+        // tcp_options_write() (tcp_output.c:683-695, 750-756). What counts is the segment,
+        // not the support of the host: a SYN-ACK to a SYN without a timestamp carries none.
+        bool sendSackPermitted = state->sack_support && (state->rcv_sack_perm || (fsm.getState() == TCP_S_INIT
+                                                             || (fsm.getState() == TCP_S_SYN_SENT && (state->syn_rexmit_count > 0 || state->fastopenSynDeferred))));
+        bool sendTimestamp = state->ts_support && (state->rcv_initial_ts || (fsm.getState() == TCP_S_INIT
+                                                            || (fsm.getState() == TCP_S_SYN_SENT && (state->syn_rexmit_count > 0 || state->fastopenSynDeferred))));
+
         // SACK_PERMITTED header option
-        if (state->sack_support && (state->rcv_sack_perm || (fsm.getState() == TCP_S_INIT
-                                                             || (fsm.getState() == TCP_S_SYN_SENT && (state->syn_rexmit_count > 0 || state->fastopenSynDeferred)))))
-        {
-            if (tcpMain->alignOptions && !state->ts_support) { // if TS is supported by host, do not add NOPs to this segment
+        if (sendSackPermitted) {
+            if (tcpMain->alignOptions && !sendTimestamp) { // the timestamp of this segment fills the word, else NOPs
                 // 2 padding bytes
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP
@@ -3361,10 +3368,8 @@ TcpHeader TcpConnection::writeHeaderOptions(const Ptr<TcpHeader>& tcpHeader)
         }
 
         // TS header option
-        if (state->ts_support && (state->rcv_initial_ts || (fsm.getState() == TCP_S_INIT
-                                                            || (fsm.getState() == TCP_S_SYN_SENT && (state->syn_rexmit_count > 0 || state->fastopenSynDeferred)))))
-        {
-            if (tcpMain->alignOptions && !state->sack_support) { // if SACK is supported by host, do not add NOPs to this segment
+        if (sendTimestamp) {
+            if (tcpMain->alignOptions && !sendSackPermitted) { // SACK-Permitted of this segment fills the word, else NOPs
                 // 2 padding bytes
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP
                 tcpHeader->appendHeaderOption(new TcpOptionNop()); // NOP

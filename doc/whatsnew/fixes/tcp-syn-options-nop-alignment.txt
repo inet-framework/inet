@@ -1,0 +1,3 @@
+TCP aligns SACK-Permitted with two NOPs in a SYN-ACK without a timestamp
+
+A host with timestamps answered a SYN without a timestamp with a SYN-ACK whose SACK-Permitted option had no NOPs before it, and the option area ended in two End of Option List bytes; a host with SACK sent the timestamp of a segment without SACK-Permitted without its NOPs. The alignment followed what the host supports, not what the segment carries. Now the options of a SYN or SYN-ACK are aligned by what it carries, as Tcp.ned says and as Linux does. Simulations in which a timestamp host answers a SYN without a timestamp change in the bytes of the SYN-ACK.
