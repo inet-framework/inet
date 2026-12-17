@@ -1,0 +1,3 @@
+The forced PSH of a long write follows the segments of the write, as Linux
+
+With pushSegmentsOnWriteBoundary (LinuxTcp), the forced PSH of a long write was computed from an MSS of 1460 bytes, so with timestamps no mark fell where a segment ends and a long write had PSH only at its end. Linux sizes the parts of a write by half the window in whole segments of the MSS of a data segment and marks each part. Now the model does the same. Simulations with pushSegmentsOnWriteBoundary and long writes change in the PSH flags.

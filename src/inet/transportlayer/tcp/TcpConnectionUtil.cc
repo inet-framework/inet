@@ -1966,19 +1966,22 @@ void TcpConnection::enqueueSendCommandData(Packet *packet)
 
     // pushSegmentsOnWriteBoundary, as Linux tcp_sendmsg(): forced_push() marks the skb that
     // a write fills more than max_window/2 after the last mark. The skbs of a write are
-    // size_goal long (tcp_xmit_size_goal(), half the largest window in whole MSS), and
-    // the PSH of a mark is on the second MSS of the skb.
-    if (state->pushOnWriteBoundary && !msgMore && state->max_window > 0) {
+    // size_goal long: half the largest window (the whole window when it is at most 536
+    // bytes) in whole mss_now, the MSS less the options of a data segment, and at least
+    // one mss_now (tcp_xmit_size_goal(), tcp_bound_to_half_wnd(), tcp.c:968-979,
+    // include/net/tcp.h:840-848). The PSH of a mark is on the second MSS of the skb, or
+    // at the end of an skb of one MSS.
+    if (state->pushOnWriteBoundary && !msgMore && state->max_window > 0 && state->snd_effmss > 0) {
         uint32_t halfWnd = state->max_window >> 1;
-        const uint32_t mssCache = 1460; // Linux tp->mss_cache (IPv4 PMTU 1500 - 40)
-        uint32_t alignQ = (halfWnd + mssCache - 1) & ~(mssCache - 1); // the ALIGN() of Linux, which is for a power of 2
-        uint32_t sizeGoal = std::max((alignQ / state->snd_mss) * state->snd_mss, state->snd_mss);
+        uint32_t cutoff = state->max_window > 536 ? halfWnd : state->max_window;
+        uint32_t sizeGoal = std::max((cutoff / state->snd_effmss) * state->snd_effmss, state->snd_effmss);
+        uint32_t markOffset = std::min(2 * state->snd_effmss, sizeGoal);
         uint32_t writeEndSeq = sendQueue->getBufferEndSeq();
         for (uint32_t f = writeStartSeq + sizeGoal; seqLE(f, writeEndSeq); f += sizeGoal) {
             if (seqGreater(f, state->pushed_seq + halfWnd)) {
-                insertSeqNum(forcedPushSeqNums, f - sizeGoal + 2 * state->snd_mss);
+                insertSeqNum(forcedPushSeqNums, f - sizeGoal + markOffset);
                 state->pushed_seq = f;
-                EV_DETAIL << "forced_push: PSH at sequence number " << f - sizeGoal + 2 * state->snd_mss << "\n";
+                EV_DETAIL << "forced_push: PSH at sequence number " << f - sizeGoal + markOffset << "\n";
             }
         }
     }
