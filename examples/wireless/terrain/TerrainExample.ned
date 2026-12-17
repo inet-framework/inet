@@ -12,6 +12,7 @@ import inet.environment.common.PhysicalEnvironment;
 import inet.networklayer.configurator.ipv4.Ipv4NetworkConfigurator;
 import inet.node.inet.WirelessHost;
 import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
+import inet.visualizer.canvas.integrated.IntegratedCanvasVisualizer;
 
 //
 // Three stationary radios in the Buda hills, on real terrain: one in the
@@ -22,19 +23,22 @@ import inet.physicallayer.wireless.common.medium.ScalarRadioMedium;
 network TerrainExample
 {
     parameters:
-        @display("bgb=9100,10100");
+        @display("bgb=633,701");
     submodules:
         coordinateSystem: Wgs84AnchoredGeographicCoordinateSystem {
-            @display("p=500,500");
+            @display("p=60,50");
         }
         physicalEnvironment: PhysicalEnvironment {
-            @display("p=500,1200");
+            @display("p=60,150");
         }
         radioMedium: ScalarRadioMedium {
-            @display("p=500,1900");
+            @display("p=60,250");
         }
         configurator: Ipv4NetworkConfigurator {
-            @display("p=500,2600");
+            @display("p=60,350");
+        }
+        visualizer: IntegratedCanvasVisualizer {
+            @display("p=60,450");
         }
         west: WirelessHost;
         hilltop: WirelessHost;

@@ -5,3 +5,5 @@ The new TerrainCanvasVisualizer draws the ground of the physical environment on 
 IntegratedCanvasVisualizer has a terrainVisualizer submodule for it, which is not created by default, and IntegratedMultiCanvasVisualizer a numTerrainVisualizers parameter, which is 0 by default:
 
   *.visualizer.terrainVisualizer.typename = "TerrainCanvasVisualizer"
+
+The terrain example in examples/wireless/terrain uses it.

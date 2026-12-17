@@ -408,7 +408,7 @@ The image, the contour lines and the outlines are drawn like a map, in one horiz
 plane at the height of the lowest point of the terrain. In a tilted view of the
 :ned:`SceneCanvasVisualizer`, the map tilts as a whole, while the network nodes are
 drawn at their own heights: a node on a hill appears above the map, shifted from its
-place on it. A 3D view of the relief is the task of the OSG visualizers.
+place on it. A 3D view of the relief is the task of the OSG visualizers. The example in ``examples/wireless/terrain`` uses the visualizer.
 
 .. _ug:sec:visualization:node-mobility:
 

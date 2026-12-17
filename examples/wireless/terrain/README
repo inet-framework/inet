@@ -31,6 +31,12 @@ approximations of different kinds and none of them is validated against
 measurements at this place: the example shows how to use them, not which one
 is right.
 
+In Qtenv, a terrain visualizer draws the terrain under the hosts: colors by
+elevation from green to white, shading by the slope, and contour lines every
+50 m. The scene is drawn at 0.07 canvas units per meter (the viewScale
+parameter of the scene visualizer), so that the 9 km x 10 km map fits the
+window; zoom in to see the details.
+
 To see the powers, run a configuration in Cmdenv with the log on, and look for
 the "Reception started" lines:
 
