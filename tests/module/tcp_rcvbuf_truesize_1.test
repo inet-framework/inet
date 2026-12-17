@@ -1,14 +1,25 @@
 %description:
-Tests the truesize of a large segment from the tun device of packetdrill, as
-Linux (tun_alloc_skb(), alloc_skb_with_frags()). A 20000-byte segment, 20040
-bytes with its headers, costs a linear part of one page (4096 bytes), one page
-of order 2 for the rest (16384 bytes) and struct sk_buff (232 bytes): 20712
-bytes, so the payload ratio is 247/256. The server locks a buffer of 100000
-bytes and does not read. A locked buffer offers its free space at that ratio:
-after three segments, (100000 - 3 * 20712) * 247/256 = 36532 bytes, and the
-server takes 96549 bytes before it offers a zero window. Before the repair,
-the segment cost one page of order 3 (33000 bytes), and the server took
-60585 bytes.
+Tests the truesize of a large segment from the tun device of packetdrill
+(tun_alloc_skb(), alloc_skb_with_frags()). A 20000-byte segment, 20040 bytes
+with its headers, costs a linear part of one page (4096 bytes), one page of
+order 2 for the rest (16384 bytes) and struct sk_buff: 20712 bytes in the
+model, which counts 232 bytes for struct sk_buff (Tcp.ned:505), and 20736
+bytes in Linux, which aligns it to 256 bytes; the payload ratios are 247/256
+and 246/256. The server locks a buffer of 102000 bytes and does not read. A
+locked buffer offers at most its free space at that ratio, and auto-tuning
+grows the offer up to the clamp of half the buffer (51000). The connection has
+no window scaling, so the server offers multiples of the MSS (20000), as Linux
+(__tcp_select_window()), and it never moves the right edge back. After one
+segment, the offer is 40000 and the edge 60001; after two, the free space
+(58446 bytes) keeps the window of 40000, and the edge moves to 80001. After
+three segments, the free space is (102000 - 3 * 20712) * 247/256 = 38462
+bytes, which keeps the edge at 80001. After four segments, it is 18478 bytes,
+less than one MSS, so the server offers a zero window at 80001. Both truesizes
+give these offers. A truesize without the rounding to pages, 20040 + 232 =
+20272 bytes (ratio 252/256), leaves 40540 and 20585 bytes after three and four
+segments, so it would offer 40000 and 20000 there; with the truesize of the old
+model, one page of order 3 (33000 bytes), the window would close at 60001. The
+edge never moves by less than one MSS (RFC 9293, MUST-39).
 
 %inifile: omnetpp.ini
 [General]
@@ -23,12 +34,12 @@ cmdenv-log-prefix="[%c]: "
 
 *.cli_app.sendScript="1.0 200000"
 *.srv_app.autoRead=false
-*.srv_app.rcvBufScript="0.5 100000"  # SO_RCVBUF: lock the buffer
+*.srv_app.rcvBufScript="0.5 102000"  # SO_RCVBUF: lock the buffer
 sim-time-limit = 3s
 *.*_tcp.mss = 20000
 *.*_tcp.delayedAcksEnabled = false
 *.srv_tcp.advertisedWindow = 20000
-*.srv_tcp.receiveBufferSize = 100000B
+*.srv_tcp.receiveBufferSize = 102000B
 *.srv_tcp.windowAutoTuning = true
 
 include ../../lib/defaults.ini
@@ -46,12 +57,29 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%# the offer after three segments...
+%# The offers follow Linux __tcp_select_window() without window scaling: the free space at the ratio, at most the
+%# offer that auto-tuning reached (tcp_output.c:3370-3371); the window still open when it is within one MSS of that,
+%# else that rounded down to a multiple of the MSS (tcp_output.c:3384-3395); zero when the free space is less than
+%# half the full space and less than one MSS (tcp_output.c:3348-3367); and never less than the window still open
+%# (tcp_output.c:309-313). Auto-tuning grows the offer by max(2 * MSS, 2 * the length) for each segment, up to the
+%# clamp of half the buffer, 51000 (Tcp.ned:505; tcp_input.c:706-726), so it is 51000 from the first segment on. The
+%# free space after n segments is (102000 - n * 20712) * 247/256 (include/net/tcp.h:1764-1768); with the truesize of
+%# Linux, (102000 - n * 20736) * 246/256: 78089, 58163, 38237 and 18311, with the same offers.
+%#   B002: free 78430, so 51000; the window 20000 of B001 is more than one MSS below it: 40000, the edge 60001.
+%#   B003: free 58446, so 51000; the window 40000 is within one MSS of it and stays: the edge 80001.
+%#   B004: free 38462, rounded down 20000, which is the window still open: the edge stays 80001.
+%#   B005: free 18478, less than one MSS and less than 25500: 0, the edge stays 80001.
+%# The client starts with one segment (tcp-scenario.ini) and grows cwnd by one MSS per ACK (RFC 5681 section 3.1,
+%# rfc5681.txt:292-300), so it sends up to each edge.
 %contains: postrun-command(1).out
-[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 60001 win 36532 
-%# ...and the zero window after 96549 bytes
-%contains: postrun-command(1).out
-[2.015 B006] A.1000 < B.2000: A 501:501(0) ack 96550 win 0 
+[1.001 A003] A.1000 > B.2000: A 1:20001(20000) ack 501 win 16384
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 20001 win 40000
+[1.005 A004] A.1000 > B.2000: A 20001:40001(20000) ack 501 win 16384
+[1.005 A005] A.1000 > B.2000: A 40001:60001(20000) ack 501 win 16384
+[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 40001 win 40000
+[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 60001 win 20000
+[1.009 A006] A.1000 > B.2000: A 60001:80001(20000) ack 501 win 16384
+[1.011 B005] A.1000 < B.2000: A 501:501(0) ack 80001 win 0
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

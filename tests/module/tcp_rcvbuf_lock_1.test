@@ -1,18 +1,29 @@
 %description:
 Tests SO_RCVBUF on an open connection (TcpSocket::setReceiveBufferSize()), which
-locks the receive buffer, as Linux SOCK_RCVBUF_LOCK. The scenario is that of
-tcp_rcvbuf_grow_1, but the server application sets the buffer to 8000 bytes on
-its open socket at t=0.8 s. A locked buffer offers only its free space at the
-truesize ratio of the received segments (112/256): 8000 bytes give 3500. The
-right edge of the handshake offer (8001) does not move back, so the offers go
-down from 7000 to 3500 as RCV.NXT moves toward that edge. windowAutoTuning does
-not grow a locked buffer (Linux tcp_rcvbuf_grow(), which Dynamic Right-Sizing
-and the out-of-order queue call, returns at SOCK_RCVBUF_LOCK, tcp_input.c:922-
-924, 988, 5496; tcp_clamp_window() too, 788-789): the only STATUS
-request comes at t=3 s, after the transfer, and it reports skRcvbuf=8000. The
-check ends the value with the next field, so a buffer of 80000 fails too.
-Without the lock, Dynamic Right-Sizing and the out-of-order data after the
-deleted A012 grow the buffer, as tcp_rcvbuf_grow_1 shows.
+locks the receive buffer, as Linux SOCK_RCVBUF_LOCK. The server has a receive
+buffer of 8000 bytes and windowAutoTuning, and its application sets the buffer
+to 8000 bytes on its open socket at t=0.8 s. The client writes one segment of
+1000 bytes every 10 ms, and the tester removes A008, so A009 waits as
+out-of-order data until the retransmission. The application of the server
+reads 0.5 ms after each arrival of in-order data and its ACK, as a Linux
+reader that waits in recv() reads after the ACK (an application in autoread
+mode reads before it), so one segment is unread at each ACK. A locked buffer
+offers at most its free space at the truesize ratio of the received segments
+(112/256): with one unread segment, (8000 - 2280) * 112/256 = 2502 bytes. The
+connection has no window scaling, so the server offers a multiple of the MSS,
+2000, and keeps that window while it is within one MSS of the free space, as
+Linux (__tcp_select_window()), so the right edge moves by whole segments (RFC
+9293, MUST-39). The right edge of the handshake offer (8001) does not move
+back, so the offers go down from 7000 to 3000, then to 1000 when the
+retransmission fills the hole with A009 unread, and stay at 2000. windowAutoTuning does not grow a
+locked buffer (Linux tcp_rcvbuf_grow(), which Dynamic Right-Sizing and the
+out-of-order queue call, returns at SOCK_RCVBUF_LOCK, tcp_input.c:922-924,
+988, 5496; tcp_clamp_window() too, 788-789): the out-of-order A009 and the read
+of 9000 bytes in one receive RTT at 1.0825 do not grow it, and STATUS at 3 s
+reports skRcvbuf=8000. The check ends the value with the next field, so a
+buffer of 80000 fails too. A reader that reads before the ACK would offer 3000
+from B009 on, and a buffer without the lock grows by the out-of-order data, as
+tcp_rcvbuf_grow_1 shows.
 
 %inifile: omnetpp.ini
 [General]
@@ -26,16 +37,18 @@ cmdenv-express-mode=false
 cmdenv-log-prefix="[%c]: "
 
 sim-time-limit = 10s
-*.cli_app.sendScript="1.0 20000"
+*.cli_app.sendScript="1.00 1000; 1.01 1000; 1.02 1000; 1.03 1000; 1.04 1000; 1.05 1000; 1.06 1000; 1.07 1000; 1.08 1000; 1.09 1000; 1.10 1000; 1.11 1000"
 *.*_tcp.mss = 1000
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.sackSupport = true
 *.srv_tcp.advertisedWindow = 8000
 *.srv_tcp.receiveBufferSize = 8000B
 *.srv_tcp.windowAutoTuning = true
+*.srv_app.autoRead=false
+*.srv_app.readScript="1.0025 100000; 1.0125 100000; 1.0225 100000; 1.0325 100000; 1.0425 100000; 1.0665 100000; 1.0725 100000; 1.0825 100000; 1.0925 100000; 1.1025 100000; 1.1125 100000"
 *.srv_app.rcvBufScript="0.8 8000"
 *.srv_app.statusRequestScript="3"
-*.tcptester.script="a12 delete"
+*.tcptester.script="a8 delete"
 
 include ../../lib/defaults.ini
 
@@ -52,20 +65,30 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# At each ACK one segment is unread: the free space at the ratio is (8000 - 2280) * 112/256 = 2502 (tcp_space(),
+%# include/net/tcp.h:1764-1768), at least half the full space, min(clamp, 8000 * 112/256) = 3500 (tcp_output.c:3332,
+%# 3348). Without window scaling, Linux rounds it down to a multiple of the MSS of the peer, 2000, or keeps the window
+%# when it is within one MSS of it (tcp_output.c:3384-3395); the window still open never shrinks (tcp_output.c:309-313).
+%#   B002 to B006: 2000 is below the window still open up to 8001: 7000, 6000, 5000, 4000, 3000.
+%#   B007, the SACK of A009: the same free space, so 3000 up to 8001.
+%#   B008, the retransmission fills the hole with A009 unread: (8000 - 2 * 2280) * 112/256 = 1505, less than half the
+%#   full space but not less than one MSS or 1/16 of it (tcp_output.c:3348-3367): 1000, the window still open.
+%#   B009 on: free 2502; the window 1000 is more than one MSS below it: 2000; then 2000 stays.
 %contains: postrun-command(1).out
-[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 7000 
-[1.005 A004] A.1000 > B.2000: A 1001:2001(1000) ack 501 win 16384 
-[1.005 A005] A.1000 > B.2000: A 2001:3001(1000) ack 501 win 16384 
-[1.007 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 6000 
-[1.007 B004] A.1000 < B.2000: A 501:501(0) ack 3001 win 5000 
-[1.009 A006] A.1000 > B.2000: A 3001:4001(1000) ack 501 win 16384 
-[1.009 A007] A.1000 > B.2000: A 4001:5001(1000) ack 501 win 16384 
-[1.009 A008] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384 
-[1.009 A009] A.1000 > B.2000: A 6001:7001(1000) ack 501 win 16384 
-[1.011 B005] A.1000 < B.2000: A 501:501(0) ack 4001 win 4000 
-[1.011 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 3500 
-[1.011 B007] A.1000 < B.2000: A 501:501(0) ack 6001 win 3500 
-[1.011 B008] A.1000 < B.2000: A 501:501(0) ack 7001 win 3500 
+[1.003 B002] A.1000 < B.2000: A 501:501(0) ack 1001 win 7000
+[1.011 A004] A.1000 > B.2000: A P 1001:2001(1000) ack 501 win 16384
+[1.013 B003] A.1000 < B.2000: A 501:501(0) ack 2001 win 6000
+%contains: postrun-command(1).out
+[1.043 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 3000
+[1.051 A008] A.1000 > B.2000: A P 5001:6001(1000) ack 501 win 16384 # deleting
+[1.061 A009] A.1000 > B.2000: A P 6001:7001(1000) ack 501 win 16384
+[1.063 B007] A.1000 < B.2000: A 501:501(0) ack 5001 win 3000   Option(s): NOP NOP SACK[6001,7001)
+[1.065 A010] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384
+[1.067 B008] A.1000 < B.2000: A 501:501(0) ack 7001 win 1000
+[1.071 A011] A.1000 > B.2000: A P 7001:8001(1000) ack 501 win 16384
+[1.073 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 2000
+[1.081 A012] A.1000 > B.2000: A P 8001:9001(1000) ack 501 win 16384
+[1.083 B010] A.1000 < B.2000: A 501:501(0) ack 9001 win 2000
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 SO_RCVBUF: the receive buffer is 8000 bytes, locked

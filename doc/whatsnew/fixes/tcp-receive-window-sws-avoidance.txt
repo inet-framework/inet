@@ -1,0 +1,3 @@
+A locked or auto-tuned receive buffer offers its window with the receiver SWS avoidance of Linux
+
+A receive buffer that SO_RCVBUF locked, or that windowAutoTuning grows, offered its free space as it was, so the right edge of the window could move by a few bytes. RFC 9293 asks a receiver to avoid small increments of the right edge, and Linux offers no window while less than half of the space is free and the free space is less than one segment of the peer or 1/16 of the buffer, and else rounds the offer to whole segments. Now such a buffer offers its window by the rule of Linux. Simulations with SO_RCVBUF or windowAutoTuning change in their offered windows.

@@ -2,27 +2,23 @@
 Tests the growth of the receive buffer with windowAutoTuning by out-of-order
 data, as Linux (tcp_rcvbuf_grow() at the end of tcp_data_queue_ofo()). The
 server has a receive buffer of 8000 bytes and offers 8000 bytes first. The
-tester removes A012, so A013 to A019 wait as out-of-order data. Each
-out-of-order segment grows the buffer of the connection, which the
-application owns, to the window of twice the receive space and the
-out-of-order span, at the payload ratio of the segments: a 1000-byte segment
-costs 2280 bytes, so the ratio is 112/256. The receive space is the first
-offer, 8000 bytes. Before the loss, Dynamic Right-Sizing grows it: in the
-first receive RTT that the receiver measured (4 ms), the application read
-9000 bytes, more than the space, so the space becomes 9000 and the buffer the
-window 2 * 9000 + 2 * 18000 * 1000/8000 = 22500, 51428 bytes (the slow-start
-rule of tcp_rcvbuf_grow() above 1 ms). The out-of-order segments then grow the
-buffer to the window 18000 + their span: 52571, 54857, 57142 and 59428 bytes
-for spans of 5000 to 8000. The clamp of the offer follows the buffer, so the
-SACKs offer more. The client sends 17000 bytes, so A019 is its last segment.
-When the retransmission fills the hole, the application reads these 8000
-bytes, less than the space, so Dynamic Right-Sizing does not grow the buffer
-again. With more data, Limited Transmit sends new segments at the duplicate
-ACKs (RFC 5681 section 3.2), and the application then reads more than the
-space at once, so Dynamic Right-Sizing grows the buffer past the out-of-order
-growth and hides it. STATUS reports the buffer (skRcvbuf): 8000 before, 59428
-after. Before the repair of out-of-order growth, the buffer grew only when its
-memory outgrew it (tcp_clamp_window()), to 18240 bytes.
+client writes one segment of 1000 bytes every 3 ms, and the tester removes
+A008, so A009 and A010 wait as out-of-order data until the retransmission
+A011. The application of the server reads 0.5 ms after each arrival of
+in-order data and its ACK, as a Linux reader that waits in recv() reads after
+the ACK, so one segment is unread at each ACK before the loss. A 1000-byte
+segment costs 2280 bytes, so the ratio of payload to truesize is 112/256. The
+receive space is the first offer, 8000 bytes. Each out-of-order segment grows
+the buffer of the connection, which the application owns, to the window of
+twice the receive space and the out-of-order span, at the payload ratio:
+41142 and 43428 bytes for the spans 2000 and 3000; STATUS reports 43428 before
+the retransmission fills the hole. The application then reads 9000 bytes in one
+receive RTT, more than the space, so Dynamic Right-Sizing grows the buffer to
+the window 2 * 9000 + 2 * 18000 * 1000/8000 = 22500, 51428 bytes. STATUS
+reports the buffer (skRcvbuf): 8000 before the data, 43428 with the
+out-of-order data, 51428 at the end. A buffer that grows only when its memory
+outgrows it (tcp_clamp_window()) would still be 8000 at the second STATUS, and
+a growth without the out-of-order span would give 36571.
 
 %inifile: omnetpp.ini
 [General]
@@ -35,15 +31,17 @@ cmdenv-express-mode=false
 *.testing=true
 cmdenv-log-prefix="[%c]: "
 
-*.cli_app.sendScript="1.0 17000" # A019 is the last segment, so no new data waits at the duplicate ACKs
+*.cli_app.sendScript="1.000 1000; 1.003 1000; 1.006 1000; 1.009 1000; 1.012 1000; 1.015 1000; 1.018 1000; 1.021 1000; 1.024 1000; 1.027 1000; 1.030 1000; 1.033 1000; 1.036 1000; 1.039 1000"
 *.*_tcp.mss = 1000
 *.*_tcp.delayedAcksEnabled = false
 *.*_tcp.sackSupport = true
 *.srv_tcp.advertisedWindow = 8000
 *.srv_tcp.receiveBufferSize = 8000B
 *.srv_tcp.windowAutoTuning = true
-*.srv_app.statusRequestScript="0.5,3"
-*.tcptester.script="a12 delete"
+*.srv_app.autoRead=false
+*.srv_app.readScript="1.0025 100000; 1.0065 100000; 1.0085 100000; 1.0115 100000; 1.0145 100000; 1.0245 100000; 1.0275 100000; 1.0295 100000; 1.0325 100000; 1.0355 100000; 1.0385 100000; 1.0415 100000"
+*.srv_app.statusRequestScript="0.5,1.0235,3"
+*.tcptester.script="a8 delete"
 
 include ../../lib/defaults.ini
 
@@ -60,30 +58,33 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# Before the loss, one segment is unread at each ACK: the free space at the ratio is (8000 - 2280) * 112/256 = 2502
+%# (include/net/tcp.h:1764-1768), which rounds down to 2000, below the window still open up to 8001 (tcp_output.c:
+%# 3384-3395, 309-313): 7000 to 3000. A009 grows the buffer to (2 * 8000 + 2000) * 256/112 = 41142 and the clamp to
+%# 18000 (tcp_input.c:5496, 927-953), and the offer by 2 * MSS to 10000 (tcp_input.c:706-726); A010 to 43428 and
+%# 12000; the retransmission to 14000.
 %contains: postrun-command(1).out
-[1.013 A012] A.1000 > B.2000: A 9001:10001(1000) ack 501 win 16384 # deleting
-[1.013 A013] A.1000 > B.2000: A 10001:11001(1000) ack 501 win 16384 
-[1.013 A014] A.1000 > B.2000: A 11001:12001(1000) ack 501 win 16384 
-[1.013 A015] A.1000 > B.2000: A 12001:13001(1000) ack 501 win 16384 
-[1.013 A016] A.1000 > B.2000: A 13001:14001(1000) ack 501 win 16384 
-[1.013 A017] A.1000 > B.2000: A 14001:15001(1000) ack 501 win 16384 
-[1.015 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 8000 
-[1.015 B010] A.1000 < B.2000: A 501:501(0) ack 9001 win 8000 
-[1.015 B011] A.1000 < B.2000: A 501:501(0) ack 9001 win 10000   Option(s): NOP NOP SACK[10001,11001)
-[1.015 B012] A.1000 < B.2000: A 501:501(0) ack 9001 win 12000   Option(s): NOP NOP SACK[10001,12001)
-[1.015 B013] A.1000 < B.2000: A 501:501(0) ack 9001 win 14000   Option(s): NOP NOP SACK[10001,13001)
-[1.015 B014] A.1000 < B.2000: A 501:501(0) ack 9001 win 16000   Option(s): NOP NOP SACK[10001,14001)
-[1.015 B015] A.1000 < B.2000: A 501:501(0) ack 9001 win 18000   Option(s): NOP NOP SACK[10001,15001)
+[1.015 B006] A.1000 < B.2000: A 501:501(0) ack 5001 win 3000
+[1.016 A008] A.1000 > B.2000: A P 5001:6001(1000) ack 501 win 16384 # deleting
+[1.019 A009] A.1000 > B.2000: A P 6001:7001(1000) ack 501 win 16384
+[1.021 B007] A.1000 < B.2000: A 501:501(0) ack 5001 win 10000   Option(s): NOP NOP SACK[6001,7001)
+[1.022 A010] A.1000 > B.2000: A P 7001:8001(1000) ack 501 win 16384
+[1.023 A011] A.1000 > B.2000: A 5001:6001(1000) ack 501 win 16384
+[1.024 B008] A.1000 < B.2000: A 501:501(0) ack 5001 win 12000   Option(s): NOP NOP SACK[6001,8001)
+[1.025 B009] A.1000 < B.2000: A 501:501(0) ack 8001 win 14000
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 STATUS: skRcvbuf=8000
 %#--------------------------------------------------------------------------------------------------------------
-%# The last out-of-order segment, A019, ends at 17001: the window is 2 * 9000 + (17001 - 9001) = 26000, and the buffer
-%# 26000 * 256 / 112 = 59428 (tcp_input.c:5496, 927-953; include/net/tcp.h:1740-1745). The retransmission then gives
-%# the application 17001 - 9001 = 8000 bytes, not more than the space of 9000, so Dynamic Right-Sizing does not grow
-%# the buffer again (tcp_input.c:979-988).
+%# At 1.0235 A009 and A010 have arrived and A011 has not (it arrives at 1.024): the out-of-order span is 3000.
 %contains: stdout
-STATUS: skRcvbuf=59428
+STATUS: skRcvbuf=43428
+%#--------------------------------------------------------------------------------------------------------------
+%# The read at 1.0275 gives 9000 bytes in the receive RTT of the measurement, more than the space of 8000
+%# (tcp_input.c:972-988): the window is 2 * 9000 + 2 * 18000 * 1000/8000 = 22500 (the slow-start rule above 1 ms,
+%# tcp_input.c:927-953), and the buffer 22500 * 256/112 = 51428; the later reads give less than the space of 9000.
+%contains: stdout
+STATUS: skRcvbuf=51428
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out
