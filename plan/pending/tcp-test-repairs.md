@@ -986,6 +986,20 @@ The second session (from 2026-12-09) works on another machine, with other places
     46 (with the three LinuxTcp parameters), each with its tests and release note; the seven
     commits of failing tests of the group join their repairs. Then this record. The 23 commits of
     failing tests of the other groups stay on the branch for their repairs.
+  - Group 4 done on 2026-12-17. The user approved the pull request (gate B, "Yes"); the statistics
+    branch `topic/tcp-test-repairs` (`24750d399b`) was pushed first, then the INET branch; it landed
+    through #1730 on 2026-12-17 (04:41 UTC, merge queue), after the push gates (`runs/s9d-gates`:
+    both builds; the three project-wide scans as on master; check-source-seals, check-catalog and
+    check-pull-request with the pin found; the 306 packetdrill wrappers in the image of the CI, 303
+    PASS and the 3 expected failures; the fingerprint selection, 860 PASS and 0 FAIL) and a green CI;
+    the workflow of the baselines put the statistics commit on its master with the mark
+    `001cab105b`. The PSH repair of item 34 also changed the expected SYN line of three module tests
+    in their master versions (`tcp_icmp_frag_syn_1`, `tcp_icmp6_frag_syn_1`,
+    `tcp_fastopen_zerocopy_1`). On master the commits are `f19bf87101` (the record of group 3),
+    `031283a1b9` (the comment commit), `7f5768a0bc` (26), `5ee7e53c4a` (34), `d7836b924f` (35),
+    `addad0b0ad` and `29a1bc9a87` (36), `36fac7e56b` (44), `4586b9c3e4` (45), `768a03c0a6` (46) and
+    the plan commit `11778521c8`; `git range-diff` shows each equal to the approved commit. Group 4
+    used about 1.7 M tokens. Next: group 5 waits for the choice of the user.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1086,6 +1100,8 @@ The second session (from 2026-12-09) works on another machine, with other places
         SACK-Permitted and no timestamp gets no NOPs before SACK-Permitted (Tcp.ned:487; Linux
         tcp_output.c:663-664, 750-756; new `tcp_options_align_3`, the SYN of the client is right);
         the alignment tests ts_support of the host, not the timestamp of the segment; small.
+        **Repaired** in group 4 of S9: the NOPs follow the options of the segment, also before a
+        timestamp (R17.1). Landed through #1730 as `7f5768a0bc`.
     27. F-s4a-1 (found in S4): cwnd grows on the ECE ACKs after an ECN reduction ("SHOULD NOT
         increase the congestion window in response to the receipt of an ECN-Echo ACK packet",
         rfc3168.txt:970-972; Linux tcp_input.c:3868-3874; `tcp_ecn_reno_1`, `tcp_ecn_newreno_1`; also
@@ -1136,17 +1152,24 @@ The second session (from 2026-12-09) works on another machine, with other places
         `tcp_fastopen_exp_1`, `tcp_fastopen_nocookie_1`, `tcp_fastopen_nocookie_2`,
         `tcp_fastopen_rexmit_1`, `tcp_fastopen_syn_data_1`, `tcp_fastopen_blackhole_2`,
         `tcp_syn_data_drop_1`, `tcp_syn_text_1`; small.
+        **Repaired** in group 4 of S9: PSH on a SYN that carries all the queued data; LinuxTcp keeps
+        the SYN without PSH by `pushSegmentsOnWriteBoundary`. Landed through #1730 as `5ee7e53c4a`.
     35. F-S6-4 (found in S6): one timeout of a Fast Open SYN must turn Fast Open off on the path
         (RFC 7413 section 4.1.3.1, rfc7413.txt:534-537, 544-546; section 7.1, 1043-1047; decision
         R10.8); the model detects the black hole only at the second timeout and sends the next SYN
         with cookie and data (TFO_BLACKHOLE_REXMIT_COUNT, TcpConnection.h:46;
         TcpConnectionRcvSegment.cc:2112-2117); `tcp_fastopen_blackhole_3` (new); small.
+        **Repaired** in group 4 of S9: the first timeout records the black hole. Landed through #1730
+        as `d7836b924f`.
     36. F-S6-6 (found in S6): a SYN repeated in SYN-RECEIVED gets the plain ACK
         <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> (RFC 9293 section 3.10.7.4, rfc9293.txt:3523-3527;
         decision R10.4), where the model with its default resendSynAckForRepeatedSyn = true sends
         the SYN-ACK again, as Linux tcp_check_req() (Tcp.ned:494; tcp_minisocks.c:726-753);
         `tcp_syn_5`, `tcp_syn_6`, `tcp_syn_9`, `tcp_fastopen_srvdata_2`; small (default false;
         LinuxTcp.ned:91 keeps true).
+        **Repaired** in group 4 of S9 in two commits (`addad0b0ad` prepares the AccECN rules; then the
+        default false, which records 4 fingerprint runs and pins 6 statistical tests); a server in
+        AccECN mode still sends the SYN-ACK again (R17.4). Landed through #1730 as `29a1bc9a87`.
     37. F-s6c-1 (found in S6): with adaptiveDelayedAcks outside the pingpong mode, Linux ACKs a
         short or pushed segment at the read that empties the receive queue (ICSK_ACK_PUSHED,
         tcp_input.c:277-278, 303-307; __tcp_cleanup_rbuf(), tcp.c:1552-1573; rule D4, decision
@@ -1185,15 +1208,21 @@ The second session (from 2026-12-09) works on another machine, with other places
         (rfc2883.txt:189-190), and a SYN is no data (rule D2-B, against Linux tcp_data_queue(),
         tcp_input.c:5670); the model reports the SYN of a crossing SYN-ACK in a D-SACK block
         (TcpConnectionRcvSegment.cc:457-469); `tcp_syn_10`; small.
+        **Repaired** in group 4 of S9: no D-SACK of a SYN by default; LinuxTcp keeps it by
+        `dsackForRepeatedSyn`. Landed through #1730 as `36fac7e56b`.
     45. F-s6c-9 (found in S6): in SYN-SENT an acceptable SYN-ACK enters ESTABLISHED
         (rfc9293.txt:3407-3419), and RFC 7323 makes no TSecr check there (rfc7323.txt:2247-2259,
         1102; rule D2-B, against the PAWS check of Linux, tcp_input.c:6852-6858); the model sends an
         RST and stays in SYN_SENT (TcpConnectionRcvSegment.cc:1349-1369); `tcp_syn_13`; small.
+        **Repaired** in group 4 of S9: no TSecr check in SYN-SENT by default; LinuxTcp keeps it by
+        `synAckTsecrCheck`. Landed through #1730 as `4586b9c3e4`.
     46. F-s6c-11 (found in S6): PMTU discovery does not change the value of the MSS option
         (rfc1191.txt:771-773; rfc1981.txt:516; rule D2-B, against Linux tcp_advertise_mss(),
         tcp_output.c:145-159); the model lowers the announced MSS (TcpConnectionUtil.cc:3044-3045);
         `tcp_icmp_frag_syn_1`, `tcp_icmp_frag_syn_2`, `tcp_icmp6_frag_syn_1`; `tcp_icmp_frag_syn_1`
         and `tcp_icmp6_frag_syn_1` also need the repair of F-S6-3 (PSH on their first SYN); small.
+        **Repaired** in group 4 of S9: the MSS option keeps its value by default; LinuxTcp lowers it
+        by `mssOptionFollowsPathMtu`. Landed through #1730 as `768a03c0a6`.
     47. F-B1-1 (found in S6): RFC 8985 says that a sender SHOULD use PTO = 2 * SRTT and adds a delay
         for the delayed ACK only when one segment is in flight (rfc8985.txt:968-975; rule D2-B); the
         model adds 2 ms, as Linux, and probes at 1.015 where the RFC gives 1.013
