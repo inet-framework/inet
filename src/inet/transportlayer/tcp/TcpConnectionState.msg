@@ -254,6 +254,7 @@ struct TcpStateVariables
     bool windowUpdateAfterRead = false; // a READ that opens the window enough sends a window update, as Linux (windowUpdateAfterRead parameter)
     bool rfc5961AckCheck = false;   // the ACK check of RFC 5961 section 5.2 (rfc5961AckCheck parameter)
     bool tsRecentAfterAckCheck = false; // TS.Recent not from a segment that acknowledges unsent data, as Linux (tsRecentAfterAckCheck parameter)
+    bool synAckTsecrCheck = false;  // in SYN_SENT, an RST for a SYN-ACK whose TSecr this connection did not send, as Linux (synAckTsecrCheck parameter)
     simtime_t ts_recent_stamp = SIMTIME_ZERO; // when TS.Recent was last set: after 24 days, TS.Recent is invalid for PAWS (RFC 7323 section 5.5; Linux rx_opt.ts_recent_stamp)
     uint32_t last_ack_sent = 0;     // RFC 7323: Last.ACK.sent, the last ACK field sent
     simtime_t time_last_segment_received; // the arrival of the last segment of this connection, where the idle time of keepalive starts (RFC 9293 MUST-26)

@@ -384,6 +384,8 @@ Run on 2026-10-29, worktree `inet-tcp-parameter-tests`, debug mode. The host und
 | `Tcp.icmpSequenceCheck:on` | `true` | LinuxTcp | such an ICMP error is ignored | NED; code: the same | W | R, T | [TcpIcmpSequenceCheckOn](../../../../../tests/protocol/tcp/parameter/close/TcpIcmpSequenceCheckOn.test) | PASS |
 | `Tcp.dsackForRepeatedSyn:rfc` | `false` | — | the ACK of the SYN-ACK that completes a simultaneous open has no D-SACK block | NED; code: `TcpConnection::processSegment1stThru8th()` | W | P, K | [TcpDsackForRepeatedSynRfc](../../../../../tests/protocol/tcp/parameter/close/TcpDsackForRepeatedSynRfc.test) | PASS |
 | `Tcp.dsackForRepeatedSyn:linux` | `true` | LinuxTcp | that ACK reports the SYN by a D-SACK block, as Linux | NED; code: the same | W | P, K | [TcpDsackForRepeatedSynLinux](../../../../../tests/protocol/tcp/parameter/close/TcpDsackForRepeatedSynLinux.test) | PASS |
+| `Tcp.synAckTsecrCheck:rfc` | `false` | — | in SYN_SENT, a SYN-ACK whose TSecr this side did not send enters ESTABLISHED | NED; code: `TcpConnection::processSegmentInSynSent()` | W, A | P, T, K | [TcpSynAckTsecrCheckRfc](../../../../../tests/protocol/tcp/parameter/close/TcpSynAckTsecrCheckRfc.test) | PASS |
+| `Tcp.synAckTsecrCheck:linux` | `true` | LinuxTcp | such a SYN-ACK gets an RST, and the connection stays in SYN_SENT, as Linux | NED; code: the same | W, A | P, T, K | [TcpSynAckTsecrCheckLinux](../../../../../tests/protocol/tcp/parameter/close/TcpSynAckTsecrCheckLinux.test) | PASS |
 
 ### ecn — ECN and AccECN
 

@@ -99,4 +99,6 @@ simple LinuxTcp extends Tcp
         resendSynAckForRepeatedSyn = default(true);
         // the ACK of a SYN-ACK that completes a simultaneous open: tcp_data_queue() reports the SYN by a D-SACK block
         dsackForRepeatedSyn = default(true);
+        // a SYN-ACK whose TSecr this side did not send: tcp_rcv_synsent_state_process() answers it with an RST (PAWSACTIVEREJECTED)
+        synAckTsecrCheck = default(true);
 }

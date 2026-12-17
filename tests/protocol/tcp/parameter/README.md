@@ -12,7 +12,7 @@ this file gives what is special to this folder.
 
 ## The groups
 
-The 370 tests cover the 125 parameters of the modules of `transportlayer/tcp` and of
+The 372 tests cover the 126 parameters of the modules of `transportlayer/tcp` and of
 `TcpSpoof`. Each folder is a group of parameters, in the order of the NED comment of `Tcp`:
 
 | Folder | Parameters | Tests |
@@ -24,7 +24,7 @@ The 370 tests cover the 125 parameters of the modules of `transportlayer/tcp` an
 | `congestion/` | congestion control and the algorithm modules | 101 |
 | `recovery/` | loss detection and recovery | 33 |
 | `receive/` | receive window and buffer | 26 |
-| `close/` | connection close, the checks of arriving segments, ICMP errors | 17 |
+| `close/` | connection close, the checks of arriving segments, ICMP errors | 19 |
 | `ecn/` | ECN and AccECN | 17 |
 | `pmtu/` | path MTU | 15 |
 | `keepalive/` | keepalive | 13 |
