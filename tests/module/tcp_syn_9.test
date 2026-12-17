@@ -1,13 +1,33 @@
 %description:
-Test connection setup: A does active open, B does passive open. Both SYN and
-SYN+ACK get duplicated, and pop up several times -- this should cause no
-problem for TCP.
-
-Linux parity update: a duplicate SYN arriving while the server is still in
-SYN_RCVD is answered by RE-SENDING the SYN-ACK (tcp_check_req), not a plain
-ACK -- so the [0.003 B002] line is a second SYN-ACK and A acks it once more
-(A:8 segments total). Duplicates arriving after ESTABLISHED still get the
-plain ACK, as before.
+Tests the connection setup when the SYN and the SYN-ACK arrive several times.
+A performs the active open and B the passive open, and the tester replaces the
+first SYN of A and the first SYN-ACK of B by four copies each: two at once, one
+1 s later and one 5 s later. Both ends send 100 bytes at t=1 s.
+- B, in SYN_RCVD, answers the second copy of the SYN with a plain ACK (B002):
+  the SYN lies below RCV.NXT, so it is not acceptable, and "an acknowledgment
+  should be sent in reply ... <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>" (RFC 9293
+  section 3.10.7.4, rfc9293.txt:3491-3510, 3523-3527). A opens at the first
+  copy of the SYN-ACK and drops the plain ACK, in SYN_SENT ("if neither of the
+  SYN or RST bits is set, then drop the segment", rfc9293.txt:3454-3455) or as
+  a duplicate ACK in ESTABLISHED (rfc9293.txt:3756), so it does not answer it.
+- Each later copy reaches an end in ESTABLISHED. It lies below RCV.NXT, so that
+  end answers it with the same ACK and drops it; for a SYN, RFC 9293 gives the
+  same ACK as the challenge ACK of RFC 5961 (rfc9293.txt:3684-3690). RFC 5961
+  asks for a throttle of these ACKs ("An implementation SHOULD include an ACK
+  throttling mechanism", rfc5961.txt:685), for example no more than 10 in 5 s
+  (rfc5961.txt:662-665), and Linux sends at most one in 500 ms on a connection
+  (tcp_send_challenge_ack(), tcp_input.c:4042-4050; tcp_invalid_ratelimit,
+  ip-sysctl.rst:571-591). The copies come 1 s apart, so each end answers each
+  copy under both.
+- The copy of the SYN at t=1 s reaches B before the data of A, so the ACK of B
+  acknowledges 1, and B acknowledges the data of A later, after its delayed-ACK
+  time of 200 ms (Tcp.ned:515); the ACK of A for the copy of the SYN-ACK at
+  t=1 s acknowledges the data of B. The data segments are the last buffered
+  segments, with PSH (MUST-61, rfc9293.txt:2486-2490).
+Linux answers a repeated SYN in SYN_RCVD with the SYN-ACK again
+(tcp_check_req(), tcp_minisocks.c:726-753), which LinuxTcp keeps
+(resendSynAckForRepeatedSyn = true, LinuxTcp.ned:99); the default is the plain
+ACK of the RFC (Tcp.ned:494).
 
 %inifile: omnetpp.ini
 [General]
@@ -28,7 +48,9 @@ cmdenv-log-prefix="[%c]: "
 *.srv_app.tSend=1s
 *.srv_app.sendBytes=100B
 
-*.tcptester.script="A1 copy 0, 0, 0.1, 1, 5; B1 copy 0, 0, 0.1, 1, 5"
+# four copies each, at least 1 s apart after the first two, so that a throttle of the ACKs that answer them (RFC 5961
+# section 7; Linux: 500 ms) lets each ACK go
+*.tcptester.script="A1 copy 0, 0, 1, 5; B1 copy 0, 0, 1, 5"
 
 include ../../lib/defaults.ini
 
@@ -55,27 +77,22 @@ srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# removing original
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[0.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
+[0.003 B002] A.1000 < B.2000: A 501:501(0) ack 1 win 16384
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
 [0.005 A002] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
 [0.005 A003] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
-[0.005 A004] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
 srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[0.101 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[0.103 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[0.103 B003] A.1000 < B.2000: A 501:501(0) ack 1 win 16384
-[0.105 A005] A.1000 > B.2000: A 1:1(0) ack 501 win 16384
-[1.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[1.001 A006] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384
-[1.001 B004] A.1000 < B.2000: A P 501:601(100) ack 1 win 16384
-[1.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[1.003 B005] A.1000 < B.2000: A 601:601(0) ack 1 win 16384
-[1.005 A007] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
-[1.203 B006] A.1000 < B.2000: A 601:601(0) ack 101 win 16384
-[5.001 A007] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[5.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
-[5.003 B007] A.1000 < B.2000: A 601:601(0) ack 101 win 16384
-[5.005 A008] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
+[1.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
+[1.001 A004] A.1000 > B.2000: A P 1:101(100) ack 501 win 16384
+[1.001 B003] A.1000 < B.2000: A P 501:601(100) ack 1 win 16384
+[1.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
+[1.003 B004] A.1000 < B.2000: A 601:601(0) ack 1 win 16384
+[1.005 A005] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
+[1.203 B005] A.1000 < B.2000: A 601:601(0) ack 101 win 16384
+[5.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)# introducing copy
+[5.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# introducing copy
+[5.003 B006] A.1000 < B.2000: A 601:601(0) ack 101 win 16384
+[5.005 A006] A.1000 > B.2000: A 101:101(0) ack 601 win 16384
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Calling finish() at end of Run #0...
@@ -83,7 +100,7 @@ Calling finish() at end of Run #0...
 []: TcpTestNet1.cli_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_app: received 100 bytes in 1 packets
-[testing]: [5.006] tcpdump finished, A:8 B:7 segments
+[testing]: [5.006] tcpdump finished, A:6 B:6 segments
 
 End.
 %#--------------------------------------------------------------------------------------------------------------

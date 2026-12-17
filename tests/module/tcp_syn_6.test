@@ -1,17 +1,27 @@
 %description:
-Test connection setup: A performs active open, and B's first ten SYN+ACKs
-get lost.
-(Linux parity: B answers each retransmitted SYN in SYN_RCVD by RE-SENDING the
-SYN-ACK -- tcp_check_req -- not with a plain ACK; the resends are deleted by
-the tester like the originals.)
-
-Test that:
-- initial RTO is 3s
-- it doubles with each retransmission
-- the setup goes on after 75 s (RFC 9293 MUST-23): the SYN+ACK that answers
-  A's sixth SYN, at t=93 s, is not lost, and the connection opens
-
-Note: results are a bit weird, because both sides try very hard...
+Tests the connection setup when the SYN-ACKs of B are lost for more than 3
+minutes. A performs the active open, and the tester deletes every segment of B
+up to t=93 s: the first SYN-ACK, and at each later SYN of A the SYN-ACK of the
+timer of B and the plain ACK with which B answers the repeated SYN. Tests that:
+- the initial RTO is 3 s (tcp-scenario.ini; RFC 6298 (2.1) allows any value
+  above 1 s, rfc6298.txt:126-128), and A and B double it at each retransmission
+  (RFC 6298 (5.5), rfc6298.txt:261-263): A sends its SYN, and B its SYN-ACK,
+  at 0, 3, 9, 21, 45, 93 and 189 s;
+- B, in SYN_RCVD, answers each repeated SYN with a plain ACK: the SYN lies
+  below RCV.NXT, so it is not acceptable, and "an acknowledgment should be sent
+  in reply ... <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>" (RFC 9293 section 3.10.7.4,
+  rfc9293.txt:3523-3527);
+- the setup goes on for more than 3 minutes: "R2 for a SYN segment MUST be set
+  large enough to provide retransmission of the segment for at least 3 minutes
+  (MUST-23)" (rfc9293.txt:2024-2026). The SYN-ACK that B sends at t=189 s is
+  not lost, and the connection opens with the ISNs of the first SYN and SYN-ACK.
+  A TCP that gives up its SYN or its SYN-ACK before 3 minutes fails.
+At each of these times the timer of B and the repeated SYN reach B together,
+and no source orders them, so the test accepts the plain ACK and the SYN-ACK in
+either order. Linux answers a repeated SYN in SYN_RCVD with the SYN-ACK again
+(tcp_check_req(), tcp_minisocks.c:726-753), which LinuxTcp keeps
+(resendSynAckForRepeatedSyn = true, LinuxTcp.ned:99); the default is the plain
+ACK of the RFC (Tcp.ned:494).
 
 %inifile: omnetpp.ini
 [General]
@@ -27,8 +37,8 @@ cmdenv-log-prefix="[%c]: "
 *.cli_app.tOpen=0s
 *.srv_app.tOpen=0s
 
-# delete SYN segments to force their retransmission
-*.tcptester.script="b1 delete;b2 delete;b3 delete;b4 delete;b5 delete;b6 delete;b7 delete;b8 delete;b9 delete;b10 delete"
+# delete the segments of B up to t=93 s: B001, and the SYN-ACK and the plain ACK of each of the five later times
+*.tcptester.script="b1 delete;b2 delete;b3 delete;b4 delete;b5 delete;b6 delete;b7 delete;b8 delete;b9 delete;b10 delete;b11 delete"
 
 include ../../lib/defaults.ini
 
@@ -45,31 +55,37 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-cli_tcp: INIT --> SYN_SENT  (on OPEN_ACTIVE)
-srv_tcp: INIT --> LISTEN  (on OPEN_PASSIVE)
-[0.001 A001] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
-[0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[3.001 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[3.003 B002] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[9.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[9.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[9.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[21.001 A004] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[21.003 B006] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[21.003 B007] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[45.001 A005] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[45.003 B008] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[45.003 B009] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[93.001 A006] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[93.003 B010] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[93.003 B011] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[93.005 A007] A.1000 > B.2000: A 1:1(0) ack 501 win 16384 
-srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[93.006] tcpdump finished, A:7 B:11 segments
+%# At each time from 3 s on, B sends the SYN-ACK of its timer and the plain ACK for the repeated SYN, in either order:
+%# the named group s<time> records whether the SYN-ACK came first. The plain ACK of a deleted pair ends with the
+%# space before "# deleting", as the dump writes it.
+%contains-regex: postrun-command(1).out
+cli_tcp: INIT --> SYN_SENT  \(on OPEN_ACTIVE\)
+srv_tcp: INIT --> LISTEN  \(on OPEN_PASSIVE\)
+\[0\.001 A001\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+srv_tcp: LISTEN --> SYN_RCVD  \(on RCV_SYN\)
+\[0\.003 B001\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[3\.001 A002\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[3\.003 B002\] A\.1000 < B\.2000: (?:(?P<s3>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384 )# deleting
+\[3\.003 B003\] A\.1000 < B\.2000: (?(s3)A 501:501\(0\) ack 1 win 16384 |A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))# deleting
+\[9\.001 A003\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[9\.003 B004\] A\.1000 < B\.2000: (?:(?P<s9>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384 )# deleting
+\[9\.003 B005\] A\.1000 < B\.2000: (?(s9)A 501:501\(0\) ack 1 win 16384 |A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))# deleting
+\[21\.001 A004\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[21\.003 B006\] A\.1000 < B\.2000: (?:(?P<s21>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384 )# deleting
+\[21\.003 B007\] A\.1000 < B\.2000: (?(s21)A 501:501\(0\) ack 1 win 16384 |A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))# deleting
+\[45\.001 A005\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[45\.003 B008\] A\.1000 < B\.2000: (?:(?P<s45>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384 )# deleting
+\[45\.003 B009\] A\.1000 < B\.2000: (?(s45)A 501:501\(0\) ack 1 win 16384 |A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))# deleting
+\[93\.001 A006\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[93\.003 B010\] A\.1000 < B\.2000: (?:(?P<s93>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384 )# deleting
+\[93\.003 B011\] A\.1000 < B\.2000: (?(s93)A 501:501\(0\) ack 1 win 16384 |A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))# deleting
+\[189\.001 A007\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[189\.003 B012\] A\.1000 < B\.2000: (?:(?P<s189>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A 501:501\(0\) ack 1 win 16384)
+\[189\.003 B013\] A\.1000 < B\.2000: (?(s189)A 501:501\(0\) ack 1 win 16384|A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+\[189\.005 A008\] A\.1000 > B\.2000: A 1:1\(0\) ack 501 win 16384
+srv_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[189\.006\] tcpdump finished, A:8 B:13 segments
 %#--------------------------------------------------------------------------------------------------------------
 %contains: stdout
 Calling finish() at end of Run #0...
@@ -77,7 +93,7 @@ Calling finish() at end of Run #0...
 []: TcpTestNet1.cli_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_tcp: finishing with 1 connections open.
 []: TcpTestNet1.srv_app: received 0 bytes in 0 packets
-[testing]: [93.006] tcpdump finished, A:7 B:11 segments
+[testing]: [189.006] tcpdump finished, A:8 B:13 segments
 
 End.
 %#--------------------------------------------------------------------------------------------------------------

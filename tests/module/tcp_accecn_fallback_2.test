@@ -1,22 +1,28 @@
 %description:
 Tests the AccECN fallback of a retransmitted SYN-ACK (RFC 9768 section
 3.2.3.2.2). The tester removes the SYN-ACK with the AccECN option, its first
-retransmission (B002, AccECN flags without the option) and the next ones, so
-the client gets B004 with (AE,CWR,ECE) = (0,0,0) and uses no ECN. The server
+retransmission (B002, AccECN flags without the option) and the SYN-ACK with
+which the server answers the repeated SYN of the client, which requests AccECN
+(B003: "SHOULD retransmit the SYN/ACK", rfc9768.txt:1823-1829), so the client
+gets the SYN-ACK of the next timeout with (AE,CWR,ECE) = (0,0,0) and uses no
+ECN. The third SYN of the client has (0,0,0) and requests no AccECN, so it
+gets the plain ACK <SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK> of RFC 9293 section
+3.10.7.4 (rfc9293.txt:3523-3527; resendSynAckForRepeatedSyn, Tcp.ned:494),
+which the client does not answer; it leaves at the same time as that SYN-ACK,
+and no source orders the two, so the test accepts both orders. The server
 "remains in AccECN feedback mode", so its segments carry the ACE field, but
 after the (0,0,0) SYN-ACK it "MUST NOT set ECT on any packet for the rest of
 the connection" (section 3.1.5, rfc9768.txt:1047-1049): B006 and B007 are
-Not-ECT. An ACE field of zero on the ACK of the SYN-ACK would also forbid
-ECT (Table 4, Note 1, rfc9768.txt:1280-1284), so the tester sets the ACE
-field of that ACK (A004) to 0b010, the value of a Not-ECT SYN-ACK (Table 4):
-only the rule of section 3.1.5 forbids ECT here. The second ACK (A005)
-arrives in ESTABLISHED, where Note 1 does not apply. The tester sets its ACE
-field to 0b101, the initial value of the CE packet counter
+Not-ECT. An ACE field of zero on the ACK of the SYN-ACK would also forbid ECT
+(Table 4, Note 1, rfc9768.txt:1280-1284), so the tester sets the ACE field of
+that ACK (A004) to 0b010, the value of a Not-ECT SYN-ACK (Table 4): only the
+rule of section 3.1.5 forbids ECT here. The next segment of the client (A005,
+its data) arrives in ESTABLISHED, where Note 1 does not apply. The tester sets
+its ACE field to 0b101, the initial value of the CE packet counter
 (rfc9768.txt:1147-1149, 1155-1156), so it reports no CE mark. A server that
 tests the first ACE field after the handshake for zero (NOT RECOMMENDED,
-rfc9768.txt:1532-1534) finds no zero there, so it does not turn ECT off on
-its own: a server that ignores section 3.1.5 sets ECT on B006 or B007, and
-fails.
+rfc9768.txt:1532-1534) finds no zero there, so it does not turn ECT off on its
+own: a server that ignores section 3.1.5 sets ECT on B006 or B007, and fails.
 
 %inifile: omnetpp.ini
 [General]
@@ -49,21 +55,20 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
-%contains: postrun-command(1).out
-[0.003 B001] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024) NOP AccECN0(e0b=1,ceb=0,e1b=1)# deleting
-[3.001 A002] A.1000 > B.2000: S E W N 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[3.003 B002] A.1000 < B.2000: A S W 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[3.003 B003] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)# deleting
-[9.001 A003] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(1024)
-[9.003 B004] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-[9.003 B005] A.1000 < B.2000: A S 500:500(0) ack 1 win 16384   Option(s): MaxSegSize(1024)
-cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
-[9.005 A004] A.1000 > B.2000: A W 1:1(0) ack 501 win 16384 # changing ACE bits
-[9.005 A005] A.1000 > B.2000: A E N 1:1(0) ack 501 win 16384 # changing ACE bits
-srv_tcp: SYN_RCVD --> ESTABLISHED  (on RCV_ACK)
-[12.001 A006] A.1000 > B.2000: A P 1:1001(1000) ack 501 win 16384 
-[12.203 B006] A.1000 < B.2000: A E N 501:501(0) ack 1001 win 16384 
-[13.001 B007] A.1000 < B.2000: A P E N 501:1501(1000) ack 1001 win 16384 
+%contains-regex: postrun-command(1).out
+\[0\.003 B001\] A\.1000 < B\.2000: A S W 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\) NOP AccECN0\(e0b=1,ceb=0,e1b=1\)# deleting
+\[3\.001 A002\] A\.1000 > B\.2000: S E W N 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[3\.003 B002\] A\.1000 < B\.2000: A S W 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[3\.003 B003\] A\.1000 < B\.2000: A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\)# deleting
+\[9\.001 A003\] A\.1000 > B\.2000: S 0:0\(0\) win 16384   Option\(s\): MaxSegSize\(1024\)
+\[9\.003 B004\] A\.1000 < B\.2000: (?:(?P<synack>A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))|A E N 501:501\(0\) ack 1 win 16384)
+\[9\.003 B005\] A\.1000 < B\.2000: (?(synack)A E N 501:501\(0\) ack 1 win 16384|A S 500:500\(0\) ack 1 win 16384   Option\(s\): MaxSegSize\(1024\))
+cli_tcp: SYN_SENT --> ESTABLISHED  \(on RCV_SYN_ACK\)
+\[9\.005 A004\] A\.1000 > B\.2000: A W 1:1\(0\) ack 501 win 16384 # changing ACE bits
+srv_tcp: SYN_RCVD --> ESTABLISHED  \(on RCV_ACK\)
+\[12\.001 A005\] A\.1000 > B\.2000: A P E N 1:1001\(1000\) ack 501 win 16384 # changing ACE bits
+\[12\.203 B006\] A\.1000 < B\.2000: A E N 501:501\(0\) ack 1001 win 16384
+\[13\.001 B007\] A\.1000 < B\.2000: A P E N 501:1501\(1000\) ack 1001 win 16384
 %# B007 ends without an ECT codepoint
 %contains-regex: postrun-command(1).out
 \[13\.001 B007\] A\.1000 < B\.2000: A P E N 501:1501\(1000\) ack 1001 win 16384\n
