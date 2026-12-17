@@ -1213,10 +1213,26 @@ void TcpAlgorithmBase::ackSent()
         state->quickAckCounter--;
     state->full_sized_segment_counter = 0; // reset counter
     state->ack_now = false; // reset flag
+    state->ackPushed = state->ackPushedTwice = false; // as Linux clears icsk_ack.pending at an ACK
     state->last_ack_sent = state->rcv_nxt; // update last_ack_sent, needed for TS option
     // if delayed ACK timer is running, cancel it
     if (delayedAckTimer->isScheduled())
         cancelTimer(delayedAckTimer);
+}
+
+void TcpAlgorithmBase::dataReadByApp(bool receiveQueueEmpty)
+{
+    // adaptiveDelayedAcks, as Linux __tcp_cleanup_rbuf() (tcp.c:1552-1573): a read after which
+    // no data waits sends the delayed ACK at once when a segment that likely ended a write of
+    // the peer waits for it (ICSK_ACK_PUSHED), outside the pingpong mode, or two short ones
+    // (ICSK_ACK_PUSHED2)
+    if (state->adaptiveDelayedAcks && receiveQueueEmpty && delayedAckTimer->isScheduled()
+        && (state->ackPushedTwice || (state->ackPushed && state->pingpongCount < TCP_PINGPONG_THRESH)))
+    {
+        EV_INFO << "The read emptied the receive queue after a pushed segment: sending the delayed ACK now\n";
+        state->ack_now = true;
+        conn->sendAck();
+    }
 }
 
 void TcpAlgorithmBase::dataSent(uint32_t fromseq)

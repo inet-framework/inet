@@ -221,6 +221,8 @@ struct TcpStateVariables
     bool adaptiveDelayedAcks = false;           // the delayed ACK of Linux (adaptiveDelayedAcks parameter)
     uint32_t quickAckCounter = 0;               // the ACKs that still go at once (Linux icsk_ack.quick)
     uint32_t pingpongCount = 0;                 // the replies within one ATO after an arrival (Linux icsk_ack.pingpong); at the threshold, the connection is interactive
+    bool ackPushed = false;                     // the ACK waits for an in-order segment that likely ends a write of the peer: shorter than the received MSS, or of that size with PSH (Linux ICSK_ACK_PUSHED); a read that empties the receive queue sends the ACK
+    bool ackPushedTwice = false;                // a second short segment came before the ACK (Linux ICSK_ACK_PUSHED2): the read sends the ACK also in the pingpong mode
     simtime_t ackAto = 0;                       // the adaptive delayed ACK timeout (Linux icsk_ack.ato); 0: no data arrived yet
     simtime_t lastDataRecvTime = 0;             // the arrival of the last in-order data (Linux icsk_ack.lrcvtime)
     uint32_t delayedAckFrameCount = 2;          // the full-sized segments after which a delayed ACK goes at once (delayedAckFrameCount parameter)
