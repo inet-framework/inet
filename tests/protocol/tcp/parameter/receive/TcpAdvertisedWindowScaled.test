@@ -15,8 +15,8 @@ connection carries a larger window. This test separates "scaled" from "unscaled"
 
 Host under test: host2, the server, which receives 1000000 bytes and reads them at once.
 Observation: level 1, the SYN-ACK of host2 offers 65535 bytes, because its window is not
-scaled (rfc7323.txt:464-465), with the shift count 3: the smallest shift count that represents
-262144 (Tcp.ned:489), because 65535 << 2 = 262140 is less; level 2, the send window of host1
+scaled (rfc7323.txt:464-465), with the shift count 3: ilog2(262144) - 15 (Tcp.ned:489), which
+also represents 262144, because 65535 << 2 = 262140 is less; level 2, the send window of host1
 (the signal sndWnd) reaches 262144 bytes and never goes above it: host2 sends its window as
 262144 >> 3 = 32768 (SEG.WND = RCV.WND >> Rcv.Wind.Shift, rfc7323.txt:502), and host1 shifts
 it back. A host2 that sends 65535 unshifted, or that offers more than advertisedWindow, gives

@@ -1,9 +1,12 @@
 %description:
 
-Tcp.windowScalingFactor:auto -- the factor is the smallest that represents the window.
+Tcp.windowScalingFactor:auto -- the factor is ilog2 of the window less 15, as Linux.
 
-The claim (Tcp.ned): "-1 for automatic selection: the smallest shift count that represents
-the largest window that the connection can offer, advertisedWindow [...]".
+The claim (Tcp.ned): "-1 for automatic selection, as Linux tcp_select_initial_window(): ilog2
+of the largest window that the connection can offer, advertisedWindow, [...] less 15, from 0 to
+14; RFC 7323 leaves the value free, and a window in the 2^s - 1 bytes below 2^(16+s) gets s, one
+less than the smallest shift count that represents it, so the connection offers at most 65535
+<< s".
 
 The classes: auto (-1, the default), explicit (0 to 14), invalid (below -1 or above 14),
 too-small (a factor that cannot represent advertisedWindow). The code:
@@ -12,7 +15,8 @@ the factor. This test separates "auto" from "explicit".
 
 Host under test: host1, with advertisedWindow = 262144 (a precondition: the default of 65535
 needs no scale). Observation: level 1, the Window Scale option of the SYN of host1 has the
-shift count 3 (262144 >> 3 = 32768; >> 2 does not fit in 16 bits).
+shift count 3 (ilog2(262144) = 18, less 15; 262144 >> 3 = 32768, and >> 2 does not fit in 16
+bits).
 
 %# parameter: Tcp.windowScalingFactor
 %# class: auto
