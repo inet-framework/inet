@@ -53,8 +53,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %# In A003, the tester pads the option area that it shortened with End of Option List bytes, EOL in the dump
 %# (TCPTester.cc:479-480; rfc9293.txt:469-471, 487-488).
+%# The SYN A003 carries all the data that waits in the send queue, so it is the last buffered segment and has PSH (the
+%# dump prints the flags in the order A P R S F, PacketDump.cc:530-549): the TCP "MUST set the PSH bit in the last
+%# buffered segment (i.e., when there is no more queued data to be sent)" (RFC 9293 section 3.9.1.2, MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523). Linux sends its SYN with data without PSH
+%# (tcp_output.c:4229, 4365); the default follows the MUST.
 %contains: postrun-command(1).out
-[0.501 A003] A.1001 > B.2000: S 125000:126400(1400) win 16384   Option(s): MaxSegSize(536) NOP NOP EOL EOL# removing options
+[0.501 A003] A.1001 > B.2000: P S 125000:126400(1400) win 16384   Option(s): MaxSegSize(536) NOP NOP EOL EOL# removing options
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.503 B002] A.1001 < B.2000: A S 125500:125500(0) ack 125001 win 16384   Option(s): MaxSegSize(1460)
 cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)

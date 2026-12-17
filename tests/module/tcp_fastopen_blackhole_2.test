@@ -2,7 +2,10 @@
 Tests TCP Fast Open without blackhole detection (fastopenBlackholeTimeout =
 0s, the Linux default since 5.14), in the scenario of tcp_fastopen_blackhole_1:
 after the third transmission of the SYN of connection 2, connection 3 still
-sends its data on a SYN with the cookie.
+sends its data on a SYN with the cookie. The value is an opt-in that departs
+from RFC 7413, and Tcp.ned:601 names the rule: "0s: no detection, the default
+of Linux (tcp_fastopen_blackhole_timeout_sec), against RFC 7413 section 4.1.3.1
+(SHOULD)" (ip-sysctl.rst:1055-1057; rfc7413.txt:544-546).
 
 %inifile: omnetpp.ini
 [General]
@@ -53,8 +56,13 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The SYN A007 carries all the data that waits in the send queue, so it is the last buffered segment and has PSH (the
+%# dump prints the flags in the order A P R S F, PacketDump.cc:530-549): the TCP "MUST set the PSH bit in the last
+%# buffered segment (i.e., when there is no more queued data to be sent)" (RFC 9293 section 3.9.1.2, MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523). Linux sends its SYN with data without PSH
+%# (tcp_output.c:4229, 4365); the default follows the MUST.
 %contains: postrun-command(1).out
-[20.001 A007] A.1002 > B.2000: S 5000000:5000200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
+[20.001 A007] A.1002 > B.2000: P S 5000000:5000200(200) win 16384   Option(s): MaxSegSize(1024) NOP NOP FastOpen(cookieLen=8)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

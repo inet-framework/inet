@@ -65,7 +65,8 @@ while($sor = <FILE>)
 %# SHLD-19 asks for an ACK at each second one; after B003, A005 carries 760 bytes, and the last 480 bytes wait for its
 %# ACK and go with PSH.
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
+%# A001 carries all the queued data, so it has PSH: a TCP "MUST set the PSH bit in the last buffered segment" (MUST-61, rfc9293.txt:2486-2490)
+[0.001 A001] A.1000 > B.2000: P S 0:700(700) win 16384   Option(s): MaxSegSize(1460)# answering with an ICMP error
 [0.003 A002] A.1000 > B.2000: S 0:0(0) win 16384   Option(s): MaxSegSize(760)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
 [0.005 B001] A.1000 < B.2000: A S 1000:1000(0) ack 1 win 16384   Option(s): MaxSegSize(1460)

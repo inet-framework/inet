@@ -3,7 +3,18 @@ Tests TCP Fast Open without a cookie, as Linux can (tcp_fastopen bits 0x4
 and 0x200): the client (fastopenClientNoCookieRequired) sends its 200 bytes
 on the first SYN without a Fast Open option, and the server
 (fastopenAcceptWithoutCookie) accepts them: the SYN-ACK acknowledges the SYN
-and the data, and gives no cookie.
+and the data, and gives no cookie. RFC 7413 requires a cookie, and both NED
+comments name that departure (Tcp.ned:593-594).
+
+The application of the server logs its indications (logIndications). The server
+accepts the data as at a valid cookie: RFC 7413 section 4.2.2, step 4 "Buffer
+the data and notify the application", before step 5 "Send the SYN-ACK packet"
+(rfc7413.txt:681, 684). Linux does the same without a cookie: bit 0x200 goes to
+the Fast Open child (tcp_try_fastopen(), tcp_fastopen.c:459-460, 481-482), which
+takes the data of the SYN into its receive queue (tcp_fastopen.c:376). So the
+server gets the connection and the 200 bytes (TCP_I_DATA) before the SYN-ACK
+B001 reaches the tester. A server that acknowledges the data but does not
+deliver it, or delivers it only at ESTABLISHED, fails.
 
 %inifile: omnetpp.ini
 [General]
@@ -24,6 +35,7 @@ cmdenv-log-prefix="[%c]: "
 *.cli_tcp.fastopenClientNoCookieRequired = true
 *.srv_tcp.fastopenAcceptWithoutCookie = true
 *.srv_tcp.fastopenServerEnabled = true
+*.srv_app.logIndications=true
 
 include ../../lib/defaults.ini
 
@@ -40,10 +52,25 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# The SYN A001 carries all the data that waits in the send queue, so it is the last buffered segment and has PSH (the
+%# dump prints the flags in the order A P R S F, PacketDump.cc:530-549): the TCP "MUST set the PSH bit in the last
+%# buffered segment (i.e., when there is no more queued data to be sent)" (RFC 9293 section 3.9.1.2, MUST-61,
+%# rfc9293.txt:2486-2490; pushLastBufferedSegment, the default, Tcp.ned:523). Linux sends its SYN with data without PSH
+%# (tcp_output.c:4229, 4365); the default follows the MUST.
+%# The SYN-ACK B001 gives no cookie: no Fast Open option follows its MSS option (Tcp.ned:593; Linux sets foc->len = -1
+%# on this path, tcp_fastopen.c:459-460, 488-489). The block ends with the line after B001, so the B001 line ends there:
+%# the client goes to ESTABLISHED at the SYN-ACK, which acknowledges its SYN (RFC 9293 section 3.10.7.3, "If SND.UNA >
+%# ISS (our SYN has been ACKed), change the connection state to ESTABLISHED", rfc9293.txt:3414-3415).
 %contains: postrun-command(1).out
-[0.001 A001] A.1000 > B.2000: S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
+[0.001 A001] A.1000 > B.2000: P S 0:200(200) win 16384   Option(s): MaxSegSize(1024)
 srv_tcp: LISTEN --> SYN_RCVD  (on RCV_SYN)
+srv_app: TCP_I_ESTABLISHED
+srv_app: TCP_I_DATA, 200 bytes
 [0.003 B001] A.1000 < B.2000: A S 500:500(0) ack 201 win 16384   Option(s): MaxSegSize(1024)
+cli_tcp: SYN_SENT --> ESTABLISHED  (on RCV_SYN_ACK)
+%#--------------------------------------------------------------------------------------------------------------
+%contains: stdout
+TcpTestNet1.srv_app: received 200 bytes in 1 packets
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command: grep "undisposed object:" test.out > test_undisposed.out || true
 %not-contains: test_undisposed.out

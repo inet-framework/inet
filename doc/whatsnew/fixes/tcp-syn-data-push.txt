@@ -1,0 +1,3 @@
+A SYN that carries all the queued data has PSH
+
+With pushLastBufferedSegment (the default of Tcp), a SYN with data, as Fast Open sends it, that carried all the data that the application had queued had no PSH. RFC 9293 (MUST-61) sets PSH on the last buffered segment when the SEND call has no PUSH flag. Now such a SYN has PSH. LinuxTcp, whose SYN has only the flags of a SYN as in Linux, does not change. Simulations with Fast Open whose SYN carries all the queued data change.
