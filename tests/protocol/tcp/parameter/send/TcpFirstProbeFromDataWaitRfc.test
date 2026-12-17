@@ -1,0 +1,81 @@
+%description:
+
+Tcp.firstProbeFromDataWait:rfc -- data that comes after the window has been zero for one RTO gets the first zero-window probe at once.
+
+The claim (Tcp.ned): "true: the first zero-window probe goes one RTO after data begins to wait for
+the window, also when the window has been zero for longer, as Linux arms its probe timer
+(tcp_check_probe_timer()); true departs from RFC 9293 section 3.8.6.1, whose first probe goes "when
+a zero window has existed for the retransmission timeout period" (SHLD-29); false: one RTO after the
+window closed, so data that comes later gets the first probe at once".
+
+The classes: rfc (false, the default) and linux (true, the value of LinuxTcp). The code:
+TcpAlgorithmBase::startPersistTimer() counts the interval from the time when the zero window began
+(zeroWindowStartTime, which TcpConnection::updateWndInfo() records) only with false. This test
+separates "rfc" from "linux".
+
+Host under test: host1, which writes 4000 bytes after its handshake; its RTO is 1 s (the minimum
+of RFC 6298 (2.4), minRexmitTimeout). Peer: host2, with a window of 4000 bytes and an application
+that reads nothing, so the ACK of the 4000 bytes closes the window. Two seconds later host1 writes
+1000 bytes more, which wait for the window. Observation: level 1, the first data segment of host1
+after that write, its probe of one octet (zeroWindowProbe "rfc"): it goes at the write, because the zero window has existed for 2 s, longer than the RTO (SHLD-29,
+rfc9293.txt:2189-2190).
+
+%# parameter: Tcp.firstProbeFromDataWait
+%# class: rfc
+%# value: false
+%# key: *.host1.tcp.firstProbeFromDataWait
+%# expected-result: PASS
+
+%includes:
+#include "ProtocolTest.h"
+#include "TcpTestApp.h"
+
+%global:
+
+using namespace inet;
+using namespace inet::protocoltest;
+
+Define_ProtocolTestProgram()
+{
+    return ProtocolTest("TcpFirstProbeFromDataWaitRfc")
+        .act(action().at(0.0).run<TcpTestApp>("host2.app[0]", [](TcpTestApp& app) {
+            app.socket().setAutoRead(false);
+            app.socket().bind(1000);
+            app.socket().listen();
+        }))
+        .act(action().at(0.1).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.socket().connect(app.addressOf("host2"), 1000);
+        }))
+        .once(on("host1.app[0]").signal("socketEstablished").within(0.1))
+        .act(action().after(0.001).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 4000);
+        }))
+        .once(on("host2.tcp").signal("packetSentToLower")
+             .filterPacket("tcp.srcPort == 1000 && tcp.ackBit == true && tcp.window == 0")
+             .describe("the ACK of host2 that closes the window")
+             .within(1.0))
+        .act(action().after(2.0).run<TcpTestApp>("host1.app[0]", [](TcpTestApp& app) {
+            app.sendData(app.socket(), 1000);
+        }))
+        .once(on("host1.tcp").signal("packetSentToLower")
+             .filterPacket("pk.dataLength > tcp.headerLength")
+             .describe("the first probe of host1, at the write: the zero window has existed for 2 s, longer than the RTO")
+             .within(0.001));
+}
+
+%activity:
+EV << "TcpFirstProbeFromDataWaitRfc compiled\n";
+
+%inifile: omnetpp.ini
+
+[General]
+*.host1.tcp.firstProbeFromDataWait = false    # the parameter under test
+*.host1.numApps = 1
+*.host1.app[0].typename = "TcpTestApp"
+*.host2.numApps = 1
+*.host2.app[0].typename = "TcpTestApp"
+*.host2.tcp.advertisedWindow = 4000
+include ../../parameter/ini/_base.ini
+
+%contains: stdout
+PROTOCOLTEST TcpFirstProbeFromDataWaitRfc: PASS
