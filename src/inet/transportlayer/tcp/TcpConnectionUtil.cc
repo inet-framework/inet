@@ -2156,9 +2156,19 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
     uint32_t burstSegs = state->pushOnWriteBoundary ? getGsoBurstSegments(congestionWindow, bytesInFlight, effectiveMss) : 1;
     uint32_t newSegIdx = 0;
     uint32_t oldSndMax = state->snd_max;
+    // MSG_EOR: a held partial that a later SEND closed by a record boundary goes now, in
+    // front of the next record, with the PSH of a held partial (see below), as Linux marks
+    // PSH on the tail skb of a write without MSG_MORE (tcp_push(), tcp_mark_push())
+    uint32_t heldRecordEnd = state->snd_nxt;
+    if ((state->corkedDataPending || state->corkFlush) && (state->pushHeldPartial || state->forcePushHeld) && state->snd_nxt == state->snd_max) {
+        auto boundary = findSeqNumAfter(eorSeqNums, state->snd_nxt);
+        if (boundary != eorSeqNums.end())
+            heldRecordEnd = *boundary;
+    }
+    auto endsHeldRecord = [&] (uint32_t bytes) { return seqGreater(heldRecordEnd, state->snd_nxt) && seqLE(heldRecordEnd, state->snd_nxt + bytes); };
     while (bytesToSend >= effectiveMss) {
         bool newData = seqGE(state->snd_nxt, oldSndMax);
-        state->pushThisSegment = newData && burstSegs > 1 && newSegIdx % burstSegs == burstSegs - 1;
+        state->pushThisSegment = (newData && burstSegs > 1 && newSegIdx % burstSegs == burstSegs - 1) || endsHeldRecord(effectiveMss);
         uint32_t sentBytes = sendSegment(effectiveMss);
         state->pushThisSegment = false;
         if (newData)
@@ -2179,7 +2189,9 @@ bool TcpConnection::sendData(uint32_t congestionWindow)
     // last record boundary.
     uint32_t recordEnd = bytesToSend > 0 && !swsHold(effectiveWin, buffered) ? getLastRecordBoundaryBefore(state->snd_nxt + bytesToSend) : state->snd_nxt;
     while (seqLess(state->snd_nxt, recordEnd)) {
+        state->pushThisSegment = endsHeldRecord(recordEnd - state->snd_nxt);
         uint32_t sentBytes = sendSegment(recordEnd - state->snd_nxt);
+        state->pushThisSegment = false;
         if (sentBytes == 0)
             break;
         bytesToSend -= sentBytes;

@@ -2,8 +2,10 @@
 Tests MSG_EOR (the tag TcpSendEorReq) with TCP_CORK. The client corks and writes
 300 bytes with MSG_EOR, which the cork holds. The second write of 300 bytes at
 t=1.1 sends the first record at once, because a record cannot become larger (as
-Linux tcp_write_xmit(), which corks only the last skb). The cork holds the second
-record until the uncork at t=1.5. No segment spans the record boundary at 301.
+Linux tcp_write_xmit(), which corks only the last skb). The cork held the first
+record, and the writes come without MSG_MORE, so it carries PSH. The cork holds
+the second record until the uncork at t=1.5. No segment spans the record
+boundary at 301.
 
 %inifile: omnetpp.ini
 [General]
@@ -35,8 +37,14 @@ while($sor = <FILE>)
 %#--------------------------------------------------------------------------------------------------------------
 %postrun-command:  perl ./postrun.pl
 %#--------------------------------------------------------------------------------------------------------------
+%# A003 is the first record, a partial segment that the cork held from t=1.0 to t=1.1, so it carries P: with
+%# pushSegmentsOnWriteBoundary=false, Tcp sets "PSH on a partial segment that TCP_CORK or MSG_MORE held"
+%# (Tcp.ned:529), and Linux marks PSH on the tail of each write without MSG_MORE (tcp_push(), tcp.c:750-751;
+%# tcp_mark_push(), tcp.c:686-689), at t=1.0 here. The second write does not merge into it after MSG_EOR (tcp.c:1383-1384, 1244;
+%# tcp_skb_can_collapse_to(), include/net/tcp.h:1219-1222). RFC 9293 MUST-61 does not decide A003: the second record
+%# waits after it (rfc9293.txt:2488-2490). A004 is the last buffered segment and also a held partial: P.
 %contains: postrun-command(1).out
-[1.101 A003] A.1000 > B.2000: A 1:301(300) ack 501 win 16384 
+[1.101 A003] A.1000 > B.2000: A P 1:301(300) ack 501 win 16384 
 [1.303 B002] A.1000 < B.2000: A 501:501(0) ack 301 win 16384 
 [1.501 A004] A.1000 > B.2000: A P 301:601(300) ack 501 win 16384 
 [1.703 B003] A.1000 < B.2000: A 501:501(0) ack 601 win 16384 
