@@ -1050,6 +1050,42 @@ The second session (from 2026-12-09) works on another machine, with other places
     1.5 M tokens. Lesson: a landing worktree enables TcpLwip before the selection and the
     re-record, because an ERROR of an lwIP run hides a moved result. Next: group 6 waits for the
     choice of the user.
+  - Group 6, the receive window, the buffers and the ACKs: the user chose it on 2026-12-17 ("Yes";
+    about 1.5 M tokens estimated). Items 13, 14, 37, 39 and 43; item 43 chooses the automatic
+    window scale of the default where RFC 7323 leaves it free. One agent makes the preview and a
+    series with one commit for each item (brief `s9f-agent-brief.md`, `runs/s9-f`), with the
+    packetdrill wrappers in the image of the CI before gate A and the selection with TcpLwip
+    enabled.
+    The preview (`runs/s9-f/report.md`): the eight failing tests pass; five more tests change by a
+    repair (`tcp_rcvbuf_lock_1`, `tcp_rcvbuf_shrink_2`, `tcp_rcvbuf_truesize_1`, `tcp_rcv_wscale_1`,
+    `tcp_linux_defaults_1`); packetdrill 303 PASS; no fingerprint and no statistical result moves,
+    with the lwIP runs. Candidates of group 6 without a test: SO_RCVBUF on an open connection does
+    not set the clamp (Linux tcp_set_rcvbuf()); check 2 of tcp_grow_window(); the clamp to the
+    full space at establishment (tcp_init_buffer_space()); by R20.7 two more: the model lacks
+    rcv_ssthresh = min(window_clamp, 2 * advmss) of tcp_clamp_window() (tcp_input.c:795-796); the
+    arrival at which the model drops under an overflow of a locked buffer is not checked against
+    tcp_try_rmem_schedule(). R20.7 as first written (reads after the ACKs of a burst) overflows the
+    8000-byte buffer of the two tests, so they write one segment at a time and read 0.5 ms after
+    each arrival and its ACK. The preview with R20 is `s9f-series` `9729491c89`. Black-box round 1
+    (packets `s9fr-01`, `s9fr-02`, 14 tests): 11 OK; `tcp_rcvbuf_truesize_1` takes a buffer of
+    102000 bytes, so that a truesize without page rounding fails; `TcpWindowAutoTuningOn` names the
+    free buffer; `tcp_linux_defaults_1` sets the first windows of Linux (R20.8: 64240, and 65160
+    for the passive open, whose MSS is 1448). Round 2 (`s9fr2-01`, 4 tests): all OK; its two text
+    points made as the reviewer gave them. The series is `ea90737c94`. The user approved the design
+    and the diff (gate A) on 2026-12-17 ("I approve"), with about 0.2 M tokens more for the landing
+    (group 6 about 2.1 M).
+  - Landing of group 6 (prepared on 2026-12-17, brief `s9f-landing-brief.md`, `runs/s9-land6`): on
+    origin/master, the record of group 5; the `tests: comment:` commit; one commit for each item in
+    the order 13, 14, 37, 39 and 43, each with its tests and release note; the five commits of
+    failing tests of the group join their repairs; no fingerprint and no statistical result moves,
+    checked with TcpLwip enabled. Then this record. The 10 commits of failing tests of the other
+    groups stay on the branch for their repairs.
+  - Group 7, ECN, AccECN and DCTCP (items 11, 17 and 27), follows group 6: the user agreed on
+    2026-12-17 (about 1.0 M tokens estimated). Its preview starts after the landing of group 6,
+    because items 11 and 37 change the same decision of an ACK. Group 8 can prepare beside another
+    group, because it changes no segment. The user decided groups 8 and 9 by R19 (2026-12-17):
+    the repair of item 29, and Linux for the reports of group 8. Candidates of group 8 without a
+    test: `retrans` without SACK; the keepalive probes in `probes`.
   - Candidates of group 3 without a test (continued): Tcp.ned:534 calls the initial window 4380 bytes
     "the upper bound of RFC 5681 section 3.1", where RFC 5681 gives 3 * SMSS (4344 bytes with
     timestamps) and 4380 is the bound of RFC 3390 (found in review round 3 of group 3).
@@ -1425,6 +1461,12 @@ The second session (from 2026-12-09) works on another machine, with other places
       (TcpConnectionEventProc.cc:610-613); the undo restores the ssthresh of the reduction, where
       RFC 4015 and Linux give other values (a decision of the source); the DcTcp ssthresh after a cut
       is max(3/4 cwnd, 2 SMSS), where Linux sets the new cwnd.
+    60. F-s9fr-1 (found in the review of group 6 of S9): the first window that LinuxTcp offers is
+        advertisedWindow 65535 of Tcp, where Linux 7.1.3 offers rounddown(tcp_full_space(), mss), 64240
+        for an MSS of 1460, in its SYN (tcp_output.c:243-245, 4142-4151, 1653), and caps rcv_ssthresh at
+        65536 - 1460 (tcp_input.c:764-771); `tcp_linux_defaults_1` sets advertisedWindow to 64240 since
+        group 6 (R20.8); no failing test yet; small; the reach in the LinuxTcp tests and in packetdrill is
+        not measured.
 - [ ] **S10 Final check.** Run the black-box review on all changed tests that have no OK verdict
   yet. Write `audit/tcp-test-repairs/report.md`: the new verdicts, the state of the suites, the
   findings that wait for a model repair. Move this plan to `plan/done/` when S9 has no open item.
@@ -1671,6 +1713,52 @@ Settled by the user on 2026-12-09:
   6. Item 40: the writer also waits when the unsent bytes equal the mark, as Linux stops a write
      there.
   7. Item 20: from SYN-RECEIVED on, TCP_MAXSEG is only stored, as Linux.
+
+- **R19 The design of groups 8 and 9 of S9** (2026-12-17, "I approve and accept them"): four
+  recommendations, given while the preview of group 6 ran, from the failing test commits, the code
+  and Linux 7.1.3.
+  1. Group 8: STATUS bridges the Linux tcp_info and the zero-copy completion the Linux
+     MSG_ZEROCOPY, and no RFC covers them, so every TCP class, Tcp too, follows Linux, with no
+     new parameter (rule D4, as R10.11).
+  2. Item 41: `lost` gives the count also without SACK, as Linux; the definition of `lost` in
+     TcpCommand.msg changes, and `tcp_status_2` (item 22) expects `lost=0` on a fresh socket in
+     the same commit. `retrans`, which keeps the same value 4294967295 without SACK, is a
+     candidate.
+  3. Item 42: `probes` is reset at each acceptable ACK, as Linux icsk_probes_out, and its field
+     gets a true name; the keepalive probes, which Linux also counts there
+     (tcp_timer.c:843), are a candidate.
+  4. Item 29: TcpWestwood sets recover at each fast retransmit (RFC 6582 step 2), as TcpTahoe and
+     TcpNewReno; Linux sets high_seq at each entry into recovery for every congestion control
+     (tcp_input.c:2588, 2975). The test is not narrowed.
+
+- **R20 The design of group 6 of S9** (2026-12-17, "I accept them, let's go"): six recommendations
+  from the preview of the receive window, buffer and ACK repairs (`runs/s9-f/report.md` of the
+  evidence folder).
+  1. Item 13: the window selection of Linux (__tcp_select_window() without a shrink) also applies
+     to the unlocked windowAutoTuning path of LinuxTcp, so that `tcp_rcv_wscale_1` and
+     `tcp_linux_defaults_1` pin the field 67 of Linux; if the reach in the LinuxTcp tests is large,
+     the preview stops and reports.
+  2. Item 39: the clamp has no floor at advertisedWindow, as Linux; `tcp_rcvbuf_grow_1` and `_2`
+     derive their values again.
+  3. Items 13 and 39: the clamp keeps the bound 65535 << shift; `tcp_rcvbuf_autotune_2` uses a
+     locked buffer of at most 91180 bytes, where Linux and the model agree. An uncapped receive
+     window on every path, as Linux after the SYN, is a candidate.
+  4. Item 37: only an explicit READ sends the ACK; autoRead does not. The equal short segments as
+     the MSS, the condition of more than one MSS at the read and max_ato with PUSHED are candidates.
+  5. Item 43: the default takes the automatic window scale of Linux, because RFC 7323 leaves the
+     choice free; no parameter.
+  6. Items 13 and 39 stay one commit each (56 and 58 lines with comments after R20): they move no
+     baseline.
+  7. (2026-12-17, "I accept") An INET application in autoread mode reads a segment before its ACK
+     goes, where a Linux reader that waits in recv() reads after it; `tcp_rcvbuf_grow_1` and
+     `tcp_rcvbuf_lock_1` turn autoRead off and read by readScript after each ACK, so that they pin
+     the values of Linux. The release of the space of an autoread segment after its ACK is a
+     candidate (it changes every LinuxTcp receiver).
+  8. (2026-12-17, "yes") Review round 1 found that `tcp_linux_defaults_1` pins the first window of
+     the model: LinuxTcp takes advertisedWindow 65535 of Tcp, where Linux offers 64240 in its SYN
+     (65536 rounded down to the MSS) and the field 63 at A012. The test sets advertisedWindow to
+     64240, so that it pins the values of Linux; the default of LinuxTcp is the new finding 60 of
+     S9, for a later group. The user approved about 0.4 M tokens more for group 6 (about 1.9 M).
 
 No decision is open.
 
